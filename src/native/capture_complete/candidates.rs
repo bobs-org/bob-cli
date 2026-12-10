@@ -93,6 +93,7 @@ fn record_aware_route_candidate(
         owner: target.owner,
         breadcrumb: target.breadcrumb,
         continuation: None,
+        accelerator: None,
     }
 }
 
@@ -187,12 +188,21 @@ pub(super) fn route_scope_at(
     })
 }
 
+/// A scoped route menu plus its whole pre-filter domain. Auto-apply proves
+/// uniqueness against `domain`, never against the visible rows.
+pub(super) struct ScopedRouteMenu {
+    pub(super) candidates: Candidates,
+    /// Every stem in the scope (routes without a trailing `/`), in scan
+    /// order, before the query filters or ranks anything.
+    pub(super) domain: Vec<String>,
+}
+
 /// Kind-scoped `@<digit>` route rows from the warm completion inventory.
 pub(super) fn scoped_route_candidates(
     bob_dir: &Path,
     kind: RouteScopeKind,
     query: &str,
-) -> Result<Candidates, CompleteError> {
+) -> Result<ScopedRouteMenu, CompleteError> {
     let inventory = capture_targets::scan_completion_route_inventory(
         bob_dir,
         kind == RouteScopeKind::Prose,
@@ -200,66 +210,89 @@ pub(super) fn scoped_route_candidates(
     if !inventory.report.issues.is_empty() {
         return Err(CompleteError::io(inventory.report.issue_summary()));
     }
-    let rows = match kind {
-        RouteScopeKind::Album => rank_scoped_targets(
-            inventory
-                .report
-                .targets
+    let scoped_targets =
+        |targets: Vec<capture_targets::CaptureTarget>,
+         wanted: capture_targets::CaptureTargetKind| {
+            let targets = targets
                 .into_iter()
-                .filter(|target| {
-                    target.kind == capture_targets::CaptureTargetKind::Record
-                })
-                .collect(),
-            query,
-        )
-        .into_iter()
-        .map(|(target, match_kind)| {
-            let mut row = record_aware_route_candidate(target, match_kind);
-            row.replacement.clone_from(&row.route);
-            row
-        })
-        .collect(),
-        RouteScopeKind::Notebook => rank_scoped_targets(
-            inventory
-                .report
-                .targets
+                .filter(|target| target.kind == wanted)
+                .collect::<Vec<_>>();
+            let domain = targets
+                .iter()
+                .map(|target| route_stem(&target.route).to_string())
+                .collect::<Vec<_>>();
+            (targets, domain)
+        };
+    let (domain, rows) = match kind {
+        RouteScopeKind::Album => {
+            let (targets, domain) = scoped_targets(
+                inventory.report.targets,
+                capture_targets::CaptureTargetKind::Record,
+            );
+            let rows = rank_scoped_targets(targets, query)
                 .into_iter()
-                .filter(|target| {
-                    target.kind == capture_targets::CaptureTargetKind::Notebook
+                .map(|(target, match_kind)| {
+                    let mut row =
+                        record_aware_route_candidate(target, match_kind);
+                    row.replacement.clone_from(&row.route);
+                    row
                 })
-                .collect(),
-            query,
-        )
-        .into_iter()
-        .map(|(target, match_kind)| {
-            record_aware_route_candidate(target, match_kind)
-        })
-        .collect(),
-        RouteScopeKind::Prose => rank_scoped_prose(inventory.prose, query)
-            .into_iter()
-            .map(|(target, match_kind)| RouteCandidate {
-                replacement: format!("{}#", target.route),
-                route: target.route,
-                label: target.label,
-                kind: RouteCandidateKind::Prose,
-                status: None,
-                match_kind,
-                emoji: None,
-                count: None,
-                record_type: None,
-                title: None,
-                summary: None,
-                owner: None,
-                breadcrumb: None,
-                continuation: None,
-            })
-            .collect(),
+                .collect();
+            (domain, rows)
+        }
+        RouteScopeKind::Notebook => {
+            let (targets, domain) = scoped_targets(
+                inventory.report.targets,
+                capture_targets::CaptureTargetKind::Notebook,
+            );
+            let rows = rank_scoped_targets(targets, query)
+                .into_iter()
+                .map(|(target, match_kind)| {
+                    record_aware_route_candidate(target, match_kind)
+                })
+                .collect();
+            (domain, rows)
+        }
+        RouteScopeKind::Prose => {
+            let domain = inventory
+                .prose
+                .iter()
+                .map(|target| route_stem(&target.route).to_string())
+                .collect();
+            let rows = rank_scoped_prose(inventory.prose, query)
+                .into_iter()
+                .map(|(target, match_kind)| RouteCandidate {
+                    replacement: format!("{}#", target.route),
+                    route: target.route,
+                    label: target.label,
+                    kind: RouteCandidateKind::Prose,
+                    status: None,
+                    match_kind,
+                    emoji: None,
+                    count: None,
+                    record_type: None,
+                    title: None,
+                    summary: None,
+                    owner: None,
+                    breadcrumb: None,
+                    continuation: None,
+                    accelerator: None,
+                })
+                .collect();
+            (domain, rows)
+        }
     };
-    Ok(Candidates::Route(rows))
+    Ok(ScopedRouteMenu {
+        candidates: Candidates::Route(rows),
+        domain,
+    })
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum ScopeMatchTier {
+/// Rule-B ranking tier of one scoped stem for one query. Only `Exact`,
+/// `Prefix`, and `Segment` count as matches; `Substring` rows are shown for
+/// discoverability but never prove uniqueness.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ScopeMatchTier {
     Exact,
     Prefix,
     Segment,
@@ -275,14 +308,29 @@ impl ScopeMatchTier {
             Self::Substring => "substring",
         }
     }
+
+    /// Whether this tier is a rule-B match (anything but substring).
+    pub(super) fn is_rule_b(self) -> bool {
+        self != Self::Substring
+    }
 }
 
-fn route_stem(route: &str) -> &str {
+pub(super) fn route_stem(route: &str) -> &str {
     route.trim_end_matches('/')
 }
 
+/// `query_lower` must already be lowercase.
 fn scope_match_tier(stem: &str, query_lower: &str) -> Option<ScopeMatchTier> {
-    let stem_lower = stem.to_lowercase();
+    scope_match_tier_lower(&stem.to_lowercase(), query_lower)
+}
+
+/// Rule-B tier of an already-lowercased stem. Menu ranking and route-scope
+/// auto-apply share this one rule, so a row's `match_kind` always agrees
+/// with whether it competes for uniqueness.
+pub(super) fn scope_match_tier_lower(
+    stem_lower: &str,
+    query_lower: &str,
+) -> Option<ScopeMatchTier> {
     if stem_lower == query_lower {
         return Some(ScopeMatchTier::Exact);
     }

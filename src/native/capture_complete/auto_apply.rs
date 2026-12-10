@@ -1,13 +1,19 @@
 //! Bob-proved unique-prefix expansion for capture completion rows.
 
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, path::Path};
 
-use super::model::{AutoApply, AutoApplyPeel, Candidates};
+use super::{
+    candidates::{route_stem, scope_match_tier_lower, ScopeMatchTier},
+    model::{
+        AutoApply, AutoApplyPeel, Candidates, RouteCandidate,
+        RouteCandidateKind,
+    },
+};
 use crate::native::{
     capture_language::selector_slug,
     capture_language::{
-        self, CompletionContext, CompletionField, EditorItemParse,
-        EditorParseOptions, EqualsToken, SpanKind,
+        self, CompletionContext, CompletionField, EditorItemParse, EditorMode,
+        EditorParseOptions, EqualsToken, Need, RouteScopeKind, SpanKind,
     },
     capture_pomodoros::{PomodoroScan, PomodoroState},
     plan_budget::normalize_component,
@@ -257,6 +263,395 @@ pub(super) fn decorate(
         },
         overtype,
     })
+}
+
+/// The configured `@<digit>` scope behind a scoped route menu, plus the
+/// facts rule-B expansion proves against.
+pub(super) struct RouteScopeExpansion<'a> {
+    pub(super) bob_dir: &'a Path,
+    /// The configured digit, as typed after `@`.
+    pub(super) key: &'a str,
+    pub(super) kind: RouteScopeKind,
+    /// Every stem in the scope before the query filters anything, so a
+    /// competitor the menu would not show still blocks expansion.
+    pub(super) domain: &'a [String],
+    /// `capture.route_scope_expand: unique`.
+    pub(super) expand_unique: bool,
+}
+
+/// Route-scope sibling of [`decorate`] (rule B). Adds each scoped row's
+/// `accelerator` and returns a proposal only when the typed query is a
+/// word-boundary match (stem prefix or `_`/`-` segment prefix) of exactly
+/// one stem in the scope's full domain and Bob's editor parser proves that
+/// the row's replacement lands on that destination. The scope deliberately
+/// changes the item's mode, so this proof replaces the type rule's
+/// mode-equality check. Route scopes have no lead.
+pub(super) fn decorate_route_scope(
+    candidates: &mut Candidates,
+    scope: &RouteScopeExpansion<'_>,
+    context: CompletionContext,
+    raw_text: &str,
+    cursor: usize,
+    field: &CompletionField,
+    editor_item: Option<&EditorItemParse>,
+    options: &EditorParseOptions<'_>,
+) -> Option<AutoApply> {
+    if !eligible_route_scope(context, scope)
+        || !expandable_field(raw_text, cursor, field, true)
+    {
+        return None;
+    }
+    let Candidates::Route(rows) = candidates else {
+        return None;
+    };
+    let domain = scope
+        .domain
+        .iter()
+        .map(|stem| (stem.as_str(), stem.to_lowercase()))
+        .collect::<Vec<_>>();
+    let prove = |row: &RouteCandidate| {
+        scope_destination_is_proved(
+            raw_text,
+            field.replacement,
+            scope,
+            row,
+            editor_item,
+            options,
+        )
+    };
+
+    let mut context_proof = None;
+    let proposal = scope_proposal(raw_text, cursor, field, scope, &domain)
+        .and_then(|(stem, tier, query_chars)| {
+            let index = rows.iter().position(|row| {
+                scoped_row_kind(row.kind, scope.kind)
+                    && route_stem(&row.route) == stem
+            })?;
+            let proved = prove(&rows[index]);
+            context_proof = Some(proved);
+            proved.then_some((index, stem, tier, query_chars))
+        });
+
+    // Accelerators prove uniqueness per row. Every row of one scope has the
+    // same kind and replacement shape and shares this item's context, and
+    // the scan that built the domain already classified each stem, so one
+    // destination proof (the proposal's, else the first hinted row's)
+    // stands for the menu. That keeps a bare `@2` from reading every
+    // notebook per keystroke; the proposal itself is always proved for its
+    // own row.
+    for row in rows.iter_mut() {
+        if !scoped_row_kind(row.kind, scope.kind) {
+            continue;
+        }
+        let Some(accelerator) =
+            shortest_scope_query(route_stem(&row.route), &domain)
+        else {
+            continue;
+        };
+        if !capture_language::is_route_token(&format!(
+            "{}{accelerator}",
+            scope.key
+        )) {
+            continue;
+        }
+        if *context_proof.get_or_insert_with(|| prove(row)) {
+            row.accelerator = Some(accelerator);
+        }
+    }
+
+    let (index, stem, tier, query_chars) = proposal?;
+    let (peel_text, peel_cursor) = peel(raw_text, cursor, field.replacement)?;
+    // Only a notebook row reached by a stem prefix absorbs the letters the
+    // user keeps typing; album and prose rows open a menu whose query those
+    // letters become, and a segment match has no contiguous remainder.
+    let overtype = (scope.kind == RouteScopeKind::Notebook
+        && tier == ScopeMatchTier::Prefix)
+        .then(|| stem.chars().skip(query_chars).collect::<String>())
+        .filter(|rest| !rest.is_empty());
+    Some(AutoApply {
+        index,
+        peel: AutoApplyPeel {
+            text: peel_text,
+            cursor_after: peel_cursor,
+        },
+        overtype,
+    })
+}
+
+/// The unique domain stem the typed scope query selects, with its tier and
+/// the query's length in characters. The whole token must sit before the
+/// caret (`@1z` with the caret after `z`); a bare digit or a caret inside
+/// the token never expands.
+fn scope_proposal<'a>(
+    raw_text: &str,
+    cursor: usize,
+    field: &CompletionField,
+    scope: &RouteScopeExpansion<'_>,
+    domain: &[(&'a str, String)],
+) -> Option<(&'a str, ScopeMatchTier, usize)> {
+    let typed = raw_text.get(field.replacement.0..field.replacement.1)?;
+    if cursor != field.replacement.1 || typed != field.query {
+        return None;
+    }
+    let query = field.query.strip_prefix(scope.key)?;
+    if query.is_empty() {
+        return None;
+    }
+    let (stem, tier) = unique_scope_match(domain, &query.to_lowercase())?;
+    Some((stem, tier, query.chars().count()))
+}
+
+/// Route scopes expand only in the `route` context, and only when the
+/// vault opted in with `capture.route_scope_expand: unique`. This is a
+/// separate predicate from the type rule's [`eligible_context`].
+fn eligible_route_scope(
+    context: CompletionContext,
+    scope: &RouteScopeExpansion<'_>,
+) -> bool {
+    context == CompletionContext::Route && scope.expand_unique
+}
+
+fn scoped_row_kind(row: RouteCandidateKind, scope: RouteScopeKind) -> bool {
+    matches!(
+        (scope, row),
+        (RouteScopeKind::Album, RouteCandidateKind::Record)
+            | (RouteScopeKind::Notebook, RouteCandidateKind::Notebook)
+            | (RouteScopeKind::Prose, RouteCandidateKind::Prose)
+    )
+}
+
+/// The one domain stem a nonempty lowercase query word-boundary matches,
+/// with its tier. Substring-only rows never count; a second match makes
+/// the query ambiguous, so an exact stem that also prefixes another stem
+/// (`vim` and `vim_plugins`) never expands.
+fn unique_scope_match<'a>(
+    domain: &[(&'a str, String)],
+    query_lower: &str,
+) -> Option<(&'a str, ScopeMatchTier)> {
+    if query_lower.is_empty() {
+        return None;
+    }
+    let mut found = None;
+    for (stem, stem_lower) in domain {
+        let Some(tier) = scope_match_tier_lower(stem_lower, query_lower)
+            .filter(|tier| tier.is_rule_b())
+        else {
+            continue;
+        };
+        if found.is_some() {
+            return None;
+        }
+        found = Some((*stem, tier));
+    }
+    found
+}
+
+/// Shortest query that uniquely selects `stem` under rule B. Candidates are
+/// the stem's prefixes and each `_`/`-` segment's prefixes; shorter wins,
+/// then a stem prefix, then the leftmost segment. Queries starting with a
+/// digit are skipped because `@<digit><digit>` is not a scope.
+fn shortest_scope_query(
+    stem: &str,
+    domain: &[(&str, String)],
+) -> Option<String> {
+    let stem_lower = stem.to_lowercase();
+    let starts = std::iter::once(0)
+        .chain(
+            stem_lower
+                .char_indices()
+                .filter(|(_, ch)| matches!(ch, '_' | '-'))
+                .map(|(index, ch)| index + ch.len_utf8()),
+        )
+        .filter(|start| *start < stem_lower.len())
+        .collect::<Vec<_>>();
+    let longest = stem_lower.chars().count();
+    for length in 1..=longest {
+        for start in &starts {
+            let Some(rest) = stem_lower.get(*start..) else {
+                continue;
+            };
+            if *start > 0 && rest.starts_with(['_', '-']) {
+                continue;
+            }
+            let query = rest.chars().take(length).collect::<String>();
+            if query.chars().count() < length
+                || query.starts_with(|ch: char| ch.is_ascii_digit())
+            {
+                continue;
+            }
+            if unique_scope_match(domain, &query)
+                .is_some_and(|(unique, _)| unique == stem)
+            {
+                return Some(query);
+            }
+        }
+    }
+    None
+}
+
+/// A8 destination proof. The scope token at `range` (after its `@`) must
+/// carry this scope's `route_scope` span. Reparsing with the row's
+/// replacement applied must leave no `route_scope` on the item, resolve
+/// its route to the selected row in that kind's form (an album
+/// `record_route` on `dir/`, a notebook note route, or a prose route plus
+/// `#`), and gain no diagnostic and no need beyond that destination's
+/// expected ones (a record title, a notebook note, or a section).
+fn scope_destination_is_proved(
+    before_text: &str,
+    range: (usize, usize),
+    scope: &RouteScopeExpansion<'_>,
+    row: &RouteCandidate,
+    supplied_before: Option<&EditorItemParse>,
+    options: &EditorParseOptions<'_>,
+) -> bool {
+    let Some(original) = before_text.get(range.0..range.1) else {
+        return false;
+    };
+    if row.replacement == original || !scoped_row_kind(row.kind, scope.kind) {
+        return false;
+    }
+    let Some(marker_start) = range.0.checked_sub(1) else {
+        return false;
+    };
+    if before_text.as_bytes().get(marker_start) != Some(&b'@') {
+        return false;
+    }
+    let before_parse;
+    let before_item = if let Some(item) = supplied_before {
+        item
+    } else {
+        before_parse =
+            capture_language::parse_for_editor_with(before_text, options);
+        let Some(item) = before_parse
+            .items
+            .iter()
+            .find(|item| item.start <= range.0 && range.1 <= item.end)
+        else {
+            return false;
+        };
+        item
+    };
+    let carries_scope = before_item.spans.iter().any(|span| {
+        span.kind == SpanKind::RouteScope
+            && span.start == marker_start
+            && span.end == range.1
+            && span.key.as_deref() == Some(scope.key)
+    });
+    if !carries_scope {
+        return false;
+    }
+    let Some(after_text) = splice(before_text, range, &row.replacement) else {
+        return false;
+    };
+    let applied_end = range.0 + row.replacement.len();
+    // Reparse the way `capture-parse` would see the expanded draft: the
+    // destination's own route policy comes from that draft, so only the one
+    // selected album or notebook is read.
+    let record_policy;
+    let notebook_policy;
+    let mut after_options = *options;
+    match scope.kind {
+        RouteScopeKind::Album => {
+            record_policy =
+                crate::native::capture_record::record_policy_for_rewrite_draft(
+                    scope.bob_dir,
+                    &after_text,
+                );
+            after_options.record_policy = Some(&record_policy);
+        }
+        RouteScopeKind::Notebook => {
+            notebook_policy =
+                crate::native::capture_notebooks::notebook_policy_for_draft(
+                    scope.bob_dir,
+                    &after_text,
+                );
+            after_options.notebook_policy = Some(&notebook_policy);
+        }
+        RouteScopeKind::Prose => {}
+    }
+    let after_parse =
+        capture_language::parse_for_editor_with(&after_text, &after_options);
+    let Some(after_item) = after_parse
+        .items
+        .iter()
+        .find(|item| item.index == before_item.index)
+    else {
+        return false;
+    };
+    let stem = route_stem(&row.route);
+    if after_item
+        .spans
+        .iter()
+        .any(|span| span.kind == SpanKind::RouteScope)
+        || !after_item
+            .route
+            .as_deref()
+            .is_some_and(|route| route.eq_ignore_ascii_case(stem))
+    {
+        return false;
+    }
+    let (lands, expected_needs): (bool, &[Need]) = match scope.kind {
+        RouteScopeKind::Album => (
+            after_item.mode == EditorMode::RecordNote
+                && after_item.spans.iter().any(|span| {
+                    span.kind == SpanKind::RecordRoute
+                        && span.start == marker_start
+                        && span.end == applied_end
+                }),
+            &[Need::RecordTitle],
+        ),
+        RouteScopeKind::Notebook => (
+            after_item.mode == EditorMode::NotebookNote,
+            &[Need::NotebookNote],
+        ),
+        RouteScopeKind::Prose => (
+            row.replacement.ends_with('#')
+                && after_text.as_bytes().get(applied_end.wrapping_sub(1))
+                    == Some(&b'#')
+                && after_item.spans.iter().any(|span| {
+                    span.kind == SpanKind::Route
+                        && span.start == marker_start
+                        && span.end + 1 == applied_end
+                })
+                && after_item
+                    .needs
+                    .iter()
+                    .any(|need| matches!(need, Need::Section | Need::ListItem)),
+            &[Need::Section, Need::ListItem],
+        ),
+    };
+    if !lands
+        || after_item.needs.iter().any(|need| {
+            !before_item.needs.contains(need) && !expected_needs.contains(need)
+        })
+    {
+        return false;
+    }
+    let before_codes = before_item
+        .diagnostics
+        .iter()
+        .map(|diagnostic| diagnostic.code)
+        .collect::<BTreeSet<_>>();
+    after_item.diagnostics.iter().all(|diagnostic| {
+        before_codes.contains(diagnostic.code)
+            || awaits_first_notebook_note(scope.kind, after_item, diagnostic)
+    })
+}
+
+/// A lone `@notebook` header with nothing after it yet parses as a task
+/// list and reports `notebook_holds_no_tasks`; typing the note text clears
+/// it. That is the parser's spelling of "needs a note", the notebook
+/// destination's expected next step, not a new problem the expansion made.
+fn awaits_first_notebook_note(
+    kind: RouteScopeKind,
+    item: &EditorItemParse,
+    diagnostic: &capture_language::Diagnostic,
+) -> bool {
+    kind == RouteScopeKind::Notebook
+        && diagnostic.code == "notebook_holds_no_tasks"
+        && item.body.trim().is_empty()
+        && item.sub_bullets.is_empty()
+        && item.list.as_ref().is_some_and(|list| list.count == 0)
 }
 
 fn eligible_context(context: CompletionContext) -> bool {

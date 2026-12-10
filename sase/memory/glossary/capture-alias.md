@@ -23,6 +23,8 @@ key. The aliases:
   completion (`.` → `@`, `.eat/` → `@eat/`). Only spaces or tabs may follow
   it on that line; a continuation line or a dot before title text stays
   literal.
+  Typed `.1z` therefore reaches a configured [[route-scope]] as `@1z` with no new
+  alias rule; a pasted `.1z` stays literal.
 - `.` → `&` and `;` → `*` after text or a marker and a space or tab, where a bare `&` /
   `*` opens the Depends On / Blocks picker; once the item is routed, `.` gives `&`
   wherever Depends On opens (`Buy milk @foo:bar .` → `Buy milk @foo:bar &`;

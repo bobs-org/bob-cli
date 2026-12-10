@@ -931,7 +931,7 @@ scope grammar. To route a literal digit-leading note from the CLI, use
 
 `capture.route_scope_expand` accepts `off` or `unique` and defaults to `off`.
 The unique setting opts into Bob-proved rule-B expansion among scoped route
-rows; see [capture completion](#bob-capture-complete).
+rows; see [Route scope expansion](#route-scope-expansion) below.
 
 With the caret in a `route_scope` span, `bob capture-complete` answers in the
 `route` context from that kind's domain: albums are `capture-targets` record
@@ -943,6 +943,60 @@ menu; a notebook inserts the stem; a prose row (`kind: "prose"`) inserts
 `stem#` and opens the section menu. The response adds
 `route_scope: {key, kind, label}` (`Albums`, `Notebooks`, or `Prose notes`).
 An empty domain or match set returns that object with zero rows.
+
+#### Route scope expansion
+
+With `capture.route_scope_expand: unique`, `bob capture-complete` can add the
+same additive `auto_apply` proposal that
+[configured types](#typing-tasks-with-type) use, under a sibling rule (rule
+B). A query *matches* a scoped row when, ignoring case, it is a prefix of the
+row's stem (the route without a trailing `/`) or of one of the stem's `_`- or
+`-`-delimited segments. Substring rows are still listed, but they never count
+as matches. Bob proposes a row only when all of these hold:
+
+- The caret ends the scope token and the query after the digit is nonempty,
+  unquoted, and unescaped. A bare `@1` never expands.
+- Exactly one stem in the scope's whole domain matches. Bob counts the full
+  domain, not the visible rows, so a competitor a client would not show
+  still blocks the expansion. An exact stem that also starts another stem
+  (`vim` and `vim_plugins`) stays a menu; Tab or Return accepts its first
+  row.
+- Reparsing the draft with that row's replacement removes the `route_scope`,
+  resolves the route to that row in its kind's form (an album `record_route`
+  on `dir/`, a notebook note route, or a prose route plus `#`), and adds no
+  diagnostic and no need beyond that destination's next step: a record
+  title, a note, or a section. A lone `@notebook` header's
+  `notebook_holds_no_tasks` counts as waiting for its note. A typed task
+  such as `#fix Title @1z` therefore stays a menu.
+
+The proposal's `peel` restores the scope token minus its last character
+(`@1z` peels to `@1`). `overtype` holds the rest of the stem only for a
+notebook row reached by a stem prefix (`@2py` gives `@python` with
+`overtype: "thon"`). It is `null` for album and prose rows, which open a
+menu that the next letters filter, and for segment matches. Route-scope
+proposals have no lead. Each scoped row can carry `accelerator`: the
+shortest rule-B query that selects only that row. Shorter queries win, then
+a stem prefix, then the leftmost segment; queries that start with a digit
+are skipped because `@<digit><digit>` is not a scope. Clients underline it
+where it begins: at the stem start, or else at the first segment that starts
+with it. Accelerators are omitted when the item cannot take that kind of
+destination.
+
+With albums `sase_blog_zettel` and `subscriptions`, notebooks `python`,
+`vim`, and `vim_plugins`, and the prose note `sase_blog_contents`:
+
+| Typed | Result |
+| --- | --- |
+| `@1` | Album menu; never expands |
+| `@1z`, `@1sa` | `@sase_blog_zettel/`, then the record menu |
+| `@1s` | Menu: both albums match |
+| `@2py` | `@python` |
+| `@2vim` | Menu: `vim` (exact) and `vim_plugins` |
+| `@3s` | `@sase_blog_contents#`, then the section menu |
+| `@10` | Ordinary route query |
+
+Type expansion (`#f`) is unchanged, and with the setting off or unset no
+route-scope response carries `auto_apply` or `accelerator`.
 
 ### Multi-item capture
 
@@ -11648,7 +11702,9 @@ Shell completion puts these rows in the `task types` group. `bob capture Fix it
 #<TAB>` offers the configured type vocabulary.
 
 Capture completion can also prove a configured-type prefix for `task_type`,
-`pomodoro_start_name`, and `pomodoro_past_name`. It adds `auto_apply` only
+`pomodoro_start_name`, and `pomodoro_past_name`. Configured `@<digit>` route
+scopes use a sibling word-boundary rule in the `route` context; see
+[Route scope expansion](#route-scope-expansion). It adds `auto_apply` only
 when the nonempty query before the caret is one unquoted, unescaped component,
 uniquely prefixes exactly one configured type (hidden types count as
 competitors but cannot be selected), and the visible candidate's existing

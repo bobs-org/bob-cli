@@ -696,6 +696,7 @@ fn build_result_inner(
     let mut note_goto = None;
     let mut auto_configured_types = None;
     let mut auto_today_names = Vec::new();
+    let mut scope_domain = None;
     let (mut candidates, mut warnings) = match field.context {
         CompletionContext::Route => {
             let reference_item = editor_item.as_ref().is_some_and(|item| {
@@ -707,11 +708,13 @@ fn build_result_inner(
                 )
             });
             let candidates = if let Some(scope) = route_scope.as_ref() {
-                scoped_route_candidates(
+                let menu = scoped_route_candidates(
                     bob_dir,
                     scope.kind,
                     scoped_route_query(&field.query, &scope.key),
-                )?
+                )?;
+                scope_domain = Some(menu.domain);
+                menu.candidates
             } else {
                 route_candidates(bob_dir, &field.query, reference_item)?
             };
@@ -1388,17 +1391,35 @@ fn build_result_inner(
         );
     }
 
-    let auto_apply = super::auto_apply::decorate(
-        &mut candidates,
-        auto_configured_types.as_deref(),
-        &auto_today_names,
-        field.context,
-        raw_text,
-        cursor,
-        &field,
-        editor_item.as_ref(),
-        &editor_options,
-    );
+    let auto_apply = match (route_scope.as_ref(), scope_domain.as_deref()) {
+        (Some(scope), Some(domain)) => super::auto_apply::decorate_route_scope(
+            &mut candidates,
+            &super::auto_apply::RouteScopeExpansion {
+                bob_dir,
+                key: &scope.key,
+                kind: scope.kind,
+                domain,
+                expand_unique: route_scope_config.expand_unique,
+            },
+            field.context,
+            raw_text,
+            cursor,
+            &field,
+            editor_item.as_ref(),
+            &editor_options,
+        ),
+        _ => super::auto_apply::decorate(
+            &mut candidates,
+            auto_configured_types.as_deref(),
+            &auto_today_names,
+            field.context,
+            raw_text,
+            cursor,
+            &field,
+            editor_item.as_ref(),
+            &editor_options,
+        ),
+    };
 
     let drawer_target = if field.context == CompletionContext::Drawer {
         bullet

@@ -1,4 +1,5 @@
-//! Configured route-scope parse and unresolved-capture refusal.
+//! Configured route-scope parse, unresolved-capture refusal, and rule-B
+//! unique expansion in `capture-complete`.
 
 use crate::support::*;
 use std::fs;
@@ -81,4 +82,100 @@ fn dry_run_refuses_unresolved_route_scope_without_writing() {
         0,
         "an unresolved scope must not create a note"
     );
+}
+
+fn expanding_scope_vault(
+    temp: &TempDir,
+) -> (std::path::PathBuf, std::path::PathBuf) {
+    let vault = route_scope_vault(temp);
+    write_file(&vault.join("body.md"), "---\ntype: [[area]]\n---\n");
+    for (stem, noun) in [
+        ("sase_blog_zettel", "zettel"),
+        ("subscriptions", "subscription"),
+    ] {
+        write_file(
+            &vault.join(format!("{stem}.md")),
+            &format!(
+                "---\nparent: \"[[body]]\"\ntype: [[album]]\nrecord: {{noun: {noun}}}\n---\n# {stem}\n"
+            ),
+        );
+    }
+    write_file(
+        &vault.join("python.md"),
+        "---\nparent: \"[[body]]\"\ntype: \"[[notebook]]\"\n---\n\n# **Python**\n",
+    );
+    let config = temp.path().join("bob-config.yml");
+    write_file(
+        &config,
+        concat!(
+            "capture:\n",
+            "  route_scopes:\n",
+            "    1: album\n",
+            "    2: notebook\n",
+            "  route_scope_expand: unique\n",
+        ),
+    );
+    (vault, config)
+}
+
+fn scope_complete(
+    temp: &TempDir,
+    vault: &std::path::Path,
+    config: &std::path::Path,
+    draft: &str,
+) -> serde_json::Value {
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(vault)
+        .arg("-c")
+        .arg(draft.len().to_string())
+        .arg("-f")
+        .arg("json")
+        .env("BOB_CONFIG_FILE", config)
+        .env("XDG_CACHE_HOME", temp.path().join("cache"))
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("capture-complete");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
+}
+
+#[test]
+fn capture_complete_proposes_unique_album_scope_expansion() {
+    let temp = TempDir::new("bob-cli-route-scope-expand");
+    let (vault, config) = expanding_scope_vault(&temp);
+
+    let json = scope_complete(&temp, &vault, &config, "@1z");
+    assert_eq!(json["context"], "route");
+    assert_eq!(
+        json["route_scope"],
+        serde_json::json!({"key": "1", "kind": "album", "label": "Albums"})
+    );
+    assert_eq!(
+        json["auto_apply"],
+        serde_json::json!({
+            "index": 0,
+            "peel": {"text": "1", "cursor_after": 2},
+            "overtype": null
+        }),
+        "{json}"
+    );
+    let row = &json["candidates"][0];
+    assert_eq!(row["replacement"], "sase_blog_zettel/");
+    assert_eq!(row["accelerator"], "b");
+    assert_eq!(row["continuation"]["cursor"], 18);
+
+    let notebook = scope_complete(&temp, &vault, &config, "@2py");
+    assert_eq!(notebook["auto_apply"]["overtype"], "thon", "{notebook}");
+    assert_eq!(
+        notebook["auto_apply"]["peel"],
+        serde_json::json!({"text": "2p", "cursor_after": 3})
+    );
+
+    for menu in ["@1", "@1s"] {
+        let json = scope_complete(&temp, &vault, &config, menu);
+        assert!(json.get("auto_apply").is_none(), "{menu}: {json}");
+    }
 }

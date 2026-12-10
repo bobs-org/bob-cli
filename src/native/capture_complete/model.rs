@@ -71,6 +71,10 @@ pub(super) struct RouteCandidate {
     /// Follow-up request after accepting this record route.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) continuation: Option<CandidateContinuation>,
+    /// Shortest rule-B query that would auto-apply this scoped row, present
+    /// only on `@<digit>` route-scope menus with `route_scope_expand: unique`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) accelerator: Option<String>,
 }
 
 /// Cursor and request kind a client should use after accepting a candidate.

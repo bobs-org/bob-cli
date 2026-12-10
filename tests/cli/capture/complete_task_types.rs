@@ -269,6 +269,30 @@ fn unconfigured_or_hidden_accelerators_do_not_claim_queries() {
 }
 
 #[test]
+fn route_scope_config_leaves_type_expansion_byte_identical() {
+    let temp = TempDir::new("bob-cli-complete-task-types-route-scopes");
+    let (vault, config) = leads_fixture(temp.path());
+    let scoped = temp.path().join("scoped-config.yml");
+    let mut text = fs::read_to_string(&config).expect("read config");
+    text.push_str(concat!(
+        "  route_scopes:\n",
+        "    1: album\n",
+        "    2: notebook\n",
+        "    3: prose\n",
+        "  route_scope_expand: unique\n",
+    ));
+    write_file(&scoped, &text);
+    for draft in ["#f", "#w", "@dev #", "@dev #fixu", "Fix it #b"] {
+        let plain = complete_end(temp.path(), &vault, &config, draft);
+        let with_scopes = complete_end(temp.path(), &vault, &scoped, draft);
+        assert_eq!(plain, with_scopes, "{draft}");
+    }
+    let f = complete_end(temp.path(), &vault, &scoped, "#w");
+    assert!(f.get("auto_apply").is_some(), "{f}");
+    assert!(f.get("route_scope").is_none(), "{f}");
+}
+
+#[test]
 fn unique_type_expansion_rows_keep_their_configured_leads() {
     let temp = TempDir::new("bob-cli-complete-task-types-auto-apply-leads");
     let (vault, config) = leads_fixture(temp.path());

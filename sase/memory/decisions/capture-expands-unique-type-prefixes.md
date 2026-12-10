@@ -4,6 +4,7 @@ metadata:
   superseded_by:
     - decisions:capture-type-expansion-types-the-lead
     - decisions:type-accelerators-claim-one-letter
+    - decisions:route-scopes-expand-unique-word-boundary-matches
   requested: project
   aliases:
     - configured type prefix expansion
@@ -50,7 +51,10 @@ Superseded in part: the lead clause (marker-only expansion, Tab-for-lead,
 Return grace, and the rejected expand-with-lead) is retired by
 [[decisions:capture-type-expansion-types-the-lead]]. The prefix-only target
 clause and shortest-prefix `accelerator` clause are retired by
-[[decisions:type-accelerators-claim-one-letter]].
+[[decisions:type-accelerators-claim-one-letter]]. The "only for
+`task_type`, `pomodoro_start_name`, and `pomodoro_past_name`" clause no longer
+covers configured `@<digit>` route scopes, which expand under the sibling
+[[decisions:route-scopes-expand-unique-word-boundary-matches]].
 
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact

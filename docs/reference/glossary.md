@@ -368,6 +368,8 @@ key. The aliases:
   completion (`.` → `@`, `.eat/` → `@eat/`). Only spaces or tabs may follow
   it on that line; a continuation line or a dot before title text stays
   literal.
+  Typed `.1z` therefore reaches a configured [Route Scope](#route-scope) as `@1z` with no new
+  alias rule; a pasted `.1z` stays literal.
 - `.` → `&` and `;` → `*` after text or a marker and a space or tab, where a bare `&` /
   `*` opens the Depends On / Blocks picker; once the item is routed, `.` gives `&`
   wherever Depends On opens (`Buy milk @foo:bar .` → `Buy milk @foo:bar &`;
@@ -1511,6 +1513,25 @@ recurring, checklist, closed, and unblock-tickler keeps never prompt and never
 write it; deferrals and rewords stay in the [Schedule Log](#schedule-log). `bob capture`,
 Rust, hooks, randomize, and seed never write it. There is no backfill: keeps
 before rollout leave no entries. See [Task Decay Is One Ladder](../develop/decisions.md#task-decay-is-one-ladder).
+
+### Route Scope {#route-scope}
+
+*Aliases: scope digit.*
+
+A configured `@<digit>` token in an ordinary [Capture](#capture) route slot that narrows the
+route menu to one note kind. `capture.route_scopes` maps single digits `1`–`9` to
+`album`, `notebook`, or `prose`; with `1: album`, `@1` lists only [Album Note](#album-note)
+routes, a notebook digit lists only [Notebook](#notebook) routes, and a prose digit lists only
+root [Prose Note](#prose-note) routes (accepting one inserts `stem#` and opens its section menu).
+A digit is a scope only when it is configured and the next character is not a digit,
+so `@10` and `@2024` stay ordinary routes; `@@`, `x@2`, and `@route:id` are never
+scopes. A scope is not a destination: `bob capture` refuses an unresolved one
+(`route_scope_unresolved`) with zero writes, so pick a row from its menu, or use
+`--route` for a literal digit-leading route. With `capture.route_scope_expand:
+unique`, a query that word-boundary matches exactly one stem expands at once (`@1z` →
+`@sase_blog_zettel/`), per [Route Scopes Expand Unique Word-Boundary Matches](../develop/decisions.md#route-scopes-expand-unique-word-boundary-matches).
+Typing `.` at an empty item start reaches a scope through the existing
+[Capture Alias](#capture-alias) (`.1z`). See bob-cli `docs/capture.md` "Route scopes".
 
 ### Schedule Log {#schedule-log}
 
