@@ -36,7 +36,7 @@ fn capture_parse_reports_configured_route_scope() {
     assert_success(&output);
     let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
         .expect("capture-parse JSON");
-    assert_eq!(json["grammar"], 47);
+    assert_eq!(json["grammar"], 48);
     assert_eq!(json["mode"], "incomplete");
     assert_eq!(json["needs"], serde_json::json!(["route"]));
     assert!(json["spans"].as_array().unwrap().iter().any(|span| {
