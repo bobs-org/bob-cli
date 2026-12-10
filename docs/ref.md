@@ -10,7 +10,8 @@ into their metadata, annotations, notes, and tasks. `bob ref code` reads
 the saved Markdown source and exact render-time code blocks without
 rerendering. `bob ref links` reads the recorded URI links from the same
 store. `bob ref today`
-links a reference's v2 reading task under today's Pomodoro. `find`,
+links a reference's v2 reading task (a book's current chapter) under
+today's Pomodoro. `find`,
 `list`, `show`, `code`, and `links` are read-only; `find -i` also reads
 intake PDF markers. `bob ref today --dry-run` plans without writing.
 `bob ref rename` renames
@@ -42,7 +43,7 @@ frontmatter.
 | Copy or inspect a recorded link | `bob ref links <REF> [N]` | Read exact URL bytes, a link catalog, or Markdown forms |
 | Backfill or adopt saved sources | `bob ref attach-source [-s <PATH>]... [-d] [REF]...` | Adopt verified orphan render-time stores, then search for Markdown candidates when requested |
 | Add links to older saved-source catalogs | `bob ref recatalog [REF]... [-d]` | Record links and map pages from existing PDF annotations |
-| Read a reference today | `bob ref today <REF> [-p NAME]` | Set its reading task Next and link it under today's Pomodoro |
+| Read a reference today | `bob ref today <REF> [-p NAME]` | Set its reading task (a book's current chapter) Next and link it under today's Pomodoro |
 | Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task, or transplant a closed archived one into the destination archive, and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
@@ -66,7 +67,9 @@ repair an existing id/stem mismatch.
 
 A single Audible book URL follows the browserless audiobook route: `bob ref
 create` prints a Book Dossier from public catalog and chapter metadata, then
-files the PDF, `books` reference note, and reading task together. Other Audible
+files the PDF, `books` reference note, and book project together. A `books`
+reference is read chapter by chapter through its `book_<id>` project; see
+[Books as chaptered projects](books.md). Other Audible
 paths and Amazon product pages keep the ordinary-item or refusal behavior
 described under [URL routing](#url-routing).
 
@@ -124,6 +127,9 @@ Frozen notes under `ref_history/` keep their pointer, so a store the
 archive still names is not an orphan. Doctor never writes.
 Catalogs that predate link recording append
 `· N without links — bob ref recatalog` without changing the row's level.
+A `book chapters` row checks every reference with a `source_chapters:`
+pointer against its `chapters.json` and `book_<id>` project and only warns;
+see [Books as chaptered projects](books.md#upkeep-and-diagnostics).
 
 ## Reading state
 
@@ -226,6 +232,16 @@ and unknown otherwise. Its `reading_state_source` is
 `legacy_chapters:<finished>/<total>`; a book without chapters stays
 `unknown`.
 
+A `books` reference whose reading task is the `^prj` of its `book_<id>`
+project derives its reading state from that project instead: a closed
+`^prj` is `read` or `abandoned`, chapter progress is `wip`, a Next current
+chapter is `next`, and otherwise `ready`. Its `reading_state_source` is
+`book_chapters:<read>/<total>`. `list`, `show`, and `find` rows add a
+`book` object (`null` for every other reference) with the project path and
+chapter `total`, `read`, `skipped`, and `current`; only `show` adds per-chapter
+`rows` with locators and lengths. The row's `task` still names the `^prj`.
+See [Books as chaptered projects](books.md#reading-state).
+
 ## Moving a reference
 
 `bob ref reparent` files a reference's reading state under a new eligible
@@ -281,6 +297,12 @@ repaired files, relocation and reconciliation facts, related-family paths,
 and an undo argv when the prior parent is valid. “Move back” is a reverse
 command suggestion, not an exact byte undo; repaired and unchanged projections
 do not claim reversible prior bytes.
+
+A book reference whose reading task is its `book_<id>` project's `^prj`
+moves the project instead of a task: Bob rewrites the project note's
+`parent:` and both parents' `## Projects` catalogs, the reference's
+`parent:` stays `[[book_<id>]]`, and the result reports
+`ownership: "book_project"`. An inbox cannot host a book project.
 
 Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
 `unknown_parent`, `ambiguous_parent`, `terminal_project`, `not_a_parent`,
@@ -519,7 +541,9 @@ Awake cards show the title, a kind and topic line (the kind word and emoji
 from the ref vocabulary the
 [Ref Card](https://bobs-org.github.io/reference/plugins/ref-card/) also uses,
 the topic from `parent`), the added date, `♫` for audio, `✎ N` for
-annotations, and the task priority mark. A `TODAY` pill appears only when
+annotations, and the task priority mark. A book keeps one card with a
+`4/17 · next <title>` kicker from its `book` object (plus `N skipped` when
+nonzero, or `No chapters`). A `TODAY` pill appears only when
 the reading task is linked under today's Pomodoros and the Today cache is
 ready. A dim `*` marks a pending frontmatter sync. Cards linked today sort
 first; otherwise the order is `bob ref list` order.
@@ -923,6 +947,14 @@ dry-run previews the settled bytes. The tracker change reads
 | `-p NAME -e` | Whole-slug match among open entries only, else create. Never a prefix match |
 | `-P LINE:DIGEST` | Exactly that entry, resolved stale-safe through the `ref` values the dry run lists. A completed entry gives `pomodoro_closed`; stale or ambiguous gives `stale_pomodoro` |
 
+A settled book plans its current chapter instead of the `^prj`: the In
+Progress or Next chapter first, else the first open chapter whose
+prerequisites are done or skipped. JSON `task.block_id` is then the
+chapter's id (`ch-01`). A book with no chapters, or with every chapter done
+or skipped, plans the `^prj` so it can be finished. A book whose open
+chapters are all blocked refuses with `book_blocked` and names the blocking
+chapter. See [Books as chaptered projects](books.md#bob-ref-today).
+
 Human output prints `✓ linked 📖 <title>` (or `would link` on a dry
 run), then capture's pomodoro-link details. `--dry-run` also lists
 open Pomodoros (`●` running, `◆` default, `✓` linked) with `-P
@@ -978,6 +1010,7 @@ exit 2 for usage (including `invalid_pomodoro_name`).
 | `v1_reading_task` | The task is an in-note v1 `^ref` tracker |
 | `reading_task_closed` | The task is archived, read, or abandoned |
 | `reading_task_unroutable` | The task's residence is not a root note |
+| `book_blocked` | A book's open chapters are all blocked, or its current chapter cannot be planned |
 | `no_daily_note` | Today's daily note does not exist |
 | `no_pomodoros_section` | The daily note has no Pomodoros section |
 | `no_open_pomodoro` | No open entry, no selector, and the reading task has no type to place by |
@@ -1026,7 +1059,9 @@ macOS with `highlights.coordinate_pdf_writes: true`, rename asks Highlights to
 save first and keeps an open document following the move. With the key off, or
 on other hosts, rename keeps its direct-write behavior and does not guarantee
 safety for an open PDF. The title, `source_url`, dates, and reading task block
-ID stay. Same-stem `bob ref rename <REF> <current-stem>` repairs a mismatched
+ID stay. A book reference renames its `book_<stem>.md` project with it and
+rewrites the chapter chain ids (`book_old__ch-03` → `book_new__ch-03`) and
+catalog links. Same-stem `bob ref rename <REF> <current-stem>` repairs a mismatched
 id, including on annotated references, and reports `outcome: "id_updated"`; an
 already-correct id returns `unchanged`. On an enabled Mac, same-stem repair
 also saves first and retains newly saved annotations when the marker is

@@ -148,6 +148,7 @@ plugins:
           - decay-ladder.md
           - dataview.md
           - ref.md
+          - books.md
           - ref-jobs.md
           - obsidian-sync-exclusions.md
           - vault-git-sync.md
@@ -402,6 +403,7 @@ nav:
               - "Reference library (`bob ref`)": ref.md
               - "Ref jobs (`bob ref jobs`)": ref-jobs.md
               - "Meeting notes (`bob ref meet`)": meeting-notes.md
+              - "Books as chaptered projects": books.md
           - "Vault":
               - "Obsidian Sync folder exclusions (historical)": obsidian-sync-exclusions.md
               - "Bob vault Git sync runbook": vault-git-sync.md

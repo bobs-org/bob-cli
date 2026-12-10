@@ -25,7 +25,8 @@ note lacks; nothing is zeroed.
   diagnostics sit in the foot. Report data patches existing rows and never
   adds a line.
 - **Keys.** `-` arms the cabinet pick; `--` folds or unfolds the compact
-  details as its single rung. `-0` opens the Properties drawer; bare `_` is
+  details as its single rung, except on a [[book-project]]'s reference, where
+  a Chapters cabinet (rung `-1`) absorbs the stored `## Chapters` catalog. `-0` opens the Properties drawer; bare `_` is
   Vim's first-non-blank motion. `=` opens the Reference editor (Title, Summary,
   Authors, Published, Source, Aliases). Reading opens the [[reference-task]];
   residence opens Change parent through `bob ref reparent` when supported;

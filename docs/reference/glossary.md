@@ -245,6 +245,33 @@ note. An optional ` — note` tail carries Bryan's note, and Space on the
 Category card writes it without leaving the row. `bob bank check` lints every
 row. See `docs/bank.md`.
 
+### Book Project {#book-project}
+
+*Aliases: book prj, book project note.*
+
+The [Project Note](#project-note) that holds the reading of one `books` [Reference Note](#reference-note):
+`book_<id>.md` at the vault root, where `<id>` is the reference id (so the name
+follows the book, not its movable parent; a name collision refuses the birth). Its
+[Project Task](#project-task) carries `#ref` and a first wikilink to the reference
+(`- [ ] #task #prj #ref [[<id>]] … ^prj`), which makes that `^prj` the book's only
+[Reference Task](#reference-task). Its residents are the book's [Chapter Task](#chapter-task)s, chained in
+reading order. A book is recognized by that shape, never by a frontmatter flag or the
+filename. Bob births it whenever a `books` reference is filed (`bob ref create`, scan
+intake, capture jobs, Keep, Mac capture) unless `-W/--whole-book` keeps the classic
+single reading task; `-f overwrite` promotes a classic book's `^ref-<id>` task into
+it. Its `task_type` is the reading type, `archive_keep: off` keeps closed chapters in
+place as the reading journal, and its `^prj` wears `#hide` while chapters are open.
+With no confident chapter source it is born with zero chapters, an unhidden `^prj`,
+and one `-c FILE -f overwrite` recovery warning. The reference's `parent:` is the
+book project, it embeds `![[book_<id>#^prj]]`, and its reading state derives from the
+project (`book_chapters:<read>/<total>`). Book-level gestures are project gestures:
+scheduling or adding prerequisites to the `^prj` holds every chapter; canceling it
+abandons the book and cancels its open chapters (reopening restores them); closing
+it, never automatic, marks the book read. `bob ref reparent` moves the project and
+`bob ref rename` renames the reference/project pair. Not the reference note, a
+classic book (one `^ref-<id>` task in a parent note), or a legacy zorg book. See
+`docs/books.md` and [Books Are Read Chapter By Chapter In A Book Project](../develop/decisions.md#books-are-read-chapter-by-chapter).
+
 ### Bulk Capture {#bulk-capture}
 
 *Aliases: multi-item capture, batch capture.*
@@ -462,6 +489,32 @@ menus and docs call it just "Capture"; in this glossary a capture is one
 [Command Mode](#command-mode) sheet, the app's menu-bar item or Settings window, or the
 Hammerspoon [Mac Menu Bar Pomodoro Indicator](#mac-menu-bar-pomodoro-indicator). See Bob Mac Capture's
 `docs/capture-panel.md`.
+
+### Chapter Task {#chapter-task}
+
+*Aliases: chapter.*
+
+One `#task #chapter` resident of a [Book Project](#book-project) for one readable unit of the
+book: a numbered chapter, or a substantive unnumbered unit (introduction, prologue,
+preface, foreword, conclusion, epilogue, afterword, appendix). Parts, credits, front
+and back matter, and publisher excerpts never get one. Its text is the title
+verbatim plus ` · <length>` (whole minutes for audio, `N pp` for pages), it carries
+`[type:: READ]` (the reading type), and its block ID is `^ch-NN` for a numbered
+chapter or `^ch-<slug>` (`^ch-intro`, `^ch-afterword`) for an unnumbered one, with
+`-2` on a collision. Each chapter after the first has a Depends-On line naming only
+the previous chapter ([Task Dependency Link](#task-dependency-link)), so the first is born Ready, the rest
+Blocked, and exactly one chapter is open and unblocked at a time. Closing a chapter
+frees the next and offers it as a [Successor Offer](#successor-offer), never auto-linked; canceling a
+chapter skips it, and skipped never counts as read. Reading out of order is a
+capture link (which drops the chapter's own prerequisites), deleting its Depends-On
+line, or filing with `-W`; an Obsidian link on a Blocked chapter raises the earlier
+chapter instead. A chapter never carries `#ref`, so it is never the book's
+[Reference Task](#reference-task); that is the project's `^prj`, which never depends on its
+chapters. `bob ref today` targets the current chapter (In Progress or Next, else the
+first open unblocked one). The reference note's bob-owned `## Chapters` catalog links
+every chapter in reading order; read, up next, and blocked state is painted live and
+never stored. Not a [Project Task](#project-task), an Audible chapter row or PDF outline entry, a
+part, or an [Album Track](#album-track) chapter page. See `docs/books.md`.
 
 ### Command Chip {#command-chip}
 
@@ -1356,7 +1409,8 @@ note lacks; nothing is zeroed.
   diagnostics sit in the foot. Report data patches existing rows and never
   adds a line.
 - **Keys.** `-` arms the cabinet pick; `--` folds or unfolds the compact
-  details as its single rung. `-0` opens the Properties drawer; bare `_` is
+  details as its single rung, except on a [Book Project](#book-project)'s reference, where
+  a Chapters cabinet (rung `-1`) absorbs the stored `## Chapters` catalog. `-0` opens the Properties drawer; bare `_` is
   Vim's first-non-blank motion. `=` opens the Reference editor (Title, Summary,
   Authors, Published, Source, Aliases). Reading opens the [Reference Task](#reference-task);
   residence opens Change parent through `bob ref reparent` when supported;
@@ -1412,8 +1466,10 @@ A Bob vault Markdown file with frontmatter `type: "[[ref]]"` for a particular pi
 external reference material, such as a book, article, or captured conversation. It
 gathers source links plus notes or highlights. It holds no open tasks. It shows its
 reading task (`#task #ref`, living in the parent area, project, or inbox note's
-`## Tasks`) through the managed embed `![[<residence>#^<id>]]` one blank line below the
-H1. Frontmatter `parent` is projected from where that task lives (a `done/` archive maps
+`## Tasks`, or for a book the [Book Project](#book-project)'s `^prj` above its `## Tasks`) through
+the managed embed `![[<residence>#^<id>]]` one blank line below the H1. A `books`
+reference also carries a bob-owned `## Chapters` callout linking each
+[Chapter Task](#chapter-task) in reading order; its state is painted, never stored. Frontmatter `parent` is projected from where that task lives (a `done/` archive maps
 to that file's `parent:`). Annotation follow-up tasks default to the parent note. A
 frozen in-note `^ref` tracker is the legacy v1 shape. Highlights sync generates this
 form; legacy notes may lack the task. See `docs/highlights-ref-sync.md` and
@@ -1428,7 +1484,8 @@ material of a [Reference Note](#reference-note). A modern reading task lives in 
 parent (area, project, or inbox) note, identified by the trailing block ID
 `^ref-<slug>` — with a `-vN` suffix for rereads (`^ref-<root-slug>-vN`, alias
 `Title (vN)`) — while the reference note itself carries a managed embed pointing at
-it. A legacy in-note `^ref` tracker is still recognized. In Highlights-generated
+it. A `books` reference is the exception: its reading task is the `^prj` of its
+[Book Project](#book-project) (`#task #prj #ref`), and its [Chapter Task](#chapter-task)s never carry `#ref`. A legacy in-note `^ref` tracker is still recognized. In Highlights-generated
 notes the task links to the PDF: `[ ]` means `ready`, `[*]` means `next`, `[/]` means
 `wip`, `[x]`/`[X]` means `read`, and `[-]` means `abandoned`. Highlights sync
 reconciles this with note and PDF status. New lines include `#ref`; legacy lines

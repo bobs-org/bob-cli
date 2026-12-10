@@ -228,7 +228,9 @@ task views can tell it apart from ordinary follow-up tasks; it is additive, and
 legacy lines without `#prj` are still recognized. Multiple `^prj` tasks or a
 `^prj` line that is not a valid `#task` checkbox are per-file errors.
 Obsidian renders `#prj` and `#hide` as icon marks per
-[`docs/task-tag-marks.md`](task-tag-marks.md).
+[`docs/task-tag-marks.md`](task-tag-marks.md). A book project's `^prj` also
+carries `#ref` and is its book's only reading task; its residents are
+chained `#chapter` tasks (see [Books as chaptered projects](books.md)).
 
 Capture into the project note through its `^prj` task with a `#drawer`
 selector (`note text @proj+prj#notes`): the selector resolves against

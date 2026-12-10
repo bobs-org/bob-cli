@@ -1178,7 +1178,9 @@ credentials, account endpoints, or device registration; sync Audible clips,
 bookmarks, or progress; transcribe the book; close reading tasks from
 Audible's finished flag; add listening time to the ledger; guess an
 Audible book from an Amazon product URL; add a separate LISTEN task type,
-chapter checkboxes, or progress bars; write an `audio:` key holding a URL;
+chapter checkboxes or progress bars to the reference note (chapters are
+tasks in the book project, see [Book births](#book-births)); write an
+`audio:` key holding a URL;
 call the third-party Audnexus service; or honor `-L`/`--listen` on an
 Audible link (that flag is refused). Listening remains reading: use the
 ordinary reading task and Pomodoro flow.
@@ -1193,7 +1195,9 @@ with a `![[book_<id>#^prj]]` embed and a bob-owned `## Chapters`
 `[!chapters]` catalog, and an immutable `chapters.json` source bundle.
 The project's parent is the selected area or project, `task_type` follows
 the configured reading type, and the parent's Projects catalog gains the
-new project in the same scoped commit.
+new project in the same scoped commit. The object model, chapter sources,
+reading state, and gestures are specified in
+[Books as chaptered projects](books.md).
 
 `-c, --chapters FILE` files an authored outline (one chapter per line,
 1-40 chapters always birth; `-` reads stdin once and cannot share the run

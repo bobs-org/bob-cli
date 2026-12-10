@@ -1127,6 +1127,18 @@ books. With no confident chapter source the birth files an empty project
 with one recovery warning. Failed writes restore uncontended postimages
 where possible, so a retry creates no duplicate owner.
 
+### Book upkeep
+
+After birth, sync treats the book project as the reading-state source.
+The reference's frontmatter `status:` converges to the state derived
+from the `^prj` and its chapters (`book_chapters:<read>/<total>`); sync
+never flips the `^prj` checkbox from chapter progress and never writes
+chapter marks. Every ordinary sync, including the `bob ref scan` backstop,
+also re-renders the bob-owned `## Chapters` catalog from the project's
+chapter tasks and the stored `chapters.json`, restoring an edited or
+deleted catalog while keeping prose outside it. See
+[Books as chaptered projects](books.md).
+
 ### Intake-only scan
 
 `bob ref scan -i` (`--intake-only`) drains the local `xlib/` queue. A create

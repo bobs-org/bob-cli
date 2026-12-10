@@ -188,6 +188,9 @@ groups:
         summary: "`bob ref jobs` background capture progress, worker, fallback, and recovery"
         order: 28
         reader: guides/recover-reference-job.md
+      - stem: books
+        summary: "Book projects: chapter tasks, chapter sources, reading state, gestures, catalog upkeep, and moves"
+        order: 65
       - stem: meeting-notes
         summary: "`bob ref meet` meeting notes as a `meetings` reference, with recap ownership, overwrite, and queue"
         order: 60

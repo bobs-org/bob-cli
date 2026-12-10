@@ -419,6 +419,36 @@ stays between the glyph and the title.
 Pickers and the Task Card keep showing `#prj` in display text for
 now (a follow-up bead tracks parity with `#ref`).
 
+## Chapter tasks
+
+A task line whose exact `#task` tag is immediately followed by one
+whitespace run and exact, case-sensitive `#chapter` is a
+[chapter task](books.md): the pair renders as **one** chapter glyph,
+a dog-eared page, in the same teal identity ink the hash uses. The
+mirror lives in `src/138b-chapter-task-marks.js`.
+
+```text
+before: - [ ] 1. The Limit-Embracing Life · 30 min #task #chapter ^ch-01
+after:  - [ ] ▯ 1. The Limit-Embracing Life · 30 min          (▯ ≈ the teal page glyph)
+```
+
+One identity slot: `#chapters`, `#chapter/sub`, `#Chapter`,
+`#task#chapter`, a `#chapter` anywhere else, prose, and code never
+render the page. The glyph is a 16×16 stroked mask in the hash's stroke
+language, defined once as `--bob-chapter-task-glyph`.
+
+| Kind | Variant class | Accessible label | Tooltip |
+| --- | --- | --- | --- |
+| chapter | `bob-chapter-task-mark` | `Chapter task` | `#task #chapter · Chapter task · ⌘↵ opens chapter source` |
+
+Book chapters carry an explicit `[type:: READ]`, so the type name draws
+beside the glyph and the type's label and tooltip apply, exactly like
+the book and target variants. Behavior matches them: the cursor or a
+click reveals both raw tags, and Reading view hides the adjacent
+`#chapter` anchor in place via `bob-chapter-task-hidden`. Cmd+Enter on
+a chapter task opens its source at the chapter's physical PDF page, or
+the Listen target for audio.
+
 ## GTD checklist tasks
 
 The canonical run `#task #gtd #pre` is one teal sunrise in the task
