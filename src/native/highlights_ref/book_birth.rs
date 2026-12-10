@@ -118,6 +118,13 @@ pub(super) fn overlay_book_birth(
     resolver: &dyn Fn(&str) -> std::result::Result<ResolvedParent, ParentError>,
     reading_plan: &mut ReadingTaskPlan,
 ) -> Result<Option<BookBirth>> {
+    // Title for the born `^prj` alias: marker title when present, else a
+    // humanized stem. Reread `__vN` stems version the alias in the plan.
+    let marker_title = marker
+        .get("title")
+        .and_then(super::MarkerValue::as_string)
+        .map(|title| title.trim().to_string())
+        .filter(|title| !title.is_empty());
     if note_exists || ref_type != Some("books") {
         return Ok(None);
     }
@@ -185,8 +192,15 @@ pub(super) fn overlay_book_birth(
     let terminal =
         matches!(resolved_status, Some(STATUS_READ | STATUS_ABANDONED));
     let ancestor_blocked = ancestor_is_blocked(&config.bob_dir, &parent.route);
+    let fallback_title = stem
+        .rsplit_once("__v")
+        .map(|(base, _)| base)
+        .unwrap_or(stem)
+        .replace(['_', '-'], " ");
+    let title_string = marker_title.unwrap_or(fallback_title);
     let input = BookBirthPlanInput {
         reference_stem: stem,
+        reference_title: &title_string,
         status: resolved_status.unwrap_or("ready"),
         parent_route: &parent.route,
         reading_type: &reading_type(),
@@ -570,6 +584,7 @@ pub(super) struct BookBirthPreview {
 pub(super) fn preview_book_birth_for_create(
     config: &Config,
     stem: &str,
+    title: &str,
     request: Option<&BookBirthRequest>,
     kind: BookSourceKind,
     audible: Option<&crate::native::books::BookOutline>,
@@ -604,6 +619,7 @@ pub(super) fn preview_book_birth_for_create(
     let reading = reading_type();
     let input = BookBirthPlanInput {
         reference_stem: stem,
+        reference_title: title,
         status,
         parent_route,
         reading_type: &reading,

@@ -101,8 +101,7 @@ fn scan_births_book_project_under_a_valid_area() {
     let project =
         fs::read_to_string(vault.join("book_ideas.md")).expect("project");
     assert!(
-        project.contains("#task #prj #ref [[ideas]]")
-            && project.contains("^prj"),
+        project.contains("Read [[ref/books/ideas|") && project.contains("^prj"),
         "{project}"
     );
     let note =
@@ -358,8 +357,7 @@ fn authored_create_births_typed_chain() {
     let project =
         fs::read_to_string(vault.join("book_ideas.md")).expect("project");
     assert!(
-        project.contains("#task #prj #ref [[ideas]]")
-            && project.contains("^prj"),
+        project.contains("Read [[ref/books/ideas|") && project.contains("^prj"),
         "{project}"
     );
     for (id, title) in [

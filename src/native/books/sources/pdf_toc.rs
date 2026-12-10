@@ -11,9 +11,9 @@ use std::path::Path;
 use lopdf::{Document, Object, ObjectId};
 
 use crate::native::books::outline::{
-    classify_role, clean_title, display_title_for, is_part_container,
-    BookOutline, ChapterRole, ClassifyHints, Length, Locator, OutlineEntry,
-    OutlineSource,
+    classify_role, clean_title, display_title_for, is_closing_unit,
+    is_part_container, BookOutline, ChapterRole, ClassifyHints, Length,
+    Locator, OutlineEntry, OutlineSource,
 };
 use crate::native::highlights_ref::pdf_dests::{
     destination_page, dictionary, named_dest_pages, page_id_numbers,
@@ -232,7 +232,16 @@ fn classify_selected(selected: Vec<Selected>) -> Vec<OutlineEntry> {
         if role == ChapterRole::Part {
             current_part = Some(item.title.clone());
         }
-        let part = if role == ChapterRole::Chapter {
+        // A top-level closing unit ends the current flat part; a unit
+        // truly nested under a part (a PDF outline child) keeps its part.
+        let closing = role == ChapterRole::Chapter
+            && !item.nested
+            && item.level <= 1
+            && is_closing_unit(&item.title);
+        if closing {
+            current_part = None;
+        }
+        let part = if role == ChapterRole::Chapter && !closing {
             current_part.clone()
         } else {
             None
@@ -242,7 +251,7 @@ fn classify_selected(selected: Vec<Selected>) -> Vec<OutlineEntry> {
             display_title: display_title_for(&item.title),
             title: item.title,
             role,
-            level: item.level,
+            level: if closing { 1 } else { item.level },
             part,
             locator: item.page.map(|value| Locator::PdfPage { value }),
             length: None,

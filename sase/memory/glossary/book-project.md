@@ -9,7 +9,7 @@ The [[project-note]] that holds the reading of one `books` [[reference-note]]:
 `book_<id>.md` at the vault root, where `<id>` is the reference id (so the name
 follows the book, not its movable parent; a name collision refuses the birth). Its
 [[project-task]] carries `#ref` and a first wikilink to the reference
-(`- [ ] #task #prj #ref [[<id>]] … ^prj`), which makes that `^prj` the book's only
+(`- [ ] Read [[ref/books/<id>|<Title>]]! #task #prj #ref … ^prj`), which makes that `^prj` the book's only
 [[reference-task]]. Its residents are the book's [[chapter-task]]s, chained in
 reading order. A book is recognized by that shape, never by a frontmatter flag or the
 filename. Bob births it whenever a `books` reference is filed (`bob ref create`, scan

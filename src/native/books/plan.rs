@@ -28,6 +28,7 @@ use chrono::NaiveDate;
 use super::outline::{format_length, BookOutline, ChapterRole};
 use crate::native::markdown;
 use crate::native::projects::edits::normalize_prj_is_blocked_tag;
+use crate::native::ref_tasks::{reading_task_alias, sanitize_title_alias};
 use crate::native::task_dependencies::{
     blocks::format_blocks_line, dependency_id, format::format_dependency_line,
 };
@@ -50,6 +51,9 @@ pub(crate) const BOOK_CHAPTERS_CALLOUT: &str = "[!chapters]";
 pub(crate) struct BookBirthPlanInput<'a> {
     /// Finalized reference stem (reread-aware, e.g. `four_thousand_weeks`).
     pub(crate) reference_stem: &'a str,
+    /// Human reference title for the born `^prj` alias (reread-aware,
+    /// e.g. `Ideas` or `Ideas (v2)`; sanitized at render).
+    pub(crate) reference_title: &'a str,
     /// Requested reading status (`ready`, `next`, `wip`, `read`, …).
     pub(crate) status: &'a str,
     /// Area/project route that will own the book project (`sase`, `gtd`).
@@ -118,6 +122,24 @@ pub(crate) struct BookBirthPlan {
 /// For the usual reread identity this is `book_<base>__v2.md`.
 pub(crate) fn book_project_basename(reference_stem: &str) -> String {
     format!("{BOOK_PROJECT_PREFIX}{reference_stem}.md")
+}
+
+/// Born `^prj` alias for a reference stem and human title: sanitized, with
+/// a reread `__vN` stem aliasing its versioned title the way promotion
+/// does (`Ideas (v2)`). Uses the shared sanitizer so the rule has one copy.
+pub(crate) fn book_birth_alias(
+    reference_stem: &str,
+    reference_title: &str,
+) -> String {
+    match reread_number(reference_stem) {
+        Some(number) => reading_task_alias(reference_title, Some(number)),
+        None => sanitize_title_alias(reference_title),
+    }
+}
+
+fn reread_number(stem: &str) -> Option<u32> {
+    let (_, suffix) = stem.rsplit_once("__v")?;
+    suffix.parse::<u32>().ok().filter(|number| *number >= 2)
 }
 
 /// Checkbox mark for a requested reading status, mirroring the v2 reading
@@ -200,8 +222,12 @@ pub(crate) fn plan_book_birth(
     // project's `#hide` so the chapter lane does the offering.
     let hide = if story.is_empty() { "" } else { " #hide" };
     let reading = input.reading_type.trim();
+    // The born owner carries the book title like promotion does:
+    // `Read [[ref/books/<stem>|<Title>]]!`. The alias is sanitized, and
+    // a reread `__vN` stem aliases with its versioned title.
+    let alias = book_birth_alias(input.reference_stem, input.reference_title);
     let raw_project_task_line = format!(
-        "- [{prj_mark}] #task #prj #ref [[{stem}]] [type:: {reading}] [created::{date}]{hide} ^prj",
+        "- [{prj_mark}] Read [[ref/books/{stem}|{alias}]]! #task #prj #ref [type:: {reading}] [created::{date}]{hide} ^prj",
         stem = input.reference_stem,
         date = input.created_date,
     );
@@ -689,6 +715,7 @@ mod tests {
     ) -> BookBirthPlanInput<'a> {
         BookBirthPlanInput {
             reference_stem: "four_thousand_weeks",
+            reference_title: "Four Thousand Weeks",
             status: if terminal { "read" } else { "ready" },
             parent_route: "gtd",
             reading_type: "READ",
@@ -735,6 +762,13 @@ mod tests {
             plan.project_task_line.contains("#prj")
                 && plan.project_task_line.contains("#ref"),
             "{}",
+            plan.project_task_line
+        );
+        assert!(
+            plan.project_task_line.contains(
+                "Read [[ref/books/four_thousand_weeks|Four Thousand Weeks]]!"
+            ),
+            "born owner carries the title: {}",
             plan.project_task_line
         );
         assert_eq!(plan.project_basename, "book_four_thousand_weeks.md");

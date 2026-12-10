@@ -6,9 +6,9 @@
 use serde_json::Value;
 
 use crate::native::books::outline::{
-    classify_role, clean_title, display_title_for, minutes_from_ms,
-    BookOutline, ChapterRole, ClassifyHints, Length, Locator, OutlineEntry,
-    OutlineSource,
+    classify_role, clean_title, display_title_for, is_closing_unit,
+    minutes_from_ms, BookOutline, ChapterRole, ClassifyHints, Length, Locator,
+    OutlineEntry, OutlineSource,
 };
 
 /// Build an outline from a live chapter-info API body or a persisted
@@ -47,7 +47,16 @@ pub(crate) fn from_value(parsed: &Value) -> Option<BookOutline> {
         if role == ChapterRole::Part {
             current_part = Some(title.clone());
         }
-        let part = if role == ChapterRole::Chapter {
+        // A top-level closing unit ends the current flat part; a unit
+        // truly nested under a part keeps its part.
+        let closing = role == ChapterRole::Chapter
+            && !raw.nested
+            && raw.level <= 1
+            && is_closing_unit(&title);
+        if closing {
+            current_part = None;
+        }
+        let part = if role == ChapterRole::Chapter && !closing {
             current_part.clone()
         } else {
             None
@@ -57,7 +66,11 @@ pub(crate) fn from_value(parsed: &Value) -> Option<BookOutline> {
             display_title: display_title_for(&title),
             title,
             role,
-            level: if raw.nested { 1 } else { raw.level },
+            level: if closing || raw.nested || part.is_none() {
+                1
+            } else {
+                raw.level
+            },
             part,
             locator: Some(Locator::AudioMs {
                 value: raw.start_ms,
@@ -161,6 +174,22 @@ mod tests {
         assert_eq!(outline.entries[3].block_id.as_deref(), Some("ch-01"));
         assert_eq!(outline.entries[19].display_title, "Appendix");
         assert_eq!(outline.entries[19].title, "Apendix");
+        // Flat closing units end the part: the afterword and appendix
+        // keep their IDs but carry no part.
+        let afterword = outline
+            .entries
+            .iter()
+            .find(|entry| entry.block_id.as_deref() == Some("ch-afterword"))
+            .expect("afterword");
+        assert_eq!(afterword.part, None);
+        assert_eq!(afterword.level, 1);
+        let appendix = outline
+            .entries
+            .iter()
+            .find(|entry| entry.block_id.as_deref() == Some("ch-appendix"))
+            .expect("appendix");
+        assert_eq!(appendix.part, None);
+        assert_eq!(appendix.level, 1);
         let human = crate::native::books::render_human(&outline);
         assert!(human.contains("Chapter outline: 17 chapters"));
         assert!(human.contains("^ch-intro"));

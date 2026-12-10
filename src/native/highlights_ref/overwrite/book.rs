@@ -23,6 +23,7 @@ use super::{
     OverwriteRequest, TaskFingerprint,
 };
 use crate::native::books::{
+    facts::{derive_book_status, load_book_facts_from_contents, BookDerived},
     plan::{
         book_chapters_span, book_project_basename, plan_book_birth,
         plan_parent_catalog_for_birth, status_mark, BookBirthPlanInput,
@@ -343,6 +344,32 @@ pub(super) fn plan_overlay(
         }
         (BookBirthSelection::WholeBook, Occupancy::Classic) => Ok(None),
         (_, Occupancy::MatchingPrj) => {
+            if let Some(explicit) = request.explicit_status.as_deref() {
+                let existing = notes.get(&dest_rel).cloned().unwrap_or_default();
+                // The postimage keeps every chapter mark; overriding the
+                // owner with the explicit would still derive from those
+                // chapters, so derive from the existing with the explicit
+                // owner applied.
+                if let Some(mut facts) =
+                    load_book_facts_from_contents(
+                        &config.bob_dir,
+                        &dest_rel.to_string_lossy(),
+                        &existing,
+                        input.stem,
+                        None,
+                    )
+                {
+                    if let Ok(mark) =
+                        super::execute::status_to_mark(explicit)
+                    {
+                        facts.prj_mark = mark;
+                    }
+                    refuse_derived_mismatch(
+                        explicit,
+                        derive_book_status(&facts).as_ref(),
+                    )?;
+                }
+            }
             plan_reconciliation(config, input, request, &selection, notes)
         }
         (_, Occupancy::Classic) => {
@@ -506,6 +533,7 @@ fn plan_classic_promotion(
     let reading = reading_type();
     let birth_input = BookBirthPlanInput {
         reference_stem: input.stem,
+        reference_title: input.title,
         status,
         parent_route: &parent.route,
         reading_type: &reading,
@@ -523,6 +551,29 @@ fn plan_classic_promotion(
             Some("choose an open area or project parent"),
         )
     })?;
+    if let Some(explicit) = request.explicit_status.as_deref() {
+        let fallback: Vec<String> = effective
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.role
+                    == crate::native::books::outline::ChapterRole::Chapter
+            })
+            .filter_map(|entry| entry.block_id.clone())
+            .collect();
+        if let Some(facts) = load_book_facts_from_contents(
+            &config.bob_dir,
+            &birth_plan.project_basename,
+            &birth_plan.project_contents,
+            input.stem,
+            Some(&fallback),
+        ) {
+            refuse_derived_mismatch(
+                explicit,
+                derive_book_status(&facts).as_ref(),
+            )?;
+        }
+    }
 
     let dest_path = birth_plan.project_path.clone();
     let dest_target = vault_relative_link_target(&dest_path, "destination")
@@ -2068,6 +2119,7 @@ fn plan_untouched_reconciliation(
     let terminal = matches!(status, "read" | "abandoned");
     let birth_input = BookBirthPlanInput {
         reference_stem: input.stem,
+        reference_title: input.title,
         status,
         parent_route,
         reading_type: reading,
@@ -3685,6 +3737,44 @@ fn refusal(
     OverwriteRefusal::new(code, message, hint, 2)
 }
 
+/// Normalize an explicit `-s` for comparison with a chapter-derived
+/// status: `in_progress` is `wip`; every other status compares as named.
+fn normalize_explicit_status(status: &str) -> &str {
+    match status {
+        "in_progress" => "wip",
+        _ => status,
+    }
+}
+
+/// Refuse an explicit `-s` that chapter progress would override: compute
+/// the status the planned book postimage derives (the same
+/// `books::facts` derivation readers use) and require the explicit to
+/// agree. A `None` derivation defers to the stored status, so any
+/// explicit is allowed. Promotion and birth postimages that derive the
+/// explicit status keep working; dry runs report the same refusal
+/// because they share this planner.
+fn refuse_derived_mismatch(
+    explicit: &str,
+    derived: Option<&BookDerived>,
+) -> Result<(), OverwriteRefusal> {
+    let Some(derived) = derived else {
+        return Ok(());
+    };
+    if normalize_explicit_status(explicit) == derived.status {
+        return Ok(());
+    }
+    Err(refusal(
+        "book_status_derived",
+        format!(
+            "cannot stamp status `{explicit}` on a chaptered book that derives `{}` ({}) — a chaptered book's status follows its chapters and ^prj",
+            derived.status, derived.source
+        ),
+        Some(
+            "drop -s or pass the derived status; close or skip chapters to change it",
+        ),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::sha256;
@@ -4324,6 +4414,7 @@ mod tests {
         fs::write(config.bob_dir.join(&store_rel), &bytes).expect("store");
         let input = BookBirthPlanInput {
             reference_stem: "ideas",
+            reference_title: "Ideas",
             status: "ready",
             parent_route: "gtd",
             reading_type: "READ",
@@ -4448,6 +4539,7 @@ mod tests {
         fs::write(config.bob_dir.join(&store_rel), &bytes).expect("store");
         let input = crate::native::books::plan::BookBirthPlanInput {
             reference_stem: "ideas",
+            reference_title: "Ideas",
             status: "ready",
             parent_route: "gtd",
             reading_type: "READ",
@@ -4538,6 +4630,7 @@ mod tests {
         };
         let input = crate::native::books::plan::BookBirthPlanInput {
             reference_stem: "ideas",
+            reference_title: "Ideas",
             status: "ready",
             parent_route: "gtd",
             reading_type: "READ",
@@ -4786,8 +4879,7 @@ mod tests {
         seed_settled(&config, "Chapter 1\nChapter 2\n");
         let project =
             fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
-        let terminal =
-            project.replacen("- [ ] #task #prj", "- [x] #task #prj", 1);
+        let terminal = project.replacen("- [ ] Read", "- [x] Read", 1);
         write(&config.bob_dir.join("book_ideas.md"), &terminal);
         let overlay = plan_reconcile_for(
             &config,
@@ -5336,6 +5428,25 @@ mod tests {
     }
 
     #[test]
+    fn derived_mismatch_refuses_with_teaching_error() {
+        let derived = BookDerived {
+            status: "wip",
+            reading_state: "started",
+            source: "book_chapters:1/2".to_string(),
+        };
+        let refusal = refuse_derived_mismatch("next", Some(&derived))
+            .expect_err("a differing -s refuses");
+        assert_eq!(refusal.code, "book_status_derived");
+        assert_eq!(refusal.exit_code, 2);
+        assert!(refusal.message.contains("wip"));
+        assert!(refusal.message.contains("book_chapters:1/2"));
+        assert!(refusal.message.contains("status follows its chapters"));
+        assert!(refuse_derived_mismatch("wip", Some(&derived)).is_ok());
+        assert!(refuse_derived_mismatch("in_progress", Some(&derived)).is_ok());
+        assert!(refuse_derived_mismatch("next", None).is_ok());
+    }
+
+    #[test]
     fn explicit_owner_status_and_title_edit_without_touching_chapters() {
         let (_temp, config) = temp_vault("owner-edits");
         seed_settled(&config, "Chapter 1\nChapter 2\n");
@@ -5358,7 +5469,7 @@ mod tests {
         // the `^prj` owner changes only its mark.
         assert_eq!(
             owner,
-            "- [x] #task #prj #ref [[ideas]] [type:: READ] [created::2026-01-01] #hide ^prj",
+            "- [x] Read [[ref/books/ideas|Ideas]]! #task #prj #ref [type:: READ] [created::2026-01-01] #hide ^prj",
             "explicit status finishes the owner"
         );
         assert_eq!(chapter_bytes(finished), chapter_bytes(&born));
@@ -5368,18 +5479,22 @@ mod tests {
             "verification expects the edited owner"
         );
 
-        // A born owner links the bare stem, so a real title change has no
-        // reference alias to rewrite and leaves the project untouched.
+        // A born titled owner follows a real title change, like promotion
+        // does (without a version suffix for a first reading).
         let overlay = plan_owner_edit(&config, None, "Ideas Revised");
+        let retitled_born = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("titled born owner follows the new title");
         assert!(
-            !overlay.postimages.contains_key(Path::new("book_ideas.md")),
-            "bare owner link keeps its bytes"
+            retitled_born.contains("[[ref/books/ideas|Ideas Revised]]"),
+            "born alias follows the new title: {retitled_born}"
         );
 
         // A promoted owner's reference alias follows a real title change
         // (keeping a version suffix); chapters stay byte-for-byte.
         let promoted = born.replacen(
-            "[[ideas]]",
+            "Read [[ref/books/ideas|Ideas]]!",
             "Read [[ref/books/ideas|Ideas (v2)]]!",
             1,
         );

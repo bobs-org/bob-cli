@@ -396,6 +396,18 @@ pub(crate) fn is_unnumbered_unit(folded: &str) -> bool {
     unnumbered_kind(folded).is_some()
 }
 
+/// Whether a chapter-role title ends the current flat part: a top-level
+/// (not nested inside a part container) closing unit. Closing units are
+/// `conclusion`, `epilogue`, `afterword`, and `appendix` (including the
+/// `apendix` spelling). Those units get `part: None` and level 1.
+pub(crate) fn is_closing_unit(title: &str) -> bool {
+    let folded = fold_title(title);
+    matches!(
+        unnumbered_kind(&folded),
+        Some("conclusion" | "epilogue" | "afterword" | "appendix")
+    )
+}
+
 fn unnumbered_kind(folded: &str) -> Option<&'static str> {
     const UNITS: &[(&str, &str)] = &[
         ("introduction", "intro"),

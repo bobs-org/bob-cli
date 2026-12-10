@@ -54,7 +54,7 @@ archive_keep: off
 created: 2026-11-06T12:00:00-0500
 ---
 
-- [ ] #task #prj #ref [[ideas]] [type:: READ] [created::2026-11-06] #hide ^prj
+- [ ] Read [[ref/books/ideas|Ideas]]! #task #prj #ref [type:: READ] [created::2026-11-06] #hide ^prj
 
 ## Tasks
 [`⚪ 1 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 3 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
@@ -105,7 +105,10 @@ scoped commit.
   the book's reading journal, so catalog links never move.
 - **`^prj`.** It wears `#hide` while open chapters exist, so the chapter
   lane, not the project row, does the offering. A zero-chapter book is
-  born without `#hide`, so its `^prj` walks in the PROJECTS tier.
+  born without `#hide`, so its `^prj` walks in the PROJECTS tier. It
+  carries the book title like promotion does
+  (`Read [[ref/books/<id>|<Title>]]!`); bare-stem owners keep working
+  with no migration.
 - **Chapters.** The first chapter is born Ready with `[created::]`. Every
   later chapter is born Blocked `[?]`, unstamped, and depends only on the
   chapter before it. The task text is the title verbatim plus
@@ -117,7 +120,10 @@ scoped commit.
   `^ch-appendix`; other titles get `^ch-<slug>`. A repeat gets `-2`,
   `-3`, and so on. The derived chain ids are `book_<id>__<block>`.
 - **Parts.** Parts group chapters in the catalog and in `chapters.json`.
-  They never become tasks; `## Tasks` is a flat chain.
+  They never become tasks; `## Tasks` is a flat chain. A top-level
+  closing unit (`conclusion`, `epilogue`, `afterword`, `appendix`,
+  including the `apendix` spelling) ends the current part: it gets no
+  part and level 1. A unit truly nested under a part keeps its part.
 
 ### Invariants
 
@@ -199,8 +205,9 @@ Index | p. 60
 - An optional ` | <locator>` names a physical PDF page (`p. 27`,
   `page 27`, or `27`) or a time (`MM:SS` or `H:MM:SS`). A page locator
   gives the chapter a page length up to the next page-located row. A time
-  is stored as an `audio_ms` locator and also shown as the chapter's
-  whole-minute length.
+  is stored as an `audio_ms` start-offset locator; the chapter's
+  whole-minute length derives from consecutive start offsets (the last
+  timed chapter, or a non-monotonic offset, gets no length).
 - A malformed line refuses with its line number, for example
   `authored outline: line 3: locator must use ` | ` (space, pipe, space)`.
 
@@ -255,7 +262,11 @@ classic book promotes its `^ref-<id>` reading task into the new `^prj`,
 keeping its dates, relations, and inbound links. On a book project with
 untouched chapters, it replaces the chapter set; once any chapter has
 progress, it keeps every chapter task and reports the outline
-differences. See [`bob ref create`](highlights-create.md#book-births).
+differences. An explicit `-s` that differs from the chapter-derived
+status (`book_chapters:<read>/<total>`) refuses with exit 2
+(`book_status_derived`): a chaptered book's status follows its chapters
+and `^prj`, so drop `-s` or pass the derived status. See
+[`bob ref create`](highlights-create.md#book-births).
 
 ## Reading state
 

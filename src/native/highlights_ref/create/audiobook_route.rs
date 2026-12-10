@@ -450,6 +450,7 @@ fn print_dry_run(
         Some(super::super::book_birth::preview_book_birth_for_create(
             config,
             &plan.stem,
+            &dossier.title,
             options.book_birth.as_ref(),
             crate::native::books::BookSourceKind::Audible,
             candidate.as_ref(),

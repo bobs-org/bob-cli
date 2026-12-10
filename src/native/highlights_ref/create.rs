@@ -6388,9 +6388,16 @@ fn print_book_birth_for_manuscript(
         ),
         None => (crate::native::books::BookSourceKind::Other, None),
     };
+    let title_fallback = stem.replace(['_', '-'], " ");
+    let title = options
+        .title
+        .as_deref()
+        .filter(|title| !title.trim().is_empty())
+        .unwrap_or(&title_fallback);
     let preview = super::book_birth::preview_book_birth_for_create(
         config,
         stem,
+        title,
         options.book_birth.as_ref(),
         kind,
         None,
@@ -6454,6 +6461,7 @@ fn print_pdf_dry_run(
         Some(super::book_birth::preview_book_birth_for_create(
             config,
             &target_plan.stem,
+            &pdf_plan.title,
             options.book_birth.as_ref(),
             crate::native::books::BookSourceKind::Pdf,
             None,

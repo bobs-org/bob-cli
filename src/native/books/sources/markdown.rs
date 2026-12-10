@@ -4,9 +4,9 @@
 use crate::native::markdown as markdown_syntax;
 
 use super::super::outline::{
-    classify_role, clean_title, display_title_for, is_part_container,
-    is_unnumbered_unit, parse_chapter_number, BookOutline, ChapterRole,
-    ClassifyHints, OutlineEntry, OutlineSource,
+    classify_role, clean_title, display_title_for, is_closing_unit,
+    is_part_container, is_unnumbered_unit, parse_chapter_number, BookOutline,
+    ChapterRole, ClassifyHints, OutlineEntry, OutlineSource,
 };
 
 /// Parse Markdown headings with the same confidence rules as a rendered PDF
@@ -106,7 +106,14 @@ pub(crate) fn from_markdown(text: &str) -> BookOutline {
         if role == ChapterRole::Part {
             current_part = Some(item.title.clone());
         }
-        let part = (role == ChapterRole::Chapter)
+        let closing = role == ChapterRole::Chapter
+            && !item.nested
+            && item.level <= 1
+            && is_closing_unit(&item.title);
+        if closing {
+            current_part = None;
+        }
+        let part = (role == ChapterRole::Chapter && !closing)
             .then(|| current_part.clone())
             .flatten();
         entries.push(OutlineEntry {
@@ -114,7 +121,7 @@ pub(crate) fn from_markdown(text: &str) -> BookOutline {
             display_title: display_title_for(&item.title),
             title: item.title,
             role,
-            level: item.level,
+            level: if closing { 1 } else { item.level },
             part,
             locator: None,
             length: None,
@@ -173,6 +180,18 @@ mod tests {
             Some("Part I: Choosing to Choose")
         );
         assert_eq!(outline.entries[3].title, "1. Another Chapter");
+    }
+
+    #[test]
+    fn nested_closing_unit_keeps_its_part() {
+        let outline = from_markdown("# Part I\n## 1. One\n## Conclusion\n");
+        let conclusion = outline
+            .entries
+            .iter()
+            .find(|entry| entry.title == "Conclusion")
+            .expect("conclusion");
+        // A unit truly nested under a part keeps its part.
+        assert_eq!(conclusion.part.as_deref(), Some("Part I"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Upkeep and integrity checks for settled book chapter projections.
 
 use super::{
+    facts::chain_order_indices,
     outline::{BookOutline, ChapterRole, OutlineEntry},
     plan,
 };
@@ -76,7 +77,14 @@ pub(crate) fn catalog_outline_for_project(
     project: &str,
 ) -> BookOutline {
     let tasks = read_chapter_tasks(project);
-    let entries = tasks
+    let fallback: Vec<String> = source
+        .entries
+        .iter()
+        .filter(|entry| entry.role == ChapterRole::Chapter)
+        .filter_map(|entry| entry.block_id.clone())
+        .collect();
+    let ordered = order_maintenance_tasks(tasks, Some(&fallback));
+    let entries = ordered
         .into_iter()
         .filter_map(|task| {
             let block_id = task.block_id?;
@@ -160,7 +168,11 @@ pub(crate) fn chapter_chain_issues(
             issues.push(format!("unexpected chapter task ^{id}"));
         }
     }
-    if actual_ids.len() == expected.len() && actual_ids != expected {
+    // A status-group move alone must not trigger "out of outline order":
+    // compare chain order (Depends-On links from the head, then stored
+    // chapters.json order, then file order), not file order.
+    let chained_ids = chain_ordered_ids(&chapters, Some(&expected));
+    if chained_ids.len() == expected.len() && chained_ids != expected {
         issues.push("chapter tasks are out of outline order".to_string());
     }
 
@@ -197,12 +209,97 @@ pub(crate) fn chapter_chain_issues(
     issues
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct ChapterTask {
     line: usize,
     block_id: Option<String>,
     title: String,
     dependencies: Vec<Option<String>>,
+}
+
+/// Order maintenance tasks in Depends-On chain order (then stored
+/// chapters.json order, then file order) via the shared helper, so the
+/// catalog and doctor share one copy of the rule with `facts`.
+fn order_maintenance_tasks(
+    tasks: Vec<ChapterTask>,
+    fallback: Option<&[String]>,
+) -> Vec<ChapterTask> {
+    // Tasks without ids are damage already reported; keep them in file
+    // order at the end so they never disturb chain order.
+    let mut with_ids: Vec<(usize, String, Vec<String>, ChapterTask)> =
+        Vec::new();
+    let mut without: Vec<ChapterTask> = Vec::new();
+    for task in tasks {
+        match &task.block_id {
+            Some(id) => {
+                let deps: Vec<String> = task
+                    .dependencies
+                    .iter()
+                    .filter_map(|dep| dep.clone())
+                    .collect();
+                with_ids.push((0, id.clone(), deps, task));
+            }
+            None => without.push(task),
+        }
+    }
+    for (position, entry) in with_ids.iter_mut().enumerate() {
+        entry.0 = position;
+    }
+    let ids: Vec<String> =
+        with_ids.iter().map(|(_, id, _, _)| id.clone()).collect();
+    let depends: Vec<Vec<String>> = with_ids
+        .iter()
+        .map(|(_, _, deps, _)| deps.clone())
+        .collect();
+    let ordered = chain_order_indices(&ids, &depends, fallback);
+    let mut out: Vec<ChapterTask> = ordered
+        .into_iter()
+        .filter_map(|index| {
+            with_ids.get(index).map(|(_, _, _, task)| task.clone())
+        })
+        .collect();
+    out.extend(without);
+    out
+}
+
+/// Chain-ordered block ids for doctor comparison: file-order ids walked
+/// through the Depends-On chain, with unreached chapters in stored order.
+fn chain_ordered_ids(
+    tasks: &[ChapterTask],
+    fallback: Option<&[String]>,
+) -> Vec<String> {
+    let ids: Vec<String> = tasks
+        .iter()
+        .filter_map(|task| task.block_id.clone())
+        .collect();
+    // Map back to file positions for tasks that have ids; tasks without
+    // ids are damage already reported and do not participate in ordering.
+    let file_positions: Vec<usize> = tasks
+        .iter()
+        .enumerate()
+        .filter(|(_, task)| task.block_id.is_some())
+        .map(|(index, _)| index)
+        .collect();
+    let depends: Vec<Vec<String>> = tasks
+        .iter()
+        .filter(|task| task.block_id.is_some())
+        .map(|task| {
+            task.dependencies
+                .iter()
+                .filter_map(|dep| dep.clone())
+                .collect()
+        })
+        .collect();
+    let ordered = chain_order_indices(&ids, &depends, fallback);
+    ordered
+        .into_iter()
+        .filter_map(|position| {
+            file_positions
+                .get(position)
+                .and_then(|file| tasks.get(*file))
+                .and_then(|task| task.block_id.clone())
+        })
+        .collect()
 }
 
 fn read_chapter_tasks(project: &str) -> Vec<ChapterTask> {
@@ -427,6 +524,30 @@ mod tests {
     fn doctor_accepts_completed_and_skipped_chapters_in_a_valid_chain() {
         let outline = outline(&["ch-01", "ch-02"]);
         let project = "- [/] #task #prj #ref [[book]] ^prj\n\n## Tasks\n\n- [x] Chapter 1 #task #chapter ^ch-01\n\t- 🧱 **BLOCKS:** [[#^ch-02]]\n- [-] Chapter 2 #task #chapter ^ch-02\n\t- ⛓️ **DEPENDS ON:** [[#^ch-01]]\n";
+        assert!(chapter_chain_issues(project, &outline).is_empty());
+    }
+
+    #[test]
+    fn catalog_and_doctor_use_chain_order_not_file_order() {
+        let outline = outline(&["ch-01", "ch-02", "ch-03"]);
+        // File order has the closed chapter last (status-group move), but
+        // the Depends-On chain keeps outline order.
+        let project = concat!(
+            "- [ ] #task #prj #ref [[book]] ^prj\n\n## Tasks\n\n",
+            "- [ ] Chapter 2 #task #chapter ^ch-02\n",
+            "\t- ⛓️ **DEPENDS ON:** [[#^ch-01]]\n",
+            "- [?] Chapter 3 #task #chapter ^ch-03\n",
+            "\t- ⛓️ **DEPENDS ON:** [[#^ch-02]]\n",
+            "### Done & Canceled\n\n",
+            "- [x] Chapter 1 #task #chapter ^ch-01\n",
+        );
+        let catalog = catalog_outline_for_project(&outline, project);
+        let ids: Vec<&str> = catalog
+            .entries
+            .iter()
+            .filter_map(|entry| entry.block_id.as_deref())
+            .collect();
+        assert_eq!(ids, vec!["ch-01", "ch-02", "ch-03"]);
         assert!(chapter_chain_issues(project, &outline).is_empty());
     }
 }

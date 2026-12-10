@@ -103,6 +103,27 @@ pub(crate) fn load_book_facts(
     fallback_order: Option<&[String]>,
 ) -> Option<BookFacts> {
     let contents = std::fs::read_to_string(bob_dir.join(project_rel)).ok()?;
+    load_book_facts_from_contents(
+        bob_dir,
+        project_rel,
+        &contents,
+        ref_stem,
+        fallback_order,
+    )
+}
+
+/// Load a book project from in-memory contents (a planned postimage that
+/// is not yet written): the same chain-order and owner-claim rules as
+/// the file reader, so overwrite planning derives the status its write
+/// would converge to.
+pub(crate) fn load_book_facts_from_contents(
+    bob_dir: &Path,
+    project_rel: &str,
+    contents: &str,
+    ref_stem: &str,
+    fallback_order: Option<&[String]>,
+) -> Option<BookFacts> {
+    let contents = contents.to_string();
     let settings = note_tasks::read_settings(bob_dir);
     let scan = note_tasks::scan(&contents, &settings);
     let lines: Vec<&str> = contents.lines().collect();
@@ -239,40 +260,55 @@ fn order_chapters(
     chapters: &mut Vec<ChapterFact>,
     fallback_order: Option<&[String]>,
 ) {
-    let ids: BTreeSet<&str> = chapters
+    let ids: Vec<String> = chapters
         .iter()
-        .map(|chapter| chapter.block_id.as_str())
+        .map(|chapter| chapter.block_id.clone())
         .collect();
-    let edged = chapters.iter().any(|chapter| {
-        chapter
-            .depends_on
-            .iter()
-            .any(|prereq| ids.contains(prereq.as_str()))
+    let depends: Vec<Vec<String>> = chapters
+        .iter()
+        .map(|chapter| chapter.depends_on.clone())
+        .collect();
+    let ordered = chain_order_indices(&ids, &depends, fallback_order);
+    let take: Vec<ChapterFact> = ordered
+        .into_iter()
+        .map(|index| chapters[index].clone())
+        .collect();
+    *chapters = take;
+}
+
+/// Shared chain-order helper for every book reader: walk from the head
+/// (no in-book prerequisites), then place unreached chapters in fallback
+/// order, then file order. With no in-book edges at all the whole order
+/// is the fallback, then file order. Returns file indices in chain order.
+pub(crate) fn chain_order_indices(
+    block_ids: &[String],
+    depends: &[Vec<String>],
+    fallback_order: Option<&[String]>,
+) -> Vec<usize> {
+    let ids: BTreeSet<&str> = block_ids.iter().map(String::as_str).collect();
+    let edged = depends.iter().any(|prereqs| {
+        prereqs.iter().any(|prereq| ids.contains(prereq.as_str()))
     });
     if !edged {
+        let mut indices: Vec<usize> = (0..block_ids.len()).collect();
         if let Some(order) = fallback_order {
-            chapters.sort_by_key(|chapter| {
+            indices.sort_by_key(|index| {
                 order
                     .iter()
-                    .position(|id| id == &chapter.block_id)
+                    .position(|id| id == &block_ids[*index])
                     .unwrap_or(usize::MAX)
             });
         }
-        return;
+        return indices;
     }
-    let mut by_id: BTreeMap<&str, usize> = BTreeMap::new();
-    for (index, chapter) in chapters.iter().enumerate() {
-        by_id.insert(chapter.block_id.as_str(), index);
-    }
-    let mut ordered: Vec<usize> = Vec::with_capacity(chapters.len());
+    let mut ordered: Vec<usize> = Vec::with_capacity(block_ids.len());
     let mut placed: BTreeSet<usize> = BTreeSet::new();
     // Heads in file order; a healthy chain has exactly one.
-    let heads: Vec<usize> = chapters
+    let heads: Vec<usize> = block_ids
         .iter()
         .enumerate()
-        .filter(|(_, chapter)| {
-            chapter
-                .depends_on
+        .filter(|(index, _)| {
+            depends[*index]
                 .iter()
                 .all(|prereq| !ids.contains(prereq.as_str()))
         })
@@ -285,36 +321,31 @@ fn order_chapters(
                 break;
             }
             ordered.push(index);
-            let id = chapters[index].block_id.as_str();
-            current = chapters
+            let id = block_ids[index].as_str();
+            current = block_ids
                 .iter()
                 .enumerate()
-                .find(|(next, chapter)| {
+                .find(|(next, _)| {
                     !placed.contains(next)
-                        && chapter.depends_on.iter().any(|dep| dep == id)
+                        && depends[*next].iter().any(|dep| dep == id)
                 })
                 .map(|(next, _)| next);
         }
     }
     // Unreached chapters (damaged edges): fallback order, then file order.
-    let mut rest: Vec<usize> = (0..chapters.len())
+    let mut rest: Vec<usize> = (0..block_ids.len())
         .filter(|index| !placed.contains(index))
         .collect();
     if let Some(order) = fallback_order {
-        let rank = |index: &usize| {
+        rest.sort_by_key(|index| {
             order
                 .iter()
-                .position(|id| id == &chapters[*index].block_id)
+                .position(|id| id == &block_ids[*index])
                 .unwrap_or(usize::MAX)
-        };
-        rest.sort_by_key(rank);
+        });
     }
     ordered.extend(rest);
-    let take: Vec<ChapterFact> = ordered
-        .into_iter()
-        .map(|index| chapters[index].clone())
-        .collect();
-    *chapters = take;
+    ordered
 }
 
 /// Whether a prerequisite counts as satisfied for chain reading: done

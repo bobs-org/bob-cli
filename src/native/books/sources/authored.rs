@@ -5,8 +5,9 @@
 //! supplies the text). Malformed lines refuse with the line number.
 
 use crate::native::books::outline::{
-    classify_role, display_title_for, is_part_container, BookOutline,
-    ChapterRole, ClassifyHints, Length, Locator, OutlineEntry, OutlineSource,
+    classify_role, display_title_for, is_closing_unit, is_part_container,
+    BookOutline, ChapterRole, ClassifyHints, Length, Locator, OutlineEntry,
+    OutlineSource,
 };
 
 /// Parse an authored outline. `Err` names the 1-based line number.
@@ -43,18 +44,18 @@ pub(crate) fn parse_authored(text: &str) -> Result<BookOutline, String> {
         if role == ChapterRole::Part {
             current_part = Some(item.title.clone());
         }
+        // A top-level closing unit ends the current flat part.
+        if role == ChapterRole::Chapter && is_closing_unit(&item.title) {
+            current_part = None;
+        }
         let part = if role == ChapterRole::Chapter {
             current_part.clone()
         } else {
             None
         };
-        let length = match &item.locator {
-            Some(Locator::PdfPage { value: _ }) => None,
-            Some(Locator::AudioMs { value }) => Some(Length::Minutes {
-                value: crate::native::books::outline::minutes_from_ms(*value),
-            }),
-            _ => None,
-        };
+        // Audio locators are start offsets, not lengths: lengths
+        // derive from consecutive starts below, like page spans.
+        let length = None;
         let level = if role == ChapterRole::Part || part.is_none() {
             1
         } else {
@@ -178,6 +179,33 @@ fn fill_authored_page_lengths(entries: &mut [OutlineEntry]) {
             }
         }
     }
+    fill_authored_audio_lengths(entries);
+}
+
+fn fill_authored_audio_lengths(entries: &mut [OutlineEntry]) {
+    let starts: Vec<Option<u64>> = entries
+        .iter()
+        .map(|entry| match entry.locator {
+            Some(Locator::AudioMs { value }) => Some(value),
+            _ => None,
+        })
+        .collect();
+    for index in 0..entries.len() {
+        let Some(start) = starts[index] else {
+            continue;
+        };
+        let next = starts[index + 1..].iter().copied().flatten().next();
+        if let Some(end) = next
+            && end > start
+        {
+            let span = end.saturating_sub(start);
+            if span >= 60_000 {
+                entries[index].length = Some(Length::Minutes {
+                    value: crate::native::books::outline::minutes_from_ms(span),
+                });
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -219,6 +247,47 @@ Introduction: In the Long Run, We're All Dead | 18:48
     }
 
     #[test]
+    fn audio_lengths_derive_from_consecutive_starts() {
+        let outline = parse_authored(
+            "Intro | 00:00\nChapter One | 10:00\nChapter Two | 25:00\n",
+        )
+        .expect("parse");
+        assert_eq!(
+            outline.entries[0].locator,
+            Some(Locator::AudioMs { value: 0 })
+        );
+        assert_eq!(
+            outline.entries[0].length,
+            Some(Length::Minutes { value: 10 })
+        );
+        assert_eq!(
+            outline.entries[1].length,
+            Some(Length::Minutes { value: 15 })
+        );
+        // The last timed chapter gets no length but keeps its locator.
+        assert_eq!(
+            outline.entries[2].locator,
+            Some(Locator::AudioMs {
+                value: 25 * 60 * 1000
+            })
+        );
+        assert_eq!(outline.entries[2].length, None);
+    }
+
+    #[test]
+    fn audio_lengths_ignore_non_monotonic_offsets() {
+        let outline =
+            parse_authored("One | 10:00\nTwo | 05:00\nThree | 20:00\n")
+                .expect("parse");
+        assert_eq!(outline.entries[0].length, None);
+        assert_eq!(
+            outline.entries[1].length,
+            Some(Length::Minutes { value: 15 })
+        );
+        assert_eq!(outline.entries[2].length, None);
+    }
+
+    #[test]
     fn malformed_line_names_the_line_number() {
         let error = parse_authored("1. Fine\nnope | xyz\n").unwrap_err();
         assert!(error.starts_with("authored outline: line 2:"), "{error}");
@@ -238,6 +307,29 @@ Introduction: In the Long Run, We're All Dead | 18:48
             parse_authored("1. One\n2. Two\n3. Three\n").expect("parse");
         assert!(outline.confident);
         assert_eq!(outline.story_count(), 3);
+    }
+
+    #[test]
+    fn closing_units_end_the_flat_part() {
+        let outline = parse_authored(
+            "# Part II\n1. One\nAfterword: Beyond Hope\nAppendix\n2. Two\n",
+        )
+        .expect("parse");
+        let one = outline
+            .entries
+            .iter()
+            .find(|entry| entry.title == "1. One")
+            .expect("chapter one");
+        assert_eq!(one.part.as_deref(), Some("Part II"));
+        for title in ["Afterword: Beyond Hope", "Appendix", "2. Two"] {
+            let entry = outline
+                .entries
+                .iter()
+                .find(|entry| entry.title == title)
+                .expect(title);
+            assert_eq!(entry.part, None, "{title} ends the part");
+            assert_eq!(entry.level, 1, "{title} is top level");
+        }
     }
 
     #[test]
