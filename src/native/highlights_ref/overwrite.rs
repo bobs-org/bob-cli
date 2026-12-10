@@ -746,30 +746,38 @@ pub(super) fn prepare(
         note_contents.clone()
     };
     let frozen_note = if authored_prose {
-        let path = allocate_archive_path(config, &ref_type, stem, date);
-        let archive_contents = render_frozen_note(
-            &archive_source,
-            &row.path,
-            date,
-            row.captured.as_deref(),
-            &status,
-            &title,
-            member.highlights.unwrap_or(0),
-            None,
-        )
-        .map_err(|error| {
-            OverwriteRefusal::new(
-                "not_in_sync",
-                error,
-                Some("run bob ref scan -w on the Mac first"),
-                2,
+        if let Some(plan) = &annotated {
+            // The annotated archive is the frozen capture. A second
+            // prose-only rendering at the same path hashes different
+            // bytes (no annotated_pdf / asset rewrites) and the
+            // transaction refuses the conflict.
+            Some(plan.frozen.clone())
+        } else {
+            let path = allocate_archive_path(config, &ref_type, stem, date);
+            let archive_contents = render_frozen_note(
+                &archive_source,
+                &row.path,
+                date,
+                row.captured.as_deref(),
+                &status,
+                &title,
+                member.highlights.unwrap_or(0),
+                None,
             )
-        })?;
-        touched.insert(PathBuf::from(&path));
-        Some(FrozenNote {
-            path,
-            contents: archive_contents,
-        })
+            .map_err(|error| {
+                OverwriteRefusal::new(
+                    "not_in_sync",
+                    error,
+                    Some("run bob ref scan -w on the Mac first"),
+                    2,
+                )
+            })?;
+            touched.insert(PathBuf::from(&path));
+            Some(FrozenNote {
+                path,
+                contents: archive_contents,
+            })
+        }
     } else {
         None
     };

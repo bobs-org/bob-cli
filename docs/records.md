@@ -1207,13 +1207,16 @@ block links still point to their record.
 
 The record walk line does not count as an authored link. The album note,
 records under tracks/ or nested folders, and links back to the same record
-are excluded. Frontmatter links count except the record's parent and type.
-Only a missing target written with an explicit album-name/stem path is shown
-as broken; a bare unresolved name is not.
+are excluded. Frontmatter links count except the record's parent and type,
+including properties that have no source position. Only a missing target
+written with an explicit album-name/stem path is shown as broken; a bare
+unresolved name is not.
 
 Links inside a hidden-note subtree stay in the index as hidden mentions.
 Hidden-only links remain represented, while snippets come only from visible
-mentions. See [Hidden notes](#hidden-notes).
+mentions and never include hidden subtree text. In albums whose notes carry
+stamps, each row's date is the newest mention stamp on the first-level note
+bullet, not the record's `created` or `date`. See [Hidden notes](#hidden-notes).
 
 ## Hidden notes
 

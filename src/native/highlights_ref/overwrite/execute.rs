@@ -363,6 +363,8 @@ fn stage_book_parent_hint(
     let projection =
         marker::parse_marker_with_normalization(&marker.contents)?.projection;
     let parent = book.final_parent_route();
+    // A crash after this hint rewrites the private PDF. Retry must accept
+    // either the original residence or the destination already on disk.
     let actual_parent = projection
         .get(FIELD_PARENT)
         .and_then(MarkerValue::as_string);
@@ -3852,7 +3854,10 @@ mod tests {
         let project =
             fs::read_to_string(fixture.vault.join(&book.destination_path))
                 .expect("promoted project");
-        assert!(project.contains("Read [[ref/books/report|A Better Report]]!"));
+        assert!(
+            project.contains("Read [[ref/books/report|A Better Report]]!"),
+            "{project}"
+        );
         assert!(project.contains("#task #prj #ref"));
         assert!(project.contains("^prj"));
         assert!(project.contains("#hide"));
@@ -4242,6 +4247,14 @@ mod tests {
         );
         refresh_fixture_plan(&mut fixture);
         assert!(fixture.plan.annotated.is_some());
+        if let (Some(frozen), Some(annotated)) =
+            (&fixture.plan.frozen_note, &fixture.plan.annotated)
+        {
+            assert_eq!(
+                frozen, &annotated.frozen,
+                "authored prose must freeze as the annotated archive"
+            );
+        }
         fixture
     }
 

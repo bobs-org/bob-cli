@@ -1465,6 +1465,18 @@ mod tests {
                 && dest.contains("Chapter 1"),
             "{dest}"
         );
+        let dest_lines: Vec<&str> = dest.split_inclusive('\n').collect();
+        let owner = dest_lines
+            .iter()
+            .position(|line| {
+                crate::native::collect_done::trailing_block_id_in_line(line)
+                    .as_deref()
+                    == Some("prj")
+            })
+            .expect("prj owner");
+        let published =
+            dest_lines[owner..task_subtree_end(&dest_lines, owner)].concat();
+        assert_eq!(overlay.expected_subtree, published);
         let parent = overlay
             .postimages
             .get(Path::new("gtd.md"))
