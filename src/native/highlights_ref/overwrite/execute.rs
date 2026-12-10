@@ -364,7 +364,8 @@ fn stage_book_parent_hint(
         marker::parse_marker_with_normalization(&marker.contents)?.projection;
     let parent = book.final_parent_route();
     // A crash after this hint rewrites the private PDF. Retry must accept
-    // either the original residence or the destination already on disk.
+    // the original or destination residence while validating every other
+    // staged marker field.
     let actual_parent = projection
         .get(FIELD_PARENT)
         .and_then(MarkerValue::as_string);
@@ -3856,7 +3857,7 @@ mod tests {
                 .expect("promoted project");
         assert!(
             project.contains("Read [[ref/books/report|A Better Report]]!"),
-            "{project}"
+            "promoted project owner link is wrong:\n{project}"
         );
         assert!(project.contains("#task #prj #ref"));
         assert!(project.contains("^prj"));
@@ -3876,7 +3877,10 @@ mod tests {
         let scratch = fs::read_to_string(fixture.vault.join("scratch.md"))
             .expect("repaired links");
         assert!(scratch.contains("[[book_report#^prj]]"));
-        assert!(scratch.contains("literal [[sase#^ref-report]]"));
+        assert!(
+            scratch.contains("```\nliteral [[sase#^ref-report]]\n```"),
+            "code-fenced link changed during book promotion:\n{scratch}"
+        );
         assert!(fs::read_to_string(fixture.vault.join("2026-10-16.md"))
             .expect("daily task link")
             .contains("[[book_report#^prj]]"));
