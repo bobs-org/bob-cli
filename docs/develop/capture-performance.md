@@ -485,7 +485,7 @@ per-binary cache). Its 20% ceiling is 6.510 ms.
 
 The final A/B ran on Athena (`x86_64` Linux, Rust 1.95.0), source
 `c9d70c05`, after `CARGO_TARGET_DIR=target/current-release cargo build
---release`. `BOB_DIR=/home/bryan/bob`, DATE and BOB_NOW unset, warm private
+--release`. `BOB_DIR=/home/alex/bob`, DATE and BOB_NOW unset, warm private
 per-binary cache, 30 measured runs and 5 warmups. The same-run control was
 `target/bob-before`; the candidate was
 `target/current-release/release/bob`.
