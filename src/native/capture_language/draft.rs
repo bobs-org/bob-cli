@@ -147,26 +147,19 @@ pub(crate) fn route_scope_tokens_for_item<'a>(
     item: &CaptureItem<'a>,
     scopes: &std::collections::BTreeMap<char, RouteScopeKind>,
 ) -> Vec<RouteScopeToken<'a>> {
-    // Restrict scopes to slots the existing grammar already resolves as a
-    // local route. This keeps claimed forms such as transfers, records, and
-    // project-note items on their established parser paths.
-    let ordinary = super::editor_parse::parse_editor_item_top_inner(
-        item,
-        &EditorParseOptions::routing_off(),
-    );
-    if !matches!(
-        ordinary.item.mode,
-        EditorMode::Task
-            | EditorMode::Bullet
-            | EditorMode::Incomplete
-            | EditorMode::NotePull
-    ) {
+    if scopes.is_empty() {
         return Vec::new();
     }
 
     let Some(parent) = item.lines.first().map(|line| line.raw) else {
         return Vec::new();
     };
+    // Most capture drafts have no route marker. Avoid tokenizing them and,
+    // more importantly, avoid reparsing their item just to prove there is no
+    // configured scope token.
+    if !parent.text.as_bytes().contains(&b'@') {
+        return Vec::new();
+    }
     let tokens = tokenize_with_spans(parent.text);
     let Some(first) = tokens.first() else {
         return Vec::new();
@@ -201,13 +194,6 @@ pub(crate) fn route_scope_tokens_for_item<'a>(
         };
         let start = parent.start + token.start;
         let end = parent.start + token.end;
-        if !ordinary.item.spans.iter().any(|span| {
-            span.kind == SpanKind::Route
-                && span.start == start
-                && span.end == end
-        }) {
-            continue;
-        }
         result.push(RouteScopeToken {
             token: token.text,
             start,
@@ -216,6 +202,34 @@ pub(crate) fn route_scope_tokens_for_item<'a>(
             kind,
         });
     }
+
+    if result.is_empty() {
+        return result;
+    }
+
+    // Restrict scopes to slots the existing grammar already resolves as a
+    // local route. Do this only after a configured scope-shaped token is
+    // present, so ordinary text keeps the pre-scope parse cost.
+    let ordinary = super::editor_parse::parse_editor_item_top_inner(
+        item,
+        &EditorParseOptions::routing_off(),
+    );
+    if !matches!(
+        ordinary.item.mode,
+        EditorMode::Task
+            | EditorMode::Bullet
+            | EditorMode::Incomplete
+            | EditorMode::NotePull
+    ) {
+        return Vec::new();
+    }
+    result.retain(|scope| {
+        ordinary.item.spans.iter().any(|span| {
+            span.kind == SpanKind::Route
+                && span.start == scope.start
+                && span.end == scope.end
+        })
+    });
     result
 }
 
