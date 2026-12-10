@@ -158,8 +158,8 @@ fn assert_code(raw: &str, code: &str) {
 }
 
 #[test]
-fn grammar_revision_is_forty_seven() {
-    assert_eq!(GRAMMAR_REVISION, 47);
+fn grammar_revision_is_forty_eight() {
+    assert_eq!(GRAMMAR_REVISION, 48);
 }
 
 #[test]

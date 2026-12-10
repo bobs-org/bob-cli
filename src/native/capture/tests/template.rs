@@ -112,6 +112,7 @@ fn planning_each_template_matches_planning_its_expansion() {
     )
     .expect("write Tasks settings");
     let work = concat!(
+        "---\ntype: project\n---\n\n",
         "## Tasks\n\n",
         "- [ ] #task Existing parent ^parent\n",
         "- [ ] #task Existing one ^existing-one\n",
