@@ -14,7 +14,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 
 | Token | Meaning |
 | --- | --- |
-| [Bare public URL](#bare-public-url) | Queue in `mac_inbox` |
+| [Bare public URL](#bare-public-url) | Requires a named parent to queue |
 | [`URL @route` / `@route URL`](#url-at-route) | Route the reference |
 | [`URL %l` / `URL %l @route`](#url-listen) | Reference plus audio |
 | [`-r route`](#cli-route) | Force URL or task route |
@@ -23,6 +23,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%`](#percent-picker) | **Picker:** choose a capture directive |
 | [`#`](#hash-picker) | **Picker:** choose a task type |
 | [`@route`](#at-route) | Task to `<route>.md` |
+| [`@<digit><query>`](../capture.md#route-scopes) | **Picker:** configured route scope; select a destination before capture |
 | [`@dir/` / `@dir/^stem` / `@dir/stem`](#record-notes) | Record create, explicit stem, or update |
 | [`@route#Section` / `@route#section^id`](#at-route-section) | Bullet under a matching heading |
 | [Notebook `@route`, `@route#section`, `@route^id`, `@route+id`](../notebooks.md#capture) | Notebook note, section, ID, or child |
@@ -199,6 +200,12 @@ Write a `#task` into `<route>.md` at the vault root, or a plain note when
 the destination is a [notebook](../notebooks.md#capture). Route names are
 `A–Z a–z 0–9 _ -`, lower-cased; the default is `mac_inbox`.
 `@root` refuses tasks (`root_holds_no_tasks`); use `@mac_inbox`.
+Prose routes require a section (`@route#Section`); they refuse tasks.
+
+Configured [route scopes](../capture.md#route-scopes) select albums, notebooks,
+prose, leaf projects, root notes, projects, or areas. `@10` stays ordinary;
+`--route` reaches literal digit-leading names. Optional unique expansion applies
+only to album, notebook, and prose scopes.
 
 ```bash
 bob capture 'Review the queue input'
@@ -234,6 +241,8 @@ bob capture --dry-run -- "$(printf '%s\n' 'Ramen Nagi @eat/' '- status:: liked' 
 
 `@dir/` creates a record; `@dir/^stem` fixes its filename. `@dir/stem`
 updates an existing record: supplied fields change and prose appends to Notes.
+`- #Section` with nested notes selects or creates a record H2. In note text,
+`+stem` links a sibling record; `+album/stem` refuses. Existing wikilinks stay literal.
 See [Capture](../capture.md#record-notes).
 
 ### `@@route` {#global-route}
@@ -435,8 +444,8 @@ Contract: [Going to a task with '@route^id'](../capture.md#going-to-a-task-with-
 
 ### `@route:block-id` {#at-route-colon}
 
-Create a Next (`[*]`) task and a Pomodoro Task Link. A future `%s<N>`
-(N ≥ 1) starts Blocked (`[?]`) and unlinked.
+Create a Next (`[*]`) task and a Pomodoro Task Link. Future schedules,
+open prerequisites, or a blocked project produce Blocked (`[?]`) and unlinked.
 
 ```bash
 bob capture 'Write an outline @work:outline'
@@ -1589,29 +1598,25 @@ The clock spellings `#off`, `#on`, `#offclock`, `#off-clock`, and
 completion choices, kept verbatim on new tasks. On an item that selects an
 existing task, capture refuses them; edit that task line directly.
 
-Type a new task at either item edge (`#fix Fix it`, `Fix it #fix`), or retype
-an existing task the item targets. Slugs start with an ASCII letter and use
-letters, digits, and hyphens; quoted literals allow spaces and punctuation
-(`#"DEEP WORK"`). A leading `# Heading text` is incomplete; `Ask about \# Heading text`
-keeps a literal hash in ordinary capture text.
-`#` plus a digit, `##…`, `#-…`, mid-line `#`, and glued hashes stay ordinary
-prose. `t:` is ordinary prose. Escape `\#fix` to keep the literal hash text
-in the body.
+Type at either item edge (`#fix Fix it`, `Fix it #fix`) or retype its target.
+Slugs start with an ASCII letter and contain letters, digits, or hyphens;
+quote other names (`#"DEEP WORK"`). `# Heading text` is incomplete.
+Digits after `#`, `##…`, `#-…`, mid-line/glued hashes, `t:`, and escaped
+`\#fix` stay prose.
 
-With configured `types:`, only configured entries are accepted; otherwise
-names must occur in Pomodoro history (inventory labels are excluded). Unknown
-names fail transactionally with `type_not_configured`, including dry runs.
-A separate `#type` on `@route+block-id` retypes the target; without body or
-authored children it also ensures Next, while glued `#drawer` keeps its drawer
-meaning. `@route^block-id #type` types a new task with that explicit ID.
-Named Pomodoro forms such as `@route:block-id#NAME`, `^route:block-id#NAME`,
-`=NAME`, and project-note `@route^block-id@#NAME` remain valid.
+Names must be configured in `types:` or, without that vocabulary, occur in
+Pomodoro history excluding inventory labels. Unknown names refuse with
+`type_not_configured`, including dry runs. Separate `#type` on `@route+id`
+retypes; without body or children it also ensures Next. Glued `#drawer`
+selects a drawer; named Pomodoro selectors remain valid.
 
-With a Pomodoro destination, the task keeps its effective type and a typed
-destination gains a missing type (`BUILD` landing in `FIX` becomes `FIX + BUILD`).
-A container keeps its name and the task type, with a warning; a `MEET`
-destination retypes a different effective type. Explicit retyping stages the
-`[type::]` edit and relocates the live Task Link. Closed targets are refused.
+Configured `capture.type_accelerators` claim single letters in `#`, `=`, and
+`x=` menus; multi-letter prefixes still work. Type leads insert editable title
+text only at an empty new-task item start.
+
+Typed destinations gain the task's missing type (`FIX + BUILD`); containers
+keep their name with a warning; `MEET` retypes the task. Explicit retyping
+updates `[type::]` and relocates its live link. Closed targets refuse.
 
 ```bash
 bob capture --no-clip 'Fix the parser #fix @sase'

@@ -100,7 +100,7 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `priority` | `[priority:: high]` (and the configured values) | Authored by `%p<N>` / Task Card. A missing field is implicit P0. |
 | `id` | `[id:: note__blockid]` | Derived. Minted when a dependency writer needs one. Do not treat a hand edit as the identity source. |
 | `dependsOn` | `[dependsOn:: a, b]` | Derived from the Depends-On line. |
-| `fresh` | `[fresh:: YYYY-MM-DD]` | Human confirmation only. Creation and automation never stamp it. |
+| `fresh` | `[fresh:: YYYY-MM-DD]` | Human confirmation; `%f`/`%f0` stamps eligible captures at birth. Ordinary creation leaves it absent. |
 | `refresh` | `[refresh:: N]` | Optional per-task interval, 1–365 days. |
 | `keeps` | `[keeps:: N]` | Human keep streak on the current rung, 1–999. Reconcile lane raises clear it; automation never increments it. |
 | `unblocked` | `[unblocked:: YYYY-MM-DD]` | Machine WRITE on automatic Blocked → Ready recovery, unless a skip applies. |
@@ -375,11 +375,9 @@ project to `status: wip`. A project note may set optional `root: true` to
 become its own root parent for Stats grouping; see
 [R2 — Root parent](../pomodoro-homes.md#r2-root-parent).
 
-`bob projects sync` generates a callout under `## Projects` for each area
-or project with direct child projects. Membership comes from each child's
-single `parent:` wikilink, such as `parent: "[[work]]"`; `root: true` does
-not remove a child from the catalog. Notes under `done/` or excluded
-directories do not participate.
+`bob projects sync` generates `## Projects` callouts from each child's
+single `parent:` wikilink. `root: true` preserves membership; `done/` and
+excluded directories do not participate.
 
 ```markdown
 ## Projects
@@ -392,18 +390,18 @@ directories do not participate.
 >   - ✅ **[[work_pilot]]** — Complete the pilot
 ```
 
-Open rows sort A–Z by filename without `.md`, ignoring case; closed rows
-sort newest closure first, with undated rows last. State glyphs are absent
-for ready, 🗓️ for scheduled, ⛓️ for blocked, ⚠️ for an active project
-without a valid `^prj`, ✅ for done, and ❌ for canceled. When available,
-the cleaned `^prj` completion criterion follows the link. Bob owns the
-callout; the heading and surrounding prose remain authored content.
-`bob projects list` reports missing, stale, or damaged catalogs.
-`bob projects sync` updates catalogs and lifecycle fields in one guarded
-commit. Damaged callouts are left untouched and reported with exit 1;
-other safe edits can still commit. Creating a project through capture also
-updates its parent's catalog in the same transaction. See
+Open rows sort case-insensitively by stem; closed rows sort newest closure
+first, undated last. Glyphs: ready none, scheduled 🗓️, blocked ⛓️,
+active without valid `^prj` ⚠️, done ✅, canceled ❌. The cleaned `^prj`
+criterion follows the link. Bob owns only the callout.
+`list` reports catalog problems; `sync` updates catalogs and lifecycle in one
+guarded commit. Damaged callouts remain untouched (exit 1); safe edits can
+commit. Capture also updates the parent's catalog transactionally. See
 [Projects catalogs](../projects.md#projects-catalogs).
+
+Canceling `^prj` cascades through open resident tasks and child projects.
+Reopening restores rows with pristine cascade Cancel Log entries; edited entries stay put.
+See [Cancel and reopen](../projects.md#cancelling-a-project).
 
 Contract: [Project Task Sync](../projects.md),
 [Project Note](glossary.md#project-note),
@@ -705,10 +703,10 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-The optional trailing `## Gaps` holds `- **HHMM** TEXT` rows with indented detail.
-The time pins a note to a gap, without affecting totals. Capture and reconcile
-can move covered pins to the gap's remaining unrecorded part; notes with no
-remaining gap stay.
+The trailing `## Gaps` holds `- **HHMM** TEXT` annotations and childless
+`- **HHMM**` placeholders for settled noteworthy gaps. Pins never affect totals.
+Capture/reconcile move covered annotations to the remaining gap; annotations
+with no gap stay. `bob gaps sync` adds and prunes empty placeholders.
 
 Contract: [Gap Notes](../gap-notes.md).
 
@@ -717,8 +715,8 @@ Contract: [Gap Notes](../gap-notes.md).
 Generated under `ref/` with `type: "[[ref]]"`. Nested library PDFs also
 carry `ref_type` from `lib/<ref_type>/`. Pipeline fields
 (`source_pdf`, hashes, highlight counts) are command-managed. The reading
-task is `#task #ref` with trailing `^ref` (v1, in-note) or a v2 task in the
-parent area/project/inbox that links the PDF.
+task is `#task #ref`: in-note `^ref` for v1, a parent area/project/inbox task
+for v2, or a book project's `^prj`.
 
 ```yaml
 ---
@@ -738,40 +736,49 @@ placeholder.
 - [ ] #task #ref [[lib/papers/example.pdf]] #hide ^ref
 ```
 
-Lookup and filing live in `bob ref`. Bare URL capture queues a job; its worker
-creates the PDF, then attempts intake by default: filing the PDF in `lib/`
-and creating its note in `ref/`. The note appears in
-`bob ref list` after successful intake. `bob ref scan --intake-only` retries
-deferred intake; a full `bob ref scan` also synchronizes annotations.
+URL capture with a named parent queues a job. Its worker creates the PDF,
+then attempts intake into `lib/` and `ref/`; only filed notes enter `bob ref list`.
+`bob ref scan --intake-only` retries intake; full scans also synchronize annotations.
 
 When a capture saves Markdown, `source_markdown` is a vault-relative plain
 path to `.bob/ref-sources/<ref_type>/<stem>--<hash12>/source.md`, alongside
 its `code.json` catalog. It is not a wikilink. The source bytes are
-write-once; renaming the reference leaves that path unchanged. An absent
-pointer means no saved source is attached. `bob ref code` and `bob ref links`
-read this store; [Saved Markdown](../highlights-create.md#saved-markdown)
-defines the capture routes and failure behavior.
+write-once; renaming preserves the path. Without the pointer, no source is attached.
+`bob ref code` and `links` read this store; see
+[Saved Markdown](../highlights-create.md#saved-markdown).
 
 The `<!-- highlights:begin -->` / `<!-- highlights:end -->` region is
-generated; keep authored notes outside it. Highlight quotes store underline
-emphasis as `**…**` with stable `^h-…` block IDs across reordered exports.
-Removed annotations leave tombstones
-("Removed highlight" blocks retaining the old IDs). A highlight already in
-the note that joins a continuation leaves a redirect to the combined quote.
-An underline absorbed into another highlight leaves a redirect only for an
-existing vault link or stub.
+generated. Authored notes belong outside it. Quotes use `**…**` underline
+emphasis and stable `^h-…` IDs. Removed annotations retain IDs as tombstones;
+merged highlights leave redirects, with absorbed underlines redirecting only
+when a vault link or stub needs them.
 
-Annotation sections derive from Highlights comments and sticky notes:
-`# Name` on the first nonempty line declares a section; a matching `@name`
-or `#name` at the start or end of a non-task line joins it. Section headings
-and summary cards render inside the managed region, with `^s-…` section
-anchors and stable `^h-…` annotation IDs.
-Edits to the source annotations in Highlights update the grouping on the next
-full scan. See [Annotation sections](../highlights-ref-sync.md#sections-and).
+Highlights comments/sticky notes declare sections with first-nonempty-line
+`# Name`; edge `@name`/`#name` on non-task lines joins them. Managed headings/cards
+use `^s-…` anchors. Full scans update grouping; see
+[Annotation sections](../highlights-ref-sync.md#sections-and).
 
 Contract: [Reference library](../ref.md),
 [Highlights Reference Note Sync](../highlights-ref-sync.md),
 [Reference Note](glossary.md#reference-note).
+
+#### Book projects
+
+Filing `ref_type: books` creates `book_<id>.md` unless `-W/--whole-book`
+requests a single reading task. The project owns the reading task and chapters:
+
+| Stored element | Form |
+| --- | --- |
+| Project | `type: "[[project]]"`, `task_type: READ` (configured reading type), `archive_keep: off` |
+| Reading task | `#task #prj #ref [[<id>]] … ^prj`; hidden while chapters are open |
+| Chapter tasks | `#task #chapter`, IDs such as `^ch-01`; each depends on its predecessor |
+| Reference residence | `parent: "[[book_<id>]]"`, embed `![[book_<id>#^prj]]` |
+| Outline | `source_chapters:` path to immutable `chapters.json` under `.bob/ref-sources/books/` |
+| Chapter catalog | Bob-owned `## Chapters` with `[!chapters]`; progress is computed, never stored |
+
+Without a confident outline, birth creates zero chapters and an unhidden
+`^prj`. Finishing the book requires explicitly closing `^prj`.
+See [Books](../books.md).
 
 ### Period notes
 

@@ -227,6 +227,7 @@ Details are in the [Album tracks contract](../records.md#album-tracks).
 | --- | --- | --- | --- | --- |
 | `bob projects list` | `-f json` | Projects, catalogs, findings, `contract_issues`, counts | `schema_version: 1` | [Projects](../projects.md#json-report) |
 | `bob projects sync` | `-f json` | Lifecycle/catalog events, changes, findings, commit, sync, warnings; dry runs add diffs | `schema_version: 1` | [Projects](../projects.md#commands) |
+| `bob projects cancel`, `reopen` | `-f json`; `-d` previews | Project transition, `cascade`/`restore`, removed Pomodoro links, freed dependents, `write_images`, commit, warnings, refusal | `schema_version: 1` | [Project cancellation](../projects.md#cancelling-a-project) |
 
 ### Task log reports {#task-log-reports}
 
@@ -381,13 +382,11 @@ Exit codes match the pull-in and inbox-route refusals.
 
 ### Inbox-routing results
 
-Successful captures, including dry runs, return `inbox_route` with
-`supported: true`, `candidate_count`, `routed_count`, `kept_count`, and
-`candidates` (existing top-level inbox task blocks whose status changes;
-new tasks excluded). Each has `key`, 1-based `n`, before/after status,
-`answer`, and `outcome` (`pending`, `kept`, or `moved`).
-`destinations` is present only when candidates exist. See the
-[inbox-routing contract](../capture.md#routing-inbox-tasks-out).
+`inbox_route` includes `supported: true`, `candidate_count`, `routed_count`,
+`kept_count`, and `candidates`: existing top-level inbox tasks changing status.
+Each has `key`, 1-based `n`, before/after status, `answer`, and
+`outcome` (`pending`/`kept`/`moved`). Only nonempty candidates add `destinations`.
+Dry runs agree. See [Inbox routing](../capture.md#routing-inbox-tasks-out).
 
 Bare queued URLs: `ref_parent_required` ([contract](../capture.md#saving-links-to-your-reading-queue)).
 
@@ -497,9 +496,8 @@ otherwise rewrite matching vault content in a verified transaction.
 | `bob relations rename` | `-f json` | Rename plan: affected files/lines, counts, preferences, inverse labels, commit/sync, warnings. `-r` adds `reversed`, relation `moves[]`, and `minted_block_ids[]`; task lines are one-based | `schema_version: 1` | [Rename transaction](../task-relations.md#rv8-the-rename-transaction), [Reversing a label](../task-relations.md#rv10-reversing-a-label) |
 | `bob task relate` | `-f json` | Relation changes, pull-in, lifecycle results, errors, additive `planned_paths`/`write_images` (`{path, before_sha256, after_sha256}`, lowercase SHA-256, `null` if missing) | `schema_version: 1` | [Task relate](../task-relations.md#md9-bob-task-relate) |
 
-Theme metadata appears as `themes`, `theme_refs`, `added_theme_refs`, or
-`theme_hues`; these additions keep existing versions (`bob plan` schema 3;
-capture unversioned).
+Theme keys: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
+Versions unchanged: plan 3, capture unversioned.
 
 ## Tasks, reconciliation, and queries
 
@@ -528,17 +526,18 @@ capture unversioned).
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
-| `bob ref find` | `-f json` | Library verdicts and title candidates | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref list` | `-f json` | Notes by reading state with dates and parents, plus additive `source_markdown` when saved | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref show` | `-f json` | One note: reading state, dates, annotation pointers, additive `source_markdown`, and `sections` (omitted when empty; `schema_version` stays 1) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref code` | `-f json` | One reference's saved source and render-time code catalog, optional block/page filters, and a status (`available`, `no_code`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md#bob-ref-code) |
-| `bob ref links` | `-f json` | One reference's recorded URI links with bob-computed `label`, `site`, and `markdown`, optional link/page filters, and a status (`available`, `no_links`, `not_recorded`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md#bob-ref-links) |
-| `bob ref scan` | `-f json` | Scan mode, write and intake state, summaries, failures, queued, held, and parent_reverts; intake-only queues PDFs/audio without annotation. Hard failures use an error envelope. | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [JSON output](../highlights-ref-sync.md#json-output) |
-| `bob ref today` | `-f json` | Pulls one reference's reading task into a Pomodoro (`mode` `dry_run` or `write`; `-d` plans without writing). Success carries `changed`, `ref`, `task`, `pomodoros`, and `capture`. This is not a listing of today's references. | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [bob ref today](../ref.md#bob-ref-today) |
-| `bob ref rename` | `-f json` | Rename plan and rewritten-link report | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref meet` | `-f json` | List or filing/queued receipt with unique keys and typed errors | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Meeting notes](../meeting-notes.md) |
-| `bob ref migrate-tasks` | `-f json` | Migration plan for open ref tasks | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
-| `bob ref migrate-zorg` | `-f json` | Zorg-record migration plan | `schema_version: 1` (`REF_SCHEMA_VERSION`) | [Reference library](../ref.md) |
+| `bob ref find` | `-f json` | Library verdicts and title candidates; `book` rollup | `schema_version: 1` | [Reference library](../ref.md) |
+| `bob ref list` | `-f json` | Reading state, dates, parents, saved `source_markdown`, `book` rollup | `schema_version: 1` | [Reference library](../ref.md) |
+| `bob ref show` | `-f json` | Note, annotation pointers, saved `source_markdown`, nonempty `sections`; `book.chapters.rows` includes chapter detail | `schema_version: 1` | [Reference library](../ref.md) |
+| `bob ref code` | `-f json` | One reference's saved source and render-time code catalog, optional block/page filters, and a status (`available`, `no_code`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` | [Reference library](../ref.md#bob-ref-code) |
+| `bob ref links` | `-f json` | One reference's recorded URI links with bob-computed `label`, `site`, and `markdown`, optional link/page filters, and a status (`available`, `no_links`, `not_recorded`, `no_catalog`, `no_source`, `source_missing`, `source_invalid`) | `schema_version: 1` | [Reference library](../ref.md#bob-ref-links) |
+| `bob ref scan` | `-f json` | Scan mode, write and intake state, summaries, failures, queued, held, and parent_reverts; intake-only queues PDFs/audio without annotation. Hard failures use an error envelope. | `schema_version: 1` | [JSON output](../highlights-ref-sync.md#json-output) |
+| `bob ref today` | `-f json`; `-d` previews | Links the reading task or current book chapter. `mode`: `dry_run`/`write`; `changed`, `ref`, `task`, `pomodoros`, `capture` | `schema_version: 1` | [bob ref today](../ref.md#bob-ref-today) |
+| `bob ref reparent` | `-f json`; `-d` previews | `mode`: `dry_run`/`offline`/`live`; `references`, `changed`, `applied`, `committed`, commit/sync, applied/deferred paths, recovery | `schema_version: 1` | [Reparent](../ref.md#moving-a-reference) |
+| `bob ref rename` | `-f json` | Rename plan and rewritten-link report | `schema_version: 1` | [Reference library](../ref.md) |
+| `bob ref meet` | `-f json` | List or filing/queued receipt with unique keys and typed errors | `schema_version: 1` | [Meeting notes](../meeting-notes.md) |
+| `bob ref migrate-tasks` | `-f json` | Migration plan for open ref tasks | `schema_version: 1` | [Reference library](../ref.md) |
+| `bob ref migrate-zorg` | `-f json` | Zorg-record migration plan | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref jobs list` | `-f json` | Queued background jobs plus a `summary` | `schema_version: 1` | [Ref jobs](../ref-jobs.md) |
 | `bob ref jobs run` | Human only | Clips pending jobs through the shared ingest | No JSON flag | [Ref jobs](../ref-jobs.md) |
 | `bob gcal calendars` | `-f json` (default is `table`) | Calendar identity rows with optional `mark` | `schema_version: 1` | [Bob Gcal](../gcal.md) |
@@ -553,7 +552,7 @@ capture unversioned).
 | `bob gkeep migrate-markers` | `-f json` | Marker-removal plan | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep migrate-tasks` | `-f json` | Link-repair plan for open tasks | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
 | `bob gkeep pull` | `-f json` | Inbox import report | `schema_version: 1` | [Bob Gkeep](../gkeep.md) |
-| `bob gkeep status` | `-f json` (default is `human`) | Cached Keep pull count, check state, and open inbox count | `schema_version: 1` | [Bob Gkeep](../gkeep.md#states-and-the-json-document) |
+| `bob gkeep status` | `-f json` | Cached pull/check/inbox counts; `keep.indicator` owns visibility, tone, count, reason, label, lines | `schema_version: 1` | [Keep indicator](../gkeep.md#keep-indicator) |
 | `bob gmail` and `bob gmail list` | `-f json` (default is `table`) | Saved threads with `turn`/`turn_since` and active body-free `archive_receipts[]` keyed by account/thread; `-a` gives the complete offline snapshot. Unsafe receipt data has null values, `diagnostics[]`, and `ok: false`; `-r` adds remote `new_messages` | `schema_version: 1` | [List](../gmail.md#list) |
 | `bob gmail save` | `-f json` | `dry_run`, `results[]`, and `warnings`; each result includes identity, note, link, status, and message counts. Dry runs add per-result `preview`; a single result also exposes `note`, `link`, and any `preview` at the top level | `schema_version: 1` | [Save](../gmail.md#save) |
 | `bob gmail search` | `-f json` (default is `table`) | `query`, `shown`, `limit`, and metadata-only `threads[]` with optional saved-note matches | `schema_version: 1` | [Search](../gmail.md#search) |
@@ -568,8 +567,12 @@ capture unversioned).
 | `bob plugins` and `bob plugins list` | `-f json` (default `table`) | Version, sync, vault state, optional deployment provenance; retired entries have `sync: "retired"`. Top-level `retired` count omitted when zero | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md) |
 | `bob plugins sync` | `-f json` | File outcomes, backups, optional deployment provenance, `not_configured` ids; optional `retired[]` reports folder and enablement removal outcomes | Unversioned (`ok`, no `schema_version`) | [Bob Plugins](../plugins.md#retirement) |
 | `bob vault-sync status` | `--json` / `-j` | Direct `StatusRecord`: attempt/success times, local/remote SHAs, commit/retry/duration counts, conflicts, interrupted-operation recovery, errors, clobbers, and pending/recent task losses with restore hints | Unversioned (no `ok`, no `schema_version`) | [Vault Git sync](../vault-git-sync.md) |
-| `bob tick` | `-f json`; `-d` preview, `-s` status | `command: "tick"`, host, vault, trigger, timestamps, `exit_code`, and ordered `steps[]` with outcomes (`ok`, `failed`, `waiting`, `skipped`), reasons, summaries, gates, and scheduling history. Consecutive contention waits spanning two hours become `outcome: "failed"`, `reason: "stalled"`; gate waits never escalate. Read-only views add `mode`; plan rows add `would_run`. No top-level `ok`. | `schema_version: 1` | [Results and recovery](../tick.md#results-and-recovery) |
+| `bob tick` | `-f json`; `-d` preview, `-s` status | Host/vault/trigger/times, `exit_code`, ordered `steps[]`: outcomes (`ok`, `failed`, `waiting`, `skipped`), reasons, summaries, gates, history. Two-hour contention becomes `failed`/`stalled`; gate waits never escalate. Views add `mode`; plans add `would_run`. No top-level `ok`. | `schema_version: 1` | [Results and recovery](../tick.md#results-and-recovery) |
 | `bob completion status` | `--json` / `-j` | Protocol, executable, and per-shell install state | `schema_version: 1`, `protocol: 1` | [Completion](../completion.md) |
+
+`book`: null outside book projects; otherwise `project` and
+`chapters: {total, read, skipped, current}`. Only show includes `rows`.
+See [Books](../books.md#json).
 
 ## Other structured formats
 
