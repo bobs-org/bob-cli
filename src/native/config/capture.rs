@@ -399,19 +399,16 @@ fn parse_route_scopes_config(text: &str) -> RouteScopesConfig {
                 );
                 continue;
             }
-            let kind = match raw_kind.as_str() {
-                Some("album") => RouteScopeKind::Album,
-                Some("notebook") => RouteScopeKind::Notebook,
-                Some("prose") => RouteScopeKind::Prose,
-                _ => {
-                    push_route_scope_warning(
-                        &mut config.warnings,
-                        format!(
-                            "capture.route_scopes.{key} must be album, notebook, or prose; skipping"
-                        ),
-                    );
-                    continue;
-                }
+            let Some(kind) =
+                raw_kind.as_str().and_then(RouteScopeKind::from_slug)
+            else {
+                push_route_scope_warning(
+                    &mut config.warnings,
+                    format!(
+                        "capture.route_scopes.{key} must be album, notebook, prose, leaf, root, project, or area; skipping"
+                    ),
+                );
+                continue;
             };
             entries.entry(key).or_default().push((shown, kind));
         }
@@ -1406,6 +1403,27 @@ mod tests {
             .warnings
             .iter()
             .all(|warning| warning.contains("capture.route")));
+    }
+
+    #[test]
+    fn route_scopes_accept_the_four_task_home_kinds() {
+        let config = parse_route_scopes(
+            "capture:\n  route_scopes:\n    4: leaf\n    \"5\": root\n    6: project\n    7: area\n    8: area\n",
+        );
+        assert_eq!(config.scopes.get(&'4'), Some(&RouteScopeKind::Leaf));
+        assert_eq!(config.scopes.get(&'5'), Some(&RouteScopeKind::Root));
+        assert_eq!(config.scopes.get(&'6'), Some(&RouteScopeKind::Project));
+        assert_eq!(config.scopes.get(&'7'), Some(&RouteScopeKind::Area));
+        assert_eq!(config.scopes.get(&'8'), Some(&RouteScopeKind::Area));
+        assert!(config.warnings.is_empty(), "{:?}", config.warnings);
+
+        let config =
+            parse_route_scopes("capture:\n  route_scopes:\n    4: leaves\n");
+        assert!(config.scopes.is_empty());
+        assert_eq!(
+            config.warnings,
+            ["capture.route_scopes.4 must be album, notebook, prose, leaf, root, project, or area; skipping"]
+        );
     }
 
     #[test]

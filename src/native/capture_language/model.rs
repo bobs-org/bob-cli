@@ -7,21 +7,49 @@ use super::record::RecordNoteIntent;
 use crate::native::url_routing::{RefIntent, UrlRoutingPolicy};
 
 /// The note kind selected by one configured capture route scope digit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+///
+/// `Album`, `Notebook`, and `Prose` narrow by note type. The four task-home
+/// kinds narrow the capture homes: `Leaf` and `Root` split them by role,
+/// `Project` and `Area` by type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum RouteScopeKind {
     Album,
     Notebook,
     Prose,
+    Leaf,
+    Root,
+    Project,
+    Area,
 }
 
 impl RouteScopeKind {
+    /// Every kind, in config-slug documentation order.
+    pub(crate) const ALL: [Self; 7] = [
+        Self::Album,
+        Self::Notebook,
+        Self::Prose,
+        Self::Leaf,
+        Self::Root,
+        Self::Project,
+        Self::Area,
+    ];
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Album => "album",
             Self::Notebook => "notebook",
             Self::Prose => "prose",
+            Self::Leaf => "leaf",
+            Self::Root => "root",
+            Self::Project => "project",
+            Self::Area => "area",
         }
+    }
+
+    /// The kind named by a `capture.route_scopes` config slug.
+    pub(crate) fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == slug)
     }
 
     pub(crate) fn menu_label(self) -> &'static str {
@@ -29,7 +57,49 @@ impl RouteScopeKind {
             Self::Album => "Albums",
             Self::Notebook => "Notebooks",
             Self::Prose => "Prose notes",
+            Self::Leaf => "Leaf projects",
+            Self::Root => "Root notes",
+            Self::Project => "Projects",
+            Self::Area => "Areas",
         }
+    }
+
+    /// One-line header copy that says what the scoped menu offers.
+    pub(crate) fn description(self) -> &'static str {
+        match self {
+            Self::Album => "Albums: accepting opens the record menu",
+            Self::Notebook => "Notebooks that hold note bullets",
+            Self::Prose => "Prose notes: accepting opens the section menu",
+            Self::Leaf => "Projects that report under another project",
+            Self::Root => "Areas and root projects: the homes Bob reports by",
+            Self::Project => "Every open project note",
+            Self::Area => "Every area note, inboxes included",
+        }
+    }
+
+    /// The kind whose domain is this kind's strict superset: every leaf
+    /// project is a project, and every area is a root note.
+    pub(crate) fn broader(self) -> Option<Self> {
+        match self {
+            Self::Leaf => Some(Self::Project),
+            Self::Area => Some(Self::Root),
+            Self::Album
+            | Self::Notebook
+            | Self::Prose
+            | Self::Root
+            | Self::Project => None,
+        }
+    }
+
+    /// Task-home kinds offer area and project capture destinations whose
+    /// accepted rows insert a bare stem with no continuation.
+    pub(crate) fn is_task_home(self) -> bool {
+        matches!(self, Self::Leaf | Self::Root | Self::Project | Self::Area)
+    }
+
+    /// Whether this kind's domain or row detail needs the role classifier.
+    pub(crate) fn needs_roles(self) -> bool {
+        matches!(self, Self::Leaf | Self::Root | Self::Project)
     }
 }
 

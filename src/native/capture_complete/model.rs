@@ -65,9 +65,13 @@ pub(super) struct RouteCandidate {
     /// Notebook owner route, present only on notebook rows with an owner.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) owner: Option<String>,
-    /// Notebook breadcrumb, present only on notebook rows.
+    /// Notebook breadcrumb on notebook rows; on scoped task-home rows, the
+    /// ancestor stems from the top-level area down to the immediate parent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) breadcrumb: Option<Vec<String>>,
+    /// `"leaf"` or `"root"` on `leaf`, `root`, and `project` scoped rows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) role: Option<&'static str>,
     /// Follow-up request after accepting this record route.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) continuation: Option<CandidateContinuation>,
@@ -1522,6 +1526,23 @@ pub(super) struct CaptureCompleteResult {
 pub(super) struct RouteScopeInfo {
     pub(super) key: String,
     pub(super) kind: crate::native::capture_language::RouteScopeKind,
+    pub(super) label: &'static str,
+    /// One line that says what the scoped menu offers.
+    pub(super) description: &'static str,
+    /// The configured digit whose domain strictly contains this one
+    /// (leaf → project, area → root). Omitted when that kind is unconfigured
+    /// and for kinds without a broader domain.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) broader: Option<RouteScopeLegendEntry>,
+    /// Every configured scope in key order, so a client can show the
+    /// digit legend without its own kind table.
+    pub(super) legend: Vec<RouteScopeLegendEntry>,
+}
+
+/// One configured route-scope digit and its menu label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RouteScopeLegendEntry {
+    pub(super) key: String,
     pub(super) label: &'static str,
 }
 

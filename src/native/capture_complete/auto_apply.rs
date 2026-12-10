@@ -411,6 +411,9 @@ fn eligible_route_scope(
     context == CompletionContext::Route && scope.expand_unique
 }
 
+/// Whether `row` is the destination kind `scope` can auto-apply. Task-home
+/// scopes (`leaf`, `root`, `project`, `area`) never match yet, so their
+/// menus get no proposal and no accelerators.
 fn scoped_row_kind(row: RouteCandidateKind, scope: RouteScopeKind) -> bool {
     matches!(
         (scope, row),
@@ -567,7 +570,11 @@ fn scope_destination_is_proved(
                 );
             after_options.notebook_policy = Some(&notebook_policy);
         }
-        RouteScopeKind::Prose => {}
+        RouteScopeKind::Prose
+        | RouteScopeKind::Leaf
+        | RouteScopeKind::Root
+        | RouteScopeKind::Project
+        | RouteScopeKind::Area => {}
     }
     let after_parse =
         capture_language::parse_for_editor_with(&after_text, &after_options);
@@ -619,6 +626,11 @@ fn scope_destination_is_proved(
                     .any(|need| matches!(need, Need::Section | Need::ListItem)),
             &[Need::Section, Need::ListItem],
         ),
+        // Unreachable: `scoped_row_kind` already refused task-home scopes.
+        RouteScopeKind::Leaf
+        | RouteScopeKind::Root
+        | RouteScopeKind::Project
+        | RouteScopeKind::Area => (false, &[]),
     };
     if !lands
         || after_item.needs.iter().any(|need| {

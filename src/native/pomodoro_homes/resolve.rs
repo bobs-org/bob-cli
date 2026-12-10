@@ -11,6 +11,7 @@ use super::{
     NoteKind,
 };
 use crate::native::{
+    notebooks::snapshot::VaultSnapshot,
     task_root::{parse_task_root, RootRepairKind, TaskRootState},
     vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
@@ -25,7 +26,16 @@ pub(crate) trait HomeSource {
 /// Stats backend over one already-indexed pass of the vault.
 pub(crate) struct IndexedHomeSource<'a> {
     note_index: &'a NoteIndex,
-    contents: HashMap<PathBuf, &'a str>,
+    contents: IndexedContents<'a>,
+}
+
+/// Where an [`IndexedHomeSource`] reads note headers from.
+enum IndexedContents<'a> {
+    /// Buffers materialized up front, keyed by vault-relative path.
+    Buffers(HashMap<PathBuf, &'a str>),
+    /// Headers borrowed lazily from an already-loaded vault snapshot, so a
+    /// caller that walks a few parent chains never copies every header.
+    Snapshot(&'a VaultSnapshot),
 }
 
 impl<'a> IndexedHomeSource<'a> {
@@ -36,10 +46,12 @@ impl<'a> IndexedHomeSource<'a> {
     ) -> Self {
         Self {
             note_index,
-            contents: contents
-                .iter()
-                .map(|(path, contents)| (path.clone(), contents.as_str()))
-                .collect(),
+            contents: IndexedContents::Buffers(
+                contents
+                    .iter()
+                    .map(|(path, contents)| (path.clone(), contents.as_str()))
+                    .collect(),
+            ),
         }
     }
 
@@ -51,12 +63,28 @@ impl<'a> IndexedHomeSource<'a> {
     ) -> Self {
         Self {
             note_index,
-            contents: buffers
-                .iter()
-                .map(|(path, contents)| {
-                    (PathBuf::from(path), contents.as_str())
-                })
-                .collect(),
+            contents: IndexedContents::Buffers(
+                buffers
+                    .iter()
+                    .map(|(path, contents)| {
+                        (PathBuf::from(path), contents.as_str())
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Read headers straight from `snapshot` on demand. Facts come from the
+    /// same reconstructed headers that [`Self::from_buffers`] receives from
+    /// a snapshot, so both constructors resolve identical homes; this one
+    /// only skips materializing a buffer per vault note.
+    pub(crate) fn from_snapshot(
+        note_index: &'a NoteIndex,
+        snapshot: &'a VaultSnapshot,
+    ) -> Self {
+        Self {
+            note_index,
+            contents: IndexedContents::Snapshot(snapshot),
         }
     }
 }
@@ -67,9 +95,13 @@ impl HomeSource for IndexedHomeSource<'_> {
     }
 
     fn read_facts(&self, path: &Path) -> Option<NoteFacts> {
-        self.contents
-            .get(path)
-            .map(|contents| NoteFacts::parse(contents))
+        let contents = match &self.contents {
+            IndexedContents::Buffers(buffers) => buffers.get(path).copied(),
+            IndexedContents::Snapshot(snapshot) => {
+                snapshot.files.get(path).map(|file| file.header.as_str())
+            }
+        };
+        contents.map(NoteFacts::parse)
     }
 }
 

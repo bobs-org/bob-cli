@@ -1,5 +1,5 @@
-//! Configured route-scope parse, unresolved-capture refusal, and rule-B
-//! unique expansion in `capture-complete`.
+//! Configured route-scope parse, unresolved-capture refusal, rule-B unique
+//! expansion in `capture-complete`, and the task-home scopes.
 
 use crate::support::*;
 use std::fs;
@@ -151,7 +151,16 @@ fn capture_complete_proposes_unique_album_scope_expansion() {
     assert_eq!(json["context"], "route");
     assert_eq!(
         json["route_scope"],
-        serde_json::json!({"key": "1", "kind": "album", "label": "Albums"})
+        serde_json::json!({
+            "key": "1",
+            "kind": "album",
+            "label": "Albums",
+            "description": "Albums: accepting opens the record menu",
+            "legend": [
+                {"key": "1", "label": "Albums"},
+                {"key": "2", "label": "Notebooks"}
+            ]
+        })
     );
     assert_eq!(
         json["auto_apply"],
@@ -178,4 +187,234 @@ fn capture_complete_proposes_unique_album_scope_expansion() {
         let json = scope_complete(&temp, &vault, &config, menu);
         assert!(json.get("auto_apply").is_none(), "{menu}: {json}");
     }
+}
+
+const HOME_SCOPE_CONFIG: &str = "capture:\n  route_scopes:\n    1: album\n    2: notebook\n    3: prose\n    4: leaf\n    5: root\n    6: project\n    7: area\n";
+
+fn home_scope_config(temp: &TempDir) -> std::path::PathBuf {
+    let path = temp.path().join("bob-config.yml");
+    write_file(&path, HOME_SCOPE_CONFIG);
+    path
+}
+
+/// A small task-home vault: a top-level area with one root project and one
+/// leaf project under it.
+fn home_scope_vault(temp: &TempDir) -> std::path::PathBuf {
+    let vault = route_scope_vault(temp);
+    write_file(
+        &vault.join("dev.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[root]]\"\n---\n# Dev\n",
+    );
+    write_file(
+        &vault.join("sase.md"),
+        "---\ntype: \"[[project]]\"\nparent: \"[[dev]]\"\nstatus: wip\n---\n- [ ] #task #prj SASE ^prj\n",
+    );
+    write_file(
+        &vault.join("sase_monitor.md"),
+        "---\ntype: \"[[project]]\"\nparent: \"[[sase]]\"\nstatus: wip\n---\n- [ ] #task #prj Monitor ^prj\n",
+    );
+    vault
+}
+
+/// Every file under `vault` with its bytes, for zero-write assertions.
+fn vault_bytes(
+    vault: &std::path::Path,
+) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+    let mut files = std::collections::BTreeMap::new();
+    let mut pending = vec![vault.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(&directory).expect("read vault dir") {
+            let path = entry.expect("vault entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else {
+                let bytes = fs::read(&path).expect("read vault file");
+                files.insert(path, bytes);
+            }
+        }
+    }
+    files
+}
+
+fn capture_json(
+    config: &std::path::Path,
+    vault: &std::path::Path,
+    dry_run: bool,
+    draft: &str,
+) -> (Option<i32>, serde_json::Value) {
+    let mut command = bob_command();
+    command.arg("capture").arg("-b").arg(vault);
+    if dry_run {
+        command.arg("-d");
+    }
+    let output = command
+        .arg("-f")
+        .arg("json")
+        .env("BOB_CONFIG_FILE", config)
+        .env("BOB_DIR", vault)
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("capture");
+    let json = serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| panic!("{error}: {}", format_output(&output)));
+    (output.status.code(), json)
+}
+
+#[test]
+fn capture_parse_reports_the_four_task_home_scope_kinds() {
+    let temp = TempDir::new("bob-cli-home-scope-parse");
+    let config = home_scope_config(&temp);
+    let vault = home_scope_vault(&temp);
+    for (draft, key, kind) in [
+        ("@4sa test", "4", "leaf"),
+        ("test @5x", "5", "root"),
+        ("@6 test", "6", "project"),
+        ("@7c test", "7", "area"),
+    ] {
+        let output = bob_command()
+            .arg("capture-parse")
+            .arg("-f")
+            .arg("json")
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_DIR", &vault)
+            .arg("--")
+            .arg(draft)
+            .output()
+            .expect("capture-parse");
+        assert_success(&output);
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim()).expect("JSON");
+        assert_eq!(json["grammar"], 48, "{draft}");
+        assert_eq!(json["needs"], serde_json::json!(["route"]), "{draft}");
+        assert!(
+            json["spans"].as_array().unwrap().iter().any(|span| {
+                span["kind"] == "route_scope"
+                    && span["key"] == key
+                    && span["title"] == kind
+            }),
+            "{draft}: {json}"
+        );
+    }
+}
+
+#[test]
+fn unresolved_task_home_scopes_refuse_without_writing() {
+    let temp = TempDir::new("bob-cli-home-scope-refusal");
+    let config = home_scope_config(&temp);
+    let vault = home_scope_vault(&temp);
+    let before = vault_bytes(&vault);
+    for (draft, message) in [
+        (
+            "@4sa test",
+            "`@4sa` is a leaf-project scope: pick a leaf project from the `@4` menu",
+        ),
+        (
+            "@5x test",
+            "`@5x` is a root-note scope: pick a root note from the `@5` menu",
+        ),
+        (
+            "@6x test",
+            "`@6x` is a project scope: pick a project from the `@6` menu",
+        ),
+        (
+            "@7x test",
+            "`@7x` is an area scope: pick an area from the `@7` menu",
+        ),
+    ] {
+        for dry_run in [true, false] {
+            let (code, json) = capture_json(&config, &vault, dry_run, draft);
+            assert_eq!(code, Some(2), "{draft} dry_run={dry_run}: {json}");
+            assert_eq!(json["code"], "route_scope_unresolved", "{json}");
+            assert!(
+                json["error"].as_str().unwrap_or_default().ends_with(message),
+                "{draft}: {json}"
+            );
+        }
+    }
+    assert_eq!(
+        vault_bytes(&vault),
+        before,
+        "a refused scope writes nothing"
+    );
+    assert!(!vault.join("4sa.md").exists());
+}
+
+#[test]
+fn one_unresolved_home_scope_blocks_every_item_in_a_batch() {
+    let temp = TempDir::new("bob-cli-home-scope-batch");
+    let config = home_scope_config(&temp);
+    let vault = home_scope_vault(&temp);
+    let before = vault_bytes(&vault);
+    let draft = "@sase_monitor Watch the queue\n\n@4sa Second item";
+    for dry_run in [true, false] {
+        let (code, json) = capture_json(&config, &vault, dry_run, draft);
+        assert_eq!(code, Some(2), "dry_run={dry_run}: {json}");
+        assert_eq!(json["code"], "route_scope_unresolved", "{json}");
+    }
+    assert_eq!(vault_bytes(&vault), before);
+
+    // The accepted bare stem is an ordinary route: the same item files.
+    let (code, json) =
+        capture_json(&config, &vault, true, "@sase_monitor Watch the queue");
+    assert_eq!(code, Some(0), "{json}");
+}
+
+#[test]
+fn capture_complete_cli_reports_task_home_headers_and_rows() {
+    let temp = TempDir::new("bob-cli-home-scope-complete");
+    let config = home_scope_config(&temp);
+    let vault = home_scope_vault(&temp);
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-f")
+        .arg("json")
+        .arg("-c")
+        .arg("2")
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_DIR", &vault)
+        .arg("--")
+        .arg("@4")
+        .output()
+        .expect("capture-complete");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("JSON");
+    assert_eq!(json["route_scope"]["kind"], "leaf", "{json}");
+    assert_eq!(
+        json["route_scope"]["description"],
+        "Projects that report under another project"
+    );
+    assert_eq!(json["route_scope"]["broader"]["key"], "6");
+    assert_eq!(json["route_scope"]["legend"].as_array().unwrap().len(), 7);
+    let rows = json["candidates"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{json}");
+    assert_eq!(rows[0]["route"], "sase_monitor");
+    assert_eq!(rows[0]["replacement"], "sase_monitor");
+    assert_eq!(rows[0]["role"], "leaf");
+    assert_eq!(rows[0]["breadcrumb"], serde_json::json!(["dev", "sase"]));
+}
+
+#[test]
+fn capture_targets_json_ignores_route_scope_config() {
+    let temp = TempDir::new("bob-cli-home-scope-targets");
+    let config = home_scope_config(&temp);
+    let vault = home_scope_vault(&temp);
+    let run = |config: Option<&std::path::Path>| {
+        let mut command = bob_command();
+        if let Some(config) = config {
+            command.env("BOB_CONFIG_FILE", config);
+        }
+        let output = command
+            .arg("capture-targets")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-f")
+            .arg("json")
+            .output()
+            .expect("capture-targets");
+        assert_success(&output);
+        output.stdout
+    };
+    assert_eq!(run(Some(&config)), run(None));
 }

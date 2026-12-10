@@ -11,9 +11,9 @@ use super::model::{
     PickerRelationEntry, PickerRelationship, PickerRelationshipEntry,
     ProjectTaskMoveCandidate, ProjectTaskMoveContext, RecordCreateCandidate,
     RelationCandidate, RelationLabelSuggestion, Replacement, RouteCandidate,
-    RouteCandidateKind, RouteScopeInfo, SectionCandidate, SectionMenuRow,
-    TaskCandidate, TaskCompleteCandidate, TaskGotoCandidate, TaskLinkCandidate,
-    TaskParentCandidate,
+    RouteCandidateKind, RouteScopeInfo, RouteScopeLegendEntry,
+    SectionCandidate, SectionMenuRow, TaskCandidate, TaskCompleteCandidate,
+    TaskGotoCandidate, TaskLinkCandidate, TaskParentCandidate,
 };
 use crate::native::{
     capture, capture_active_tasks, capture_block_ids,
@@ -92,6 +92,7 @@ fn record_aware_route_candidate(
         summary: target.summary,
         owner: target.owner,
         breadcrumb: target.breadcrumb,
+        role: None,
         continuation: None,
         accelerator: None,
     }
@@ -181,11 +182,37 @@ pub(super) fn route_scope_at(
     })?;
     let key = span.key.as_deref()?.chars().next()?;
     let kind = *scopes.get(&key)?;
-    Some(RouteScopeInfo {
+    Some(route_scope_info(key, kind, scopes))
+}
+
+/// The scoped-menu header for `key`, with its broader digit and the legend
+/// of every configured scope, all from the loaded scope map.
+fn route_scope_info(
+    key: char,
+    kind: RouteScopeKind,
+    scopes: &BTreeMap<char, RouteScopeKind>,
+) -> RouteScopeInfo {
+    let entry = |key: char, kind: RouteScopeKind| RouteScopeLegendEntry {
+        key: key.to_string(),
+        label: kind.menu_label(),
+    };
+    let broader = kind.broader().and_then(|broader| {
+        scopes
+            .iter()
+            .find(|(_, configured)| **configured == broader)
+            .map(|(key, configured)| entry(*key, *configured))
+    });
+    RouteScopeInfo {
         key: key.to_string(),
         kind,
         label: kind.menu_label(),
-    })
+        description: kind.description(),
+        broader,
+        legend: scopes
+            .iter()
+            .map(|(key, configured)| entry(*key, *configured))
+            .collect(),
+    }
 }
 
 /// A scoped route menu plus its whole pre-filter domain. Auto-apply proves
@@ -205,7 +232,11 @@ pub(super) fn scoped_route_candidates(
 ) -> Result<ScopedRouteMenu, CompleteError> {
     let inventory = capture_targets::scan_completion_route_inventory(
         bob_dir,
-        kind == RouteScopeKind::Prose,
+        capture_targets::CompletionInventoryOptions {
+            with_prose: kind == RouteScopeKind::Prose,
+            with_homes: kind.is_task_home(),
+            with_roles: kind.needs_roles(),
+        },
     );
     if !inventory.report.issues.is_empty() {
         return Err(CompleteError::io(inventory.report.issue_summary()));
@@ -275,17 +306,126 @@ pub(super) fn scoped_route_candidates(
                     summary: None,
                     owner: None,
                     breadcrumb: None,
+                    role: None,
                     continuation: None,
                     accelerator: None,
                 })
                 .collect();
             (domain, rows)
         }
+        RouteScopeKind::Leaf
+        | RouteScopeKind::Root
+        | RouteScopeKind::Project
+        | RouteScopeKind::Area => {
+            scoped_home_candidates(inventory, kind, query)
+        }
     };
     Ok(ScopedRouteMenu {
         candidates: Candidates::Route(rows),
         domain,
     })
+}
+
+/// Whether a task home belongs to a home scope's domain. `leaf` and `root`
+/// split the homes by role; `project` and `area` split them by type.
+fn home_in_scope(
+    kind: RouteScopeKind,
+    home: &capture_targets::HomeRowFacts,
+) -> bool {
+    use capture_targets::{HomeNoteKind, HomeRole};
+    match kind {
+        RouteScopeKind::Leaf => {
+            home.note == HomeNoteKind::Project
+                && home.role == Some(HomeRole::Leaf)
+        }
+        RouteScopeKind::Root => {
+            home.note == HomeNoteKind::Area || home.role == Some(HomeRole::Root)
+        }
+        RouteScopeKind::Project => home.note == HomeNoteKind::Project,
+        RouteScopeKind::Area => home.note == HomeNoteKind::Area,
+        RouteScopeKind::Album
+        | RouteScopeKind::Notebook
+        | RouteScopeKind::Prose => false,
+    }
+}
+
+/// Leaf, root, project, and area rows: the inventory's area, project, and
+/// inbox rows whose notes fall in the scope's domain, ranked by rule B,
+/// plus that whole pre-filter domain's stems. Accepting a row inserts its
+/// bare stem with no continuation. Rows carry a parent breadcrumb, the note
+/// summary, the project status, and (for `leaf`, `root`, and `project`) the
+/// note's role.
+fn scoped_home_candidates(
+    inventory: capture_targets::CompletionRouteInventory,
+    kind: RouteScopeKind,
+    query: &str,
+) -> (Vec<String>, Vec<RouteCandidate>) {
+    let capture_targets::CompletionRouteInventory {
+        report, mut homes, ..
+    } = inventory;
+    let is_home_row = |target: &capture_targets::CaptureTarget| {
+        matches!(
+            target.kind,
+            capture_targets::CaptureTargetKind::Inbox
+                | capture_targets::CaptureTargetKind::Area
+                | capture_targets::CaptureTargetKind::Project
+        )
+    };
+    let parents: HashMap<String, Option<String>> = report
+        .targets
+        .iter()
+        .filter(|target| is_home_row(target))
+        .map(|target| (target.route.clone(), target.parent.clone()))
+        .collect();
+    let targets = report
+        .targets
+        .into_iter()
+        .filter(|target| {
+            is_home_row(target)
+                && homes
+                    .get(&target.route)
+                    .is_some_and(|home| home_in_scope(kind, home))
+        })
+        .collect::<Vec<_>>();
+    let domain = targets
+        .iter()
+        .map(|target| route_stem(&target.route).to_string())
+        .collect();
+    let rows = rank_scoped_targets(targets, query)
+        .into_iter()
+        .map(|(target, match_kind)| {
+            let home = homes
+                .remove(&target.route)
+                .expect("domain rows carry home facts");
+            let breadcrumb =
+                capture_targets::home_breadcrumb(&target.route, |stem| {
+                    parents.get(stem).map(Option::as_deref)
+                });
+            RouteCandidate {
+                replacement: target.route.clone(),
+                route: target.route,
+                label: target.label,
+                kind: target.kind.into(),
+                status: target.status,
+                match_kind,
+                emoji: None,
+                count: None,
+                record_type: None,
+                title: None,
+                summary: home.summary,
+                owner: None,
+                breadcrumb,
+                role: kind
+                    .needs_roles()
+                    .then_some(home.role)
+                    .flatten()
+                    .map(capture_targets::HomeRole::as_str),
+                continuation: None,
+                accelerator: None,
+            }
+        })
+        .collect();
+    (domain, rows)
 }
 
 /// Rule-B ranking tier of one scoped stem for one query. Only `Exact`,

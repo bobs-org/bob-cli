@@ -1779,6 +1779,10 @@ fn route_scope_refusal(scope: &RouteScopeToken<'_>) -> CaptureItemParseError {
         RouteScopeKind::Album => ("an", "album", "album"),
         RouteScopeKind::Notebook => ("a", "notebook", "notebook"),
         RouteScopeKind::Prose => ("a", "prose", "prose note"),
+        RouteScopeKind::Leaf => ("a", "leaf-project", "a leaf project"),
+        RouteScopeKind::Root => ("a", "root-note", "a root note"),
+        RouteScopeKind::Project => ("a", "project", "a project"),
+        RouteScopeKind::Area => ("an", "area", "an area"),
     };
     CaptureItemParseError::coded_at(
         "route_scope_unresolved",

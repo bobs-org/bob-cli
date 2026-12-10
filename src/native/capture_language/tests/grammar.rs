@@ -96,6 +96,90 @@ fn route_scopes_only_claim_configured_single_digit_edge_routes() {
 }
 
 #[test]
+fn task_home_route_scopes_claim_their_digits_and_refuse_with_kind_copy() {
+    let scopes = BTreeMap::from([
+        ('4', RouteScopeKind::Leaf),
+        ('5', RouteScopeKind::Root),
+        ('6', RouteScopeKind::Project),
+        ('7', RouteScopeKind::Area),
+    ]);
+    let editor_options = EditorParseOptions {
+        route_scopes: Some(&scopes),
+        ..EditorParseOptions::routing_off()
+    };
+    let strict_options = CaptureParseOptions {
+        route_scopes: Some(&scopes),
+        ..CaptureParseOptions::routing_off()
+    };
+    for (raw, title, message) in [
+        (
+            "@4sa test",
+            "leaf",
+            "`@4sa` is a leaf-project scope: pick a leaf project from the `@4` menu",
+        ),
+        (
+            "@5x test",
+            "root",
+            "`@5x` is a root-note scope: pick a root note from the `@5` menu",
+        ),
+        (
+            "@6x test",
+            "project",
+            "`@6x` is a project scope: pick a project from the `@6` menu",
+        ),
+        (
+            "@7x test",
+            "area",
+            "`@7x` is an area scope: pick an area from the `@7` menu",
+        ),
+    ] {
+        let parsed = parse_for_editor_with(raw, &editor_options);
+        let item = &parsed.items[0];
+        assert_eq!(item.mode, EditorMode::Incomplete, "{raw}");
+        assert_eq!(item.needs, vec![Need::Route], "{raw}");
+        let span = item
+            .spans
+            .iter()
+            .find(|span| span.kind == SpanKind::RouteScope)
+            .unwrap_or_else(|| panic!("{raw}: route-scope span"));
+        assert_eq!(span.title.as_deref(), Some(title), "{raw}");
+        let error = parse_capture_draft_with_options_coded(
+            raw,
+            None,
+            None,
+            &strict_options,
+        )
+        .expect_err("unresolved route scopes cannot execute");
+        assert_eq!(error.code, Some("route_scope_unresolved"), "{raw}");
+        assert!(error.message.ends_with(message), "{}", error.message);
+    }
+
+    // `@40` stays an ordinary route token.
+    let ten = parse_for_editor_with("@40 test", &editor_options);
+    assert!(ten
+        .spans
+        .iter()
+        .all(|span| span.kind != SpanKind::RouteScope));
+    // Pasted `.4rel` stays literal text.
+    let pasted = parse_for_editor_with(".4rel test", &editor_options);
+    assert!(pasted
+        .spans
+        .iter()
+        .all(|span| span.kind != SpanKind::RouteScope));
+    // Typed, the item-start `.` first becomes `@`, so `4rel` then scopes.
+    let typed = super::super::rewrite::rewrite_draft(".", Some(1));
+    assert_eq!(typed.text, "@");
+    let scoped = parse_for_editor_with(
+        &format!("{}4rel test", typed.text),
+        &editor_options,
+    );
+    assert!(scoped.spans.iter().any(|span| {
+        span.kind == SpanKind::RouteScope
+            && span.title.as_deref() == Some("leaf")
+    }));
+}
+
+#[test]
 fn unset_route_scopes_preserve_the_existing_editor_parse() {
     let raw = "@1sa Build zettel";
     let absent = parse_for_editor(raw);

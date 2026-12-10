@@ -902,8 +902,9 @@ warning. A MEET type destination changes a different effective type to MEET.
 ### Route scopes
 
 Configure `capture.route_scopes` to reserve single digits for note-kind route
-menus. The kinds are `album`, `notebook`, and `prose`; integer YAML keys and
-quoted digit keys have the same meaning. For example:
+menus. The kinds are `album`, `notebook`, `prose`, `leaf`, `root`, `project`,
+and `area`; integer YAML keys and quoted digit keys have the same meaning, and
+two digits may map to one kind. For example:
 
 ```yaml
 capture:
@@ -911,6 +912,10 @@ capture:
     1: album
     2: notebook
     3: prose
+    4: leaf # projects that report under another project
+    5: root # areas and root projects: the homes Bob reports by
+    6: project # every open project note
+    7: area # every area note, inboxes included
   route_scope_expand: unique
 ```
 
@@ -919,7 +924,9 @@ when that digit is configured and the next character is not a digit. The
 capture parser reports an unresolved scope with `needs: ["route"]`; choose a
 route from its scoped menu before submitting. `bob capture` and `--dry-run`
 refuse an unresolved scope with `route_scope_unresolved` before writing any
-note. The error names the kind and digit and tells you to pick from that menu.
+note, and one unresolved item blocks every item of a multi-item draft. The
+error names the kind and digit and tells you to pick from that menu, for
+example `` `@4sa` is a leaf-project scope: pick a leaf project from the `@4` menu ``.
 
 Digits and other route forms keep their ordinary meaning outside that rule:
 `@10`, `@10:00`, and `@2024` are ordinary tokens; `x@2` is not a route slot;
@@ -929,6 +936,10 @@ item start, `.` first aliases to `@`, so the following `1z` uses the same
 scope grammar. To route a literal digit-leading note from the CLI, use
 `--route`, for example `bob capture --route 1sa 'Make zettel'`.
 
+Configure every host's bob before sharing a config that names a new kind. An
+older bob warns about a kind it does not know and skips it, which leaves that
+digit unreserved: `@4foo` then routes to, and can create, `4foo.md`.
+
 `capture.route_scope_expand` accepts `off` or `unique` and defaults to `off`.
 The unique setting opts into Bob-proved rule-B expansion among scoped route
 rows; see [Route scope expansion](#route-scope-expansion) below.
@@ -936,13 +947,54 @@ rows; see [Route scope expansion](#route-scope-expansion) below.
 With the caret in a `route_scope` span, `bob capture-complete` answers in the
 `route` context from that kind's domain: albums are `capture-targets` record
 rows, notebooks are notebook rows, and prose is root notes whose snapshot
-types are prose or legacy article. Rows rank exact stem, stem prefix, `_`/`-`
-segment prefix, then substring, each reporting that tier in `match_kind`.
-Accepting an album inserts `dir/` with no trailing space and opens the record
-menu; a notebook inserts the stem; a prose row (`kind: "prose"`) inserts
-`stem#` and opens the section menu. The response adds
-`route_scope: {key, kind, label}` (`Albums`, `Notebooks`, or `Prose notes`).
-An empty domain or match set returns that object with zero rows.
+types are prose or legacy article. The four task-home kinds filter the
+`capture-targets` area, project, and inbox rows, so terminal projects stay
+out. Kinds 4 and 5 split the task homes by role; kinds 6 and 7 split them by
+type:
+
+| Kind | Domain |
+| --- | --- |
+| `leaf` | Open project notes whose Stats root parent is another note |
+| `root` | Area notes, plus open project notes that are their own root parent (`root: true`, top-level, or orphan) |
+| `project` | Every open project note |
+| `area` | Every area note, inboxes included |
+
+So every leaf is a project, every area is a root note, and each task home
+appears in exactly one role menu and one type menu. Membership follows the
+row's note: the default inbox row is an area home when `mac_inbox.md` is an
+area note, and the vault root `root.md` is never a row. Roles come from the
+resolver that Stats and keep-moving use, so a note's role matches where Stats
+reports its tasks; a task's `[root::]` field never changes a note's role.
+
+Rows rank exact stem, stem prefix, `_`/`-` segment prefix, then substring,
+each reporting that tier in `match_kind`. Accepting an album inserts `dir/`
+with no trailing space and opens the record menu; a prose row
+(`kind: "prose"`) inserts `stem#` and opens the section menu; a notebook or
+task-home row inserts the bare stem with no continuation, so `:`, `^`, `#`,
+and `+` work after it unchanged. The digit is a selection aid and is never
+stored.
+
+The response adds `route_scope: {key, kind, label, description, broader,
+legend}`. `label` is the menu title (`Albums`, `Notebooks`, `Prose notes`,
+`Leaf projects`, `Root notes`, `Projects`, or `Areas`) and `description` is
+one line saying what the menu offers. `broader` names the configured digit
+whose domain strictly contains this one, `{key, label}`: `project` for
+`leaf` and `root` for `area`. It is omitted for other kinds and when that
+kind is unconfigured. `legend` lists every configured scope as `{key, label}`
+in key order. An empty domain or match set returns that object with zero
+rows.
+
+Task-home rows add detail that says where the work will go:
+
+- `breadcrumb`: ancestor stems from the top-level area down to the immediate
+  parent, never the row itself or `root`. A parent missing from the route
+  inventory still shows and ends the walk, as do cycles and a 16-step bound.
+  Top-level areas omit it.
+- `summary`: the note's frontmatter `summary:` on one line.
+- `status`: the project status, as on unscoped rows.
+- `role`: `leaf` or `root`, on `leaf`, `root`, and `project` menus only.
+
+`bob capture-targets` JSON and the unscoped `@` menu never carry this detail.
 
 #### Route scope expansion
 
@@ -995,8 +1047,10 @@ With albums `sase_blog_zettel` and `subscriptions`, notebooks `python`,
 | `@3s` | `@sase_blog_contents#`, then the section menu |
 | `@10` | Ordinary route query |
 
-Type expansion (`#f`) is unchanged, and with the setting off or unset no
-route-scope response carries `auto_apply` or `accelerator`.
+Task-home scopes (`leaf`, `root`, `project`, and `area`) do not expand yet:
+their responses never carry `auto_apply` or row `accelerator`. Type expansion
+(`#f`) is unchanged, and with the setting off or unset no route-scope
+response carries `auto_apply` or `accelerator`.
 
 ### Multi-item capture
 
@@ -11239,9 +11293,10 @@ candidates. An inherited global route also
 becomes the current note for same-note wikilink heading/block completion unless
 that item overrides it. Route completion is backed by the same
 scan as `bob capture-targets`. A configured `@<digit>` scope still uses that
-scan: albums are its record rows, notebooks its notebook rows, and prose the
-root snapshot notes of type prose or article. The response stays in context
-`route` and adds `route_scope`. For a template draft, completion runs against
+scan: albums are its record rows, notebooks its notebook rows, prose the
+root snapshot notes of type prose or article, and the leaf, root, project,
+and area kinds its task-home rows (see [Route scopes](#route-scopes)). The
+response stays in context `route` and adds `route_scope`. For a template draft, completion runs against
 the masked template: the `%t` token, rows, and placeholders return empty
 success, while route, section, Pomodoro-name, dependency, and wikilink pickers
 in the template body remain available. Block-ID contexts and replacements that

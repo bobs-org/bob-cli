@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs, io, iter,
     path::{Path, PathBuf},
@@ -25,6 +26,12 @@ use super::{
     task_complete::successors::is_inbox_note,
     vault_links::NoteIndex,
 };
+
+mod home_roles;
+
+#[cfg(test)]
+pub(crate) use home_roles::fixture as home_scope_fixture;
+pub(crate) use home_roles::{home_breadcrumb, HomeNoteKind, HomeRole};
 
 const COMMAND_NAME: &str = "bob capture-targets";
 
@@ -319,24 +326,52 @@ pub(crate) struct ProseRouteTarget {
 }
 
 /// The warm completion scan: capture-targets rows plus root prose notes
-/// taken from the same already-loaded snapshot.
+/// and task-home facts taken from the same already-loaded snapshot.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CompletionRouteInventory {
     pub(crate) report: CaptureTargetsReport,
     pub(crate) prose: Vec<ProseRouteTarget>,
+    /// Task-home facts keyed by row route, filled only `with_homes`. Rows
+    /// absent here are not task homes: records, notebooks, the vault root
+    /// `root.md`, and a default inbox row with no area or project note.
+    pub(crate) homes: HashMap<String, HomeRowFacts>,
 }
 
-/// Completion reads albums, notebooks, and (when `with_prose` is set) root
-/// prose from one snapshot. Only a prose scope pays for the prose pass, so
-/// unscoped and album/notebook menus keep the plain scan's cost.
+/// What a scoped completion scan computes beyond the capture-targets rows.
+/// Every pass is opt-in so unscoped and album/notebook menus keep the plain
+/// scan's cost.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct CompletionInventoryOptions {
+    /// Root prose notes, for a prose scope.
+    pub(crate) with_prose: bool,
+    /// Per-row note type and summary, for task-home scopes.
+    pub(crate) with_homes: bool,
+    /// Snapshot-backed leaf/root roles, for leaf, root, and project scopes.
+    /// Implies `with_homes`.
+    pub(crate) with_roles: bool,
+}
+
+/// Scoped-menu facts for one area or project capture row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HomeRowFacts {
+    pub(crate) note: HomeNoteKind,
+    /// The note's frontmatter `summary:`, trimmed to one line.
+    pub(crate) summary: Option<String>,
+    /// Present only when the scan ran `with_roles`.
+    pub(crate) role: Option<HomeRole>,
+}
+
+/// Completion reads albums, notebooks, and the opt-in passes in `options`
+/// from one snapshot. Only a prose scope pays for the prose pass and only
+/// a leaf, root, or project scope pays for the role pass.
 pub(crate) fn scan_completion_route_inventory(
     bob_dir: &Path,
-    with_prose: bool,
+    options: CompletionInventoryOptions,
 ) -> CompletionRouteInventory {
     scan_completion_route_inventory_inner(
         bob_dir,
         SnapshotCachePolicy::ReadOnly,
-        with_prose,
+        options,
     )
 }
 
@@ -344,13 +379,18 @@ fn scan_capture_targets_with_notebooks_inner(
     bob_dir: &Path,
     cache_policy: SnapshotCachePolicy,
 ) -> CaptureTargetsReport {
-    scan_completion_route_inventory_inner(bob_dir, cache_policy, false).report
+    scan_completion_route_inventory_inner(
+        bob_dir,
+        cache_policy,
+        CompletionInventoryOptions::default(),
+    )
+    .report
 }
 
 fn scan_completion_route_inventory_inner(
     bob_dir: &Path,
     cache_policy: SnapshotCachePolicy,
-    with_prose: bool,
+    options: CompletionInventoryOptions,
 ) -> CompletionRouteInventory {
     let entries = match read_sorted_root_directory(bob_dir) {
         Ok(entries) => entries,
@@ -358,11 +398,12 @@ fn scan_completion_route_inventory_inner(
             return CompletionRouteInventory {
                 report: root_directory_error(error),
                 prose: Vec::new(),
+                homes: HashMap::new(),
             };
         }
     };
     let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
-    let prose = if with_prose {
+    let prose = if options.with_prose {
         collect_prose_route_targets(&snapshot)
     } else {
         Vec::new()
@@ -372,12 +413,27 @@ fn scan_completion_route_inventory_inner(
             bob_dir, &snapshot,
         ),
     );
+    let index = snapshot.index();
     let (mut report, notebook_routes) = scan_capture_targets_from_snapshot(
-        bob_dir, entries, &snapshot, &context,
+        bob_dir, entries, &snapshot, &index, &context,
     );
     if !report.issues.is_empty() {
-        return CompletionRouteInventory { report, prose };
+        return CompletionRouteInventory {
+            report,
+            prose,
+            homes: HashMap::new(),
+        };
     }
+    let homes = if options.with_homes || options.with_roles {
+        collect_home_row_facts(
+            &report.targets,
+            &snapshot,
+            &index,
+            options.with_roles,
+        )
+    } else {
+        HashMap::new()
+    };
     let notebooks =
         collect_notebook_targets(bob_dir, &snapshot, notebook_routes);
     if !notebooks.is_empty() {
@@ -388,7 +444,63 @@ fn scan_completion_route_inventory_inner(
             .unwrap_or(report.targets.len());
         report.targets.splice(insert_at..insert_at, notebooks);
     }
-    CompletionRouteInventory { report, prose }
+    CompletionRouteInventory {
+        report,
+        prose,
+        homes,
+    }
+}
+
+/// Note type, summary, and (optionally) role for every area and project
+/// capture row, read from the already-loaded snapshot with no body reads.
+/// The exact vault root `root.md` is never a home, whatever its
+/// frontmatter says. The default inbox row counts only when its note is an
+/// area or open project.
+fn collect_home_row_facts(
+    targets: &[CaptureTarget],
+    snapshot: &VaultSnapshot,
+    index: &NoteIndex,
+    with_roles: bool,
+) -> HashMap<String, HomeRowFacts> {
+    let mut classifier = with_roles
+        .then(|| home_roles::HomeRoleClassifier::new(snapshot, index));
+    let mut homes = HashMap::new();
+    for target in targets {
+        if super::vault_root::is_vault_root_path(&target.relative_path) {
+            continue;
+        }
+        let relative = Path::new(&target.relative_path);
+        let file = snapshot.files.get(relative);
+        let note = match target.kind {
+            CaptureTargetKind::Area => HomeNoteKind::Area,
+            CaptureTargetKind::Project => HomeNoteKind::Project,
+            CaptureTargetKind::Inbox => match file.map(|file| file.lite.kind) {
+                Some(LiteKind::Area) => HomeNoteKind::Area,
+                Some(LiteKind::Project { terminal: false }) => {
+                    HomeNoteKind::Project
+                }
+                _ => continue,
+            },
+            CaptureTargetKind::Record | CaptureTargetKind::Notebook => {
+                continue;
+            }
+        };
+        let summary = file
+            .and_then(|file| file.lite.summary_raw.as_deref())
+            .and_then(home_roles::summary_line);
+        let role = classifier
+            .as_mut()
+            .map(|classifier| classifier.role(relative, note));
+        homes.insert(
+            target.route.clone(),
+            HomeRowFacts {
+                note,
+                summary,
+                role,
+            },
+        );
+    }
+    homes
 }
 
 /// Root-file prose and legacy article notes, sorted by route. Subdirectory
@@ -511,7 +623,11 @@ fn scan_capture_targets_inner_with_cache_policy(
             bob_dir, &snapshot,
         ),
     );
-    scan_capture_targets_from_snapshot(bob_dir, entries, &snapshot, &context).0
+    let index = snapshot.index();
+    scan_capture_targets_from_snapshot(
+        bob_dir, entries, &snapshot, &index, &context,
+    )
+    .0
 }
 
 /// Lean task-bearing route inventory for the `+`, `:`, and `/` pickers
@@ -740,9 +856,9 @@ fn scan_capture_targets_from_snapshot(
     bob_dir: &Path,
     entries: Vec<fs::DirEntry>,
     snapshot: &VaultSnapshot,
+    index: &NoteIndex,
     context: &RecordContext,
 ) -> (CaptureTargetsReport, Vec<String>) {
-    let index = snapshot.index();
     let mut report = CaptureTargetsReport {
         targets: vec![inbox_target_from_snapshot(snapshot)],
         warnings: Vec::new(),
@@ -758,7 +874,7 @@ fn scan_capture_targets_from_snapshot(
             bob_dir,
             entry,
             snapshot,
-            &index,
+            index,
             &mut report,
             &mut areas,
             &mut projects,
@@ -2059,7 +2175,13 @@ mod tests {
             report.targets
         );
 
-        let inventory = scan_completion_route_inventory(temp.path(), true);
+        let inventory = scan_completion_route_inventory(
+            temp.path(),
+            CompletionInventoryOptions {
+                with_prose: true,
+                ..CompletionInventoryOptions::default()
+            },
+        );
         let prose: Vec<&str> = inventory
             .prose
             .iter()
