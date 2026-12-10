@@ -120,7 +120,9 @@ mod type_marker;
 /// Revision 47 claims first-level `- #selector` record section groups,
 /// reports their selector spans and needs, and resolves or creates the
 /// matching record H2; `/` aliases the section menu at that bullet start.
-pub(crate) const GRAMMAR_REVISION: u32 = 47;
+/// Grammar 48 makes exact record-ref stems at the token end open with no row
+/// selected, and returns record-ref groups as a string label plus group key.
+pub(crate) const GRAMMAR_REVISION: u32 = 48;
 
 #[cfg(test)]
 mod tests;

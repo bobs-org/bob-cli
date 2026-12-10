@@ -1775,7 +1775,7 @@ fn record_ref_typed_query_ranks_exact_first_and_excludes_current() {
             row.cursor_after,
             value.replacement.start + row.replacement.len()
         );
-        assert!(!row.group.key.is_empty(), "{row:?}");
+        assert!(!row.group_key.is_empty(), "{row:?}");
     }
 }
 

@@ -1225,13 +1225,15 @@ pub(super) struct RecordRefCandidate {
     pub(super) status: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) fields: Vec<RecordTargetField>,
-    pub(super) group: RecordRefGroup,
+    pub(super) group: String,
+    pub(super) group_key: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) detail: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub(super) already_linked: bool,
     pub(super) cursor_after: usize,
-    pub(super) continuation: CandidateContinuation,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) continuation: Option<CandidateContinuation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

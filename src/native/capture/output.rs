@@ -1348,6 +1348,8 @@ pub(super) struct NoteFileJson {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) links:
         Vec<crate::native::capture_language::record_ref::RecordRefLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) links_copy: Option<String>,
 }
 
 /// One schema property on a planned record file.
@@ -1389,6 +1391,8 @@ pub(super) struct RecordNoteSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) links:
         Vec<crate::native::capture_language::record_ref::RecordRefLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) links_copy: Option<String>,
     #[serde(skip)]
     pub(super) markdown: String,
     #[serde(skip)]

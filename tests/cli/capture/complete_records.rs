@@ -182,7 +182,7 @@ fn capture_complete_record_route_offers_new_restaurant() {
     assert_success(&output);
     let json = json_output(&output);
     assert_eq!(json["ok"], true);
-    assert_eq!(json["grammar"], 47);
+    assert_eq!(json["grammar"], 48);
     assert_eq!(json["context"], "route");
     let eat = json["candidates"]
         .as_array()
@@ -736,6 +736,9 @@ fn record_ref_plus_opens_before_task_parent() {
             "{row}"
         );
         assert!(!row["replacement"].as_str().unwrap().contains(' '), "{row}");
+        assert!(row["group"].is_string(), "{row}");
+        assert!(row["group_key"].is_string(), "{row}");
+        assert!(row["continuation"].is_null(), "{row}");
     }
     assert!(
         rows.iter().all(|row| row["stem"] != "nagi"),
@@ -754,6 +757,24 @@ fn record_ref_typed_query_ranks_exact_first() {
     let rows = json["candidates"].as_array().expect("candidates");
     assert!(!rows.is_empty());
     assert_eq!(rows[0]["stem"], "west_1", "{json}");
+}
+
+#[test]
+fn record_ref_exact_stem_has_no_initial_selection_but_prefix_does() {
+    let (_temp, vault, config) = fixture();
+    let exact = "@eat/nagi\n- see +west_1";
+    let exact_output = complete(&vault, &config, exact.len(), exact, &[]);
+    assert_success(&exact_output);
+    let exact_json = json_output(&exact_output);
+    assert_eq!(exact_json["context"], "record_ref", "{exact_json}");
+    assert_eq!(exact_json["initial_selection"], "none", "{exact_json}");
+
+    let prefix = "@eat/nagi\n- see +west";
+    let prefix_output = complete(&vault, &config, prefix.len(), prefix, &[]);
+    assert_success(&prefix_output);
+    let prefix_json = json_output(&prefix_output);
+    assert_eq!(prefix_json["context"], "record_ref", "{prefix_json}");
+    assert_ne!(prefix_json["initial_selection"], "none", "{prefix_json}");
 }
 
 #[test]

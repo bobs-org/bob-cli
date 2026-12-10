@@ -1748,6 +1748,22 @@ fn initial_selection(
     {
         return Some("none");
     }
+    // An exact record stem at the end of the token is already complete:
+    // leave Return available to submit instead of reselecting that row.
+    if matches!(result.context, Some(CompletionContext::RecordRef))
+        && result.cursor == result.replacement.end
+        && result
+            .query
+            .as_ref()
+            .is_some_and(|query| match &result.candidates {
+                Candidates::RecordRef(rows) => {
+                    rows.iter().any(|row| row.stem.eq_ignore_ascii_case(query))
+                }
+                _ => false,
+            })
+    {
+        return Some("none");
+    }
     // Notebook section menus open unfiltered with nothing selected; a
     // typed query selects the first enabled non-create row, except a
     // lone create row follows the preselect rule below.

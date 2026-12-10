@@ -141,6 +141,7 @@ pub(super) fn plan_notebook_create_item(
         markdown: plan.contents.clone(),
         lines: Vec::new(),
         links: Vec::new(),
+        links_copy: None,
     };
     let summary = super::notebook_note::NotebookSummary {
         route: plan.stem.clone(),

@@ -45,8 +45,8 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | --- | --- | --- | --- | --- |
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
-| `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 47`; scoped parses add `route_scope` spans (`key`, `title`) and `route` need. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | `grammar: 47`, contexts, candidates, ranges, effects, and editor title leads; `-O` adds `omitted_closed_tasks` for dependency, relation, and task-link pickers | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 48`; scoped parses add `route_scope` spans (`key`, `title`) and `route` need. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
+| `bob capture-complete` | `-f json` | `grammar: 48`, contexts, candidates, ranges, effects, and editor title leads; `-O` adds `omitted_closed_tasks` for dependency, relation, and task-link pickers | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas and `day_span`, including `start_now` during today's open gap | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, and already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
@@ -110,7 +110,8 @@ bob capture -f json --dry-run -- "$(printf '%s\n' 'Ramen Nagi @eat/' '- status::
 
 Record items add `record_note`; incomplete drafts include `draft`, `missing[]`,
 and `invalid[]`. `+stem` refs add `record.links` (parse) and
-`record_note.links` / `note_files[].links` (capture). Targets add identity. Album-index changes add `album_files[]`
+`record_note.links` / `note_files[].links` (capture), each paired with Bob’s
+`links_copy` text when nonempty. Record-ref rows use string `group` plus `group_key`; exact stems at the token end select no row. Targets add identity. Album-index changes add `album_files[]`
 (`path`, `state`, `before`, `after`). Creates add `walk_files[]` with changed
 neighbours' original and final Markdown. Created `markdown` includes the walk
 line; `body` stays authored. Updates omit `walk_files[]`. Damaged neighbours

@@ -837,14 +837,12 @@ impl<'a> Session<'a> {
                     title,
                     status,
                     fields,
-                    group,
+                    group: group.label,
+                    group_key: group.key,
                     detail,
                     already_linked,
                     cursor_after,
-                    continuation: CandidateContinuation {
-                        cursor: cursor_after,
-                        next_missing_field: false,
-                    },
+                    continuation: None,
                 },
             ));
         }

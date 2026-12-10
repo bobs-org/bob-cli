@@ -191,6 +191,10 @@ fn plan_record_create_item(
         markdown: markdown.clone(),
         lines: Vec::new(),
         links: links.clone(),
+        links_copy:
+            crate::native::capture_language::record_ref::links_success_copy(
+                &links,
+            ),
     };
     let summary = RecordNoteSummary {
         action: "create",
@@ -203,6 +207,10 @@ fn plan_record_create_item(
         album: album_json,
         markdown,
         note_file,
+        links_copy:
+            crate::native::capture_language::record_ref::links_success_copy(
+                &links,
+            ),
         links,
     };
     let mut result = record_item_result(
@@ -528,6 +536,10 @@ fn plan_record_update_item(
         markdown: markdown.clone(),
         lines,
         links: links.clone(),
+        links_copy:
+            crate::native::capture_language::record_ref::links_success_copy(
+                &links,
+            ),
     };
     let summary = RecordNoteSummary {
         action: "update",
@@ -540,6 +552,10 @@ fn plan_record_update_item(
         album: album_json,
         markdown,
         note_file,
+        links_copy:
+            crate::native::capture_language::record_ref::links_success_copy(
+                &links,
+            ),
         links,
     };
     let mut result = record_item_result(

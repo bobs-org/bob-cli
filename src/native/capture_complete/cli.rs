@@ -320,7 +320,7 @@ own `%`, `#`, `@`, `~`, URLs, and `((` before task pickers. A local \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 47` while `schema_version` stays 1. At a first-level record \
+`grammar: 48` while `schema_version` stays 1. At a first-level record \
 bullet, `#` opens `record_section` completion over the current record's H2s \
 (updates only), `Notes`, a create row, and the `#hide` utility row. Accepting \
 a section row inserts the whole-bold section form and a nested bullet when \

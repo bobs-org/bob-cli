@@ -2976,7 +2976,7 @@ fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
     let parsed = capture_parse(&vault, &config, draft);
     assert_success(&parsed);
     let parse_json = json_output(&parsed);
-    assert_eq!(parse_json["grammar"], 47);
+    assert_eq!(parse_json["grammar"], 48);
     let spans = parse_json["spans"].as_array().expect("spans");
     let record_ref = spans
         .iter()
@@ -2990,6 +2990,10 @@ fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
     assert_eq!(links.len(), 1);
     assert_eq!(links[0]["stem"], "ninja_sushi");
     assert_eq!(links[0]["title"], "Ninja Sushi");
+    assert_eq!(
+        parse_json["record"]["links_copy"],
+        "🔗 1 link → Ninja Sushi"
+    );
 
     let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
         .output()
@@ -3005,6 +3009,14 @@ fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
     );
     assert_eq!(dry_json["note_files"][0]["links"][0]["stem"], "ninja_sushi");
     assert_eq!(dry_json["record_note"]["links"][0]["title"], "Ninja Sushi");
+    assert_eq!(
+        dry_json["record_note"]["links_copy"],
+        "🔗 1 link → Ninja Sushi"
+    );
+    assert_eq!(
+        dry_json["note_files"][0]["links_copy"],
+        "🔗 1 link → Ninja Sushi"
+    );
     let human = capture(&vault, &config, &["--dry-run", draft])
         .output()
         .expect("human dry-run");
@@ -3020,6 +3032,14 @@ fn capture_record_ref_expands_plus_stem_and_shares_bytes() {
     assert_eq!(
         committed_json["note_files"][0]["markdown"],
         dry_json["note_files"][0]["markdown"]
+    );
+    assert_eq!(
+        committed_json["record_note"]["links_copy"],
+        "🔗 1 link → Ninja Sushi"
+    );
+    assert_eq!(
+        committed_json["note_files"][0]["links_copy"],
+        "🔗 1 link → Ninja Sushi"
     );
 }
 

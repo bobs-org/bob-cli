@@ -225,7 +225,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 47` for the capture-language revision while \
+Success JSON reports `grammar: 48` for the capture-language revision while \
 `schema_version` stays 1. A first-level record `- #selector` with nested \
 bullets selects or creates that record's matching H2 and reports a \
 `record_section` span; `- #hide` remains a hidden-note root. Whole-draft `/` \
@@ -995,6 +995,8 @@ struct ParseRecord {
     album: Option<ParseAlbumMeta>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     links: Vec<super::capture_language::record_ref::RecordRefLink>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links_copy: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -3501,6 +3503,9 @@ fn parse_record(
             breadcrumb: album.breadcrumb.clone(),
         }),
         links: entry.links.clone(),
+        links_copy: super::capture_language::record_ref::links_success_copy(
+            &entry.links,
+        ),
     }
 }
 

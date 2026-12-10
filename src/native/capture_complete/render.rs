@@ -572,8 +572,7 @@ pub(super) fn candidate_lines(
                 if item.already_linked {
                     details.push("linked".to_string());
                 }
-                details
-                    .push(format!("{} · {}", item.group.label, item.group.key));
+                details.push(format!("{} · {}", item.group, item.group_key));
                 (item.replacement.clone(), details.join(" · "))
             })
             .collect(),
