@@ -21,6 +21,24 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(test)]
+use std::cell::Cell;
+
+#[cfg(test)]
+thread_local! {
+    static FRONTMATTER_HEAD_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_frontmatter_head_read_count() {
+    FRONTMATTER_HEAD_READS.with(|reads| reads.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn frontmatter_head_read_count() -> usize {
+    FRONTMATTER_HEAD_READS.with(Cell::get)
+}
+
 use crate::native::{
     albums::{
         confined_album_route, parse_album_declaration, AlbumDeclaration,
@@ -496,6 +514,8 @@ fn confined_target_resolution(stem: &str, message: &str) -> RouteResolution {
 
 #[allow(dead_code)]
 fn read_frontmatter_head(path: &Path) -> Result<String, std::io::Error> {
+    #[cfg(test)]
+    FRONTMATTER_HEAD_READS.with(|reads| reads.set(reads.get() + 1));
     let mut file = fs::File::open(path)?;
     let mut head = Vec::new();
     let mut line = Vec::new();

@@ -105,6 +105,12 @@ pub(crate) enum PerRouteDecision {
         record_type: RecordType,
         album: AlbumRouteMeta,
     },
+    /// Claim-only album resolution for editor rewrites that need the route
+    /// schema but never display album presentation or plan a write.
+    AlbumValidForRewrite {
+        record_type: RecordType,
+        folder_stem: String,
+    },
     AlbumInvalid {
         paths: Vec<String>,
         findings: Vec<AlbumFinding>,
@@ -155,6 +161,7 @@ impl RecordRoutePolicy {
             }
             Some(
                 PerRouteDecision::AlbumInvalid { .. }
+                | PerRouteDecision::AlbumValidForRewrite { .. }
                 | PerRouteDecision::Unclaimed
                 | PerRouteDecision::DiscoveryIncomplete { .. },
             ) => None,
@@ -230,7 +237,10 @@ impl RecordRoutePolicy {
     pub(crate) fn is_usable_record_route(&self, route: &str) -> bool {
         matches!(
             self.route_decision(route),
-            Some(PerRouteDecision::AlbumValid { .. })
+            Some(
+                PerRouteDecision::AlbumValid { .. }
+                    | PerRouteDecision::AlbumValidForRewrite { .. }
+            )
         )
     }
 
@@ -242,6 +252,7 @@ impl RecordRoutePolicy {
             self.route_decision(route),
             Some(
                 PerRouteDecision::AlbumValid { .. }
+                    | PerRouteDecision::AlbumValidForRewrite { .. }
                     | PerRouteDecision::AlbumInvalid { .. }
             )
         )
@@ -738,7 +749,8 @@ fn resolve_record_route(
 ) -> RouteResolution {
     if let Some(decision) = policy.route_decision(&route.dir) {
         match decision {
-            PerRouteDecision::AlbumValid { .. } => {
+            PerRouteDecision::AlbumValid { .. }
+            | PerRouteDecision::AlbumValidForRewrite { .. } => {
                 return RouteResolution::Configured;
             }
             PerRouteDecision::AlbumInvalid { paths, findings } => {

@@ -13,6 +13,8 @@ use std::{
 };
 
 #[cfg(test)]
+use std::cell::Cell;
+#[cfg(test)]
 use std::rc::Rc;
 
 use serde::Serialize;
@@ -39,6 +41,21 @@ use crate::native::albums::registry::{
 use crate::native::albums::{AlbumFinding, AlbumIssueSeverity};
 
 const PRESENTATION_HEAD_LIMIT: usize = 64 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static PRESENTATION_HEAD_READS: Cell<usize> = const { Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_presentation_head_read_count() {
+    PRESENTATION_HEAD_READS.with(|reads| reads.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn presentation_head_read_count() -> usize {
+    PRESENTATION_HEAD_READS.with(Cell::get)
+}
 
 /// Album-facing presentation shared by all record consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -211,6 +228,30 @@ impl RecordContext {
         selector: &str,
         known: Option<&Self>,
     ) -> io::Result<RecordKindResolution> {
+        Self::resolve_route_head_with_presentation(
+            bob_dir, selector, known, true,
+        )
+    }
+
+    /// Resolve only the schema and claim for an editor rewrite. The comma
+    /// and plus typing assists need to know whether a route belongs to a
+    /// valid album, but do not display its owner or breadcrumb.
+    pub(crate) fn resolve_route_head_for_claim(
+        bob_dir: &Path,
+        selector: &str,
+        known: Option<&Self>,
+    ) -> io::Result<RecordKindResolution> {
+        Self::resolve_route_head_with_presentation(
+            bob_dir, selector, known, false,
+        )
+    }
+
+    fn resolve_route_head_with_presentation(
+        bob_dir: &Path,
+        selector: &str,
+        known: Option<&Self>,
+        include_presentation: bool,
+    ) -> io::Result<RecordKindResolution> {
         let matched_context =
             known.filter(|context| context.registry.is_for_target(bob_dir));
         let route = registry::resolve_route_head(
@@ -231,17 +272,21 @@ impl RecordContext {
 
         match route {
             RouteResolution::AlbumValid { record_type, .. } => {
-                let full_metadata = matched_context.and_then(|context| {
-                    context.album_identity_for(&record_type)
-                });
-                let album = match full_metadata {
-                    Some(metadata) => metadata,
-                    None => route_album_identity(bob_dir, &record_type)?,
+                let album = if include_presentation {
+                    let full_metadata = matched_context.and_then(|context| {
+                        context.album_identity_for(&record_type)
+                    });
+                    Some(match full_metadata {
+                        Some(metadata) => metadata,
+                        None => route_album_identity(bob_dir, &record_type)?,
+                    })
+                } else {
+                    None
                 };
                 Ok(RecordKindResolution::Valid {
                     kind: ResolvedRecordKind {
                         sourced: record_type,
-                        album: Some(album),
+                        album,
                     },
                     warnings: Vec::new(),
                     health,
@@ -450,6 +495,8 @@ impl RoutePresentationSource {
         let absolute = self.root.join(relative);
         #[cfg(test)]
         self.reads.borrow_mut().push(relative.to_path_buf());
+        #[cfg(test)]
+        PRESENTATION_HEAD_READS.with(|reads| reads.set(reads.get() + 1));
         match fs::symlink_metadata(&absolute) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {

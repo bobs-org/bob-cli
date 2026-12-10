@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::albums::registry::RecordTypeSource;
 use super::records::context::{RecordContext, RecordKindResolution};
 use super::{
     albums::index::IndexState,
@@ -88,6 +89,7 @@ impl CaptureRecordContext {
             }
             Some(
                 PerRouteDecision::AlbumInvalid { .. }
+                | PerRouteDecision::AlbumValidForRewrite { .. }
                 | PerRouteDecision::Unclaimed
                 | PerRouteDecision::DiscoveryIncomplete { .. },
             )
@@ -251,6 +253,24 @@ pub(crate) fn record_policy_for_draft(
     vault_root: &Path,
     raw_text: &str,
 ) -> RecordRoutePolicy {
+    record_policy_for_draft_with_presentation(vault_root, raw_text, true)
+}
+
+/// Build the minimal route policy used by capture-rewrite's comma and plus
+/// assists. It proves album claim and schema validity without loading album
+/// owners, breadcrumbs, or record-folder indexes.
+pub(crate) fn record_policy_for_rewrite_draft(
+    vault_root: &Path,
+    raw_text: &str,
+) -> RecordRoutePolicy {
+    record_policy_for_draft_with_presentation(vault_root, raw_text, false)
+}
+
+fn record_policy_for_draft_with_presentation(
+    vault_root: &Path,
+    raw_text: &str,
+    include_presentation: bool,
+) -> RecordRoutePolicy {
     let folder_candidates = candidate_dirs(raw_text);
     let mut candidates = folder_candidates.clone();
     for candidate in candidate_collection_routes(raw_text) {
@@ -263,13 +283,18 @@ pub(crate) fn record_policy_for_draft(
     }
     let mut merged = RecordRoutePolicy::absent().with_vault_root(vault_root);
     for candidate in &candidates {
-        let resolution =
-            RecordContext::resolve_route_head(vault_root, candidate, None);
+        let resolution = if include_presentation {
+            RecordContext::resolve_route_head(vault_root, candidate, None)
+        } else {
+            RecordContext::resolve_route_head_for_claim(
+                vault_root, candidate, None,
+            )
+        };
         let (mut decision, warnings) = match resolution {
             Ok(RecordKindResolution::Valid { kind, warnings, .. }) => {
                 if kind.source_name() == "album" {
-                    match kind.album.clone() {
-                        Some(identity) => (
+                    match (include_presentation, kind.album.clone()) {
+                        (true, Some(identity)) => (
                             PerRouteDecision::AlbumValid {
                                 record_type: kind.record_type().clone(),
                                 album: AlbumRouteMeta {
@@ -281,7 +306,25 @@ pub(crate) fn record_policy_for_draft(
                             },
                             warnings,
                         ),
-                        None => (PerRouteDecision::Unclaimed, Vec::new()),
+                        (false, None) => {
+                            let folder_stem = match &kind.sourced.source {
+                                RecordTypeSource::Album { path } => {
+                                    Path::new(path)
+                                        .file_stem()
+                                        .and_then(|stem| stem.to_str())
+                                        .map(str::to_owned)
+                                        .unwrap_or_else(|| candidate.clone())
+                                }
+                            };
+                            (
+                                PerRouteDecision::AlbumValidForRewrite {
+                                    record_type: kind.record_type().clone(),
+                                    folder_stem,
+                                },
+                                warnings,
+                            )
+                        }
+                        _ => (PerRouteDecision::Unclaimed, Vec::new()),
                     }
                 } else {
                     (PerRouteDecision::Unclaimed, Vec::new())
@@ -311,12 +354,27 @@ pub(crate) fn record_policy_for_draft(
                 Vec::new(),
             ),
         };
-        if let PerRouteDecision::AlbumValid { record_type, album } = &decision
+        let alias_stem = match &decision {
+            PerRouteDecision::AlbumValid { album, .. } => {
+                Some(album.stem.clone())
+            }
+            PerRouteDecision::AlbumValidForRewrite { folder_stem, .. } => {
+                Some(folder_stem.clone())
+            }
+            _ => None,
+        };
+        let alias_type = match &decision {
+            PerRouteDecision::AlbumValid { record_type, .. }
+            | PerRouteDecision::AlbumValidForRewrite { record_type, .. } => {
+                Some(record_type)
+            }
+            _ => None,
+        };
+        if let (Some(record_type), Some(stem)) = (alias_type, alias_stem)
             && candidate.eq_ignore_ascii_case(&record_type.id)
             && !candidate.eq_ignore_ascii_case(&record_type.dir)
         {
-            merged =
-                merged.insert_type_alias(candidate.clone(), album.stem.clone());
+            merged = merged.insert_type_alias(candidate.clone(), stem);
             decision = PerRouteDecision::Unclaimed;
         }
         merged = merged
@@ -399,6 +457,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                 super::records::RecordRenderIdentity::Album,
             ),
             Some(PerRouteDecision::AlbumInvalid { .. })
+            | Some(PerRouteDecision::AlbumValidForRewrite { .. })
             | Some(PerRouteDecision::Unclaimed)
             | Some(PerRouteDecision::DiscoveryIncomplete { .. }) => {
                 // The grammar already refused these routes; no intent
@@ -1324,7 +1383,12 @@ fn plan_issue(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::capture_language::{AlbumRouteMeta, PerRouteDecision};
+    use crate::native::albums::registry;
+    use crate::native::capture_language::{
+        rewrite_draft_with, sigil_alias_tip_with, AlbumRouteMeta,
+        PerRouteDecision, RewritePolicies, RewriteRule,
+    };
+    use crate::native::records::context;
     use crate::native::records::{
         FieldInputState, RecordCreateRequest, RecordsConfig,
     };
@@ -1473,6 +1537,16 @@ mod tests {
         )
         .expect("album note");
         std::fs::create_dir_all(root.join("eat")).expect("record folder");
+    }
+
+    fn add_drink_album(root: &std::path::Path) {
+        std::fs::write(
+            root.join("drink.md"),
+            "---\ntype: [[album]]\nparent: \"[[body]]\"\nrecord:\n  noun: drink\n  label: Drink\n  fields: {}\n---\n# Drinks\n",
+        )
+        .expect("drink album");
+        std::fs::create_dir_all(root.join("drink"))
+            .expect("drink record folder");
     }
 
     fn create_intent(dir: &str, title: &str) -> RecordNoteIntent {
@@ -1679,11 +1753,104 @@ mod tests {
         let temp = tempfile::tempdir().expect("temporary vault");
         let root = temp.path();
         album_vault(root);
+        registry::reset_frontmatter_head_read_count();
+        context::reset_presentation_head_read_count();
         let policy = record_policy_for_draft(root, "Buy milk");
         assert!(!policy.has_route_decisions());
         assert!(policy.route_decision("eat").is_none());
         let context = CaptureRecordContext::new(policy, root);
         assert!(!context.catalog_is_loaded("eat"));
+        assert_eq!(registry::frontmatter_head_read_count(), 0);
+        assert_eq!(context::presentation_head_read_count(), 0);
+
+        registry::reset_frontmatter_head_read_count();
+        context::reset_presentation_head_read_count();
+        let rewrite_policy = record_policy_for_rewrite_draft(root, "Buy milk");
+        assert!(!rewrite_policy.has_route_decisions());
+        assert_eq!(registry::frontmatter_head_read_count(), 0);
+        assert_eq!(context::presentation_head_read_count(), 0);
+    }
+
+    #[test]
+    fn rewrite_route_policy_reads_only_claim_heads_and_scales_by_candidates() {
+        let temp = tempfile::tempdir().expect("temporary vault");
+        let root = temp.path();
+        album_vault(root);
+
+        registry::reset_frontmatter_head_read_count();
+        context::reset_presentation_head_read_count();
+        let policy = record_policy_for_rewrite_draft(root, "Ramen @eat/");
+        assert_eq!(registry::frontmatter_head_read_count(), 1);
+        assert_eq!(context::presentation_head_read_count(), 0);
+        assert!(matches!(
+            policy.route_decision("eat"),
+            Some(PerRouteDecision::AlbumValidForRewrite { .. })
+        ));
+        assert!(
+            policy.usable_record_type_for_route("eat").is_none(),
+            "completion callers cannot use a claim-only rewrite policy"
+        );
+        assert!(CaptureRecordContext::new(policy.clone(), root)
+            .route_kind_for("eat")
+            .is_none());
+        assert!(
+            resolve_record_intents(
+                &[(0, create_intent("eat", "Ramen"))],
+                Some(&policy),
+            )
+            .is_empty(),
+            "claim-only policies cannot plan record writes"
+        );
+
+        let full = record_policy_for_draft(root, "Ramen @eat/");
+        assert!(matches!(
+            full.route_decision("eat"),
+            Some(PerRouteDecision::AlbumValid { .. })
+        ));
+        assert!(context::presentation_head_read_count() > 0);
+
+        add_drink_album(root);
+        for index in 0..128 {
+            std::fs::write(
+                root.join(format!("unrelated-{index}.md")),
+                "---\ntype: [[prose]]\n---\nUnrelated body\n",
+            )
+            .expect("unrelated note");
+        }
+        let raw = "Ramen @eat/nagi\n- note ,\n\nTea @drink/oolong\n- note +";
+        registry::reset_frontmatter_head_read_count();
+        context::reset_presentation_head_read_count();
+        let policy = record_policy_for_rewrite_draft(root, raw);
+        assert_eq!(registry::frontmatter_head_read_count(), 2,
+            "the read count follows the two route candidates, not unrelated vault size");
+        assert_eq!(context::presentation_head_read_count(), 0);
+        for route in ["eat", "drink"] {
+            assert!(
+                matches!(
+                    policy.route_decision(route),
+                    Some(PerRouteDecision::AlbumValidForRewrite { .. })
+                ),
+                "{route} remains a claim in a multi-route draft"
+            );
+        }
+
+        let policies = RewritePolicies {
+            notebook: None,
+            record: Some(&policy),
+        };
+        let comma_cursor = raw.find(',').expect("comma") + 1;
+        let comma = rewrite_draft_with(raw, Some(comma_cursor), policies);
+        assert_eq!(comma.rule, Some(RewriteRule::ExpandSigilAlias));
+        assert_eq!(comma.text, raw.replacen("note ,", "note +", 1));
+        assert_eq!(
+            comma.alias.as_ref().map(|stamp| stamp.id.code()),
+            Some("record_ref")
+        );
+
+        let plus_cursor = raw.rfind('+').expect("plus") + 1;
+        let tip = sigil_alias_tip_with(raw, plus_cursor, policies)
+            .expect("the later drink item owns the plus tip at its cursor");
+        assert_eq!(tip.id.code(), "record_ref");
     }
 
     #[test]

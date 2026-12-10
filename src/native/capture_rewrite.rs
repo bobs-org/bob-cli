@@ -518,23 +518,28 @@ impl CaptureRewriteResult {
                 &input, position,
             )
         });
-        let record_store = if (req_marker_candidate
-            || drawer_marker_candidate
-            || record_sigil)
+        let record_store = if (req_marker_candidate || drawer_marker_candidate)
             && !capture_language::candidate_dirs(&input).is_empty()
         {
             Some(super::capture_record::record_policy_for_draft(
                 &bob_env::bob_dir(),
                 &input,
             ))
+        } else if record_sigil
+            && !capture_language::candidate_dirs(&input).is_empty()
+        {
+            Some(super::capture_record::record_policy_for_rewrite_draft(
+                &bob_env::bob_dir(),
+                &input,
+            ))
         } else {
             match album_alias {
-                Some(route) => {
-                    Some(super::capture_record::record_policy_for_draft(
+                Some(route) => Some(
+                    super::capture_record::record_policy_for_rewrite_draft(
                         &bob_env::bob_dir(),
                         &format!("@{route}/"),
-                    ))
-                }
+                    ),
+                ),
                 None => None,
             }
         };
