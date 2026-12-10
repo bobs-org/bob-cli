@@ -953,7 +953,7 @@ fn transaction_created_writes(
             )));
         }
     }
-    if let Some(archive) = &plan.frozen_note
+    if let Some(archive) = archive_note(plan)
         && plan
             .bundle_preimages
             .iter()

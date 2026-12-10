@@ -202,7 +202,7 @@ fn planning_each_template_matches_planning_its_expansion() {
         ),
         (
             "reference listen directives",
-            "{0} %t\n\n\"https://example.com/listen-one %l\" @work\n\"https://example.com/listen-two %l\" @work\n",
+            "{0} @work %l %t\n\nhttps://example.com/listen-one\nhttps://example.com/listen-two\n",
         ),
     ];
     let routing = UrlRoutingPolicy::default();
