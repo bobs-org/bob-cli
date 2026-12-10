@@ -58,9 +58,10 @@ report a setup error when the `priority` property is absent.
 | --- | --- | --- |
 | `timezone` | IANA timezone name, such as `America/New_York` | Unset uses the host timezone; automatic snooze sweeps skip. When set, Bob uses this timezone for its current date and time, daily-note selection, and date stamps. Invalid names are configuration errors. |
 
-A valid `BOB_NOW` overrides `DATE`, then the live clock. Offset-free values use Bob's
-zone; RFC 3339 offsets preserve the instant. Created/captured stamps share
-that zone. `DATE` commands run with its `TZ`. See [Plan](../plan.md).
+A valid `BOB_NOW` takes precedence over `DATE`, which overrides the live clock.
+Offset-free values use Bob's timezone; RFC 3339 `BOB_NOW` values preserve the instant.
+Created/captured stamps share that zone. Custom `DATE` commands use its `TZ`.
+See [Plan](../plan.md).
 
 ### `properties` and priority windows
 
@@ -89,10 +90,10 @@ See [priority and schedule rolls](../plan.md#config) and
 | `capture.clipboard_history` | `auto`, `alfred`, `clipy`, `command`, or `off` | `auto` | Provider for `%c<N>` (N ≥ 2): `auto` tries Alfred then Clipy on macOS; named managers are macOS-only; `command` uses `capture.clipboard_history_command`; `off` refuses counted reads while `%c` works. |
 | `capture.clipboard_history_command` | Non-empty list of non-empty strings | Unset | Argv for `command`; Bob appends count and expects newest-first JSON. |
 | `capture.type_leads` | Mapping: type name → one-line lead or `null` | Unset | Editor-only title text; trimmed, parser-validated, ≤64 chars ([typing tasks](../capture.md#typing-tasks-with-type)). |
-| `capture.type_accelerators` | Type → one ASCII letter from its name, or `null` | Unset | Unique key in `#`, `=`, and `x=` menus; duplicate letters and reserved clock-tag prefixes warn and are skipped. |
+| `capture.type_accelerators` | Type → one ASCII letter from its name, or `null` | Unset | Key in `#`, `=`, and `x=` menus; duplicate letters and clock-tag prefixes warn and are skipped. |
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
 | `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys are equivalent. Invalid entries warn and are skipped. |
-| `capture.route_scope_expand` | `off` or `unique` | `off` | Expand unique stem/segment prefixes in album, notebook, and prose scopes; task-home scopes remain menus. |
+| `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in any configured scope. |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
 An unresolved scope refuses capture; see [route scopes](../capture.md#route-scopes).
@@ -219,7 +220,7 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 Invalid `linked_from_*` values warn, falling back to `true`. See
 [Task relations](../task-relations.md#12-kill-switch-outputs-and-warnings).
 
-The source owns LINKS; parking leaves the target Pending with no live Task Link today.
+LINKS belongs to the source task; parking leaves the target In Progress (Pending), unlinked today.
 
 Missing, `null`, and `[]` label lists are empty. Non-lists warn and disable
 that list; invalid entries are skipped and duplicate keys collapse. Shared keys

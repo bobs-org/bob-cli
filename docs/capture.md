@@ -111,7 +111,7 @@ anything is written, and any failure rolls the whole batch back.
 | `@route` with task text | Write a task to `<route>.md` (default route is `mac_inbox`) |
 | `Title @dir/` or `@dir/ Title` | Create a Record Note in an album folder (see [Record notes](#record-notes)) |
 | `Title @dir/^stem` | Same, with an explicit filename stem |
-| `Title @dir/stem` | Reserved: refused until capture can append to an existing note |
+| `Note text @dir/stem` | Update an existing Record Note's supplied fields and append note text |
 | `Title @eat` | An album route refuses with `album_holds_no_tasks` and teaches `@eat/` |
 | `Buy stamps @bank` | The bank hub holds no tasks: `@bank` refuses with `bank_holds_no_tasks` and teaches `@cash` |
 | `Buy stamps @root` | The vault root holds no tasks: `@root` refuses with `root_holds_no_tasks` and teaches `@mac_inbox` |

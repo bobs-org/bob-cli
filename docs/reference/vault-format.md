@@ -375,9 +375,9 @@ project to `status: wip`. A project note may set optional `root: true` to
 become its own root parent for Stats grouping; see
 [R2 — Root parent](../pomodoro-homes.md#r2-root-parent).
 
-`bob projects sync` generates `## Projects` callouts from each child's
-single `parent:` wikilink. `root: true` preserves membership; `done/` and
-excluded directories do not participate.
+`bob projects sync` lists direct child projects under each area's or project's
+`## Projects`, using each child's `parent:` wikilink. `root: true` preserves
+membership; `done/` and excluded directories do not participate.
 
 ```markdown
 ## Projects
@@ -393,14 +393,15 @@ excluded directories do not participate.
 Open rows sort case-insensitively by stem; closed rows sort newest closure
 first, undated last. Glyphs: ready none, scheduled 🗓️, blocked ⛓️,
 active without valid `^prj` ⚠️, done ✅, canceled ❌. The cleaned `^prj`
-criterion follows the link. Bob owns only the callout.
-`list` reports catalog problems; `sync` updates catalogs and lifecycle in one
-guarded commit. Damaged callouts remain untouched (exit 1); safe edits can
+criterion follows the link when available. Bob owns only the callout.
+`bob projects list` reports catalog problems; `sync` updates catalogs and lifecycle
+in one guarded commit. Damaged callouts remain untouched (exit 1); safe edits can
 commit. Capture also updates the parent's catalog transactionally. See
 [Projects catalogs](../projects.md#projects-catalogs).
 
-Canceling `^prj` cascades through open resident tasks and child projects.
-Reopening restores rows with pristine cascade Cancel Log entries; edited entries stay put.
+`bob projects cancel` cancels open resident tasks and descendant projects,
+excluding event tasks and `[root::]` rows.
+`bob projects reopen` restores canceled rows with untouched cascade Cancel Log entries.
 See [Cancel and reopen](../projects.md#cancelling-a-project).
 
 Contract: [Project Task Sync](../projects.md),
@@ -703,7 +704,7 @@ Contract: [Snoozed tasks](../snooze.md).
 
 ### Gaps section
 
-The trailing `## Gaps` holds `- **HHMM** TEXT` annotations and childless
+The optional `## Gaps` holds `- **HHMM** TEXT` annotations and childless
 `- **HHMM**` placeholders for settled noteworthy gaps. Pins never affect totals.
 Capture/reconcile move covered annotations to the remaining gap; annotations
 with no gap stay. `bob gaps sync` adds and prunes empty placeholders.
@@ -750,7 +751,7 @@ write-once; renaming preserves the path. Without the pointer, no source is attac
 The `<!-- highlights:begin -->` / `<!-- highlights:end -->` region is
 generated. Authored notes belong outside it. Quotes use `**…**` underline
 emphasis and stable `^h-…` IDs. Removed annotations retain IDs as tombstones;
-merged highlights leave redirects, with absorbed underlines redirecting only
+previously published merged highlights leave redirects; absorbed underlines redirect only
 when a vault link or stub needs them.
 
 Highlights comments/sticky notes declare sections with first-nonempty-line
@@ -764,20 +765,20 @@ Contract: [Reference library](../ref.md),
 
 #### Book projects
 
-Filing `ref_type: books` creates `book_<id>.md` unless `-W/--whole-book`
-requests a single reading task. The project owns the reading task and chapters:
+Filing `ref_type: books` creates `book_<id>.md`; `bob ref create -W/--whole-book`
+selects a single reading task instead. `<id>` is the reference ID.
 
 | Stored element | Form |
 | --- | --- |
-| Project | `type: "[[project]]"`, `task_type: READ` (configured reading type), `archive_keep: off` |
-| Reading task | `#task #prj #ref [[<id>]] … ^prj`; hidden while chapters are open |
-| Chapter tasks | `#task #chapter`, IDs such as `^ch-01`; each depends on its predecessor |
+| Project | `type: "[[project]]"`, `task_type:` from `plan.reading_type`, `archive_keep: off` |
+| Reading task | `#task #prj #ref`, first wikilink names the reference, trailing `^prj`; hidden while chapters are open |
+| Chapter tasks | `#task #chapter`, IDs like `^ch-01`; each after the first depends on its predecessor |
 | Reference residence | `parent: "[[book_<id>]]"`, embed `![[book_<id>#^prj]]` |
 | Outline | `source_chapters:` path to immutable `chapters.json` under `.bob/ref-sources/books/` |
 | Chapter catalog | Bob-owned `## Chapters` with `[!chapters]`; progress is computed, never stored |
 
 Without a confident outline, birth creates zero chapters and an unhidden
-`^prj`. Finishing the book requires explicitly closing `^prj`.
+`^prj`. Finishing requires explicitly closing `^prj`.
 See [Books](../books.md).
 
 ### Period notes
