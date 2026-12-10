@@ -388,8 +388,7 @@ new tasks excluded). Each has `key`, 1-based `n`, before/after status,
 `destinations` is present only when candidates exist. See the
 [inbox-routing contract](../capture.md#routing-inbox-tasks-out).
 
-Bare queued URLs refuse with `code: ref_parent_required`; see
-[Saving links](../capture.md#saving-links-to-your-reading-queue).
+Bare queued URLs: `ref_parent_required` ([contract](../capture.md#saving-links-to-your-reading-queue)).
 
 ### Mail-close results
 
