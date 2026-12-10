@@ -1065,6 +1065,13 @@ fn seed_book_rename_vault(prefix: &str) -> (TempDir, PathBuf) {
 #[test]
 fn book_rename_moves_the_project_pair_and_rewrites_chapter_ids() {
     let (_temp, vault) = seed_book_rename_vault("bob-cli-ref-rename-book");
+    let resync = bob_command()
+        .args(["ref", "scan", "--no-hooks"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", FIXED_NOW)
+        .output()
+        .expect("resync book after adding chapter tasks");
+    assert_success(&resync);
     git_commit_all(&vault);
 
     let preview = rename_json(&vault, &["ideas", "weeks"]);
