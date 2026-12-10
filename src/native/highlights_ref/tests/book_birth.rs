@@ -330,3 +330,43 @@ fn authored_pending_intent_selects_chapter_ids() {
         "{project}"
     );
 }
+
+#[test]
+fn pending_intent_survives_project_writes_until_verified_birth() {
+    let state = tempfile::tempdir().expect("state");
+    let _guard = TestEnvGuard::set(&[(
+        "XDG_STATE_HOME",
+        Some(OsStr::new(state.path().to_str().expect("utf8 state"))),
+    )]);
+    let config = seed_book_vault("book-birth-pending-survives");
+    let pdf = write_book_pdf(&config, "ideas", WIP_MARKER);
+    let request = BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3")
+        .expect("authored");
+    persist_pending_intent(&config, &pdf, &request).expect("persist pending");
+    let plan =
+        plan_single_pdf_sync(&config, &pdf, note_opts()).expect("plan pending");
+    let birth = plan.book_birth.as_ref().expect("book birth");
+    let sha = super::sha256_file(&pdf).expect("pdf sha");
+    let identity = crate::native::books::pending::BookBirthIdentity::new(
+        &config.bob_dir,
+        "books",
+        "ideas",
+        &sha,
+    )
+    .expect("pending identity");
+    assert!(
+        crate::native::books::pending::read_pending(&identity)
+            .expect("read pending")
+            .is_some(),
+        "pending intent must exist before project writes"
+    );
+    execute_book_birth(&config, birth).expect("project writes succeed");
+    assert!(
+        crate::native::books::pending::read_pending(&identity)
+            .expect("read pending")
+            .is_some(),
+        "pending intent must survive execute_book_birth; the shared \
+         per-PDF executor clears it only after the reference note and \
+         marker are written"
+    );
+}

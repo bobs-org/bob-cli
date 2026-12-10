@@ -27,9 +27,11 @@ use chrono::NaiveDate;
 
 use super::outline::{format_length, BookOutline, ChapterRole};
 use crate::native::markdown;
+use crate::native::projects::edits::normalize_prj_is_blocked_tag;
 use crate::native::task_dependencies::{
-    blocks::format_blocks_line, format::format_dependency_line,
+    blocks::format_blocks_line, dependency_id, format::format_dependency_line,
 };
+use crate::native::task_status_hooks::set_task_fields;
 use crate::native::vault_links::NoteIndex;
 
 /// Filename prefix for every settled book project.
@@ -198,11 +200,32 @@ pub(crate) fn plan_book_birth(
     // project's `#hide` so the chapter lane does the offering.
     let hide = if story.is_empty() { "" } else { " #hide" };
     let reading = input.reading_type.trim();
-    let project_task_line = format!(
+    let raw_project_task_line = format!(
         "- [{prj_mark}] #task #prj #ref [[{stem}]] [type:: {reading}] [created::{date}]{hide} ^prj",
         stem = input.reference_stem,
         date = input.created_date,
     );
+    // An inherited-blocked birth tags the owner so reconcile sees no
+    // `prj_is_blocked_tags_added` update.
+    let project_task_line = if input.ancestor_blocked && !terminal_mark {
+        normalize_prj_is_blocked_tag(&raw_project_task_line, true)
+    } else {
+        raw_project_task_line
+    };
+
+    // Canonical vault-wide ids for the chain: every chapter with a
+    // dependent projects its id, every dependent projects its predecessor.
+    // Terminal births manufacture no open work and carry no fields.
+    let chapter_ids: Vec<Option<String>> = story
+        .iter()
+        .map(|entry| {
+            let block = entry
+                .block_id
+                .as_deref()
+                .expect("story rows carry block IDs");
+            dependency_id(&project_path, block).ok()
+        })
+        .collect();
 
     let mut chapters = Vec::with_capacity(story.len());
     for (index, entry) in story.iter().enumerate() {
@@ -228,9 +251,33 @@ pub(crate) fn plan_book_birth(
         } else {
             format!(" [created::{}]", input.created_date)
         };
-        let task_line = format!(
+        let raw_task_line = format!(
             "- [{mark}] {title} #task #chapter [type:: {reading}]{created} ^{block_id}"
         );
+        let task_line = if terminal_mark {
+            raw_task_line
+        } else {
+            let task_id = if index + 1 < story.len() {
+                chapter_ids[index].clone()
+            } else {
+                None
+            };
+            let depends_on: Vec<String> = if index == 0 {
+                Vec::new()
+            } else {
+                chapter_ids[index - 1].clone().into_iter().collect()
+            };
+            let stamped = set_task_fields(
+                &raw_task_line,
+                task_id.as_deref(),
+                &depends_on,
+            );
+            if input.ancestor_blocked {
+                normalize_prj_is_blocked_tag(&stamped, true)
+            } else {
+                stamped
+            }
+        };
         let depends_on_line = if terminal_mark || index == 0 {
             None
         } else {
@@ -276,7 +323,7 @@ pub(crate) fn plan_book_birth(
     let ref_embed_line = format!("![[{book_stem}#^prj]]");
     let ref_source_chapters = input.source_chapters_pointer.map(str::to_string);
     let ref_chapters_region =
-        render_book_chapters_region(input.effective_outline);
+        render_book_chapters_region(book_stem, input.effective_outline);
 
     let mut warnings = Vec::new();
     if story.is_empty() {
@@ -362,8 +409,13 @@ fn render_book_project_contents(
 /// per chapter task, grouped under part headings. Front/back matter and
 /// parts never become tasks, so they never become links; only story rows
 /// (which always carry block IDs here) are linked. No read/skipped glyphs
-/// or live progress counts are stored.
-pub(crate) fn render_book_chapters_region(outline: &BookOutline) -> String {
+/// or live progress counts are stored. Links name the book project note
+/// (`book_<stem>#^<block>`) because the catalog lives in the reference
+/// note, which owns no `^ch-*` blocks itself.
+pub(crate) fn render_book_chapters_region(
+    book_stem: &str,
+    outline: &BookOutline,
+) -> String {
     let story: Vec<_> = outline
         .entries
         .iter()
@@ -434,7 +486,7 @@ pub(crate) fn render_book_chapters_region(outline: &BookOutline) -> String {
         if let Some(length) = &entry.length {
             label.push_str(&format!(" · {}", format_length(length)));
         }
-        region.push_str(&format!("> - [[#^{block_id}|{label}]]\n"));
+        region.push_str(&format!("> - [[{book_stem}#^{block_id}|{label}]]\n"));
     }
     region
 }
@@ -745,6 +797,41 @@ mod tests {
             "{}",
             plan.chapters[0].task_line
         );
+        // Born-settled dependency projections: every chapter with a
+        // dependent carries its vault-wide id, every dependent carries its
+        // predecessor, placed exactly as reconcile would.
+        assert!(
+            plan.chapters[0]
+                .task_line
+                .contains("[id:: book_four_thousand_weeks__ch-01]"),
+            "{}",
+            plan.chapters[0].task_line
+        );
+        assert!(
+            !plan.chapters[0].task_line.contains("[dependsOn::"),
+            "{}",
+            plan.chapters[0].task_line
+        );
+        assert!(
+            plan.chapters[1]
+                .task_line
+                .contains("[id:: book_four_thousand_weeks__ch-02]")
+                && plan.chapters[1]
+                    .task_line
+                    .contains("[dependsOn:: book_four_thousand_weeks__ch-01]"),
+            "{}",
+            plan.chapters[1].task_line
+        );
+        assert!(
+            !plan.chapters[3].task_line.contains("[id::"),
+            "{}",
+            plan.chapters[3].task_line
+        );
+        assert!(
+            plan.chapters[3].task_line.contains("[dependsOn::"),
+            "{}",
+            plan.chapters[3].task_line
+        );
         for chapter in &plan.chapters {
             for line in chapter
                 .depends_on_line
@@ -765,10 +852,17 @@ mod tests {
             "{}",
             plan.ref_chapters_region
         );
+        assert!(
+            !plan.ref_chapters_region.contains("[[#^ch-"),
+            "{}",
+            plan.ref_chapters_region
+        );
         for chapter in &plan.chapters {
             assert!(
-                plan.ref_chapters_region
-                    .contains(&format!("#^{}", chapter.block_id)),
+                plan.ref_chapters_region.contains(&format!(
+                    "[[book_four_thousand_weeks#^{}|",
+                    chapter.block_id
+                )),
                 "{}",
                 plan.ref_chapters_region
             );
@@ -785,6 +879,19 @@ mod tests {
         assert!(plan.project_task_line.starts_with("- [?] "));
         assert!(plan.chapters[0].task_line.starts_with("- [?] "));
         assert!(plan.chapters[1].task_line.starts_with("- [?] "));
+        // Inherited-blocked births tag the owner and every open chapter.
+        assert!(
+            plan.project_task_line.contains("#prj_is_blocked"),
+            "{}",
+            plan.project_task_line
+        );
+        for chapter in &plan.chapters {
+            assert!(
+                chapter.task_line.contains("#prj_is_blocked"),
+                "{}",
+                chapter.task_line
+            );
+        }
         // Later chapters stay unstamped; only the first chapter carries
         // a creation stamp at birth.
         assert!(!plan.chapters[1].task_line.contains("[created::"));
@@ -841,7 +948,7 @@ mod tests {
 
     #[test]
     fn chapters_span_covers_only_the_owned_callout() {
-        let body = "# Title\n\n![[book_x#^prj]]\n\n## Chapters\n\n> [!chapters]+ Chapters\n> - [[#^ch-01|Chapter 1]]\n\nReal surrounding prose.\n";
+        let body = "# Title\n\n![[book_x#^prj]]\n\n## Chapters\n\n> [!chapters]+ Chapters\n> - [[book_x#^ch-01|Chapter 1]]\n\nReal surrounding prose.\n";
         let (start, end) =
             book_chapters_span(body).expect("owned chapters span");
         let lines: Vec<&str> = body.lines().collect();
@@ -863,7 +970,7 @@ mod tests {
 
     #[test]
     fn catalog_only_content_is_not_own_notes() {
-        let body = "# Title\n\n![[book_x#^prj]]\n\n## Highlights\n\n<!-- highlights:begin -->\n\n<!-- highlights:end -->\n\n## Chapters\n\n> [!chapters]+ Chapters\n> - [[#^ch-01|Chapter 1]]\n\nMy own synthesis.\n";
+        let body = "# Title\n\n![[book_x#^prj]]\n\n## Highlights\n\n<!-- highlights:begin -->\n\n<!-- highlights:end -->\n\n## Chapters\n\n> [!chapters]+ Chapters\n> - [[book_x#^ch-01|Chapter 1]]\n\nMy own synthesis.\n";
         let parts = crate::native::highlights_ref::split_note_body(body);
         assert!(!parts.own_notes.contains("[!chapters]"));
         assert!(parts.own_notes.contains("My own synthesis."));

@@ -239,4 +239,12 @@ Introduction: In the Long Run, We're All Dead | 18:48
         assert!(outline.confident);
         assert_eq!(outline.story_count(), 3);
     }
+
+    #[test]
+    fn two_unnumbered_chapters_are_confident_under_honor() {
+        let outline =
+            parse_authored("Introduction\nThe Problem\n").expect("parse");
+        assert!(outline.confident);
+        assert_eq!(outline.story_count(), 2);
+    }
 }

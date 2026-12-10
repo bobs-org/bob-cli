@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    outline::{BookOutline, OutlineSource},
+    outline::{BookOutline, OutlineSource, OUTLINE_CAP},
     sources::authored::parse_authored,
 };
 
@@ -19,9 +19,12 @@ pub(crate) enum BookBirthRequest {
 
 impl BookBirthRequest {
     /// Parsed from `-c/--chapters` in the CLI phase; execute consumes the
-    /// resulting [`Self::Authored`] value from pending intent.
+    /// resulting [`Self::Authored`] value from pending intent. An authored
+    /// outline always wins: 1-40 story chapters birth, while an empty or
+    /// parts-only file (0 chapters) or an over-cap file (>40) refuses.
     pub(crate) fn authored(text: &str) -> Result<Self, String> {
         let outline = parse_authored(text)?;
+        check_authored_count(&outline)?;
         Ok(Self::Authored(outline))
     }
 
@@ -37,6 +40,7 @@ impl BookBirthRequest {
                     .to_string(),
             );
         }
+        check_authored_count(outline)?;
         let rebuilt =
             BookOutline::new(OutlineSource::Authored, outline.entries.clone());
         if rebuilt != *outline {
@@ -88,6 +92,26 @@ impl BookBirthSelection {
             Self::Outline(outline) => Some(outline.clone()),
         }
     }
+}
+
+/// Refuse an authored outline with zero story chapters (empty or
+/// parts-only) or more than `OUTLINE_CAP`: `-c` always wins, so there is
+/// no silent zero-chapter birth.
+fn check_authored_count(outline: &BookOutline) -> Result<(), String> {
+    let count = outline.story_count();
+    if count == 0 {
+        return Err(format!(
+            "authored outline has 0 story chapters; -c needs 1-{} chapters (parts-only outlines never birth chapters)",
+            OUTLINE_CAP
+        ));
+    }
+    if count > OUTLINE_CAP {
+        return Err(format!(
+            "authored outline has {count} story chapters; -c needs 1-{} chapters",
+            OUTLINE_CAP
+        ));
+    }
+    Ok(())
 }
 
 /// Select one source without I/O. Automatic selection is deliberately
@@ -239,6 +263,32 @@ mod tests {
             BookBirthRequest::authored("Chapter 1\nBad chapter | unknown")
                 .expect_err("invalid locator");
         assert!(error.contains("line 2"), "{error}");
+    }
+
+    #[test]
+    fn two_unnumbered_authored_chapters_birth_under_honor() {
+        let request = BookBirthRequest::authored("Introduction\nThe Problem\n")
+            .expect("honor births two unnumbered chapters");
+        let BookBirthRequest::Authored(outline) = &request else {
+            panic!("expected authored request");
+        };
+        assert!(outline.confident);
+        assert_eq!(outline.story_count(), 2);
+        request.validate().expect("stored honor intent validates");
+    }
+
+    #[test]
+    fn empty_and_over_cap_authored_outlines_refuse() {
+        let empty = BookBirthRequest::authored("# Part Only\n")
+            .expect_err("parts-only authored outline must refuse");
+        assert!(empty.contains('0'), "{empty}");
+        let many = (1..=41)
+            .map(|n| format!("Chapter {n}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let over = BookBirthRequest::authored(&many)
+            .expect_err("over-cap authored outline must refuse");
+        assert!(over.contains("41"), "{over}");
     }
 
     #[test]

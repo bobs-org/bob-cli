@@ -1195,8 +1195,9 @@ The project's parent is the selected area or project, `task_type` follows
 the configured reading type, and the parent's Projects catalog gains the
 new project in the same scoped commit.
 
-`-c, --chapters FILE` files an authored outline (one chapter per line;
-`-` reads stdin once and cannot share the run with `-H -`), and
+`-c, --chapters FILE` files an authored outline (one chapter per line,
+1-40 chapters always birth; `-` reads stdin once and cannot share the run
+with `-H -`), and
 `-W, --whole-book` files the book as one classic reading task instead
 (no book project). The two flags conflict. Both ride the local PDF,
 Markdown, vault-note, PDF/ArXiv URL, and Audible routes when the final
@@ -1206,10 +1207,11 @@ podcast, collection, and meeting routes, `-f overwrite`, exact `-o`
 output, and `--listen` attach to an already-captured reading. An
 overwrite promotion of a birth belongs to a later phase: expose nothing
 there today, and the flags refuse rather than silently ride along.
-Authored lists follow the same confidence rule as detected outlines:
-number at least three chapters (`Chapter One`, `2. The Middle`) or the
-birth files the fail-open empty project; unnumbered front and back
-matter still becomes chapter tasks once the list is confident.
+Authored `-c` outlines always win: 1-40 story chapters birth those
+chapters, numbered or not; an empty or parts-only file (0 chapters) or
+more than 40 refuses with exit 2 before any vault, pending-intent, or
+chapter-store write. Unnumbered front and back matter still becomes
+chapter tasks once the list is confident.
 
 Without the flags, birth prefers first-party Audible chapters, then the
 source PDF outline, and otherwise files an empty project — no placeholder

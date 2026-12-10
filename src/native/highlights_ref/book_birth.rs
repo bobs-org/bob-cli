@@ -255,6 +255,10 @@ pub(super) fn overlay_book_birth(
             ),
         );
         return Ok(None);
+    } else {
+        // Fresh births settle before parent planning so the overlay,
+        // preview, and write all share production bytes.
+        settle_birth_plan(config, &mut birth_plan);
     }
 
     let index = NoteIndex::from_paths(notes.keys().cloned());
@@ -505,9 +509,9 @@ pub(super) fn execute_book_birth(
         rollback_staged(&staged);
         return Err(error);
     }
-    if let Some(identity) = &birth.identity {
-        let _ = crate::native::books::pending::remove_pending(identity);
-    }
+    // Pending intent survives the project/parent writes: the shared
+    // per-PDF executor clears it only after the reference note and marker
+    // are written, so a later failure retries with the same choice.
 
     Ok(super::reading_execute::ReadingTaskExecution {
         destination: project_abs,
@@ -520,6 +524,35 @@ pub(super) fn execute_book_birth(
 /// Preview ID for a book birth is always `prj`.
 pub(super) fn book_birth_preview_id() -> &'static str {
     "prj"
+}
+
+/// Settle a fresh birth through the production note-local settler so
+/// previews, JSON, and writes all show the same settled bytes. Adopted
+/// projects keep their existing bytes and are never re-settled. When the
+/// settled project line changes, the plan's task lines follow the written
+/// bytes.
+fn settle_birth_plan(config: &Config, plan: &mut BookBirthPlan) {
+    let settled =
+        crate::native::task_settle::SettleContext::for_vault(&config.bob_dir)
+            .settle_written_note(&plan.project_path, &plan.project_contents);
+    if !settled.changed {
+        return;
+    }
+    plan.project_contents = settled.contents.clone();
+    for line in settled.contents.lines() {
+        if line.contains("^prj") {
+            plan.project_task_line = line.to_string();
+            break;
+        }
+    }
+    for chapter in plan.chapters.iter_mut() {
+        let needle = format!(" ^{}", chapter.block_id);
+        if let Some(line) =
+            settled.contents.lines().find(|line| line.contains(&needle))
+        {
+            chapter.task_line = line.to_string();
+        }
+    }
 }
 
 /// Read-only dry-run preview of the full birth plan for `bob ref create`.
@@ -587,11 +620,12 @@ pub(super) fn preview_book_birth_for_create(
     // previews the adoption instead of a duplicate birth.
     let project_rel = birth_plan.project_path.clone();
     let project_abs = config.bob_dir.join(&project_rel);
-    match fs::read(&project_abs) {
+    let adopted = match fs::read(&project_abs) {
         Ok(bytes) => {
             let existing = String::from_utf8_lossy(&bytes).into_owned();
             if project_owns_stem(&existing, stem) {
                 birth_plan.project_contents = existing;
+                true
             } else {
                 return Err(CommandError::new(format!(
                     "cannot create a book project at {}: the path is already occupied",
@@ -599,13 +633,16 @@ pub(super) fn preview_book_birth_for_create(
                 )));
             }
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
         Err(error) => {
             return Err(CommandError::new(format!(
                 "read {}: {error}",
                 project_abs.display()
             )));
         }
+    };
+    if !adopted {
+        settle_birth_plan(config, &mut birth_plan);
     }
 
     // Mirror the overlay's parent load and catalog staging over a

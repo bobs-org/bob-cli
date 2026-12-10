@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 /// source.
 pub(crate) const OUTLINE_CAP: usize = 40;
 
-/// Minimum numbered chapters required for a confident PDF or authored
-/// outline. Audible lists are already curated, so they stay confident
+/// Minimum numbered chapters required for a confident PDF outline.
+/// Authored `-c` outlines always win (1-40 chapters birth regardless of
+/// numbering). Audible lists are already curated, so they stay confident
 /// below this floor when they still have story chapters.
 pub(crate) const MIN_NUMBERED: usize = 3;
 
@@ -643,9 +644,10 @@ pub(super) fn is_confident(
     match source {
         OutlineSource::None => false,
         OutlineSource::Audible => !chapters.is_empty(),
-        OutlineSource::PdfOutline | OutlineSource::Authored => {
-            numbered >= MIN_NUMBERED
+        OutlineSource::Authored => {
+            !chapters.is_empty() && chapters.len() <= OUTLINE_CAP
         }
+        OutlineSource::PdfOutline => numbered >= MIN_NUMBERED,
     }
 }
 

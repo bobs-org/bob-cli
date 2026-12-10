@@ -715,3 +715,318 @@ fn exact_output_with_flags_refuses() {
         format_output(&output)
     );
 }
+
+fn reconcile_dry_run_json(
+    vault: &Path,
+    daily: &Path,
+    temp: &TempDir,
+) -> serde_json::Value {
+    let output = bob_command()
+        .args(["task", "reconcile", "--dry-run", "--format", "json"])
+        .arg("--bob-dir")
+        .arg(vault)
+        .env("BOB_DIR", vault)
+        .env("BOB_DAY_FILE", daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("reconcile dry-run");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("reconcile JSON")
+}
+
+fn assert_born_settled(vault: &Path, daily: &Path, temp: &TempDir) {
+    let json = reconcile_dry_run_json(vault, daily, temp);
+    for key in [
+        "grouped_task_sections",
+        "dependency_projection_updates",
+        "blocks_line_updates",
+        "prj_is_blocked_tags_added",
+        "prj_is_blocked_tags_stripped",
+        "marked_blocked",
+        "unblocked",
+        "minted_dependent_block_ids",
+    ] {
+        assert_eq!(
+            json.get(key).and_then(|v| v.as_array()).map(|a| a.len()),
+            Some(0),
+            "{key} must be empty after a settled birth:\n{}",
+            serde_json::to_string_pretty(&json).unwrap_or_default()
+        );
+    }
+    let sync = bob_command()
+        .args(["projects", "sync", "--dry-run"])
+        .arg("--bob-dir")
+        .arg(vault)
+        .env("BOB_DIR", vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("projects sync dry-run");
+    assert_success(&sync);
+    assert!(
+        stdout(&sync).contains("projects catalogs are current"),
+        "projects sync must be clean after a settled birth:\n{}",
+        format_output(&sync)
+    );
+}
+
+fn assert_catalog_links_resolve(vault: &Path, stem: &str) {
+    let note = fs::read_to_string(vault.join(format!("ref/books/{stem}.md")))
+        .expect("reference note");
+    assert!(
+        !note.contains("[[#^ch-"),
+        "catalog must not dangle at the reference note:\n{note}"
+    );
+    let project_stem = format!("book_{stem}");
+    let project = fs::read_to_string(vault.join(format!("{project_stem}.md")))
+        .expect("book project");
+    let mut links = 0;
+    for line in note.lines() {
+        let mut rest = line;
+        while let Some(start) = rest.find("[[") {
+            rest = &rest[start + 2..];
+            if let Some(end) = rest.find("]]") {
+                let target = &rest[..end];
+                let link = target.split('|').next().unwrap_or(target);
+                if let Some((note_part, block_part)) = link.split_once('#')
+                    && note_part == project_stem
+                    && block_part.starts_with("^ch-")
+                {
+                    links += 1;
+                    let block = block_part.trim_start_matches('^');
+                    assert!(
+                        project.contains(&format!("^{block}")),
+                        "catalog link {target} has no block in {project_stem}.md:\n{project}"
+                    );
+                }
+                rest = &rest[end + 2..];
+            } else {
+                break;
+            }
+        }
+    }
+    assert!(links > 0, "expected book catalog links in note:\n{note}");
+}
+
+#[test]
+fn born_settled_area_parent_is_reconcile_clean() {
+    let temp = TempDir::new("bob-cli-book-birth-settled-area");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    write_blocked_tasks_settings(&vault);
+    let daily = vault.join("2026/20261209.md");
+    write_file(&daily, "## Pomodoros\n\n- [ ] Current (0900-0930)\n");
+    let (fixture, pandoc) = create_fixture(&temp);
+    let chapters = write_chapters(
+        temp.path(),
+        "chapters.txt",
+        &["Chapter One", "Chapter Two", "Chapter Three"],
+    );
+
+    let output = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("probe")
+        .arg("-c")
+        .arg(&chapters)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("area-parent birth");
+    assert_success(&output);
+
+    assert_catalog_links_resolve(&vault, "probe");
+    assert_born_settled(&vault, &daily, &temp);
+}
+
+#[test]
+fn born_settled_blocked_project_parent_is_reconcile_clean() {
+    let temp = TempDir::new("bob-cli-book-birth-settled-blocked");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    write_blocked_tasks_settings(&vault);
+    let daily = vault.join("2026/20261209.md");
+    write_file(&daily, "## Pomodoros\n\n- [ ] Current (0900-0930)\n");
+    write_file(
+        &vault.join("blocked.md"),
+        "---\nparent: \"[[sase]]\"\ntemplate: \"[[new_project]]\"\ntype: \"[[project]]\"\nstatus: wip\ntask_type: READ\ncreated: 2026-12-09T09:00:00-0500\n---\n\n- [?] #task #prj Blocked parent [type:: READ] [scheduled:: 2026-12-20] #hide #prj_is_blocked ^prj\n- [ ] #task Resident work [type:: READ] ^resident\n",
+    );
+    let settle = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DIR", &vault)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("settle blocked parent");
+    assert_success(&settle);
+    let sync = bob_command()
+        .args(["projects", "sync"])
+        .arg("--bob-dir")
+        .arg(&vault)
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("sync blocked parent");
+    assert_success(&sync);
+
+    let (fixture, pandoc) = create_fixture(&temp);
+    let chapters = write_chapters(
+        temp.path(),
+        "chapters.txt",
+        &["Chapter One", "Chapter Two", "Chapter Three"],
+    );
+    let mut command = bob_command();
+    command
+        .arg("ref")
+        .arg("create")
+        .arg(&fixture)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("probe")
+        .arg("-P")
+        .arg("blocked")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-c")
+        .arg(&chapters)
+        .env("BOB_DIR", &vault)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env("BOB_REF_INTAKE_LOCK_WAIT_SECONDS", "0")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .env("BOB_PANDOC_COMMAND", &pandoc)
+        .env("BOB_TEST_RENDERED_PDF", &fixture)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", PINNED_NOW);
+    let output = command.output().expect("blocked-parent birth");
+    assert_success(&output);
+
+    assert_catalog_links_resolve(&vault, "probe");
+    assert_born_settled(&vault, &daily, &temp);
+}
+
+#[test]
+fn honor_two_unnumbered_chapters_birth_two_chained_chapters() {
+    let temp = TempDir::new("bob-cli-book-birth-honor-two");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    let chapters = write_chapters(
+        temp.path(),
+        "chapters.txt",
+        &["Introduction", "The Problem"],
+    );
+
+    let output = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-c")
+        .arg(&chapters)
+        .output()
+        .expect("honor two unnumbered chapters");
+    assert_success(&output);
+    let project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    assert!(
+        project.contains("Introduction #task #chapter")
+            && project.contains("The Problem #task #chapter"),
+        "honor must birth two unnumbered chapters:\n{project}"
+    );
+    assert!(
+        project.contains("DEPENDS ON"),
+        "two chapters must chain:\n{project}"
+    );
+}
+
+#[test]
+fn parts_only_authored_outline_refuses_without_side_effects() {
+    let temp = TempDir::new("bob-cli-book-birth-parts-only");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    let chapters =
+        write_chapters(temp.path(), "chapters.txt", &["# Part I", "# Part II"]);
+
+    let output = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-c")
+        .arg(&chapters)
+        .output()
+        .expect("parts-only refusal");
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert!(
+        stderr(&output).contains('0'),
+        "refusal must name the 0-chapter count:\n{}",
+        format_output(&output)
+    );
+    assert!(
+        !vault.join("book_ideas.md").exists(),
+        "refused birth must not write a project"
+    );
+    assert!(
+        pending_intent_files(&temp).is_empty(),
+        "refused birth must not queue pending intent"
+    );
+    assert!(
+        !vault.join(".bob/ref-sources/books").exists(),
+        "refused birth must not write the chapter store"
+    );
+}
+
+#[test]
+fn whole_book_kept_scan_drains_classic_and_clears_pending() {
+    let temp = TempDir::new("bob-cli-book-birth-whole-kept");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+
+    let output = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-W")
+        .arg("-k")
+        .output()
+        .expect("kept whole-book create");
+    assert_success(&output);
+    assert!(
+        vault.join("xlib/books/ideas.pdf").is_file(),
+        "kept PDF must wait in xlib:\n{}",
+        stdout(&output)
+    );
+    assert_eq!(
+        pending_intent_files(&temp).len(),
+        1,
+        "whole-book choice must queue pending intent"
+    );
+
+    let drain = scan_command(&temp, &vault)
+        .output()
+        .expect("drain kept whole-book");
+    assert_success(&drain);
+    let parent = fs::read_to_string(vault.join("sase.md")).expect("parent");
+    assert!(parent.contains("^ref-ideas"), "{parent}");
+    assert!(
+        !vault.join("book_ideas.md").exists(),
+        "whole-book drain creates no book project"
+    );
+    assert!(
+        pending_intent_files(&temp).is_empty(),
+        "verified classic birth clears its pending intent"
+    );
+}

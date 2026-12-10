@@ -2001,11 +2001,17 @@ pub(super) fn execute_pdf_sync_inner(
         .reading_task_plan
         .as_ref()
         .is_some_and(|reading| reading.branch == NoteBranch::V2);
-    if is_v2 {
-        execute_pdf_sync_v2(config, plan, run_state, marker_prep)
+    let report = if is_v2 {
+        execute_pdf_sync_v2(config, plan, run_state, marker_prep)?
     } else {
-        execute_pdf_sync_v1(config, plan, run_state, marker_prep)
-    }
+        execute_pdf_sync_v1(config, plan, run_state, marker_prep)?
+    };
+    // A verified successful birth clears its durable choice: the reference
+    // note and marker are written by now for book project births and `-W`
+    // classic births alike, via intake and via the full scan. Best-effort
+    // and idempotent; intake keeps its own post-ingest clear as a backstop.
+    let _ = book_birth::clear_pending_intent(config, &plan.pdf);
+    Ok(report)
 }
 
 fn execute_pdf_sync_v1(
