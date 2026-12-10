@@ -22,6 +22,7 @@ mod parent_tasks;
 mod pomodoros;
 mod records;
 mod relations;
+mod route_scopes;
 mod routes_tasks;
 mod snooze;
 mod task_links;
@@ -44,6 +45,17 @@ fn isolate_missing_config() -> TestEnvGuard {
 
 fn result(bob_dir: &Path, raw: &str, cursor: usize) -> CaptureCompleteResult {
     let _guard = isolate_missing_config();
+    build_result(bob_dir, raw, cursor, false, false).expect("build result")
+}
+
+fn result_with_config(
+    bob_dir: &Path,
+    config: &Path,
+    raw: &str,
+    cursor: usize,
+) -> CaptureCompleteResult {
+    let _guard =
+        TestEnvGuard::set(&[("BOB_CONFIG_FILE", Some(config.as_os_str()))]);
     build_result(bob_dir, raw, cursor, false, false).expect("build result")
 }
 

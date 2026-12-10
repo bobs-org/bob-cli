@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -11,8 +11,9 @@ use super::model::{
     PickerRelationEntry, PickerRelationship, PickerRelationshipEntry,
     ProjectTaskMoveCandidate, ProjectTaskMoveContext, RecordCreateCandidate,
     RelationCandidate, RelationLabelSuggestion, Replacement, RouteCandidate,
-    SectionCandidate, SectionMenuRow, TaskCandidate, TaskCompleteCandidate,
-    TaskGotoCandidate, TaskLinkCandidate, TaskParentCandidate,
+    RouteCandidateKind, RouteScopeInfo, SectionCandidate, SectionMenuRow,
+    TaskCandidate, TaskCompleteCandidate, TaskGotoCandidate, TaskLinkCandidate,
+    TaskParentCandidate,
 };
 use crate::native::{
     capture, capture_active_tasks, capture_block_ids,
@@ -20,7 +21,7 @@ use crate::native::{
     capture_language::{
         DependencyEntry, DependencyTarget, DependencyTargetKind,
         EditorItemParse, ProjectTaskMoveDetail, RelationDirection,
-        RelationEntry,
+        RelationEntry, RouteScopeKind, SpanKind,
     },
     capture_link_tasks, capture_targets, capture_tasks, config, note_catalog,
     note_tasks, pomodoro, project_dependencies, task_complete, task_fields,
@@ -132,6 +133,220 @@ pub(super) fn annotate_record_route_continuations(
             next_missing_field: !item_leading,
         });
     }
+}
+
+/// Album `dir/` and prose `stem#` continuations for a scoped route menu.
+/// Notebook rows stay continuation-free. Unlike unscoped record rows,
+/// scoped albums never grow a trailing space.
+pub(super) fn annotate_scoped_route_continuations(
+    candidates: &mut Candidates,
+    replacement_start: usize,
+) {
+    let Candidates::Route(rows) = candidates else {
+        return;
+    };
+    for row in rows {
+        match row.kind {
+            RouteCandidateKind::Record | RouteCandidateKind::Prose => {
+                row.continuation = Some(CandidateContinuation {
+                    cursor: replacement_start + row.replacement.len(),
+                    next_missing_field: false,
+                });
+            }
+            _ => row.continuation = None,
+        }
+    }
+}
+
+/// Ranking query after the configured scope digit. `@1z` ranks `z`; a
+/// bare `@1` ranks the empty query and lists the whole domain.
+pub(super) fn scoped_route_query<'a>(
+    field_query: &'a str,
+    key: &str,
+) -> &'a str {
+    field_query.strip_prefix(key).unwrap_or(field_query)
+}
+
+/// The configured route-scope overlay covering `cursor`, if any.
+pub(super) fn route_scope_at(
+    item: &EditorItemParse,
+    cursor: usize,
+    scopes: &BTreeMap<char, RouteScopeKind>,
+) -> Option<RouteScopeInfo> {
+    let span = item.spans.iter().find(|span| {
+        span.kind == SpanKind::RouteScope
+            && cursor >= span.start
+            && cursor <= span.end
+    })?;
+    let key = span.key.as_deref()?.chars().next()?;
+    let kind = *scopes.get(&key)?;
+    Some(RouteScopeInfo {
+        key: key.to_string(),
+        kind,
+        label: kind.menu_label(),
+    })
+}
+
+/// Kind-scoped `@<digit>` route rows from the warm completion inventory.
+pub(super) fn scoped_route_candidates(
+    bob_dir: &Path,
+    kind: RouteScopeKind,
+    query: &str,
+) -> Result<Candidates, CompleteError> {
+    let inventory = capture_targets::scan_completion_route_inventory(
+        bob_dir,
+        kind == RouteScopeKind::Prose,
+    );
+    if !inventory.report.issues.is_empty() {
+        return Err(CompleteError::io(inventory.report.issue_summary()));
+    }
+    let rows = match kind {
+        RouteScopeKind::Album => rank_scoped_targets(
+            inventory
+                .report
+                .targets
+                .into_iter()
+                .filter(|target| {
+                    target.kind == capture_targets::CaptureTargetKind::Record
+                })
+                .collect(),
+            query,
+        )
+        .into_iter()
+        .map(|(target, match_kind)| {
+            let mut row = record_aware_route_candidate(target, match_kind);
+            row.replacement.clone_from(&row.route);
+            row
+        })
+        .collect(),
+        RouteScopeKind::Notebook => rank_scoped_targets(
+            inventory
+                .report
+                .targets
+                .into_iter()
+                .filter(|target| {
+                    target.kind == capture_targets::CaptureTargetKind::Notebook
+                })
+                .collect(),
+            query,
+        )
+        .into_iter()
+        .map(|(target, match_kind)| {
+            record_aware_route_candidate(target, match_kind)
+        })
+        .collect(),
+        RouteScopeKind::Prose => rank_scoped_prose(inventory.prose, query)
+            .into_iter()
+            .map(|(target, match_kind)| RouteCandidate {
+                replacement: format!("{}#", target.route),
+                route: target.route,
+                label: target.label,
+                kind: RouteCandidateKind::Prose,
+                status: None,
+                match_kind,
+                emoji: None,
+                count: None,
+                record_type: None,
+                title: None,
+                summary: None,
+                owner: None,
+                breadcrumb: None,
+                continuation: None,
+            })
+            .collect(),
+    };
+    Ok(Candidates::Route(rows))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum ScopeMatchTier {
+    Exact,
+    Prefix,
+    Segment,
+    Substring,
+}
+
+impl ScopeMatchTier {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Exact => "exact",
+            Self::Prefix => "prefix",
+            Self::Segment => "segment",
+            Self::Substring => "substring",
+        }
+    }
+}
+
+fn route_stem(route: &str) -> &str {
+    route.trim_end_matches('/')
+}
+
+fn scope_match_tier(stem: &str, query_lower: &str) -> Option<ScopeMatchTier> {
+    let stem_lower = stem.to_lowercase();
+    if stem_lower == query_lower {
+        return Some(ScopeMatchTier::Exact);
+    }
+    if stem_lower.starts_with(query_lower) {
+        return Some(ScopeMatchTier::Prefix);
+    }
+    if stem_lower
+        .split(['_', '-'])
+        .any(|segment| !segment.is_empty() && segment.starts_with(query_lower))
+    {
+        return Some(ScopeMatchTier::Segment);
+    }
+    if stem_lower.contains(query_lower) {
+        return Some(ScopeMatchTier::Substring);
+    }
+    None
+}
+
+fn rank_scoped_targets(
+    targets: Vec<capture_targets::CaptureTarget>,
+    query: &str,
+) -> Vec<(capture_targets::CaptureTarget, Option<&'static str>)> {
+    if query.is_empty() {
+        return targets.into_iter().map(|target| (target, None)).collect();
+    }
+    let lowered = query.to_lowercase();
+    let mut ranked: Vec<(ScopeMatchTier, capture_targets::CaptureTarget)> =
+        Vec::new();
+    for target in targets {
+        let Some(tier) = scope_match_tier(route_stem(&target.route), &lowered)
+        else {
+            continue;
+        };
+        ranked.push((tier, target));
+    }
+    ranked.sort_by_key(|(tier, _)| *tier);
+    ranked
+        .into_iter()
+        .map(|(tier, target)| (target, Some(tier.as_str())))
+        .collect()
+}
+
+fn rank_scoped_prose(
+    targets: Vec<capture_targets::ProseRouteTarget>,
+    query: &str,
+) -> Vec<(capture_targets::ProseRouteTarget, Option<&'static str>)> {
+    if query.is_empty() {
+        return targets.into_iter().map(|target| (target, None)).collect();
+    }
+    let lowered = query.to_lowercase();
+    let mut ranked: Vec<(ScopeMatchTier, capture_targets::ProseRouteTarget)> =
+        Vec::new();
+    for target in targets {
+        let Some(tier) = scope_match_tier(route_stem(&target.route), &lowered)
+        else {
+            continue;
+        };
+        ranked.push((tier, target));
+    }
+    ranked.sort_by_key(|(tier, _)| *tier);
+    ranked
+        .into_iter()
+        .map(|(tier, target)| (target, Some(tier.as_str())))
+        .collect()
 }
 
 /// Route ranking with `project_name_aliases`: canonical prefix matches

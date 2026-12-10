@@ -196,6 +196,9 @@ pub(crate) fn shell_completion(
                         }
                         ("notebooks", description)
                     }
+                    RouteCandidateKind::Prose => {
+                        ("prose", "prose note".to_string())
+                    }
                 };
                 let full = if item.kind == RouteCandidateKind::Record {
                     format!("{}{}", marker_prefix, item.replacement.trim_end())

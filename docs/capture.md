@@ -927,6 +927,17 @@ scope grammar. To route a literal digit-leading note from the CLI, use
 The unique setting opts into Bob-proved rule-B expansion among scoped route
 rows; see [capture completion](#bob-capture-complete).
 
+With the caret in a `route_scope` span, `bob capture-complete` answers in the
+`route` context from that kind's domain: albums are `capture-targets` record
+rows, notebooks are notebook rows, and prose is root notes whose snapshot
+types are prose or legacy article. Rows rank exact stem, stem prefix, `_`/`-`
+segment prefix, then substring, each reporting that tier in `match_kind`.
+Accepting an album inserts `dir/` with no trailing space and opens the record
+menu; a notebook inserts the stem; a prose row (`kind: "prose"`) inserts
+`stem#` and opens the section menu. The response adds
+`route_scope: {key, kind, label}` (`Albums`, `Notebooks`, or `Prose notes`).
+An empty domain or match set returns that object with zero rows.
+
 ### Multi-item capture
 
 One or more blank or whitespace-only physical lines split `TEXT` into ordered
@@ -11164,7 +11175,10 @@ completion covers `@route+fragment`, including `--all-tasks` missing-ID
 candidates. An inherited global route also
 becomes the current note for same-note wikilink heading/block completion unless
 that item overrides it. Route completion is backed by the same
-scan as `bob capture-targets`. For a template draft, completion runs against
+scan as `bob capture-targets`. A configured `@<digit>` scope still uses that
+scan: albums are its record rows, notebooks its notebook rows, and prose the
+root snapshot notes of type prose or article. The response stays in context
+`route` and adds `route_scope`. For a template draft, completion runs against
 the masked template: the `%t` token, rows, and placeholders return empty
 success, while route, section, Pomodoro-name, dependency, and wikilink pickers
 in the template body remain available. Block-ID contexts and replacements that

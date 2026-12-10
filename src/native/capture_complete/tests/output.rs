@@ -248,6 +248,7 @@ fn json_shape_is_stable() {
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     })
     .expect("pomodoro json");
 
@@ -320,6 +321,7 @@ fn json_shape_is_stable() {
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     })
     .expect("json");
 
@@ -649,6 +651,7 @@ fn human_output_is_plain_without_color() {
             record: None,
             diagnostics: Vec::new(),
             place_menu: None,
+            route_scope: None,
         },
         &styler,
     );

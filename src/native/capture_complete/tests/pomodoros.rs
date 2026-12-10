@@ -804,6 +804,7 @@ fn pomodoro_creation_json_omits_ref_and_keeps_schema_version() {
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     })
     .expect("creation json");
 
@@ -884,6 +885,7 @@ fn pomodoro_start_name_orders_repeated_completed_names_newest_first() {
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     })
     .expect("start-name json");
     let names = json["candidates"]

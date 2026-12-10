@@ -89,6 +89,7 @@ pub(super) enum RouteCandidateKind {
     Project,
     Record,
     Notebook,
+    Prose,
 }
 
 impl From<CaptureTargetKind> for RouteCandidateKind {
@@ -1506,6 +1507,18 @@ pub(super) struct CaptureCompleteResult {
     /// so older responses stay byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) place_menu: Option<PlaceMenu>,
+    /// Kind-scoped `@<digit>` overlay on the `route` context. Omitted for
+    /// ordinary unscoped route menus so older responses stay byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) route_scope: Option<RouteScopeInfo>,
+}
+
+/// Additive header for a configured route-scope menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RouteScopeInfo {
+    pub(super) key: String,
+    pub(super) kind: crate::native::capture_language::RouteScopeKind,
+    pub(super) label: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1560,6 +1573,7 @@ impl CaptureCompleteResult {
             record: None,
             diagnostics: Vec::new(),
             place_menu: None,
+            route_scope: None,
         }
     }
 }

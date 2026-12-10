@@ -13,11 +13,12 @@ use serde_json::json;
 
 use super::{
     capture, env as bob_env,
-    notebooks::snapshot::VaultSnapshot,
+    notebooks::snapshot::{LiteKind, VaultSnapshot},
     projects::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
-        frontmatter_value, is_markdown_file, parse_frontmatter,
-        project_name_aliases, wikilink_path_target, ProjectStatus,
+        frontmatter_is_prose, frontmatter_value, is_markdown_file,
+        parse_frontmatter, project_name_aliases, wikilink_path_target,
+        ProjectStatus,
     },
     records::{context::RecordContext, RecordCatalog},
     style::{display_width, pad_right, Styler},
@@ -309,15 +310,63 @@ pub(crate) fn scan_capture_targets_with_notebooks_for_completion(
     )
 }
 
+/// One root prose note offered only on scoped route completion. Prose
+/// never appears in `capture-targets` JSON.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProseRouteTarget {
+    pub(crate) route: String,
+    pub(crate) label: String,
+}
+
+/// The warm completion scan: capture-targets rows plus root prose notes
+/// taken from the same already-loaded snapshot.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CompletionRouteInventory {
+    pub(crate) report: CaptureTargetsReport,
+    pub(crate) prose: Vec<ProseRouteTarget>,
+}
+
+/// Completion reads albums, notebooks, and (when `with_prose` is set) root
+/// prose from one snapshot. Only a prose scope pays for the prose pass, so
+/// unscoped and album/notebook menus keep the plain scan's cost.
+pub(crate) fn scan_completion_route_inventory(
+    bob_dir: &Path,
+    with_prose: bool,
+) -> CompletionRouteInventory {
+    scan_completion_route_inventory_inner(
+        bob_dir,
+        SnapshotCachePolicy::ReadOnly,
+        with_prose,
+    )
+}
+
 fn scan_capture_targets_with_notebooks_inner(
     bob_dir: &Path,
     cache_policy: SnapshotCachePolicy,
 ) -> CaptureTargetsReport {
+    scan_completion_route_inventory_inner(bob_dir, cache_policy, false).report
+}
+
+fn scan_completion_route_inventory_inner(
+    bob_dir: &Path,
+    cache_policy: SnapshotCachePolicy,
+    with_prose: bool,
+) -> CompletionRouteInventory {
     let entries = match read_sorted_root_directory(bob_dir) {
         Ok(entries) => entries,
-        Err(error) => return root_directory_error(error),
+        Err(error) => {
+            return CompletionRouteInventory {
+                report: root_directory_error(error),
+                prose: Vec::new(),
+            };
+        }
     };
     let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
+    let prose = if with_prose {
+        collect_prose_route_targets(&snapshot)
+    } else {
+        Vec::new()
+    };
     let context = RecordContext::from_registry(
         super::albums::registry::AlbumRegistry::from_snapshot(
             bob_dir, &snapshot,
@@ -327,20 +376,55 @@ fn scan_capture_targets_with_notebooks_inner(
         bob_dir, entries, &snapshot, &context,
     );
     if !report.issues.is_empty() {
-        return report;
+        return CompletionRouteInventory { report, prose };
     }
     let notebooks =
         collect_notebook_targets(bob_dir, &snapshot, notebook_routes);
-    if notebooks.is_empty() {
-        return report;
+    if !notebooks.is_empty() {
+        let insert_at = report
+            .targets
+            .iter()
+            .position(|target| target.kind == CaptureTargetKind::Record)
+            .unwrap_or(report.targets.len());
+        report.targets.splice(insert_at..insert_at, notebooks);
     }
-    let insert_at = report
-        .targets
-        .iter()
-        .position(|target| target.kind == CaptureTargetKind::Record)
-        .unwrap_or(report.targets.len());
-    report.targets.splice(insert_at..insert_at, notebooks);
-    report
+    CompletionRouteInventory { report, prose }
+}
+
+/// Root-file prose and legacy article notes, sorted by route. Subdirectory
+/// notes and notes whose stem is not a capture route stay out.
+fn collect_prose_route_targets(
+    snapshot: &VaultSnapshot,
+) -> Vec<ProseRouteTarget> {
+    let mut targets = Vec::new();
+    for (relative, file) in &snapshot.files {
+        if file.lite.kind == LiteKind::Untyped
+            || !is_vault_root_relative(relative)
+        {
+            continue;
+        }
+        let Some(route) = routable_route_for_root_file(relative) else {
+            continue;
+        };
+        let Some(frontmatter) = parse_frontmatter(&file.header) else {
+            continue;
+        };
+        if !frontmatter_is_prose(&frontmatter) {
+            continue;
+        }
+        targets.push(ProseRouteTarget {
+            route: route.clone(),
+            label: capture::route_label(&route),
+        });
+    }
+    targets.sort_by(|left, right| left.route.cmp(&right.route));
+    targets
+}
+
+fn is_vault_root_relative(relative: &Path) -> bool {
+    relative
+        .parent()
+        .is_none_or(|parent| parent.as_os_str().is_empty())
 }
 
 /// Root notebook notes as capture targets, sorted by route. Each row keeps
@@ -1945,6 +2029,43 @@ mod tests {
             row["breadcrumb"],
             serde_json::json!(["dev", "Developer tools"])
         );
+    }
+
+    #[test]
+    fn completion_inventory_offers_root_prose_without_capture_target_rows() {
+        let temp = TempDir::new("bob-cli-capture-targets-prose-inventory");
+        write_file(&temp.path().join("body.md"), "---\ntype: [[area]]\n---\n");
+        write_file(
+            &temp.path().join("sase_blog_contents.md"),
+            "---\ntype: [[prose]]\n---\n# Contents\n",
+        );
+        write_file(
+            &temp.path().join("word_of_day.md"),
+            "---\ntype: [[article]]\n---\n# Word\n",
+        );
+        write_file(
+            &temp.path().join("nested/hidden_essay.md"),
+            "---\ntype: [[prose]]\n---\n# Nested\n",
+        );
+
+        let report = scan_capture_targets_with_notebooks(temp.path());
+        assert!(
+            report
+                .targets
+                .iter()
+                .all(|target| target.route != "sase_blog_contents"
+                    && target.route != "word_of_day"),
+            "prose stays out of capture-targets: {:?}",
+            report.targets
+        );
+
+        let inventory = scan_completion_route_inventory(temp.path(), true);
+        let prose: Vec<&str> = inventory
+            .prose
+            .iter()
+            .map(|row| row.route.as_str())
+            .collect();
+        assert_eq!(prose, ["sase_blog_contents", "word_of_day"]);
     }
 
     #[test]

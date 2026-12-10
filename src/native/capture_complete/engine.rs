@@ -6,9 +6,9 @@ use super::{
         active_task_candidates, apply_relationship_picker,
         blocked_task_candidates, dependency_candidates, link_candidates,
         note_goto_candidates, relation_candidates, relation_label_suggestions,
-        route_candidates, task_candidates, task_complete_candidates,
-        task_goto_candidates, task_link_candidates, task_parent_candidates,
-        TaskSearch,
+        route_candidates, scoped_route_candidates, scoped_route_query,
+        task_candidates, task_complete_candidates, task_goto_candidates,
+        task_link_candidates, task_parent_candidates, TaskSearch,
     },
     model::{
         Candidates, CaptureCompleteResult, CompleteError, CompletionOwner,
@@ -238,6 +238,7 @@ fn wikilink_task_result(
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     }
 }
 
@@ -336,6 +337,7 @@ fn wikilink_field_result(
         record: None,
         diagnostics: Vec::new(),
         place_menu: None,
+        route_scope: None,
     })
 }
 
@@ -560,6 +562,7 @@ fn build_result_inner(
             record: None,
             diagnostics: Vec::new(),
             place_menu: None,
+            route_scope: None,
         });
     }
 
@@ -646,6 +649,7 @@ fn build_result_inner(
             record: None,
             diagnostics: Vec::new(),
             place_menu: None,
+            route_scope: None,
         });
     }
 
@@ -654,6 +658,17 @@ fn build_result_inner(
         cursor,
         &editor_options,
     );
+    let route_scope = (field.context == CompletionContext::Route)
+        .then(|| {
+            editor_item.as_ref().and_then(|item| {
+                super::candidates::route_scope_at(
+                    item,
+                    cursor,
+                    &route_scope_config.scopes,
+                )
+            })
+        })
+        .flatten();
     // A drawer field at a first-level bullet start carries its own target
     // and accept continuation; the glued `@route+id#` field has neither.
     let bullet = (field.context == CompletionContext::Drawer)
@@ -691,10 +706,16 @@ fn build_result_inner(
                     editor_options.url_routing,
                 )
             });
-            (
-                route_candidates(bob_dir, &field.query, reference_item)?,
-                Vec::new(),
-            )
+            let candidates = if let Some(scope) = route_scope.as_ref() {
+                scoped_route_candidates(
+                    bob_dir,
+                    scope.kind,
+                    scoped_route_query(&field.query, &scope.key),
+                )?
+            } else {
+                route_candidates(bob_dir, &field.query, reference_item)?
+            };
+            (candidates, Vec::new())
         }
         CompletionContext::Section => {
             let route = field.route.as_deref().expect("route resolved");
@@ -1171,20 +1192,27 @@ fn build_result_inner(
         end: field.replacement.1,
     };
     if field.context == CompletionContext::Route {
-        let item_leading = editor_item.as_ref().is_some_and(|item| {
-            let after_replacement =
-                raw_text.as_bytes().get(field.replacement.1);
-            field.replacement.0 == item.start + 1
-                && (field.replacement.1 == raw_text.len()
-                    || after_replacement.is_some_and(|byte| {
-                        *byte == b'\n' || byte.is_ascii_whitespace()
-                    }))
-        });
-        super::candidates::annotate_record_route_continuations(
-            &mut candidates,
-            replacement.start,
-            item_leading,
-        );
+        if route_scope.is_some() {
+            super::candidates::annotate_scoped_route_continuations(
+                &mut candidates,
+                replacement.start,
+            );
+        } else {
+            let item_leading = editor_item.as_ref().is_some_and(|item| {
+                let after_replacement =
+                    raw_text.as_bytes().get(field.replacement.1);
+                field.replacement.0 == item.start + 1
+                    && (field.replacement.1 == raw_text.len()
+                        || after_replacement.is_some_and(|byte| {
+                            *byte == b'\n' || byte.is_ascii_whitespace()
+                        }))
+            });
+            super::candidates::annotate_record_route_continuations(
+                &mut candidates,
+                replacement.start,
+                item_leading,
+            );
+        }
     }
     if field.context == CompletionContext::Section
         && mix_record_create
@@ -1281,6 +1309,12 @@ fn build_result_inner(
             Some(field.query.clone())
         }
         _ => query,
+    };
+    let query = match route_scope.as_ref() {
+        Some(scope) => {
+            Some(scoped_route_query(&field.query, &scope.key).to_string())
+        }
+        None => query,
     };
     // The relation token behind a label field: its direction plus the
     // sigil-to-`|` range, derived from the same scan that produced the
@@ -1410,6 +1444,7 @@ fn build_result_inner(
         record: None,
         diagnostics: Vec::new(),
         place_menu,
+        route_scope,
     })
 }
 
@@ -1727,6 +1762,9 @@ fn initial_selection(
         return Some("none");
     }
     if matches!(result.context, Some(CompletionContext::WorkLog)) {
+        return Some("none");
+    }
+    if result.route_scope.is_some() && result.candidates.is_empty() {
         return Some("none");
     }
     if matches!(result.context, Some(CompletionContext::ProjectTaskMove)) {

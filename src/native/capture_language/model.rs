@@ -7,7 +7,8 @@ use super::record::RecordNoteIntent;
 use crate::native::url_routing::{RefIntent, UrlRoutingPolicy};
 
 /// The note kind selected by one configured capture route scope digit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum RouteScopeKind {
     Album,
     Notebook,
@@ -20,6 +21,14 @@ impl RouteScopeKind {
             Self::Album => "album",
             Self::Notebook => "notebook",
             Self::Prose => "prose",
+        }
+    }
+
+    pub(crate) fn menu_label(self) -> &'static str {
+        match self {
+            Self::Album => "Albums",
+            Self::Notebook => "Notebooks",
+            Self::Prose => "Prose notes",
         }
     }
 }
