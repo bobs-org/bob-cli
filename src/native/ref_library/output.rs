@@ -58,12 +58,29 @@ struct FindEnvelope<'a> {
 }
 
 /// Print the `ref find` envelope as compact one-line JSON.
+///
+/// Keystroke views keep one row per book: chapter detail rows never
+/// leave the index on this path (see [`RefRow::without_book_rows`]).
 pub(super) fn print_find_json(
     coverage: &Coverage,
     library: &LibraryCounts,
     summary: &FindSummary,
     results: &[FindResult],
 ) {
+    let slim: Vec<FindResult> = results
+        .iter()
+        .map(|result| {
+            let mut slim = result.clone();
+            for m in &mut slim.matches {
+                m.row = m.row.without_book_rows();
+            }
+            for candidate in &mut slim.candidates {
+                candidate.row = candidate.row.without_book_rows();
+            }
+            slim
+        })
+        .collect();
+    let results = slim.as_slice();
     let envelope = FindEnvelope {
         ok: true,
         schema_version: REF_SCHEMA_VERSION,
@@ -581,6 +598,10 @@ struct ListEnvelope<'a> {
 }
 
 /// Print the `ref list` envelope as compact one-line JSON.
+///
+/// Queue views keep one row per book: chapter detail rows never leave
+/// the index on this path (see [`RefRow::without_book_rows`]); show
+/// keeps them.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn print_list_json(
     coverage: &Coverage,
@@ -593,6 +614,9 @@ pub(crate) fn print_list_json(
     library: &LibraryCounts,
     refs: &[RefRow],
 ) {
+    let slim: Vec<RefRow> =
+        refs.iter().map(RefRow::without_book_rows).collect();
+    let refs = slim.as_slice();
     let envelope = ListEnvelope {
         ok: true,
         schema_version: REF_SCHEMA_VERSION,
@@ -1029,6 +1053,7 @@ mod tests {
             reading_state_source: "ref_task:[ ]".to_string(),
             parent: None,
             task: None,
+            book: None,
             urls: Vec::new(),
             earlier: Vec::new(),
             reading: None,

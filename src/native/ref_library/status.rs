@@ -46,9 +46,17 @@ pub(crate) fn reading_state_rank(state: &str) -> u8 {
 }
 
 /// Decide the effective status and derived reading state for one note.
+///
+/// `book` carries the settled book project behind a `books` reference.
+/// A decisive chapter signal wins over the `^prj` lane and the stored
+/// status alike: explicit finish first, then chapter progress, then the
+/// current chapter's lane, then the `^prj` lane. A `None` derivation
+/// (Blocked owner, open zero-chapter book, fully blocked book) defers to
+/// the stored path below, keeping the `?` overlay status-neutral.
 pub(crate) fn decide_status(
     hits: &[TrackerHit],
     front: &ParsedFrontmatter,
+    book: Option<&crate::native::books::BookFacts>,
 ) -> StatusOutcome {
     let front_raw = front
         .get_str("status")
@@ -84,6 +92,32 @@ pub(crate) fn decide_status(
             "unknown_ref_mark",
             format!("unsupported ^ref checkbox mark [{}]", hits[0].mark),
         ));
+    }
+
+    // A settled book project decides from its chapters. The stored
+    // status converges through Highlights sync; the index reports the
+    // chapter truth in between so the queue never waits for a scan.
+    if let Some(facts) = book
+        && let Some(derived) = crate::native::books::derive_book_status(facts)
+    {
+        let status_sync = if front_norm == Some(derived.status) {
+            "ok"
+        } else {
+            "pending"
+        };
+        return StatusOutcome {
+            status: Some(derived.status.to_string()),
+            status_sync,
+            frontmatter_status: (status_sync != "ok")
+                .then(|| front_norm.map(str::to_string))
+                .flatten(),
+            blocked: false,
+            has_usable_tracker: false,
+            tracker: hits.first().cloned(),
+            reading_state: derived.reading_state,
+            reading_state_source: derived.source,
+            diagnostics,
+        };
     }
 
     if usable {
@@ -321,7 +355,7 @@ mod tests {
 
     fn derived_state(chapters: &[&str]) -> (String, String) {
         let front = book_front(chapters);
-        let outcome = decide_status(&[], &front);
+        let outcome = decide_status(&[], &front, None);
         assert_eq!(outcome.status.as_deref(), Some("legacy"));
         (
             outcome.reading_state.to_string(),
@@ -374,7 +408,7 @@ mod tests {
             "status: legacy".to_string(),
             "legacy_status: book".to_string(),
         ]);
-        let outcome = decide_status(&[], &front);
+        let outcome = decide_status(&[], &front, None);
         assert_eq!(outcome.reading_state, "unknown");
         assert_eq!(
             outcome.reading_state_source,
@@ -390,7 +424,7 @@ mod tests {
             "legacy_chapter_statuses:".to_string(),
         ];
         raw.push("  - \"unread\"".to_string());
-        let outcome = decide_status(&[], &ParsedFrontmatter::parse(&raw));
+        let outcome = decide_status(&[], &ParsedFrontmatter::parse(&raw), None);
         assert_eq!(outcome.reading_state, "finished");
         assert_eq!(
             outcome.reading_state_source,

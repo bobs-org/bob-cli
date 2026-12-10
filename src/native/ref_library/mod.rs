@@ -57,13 +57,15 @@ pub(crate) use resolve::{
     compare_primary, path_matches, resolve_query, MatchKind,
 };
 pub(crate) use row::{
-    bare_parent_name, strip_wikilink_brackets, Coverage, Diagnostic,
-    LibraryCounts, RefIdentity, RefRow, RefSnapshot, RefTaskView,
+    bare_parent_name, strip_wikilink_brackets, BookChapterRow, BookChapters,
+    BookCurrent, BookView, Coverage, Diagnostic, LibraryCounts, RefIdentity,
+    RefRow, RefSnapshot, RefTaskView,
 };
 pub(crate) use status::decide_status;
 
 use frontmatter::FrontValue;
 
+use crate::native::books::{self, BookBundle};
 use crate::native::highlights_ref::{
     humanize_stem, parse_managed_region, RegionBlockKind,
 };
@@ -208,6 +210,7 @@ pub(crate) fn build_index(
                 &under_ref,
                 &facts::RefNoteFact::empty(),
                 selection,
+                None,
             );
             row.diagnostics.push(Diagnostic::new(
                 "invalid_yaml",
@@ -232,7 +235,20 @@ pub(crate) fn build_index(
         if fact.has_managed_embed {
             selection.v2 = true;
         }
-        rows.push(build_row(&display, &under_ref, &fact, selection));
+        let book = book_bundle_for(
+            &config.bob_dir,
+            &display,
+            &under_ref,
+            &fact.front,
+            &selection,
+        );
+        rows.push(build_row(
+            &display,
+            &under_ref,
+            &fact,
+            selection,
+            book.as_ref(),
+        ));
     }
     lineage::apply_families(&mut rows, &config.bob_dir);
     apply_supersession(&mut rows);
@@ -360,6 +376,133 @@ pub(super) fn strip_forward(path: &Path, base: &Path) -> Option<String> {
         .map(|rel| rel.to_string_lossy().replace('\\', "/"))
 }
 
+/// Load the settled book bundle behind one reference row: the `^prj`
+/// reading-task owner must live in another note (the book project) and
+/// the note must be a `books` reference. Ambiguous ownership never
+/// yields a bundle; the stored status path decides instead.
+fn book_bundle_for(
+    bob_dir: &Path,
+    rel: &str,
+    under_ref: &str,
+    front: &ParsedFrontmatter,
+    selection: &crate::native::ref_tasks::RefTaskSelection,
+) -> Option<BookBundle> {
+    let located = match &selection.task {
+        Some(crate::native::ref_tasks::Selected::V2(located)) => located,
+        _ => return None,
+    };
+    if located.block_id.as_deref() != Some("prj") || located.path == rel {
+        return None;
+    }
+    if selection
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.code == "multiple_open_ref_tasks")
+    {
+        return None;
+    }
+    let ref_type = front
+        .get_str("ref_type")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| first_dir_under_ref(under_ref));
+    if !ref_type.is_some_and(|kind| kind.eq_ignore_ascii_case("books")) {
+        return None;
+    }
+    let stem = rel
+        .rsplit('/')
+        .next()
+        .unwrap_or(rel)
+        .strip_suffix(".md")
+        .or_else(|| rel.rsplit('/').next().unwrap_or(rel).strip_suffix(".MD"))
+        .unwrap_or(rel);
+    books::load_book_bundle(
+        bob_dir,
+        &located.path,
+        stem,
+        front
+            .get_str("source_chapters")
+            .map(str::trim)
+            .filter(|value| !value.is_empty()),
+    )
+}
+
+/// Assemble the additive `book` JSON from a settled bundle: chapter
+/// totals, the current chapter kicker, and one row per chapter with its
+/// stored locator.
+fn assemble_book_view(bundle: &BookBundle) -> BookView {
+    let route = bundle
+        .facts
+        .project
+        .strip_suffix(".md")
+        .or_else(|| bundle.facts.project.strip_suffix(".MD"))
+        .unwrap_or(&bundle.facts.project);
+    let mut located: BTreeMap<
+        &str,
+        (Option<books::Locator>, Option<books::Length>),
+    > = BTreeMap::new();
+    if let Some(outline) = bundle.outline.as_ref() {
+        for entry in &outline.entries {
+            if let Some(id) = entry.block_id.as_deref() {
+                located
+                    .insert(id, (entry.locator.clone(), entry.length.clone()));
+            }
+        }
+    }
+    let link_for = |block_id: &str| format!("[[{route}#^{block_id}]]");
+    let read = bundle
+        .facts
+        .chapters
+        .iter()
+        .filter(|chapter| matches!(chapter.mark, 'x' | 'X'))
+        .count();
+    let skipped = bundle
+        .facts
+        .chapters
+        .iter()
+        .filter(|chapter| chapter.mark == '-')
+        .count();
+    let current =
+        books::current_chapter(&bundle.facts).map(|chapter| BookCurrent {
+            block_id: chapter.block_id.clone(),
+            title: chapter.title.clone(),
+            link: link_for(&chapter.block_id),
+            status_symbol: chapter.mark,
+            status_name: chapter.status_name.clone(),
+        });
+    let rows = bundle
+        .facts
+        .chapters
+        .iter()
+        .map(|chapter| {
+            let (locator, length) = located
+                .get(chapter.block_id.as_str())
+                .cloned()
+                .unwrap_or((None, None));
+            BookChapterRow {
+                block_id: chapter.block_id.clone(),
+                title: chapter.title.clone(),
+                link: link_for(&chapter.block_id),
+                locator,
+                length,
+                status_symbol: chapter.mark,
+                status_name: chapter.status_name.clone(),
+            }
+        })
+        .collect();
+    BookView {
+        project: bundle.facts.project.clone(),
+        chapters: BookChapters {
+            total: bundle.facts.chapters.len(),
+            read,
+            skipped,
+            current,
+            rows,
+        },
+    }
+}
+
 /// Build one row from vault-relative path, cached note facts, and the
 /// ref-task selection for this note.
 pub(super) fn build_row(
@@ -367,6 +510,7 @@ pub(super) fn build_row(
     under_ref: &str,
     fact: &facts::RefNoteFact,
     selection: crate::native::ref_tasks::RefTaskSelection,
+    book: Option<&BookBundle>,
 ) -> RefRow {
     let front = &fact.front;
     let mut diagnostics = Vec::new();
@@ -374,7 +518,11 @@ pub(super) fn build_row(
         diagnostics.push(Diagnostic::new("invalid_yaml", detail));
     }
 
-    let outcome = decide_status(&selection.status_hits, front);
+    let outcome = decide_status(
+        &selection.status_hits,
+        front,
+        book.map(|bundle| &bundle.facts),
+    );
     for item in &selection.diagnostics {
         diagnostics.push(Diagnostic::new(item.code, item.detail.clone()));
     }
@@ -564,6 +712,7 @@ pub(super) fn build_row(
     };
 
     let link = format!("[[{}]]", rel.strip_suffix(".md").unwrap_or(rel));
+    let book_view = book.map(assemble_book_view);
     RefRow {
         path: rel.to_string(),
         link,
@@ -586,6 +735,7 @@ pub(super) fn build_row(
         reading_state_source: outcome.reading_state_source.clone(),
         parent,
         task,
+        book: book_view,
         urls,
         earlier,
         reading: None,

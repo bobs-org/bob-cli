@@ -323,6 +323,7 @@ fn signal_inputs<'a>(
         marker_status: marker,
         frontmatter_status: frontmatter,
         task_archived: archived,
+        book_derived: None,
     }
 }
 
@@ -390,6 +391,43 @@ fn signal_frontmatter_only_change_edits_the_line() {
     ))
     .expect("frontmatter-only change edits");
     assert_eq!(signal.checkbox_edit, Some('*'));
+}
+
+#[test]
+fn signal_book_derived_drives_without_checkbox_edit() {
+    // Chapter progress moves the stored status, never the `^prj` line:
+    // no conflict, no checkbox edit, no reopen.
+    let mut inputs = signal_inputs(
+        ' ',
+        Some("next"),
+        Some("next"),
+        Some("next"),
+        Some("next"),
+        false,
+    );
+    inputs.book_derived = Some("wip");
+    let signal = super::v2_task_status_signal(inputs).expect("book drive");
+    assert!(signal.task_changed);
+    assert_eq!(signal.drive_status, Some("wip"));
+    assert_eq!(signal.checkbox_edit, None);
+    assert!(!signal.reopen);
+}
+
+#[test]
+fn signal_book_derived_matching_current_is_quiet() {
+    let mut inputs = signal_inputs(
+        ' ',
+        Some("wip"),
+        Some("ready"),
+        Some("wip"),
+        Some("wip"),
+        false,
+    );
+    inputs.book_derived = Some("wip");
+    let signal = super::v2_task_status_signal(inputs).expect("converged book");
+    assert!(!signal.task_changed);
+    assert_eq!(signal.drive_status, None);
+    assert_eq!(signal.checkbox_edit, None);
 }
 
 #[test]
@@ -833,6 +871,7 @@ fn plan_inputs<'a>(
         archive_source_open: archive_open_stub(archive_open),
         confirmed_reading: None,
         resolver,
+        book_derived: None,
     }
 }
 

@@ -167,6 +167,10 @@ pub(super) struct V2TaskSignalInputs<'a> {
     pub marker_status: Option<&'a str>,
     pub frontmatter_status: Option<&'a str>,
     pub task_archived: bool,
+    /// Chapter-derived status for a settled book behind the note. The
+    /// projection follows chapter progress and the `^prj` checkbox never
+    /// moves for it: no conflict, no checkbox edit, no reopen.
+    pub book_derived: Option<&'static str>,
 }
 
 /// The v2 task-status decision: pure values for the executor to apply.
@@ -224,6 +228,24 @@ pub(super) fn v2_task_status_signal(
         '-' => PdfTaskStatus::Abandoned,
         _ => PdfTaskStatus::Missing,
     };
+    // A settled book project converges the stored status to its
+    // chapters. Chapter truth always wins over the `^prj` lane and the
+    // stored status alike, and it never touches the `^prj` checkbox or
+    // chapter marks: an explicit human `^prj` gesture flows through the
+    // same derivation (done and canceled owners derive first there too).
+    if let Some(derived) = inputs.book_derived {
+        if Some(derived) == inputs.current_status {
+            return Ok(quiet_signal(task_status, Some(derived), false));
+        }
+        return Ok(V2TaskSignal {
+            task_status,
+            target: Some(derived),
+            task_changed: true,
+            drive_status: Some(derived),
+            checkbox_edit: None,
+            reopen: false,
+        });
+    }
     let target =
         ref_task_mark_target_status(inputs.mark, inputs.current_status);
     let Some(target) = target else {
@@ -508,7 +530,8 @@ pub(super) enum ReadingTaskAction {
         reading: Option<ReadingIdentity>,
     },
     /// Flip the checkbox on the located line (the executor re-reads and
-    /// stamps closes; archived lines never take this action).
+    /// stamps closes; archived lines never take this action). Books never
+    /// plan one: chapter progress converges the projection instead.
     LineEdit { target_mark: char },
     /// Guarded multi-file book project birth: `book_<id>.md` owns `^prj`,
     /// the parent catalog and chapters.json stage in the same batch, and
@@ -563,6 +586,10 @@ pub(super) struct ReadingTaskPlanInputs<'a> {
     pub confirmed_reading: Option<ReadingIdentity>,
     pub resolver:
         &'a dyn Fn(&str) -> std::result::Result<ResolvedParent, ParentError>,
+    /// Chapter-derived status for a settled book behind the note, read
+    /// from the book project before planning (the pure planner never
+    /// touches the vault itself). `None` keeps the task-gesture signal.
+    pub book_derived: Option<&'static str>,
 }
 
 fn embed_for_task(task: &LocatedRefTask) -> Option<ReadingTaskEmbed> {
@@ -691,6 +718,7 @@ fn plan_existing_task(
         marker_status: inputs.marker_status,
         frontmatter_status: inputs.frontmatter_status,
         task_archived: located.archived,
+        book_derived: inputs.book_derived,
     })?;
     let residence = located.residence.clone();
     let embed = embed_for_task(&located);

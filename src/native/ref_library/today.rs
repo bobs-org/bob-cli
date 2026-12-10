@@ -94,6 +94,7 @@ pub(crate) fn today_command() -> ClapCommand {
 -P LINE:DIGEST      Exactly that entry; stale or ambiguous is stale_pomodoro\n\n\
 The vault mutation matches `bob capture '^route:block-id[#name]'`. This command never starts a Pomodoro and never commits or syncs; vault-sync picks the change up, as with capture.\n\n\
 With no destination, Bob places the reading task by its effective type and preserves an existing queue. An explicit destination retypes the task to agree with that entry. JSON reports the suggested type and any field edit additively.\n\n\
+Books: a `books` reference plans its current chapter, not the `^prj` owner (In Progress or Next first, else the first open unblocked chapter; empty books fall back to `^prj`, fully blocked books refuse). The JSON `task` names the chapter, so `task.block_id` is `ch-NN`.\n\n\
 The response also suggests a type for the reading task. JSON marks the suggested open row, or sets theme_suggestion.create when a new bucket can be offered; it reports a fallback when no row can be preselected.\n\n\
 Environment:\n  \
 BOB_DAY_FILE              Daily note override; otherwise <bob-dir>/YYYY/YYYYMMDD.md\n  \
@@ -430,6 +431,14 @@ fn classify_reading_task(
             task: Some(resolved_from_view(task, &status_name)),
         });
     };
+    // A settled book project plans its current chapter, not the `^prj`
+    // owner: In Progress or Next first, else the first open unblocked
+    // chapter in chain order. An empty book keeps the `^prj` below; a
+    // fully blocked book refuses and names the blocker. The JSON
+    // `task.block_id` names the chapter (`ch-NN`), not `prj`.
+    if let Some(outcome) = book_chapter_target(row, bob_dir, task) {
+        return outcome;
+    }
     let (status_symbol, status_name) =
         lookup_task_status(bob_dir, &task.path, block_id)
             .unwrap_or((task.mark, status_name));
@@ -441,6 +450,107 @@ fn classify_reading_task(
         status_name,
         route: route.to_string(),
     })
+}
+
+/// The chapter target for a settled book reference: `None` when this
+/// is not a book (the caller keeps the `^prj` path) or when the book
+/// has no plannable chapter (an empty book falls back to `^prj`, as does
+/// a book whose chapters are all done or skipped so the owner can be
+/// pulled in for its explicit finish). A book with open chapters but no
+/// current one is fully blocked and refuses, naming the blocker.
+fn book_chapter_target(
+    row: &RefRow,
+    bob_dir: &Path,
+    task: &RefTaskView,
+) -> Option<Result<ResolvedReadingTask, TaskRefusal>> {
+    if task.block_id.as_deref() != Some("prj") || task.path == row.path {
+        return None;
+    }
+    if !row
+        .ref_type
+        .as_deref()
+        .is_some_and(|kind| kind.eq_ignore_ascii_case("books"))
+    {
+        return None;
+    }
+    let file = row.path.rsplit('/').next().unwrap_or(&row.path);
+    let stem = file
+        .strip_suffix(".md")
+        .or_else(|| file.strip_suffix(".MD"))
+        .unwrap_or(file);
+    let pointer = ref_chapters_pointer(bob_dir, &row.path);
+    let bundle = crate::native::books::load_book_bundle(
+        bob_dir,
+        &task.path,
+        stem,
+        pointer.as_deref(),
+    )?;
+    let facts = &bundle.facts;
+    if facts.chapters.is_empty() {
+        return None;
+    }
+    if let Some(current) = crate::native::books::current_chapter(facts) {
+        if !is_linkable_status(current.mark) {
+            return Some(Err(TaskRefusal {
+                code: "book_blocked",
+                message: format!(
+                    "current chapter {} (^{}) in {} cannot be planned",
+                    current.title, current.block_id, facts.project
+                ),
+                hint: Some("unblock the chapter, then retry"),
+                task: Some(resolved_from_view(
+                    task,
+                    &reading_status_name(task),
+                )),
+            }));
+        }
+        let route = facts
+            .project
+            .strip_suffix(".md")
+            .or_else(|| facts.project.strip_suffix(".MD"))
+            .unwrap_or(&facts.project)
+            .to_string();
+        return Some(Ok(ResolvedReadingTask {
+            path: facts.project.clone(),
+            block_id: current.block_id.clone(),
+            link: format!("[[{route}#^{id}]]", id = current.block_id),
+            status_symbol: current.mark,
+            status_name: current.status_name.clone(),
+            route,
+        }));
+    }
+    let settled = facts
+        .chapters
+        .iter()
+        .all(|chapter| matches!(chapter.mark, 'x' | 'X' | '-'));
+    if settled {
+        return None;
+    }
+    let message = match crate::native::books::blocking_prereq(facts) {
+        Some(blocker) => format!(
+            "no open chapter in {}: blocked by {} (^{})",
+            row.path, blocker.title, blocker.block_id
+        ),
+        None => format!("no open chapter in {}", row.path),
+    };
+    Some(Err(TaskRefusal {
+        code: "book_blocked",
+        message,
+        hint: Some("complete or skip the blocking chapter, then retry"),
+        task: Some(resolved_from_view(task, &reading_status_name(task))),
+    }))
+}
+
+/// The stored `source_chapters:` pointer on one reference note, if the
+/// note parses and names one.
+fn ref_chapters_pointer(bob_dir: &Path, rel: &str) -> Option<String> {
+    let contents = std::fs::read_to_string(bob_dir.join(rel)).ok()?;
+    let (raw, _) = crate::native::highlights_ref::split_frontmatter(&contents)?;
+    super::ParsedFrontmatter::parse(&raw)
+        .get_str("source_chapters")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
 }
 
 fn resolved_from_view(

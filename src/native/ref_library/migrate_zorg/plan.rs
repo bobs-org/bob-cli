@@ -348,6 +348,7 @@ fn plan_note(
         &under_ref,
         &parse_note_fact(&contents),
         crate::native::ref_tasks::RefTaskIndex::build_empty_selection(),
+        None,
     )
     .reading_state
     .clone();

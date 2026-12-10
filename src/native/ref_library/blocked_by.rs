@@ -602,6 +602,7 @@ mod tests {
                 priority: None,
                 scheduled: None,
             }),
+            book: None,
             urls: Vec::new(),
             earlier: Vec::new(),
             reading: None,

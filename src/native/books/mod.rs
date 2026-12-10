@@ -6,6 +6,7 @@
 //! run prints the classified outline and an additive JSON `outline`
 //! object.
 
+pub(crate) mod facts;
 pub(crate) mod maintenance;
 pub(crate) mod outline;
 pub(crate) mod pending;
@@ -15,8 +16,13 @@ pub(crate) mod schema;
 pub(crate) mod sources;
 pub(crate) mod store;
 
+pub(crate) use facts::{
+    blocking_prereq, current_chapter, derive_book_status, load_book_bundle,
+    BookBundle, BookFacts,
+};
 pub(crate) use outline::{
     classify_role, render_human, BookOutline, ChapterRole, ClassifyHints,
+    Length, Locator,
 };
 pub(crate) use request::{
     select_source, BookBirthRequest, BookBirthSelection, BookSourceKind,

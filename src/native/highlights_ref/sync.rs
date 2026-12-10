@@ -1,5 +1,6 @@
 //! PDF sync planning and execution.
 use super::*;
+use crate::native::books;
 use crate::native::parent_notes as parent_notes_mod;
 use crate::native::ref_tasks as ref_tasks_mod;
 
@@ -762,6 +763,37 @@ pub(super) fn plan_pdf_sync(
 /// status via the reading-task plan, residence-rendered parents, and managed
 /// embeds. V1 behavior is untouched (the caller only routes V2 here).
 #[allow(clippy::too_many_arguments)]
+/// Chapter-derived status for a settled book behind one PDF note
+/// (phase `state`). The first `^prj` candidate whose project verifies
+/// (its owner carries `#ref` to this reference) decides from its
+/// chapters; anything else keeps the ordinary task-gesture signal.
+fn book_derived_status(
+    bob_dir: &Path,
+    note_path: &Path,
+    frontmatter: &[FrontmatterEntry],
+    candidates: &[ref_tasks_mod::LocatedRefTask],
+) -> Option<&'static str> {
+    let stem = note_path.file_stem().and_then(|stem| stem.to_str())?;
+    let pointer = frontmatter
+        .iter()
+        .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+        .and_then(|entry| entry.value.as_ref())
+        .and_then(MarkerValue::as_string);
+    candidates
+        .iter()
+        .filter(|candidate| candidate.block_id.as_deref() == Some("prj"))
+        .find_map(|candidate| {
+            let bundle = books::load_book_bundle(
+                bob_dir,
+                &candidate.path,
+                stem,
+                pointer,
+            )?;
+            books::derive_book_status(&bundle.facts)
+                .map(|derived| derived.status)
+        })
+}
+
 fn plan_pdf_sync_v2(
     config: &Config,
     pdf: &Path,
@@ -894,6 +926,16 @@ fn plan_pdf_sync_v2(
                 .then(|| reading_from_note_frontmatter(&note_raws))
                 .flatten()
         });
+    // A settled book behind the note converges the stored status to
+    // its chapters (phase `state`): the `^prj` candidate whose project
+    // verifies decides, and the pure planner never touches `^prj` or
+    // chapter marks for it.
+    let book_derived = book_derived_status(
+        &config.bob_dir,
+        &note_path,
+        &note.frontmatter,
+        &candidates,
+    );
     let mut reading_plan = plan_reading_task(ReadingTaskPlanInputs {
         note_exists: note.exists(),
         ref_note_rel: &ref_note_rel,
@@ -908,6 +950,7 @@ fn plan_pdf_sync_v2(
         archive_source_open: &archive_source_open,
         confirmed_reading,
         resolver: &resolve_in_scan,
+        book_derived,
     })?;
     let book_ref_stem = note_path
         .file_stem()

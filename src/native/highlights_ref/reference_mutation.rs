@@ -575,6 +575,7 @@ mod tests {
             blocked_by: Vec::new(),
             parent: None,
             task: None,
+            book: None,
             urls: Vec::new(),
             earlier: Vec::new(),
             reading: None,

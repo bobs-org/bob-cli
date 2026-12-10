@@ -33,6 +33,9 @@ pub(crate) struct RefRow {
     pub blocked_by: Vec<BlockedReason>,
     pub parent: Option<String>,
     pub task: Option<RefTaskView>,
+    /// The settled book project behind a `books` reference (`null`
+    /// otherwise). List and find strip `chapters.rows`; show keeps it.
+    pub book: Option<BookView>,
     pub urls: Vec<String>,
     /// The note-local `earlier:` lineage: live readings under `ref/` and
     /// replaced captures under `ref_history/`, in file order. Empty notes
@@ -99,6 +102,52 @@ pub(crate) struct RefRow {
     pub task_line: Option<String>,
 }
 
+/// A settled book project behind one `books` reference (phase `state`):
+/// the additive `book` JSON on list/show/find. `rows` carries one entry
+/// per chapter task with its `chapters.json` locator; it is populated on
+/// detail reads (`show`) and stripped on keystroke and queue views
+/// (`find`, `list`), which keep one row per book with the kicker fields.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct BookView {
+    /// Vault-relative project path (`book_<id>.md`).
+    pub project: String,
+    pub chapters: BookChapters,
+}
+
+/// Chapter rollup for one book: totals plus the current chapter.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct BookChapters {
+    pub total: usize,
+    pub read: usize,
+    pub skipped: usize,
+    pub current: Option<BookCurrent>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<BookChapterRow>,
+}
+
+/// The chapter `bob ref today` targets: In Progress or Next first, else
+/// the first open unblocked chapter in chain order.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct BookCurrent {
+    pub block_id: String,
+    pub title: String,
+    pub link: String,
+    pub status_symbol: char,
+    pub status_name: String,
+}
+
+/// One chapter task with its stored locator.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct BookChapterRow {
+    pub block_id: String,
+    pub title: String,
+    pub link: String,
+    pub locator: Option<crate::native::books::Locator>,
+    pub length: Option<crate::native::books::Length>,
+    pub status_symbol: char,
+    pub status_name: String,
+}
+
 /// One located reading task, serialized right after `parent` and always
 /// present (`null` when there is no task). One `(path, block_id)` join
 /// works for both eras.
@@ -154,6 +203,18 @@ pub(crate) struct RefIdentity {
 pub(crate) struct RefSnapshot {
     pub synced_at: Option<String>,
     pub highlights_count: Option<serde_json::Value>,
+}
+
+impl RefRow {
+    /// A copy without chapter detail rows: queue and keystroke views
+    /// keep one row per book with the kicker fields only.
+    pub(crate) fn without_book_rows(&self) -> RefRow {
+        let mut slim = self.clone();
+        if let Some(book) = slim.book.as_mut() {
+            book.chapters.rows.clear();
+        }
+        slim
+    }
 }
 
 /// A machine-stable diagnostic attached to a row.
