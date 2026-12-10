@@ -1203,18 +1203,28 @@ with `-H -`), and
 Markdown, vault-note, PDF/ArXiv URL, and Audible routes when the final
 effective ref type is `books` (`-t books` or the Audible default),
 including explicit type overrides; other types refuse, as do the article,
-podcast, collection, and meeting routes, `-f overwrite`, exact `-o`
-output, and `--listen` attach to an already-captured reading. An
-overwrite promotion of a birth belongs to a later phase: expose nothing
-there today, and the flags refuse rather than silently ride along.
+podcast, collection, and meeting routes, exact `-o` output, and `--listen`
+attach to an already-captured reading. On `-f overwrite`, a classic book
+reading promotes to its chapter project using the replacement source's
+outline. `-c` supplies the replacement outline explicitly; `-W` keeps a
+classic reading classic. A chaptered project refuses `-W`, because overwrite
+does not convert a project back to one whole-book task. When a project has
+started or authored chapter work, overwrite preserves those tasks and reports
+the source-outline differences. It points at the new immutable outline, while
+the catalog remains limited to surviving tasks and matching source metadata.
+Human and `-j` previews show the owner move,
+project and catalog writes, chapter changes, link rewrites, warnings, and
+`writes: none`; Audible previews use Audible chapters and PDF previews use the
+replacement PDF's outline.
 Authored `-c` outlines always win: 1-40 story chapters birth those
 chapters, numbered or not; an empty or parts-only file (0 chapters) or
 more than 40 refuses with exit 2 before any vault, pending-intent, or
 chapter-store write. Unnumbered front and back matter still becomes
 chapter tasks once the list is confident.
 
-Without the flags, birth prefers first-party Audible chapters, then the
-source PDF outline, and otherwise files an empty project — no placeholder
+Without the flags, birth prefers first-party Audible chapters, then a
+confident source PDF outline, then a confident Markdown or vault-note
+heading outline, and otherwise files an empty project — no placeholder
 task, unhidden `^prj` — with exactly one recovery warning naming
 `bob ref create … -c FILE -f overwrite`. A dry run previews the full
 birth plan and previews the same collision and parent refusals a write
@@ -1232,9 +1242,10 @@ different bytes at the same address refuse, and the address joins the
 same scoped ingest commit as the project, reference, parent, and PDF
 under the existing JSON allowlist. The reference note carries the
 content pointer as derived read-only `source_chapters:` metadata.
-Markdown and vault-note routes discover automatic chapters at intake
-from the rendered PDF, so their dry runs preview the fail-open shape
-unless `-c` names chapters.
+Markdown and vault-note dry runs classify headings directly without
+running pandoc. At intake, the rendered PDF outline takes priority when
+confident; a saved Markdown or vault-note heading outline fills in when
+it is not.
 
 ## Dedupe
 

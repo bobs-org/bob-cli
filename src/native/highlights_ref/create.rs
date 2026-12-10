@@ -644,7 +644,7 @@ pub(crate) fn command() -> ClapCommand {
                 .value_parser(clap::builder::OsStringValueParser::new())
                 .value_hint(clap::ValueHint::FilePath)
                 .conflicts_with("whole-book")
-                .help("Read book chapters from FILE (`-` reads stdin once); books routes only"),
+                .help("Read book chapters from FILE (`-` reads stdin once); books create and overwrite routes only"),
         )
         .arg(dry_run_arg())
         .arg(super::force::force_arg())
@@ -669,7 +669,7 @@ pub(crate) fn command() -> ClapCommand {
                 .short('j')
                 .action(ArgAction::SetTrue)
                 .requires("dry-run")
-                .help("Print the dry-run as JSON (requires --dry-run); books routes include an additive outline object and a book_birth birth plan"),
+                .help("Print the dry-run as JSON (requires --dry-run); book creates include outline and book_birth, overwrites include book_overwrite"),
         )
         .arg(
             Arg::new("keep-intake")
@@ -793,11 +793,11 @@ pub(crate) fn command() -> ClapCommand {
                 .short('W')
                 .action(ArgAction::SetTrue)
                 .conflicts_with("chapters")
-                .help("File a book as one classic reading task instead of a chapter project; books routes only"),
+                .help("File a book as one classic reading task instead of a chapter project; books create and overwrite routes only"),
         )
         .arg(xlib_dir_arg())
         .after_help(
-            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Audible book (audible.com/pd/…, any marketplace) -> book dossier from Audible's public catalog (default ref type books); other Audible links and Amazon product pages refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. For an album track, the default walks its album's parent chain. Other vault notes default to themselves if they are eligible areas/projects, otherwise to the nearest eligible area/project in their `parent:` chain (up to eight links); if none exists, pass `-P`. Album tracks print as Track editions and default to `<album>_<field>_<key>_<YYMMDD>` using `BOB_NOW` when set; other names default to `<note-stem>_<YYMMDD>`. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs, and for albums also restores legacy `## Source` sections. Album, track, and record editions hide notes tagged `#hide` by default and count them; `-U` restores those notes. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer; for an album track it prints the stored page as written. When the track edition is unavailable, `-M` still prints that stored page under the ordinary `<note-stem>_<YYMMDD>` name and prints a warning. Both routes retain the vault-note parent, dated name, and `source_note` provenance. `-C`, `-M`, and `-U` require one vault-note TARGET. `-C` and `-M` conflict with each other; `-U` conflicts with `-M`. `-S` keeps named projected sections (for albums, the named group and its subsections; for parent-track editions, the named subtrack and its descendants; repeatable; an unknown name exits 2). Leaf-track editions have no sections. Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -U`; `bob ref create harbor_cranes -M`; `bob ref create sase_blog_zettel -U`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`; `bob ref create sase_blog_zettel/tracks/section/what`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify and Audible links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata and books from Audible's public catalog. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`. Callouts print as tinted boxes; folds print open.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nBooks:\n  A newly filed `books` reference normally births a settled `book_<id>.md` project with a `^prj` reading-task owner, a chain of `#chapter` tasks, a `## Chapters` catalog in the reference note, and an immutable `chapters.json` source bundle. `-W, --whole-book` keeps the classic single reading task instead and creates no book project. `-c, --chapters FILE` files an authored outline (one chapter per line, 1-40 chapters always birth (empty or over-cap refuses with exit 2); `-` reads stdin once and cannot share the run with `-H -`). The two flags conflict. Both need a books reference (`-t books` or the Audible default, explicit overrides included); other types refuse, as do the article, podcast, collection, and meeting routes, `-f overwrite` (file the birth with a normal create first), exact `-o` output (birth files into the library), and `--listen` attach to an already-captured reading.\n  Without the flags, birth prefers first-party Audible chapters, then the source PDF outline, and otherwise files an empty project with one recovery warning. A dry run previews the full birth plan — project contents, chapter tasks and edges, reference embed/catalog/source pointer, and the parent catalog change — and `-j` adds the same plan as `book_birth` beside the additive `outline` object; dry runs leave the vault, queue intent, and chapter store untouched, and preview the same collision/parent refusals a write would report. `-k` and busy-lock retries keep an explicit choice after the source file or process is gone; a later `bob ref scan` drains it under the same identity, and `-f` rereads carry the flags to the new `<stem>__vN` reading.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://www.audible.com/pd/1250834384 -d -P gtd\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
+            "Targets:\n  Vault note route, wikilink, or in-vault Markdown path -> projected reading snapshot (default ref type notes)\n  Other Markdown file (.md) -> rendered with pandoc (default ref type chat)\n  Local PDF file (.pdf or %PDF- magic) -> stamped as-is (default ref type papers)\n  PDF URL (Content-Type PDF or sniffed %PDF-) -> downloaded, stamped as-is (default ref type papers)\n  arXiv paper URL (abs/html/pdf) -> PDF fetched from arxiv.org/pdf/<id>, metadata from the API (default ref type papers)\n  Spotify episode (open.spotify.com/episode/…, spotify:episode:…, spotify.link) -> episode dossier from Spotify's public metadata (default ref type podcasts); other Spotify links refuse\n  Audible book (audible.com/pd/…, any marketplace) -> book dossier from Audible's public catalog (default ref type books); other Audible links and Amazon product pages refuse\n  Web article URL (HTML 2xx or 403/429/503) -> captured with the web-article engine into a Highlights-ready PDF (default ref type blogs)\n\nVault notes:\n  `TARGET` resolves like an Obsidian note link: exact vault-relative path, then a unique case-insensitive basename; `[[route|alias]]` is accepted. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`, `xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not snapshot notes. For an album track, the default walks its album's parent chain. Other vault notes default to themselves if they are eligible areas/projects, otherwise to the nearest eligible area/project in their `parent:` chain (up to eight links); if none exists, pass `-P`. Album tracks print as Track editions and default to `<album>_<field>_<key>_<YYMMDD>` using `BOB_NOW` when set; other names default to `<note-stem>_<YYMMDD>`. Titles use `-T`, frontmatter `title`, the first H1 outside fences/comments, then a humanized stem; the first H1 is removed only when it supplies the title. Closed tasks are counted and omitted, and schedule/work logs are condensed; `-C` restores closed tasks and full logs, and for albums also restores legacy `## Source` sections. Album, track, and record editions hide notes tagged `#hide` by default and count them; `-U` restores those notes. Date-only `[?]` ticklers become a compact Scheduled lane (This week / This month / Later); other blocked tasks stay under Waiting on. `-M` keeps today's plain Markdown renderer; for an album track it prints the stored page as written. When the track edition is unavailable, `-M` still prints that stored page under the ordinary `<note-stem>_<YYMMDD>` name and prints a warning. Both routes retain the vault-note parent, dated name, and `source_note` provenance. `-C`, `-M`, and `-U` require one vault-note TARGET. `-C` and `-M` conflict with each other; `-U` conflicts with `-M`. `-S` keeps named projected sections (for albums, the named group and its subsections; for parent-track editions, the named subtrack and its descendants; repeatable; an unknown name exits 2). Leaf-track editions have no sections. Dry run lists earlier snapshots of this note newest-first as `earlier: <stem> (<status>, N highlights)`; both dry run and a real create print `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier snapshot that is still `ready` with 0 highlights, and never change those notes. Dry run (`-d`) shows the selected identity, parent, target, projection summary, and warnings without running pandoc, xelatex, or listen; it ends with `writes: none`. Set BOB_HIGHLIGHTS_KEEP_WORKDIR=1 to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging.\n  Examples: `bob ref create harbor_cranes`; `bob ref create '[[harbor_cranes]]' -d`; `bob ref create zk/some_idea -N idea_261016`; `bob ref create harbor_cranes -S Requirements`; `bob ref create harbor_cranes -C`; `bob ref create harbor_cranes -U`; `bob ref create harbor_cranes -M`; `bob ref create sase_blog_zettel -U`; `bob ref create harbor_cranes -L`; `bob ref create harbor_cranes -o ~/Desktop/harbor_cranes.pdf`; `bob ref create sase_blog_zettel/tracks/section/what`\n\nSeveral URLs:\n  With several URLs and no -N, bob names the reference after the words every URL's slug starts with, or failing that the folder they all share, ignoring dates, ids, part numbers, and filler. It needs two meaningful words (or one when the pages differ only by a part or page number); otherwise pass -N or -T. Several URLs must all be web article URLs. Collection capture is all-or-nothing and follows argument order; one reference takes at most 20 URLs. Merge material you'll read as one unit; capture an ongoing series part by part under the same -P.\n\nWeb articles:\n  Captures the article in reader mode and re-typesets it with a Bob-owned print template; it never prints the live page. The printed article is also saved as Markdown with its code/link catalog, so `bob ref code` and `bob ref links` work for web articles exactly as for Markdown-born references. A successful create files the PDF, reference note, and reading task now. If intake is kept or cannot run, `bob ref scan` can file the queued PDF later. A site that blocks headless browsers is retried headed automatically: on Linux under a private Xvfb display or in an off-screen window on macOS; hosts with no browser fail closed with a hint. `-H, --html FILE` replays a page saved from a real browser instead of fetching (`-` reads stdin) and forces the web-article route; Spotify and Audible links refuse it (exit 2) because bob reads episodes from Spotify's public episode metadata and books from Audible's public catalog. `-A, --author` and `-p, --published` override the derived author/publish date on every route. Environment: BOB_WEB_CLIP_ADAPTER replaces the adapter invocation; BOB_CHROME selects the browser executable; BOB_WEB_CLIP_TIMEOUT_SECS sets the adapter timeout in seconds (default 300); BOB_WEB_CLIP_KEEP_WORKDIR=1 keeps the scratch directory for debugging.\n\nListen:\n  `-L, --listen` narrates TARGET with `highlights.listen_command` (`BOB_HIGHLIGHTS_LISTEN_COMMAND` overrides), which must be `sase listen render ...` and write MP3 audio to `{audio}`; bob passes `{target}`, `{pdf}`, `{audio}`, and `{title}` as single arguments to `sase` itself — do not quote them — and streams the command output unchanged. A direct `sase-listen render ...` setting migrates automatically; wrappers, shell programs, chains, pipelines, redirections, and expansions need conversion to plain SASE render arguments. Preflights run first, the PDF is produced in private scratch, then the episode is bound beside the PDF; if the listen command fails nothing is written, and a failure after the episode exists keeps the scratch audio with a `kept:` line. If TARGET is already captured, `--listen` attaches the new episode and files it into the library with the existing PDF, or leaves it queued in `xlib/` when `-k` is set or intake cannot run. Vault-note `-L` passes the rendered `projected.md` as `{target}` and the rendered snapshot PDF as `{pdf}`; `-M` narrates the original Markdown. If this or an earlier episode is still queued for feed publishing, bob ends with a podcast-feed warning and recovery hint.\n\nAudio:\n  Create discovers audio as `--audio PATH`, then frontmatter `audio.episode_id` in the sase-listen library (Markdown only), then a sibling `<stem>_narration.md` hash matched against library manifests (`BOB_HIGHLIGHTS_AUDIO_LIBRARY`, then `highlights.audio_library`, then `$XDG_DATA_HOME/sase-listen/library`, then `~/.local/share/sase-listen/library`); `--no-audio` skips discovery. The copy lands beside the PDF with the source extension lowercased before the PDF is installed, reuses identical bytes, refuses different bytes without `--force`, and refuses when the mirrored library audio already exists. Only a companion already at the target's `<stem>.<ext>` counts as reused; audio beside the source is copied through the same rules.\n\nOutput:\n  Default target `<xlib-dir>/<ref-type>/<stem>.pdf`, becoming `<stem>_2`, `<stem>_3`, … when the name is taken by a different reference; the same reference refuses (`already captured` / `already queued`), and `-o, --output` keeps the exact path. `-o, --output` selects the complete path instead, including the filename (`.pdf` required, `~` expanded, cwd-relative). `--output` cannot be combined with `--ref-type` or `--name` because those only participate in default target derivation. For vault notes `-N` overrides the dated stem and `-i` follows the final collision-resolved stem; `-T` sets the exact identity title. Pandoc renders TOC/bookmarks for the legacy Markdown route and embeds the page-1 scan marker. Create files managed intake and library PDFs inline; `bob ref scan` drains queued PDFs and repairs notes or annotations. Other paths need `bob ref sync`. A `<div class=\"listen\">` card becomes a callout with a Play link when audio is bound. Same-document `#` links get a raised letter tag and a matching `↩ p. N` return pill under their target, dead ones render as plain text with a warning, and frontmatter `bob-return-links: false` turns this off. Tables whose cells hold prose print as single-column row records under `highlights.table_layout`, with a `tables:` line beside `links:`. Callouts print as tinted boxes; folds print open.\n\nRecapture:\n  `-f [MODE]`, `--force[=MODE]` changes what a repeated capture does. Bare `-f` means `--force=reread`; an explicit mode needs `=`: `--force=overwrite` or `-f=overwrite` (a glued `-foverwrite` is not a mode; it parses as `-f -o verwrite`). A `reread` or `overwrite` word directly after a bare `-f` is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an explicit `=` value never adopts a following word. A bare TARGET that equals a mode, or is within edit distance 2 of one, refuses with exit 2: write `./overwrite` for a file and `[[overwrite]]` for a vault note. Bare `-f` on an already-captured source reads it again as `<stem>__vN` beside the earlier readings: the newest reading's parent and type become the defaults (explicit `-P`/`-t` win), `id` is stamped to the new stem, earlier audio is never inherited, and a `reread:` line prints where `renamed:` would; if the newest reading is ready with 0 highlights, both real and dry runs print `hint: <stem> is still ready with 0 highlights; -f overwrite would replace it instead`. An exact-URL-set collection rereads the same way in any URL order (several readings sharing one set count as one family); any partial overlap refuses under every mode. Bare `-f` on a fresh source captures it as usual. Without force the refusal names the next stem (`hint: -f read it again as <stem>__vN`). `-N` must name a reading of the same family (a free `-N` stays an ordinary capture) and selects the reading a later overwrite recaptures in place; `-o` on a captured reread exits 2. A library PDF as TARGET refuses even with `-f`: reread from its recorded `source_url` or the original file instead. `-L` without force still attaches to the captured set, while `-f -L` narrates the new reading and `-f overwrite -L` narrates the in-place replacement. `-f overwrite` on a filed Markdown file, original local PDF, same-day vault-note snapshot, or single-URL web capture (article, saved HTML, PDF URL, arXiv) replaces that reading in place, keeping the note, stem, id, and reading task; companion audio is preserved unless `-a` or `-L` replaces it, and `--no-audio` leaves it in place. `-s` is preserved unless passed explicitly. An exact collection URL-set overwrite replaces the selected reading in place in any URL order; use -N to select a reading. It uses that reading's parent and type by default, preserves its task and companion audio unless -a or -L replaces audio, and moves authored prose to ref_history/. A filed overwrite requires ingest to be enabled and a `-b` vault that matches `BOB_DIR`; otherwise it refuses with `intake_unavailable` instead of queueing. -o, -k, or a differing explicit -P or -t refuses before fetching; partial overlap still refuses under every mode. An explicit open -s cannot reopen an archived task, and a status overwrite cannot stamp refuses before rendering. Without a filed match overwrite exits 1. No force is needed for a URL recorded only by legacy notes without a Highlights PDF (it warns and captures a fresh copy) or for a new-day vault-note snapshot (an ordinary dated create). Queued-PDF, exact-output (`-o`), and companion-audio replacement keep working under either mode.\n\nBooks:\n  A newly filed `books` reference normally births a settled `book_<id>.md` project with a `^prj` reading-task owner, a chain of `#chapter` tasks, a `## Chapters` catalog in the reference note, and an immutable `chapters.json` source bundle. `-W, --whole-book` keeps the classic single reading task instead and creates no book project. `-c, --chapters FILE` files an authored outline (one chapter per line, 1-40 chapters always birth (empty or over-cap refuses with exit 2); `-` reads stdin once and cannot share the run with `-H -`). The two flags conflict. Both need a books reference (`-t books` or the Audible default, explicit overrides included); other types refuse, as do the article, podcast, collection, and meeting routes, exact `-o` output (birth files into the library), and `--listen` attach to an already-captured reading. On `-f overwrite`, a classic book promotes using the replacement source outline; `-c` supplies that outline explicitly and `-W` keeps a classic reading classic. A chaptered project refuses `-W` because overwrite does not convert it back to one whole-book task. Started or authored chapter work is preserved, with source-outline differences shown in the preview.\n  Without the flags, birth prefers first-party Audible chapters, then a confident source PDF outline, then a confident Markdown or vault-note heading outline, and otherwise files an empty project with one recovery warning. Markdown and vault-note dry runs classify headings directly without running pandoc. A dry run previews the full birth plan — project contents, chapter tasks and edges, reference embed/catalog/source pointer, and the parent catalog change — and `-j` adds the same plan as `book_birth` beside the additive `outline` object; dry runs leave the vault, queue intent, and chapter store untouched, and preview the same collision/parent refusals a write would report. `-k` and busy-lock retries keep an explicit choice after the source file or process is gone; a later `bob ref scan` drains it under the same identity, and `-f` rereads carry the flags to the new `<stem>__vN` reading.\n\nExamples:\n  bob ref create report.md -P sase\n  bob ref create harbor_cranes\n  bob ref create harbor_cranes -d\n  bob ref create zk/some_idea -M\n  bob ref create paper.pdf -t papers -P sase\n  bob ref create https://example.com/paper.pdf -N my_paper -P sase\n  bob ref create https://arxiv.org/abs/1706.03762 -d -P bob\n  bob ref create https://arxiv.org/abs/1706.03762 -L -P bob\n  bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase\n  bob ref create https://www.audible.com/pd/1250834384 -d -P gtd\n  bob ref create https://example.com/essay -H saved.html -P sase\n  bob ref create https://example.com/essay -A \"Jane Doe\" -p 2026-01-02 -d -P sase\n  bob ref create https://example.com/2024/01/tokio-internals-part-1 https://example.com/2024/02/tokio-internals-part-2 -L -P sase\n  bob ref create URL1 URL2 URL3 -N spotify_bg_agents -P sase",
         )
 }
 
@@ -1884,14 +1884,18 @@ fn create_pdf(
         // work. Dry runs stop here with the selected plan and `writes:
         // none`; the replacement title is known only after the fetch.
         if let Some(selection) = options.overwrite().cloned() {
-            let (plan, _, replacing) =
+            let (plan, request, replacing) =
                 prepare_web_overwrite(config, options, &selection)?;
-            if options.dry_run {
+            let needs_replacement_outline =
+                plan.ref_type == "books" && options.book_birth.is_none();
+            if options.dry_run && !needs_replacement_outline {
                 super::overwrite::local::print_dry_run(
                     &plan,
                     &plan.title,
                     replacing,
                     options.explicit_status.as_deref(),
+                    options.json,
+                    request.book_selection.as_ref(),
                 );
                 return Ok(());
             }
@@ -2147,6 +2151,7 @@ fn overwrite_request(
         producer: None,
         meeting_recap: None,
         book_birth: options.book_birth.clone(),
+        book_selection: None,
         book_created_timestamp: None,
     }
 }
@@ -2168,31 +2173,38 @@ pub(super) fn prepare_local_overwrite(
     options: &CreateOptions,
     selection: &OverwriteSelection,
 ) -> Result<(OverwritePreflight, OverwriteRequest, bool)> {
-    prepare_local_overwrite_with_source(
+    prepare_local_overwrite_with_book_selection(
         config,
         options,
         selection,
         OverwriteSourcePolicy::Clear,
+        None,
+        None,
     )
 }
 
-pub(super) fn prepare_local_overwrite_with_source(
+fn prepare_local_overwrite_with_book_selection(
     config: &Config,
     options: &CreateOptions,
     selection: &OverwriteSelection,
     source: OverwriteSourcePolicy<'_>,
+    book_selection: Option<crate::native::books::BookBirthSelection>,
+    replacement_title: Option<&str>,
 ) -> Result<(OverwritePreflight, OverwriteRequest, bool)> {
     let mut request = overwrite_request(options, None);
-    // Birth promotion on an overwrite path belongs to a later phase
-    // (bob-cli-wa.5): the typed choice rides the preflight request, but
-    // every overwrite path refuses it here, never accepting and silently
-    // ignoring the outline or whole-book choice.
-    if request.book_birth.is_some() {
-        return Err(CommandError::new(
-            "-c/--chapters and -W/--whole-book cannot ride -f overwrite yet; file the birth with a normal `bob ref create` first",
-        )
-        .with_exit_code(2));
-    }
+    request.replacement_title = replacement_title.map(str::to_string);
+    request
+        .book_birth
+        .get_or_insert(crate::native::books::BookBirthRequest::Automatic);
+    request.book_selection = Some(match book_selection {
+        Some(selection) => selection,
+        None => overwrite_book_selection(
+            options,
+            crate::native::books::BookSourceKind::Other,
+            None,
+            None,
+        )?,
+    });
     let member = selection.family.selected_member();
     let clock = super::note::capture_clock();
     let date = clock.date;
@@ -2205,6 +2217,7 @@ pub(super) fn prepare_local_overwrite_with_source(
     }
     let preview = super::overwrite::prepare(config, member, &request, &date)
         .map_err(|refusal| refusal.command_error())?;
+    check_book_birth_ref_type(&preview.ref_type, options)?;
     if let OverwriteSourcePolicy::Save { bytes, .. } = &source {
         request.planned_source_store =
             Some(super::source_store::PlannedSourceStore::for_bytes(
@@ -2227,6 +2240,20 @@ pub(super) fn prepare_local_overwrite_with_source(
     }
 }
 
+fn overwrite_book_selection(
+    options: &CreateOptions,
+    kind: crate::native::books::BookSourceKind,
+    audible: Option<&crate::native::books::BookOutline>,
+    pdf: Option<&crate::native::books::BookOutline>,
+) -> Result<crate::native::books::BookBirthSelection> {
+    let request = options
+        .book_birth
+        .clone()
+        .unwrap_or(crate::native::books::BookBirthRequest::Automatic);
+    crate::native::books::select_source(&request, kind, audible, pdf)
+        .map_err(CommandError::new)
+}
+
 /// Shared read-only overwrite plan for the single-URL web routes. The
 /// request, preview, and replacement-audio destination work exactly as
 /// for local routes; only the renderer that consumes the staged PDF
@@ -2236,6 +2263,16 @@ fn prepare_web_overwrite(
     options: &CreateOptions,
     selection: &OverwriteSelection,
 ) -> Result<(OverwritePreflight, OverwriteRequest, bool)> {
+    if options.book_birth.is_none() {
+        let mut request = overwrite_request(options, None);
+        request.clear_source_markdown = true;
+        let member = selection.family.selected_member();
+        let clock = super::note::capture_clock();
+        let plan =
+            super::overwrite::prepare(config, member, &request, &clock.date)
+                .map_err(|refusal| refusal.command_error())?;
+        return Ok((plan, request, replacing_audio(options)));
+    }
     prepare_local_overwrite(config, options, selection)
 }
 
@@ -2442,8 +2479,23 @@ fn overwrite_local_pdf(
     listen: Option<&super::listen::ListenCommand>,
     selection: &OverwriteSelection,
 ) -> Result<()> {
+    let pdf_outline =
+        crate::native::books::sources::pdf_toc::from_pdf_path(canonical);
+    let book_selection = overwrite_book_selection(
+        options,
+        crate::native::books::BookSourceKind::Pdf,
+        None,
+        Some(&pdf_outline),
+    )?;
     let (plan, request, replacing) =
-        prepare_local_overwrite(config, options, selection)?;
+        prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            OverwriteSourcePolicy::Clear,
+            Some(book_selection),
+            Some(&pdf_plan.title),
+        )?;
     let library_pdf = config.bob_dir.join(&plan.pdf_path);
     pdf_target_mod::refuse_marked_pdf(canonical, Some(&library_pdf))?;
     let title = pdf_plan.title.as_str();
@@ -2453,6 +2505,8 @@ fn overwrite_local_pdf(
             title,
             replacing,
             options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
         );
         return Ok(());
     }
@@ -2522,20 +2576,33 @@ fn overwrite_markdown(
         }
         _ => extract_title(&markdown, &canonical)?,
     };
-    let (plan, request, replacing) = prepare_local_overwrite_with_source(
-        config,
+    let book_selection = overwrite_book_selection(
         options,
-        selection,
-        OverwriteSourcePolicy::Save {
-            bytes: markdown.as_bytes(),
-        },
+        crate::native::books::BookSourceKind::Markdown,
+        None,
+        Some(&crate::native::books::sources::markdown::from_markdown(
+            &markdown,
+        )),
     )?;
+    let (mut plan, mut request, replacing) =
+        prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            OverwriteSourcePolicy::Save {
+                bytes: markdown.as_bytes(),
+            },
+            Some(book_selection),
+            Some(&title),
+        )?;
     if options.dry_run {
         super::overwrite::local::print_dry_run(
             &plan,
             &title,
             replacing,
             options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
         );
         return Ok(());
     }
@@ -2597,6 +2664,30 @@ fn overwrite_markdown(
         audio_uri.as_deref(),
         Some(&frozen_source),
     )?;
+    if plan.ref_type == "books" {
+        let outline =
+            crate::native::books::sources::pdf_toc::from_pdf_path(&render_path);
+        let markdown_outline =
+            crate::native::books::sources::markdown::from_markdown(&markdown);
+        let (kind, candidate) = crate::native::books::pdf_or_markdown_candidate(
+            Some(&outline),
+            Some(&markdown_outline),
+        );
+        request.book_selection =
+            Some(overwrite_book_selection(options, kind, None, candidate)?);
+        if let Some(overlay) = &plan.book {
+            request.book_created_timestamp =
+                Some(overlay.created_timestamp.clone());
+        }
+        let planned_date = plan.planned_date.clone();
+        plan = super::overwrite::prepare(
+            config,
+            selection.family.selected_member(),
+            &request,
+            &planned_date,
+        )
+        .map_err(|refusal| refusal.command_error())?;
+    }
     let mut extras = Vec::new();
     if let Some(author) = &author {
         extras.push(("author", MarkerValue::String(author.clone())));
@@ -2672,18 +2763,36 @@ fn overwrite_vault_note(
     } else {
         (snapshot.projected_markdown.as_bytes(), "note_snapshot")
     };
-    let (plan, request, replacing) = prepare_local_overwrite_with_source(
-        config,
+    let book_source_markdown = if options.plain {
+        &snapshot.source_markdown
+    } else {
+        &snapshot.projected_markdown
+    };
+    let book_selection = overwrite_book_selection(
         options,
-        selection,
-        OverwriteSourcePolicy::Save { bytes: store_bytes },
+        crate::native::books::BookSourceKind::Markdown,
+        None,
+        Some(&crate::native::books::sources::markdown::from_markdown(
+            book_source_markdown,
+        )),
     )?;
+    let (mut plan, mut request, replacing) =
+        prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            OverwriteSourcePolicy::Save { bytes: store_bytes },
+            Some(book_selection),
+            Some(&title),
+        )?;
     if options.dry_run {
         super::overwrite::local::print_dry_run(
             &plan,
             &title,
             replacing,
             options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
         );
         emit_plain_track_fallback_warnings(&snapshot);
         return Ok(());
@@ -2855,6 +2964,32 @@ fn overwrite_vault_note(
             projected,
         )
     };
+    if plan.ref_type == "books" {
+        let outline =
+            crate::native::books::sources::pdf_toc::from_pdf_path(&render_path);
+        let markdown_outline =
+            crate::native::books::sources::markdown::from_markdown(
+                &store_bytes_owned,
+            );
+        let (kind, candidate) = crate::native::books::pdf_or_markdown_candidate(
+            Some(&outline),
+            Some(&markdown_outline),
+        );
+        request.book_selection =
+            Some(overwrite_book_selection(options, kind, None, candidate)?);
+        if let Some(overlay) = &plan.book {
+            request.book_created_timestamp =
+                Some(overlay.created_timestamp.clone());
+        }
+        let planned_date = plan.planned_date.clone();
+        plan = super::overwrite::prepare(
+            config,
+            selection.family.selected_member(),
+            &request,
+            &planned_date,
+        )
+        .map_err(|refusal| refusal.command_error())?;
+    }
     let stamped = stamp_overwrite_source(
         config,
         &plan,
@@ -3008,6 +3143,8 @@ fn create_article_route(
                 &plan.title,
                 replacing,
                 options.explicit_status.as_deref(),
+                options.json,
+                request.book_selection.as_ref(),
             );
             return Ok(());
         }
@@ -3690,6 +3827,7 @@ fn print_snapshot_plan(
         &plan.ref_type,
         &plan.stem,
         &plan.workflow,
+        Some(&snapshot.projected_markdown),
     )?;
     Ok(())
 }
@@ -5254,16 +5392,6 @@ fn overwrite_pdf_url(
     listen: Option<&super::listen::ListenCommand>,
     selection: &OverwriteSelection,
 ) -> Result<()> {
-    let (plan, request, replacing) =
-        prepare_web_overwrite(config, options, selection)?;
-    super::recapture::refuse_redirected_overwrite(
-        config,
-        &url.dedupe_key,
-        &final_url,
-        selection,
-    )?;
-    let library_pdf = config.bob_dir.join(&plan.pdf_path);
-    pdf_target_mod::refuse_marked_pdf(&downloaded, Some(&library_pdf))?;
     let clock = super::note::capture_clock();
     let pdf_plan = pdf_target_mod::plan_pdf_url(
         &url,
@@ -5276,7 +5404,43 @@ fn overwrite_pdf_url(
         &clock.date,
         Some(&pdf_progress),
     )?;
+    let pdf_outline =
+        crate::native::books::sources::pdf_toc::from_pdf_path(&downloaded);
+    let book_selection = overwrite_book_selection(
+        options,
+        crate::native::books::BookSourceKind::Pdf,
+        None,
+        Some(&pdf_outline),
+    )?;
+    let (plan, request, replacing) =
+        prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            OverwriteSourcePolicy::Clear,
+            Some(book_selection),
+            Some(&pdf_plan.title),
+        )?;
+    super::recapture::refuse_redirected_overwrite(
+        config,
+        &url.dedupe_key,
+        &final_url,
+        selection,
+    )?;
+    let library_pdf = config.bob_dir.join(&plan.pdf_path);
+    pdf_target_mod::refuse_marked_pdf(&downloaded, Some(&library_pdf))?;
     let title = pdf_plan.title.clone();
+    if options.dry_run {
+        super::overwrite::local::print_dry_run(
+            &plan,
+            &title,
+            replacing,
+            options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
+        );
+        return Ok(());
+    }
     let mut extras = Vec::new();
     if let Some(source_url) = &pdf_plan.source_url {
         extras.push(("source_url", MarkerValue::String(source_url.clone())));
@@ -5604,17 +5768,6 @@ fn overwrite_arxiv(
     listen: Option<&super::listen::ListenCommand>,
     selection: &OverwriteSelection,
 ) -> Result<()> {
-    let (plan, request, replacing) =
-        prepare_web_overwrite(config, options, selection)?;
-    if options.dry_run {
-        super::overwrite::local::print_dry_run(
-            &plan,
-            &plan.title,
-            replacing,
-            options.explicit_status.as_deref(),
-        );
-        return Ok(());
-    }
     let clock = super::note::capture_clock();
     let (metadata, warning) = super::arxiv::fetch_metadata(
         &paper,
@@ -5649,14 +5802,6 @@ fn overwrite_arxiv(
             "server said PDF but sent something else: {pdf_url}"
         )));
     }
-    super::recapture::refuse_redirected_overwrite(
-        config,
-        &paper.dedupe_key(),
-        &fetch.final_url,
-        selection,
-    )?;
-    let library_pdf = config.bob_dir.join(&plan.pdf_path);
-    pdf_target_mod::refuse_marked_pdf(&dest, Some(&library_pdf))?;
     let pdf_plan = pdf_target_mod::plan_arxiv(
         &paper,
         None,
@@ -5668,6 +5813,42 @@ fn overwrite_arxiv(
         &clock.stamp,
         Some(&pdf_progress),
     )?;
+    super::recapture::refuse_redirected_overwrite(
+        config,
+        &paper.dedupe_key(),
+        &fetch.final_url,
+        selection,
+    )?;
+    let pdf_outline =
+        crate::native::books::sources::pdf_toc::from_pdf_path(&dest);
+    let book_selection = overwrite_book_selection(
+        options,
+        crate::native::books::BookSourceKind::Pdf,
+        None,
+        Some(&pdf_outline),
+    )?;
+    let (plan, request, replacing) =
+        prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            OverwriteSourcePolicy::Clear,
+            Some(book_selection),
+            Some(&pdf_plan.title),
+        )?;
+    if options.dry_run {
+        super::overwrite::local::print_dry_run(
+            &plan,
+            &plan.title,
+            replacing,
+            options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
+        );
+        return Ok(());
+    }
+    let library_pdf = config.bob_dir.join(&plan.pdf_path);
+    pdf_target_mod::refuse_marked_pdf(&dest, Some(&library_pdf))?;
     let title = pdf_plan.title.clone();
     let mut extras = Vec::new();
     if let Some(source_url) = &pdf_plan.source_url {
@@ -6198,27 +6379,35 @@ pub(super) fn book_birth_json(
     }
 }
 
-/// Human birth preview for the Markdown and vault-note dry runs. Those
-/// routes carry no PDF outline at preview time — automatic chapter
-/// discovery runs at intake from the rendered PDF — so an automatic
-/// request previews the fail-open shape unless `-c` names chapters.
+/// Human birth preview for Markdown and vault-note dry runs. The heading
+/// parser predicts the rendered outline without invoking pandoc.
 fn print_book_birth_for_manuscript(
     config: &Config,
     options: &CreateOptions,
     ref_type: &str,
     stem: &str,
     workflow: &TargetWorkflow,
+    source_markdown: Option<&str>,
 ) -> Result<()> {
     if ref_type != "books" || matches!(workflow, TargetWorkflow::External) {
         return Ok(());
     }
+    let markdown_outline = source_markdown
+        .map(crate::native::books::sources::markdown::from_markdown);
+    let (kind, candidate) = match markdown_outline.as_ref() {
+        Some(outline) => (
+            crate::native::books::BookSourceKind::Markdown,
+            Some(outline),
+        ),
+        None => (crate::native::books::BookSourceKind::Other, None),
+    };
     let preview = super::book_birth::preview_book_birth_for_create(
         config,
         stem,
         options.book_birth.as_ref(),
-        crate::native::books::BookSourceKind::Other,
+        kind,
         None,
-        None,
+        candidate,
         &options.parent,
         &options.status,
     )?;
@@ -7328,6 +7517,7 @@ fn print_plan(
         &plan.ref_type,
         &plan.stem,
         &plan.workflow,
+        plan.source_markdown.as_deref(),
     )?;
     Ok(())
 }

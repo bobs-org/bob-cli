@@ -596,3 +596,236 @@ fn overwrite_upgrades_a_markdown_born_audible_reference_in_place() {
         .to_string();
     assert_eq!(task_after, task_before);
 }
+
+#[test]
+fn audible_overwrite_promotes_and_previews_replacement_chapters() {
+    let book = fixture("bob-cli-audiobook-overwrite-promote", true);
+    write_area_note(&book.vault.join("obsidian.md"), "Obsidian");
+    commit_if_dirty(&book.vault, "add second parent for overwrite test");
+    book.stage_source_view();
+    let mut initial = book.command(&[CANONICAL, "-P", "sase", "-W"]);
+    book.with_store_tools(&mut initial);
+    let created = initial.output().expect("create classic book reading");
+    assert_success(&created);
+    assert!(!book.vault.join(format!("book_{STEM}.md")).exists());
+    let classic_parent =
+        fs::read_to_string(book.vault.join("sase.md")).expect("parent");
+    assert!(
+        classic_parent.contains("^ref-four-thousand-weeks"),
+        "{classic_parent}"
+    );
+
+    let requests_before_mismatch = book.audible.requests().len();
+    let mismatch =
+        book.run(&[CANONICAL, "-f", "overwrite", "-P", "obsidian", "-d"]);
+    assert_eq!(
+        mismatch.status.code(),
+        Some(2),
+        "{}",
+        format_output(&mismatch)
+    );
+    assert!(stderr(&mismatch).contains("reading task lives in sase"));
+    assert_eq!(
+        book.audible.requests().len(),
+        requests_before_mismatch,
+        "parent mismatch must refuse before Audible source discovery"
+    );
+
+    let preview = book.run(&[CANONICAL, "-f", "overwrite", "-d", "-j"]);
+    assert_success(&preview);
+    let preview_json: serde_json::Value =
+        serde_json::from_slice(&preview.stdout).expect("book overwrite JSON");
+    assert_eq!(preview_json["writes"], "none");
+    assert_eq!(preview_json["book_overwrite"]["mode"], "classic_promotion");
+    assert_eq!(
+        preview_json["book_overwrite"]["chapters"]
+            .as_array()
+            .expect("outline entries")
+            .iter()
+            .filter(|entry| entry["role"] == "chapter")
+            .count(),
+        17
+    );
+    assert!(!book.vault.join(format!("book_{STEM}.md")).exists());
+
+    book.stage_source_view();
+    let mut overwrite = book.command(&[CANONICAL, "-f", "overwrite"]);
+    book.with_store_tools(&mut overwrite);
+    let promoted = overwrite.output().expect("promote classic book");
+    assert_success(&promoted);
+    let project_path = book.vault.join(format!("book_{STEM}.md"));
+    let project = fs::read_to_string(&project_path).expect("project");
+    let chapter_tasks: Vec<&str> = project
+        .lines()
+        .filter(|line| line.contains("#task #chapter"))
+        .collect();
+    assert_eq!(chapter_tasks.len(), 17, "{project}");
+    assert!(project.contains("#task #prj #ref") && project.contains("^prj"));
+    let parent =
+        fs::read_to_string(book.vault.join("sase.md")).expect("updated parent");
+    assert!(!parent.contains("^ref-four-thousand-weeks"), "{parent}");
+    let note = book.note();
+    assert!(note.contains(&format!("![[book_{STEM}#^prj]]")), "{note}");
+    assert!(note.contains("[!chapters]"), "{note}");
+
+    let project_before_preview =
+        fs::read(&project_path).expect("project bytes");
+    let note_before_preview =
+        fs::read(book.vault.join(format!("ref/books/{STEM}.md")).as_path())
+            .expect("note bytes");
+    let repeated = book.run(&[CANONICAL, "-f", "overwrite", "-d", "-j"]);
+    assert_success(&repeated);
+    let repeated_json: serde_json::Value =
+        serde_json::from_slice(&repeated.stdout).expect("repeat JSON");
+    assert_eq!(
+        repeated_json["book_overwrite"]["mode"],
+        "reconcile_untouched"
+    );
+    assert_eq!(repeated_json["writes"], "none");
+    assert_eq!(fs::read(&project_path).unwrap(), project_before_preview);
+    assert_eq!(
+        fs::read(book.vault.join(format!("ref/books/{STEM}.md"))).unwrap(),
+        note_before_preview
+    );
+
+    let chapter_file = book.temp.path().join("replacement-chapters.txt");
+    write_file(&chapter_file, "Authored Alpha\nAuthored Beta\n");
+    let chapter_file = chapter_file.to_str().expect("chapter file path");
+    book.stage_source_view();
+    let mut authored =
+        book.command(&[CANONICAL, "-f", "overwrite", "-c", chapter_file]);
+    book.with_store_tools(&mut authored);
+    let authored = authored.output().expect("authored chapter overwrite");
+    assert_success(&authored);
+    let project = fs::read_to_string(&project_path).expect("authored project");
+    assert!(
+        project.contains("Authored Alpha #task #chapter"),
+        "{project}"
+    );
+    assert!(
+        project.contains("Authored Beta #task #chapter"),
+        "{project}"
+    );
+    assert_eq!(
+        project
+            .lines()
+            .filter(|line| line.contains("#task #chapter"))
+            .count(),
+        2,
+        "{project}"
+    );
+    let active_chapter_source_before_progress = book
+        .note()
+        .lines()
+        .find(|line| line.starts_with("source_chapters:"))
+        .expect("authored active chapter source")
+        .to_string();
+    let active_chapter_pointer = active_chapter_source_before_progress
+        .split_once(": ")
+        .expect("source pointer field")
+        .1
+        .trim_matches('"')
+        .to_string();
+
+    let project_before_progress = fs::read_to_string(&project_path)
+        .expect("project before marking progress");
+    let alpha = project_before_progress
+        .lines()
+        .find(|line| line.contains("Authored Alpha #task #chapter"))
+        .expect("authored first chapter");
+    let progressed = alpha.replacen("- [ ]", "- [x]", 1);
+    assert_ne!(alpha, progressed, "chapter should start open");
+    fs::write(
+        &project_path,
+        project_before_progress.replace(alpha, &progressed),
+    )
+    .expect("mark chapter read");
+    commit_if_dirty(&book.vault, "mark an authored chapter read");
+    let project_before_overwrite = fs::read(&project_path).expect("project");
+
+    let preserve_preview =
+        book.run(&[CANONICAL, "-f", "overwrite", "-d", "-j"]);
+    assert_success(&preserve_preview);
+    let preserve_json: serde_json::Value =
+        serde_json::from_slice(&preserve_preview.stdout)
+            .expect("preserve JSON");
+    assert_eq!(
+        preserve_json["book_overwrite"]["mode"],
+        "reconcile_protected"
+    );
+    assert!(!preserve_json["book_overwrite"]["outline_diff"]
+        .as_array()
+        .expect("outline diff")
+        .is_empty());
+    assert_eq!(
+        preserve_json["book_overwrite"]["reference_chapters_store"],
+        preserve_json["book_overwrite"]["chapters_store"]
+    );
+    assert_ne!(
+        preserve_json["book_overwrite"]["reference_chapters_store"],
+        active_chapter_pointer
+    );
+    assert!(preserve_json["book_overwrite"]["read_paths"]
+        .as_array()
+        .expect("book reconciliation read paths")
+        .iter()
+        .any(|path| path == &active_chapter_pointer));
+
+    book.stage_source_view();
+    let mut preserve = book.command(&[CANONICAL, "-f", "overwrite"]);
+    book.with_store_tools(&mut preserve);
+    let preserved = preserve.output().expect("preserve chapter progress");
+    assert_success(&preserved);
+    assert_eq!(
+        fs::read(&project_path).expect("preserved project"),
+        project_before_overwrite,
+        "started chapter task bytes must survive source replacement"
+    );
+    let preserved_note = book.note();
+    let preserved_source = preserved_note
+        .lines()
+        .find(|line| line.starts_with("source_chapters:"))
+        .expect("replacement active chapter source");
+    assert_ne!(preserved_source, active_chapter_source_before_progress);
+    assert!(
+        preserved_note.contains("[[book_four_thousand_weeks#^ch-authored-alpha|Authored Alpha]]")
+            && preserved_note.contains("[[book_four_thousand_weeks#^ch-authored-beta|Authored Beta]]"),
+        "protected reconciliation keeps the catalog aligned to surviving tasks: {preserved_note}"
+    );
+
+    let mut sync = bob_command();
+    sync.args(["ref", "sync"])
+        .arg(book.vault.join(format!("lib/books/{STEM}.pdf")))
+        .env("BOB_DIR", &book.vault)
+        .env("NO_COLOR", "1")
+        .env("BOB_NOW", "2026-12-08 12:00:00")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            book.temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            book.temp.path().join("vault-sync.json"),
+        );
+    let synced = sync.output().expect("sync protected book reference");
+    assert_success(&synced);
+    let note_after_sync = book.note();
+    assert!(
+        note_after_sync.contains("[[book_four_thousand_weeks#^ch-authored-alpha|Authored Alpha]]")
+            && note_after_sync.contains("[[book_four_thousand_weeks#^ch-authored-beta|Authored Beta]]"),
+        "later sync keeps the catalog aligned to surviving tasks: {note_after_sync}"
+    );
+    let whole_book = book.run(&[CANONICAL, "-f", "overwrite", "-W", "-d"]);
+    assert_eq!(
+        whole_book.status.code(),
+        Some(2),
+        "{}",
+        format_output(&whole_book)
+    );
+    assert!(
+        stderr(&whole_book)
+            .contains("cannot convert the chaptered book project"),
+        "{}",
+        format_output(&whole_book)
+    );
+}

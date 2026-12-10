@@ -74,10 +74,13 @@ pub(super) struct OverwriteRequest {
     /// live meeting recap as managed: it stays off `ref_history/`, and the
     /// executor applies this replacement from the checked preimage.
     pub(super) meeting_recap: Option<String>,
-    /// Explicit book-birth choice. When present on a books overwrite,
-    /// prepare plans a classic-promotion overlay. CLI routes still refuse
-    /// these flags until the routes phase enables them.
+    /// Explicit choice or implicit automatic selection for a books
+    /// overwrite. The route freezes the selected replacement outline in
+    /// `book_selection` before final planning.
     pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
+    /// Source selected from the replacement material. Keeping this beside
+    /// the request freezes the replacement outline across locked replans.
+    pub(super) book_selection: Option<crate::native::books::BookBirthSelection>,
     /// Stable project creation timestamp captured in the first promotion
     /// preflight and reused for every locked re-plan.
     pub(super) book_created_timestamp: Option<String>,
@@ -165,8 +168,8 @@ pub(super) struct OverwritePreflight {
     /// title-only identity. A collection overwrite aborts when the live
     /// set no longer matches.
     pub(super) family_source_keys: BTreeSet<String>,
-    /// Classic book-promotion overlay. Present when `book_birth` is set
-    /// on a books overwrite that still has a classic `^ref-*` owner.
+    /// Book-promotion or chapter-reconciliation overlay for a books
+    /// overwrite.
     pub(super) book: Option<book::BookOverwriteOverlay>,
 }
 
@@ -789,9 +792,7 @@ pub(super) fn prepare(
                 .map(|preimage| PathBuf::from(&preimage.path)),
         );
     }
-    let book = if request.book_birth.is_some()
-        && ref_type.eq_ignore_ascii_case("books")
-    {
+    let book = if ref_type.eq_ignore_ascii_case("books") {
         book::plan_overlay(
             config,
             &book::OverlayInput {
@@ -815,6 +816,7 @@ pub(super) fn prepare(
     };
     if let Some(overlay) = &book {
         touched.extend(overlay.touched_paths.iter().cloned());
+        touched.extend(overlay.read_paths.iter().cloned());
     }
     let mut dirty = reference_mutation::dirty_touched_paths(
         &config.bob_dir,

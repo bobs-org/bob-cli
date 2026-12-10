@@ -21,7 +21,25 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
     title: &str,
     replacing_audio: bool,
     explicit_status: Option<&str>,
+    json: bool,
+    book_selection: Option<&crate::native::books::BookBirthSelection>,
 ) {
+    if json
+        && (plan.book.is_some()
+            || matches!(
+                book_selection,
+                Some(crate::native::books::BookBirthSelection::WholeBook)
+            ))
+    {
+        print_book_dry_run_json(
+            plan,
+            title,
+            replacing_audio,
+            explicit_status,
+            book_selection,
+        );
+        return;
+    }
     println!("ok would replace Highlights-ready PDF");
     print_overwrite_line(
         &plan.ref_type,
@@ -37,6 +55,7 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
         &final_status(plan, explicit_status),
         kept_closed_task(plan, explicit_status),
     );
+    print_book_dry_run(plan, book_selection);
     if replacing_audio {
         println!(
             "audio: replace {}",
@@ -50,6 +69,198 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
         println!("audio: none");
     }
     println!("writes: none");
+}
+
+fn print_book_dry_run(
+    plan: &OverwritePreflight,
+    selection: Option<&crate::native::books::BookBirthSelection>,
+) {
+    let Some(overlay) = &plan.book else {
+        if matches!(
+            selection,
+            Some(crate::native::books::BookBirthSelection::WholeBook)
+        ) {
+            println!("book overwrite: whole-book classic reading (no project)");
+        }
+        return;
+    };
+    let mode = match &overlay.mode {
+        super::book::BookOverwriteMode::ClassicPromotion => "classic promotion",
+        super::book::BookOverwriteMode::ReconcileUntouched => {
+            "replace untouched chapters"
+        }
+        super::book::BookOverwriteMode::ReconcileProtected => {
+            "preserve chapter progress"
+        }
+    };
+    println!("book overwrite: {mode}");
+    println!("owner: {} -> {}", overlay.source_owner, overlay.final_owner);
+    println!(
+        "project: {} ({})",
+        overlay.destination_path.display(),
+        if overlay.created_paths.contains(&overlay.destination_path) {
+            "create"
+        } else {
+            "update"
+        }
+    );
+    if overlay.mode == super::book::BookOverwriteMode::ClassicPromotion {
+        println!("parent/catalog: {} (update)", overlay.source_path.display());
+    } else {
+        println!("parent/catalog: unchanged");
+    }
+    println!(
+        "reference/catalog: {} (update)",
+        overlay.reference_path.display()
+    );
+    println!(
+        "chapter store: {} ({})",
+        overlay.chapters_path.display(),
+        if overlay.created_paths.contains(&overlay.chapters_path) {
+            "create"
+        } else {
+            "reuse immutable bytes"
+        }
+    );
+    match overlay.reference_chapters_pointer.as_deref() {
+        Some(pointer) => println!("active chapter source: {pointer}"),
+        None => println!("active chapter source: none"),
+    }
+    println!("writes:");
+    for path in &overlay.touched_paths {
+        let action = if overlay.created_paths.contains(path) {
+            "create"
+        } else {
+            "update"
+        };
+        println!("  {action} {}", path.display());
+    }
+    if !overlay.read_paths.is_empty() {
+        println!("read for reconciliation:");
+        for path in &overlay.read_paths {
+            println!("  {}", path.display());
+        }
+    }
+    if !overlay.link_rewrites.is_empty() {
+        println!("link changes:");
+        for rewrite in &overlay.link_rewrites {
+            println!(
+                "  {}: {} -> {}",
+                rewrite.path.display(),
+                rewrite.old_target,
+                rewrite.new_target,
+            );
+        }
+    }
+    if !overlay.outline_diff.is_empty() {
+        println!("chapter changes:");
+        for change in &overlay.outline_diff {
+            println!("  {change}");
+        }
+    } else if overlay.mode == super::book::BookOverwriteMode::ReconcileProtected
+    {
+        println!("chapters: preserve existing task progress and authored text");
+        for chapter in overlay.outline.entries.iter().filter(|entry| {
+            entry.role == crate::native::books::ChapterRole::Chapter
+        }) {
+            println!("  {}", chapter.title);
+        }
+    } else {
+        println!(
+            "chapters: {} from the replacement outline",
+            overlay.outline.story_count()
+        );
+        if overlay.mode == super::book::BookOverwriteMode::ClassicPromotion {
+            for chapter in overlay.outline.entries.iter().filter(|entry| {
+                entry.role == crate::native::books::ChapterRole::Chapter
+            }) {
+                println!("  {}", chapter.title);
+            }
+        }
+    }
+    for warning in &overlay.warnings {
+        println!("warning: {warning}");
+    }
+}
+
+fn print_book_dry_run_json(
+    plan: &OverwritePreflight,
+    title: &str,
+    replacing_audio: bool,
+    explicit_status: Option<&str>,
+    book_selection: Option<&crate::native::books::BookBirthSelection>,
+) {
+    let book = match (&plan.book, book_selection) {
+        (Some(overlay), _) => serde_json::json!({
+            "mode": match &overlay.mode {
+                super::book::BookOverwriteMode::ClassicPromotion => "classic_promotion",
+                super::book::BookOverwriteMode::ReconcileUntouched => "reconcile_untouched",
+                super::book::BookOverwriteMode::ReconcileProtected => "reconcile_protected",
+            },
+            "old_owner": overlay.source_owner,
+            "new_owner": overlay.final_owner,
+            "project": overlay.destination_path,
+            "parent_catalog": if overlay.mode
+                == super::book::BookOverwriteMode::ClassicPromotion
+            {
+                Some(&overlay.source_path)
+            } else {
+                None
+            },
+            "reference": overlay.reference_path,
+            "chapters_store": overlay.chapters_pointer,
+            "chapters_store_path": overlay.chapters_path,
+            "reference_chapters_store": overlay.reference_chapters_pointer,
+            "created_paths": overlay.created_paths,
+            "updated_paths": overlay.touched_paths,
+            "read_paths": overlay.read_paths,
+            "link_changes": overlay.link_rewrites.iter().map(|rewrite| serde_json::json!({
+                "path": rewrite.path,
+                "from": rewrite.old_target,
+                "to": rewrite.new_target,
+            })).collect::<Vec<_>>(),
+            "outline_diff": overlay.outline_diff,
+            "chapters": overlay.outline.entries,
+            "project_contents": overlay.postimages.get(&overlay.destination_path),
+            "warnings": overlay.warnings,
+        }),
+        (_, Some(crate::native::books::BookBirthSelection::WholeBook)) => {
+            serde_json::json!({
+                "mode": "whole_book",
+                "project": null,
+                "chapters": [],
+                "warnings": [],
+            })
+        }
+        _ => serde_json::Value::Null,
+    };
+    let value = serde_json::json!({
+        "ok": true,
+        "dry_run": true,
+        "overwrite": {
+            "ref_type": plan.ref_type,
+            "stem": plan.member.stem,
+            "title": title,
+            "status": final_status(plan, explicit_status),
+            "old_owner": {
+                "path": plan.task.path,
+                "block_id": plan.task.block_id,
+                "mark": plan.task.mark.to_string(),
+            },
+            "audio": if replacing_audio {
+                plan.audio_path.as_deref().map(serde_json::Value::from)
+            } else {
+                None
+            },
+        },
+        "book_overwrite": book,
+        "writes": "none",
+    });
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value)
+            .unwrap_or_else(|_| "{\"ok\":false}".to_string())
+    );
 }
 
 /// Success report after a verified local overwrite commit.

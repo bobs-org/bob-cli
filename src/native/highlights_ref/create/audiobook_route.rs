@@ -215,20 +215,55 @@ fn overwrite_audiobook(
     options: &CreateOptions,
     selection: &OverwriteSelection,
 ) -> Result<()> {
-    let (plan, mut request, replacing) =
+    let (early_plan, early_request, early_replacing) =
         prepare_web_overwrite(config, options, selection)?;
+    if options.dry_run
+        && early_plan.ref_type != "books"
+        && options.book_birth.is_none()
+    {
+        super::super::overwrite::local::print_dry_run(
+            &early_plan,
+            &early_plan.title,
+            early_replacing,
+            options.explicit_status.as_deref(),
+            options.json,
+            early_request.book_selection.as_ref(),
+        );
+        return Ok(());
+    }
+    let clock = super::super::note::capture_clock();
+    let dossier = prepare_dossier(&book, options, &clock.date, scratch)?;
+    let snapshot = dossier.audible_snapshot();
+    let audible_outline = std::str::from_utf8(&snapshot)
+        .ok()
+        .and_then(crate::native::books::sources::audible::from_json);
+    let book_selection = super::super::create::overwrite_book_selection(
+        options,
+        crate::native::books::BookSourceKind::Audible,
+        audible_outline.as_ref(),
+        None,
+    )?;
+    let (plan, mut request, replacing) =
+        super::super::create::prepare_local_overwrite_with_book_selection(
+            config,
+            options,
+            selection,
+            super::super::create::OverwriteSourcePolicy::Clear,
+            Some(book_selection),
+            Some(&dossier.title),
+        )?;
     if options.dry_run {
         super::super::overwrite::local::print_dry_run(
             &plan,
-            &plan.title,
+            &dossier.title,
             replacing,
             options.explicit_status.as_deref(),
+            options.json,
+            request.book_selection.as_ref(),
         );
         return Ok(());
     }
     let tables = tables_settings()?;
-    let clock = super::super::note::capture_clock();
-    let dossier = prepare_dossier(&book, options, &clock.date, scratch)?;
     super::super::recapture::refuse_redirected_overwrite(
         config,
         &url.dedupe_key,
@@ -251,7 +286,6 @@ fn overwrite_audiobook(
         marker_fields(&dossier),
         &info,
     )?;
-    let snapshot = dossier.audible_snapshot();
     let (plan, source_store) = stage_web_overwrite_store_with_audible(
         config,
         selection,

@@ -390,7 +390,7 @@ fn matches_phrase(folded: &str, phrase: &str) -> bool {
         || folded.starts_with(&comma)
 }
 
-fn is_unnumbered_unit(folded: &str) -> bool {
+pub(crate) fn is_unnumbered_unit(folded: &str) -> bool {
     unnumbered_kind(folded).is_some()
 }
 

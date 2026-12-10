@@ -1377,11 +1377,28 @@ fn plan_pdf_sync_v2(
             .strip_suffix(".md")
             .or_else(|| book_project_basename.strip_suffix(".MD"))
             .unwrap_or(&book_project_basename);
+        let project_path = config.bob_dir.join(&book_project_basename);
+        let catalog_outline = match fs::read_to_string(&project_path) {
+            Ok(project) => {
+                crate::native::books::maintenance::catalog_outline_for_project(
+                    &outline, &project,
+                )
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                outline.clone()
+            }
+            Err(error) => {
+                return Err(CommandError::new(format!(
+                    "could not read book project {} for its chapter catalog: {error}",
+                    project_path.display()
+                )));
+            }
+        };
         rendered_body =
             crate::native::books::maintenance::project_chapters_catalog(
                 &rendered_body,
                 book_project_stem,
-                &outline,
+                &catalog_outline,
             );
     }
     let annotation_task_candidates = if annotation_task_intake_allowed {

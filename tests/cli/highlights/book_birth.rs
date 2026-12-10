@@ -279,7 +279,10 @@ fn create_ingests_book_birth_in_one_scoped_commit() {
     let (vault, _peer) = seed_synced_vault(&temp);
     let (fixture, pandoc) = create_fixture(&temp);
     let source = temp.path().join("ideas.md");
-    write_file(&source, "# Ideas\n\nA book.\n");
+    write_file(
+        &source,
+        "# Ideas\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
+    );
     let before = stdout(&git_in(&vault, ["rev-parse", "HEAD"]));
     let before = before.trim();
 
@@ -295,6 +298,13 @@ fn create_ingests_book_birth_in_one_scoped_commit() {
     assert!(
         vault.join("book_ideas.md").is_file(),
         "expected book project:\n{report}"
+    );
+    let project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    assert!(
+        project.contains("Chapter One #task #chapter")
+            && project.contains("Chapter Three #task #chapter"),
+        "intake should use the saved Markdown outline when the PDF has no confident outline:\n{project}"
     );
     let note =
         fs::read_to_string(vault.join("ref/books/ideas.md")).expect("note");
@@ -461,22 +471,22 @@ fn flags_refuse_on_non_books() {
 }
 
 #[test]
-fn overwrite_with_flags_refuses() {
+fn authored_outline_promotes_a_classic_book_on_overwrite() {
     let temp = TempDir::new("bob-cli-book-birth-overwrite");
     let (vault, _peer) = seed_synced_vault(&temp);
     let (fixture, pandoc) = create_fixture(&temp);
     let chapters = write_chapters(temp.path(), "chapters.txt", &["Alpha"]);
 
-    let output = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+    let initial = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
         .arg("-t")
         .arg("books")
         .arg("-N")
         .arg("ideas")
-        .arg("-c")
-        .arg(&chapters)
+        .arg("-W")
         .output()
-        .expect("initial book birth");
-    assert_success(&output);
+        .expect("initial classic book create");
+    assert_success(&initial);
+    assert!(!vault.join("book_ideas.md").exists());
 
     let again = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
         .arg("-t")
@@ -489,12 +499,23 @@ fn overwrite_with_flags_refuses() {
         .arg(&chapters)
         .output()
         .expect("overwrite with chapters");
-    assert_eq!(again.status.code(), Some(2), "{}", format_output(&again));
+    assert_success(&again);
     assert!(
-        stderr(&again).contains("cannot ride -f overwrite yet"),
+        stdout(&again).contains("task: promoted book_ideas.md ^prj"),
         "{}",
         format_output(&again)
     );
+    let project = fs::read_to_string(vault.join("book_ideas.md"))
+        .expect("promoted project");
+    assert!(
+        project.contains("Alpha #task #chapter") && project.contains("^prj"),
+        "{project}"
+    );
+    let parent = fs::read_to_string(vault.join("sase.md")).expect("parent");
+    assert!(!parent.contains("^ref-ideas"), "{parent}");
+    let note = fs::read_to_string(vault.join("ref/books/ideas.md"))
+        .expect("reference note");
+    assert!(note.contains("![[book_ideas#^prj]]"), "{note}");
 }
 
 #[test]
@@ -629,8 +650,7 @@ fn chapters_stdin_read_once() {
         "{report}"
     );
     assert!(
-        report.contains("Chapter One #task #chapter")
-            && report.contains("Chapter Three #task #chapter"),
+        report.contains("Chapter One") && report.contains("Chapter Three"),
         "{report}"
     );
 }
@@ -704,11 +724,9 @@ fn markdown_route_dry_run_previews_birth() {
     let (vault, _peer) = seed_synced_vault(&temp);
     let (fixture, pandoc) = create_fixture(&temp);
     let source = temp.path().join("ideas.md");
-    write_file(&source, "# Ideas\n\nA book.\n");
-    let chapters = write_chapters(
-        temp.path(),
-        "chapters.txt",
-        &["Chapter One", "Chapter Two", "Chapter Three"],
+    write_file(
+        &source,
+        "# Ideas\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
     );
 
     let output = create_command(&temp, &vault, &source, &fixture, &pandoc)
@@ -716,11 +734,9 @@ fn markdown_route_dry_run_previews_birth() {
         .arg("books")
         .arg("-N")
         .arg("ideas")
-        .arg("-c")
-        .arg(&chapters)
         .arg("-d")
         .output()
-        .expect("markdown books dry run");
+        .expect("markdown heading outline dry run");
     assert_success(&output);
     let report = stdout(&output);
     assert!(
@@ -728,8 +744,7 @@ fn markdown_route_dry_run_previews_birth() {
         "{report}"
     );
     assert!(
-        report.contains("Chapter One #task #chapter")
-            && report.contains("Chapter Three #task #chapter"),
+        report.contains("Chapter One") && report.contains("Chapter Three"),
         "{report}"
     );
     assert!(
@@ -737,6 +752,104 @@ fn markdown_route_dry_run_previews_birth() {
         "{report}"
     );
     assert!(report.contains("writes: none"), "{report}");
+}
+
+#[test]
+fn vault_note_route_dry_run_previews_heading_birth() {
+    let temp = TempDir::new("bob-cli-book-birth-vault-note");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    write_file(
+        &vault.join("ideas.md"),
+        "# Ideas\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
+    );
+
+    let output = create_command(
+        &temp,
+        &vault,
+        Path::new("[[ideas]]"),
+        &fixture,
+        &pandoc,
+    )
+    .arg("-t")
+    .arg("books")
+    .arg("-N")
+    .arg("ideas")
+    .arg("-d")
+    .output()
+    .expect("vault-note heading outline dry run");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("book birth: book_ideas.md (3 chapters)"),
+        "{report}"
+    );
+    assert!(
+        report.contains("Chapter One") && report.contains("Chapter Three"),
+        "{report}"
+    );
+    assert!(report.contains("writes: none"), "{report}");
+    assert!(!vault.join("book_ideas.md").exists());
+}
+
+#[test]
+fn markdown_heading_outline_promotes_classic_book_on_overwrite() {
+    let temp = TempDir::new("bob-cli-book-birth-overwrite-markdown");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    let source = temp.path().join("ideas.md");
+    write_file(&source, "# Ideas\n\nA book.\n");
+
+    let initial = create_command(&temp, &vault, &source, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-W")
+        .output()
+        .expect("initial classic Markdown book create");
+    assert_success(&initial);
+    assert!(!vault.join("book_ideas.md").exists());
+
+    write_file(
+        &source,
+        "# Ideas\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
+    );
+    let dry = create_command(&temp, &vault, &source, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-f")
+        .arg("overwrite")
+        .arg("-d")
+        .output()
+        .expect("Markdown book overwrite dry run");
+    assert_success(&dry);
+    let preview = stdout(&dry);
+    assert!(
+        preview.contains("Chapter One") && preview.contains("Chapter Three"),
+        "{preview}"
+    );
+    assert!(!vault.join("book_ideas.md").exists());
+
+    let overwrite = create_command(&temp, &vault, &source, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-f")
+        .arg("overwrite")
+        .output()
+        .expect("Markdown book overwrite");
+    assert_success(&overwrite);
+    let project = fs::read_to_string(vault.join("book_ideas.md"))
+        .expect("promoted project");
+    assert!(
+        project.contains("Chapter One #task #chapter")
+            && project.contains("Chapter Three #task #chapter"),
+        "{project}"
+    );
 }
 
 #[test]

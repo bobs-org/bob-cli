@@ -1,6 +1,9 @@
 //! Upkeep and integrity checks for settled book chapter projections.
 
-use super::{outline::BookOutline, outline::ChapterRole, plan};
+use super::{
+    outline::{BookOutline, ChapterRole, OutlineEntry},
+    plan,
+};
 use crate::native::{markdown, task_dependencies};
 
 /// Refresh the bob-owned Chapters catalog from its immutable source outline.
@@ -62,6 +65,58 @@ pub(crate) fn project_chapters_catalog(
         projected.push_str(&body[insertion..]);
     }
     projected
+}
+
+/// Project only chapter tasks that survived reconciliation. Source metadata
+/// (part, length, and locator) applies only when both identity and title still
+/// match; edited or source-absent tasks remain linked by their live IDs and
+/// titles without importing stale source labels.
+pub(crate) fn catalog_outline_for_project(
+    source: &BookOutline,
+    project: &str,
+) -> BookOutline {
+    let tasks = read_chapter_tasks(project);
+    let entries = tasks
+        .into_iter()
+        .filter_map(|task| {
+            let block_id = task.block_id?;
+            source
+                .entries
+                .iter()
+                .find(|entry| {
+                    entry.role == ChapterRole::Chapter
+                        && entry.block_id.as_deref() == Some(block_id.as_str())
+                        && chapter_task_title(entry) == task.title.as_str()
+                })
+                .cloned()
+                .or_else(|| {
+                    Some(OutlineEntry {
+                        block_id: Some(block_id),
+                        title: task.title.clone(),
+                        display_title: task.title,
+                        role: ChapterRole::Chapter,
+                        level: 1,
+                        part: None,
+                        locator: None,
+                        length: None,
+                    })
+                })
+        })
+        .collect();
+    BookOutline {
+        source: source.source,
+        entries,
+        confident: source.confident,
+    }
+}
+
+fn chapter_task_title(entry: &OutlineEntry) -> String {
+    let mut title = entry.display_title.clone();
+    if let Some(length) = &entry.length {
+        title
+            .push_str(&format!(" · {}", super::outline::format_length(length)));
+    }
+    title
 }
 
 /// Describe chapter tasks that no longer match the stored outline or its
@@ -146,6 +201,7 @@ pub(crate) fn chapter_chain_issues(
 struct ChapterTask {
     line: usize,
     block_id: Option<String>,
+    title: String,
     dependencies: Vec<Option<String>>,
 }
 
@@ -163,6 +219,7 @@ fn read_chapter_tasks(project: &str) -> Vec<ChapterTask> {
                 tasks.push(ChapterTask {
                     line: index,
                     block_id,
+                    title: chapter_task_title_from_line(line),
                     dependencies: Vec::new(),
                 });
                 active_chapter = Some(tasks.len() - 1);
@@ -197,6 +254,22 @@ fn read_chapter_tasks(project: &str) -> Vec<ChapterTask> {
         }
     }
     tasks
+}
+
+fn chapter_task_title_from_line(line: &str) -> String {
+    let stripped = crate::native::ref_tasks::strip_blockquote_prefix(line);
+    let trimmed = stripped.trim_start();
+    let title = trimmed
+        .split_once("] ")
+        .map(|(_, body)| body)
+        .unwrap_or(trimmed);
+    let mut end = title.len();
+    for marker in [" #task", " #chapter", " #hide", " [", " ^", " #prj"] {
+        if let Some(position) = title.find(marker) {
+            end = end.min(position);
+        }
+    }
+    title[..end].trim_end().to_string()
 }
 
 fn top_level_task(line: &str) -> Option<(Option<String>, bool)> {
@@ -293,6 +366,34 @@ mod tests {
             project_chapters_catalog(&projected, "book", &outline),
             projected
         );
+    }
+
+    #[test]
+    fn protected_catalog_keeps_surviving_tasks_and_matching_metadata() {
+        let mut source = outline(&["ch-01", "ch-02", "ch-03"]);
+        source.entries[1].length =
+            Some(super::super::outline::Length::Minutes { value: 20 });
+        let project = concat!(
+            "- [x] My Custom Title #task #chapter ^ch-01\n",
+            "- [ ] Chapter 2 · 20 min #task #chapter ^ch-02\n",
+        );
+
+        let catalog = catalog_outline_for_project(&source, project);
+        assert_eq!(catalog.entries.len(), 2);
+        assert_eq!(catalog.entries[0].block_id.as_deref(), Some("ch-01"));
+        assert_eq!(catalog.entries[0].display_title, "My Custom Title");
+        assert_eq!(catalog.entries[0].length, None);
+        assert_eq!(catalog.entries[1].block_id.as_deref(), Some("ch-02"));
+        assert_eq!(catalog.entries[1].display_title, "Chapter 2");
+        assert_eq!(
+            catalog.entries[1].length,
+            Some(super::super::outline::Length::Minutes { value: 20 })
+        );
+
+        let region = plan::render_book_chapters_region("book", &catalog);
+        assert!(region.contains("[[book#^ch-01|My Custom Title]]"));
+        assert!(region.contains("[[book#^ch-02|Chapter 2 · 20 min]]"));
+        assert!(!region.contains("ch-03"));
     }
 
     #[test]

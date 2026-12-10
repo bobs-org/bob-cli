@@ -1350,6 +1350,8 @@ fn capture_and_install_overwrite(
             title,
             replacing_audio,
             options.explicit_status.as_deref(),
+            false,
+            None,
         );
         return Ok(());
     }

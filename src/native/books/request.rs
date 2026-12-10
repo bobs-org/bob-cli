@@ -57,7 +57,30 @@ impl BookBirthRequest {
 pub(crate) enum BookSourceKind {
     Audible,
     Pdf,
+    Markdown,
     Other,
+}
+
+/// Prefer a confident rendered-PDF outline, then a confident Markdown
+/// heading outline. Keep an available low-confidence candidate for previews
+/// when neither source clears the threshold.
+pub(crate) fn pdf_or_markdown_candidate<'a>(
+    pdf: Option<&'a BookOutline>,
+    markdown: Option<&'a BookOutline>,
+) -> (BookSourceKind, Option<&'a BookOutline>) {
+    if pdf.is_some_and(|outline| outline.confident) {
+        return (BookSourceKind::Pdf, pdf);
+    }
+    if markdown.is_some_and(|outline| outline.confident) {
+        return (BookSourceKind::Markdown, markdown);
+    }
+    if let Some(pdf) = pdf {
+        return (BookSourceKind::Pdf, Some(pdf));
+    }
+    if let Some(markdown) = markdown {
+        return (BookSourceKind::Markdown, Some(markdown));
+    }
+    (BookSourceKind::Pdf, None)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,13 +155,15 @@ pub(crate) fn select_source(
         BookBirthRequest::Automatic => {
             let candidate = match kind {
                 BookSourceKind::Audible => audible,
-                BookSourceKind::Pdf => pdf,
+                BookSourceKind::Pdf | BookSourceKind::Markdown => pdf,
                 BookSourceKind::Other => None,
             };
             if let Some(candidate) = candidate {
                 let expected = match kind {
                     BookSourceKind::Audible => OutlineSource::Audible,
-                    BookSourceKind::Pdf => OutlineSource::PdfOutline,
+                    BookSourceKind::Pdf | BookSourceKind::Markdown => {
+                        OutlineSource::PdfOutline
+                    }
                     BookSourceKind::Other => unreachable!(
                         "other source kinds cannot select an automatic outline"
                     ),
@@ -206,6 +231,17 @@ mod tests {
             .expect("PDF source"),
             BookBirthSelection::Outline(pdf)
         );
+        let markdown = candidate(OutlineSource::PdfOutline, 3);
+        assert_eq!(
+            select_source(
+                &automatic,
+                BookSourceKind::Markdown,
+                None,
+                Some(&markdown),
+            )
+            .expect("Markdown source"),
+            BookBirthSelection::Outline(markdown)
+        );
         assert_eq!(
             select_source(
                 &automatic,
@@ -226,6 +262,22 @@ mod tests {
             .expect("Audible route must not use dossier PDF headings"),
             BookBirthSelection::NoSource
         );
+    }
+
+    #[test]
+    fn confident_pdf_outline_precedes_markdown_fallback() {
+        let pdf = candidate(OutlineSource::PdfOutline, 3);
+        let markdown = candidate(OutlineSource::PdfOutline, 5);
+        let (kind, outline) =
+            pdf_or_markdown_candidate(Some(&pdf), Some(&markdown));
+        assert_eq!(kind, BookSourceKind::Pdf);
+        assert_eq!(outline, Some(&pdf));
+
+        let weak_pdf = candidate(OutlineSource::PdfOutline, 2);
+        let (kind, outline) =
+            pdf_or_markdown_candidate(Some(&weak_pdf), Some(&markdown));
+        assert_eq!(kind, BookSourceKind::Markdown);
+        assert_eq!(outline, Some(&markdown));
     }
 
     #[test]

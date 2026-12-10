@@ -22,13 +22,14 @@ use super::{
     FIELD_PARENT, STATUS_ABANDONED, STATUS_READ,
 };
 use crate::native::books::{
+    pdf_or_markdown_candidate,
     pending::{read_pending, BookBirthIdentity},
     plan::{
         book_project_basename, plan_book_birth, plan_parent_catalog_for_birth,
         BookBirthPlan, BookBirthPlanInput,
     },
     select_source,
-    sources::{audible, pdf_toc},
+    sources::{audible, markdown, pdf_toc},
     store::{plan_chapters_store, read_chapters_store, write_chapters_store},
     BookBirthRequest, BookBirthSelection, BookSourceKind,
 };
@@ -742,14 +743,49 @@ fn select_book_source(
         BookSourceKind::Pdf => Some(pdf_toc::from_pdf_path(pdf)),
         _ => None,
     };
+    let markdown_outline = match kind {
+        BookSourceKind::Pdf => load_markdown_outline(config, stem, pdf_sha256),
+        _ => None,
+    };
+    let (selection_kind, candidate) = if kind == BookSourceKind::Pdf {
+        pdf_or_markdown_candidate(
+            pdf_outline.as_ref(),
+            markdown_outline.as_ref(),
+        )
+    } else {
+        (kind, None)
+    };
     let selection = select_source(
         request,
-        kind,
+        selection_kind,
         audible_outline.as_ref(),
-        pdf_outline.as_ref(),
+        candidate,
     )
     .map_err(CommandError::new)?;
     Ok((kind, selection))
+}
+
+fn load_markdown_outline(
+    config: &Config,
+    stem: &str,
+    pdf_sha256: &str,
+) -> Option<crate::native::books::BookOutline> {
+    let pointer = source_store::find_birth_store(
+        &config.bob_dir,
+        "books",
+        stem,
+        pdf_sha256,
+    )?;
+    let stored = source_store::read_store(&config.bob_dir, &pointer);
+    let catalog = stored.catalog?;
+    if !matches!(
+        catalog.route.as_str(),
+        "markdown" | "plain_note" | "note_snapshot"
+    ) {
+        return None;
+    }
+    let text = String::from_utf8(stored.bytes?).ok()?;
+    Some(markdown::from_markdown(&text))
 }
 
 fn book_source_kind(

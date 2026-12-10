@@ -84,12 +84,16 @@ pub(crate) struct BookOverwriteOverlay {
     pub(crate) chapters_path: PathBuf,
     pub(crate) reference_stem: String,
     pub(crate) outline: BookOutline,
+    /// Pointer the reference should expose after overwrite.
+    pub(crate) reference_chapters_pointer: Option<String>,
     pub(crate) chapters_pointer: Option<String>,
     pub(crate) chapters_bytes: Option<Vec<u8>>,
     pub(crate) created_timestamp: String,
     pub(crate) postimages: BTreeMap<PathBuf, String>,
     pub(crate) created_paths: Vec<PathBuf>,
     pub(crate) touched_paths: Vec<PathBuf>,
+    /// Read-only store inputs whose bytes affect protected reconciliation.
+    pub(crate) read_paths: Vec<PathBuf>,
     pub(crate) preimages: Vec<FilePreimage>,
     pub(crate) link_rewrites: Vec<LinkRewrite>,
     pub(crate) warnings: Vec<String>,
@@ -129,22 +133,25 @@ pub(super) fn apply_reference_projection(
     let planned_note = parse_note(planned);
     let mut fresh_note = parse_note(fresh);
     for key in [FIELD_PARENT, FIELD_SOURCE_CHAPTERS] {
-        let Some(entry) = planned_note
+        let entry = planned_note
             .frontmatter
             .iter()
             .find(|entry| entry.key.as_deref() == Some(key))
-            .cloned()
-        else {
-            continue;
-        };
-        if let Some(existing) = fresh_note
-            .frontmatter
-            .iter_mut()
-            .find(|existing| existing.key.as_deref() == Some(key))
-        {
-            *existing = entry;
+            .cloned();
+        if let Some(entry) = entry {
+            if let Some(existing) = fresh_note
+                .frontmatter
+                .iter_mut()
+                .find(|existing| existing.key.as_deref() == Some(key))
+            {
+                *existing = entry;
+            } else {
+                fresh_note.frontmatter.push(entry);
+            }
         } else {
-            fresh_note.frontmatter.push(entry);
+            fresh_note
+                .frontmatter
+                .retain(|existing| existing.key.as_deref() != Some(key));
         }
     }
 
@@ -208,8 +215,13 @@ pub(super) fn plan_overlay(
     let occupancy =
         classify_occupancy(input, &notes, &index, &note_path, &dest_rel)?;
 
-    match (birth_request, occupancy) {
-        (BookBirthRequest::WholeBook, Occupancy::MatchingPrj) => {
+    let selection = request
+        .book_selection
+        .clone()
+        .unwrap_or_else(|| selection_for(birth_request));
+
+    match (&selection, occupancy) {
+        (BookBirthSelection::WholeBook, Occupancy::MatchingPrj) => {
             Err(refusal(
                 "whole_book_conversion",
                 format!(
@@ -221,12 +233,12 @@ pub(super) fn plan_overlay(
                 ),
             ))
         }
-        (BookBirthRequest::WholeBook, Occupancy::Classic) => Ok(None),
+        (BookBirthSelection::WholeBook, Occupancy::Classic) => Ok(None),
         (_, Occupancy::MatchingPrj) => {
-            plan_reconciliation(config, input, request, birth_request, notes)
+            plan_reconciliation(config, input, request, &selection, notes)
         }
         (_, Occupancy::Classic) => {
-            plan_classic_promotion(config, input, request, birth_request, notes)
+            plan_classic_promotion(config, input, request, &selection, notes)
         }
     }
 }
@@ -298,7 +310,7 @@ fn plan_classic_promotion(
     config: &Config,
     input: &OverlayInput<'_>,
     request: &OverwriteRequest,
-    birth_request: &BookBirthRequest,
+    selection: &BookBirthSelection,
     mut notes: BTreeMap<PathBuf, String>,
 ) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
     let source_path = PathBuf::from(&input.task.path);
@@ -321,7 +333,6 @@ fn plan_classic_promotion(
     let parent = parent_notes::resolve_parent(&config.bob_dir, &parent_route)
         .map_err(|error| parent_refusal(&parent_route, &error))?;
 
-    let selection = selection_for(birth_request);
     let effective = selection.effective_outline().ok_or_else(|| {
         refusal(
             "book_outline",
@@ -634,6 +645,7 @@ fn plan_classic_promotion(
         book_stem,
         &birth_plan.ref_chapters_region,
         birth_plan.ref_source_chapters.as_deref(),
+        false,
     );
     postimages.insert(ref_path.clone(), ref_contents);
 
@@ -697,12 +709,14 @@ fn plan_classic_promotion(
         chapters_path,
         reference_stem: input.stem.to_string(),
         outline: effective,
+        reference_chapters_pointer: Some(chapters_pointer.clone()),
         chapters_pointer: Some(chapters_pointer),
         chapters_bytes: Some(chapters_bytes),
         created_timestamp,
         postimages,
         created_paths,
         touched_paths,
+        read_paths: Vec::new(),
         preimages,
         link_rewrites,
         warnings: birth_plan.warnings,
@@ -720,7 +734,7 @@ fn plan_reconciliation(
     config: &Config,
     input: &OverlayInput<'_>,
     request: &OverwriteRequest,
-    birth_request: &BookBirthRequest,
+    selection: &BookBirthSelection,
     notes: BTreeMap<PathBuf, String>,
 ) -> Result<Option<BookOverwriteOverlay>, OverwriteRefusal> {
     let dest_rel = PathBuf::from(book_project_basename(input.stem));
@@ -735,7 +749,6 @@ fn plan_reconciliation(
         )
     })?;
     let ref_path = PathBuf::from(input.note_path);
-    let selection = selection_for(birth_request);
     let effective = selection.effective_outline().ok_or_else(|| {
         refusal(
             "book_outline",
@@ -845,8 +858,12 @@ fn plan_reconciliation(
     let reading =
         existing_reading_type(&parsed_existing).unwrap_or_else(reading_type);
 
-    if let Some(reason) = protected_reason {
-        return plan_protected_reconciliation(
+    let old_store_path = old_pointer
+        .as_deref()
+        .filter(|_| old_outline.is_some())
+        .map(PathBuf::from);
+    let mut overlay = if let Some(reason) = protected_reason {
+        plan_protected_reconciliation(
             config,
             input,
             request,
@@ -860,28 +877,32 @@ fn plan_reconciliation(
             &created_timestamp,
             outline_diff,
             reason,
-        );
+        )?
+    } else {
+        // Untouched: replace only the chapter task blocks with the shared
+        // birth renderer, preserving the owner and all nonchapter content.
+        plan_untouched_reconciliation(
+            config,
+            input,
+            request,
+            &notes,
+            &existing,
+            &parsed_existing,
+            &effective,
+            &chapters_pointer,
+            &chapters_bytes,
+            &chapters_path,
+            &created_timestamp,
+            &created_date,
+            &parent_route,
+            &reading,
+            outline_diff,
+        )?
+    };
+    if let Some(overlay) = &mut overlay {
+        overlay.read_paths = old_store_path.into_iter().collect();
     }
-
-    // Untouched: replace only the chapter task blocks with the shared
-    // birth renderer, preserving the owner and all nonchapter content.
-    plan_untouched_reconciliation(
-        config,
-        input,
-        request,
-        &notes,
-        &existing,
-        &parsed_existing,
-        &effective,
-        &chapters_pointer,
-        &chapters_bytes,
-        &chapters_path,
-        &created_timestamp,
-        &created_date,
-        &parent_route,
-        &reading,
-        outline_diff,
-    )
+    Ok(overlay)
 }
 
 fn existing_owner_mark(contents: &str) -> Option<char> {
@@ -1526,6 +1547,7 @@ fn plan_untouched_reconciliation(
         book_stem,
         &birth_plan.ref_chapters_region,
         birth_plan.ref_source_chapters.as_deref(),
+        false,
     );
 
     let mut postimages = BTreeMap::new();
@@ -1601,12 +1623,14 @@ fn plan_untouched_reconciliation(
         chapters_path: chapters_path.to_path_buf(),
         reference_stem: input.stem.to_string(),
         outline: effective.clone(),
+        reference_chapters_pointer: Some(chapters_pointer.to_string()),
         chapters_pointer: Some(chapters_pointer.to_string()),
         chapters_bytes: Some(chapters_bytes.to_vec()),
         created_timestamp: created_timestamp.to_string(),
         postimages,
         created_paths,
         touched_paths,
+        read_paths: Vec::new(),
         preimages,
         link_rewrites: Vec::new(),
         warnings: birth_plan.warnings,
@@ -1645,14 +1669,12 @@ fn plan_protected_reconciliation(
             .and_then(|stem| stem.to_str())
             .unwrap_or(input.stem),
         existing,
+        effective,
     );
-    let preserved_pointer =
-        if old_pointer_matches(input.note_contents, chapters_pointer) {
-            // The pointer is already current; keep the region only.
-            None
-        } else {
-            Some(chapters_pointer)
-        };
+    // The new source store remains active, while the catalog is projected
+    // through surviving tasks so later syncs cannot introduce dead links or
+    // overwrite protected task titles.
+    let reference_pointer = Some(chapters_pointer.to_string());
     let _ = request;
     let ref_contents = apply_protected_ref_overlay(
         &ref_base,
@@ -1661,7 +1683,8 @@ fn plan_protected_reconciliation(
             .and_then(|stem| stem.to_str())
             .unwrap_or(input.stem),
         &preserved_region,
-        preserved_pointer,
+        reference_pointer.as_deref(),
+        false,
     );
 
     let mut postimages = BTreeMap::new();
@@ -1740,28 +1763,20 @@ fn plan_protected_reconciliation(
         chapters_path: chapters_path.to_path_buf(),
         reference_stem: input.stem.to_string(),
         outline: effective.clone(),
+        reference_chapters_pointer: reference_pointer,
         chapters_pointer: Some(chapters_pointer.to_string()),
         chapters_bytes: Some(chapters_bytes.to_vec()),
         created_timestamp: created_timestamp.to_string(),
         postimages,
         created_paths,
         touched_paths,
+        read_paths: Vec::new(),
         preimages,
         link_rewrites: Vec::new(),
         warnings,
         outline_diff,
         expected_subtree,
     }))
-}
-
-fn old_pointer_matches(note_contents: &str, fresh_pointer: &str) -> bool {
-    parse_note(note_contents)
-        .frontmatter
-        .iter()
-        .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
-        .and_then(|entry| entry.value.clone())
-        .and_then(|value| value.as_string().map(str::to_string))
-        .is_some_and(|pointer| pointer == fresh_pointer)
 }
 
 /// Replace only the chapter task blocks in `existing` with the freshly
@@ -1859,32 +1874,16 @@ fn preserve_project_frontmatter(existing: &str, rendered: &str) -> String {
 
 /// Render the reference `## Chapters` catalog from the surviving live
 /// tasks (not the fresh outline) so no dead link is introduced.
-fn render_preserved_chapters_region(book_stem: &str, project: &str) -> String {
-    let chapters = parse_existing_chapters(project);
-    let mut region = String::new();
-    region.push_str(crate::native::books::plan::BOOK_CHAPTERS_HEADING);
-    region.push_str("\n\n> [!chapters]+ Chapters\n");
-    if chapters.is_empty() {
-        region.push_str("> No confident chapter source yet.\n");
-        return region;
-    }
-    region.push_str(&format!(
-        "> {} {}\n",
-        chapters.len(),
-        if chapters.len() == 1 {
-            "chapter"
-        } else {
-            "chapters"
-        },
-    ));
-    for chapter in &chapters {
-        region.push_str(&format!(
-            "> - [[{book_stem}#^{id}|{title}]]\n",
-            id = chapter.block_id,
-            title = chapter.title
-        ));
-    }
-    region
+fn render_preserved_chapters_region(
+    book_stem: &str,
+    project: &str,
+    source: &BookOutline,
+) -> String {
+    let catalog =
+        crate::native::books::maintenance::catalog_outline_for_project(
+            source, project,
+        );
+    crate::native::books::plan::render_book_chapters_region(book_stem, &catalog)
 }
 
 fn apply_protected_ref_overlay(
@@ -1892,12 +1891,14 @@ fn apply_protected_ref_overlay(
     book_stem: &str,
     chapters_region: &str,
     source_chapters: Option<&str>,
+    clear_source_chapters: bool,
 ) -> String {
     apply_ref_note_overlay(
         contents,
         book_stem,
         chapters_region,
         source_chapters,
+        clear_source_chapters,
     )
 }
 
@@ -2241,6 +2242,7 @@ fn apply_ref_note_overlay(
     book_stem: &str,
     chapters_region: &str,
     source_chapters: Option<&str>,
+    clear_source_chapters: bool,
 ) -> String {
     let mut parsed = parse_note(contents);
     set_frontmatter_line(
@@ -2252,6 +2254,10 @@ fn apply_ref_note_overlay(
         let rendered =
             MarkerValue::String(pointer.to_string()).as_frontmatter_value();
         set_frontmatter_line(&mut parsed, FIELD_SOURCE_CHAPTERS, &rendered);
+    } else if clear_source_chapters {
+        parsed.frontmatter.retain(|entry| {
+            entry.key.as_deref() != Some(FIELD_SOURCE_CHAPTERS)
+        });
     }
     parsed.body =
         apply_ref_body_overlay(&parsed.body, book_stem, chapters_region);
@@ -3129,6 +3135,7 @@ mod tests {
             book_stem,
             &plan.ref_chapters_region,
             plan.ref_source_chapters.as_deref(),
+            false,
         );
         if let Some(extra) = ref_extra {
             ref_note.push_str(extra);
@@ -3249,6 +3256,7 @@ mod tests {
             "book_ideas",
             &plan.ref_chapters_region,
             plan.ref_source_chapters.as_deref(),
+            false,
         );
         write(&config.bob_dir.join("ref/books/ideas.md"), &ref_note);
 
@@ -3607,6 +3615,15 @@ mod tests {
     fn reconcile_protected_reports_outline_diff() {
         let (_temp, config) = temp_vault("reconcile-diff");
         seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let reference_path = config.bob_dir.join("ref/books/ideas.md");
+        let prior_reference = fs::read_to_string(&reference_path).unwrap();
+        let prior_pointer = parse_note(&prior_reference)
+            .frontmatter
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+            .and_then(|entry| entry.value.clone())
+            .and_then(|value| value.as_string().map(str::to_string))
+            .expect("prior active chapter pointer");
         let project =
             fs::read_to_string(config.bob_dir.join("book_ideas.md")).unwrap();
         let progressed = project.replace("- [ ] Chapter 1", "- [x] Chapter 1");
@@ -3619,6 +3636,17 @@ mod tests {
         .expect("plan")
         .expect("reconciliation overlay");
         assert_eq!(overlay.mode, BookOverwriteMode::ReconcileProtected);
+        assert_eq!(
+            overlay.reference_chapters_pointer.as_deref(),
+            overlay.chapters_pointer.as_deref(),
+            "protected work points at the newly stored source outline"
+        );
+        assert_eq!(overlay.read_paths, vec![PathBuf::from(&prior_pointer)]);
+        assert_ne!(
+            overlay.reference_chapters_pointer.as_deref(),
+            Some(prior_pointer.as_str()),
+            "protected work updates its active source pointer"
+        );
         assert!(
             overlay
                 .outline_diff
@@ -3632,11 +3660,21 @@ mod tests {
         let reference = overlay
             .postimages
             .get(Path::new("ref/books/ideas.md"))
-            .expect("reference re-projection");
+            .unwrap_or(&prior_reference);
         assert!(
             reference.contains("Chapter 1") && reference.contains("Chapter 2")
         );
         assert!(!reference.contains("Chapter 3"));
+        let projected_pointer = parse_note(reference)
+            .frontmatter
+            .iter()
+            .find(|entry| entry.key.as_deref() == Some(FIELD_SOURCE_CHAPTERS))
+            .and_then(|entry| entry.value.clone())
+            .and_then(|value| value.as_string().map(str::to_string));
+        assert_eq!(
+            projected_pointer.as_deref(),
+            overlay.chapters_pointer.as_deref()
+        );
     }
 
     fn git(vault: &Path, args: &[&str]) {

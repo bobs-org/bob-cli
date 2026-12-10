@@ -2893,9 +2893,9 @@ fn verify_book_promotion(
             "promoted reference parent does not match its new project residence",
         ));
     }
-    if book.chapters_pointer.as_deref().is_some_and(|pointer| {
-        value(super::super::FIELD_SOURCE_CHAPTERS) != Some(pointer)
-    }) {
+    if value(super::super::FIELD_SOURCE_CHAPTERS)
+        != book.reference_chapters_pointer.as_deref()
+    {
         return Err(CommandError::new(
             "promoted reference has the wrong source_chapters pointer",
         ));
@@ -2913,7 +2913,9 @@ fn verify_book_promotion(
         ));
     }
     if let Some(planned_reference) = book.postimages.get(&book.reference_path) {
-        if chapter_region(&reference) != chapter_region(planned_reference) {
+        let actual_chapters = chapter_region(&reference);
+        let planned_chapters = chapter_region(planned_reference);
+        if actual_chapters != planned_chapters {
             return Err(CommandError::new(
                 "promoted reference chapter catalog differs from the planned catalog",
             ));

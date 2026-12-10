@@ -25,7 +25,8 @@ pub(crate) use outline::{
     Length, Locator,
 };
 pub(crate) use request::{
-    select_source, BookBirthRequest, BookBirthSelection, BookSourceKind,
+    pdf_or_markdown_candidate, select_source, BookBirthRequest,
+    BookBirthSelection, BookSourceKind,
 };
 pub(crate) use schema::chapters_file_from_outline;
 

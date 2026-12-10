@@ -858,6 +858,8 @@ pub(super) fn capture_article_overwrite(
             &plan.title,
             replacing,
             explicit_status,
+            false,
+            None,
         );
         return Ok(());
     }

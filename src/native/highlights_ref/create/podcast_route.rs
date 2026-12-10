@@ -253,6 +253,8 @@ fn overwrite_podcast(
             &plan.title,
             replacing,
             options.explicit_status.as_deref(),
+            false,
+            None,
         );
         return Ok(());
     }
