@@ -144,15 +144,16 @@ pub(crate) fn write_chapters_store(
     })
 }
 
-/// Read a pointer only when it names the expected book stem, has the exact
-/// safe store shape, and its hash prefix matches the file bytes.
+/// Read a pointer only when it has the exact safe store shape and its hash
+/// prefix matches the file bytes. The store path retains the stem from book
+/// birth across reference renames, so it need not match the current stem.
 pub(crate) fn read_chapters_store(
     bob_dir: &Path,
-    expected_stem: &str,
+    current_stem: &str,
     pointer: &str,
 ) -> Result<BookOutline, String> {
-    validate_stem(expected_stem)?;
-    let rel = validate_pointer(expected_stem, pointer)?;
+    validate_stem(current_stem)?;
+    let rel = validate_pointer(pointer)?;
     let root = fs::canonicalize(bob_dir).map_err(|error| {
         format!("canonicalize vault {}: {error}", bob_dir.display())
     })?;
@@ -249,11 +250,7 @@ fn ensure_store_parent(
     Ok(parent)
 }
 
-pub(crate) fn validate_pointer(
-    expected_stem: &str,
-    pointer: &str,
-) -> Result<PathBuf, String> {
-    validate_stem(expected_stem)?;
+pub(crate) fn validate_pointer(pointer: &str) -> Result<PathBuf, String> {
     if pointer.contains('\\') || pointer.starts_with('/') {
         return Err(format!("unsafe chapters.json pointer `{pointer}`"));
     }
@@ -274,7 +271,7 @@ pub(crate) fn validate_pointer(
     let Some((pointer_stem, hash)) = directory.rsplit_once("--") else {
         return Err(format!("invalid chapters.json pointer `{pointer}`"));
     };
-    if pointer_stem != expected_stem || !valid_hash12(hash) {
+    if validate_stem(pointer_stem).is_err() || !valid_hash12(hash) {
         return Err(format!("invalid chapters.json pointer `{pointer}`"));
     }
     Ok(path.to_path_buf())
@@ -376,6 +373,25 @@ mod tests {
     }
 
     #[test]
+    fn chapter_store_pointer_survives_reference_rename() {
+        let vault = tempfile::tempdir().expect("vault");
+        let source = outline(2);
+        let stored = write_chapters_store(vault.path(), "book_old", &source)
+            .expect("write original store");
+
+        let at_birth =
+            read_chapters_store(vault.path(), "book_old", &stored.pointer)
+                .expect("read original store at birth");
+        let after_rename =
+            read_chapters_store(vault.path(), "book_new", &stored.pointer)
+                .expect("read original immutable store after rename");
+
+        assert_eq!(after_rename, at_birth);
+        assert_eq!(after_rename.source, source.source);
+        assert!(stored.pointer.contains("/book_old--"));
+    }
+
+    #[test]
     fn stored_ids_are_preserved_and_bad_ids_are_rejected() {
         let vault = tempfile::tempdir().expect("vault");
         let mut source = outline(3);
@@ -401,15 +417,13 @@ mod tests {
         .unwrap_err()
         .contains("duplicate task ID"));
         assert!(validate_pointer(
-            "book_one",
             ".bob/ref-sources/books/../outside--0123456789ab/chapters.json"
         )
         .is_err());
         assert!(validate_pointer(
-            "book_one",
             ".bob/ref-sources/books/book_two--0123456789ab/chapters.json"
         )
-        .is_err());
+        .is_ok());
         assert!(validate_stem("../outside").is_err());
     }
 
