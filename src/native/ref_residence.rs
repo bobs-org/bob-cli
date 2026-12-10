@@ -130,7 +130,7 @@ pub(crate) fn plan_residence_updates(
         let route = route_of(&task.dest_path);
         if !is_root_note(&task.dest_path) {
             report.warnings.push(format!(
-                "reference {stem}: destination {route} is not a root note; leaving parent: for the scan to repair",
+                "reference {stem}: destination {route} is not a vault-root file; leaving parent: for the scan to repair",
                 stem = ref_note_stem(target, snapshot_notes, postimages),
                 route = display_route(&task.dest_path),
             ));
@@ -1150,7 +1150,7 @@ mod tests {
         assert!(report.updates.is_empty());
         assert_eq!(report.warnings.len(), 1);
         assert!(
-            report.warnings[0].contains("not a root note"),
+            report.warnings[0].contains("not a vault-root file"),
             "{}",
             report.warnings[0]
         );

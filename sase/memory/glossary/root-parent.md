@@ -6,10 +6,9 @@ A task's root parent is derived at read time from its note chain, unless its
 explicit `[root:: NOTE]` field names the note where Bob should begin that walk.
 The field is reporting-only: it attributes Pomodoro time and task metrics as if
 the checkbox lived in the named note, while the checkbox stays in its original
-file. Archive and reference wrappers are walked through. An area at any depth,
-a project marked `root: true`, or the outermost project names itself as the root;
-a subproject without `root: true` groups under its nearest root project, or the
-outermost project when none is marked. A missing, invalid, or duplicate root
+file. Archive and reference wrappers are walked through. The root parent is the
+first [[root-note]] on the walk, starting at the task's own note (or at the note
+its `[root::]` field names). A missing, invalid, or duplicate root
 field falls back to the task's own note. A walk with no area or project is
 `@unfiled`; unlinked Pomodoros remain `@unlinked`. The synthetic `GTD` bucket
 (`@daily`) and named review buckets are retired. Daily review time is the time

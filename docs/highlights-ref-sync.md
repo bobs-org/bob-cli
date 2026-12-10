@@ -2264,9 +2264,9 @@ append-at-end behavior; this command does not create a `## Tasks` section on
 the routed note. Route names must match
 `@([A-Za-z0-9][A-Za-z0-9_-]*)`; tokens with punctuation, dots, slashes, empty
 names, or path traversal content are ordinary task text. Routed target notes
-must already exist and must not be directories, because new root notes need
-explicit frontmatter that this command cannot infer. For example, `@alice`
-creates this line in `~/bob/alice.md`:
+must already exist and must not be directories, because new vault-root files
+need explicit frontmatter that this command cannot infer. For example,
+`@alice` creates this line in `~/bob/alice.md`:
 
 ```md
 - [ ] #task Send the quote to Alice [[ref/books/example#^h-2b91f0a4c7de|🔖]] [h:: 9b31c4a0...] [created::2026-06-07]
@@ -2619,8 +2619,8 @@ The sync model is deliberately asymmetric:
 - Highlights, highlight comments, and standalone non-marker notes are PDF or
   sidecar to reference note only.
 - Annotation-created `#task` bullets land in the v1 reference note, the v2
-  reading task's residence (or `mac_inbox`), or an explicit `@name` root note,
-  and do not sync completion state back to the PDF marker.
+  reading task's residence (or `mac_inbox`), or an explicit `@name` vault-root
+  file, and do not sync completion state back to the PDF marker.
 - Edits inside the managed `<!-- highlights:begin -->` region in Obsidian may be
   overwritten.
 

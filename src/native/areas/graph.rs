@@ -351,7 +351,7 @@ fn resolve_edge(
             current,
             "area_parent_unresolved",
             line,
-            "parent does not resolve to the root note or an area note",
+            "parent does not resolve to the vault root (`root.md`) or an area note",
         ));
         return ParentEdge {
             parent: None,

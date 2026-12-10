@@ -946,7 +946,7 @@ rows; see [Route scope expansion](#route-scope-expansion) below.
 
 With the caret in a `route_scope` span, `bob capture-complete` answers in the
 `route` context from that kind's domain: albums are `capture-targets` record
-rows, notebooks are notebook rows, and prose is root notes whose snapshot
+rows, notebooks are notebook rows, and prose is vault-root files whose snapshot
 types are prose or legacy article. The four task-home kinds filter the
 `capture-targets` area, project, and inbox rows, so terminal projects stay
 out. Kinds 4 and 5 split the task homes by role; kinds 6 and 7 split them by
@@ -2794,7 +2794,7 @@ choose the merge target; see [Moving and merging tasks with
 depends on the task at `note.md` / `^block-id`". It adds a plain task
 dependency link (normally `[[note#^block-id]]`) to the dependent's managed
 `⛓️ **DEPENDS ON:**` child line (see `docs/task-dependencies.md`). The note
-is a vault-relative identity, not a capture destination: simple root notes
+is a vault-relative identity, not a capture destination: simple vault-root files
 use `&foo:bar`, nested notes use `&projects/foo:bar`, and notes with
 whitespace or reserved punctuation use a quoted component such as
 `&"Shopping List":bar` (inside quotes only `\"` and `\\` are escapes; case
@@ -3941,7 +3941,7 @@ Complete-label fields (`relation_completes[]`, `complete_effect`,
 A capture item that is exactly `!note:block-id` marks that existing open
 task Done, without closing a Pomodoro. The token names the task with the
 same vault-wide note locator `&note:block-id` uses, so `!` and `&` share
-one lexer, one resolver, and one replacement formatter: simple root notes
+one lexer, one resolver, and one replacement formatter: simple vault-root files
 use `!foo:bar`, nested notes use `!projects/foo:bar`, and notes with
 whitespace or reserved punctuation use a quoted component such as
 `!"Shopping List":milk` (inside quotes only `\"` and `\\` are escapes).
@@ -7056,7 +7056,7 @@ valid Pomodoro-linked task naming the Pomodoro `BUGS+`.
 The filename is `<route>_<block-id with every '-' replaced by '_'>.md` at
 the vault root. The route arrives lower-cased from the marker parser; the
 block ID keeps its authored case. `parent` is `"[[<route>]]"` — every capture
-route is a vault-root note, so the `[[path|basename]]` form never applies.
+route is a vault-root file, so the `[[path|basename]]` form never applies.
 `created` uses the `YYYY-MM-DDTHH:mm:ss±ZZZZ` shape the template's
 `tp.file.creation_date` writes, controlled by `BOB_NOW` like every other
 capture date.
@@ -12248,7 +12248,7 @@ of `inbox`; reference drafts hide these rows only while the `@` query is empty.
 filenames must already be lowercase and may contain only ASCII letters,
 digits, `_`, and `-`. Area and project classification comes from YAML
 frontmatter `type: "[[area]]"` or `type: "[[project]]"`; the equivalent bare
-values are also accepted. Notebook rows come from root notes with
+values are also accepted. Notebook rows come from vault-root files with
 `type: "[[notebook]]"` and add `title`, `breadcrumb`, and optional `summary` and `owner`.
 Nested notes, projects whose status is `done`,
 `canceled`, or `cancelled` (case-insensitively), and other note types are
@@ -12561,7 +12561,7 @@ every unrelated byte, and replaces the note with one same-directory temporary
 file rename. The write is observable only after that rename completes.
 `--dry-run` returns the same success shape without writing.
 
-`--route` names a routable root note. `--note-path` names the exact
+`--route` names a routable vault-root file. `--note-path` names the exact
 vault-relative path of any task- or note-bearing note, so nested, case-sensitive, and
 quoted paths round-trip exactly without the lowercasing route parser; the two
 flags are mutually exclusive. `--allow-closed` additionally permits

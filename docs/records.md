@@ -9,7 +9,7 @@ A record note represents one durable thing, such as a restaurant, podcast, show,
 or movie. Canonical records use `type: "[[record]]"` with
 `parent: "[[<album>]]"`; `record.noun` names the kind and the legacy type
 spelling (`[[restaurant]]`) warns as `record_type_legacy`. An **album** is a
-vault-root note that owns one kind: its stem is the folder and capture route
+vault-root file that owns one kind: its stem is the folder and capture route
 (`eat.md` owns `eat/` and `@eat/`). Album schemas route every record consumer
 through the effective vault (`--bob-dir`/`-b` wins over `BOB_DIR`). A leftover
 `records:` key in host configuration is ignored; albums are the only source of

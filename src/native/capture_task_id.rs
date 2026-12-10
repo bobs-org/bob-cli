@@ -83,7 +83,7 @@ grammar, block-ID grammar, task and note scans, and duplicate-ID rules as \
 have an ID; the selected note must be an eligible note bullet and must not \
 already have an ID. An ID already used anywhere in the target note \
 is rejected, including non-task anchors, headings, and plain bullets.\n\n\
-Use --route for a routable root note, or --note-path for the exact \
+Use --route for a routable vault-root file, or --note-path for the exact \
 vault-relative path of any task- or note-bearing note (nested, case-sensitive, \
 or quoted paths round-trip exactly; the lowercasing route parser is \
 never consulted). --allow-closed additionally permits Done/Cancelled \

@@ -1009,7 +1009,7 @@ exit 2 for usage (including `invalid_pomodoro_name`).
 | `ambiguous_reading_task` | Several open reading tasks claim the reference |
 | `v1_reading_task` | The task is an in-note v1 `^ref` tracker |
 | `reading_task_closed` | The task is archived, read, or abandoned |
-| `reading_task_unroutable` | The task's residence is not a root note |
+| `reading_task_unroutable` | The task's residence is not a vault-root file |
 | `book_blocked` | A book's open chapters are all blocked, or its current chapter cannot be planned |
 | `no_daily_note` | Today's daily note does not exist |
 | `no_pomodoros_section` | The daily note has no Pomodoros section |

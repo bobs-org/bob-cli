@@ -4,8 +4,8 @@ aliases:
   - vault root card
 ---
 
-The [[property-card]] for the vault's one root note, `root.md` at the vault
-root (formerly `org.md`), where every `parent:` chain ends. Like the
+The [[property-card]] for the vault root, `root.md` (formerly `org.md`),
+where every `parent:` chain ends. Like the
 [[bank-card]]'s hub, it is identified by its exact path, never by a `type:`.
 It is untyped, parentless, and taskless, and a stray `type:` never hands it
 to another card. A medallion tile bearing a tree, ringed by one arc per
@@ -27,8 +27,8 @@ cabinet pick, `--` toggles Properties when it is the only rung, `=` focuses
 `summary`, and `+` opens the Property Editor. Painting reads local
 metadata, confirmed source, and cached reports, and never writes or spawns
 bob. Missing data stays absent, never zero, and uncertain evidence restores
-native Properties. Not a [[root-parent]], a `root: true` project or its ROOT
-pill, a `[root:: NOTE]` field, the `area.md` type note, or `dash.md`. See
-`docs/reference/plugins/root-card.md`,
+native Properties. Not a [[root-note]], a [[root-parent]], a `root: true`
+project or its ROOT pill, a `[root:: NOTE]` field, the `area.md` type note,
+or `dash.md`. See `docs/reference/plugins/root-card.md`,
 [[decisions:vault-root-is-path-canonical]], and
 [[decisions:areas-hang-from-the-vault-root]].

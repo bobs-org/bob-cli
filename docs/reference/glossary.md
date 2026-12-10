@@ -680,7 +680,7 @@ rows qualify. Its `[root:: NOTE]` attributes meeting time to an area or
 project, and a Pomodoro Task Link under the daily note's ledger records the
 session. `#off`, `#on`, or an inherited area/project `offclock:` through
 `[root::]` decides whether the session that links it is an
-[Off-Clock Pomodoro](#off-clock-pomodoro), so its `[root::]` attributes those minutes. A synced MEET Event Task can match a root note's `offclock_types` list.
+[Off-Clock Pomodoro](#off-clock-pomodoro), so its `[root::]` attributes those minutes. A synced MEET Event Task can match an `offclock_types` list on its `[root::]` walk.
 On timed close, Bob compares the span with the session's start and
 close times: a meeting that ended inside is completed, one still running
 stays In Progress and carried, and one not started or ended before the
@@ -826,21 +826,16 @@ card instead of stamping; see [Task Decay Is One Ladder](../develop/decisions.md
 
 ### Leaf Project {#leaf-project}
 
-# Leaf Project
-
-*Requested · project*
-
-A [Project Note](#project-note) that is not its own [Root Parent](#root-parent), meaning a sub-project
-at any depth whose `parent` walk meets another project before any
-[Area Note](#area-note) and that does not set `root: true` itself. A
-[Top-Level Project](#top-level-project), a `root: true` project, and an orphan project (nothing
-above it) are roots, never leaves. "Leaf" names the reporting role, not tree
-position: a leaf project may have sub-projects. Leafness is derived from the
-note tree at gesture time, never stored, and a task's `[root::]` field never
-changes it. Closing the task behind a leaf project's last live
-[Task Link](#task-link) in today's Pomodoros offers the project's ready tasks as
-keep-moving [Successor Offer](#successor-offer)s, which are never dependents (see
-`docs/task-dependencies.md` §12.15).
+A [Project Note](#project-note) that is not a [Root Note](#root-note), meaning a sub-project at any depth
+whose `parent` walk meets another project before any [Area Note](#area-note) and that does not
+set `root: true` itself, so its [Root Parent](#root-parent) is another note. A
+[Top-Level Project](#top-level-project), a `root: true` project, and an orphan project (nothing above
+it) are root notes, never leaves. "Leaf" names the reporting role, not tree position:
+a leaf project may have sub-projects. Leafness is derived from the note tree at
+gesture time, never stored, and a task's `[root::]` field never changes it. Closing
+the task behind a leaf project's last live [Task Link](#task-link) in today's Pomodoros offers
+the project's ready tasks as keep-moving [Successor Offer](#successor-offer)s, which are never
+dependents (see `docs/task-dependencies.md` §12.15).
 
 ### Link Walk {#link-walk}
 
@@ -1496,8 +1491,8 @@ without that tag remain recognized. Follow-up tasks track separate work. See
 
 *Aliases: vault root card.*
 
-The [Property Card](#property-card) for the vault's one root note, `root.md` at the vault
-root (formerly `org.md`), where every `parent:` chain ends. Like the
+The [Property Card](#property-card) for the vault root, `root.md` (formerly `org.md`),
+where every `parent:` chain ends. Like the
 [Bank Card](#bank-card)'s hub, it is identified by its exact path, never by a `type:`.
 It is untyped, parentless, and taskless, and a stray `type:` never hands it
 to another card. A medallion tile bearing a tree, ringed by one arc per
@@ -1519,11 +1514,23 @@ cabinet pick, `--` toggles Properties when it is the only rung, `=` focuses
 `summary`, and `+` opens the Property Editor. Painting reads local
 metadata, confirmed source, and cached reports, and never writes or spawns
 bob. Missing data stays absent, never zero, and uncertain evidence restores
-native Properties. Not a [Root Parent](#root-parent), a `root: true` project or its ROOT
-pill, a `[root:: NOTE]` field, the `area.md` type note, or `dash.md`. See
-`docs/reference/plugins/root-card.md`,
+native Properties. Not a [Root Note](#root-note), a [Root Parent](#root-parent), a `root: true`
+project or its ROOT pill, a `[root:: NOTE]` field, the `area.md` type note,
+or `dash.md`. See `docs/reference/plugins/root-card.md`,
 [Vault Root Is Path Canonical](../develop/decisions.md#vault-root-is-path-canonical), and
 [Areas Hang From The Vault Root](../develop/decisions.md#areas-hang-from-the-vault-root).
+
+### Root Note {#root-note}
+
+An [Area Note](#area-note) at any depth (the inboxes included), or a [Project Note](#project-note) that
+reports for itself: one marked `root: true`, a [Top-Level Project](#top-level-project), or an orphan
+project with nothing above it. These are the homes Bob reports by. Every root note is
+its own [Root Parent](#root-parent). Being a root note is a role derived from the note tree at read
+time and never stored; only `root: true` is authored. Area and project notes split
+exactly into root notes and [Leaf Project](#leaf-project)s, and a `root` [Route Scope](#route-scope) (`@5`)
+lists the open ones. Not `root.md`, the vault root (see [Root Card](#root-card)); not a file in
+the vault-root directory (a "vault-root file"); not the note a task's `[root:: NOTE]`
+override names; and not only the projects that wear the ROOT pill.
 
 ### Root Parent {#root-parent}
 
@@ -1531,10 +1538,9 @@ A task's root parent is derived at read time from its note chain, unless its
 explicit `[root:: NOTE]` field names the note where Bob should begin that walk.
 The field is reporting-only: it attributes Pomodoro time and task metrics as if
 the checkbox lived in the named note, while the checkbox stays in its original
-file. Archive and reference wrappers are walked through. An area at any depth,
-a project marked `root: true`, or the outermost project names itself as the root;
-a subproject without `root: true` groups under its nearest root project, or the
-outermost project when none is marked. A missing, invalid, or duplicate root
+file. Archive and reference wrappers are walked through. The root parent is the
+first [Root Note](#root-note) on the walk, starting at the task's own note (or at the note
+its `[root::]` field names). A missing, invalid, or duplicate root
 field falls back to the task's own note. A walk with no area or project is
 `@unfiled`; unlinked Pomodoros remain `@unlinked`. The synthetic `GTD` bucket
 (`@daily`) and named review buckets are retired. Daily review time is the time
@@ -1573,22 +1579,32 @@ before rollout leave no entries. See [Task Decay Is One Ladder](../develop/decis
 
 ### Route Scope {#route-scope}
 
-*Aliases: scope digit.*
+*Aliases: capture type filter, digit scope, scope digit.*
 
 A configured `@<digit>` token in an ordinary [Capture](#capture) route slot that narrows the
-route menu to one note kind. `capture.route_scopes` maps single digits `1`–`9` to
-`album`, `notebook`, or `prose`; with `1: album`, `@1` lists only [Album Note](#album-note)
-routes, a notebook digit lists only [Notebook](#notebook) routes, and a prose digit lists only
-root [Prose Note](#prose-note) routes (accepting one inserts `stem#` and opens its section menu).
-A digit is a scope only when it is configured and the next character is not a digit,
-so `@10` and `@2024` stay ordinary routes; `@@`, `x@2`, and `@route:id` are never
-scopes. A scope is not a destination: `bob capture` refuses an unresolved one
-(`route_scope_unresolved`) with zero writes, so pick a row from its menu, or use
-`--route` for a literal digit-leading route. With `capture.route_scope_expand:
-unique`, a query that word-boundary matches exactly one stem expands at once (`@1z` →
-`@sase_blog_zettel/`), per [Route Scopes Expand Unique Word-Boundary Matches](../develop/decisions.md#route-scopes-expand-unique-word-boundary-matches).
-Typing `.` at an empty item start reaches a scope through the existing
-[Capture Alias](#capture-alias) (`.1z`). See bob-cli `docs/capture.md` "Route scopes".
+route menu to one kind of destination; it is not a [Task Type](#task-type) lead (`#fix`), and it
+never creates a project or note. Digits live only in config: `capture.route_scopes`
+maps `1`–`9` to a closed set of seven kinds. The note kinds `album`, `notebook`, and
+`prose` list [Album Note](#album-note), [Notebook](#notebook), and vault-root [Prose Note](#prose-note) routes; the
+task-home kinds `leaf`, `root`, `project`, and `area` list open [Leaf Project](#leaf-project)s, open
+[Root Note](#root-note)s, open [Project Note](#project-note)s, and [Area Note](#area-note)s (inboxes included). With the
+conventional `1`–`7` mapping, `@1`–`@3` and `@4`–`@7` differ only in their domains:
+`@4`|`@5` split the task homes by role and `@6`|`@7` split them by type, so each home
+sits in exactly one menu of each pair. A digit is a scope only when it is configured
+and the next character is not a digit, so `@10` and `@2024` stay ordinary routes; `@@`,
+`x@2`, and `@route:id` are never scopes. The parser reports a `route_scope` span with
+`needs: ["route"]`. A scope is not a destination: `bob capture` refuses an unresolved
+one (`route_scope_unresolved`) with zero writes, so pick a row from its menu, or use
+`--route` for a literal digit-leading route. Rows match by rule B: a query matches when
+it prefixes the stem or one of its `_`/`-` segments, and uniqueness counts the scope's
+full domain, not the visible rows. Expansion is opt-in: with
+`capture.route_scope_expand: unique`, Bob may expand a provably unique match at once
+(`@1z` → `@sase_blog_zettel/`), per
+[Route Scopes Expand Unique Word-Boundary Matches](../develop/decisions.md#route-scopes-expand-unique-word-boundary-matches). Bob owns the grammar,
+domains, matching, and expansion; Bob Mac Capture is a thin client that renders what
+`bob capture-complete` returns. Typing `.` at an empty item start reaches a scope
+through the existing [Capture Alias](#capture-alias) (`.1z`). See bob-cli `docs/capture.md` "Route
+scopes".
 
 ### Schedule Log {#schedule-log}
 
@@ -1932,10 +1948,10 @@ task. A task's selected bullet becomes a live task-link stub, and each new task 
 generated mention back-link; a section bullet has no owning task to mention. Split does
 not write a `split from` relation. Use `bob task split` or Ctrl+Shift+T. On a task line,
 Ctrl+Shift+T opens a Tab-mark picker; on a drawer title, it scopes the picker to that
-drawer. A daily-note task sends new tasks to its root note's `## Tasks` intake, or the
-default inbox when it has no root; cross-note writes have a guarded Undo notice. See
-`docs/task-split.md` for the contract and exact edits. This creates task identities,
-distinct from splitting one [Pomodoro](#pomodoro) session's time record.
+drawer. A daily-note task sends new tasks to its `[root::]` note's `## Tasks` intake
+(see [Root Parent](#root-parent)), or the default inbox when it has no root; cross-note writes have
+a guarded Undo notice. See `docs/task-split.md` for the contract and exact edits. This
+creates task identities, distinct from splitting one [Pomodoro](#pomodoro) session's time record.
 
 ### Task Successor {#task-successor}
 
@@ -2000,12 +2016,12 @@ an Obsidian appearance theme.
 *Aliases: top project.*
 
 A [Project Note](#project-note) whose `parent` walk reaches an [Area Note](#area-note) before any
-other project — normally its `parent` is an area, and a sub-area counts. A
-project under another project is a sub-project at any depth and reports
-under the top-level project above it, unless it — or a project between
-them — sets `root: true`. It is the project grain of
-[Root Parent](#root-parent) reporting: working time groups by root parent, never by
-leaf project. "Top" is never folder depth, size, or status; see
+other project — normally its `parent` is an area, and a sub-area counts.
+Every top-level project is a [Root Note](#root-note). A project under another project
+is a sub-project at any depth and reports under the top-level project above
+it, unless it — or a project between them — sets `root: true`. It is the
+project grain of [Root Parent](#root-parent) reporting: working time groups by root
+parent, never by leaf project. "Top" is never folder depth, size, or status; see
 `docs/pomodoro-homes.md`.
 
 ### Track Card {#track-card}

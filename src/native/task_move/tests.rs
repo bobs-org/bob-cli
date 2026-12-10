@@ -2463,7 +2463,7 @@ fn residence_rule_warns_and_skips_for_a_nested_destination() {
     assert!(result.ref_parents.is_empty());
     assert_eq!(result.warnings.len(), 1);
     assert!(
-        result.warnings[0].contains("not a root note"),
+        result.warnings[0].contains("not a vault-root file"),
         "{}",
         result.warnings[0]
     );

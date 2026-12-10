@@ -36,15 +36,16 @@ Note Capture (project capture, project-note capture); Project Task (prj task); P
 Card (card family); Prose Card (prose title card); Prose Note (prose note, article
 note); Record Card (record sheet); Record Link; Record Note; Ref Card (reference card,
 ref title card); Ref Panel (Bob Refs, refs panel); Reference Note (ref note); Reference
-Task (ref task); Root Card (vault root card); Root Parent; Rotten Log (keep log); Route
-Scope (scope digit); Schedule Log; Snoozed Task (snooze, snoozed row, later-today task);
-Stats Dash (dash\_stats); Stats Strip (period strip, week strip, quarter strip, year
-strip); Successor Offer; Task Decay (decay, decay ladder, decay card, step down); Task
-Dependency Link (task dep link, dep link); Task Drawer (drawer); Task Freshness
-(freshness); Task Link (task block link); Task Mention (mention, text mention); Task
-Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task Requirement (req,
-task req); Task Split; Task Successor (successor); Task Type (type, theme, pomodoro
-theme, pomodoro-theme); Top-Level Project (top project); Track Card (track title card);
-Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
+Task (ref task); Root Card (vault root card); Root Note; Root Parent; Rotten Log (keep
+log); Route Scope (capture type filter, digit scope, scope digit); Schedule Log; Snoozed
+Task (snooze, snoozed row, later-today task); Stats Dash (dash\_stats); Stats Strip
+(period strip, week strip, quarter strip, year strip); Successor Offer; Task Decay
+(decay, decay ladder, decay card, step down); Task Dependency Link (task dep link, dep
+link); Task Drawer (drawer); Task Freshness (freshness); Task Link (task block link);
+Task Mention (mention, text mention); Task Merge; Task Relation (relation, LINKS line,
+LINKED FROM line); Task Requirement (req, task req); Task Split; Task Successor
+(successor); Task Type (type, theme, pomodoro theme, pomodoro-theme); Top-Level Project
+(top project); Track Card (track title card); Walker Footer (walk footer, lane footer,
+links footer, bank footer); Work Log
 
 <!-- /sase:strands -->

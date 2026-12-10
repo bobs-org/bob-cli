@@ -1444,7 +1444,7 @@ names the note (`[[20261009#^id]]`), never the bare `[[#^id]]`. Rust
 uses `task_dependencies::format::canonical_link` with the same
 `NoteIndex` capture uses for `&` dependency links. That index covers
 every eligible Markdown note the discovery walks — task-bearing or
-prose-only, including untyped root notes, nested folders, ref notes,
+prose-only, including untyped vault-root files, nested folders, ref notes,
 terminal projects, daily notes, hidden tasks, and
 completed/cancelled/archive history, excluding dot-directories,
 `_templates`, `_generated`, `_conflicts`, and the other
@@ -3659,7 +3659,7 @@ surface that owns them, not the pure rule engines.
 ### 12.20 Note pull offers
 
 A complete, lone `@route` capture item is an explicit request to inspect the
-root note `<route>.md` and offer its eligible tasks through the existing
+vault-root file `<route>.md` and offer its eligible tasks through the existing
 Pull-In protocol. It has **no predecessor**: a note pull is not a completion
 or recovery event, and its rows ride the successor-offer protocol only for
 numbering, keys, selection, and atomic writes. It does not use a new picker.
