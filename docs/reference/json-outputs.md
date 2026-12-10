@@ -62,18 +62,18 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob capture-templates delete` | `-f json` | Removed entries plus remaining count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 | `bob capture-templates clear` | `-f json` | Cleared count | `schema_version: 1` | [Capture](../capture.md#saved-templates) |
 
-New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text` with
-newlines reconstructs bytes. Existing-block edits use `task_blocks`,
+New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
+rebuilds bytes. Existing-block edits use `task_blocks`,
 `pomodoro_blocks`, or `section_blocks`.
 Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
-`clip` aggregates them. A clipboard read adds batch-level `clip_sha256`.
+`clip` aggregates them. A clipboard read adds `clip_sha256`.
 See [capture output](../capture.md#input-stdin-and-json-output).
 
-Only real captures that offer, write, or move a Gap Note add `gap_note`
+Only real Gap Note captures add `gap_note`
 (`threshold_minutes`, `offer`, `written`, plus `moved` when non-empty);
-both nullable keys are present. `moved[]` carries `from`, `at`, `text`,
+both nullable keys stay. `moved[]` carries `from`, `at`, `text`,
 `line`, `start`, `end`, `minutes`, and `open`. Line numbers reflect final
-block ordering, including in dry runs.
+block ordering, including dry runs.
 Body-free Gmail previews follow the [Gmail-link contract](../capture.md#gmail-links).
 
 ### Capture snooze {#capture-snooze}

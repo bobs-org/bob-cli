@@ -21,6 +21,8 @@ use super::{
     },
     records::{context::RecordContext, RecordCatalog},
     style::{display_width, pad_right, Styler},
+    task_complete::successors::is_inbox_note,
+    vault_links::NoteIndex,
 };
 
 const COMMAND_NAME: &str = "bob capture-targets";
@@ -458,6 +460,7 @@ fn scan_task_bearing_targets_inner(
         }
     };
     let snapshot = snapshot_for_cache_policy(bob_dir, cache_policy);
+    let index = snapshot.index();
     let mut report = CaptureTargetsReport {
         targets: vec![inbox_target_from_snapshot(&snapshot)],
         warnings: Vec::new(),
@@ -471,6 +474,7 @@ fn scan_task_bearing_targets_inner(
             bob_dir,
             entry,
             &snapshot,
+            &index,
             &mut report,
             &mut areas,
             &mut projects,
@@ -494,6 +498,7 @@ fn scan_task_bearing_root_entry(
     root: &Path,
     entry: fs::DirEntry,
     snapshot: &VaultSnapshot,
+    index: &NoteIndex,
     report: &mut CaptureTargetsReport,
     areas: &mut Vec<CaptureTarget>,
     projects: &mut Vec<CaptureTarget>,
@@ -529,6 +534,7 @@ fn scan_task_bearing_root_entry(
 
     if let Some(file) = snapshot.files.get(&relative_path) {
         let facts = &file.lite;
+        let contents = file.contents.as_deref().unwrap_or(&file.header);
         if facts.has_area {
             push_alias_warnings(
                 report,
@@ -543,6 +549,9 @@ fn scan_task_bearing_root_entry(
                     facts.project_name_aliases.clone(),
                 ),
                 parent_route_from_raw(facts.parent_raw.as_deref()),
+                &relative_path,
+                contents,
+                index,
             ));
             return;
         }
@@ -562,6 +571,9 @@ fn scan_task_bearing_root_entry(
                 facts.project_name_aliases.clone(),
             ),
             parent_route_from_raw(facts.parent_raw.as_deref()),
+            &relative_path,
+            contents,
+            index,
         ));
         return;
     }
@@ -593,6 +605,9 @@ fn scan_task_bearing_root_entry(
         areas.push(with_parent(
             target_from_route(route, CaptureTargetKind::Area, None, aliases),
             parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
+            &relative_path,
+            &contents,
+            index,
         ));
         return;
     }
@@ -617,6 +632,9 @@ fn scan_task_bearing_root_entry(
             aliases,
         ),
         parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
+        &relative_path,
+        &contents,
+        index,
     ));
 }
 
@@ -640,6 +658,7 @@ fn scan_capture_targets_from_snapshot(
     snapshot: &VaultSnapshot,
     context: &RecordContext,
 ) -> (CaptureTargetsReport, Vec<String>) {
+    let index = snapshot.index();
     let mut report = CaptureTargetsReport {
         targets: vec![inbox_target_from_snapshot(snapshot)],
         warnings: Vec::new(),
@@ -655,6 +674,7 @@ fn scan_capture_targets_from_snapshot(
             bob_dir,
             entry,
             snapshot,
+            &index,
             &mut report,
             &mut areas,
             &mut projects,
@@ -738,6 +758,7 @@ fn scan_root_entry(
     root: &Path,
     entry: fs::DirEntry,
     snapshot: &VaultSnapshot,
+    index: &NoteIndex,
     report: &mut CaptureTargetsReport,
     areas: &mut Vec<CaptureTarget>,
     projects: &mut Vec<CaptureTarget>,
@@ -774,6 +795,7 @@ fn scan_root_entry(
 
     if let Some(file) = snapshot.files.get(&relative_path) {
         let facts = &file.lite;
+        let contents = file.contents.as_deref().unwrap_or(&file.header);
         if facts.has_notebook {
             notebook_routes.push(route.clone());
         }
@@ -791,6 +813,9 @@ fn scan_root_entry(
                     facts.project_name_aliases.clone(),
                 ),
                 parent_route_from_raw(facts.parent_raw.as_deref()),
+                &relative_path,
+                contents,
+                index,
             ));
             return;
         }
@@ -810,6 +835,9 @@ fn scan_root_entry(
                 facts.project_name_aliases.clone(),
             ),
             parent_route_from_raw(facts.parent_raw.as_deref()),
+            &relative_path,
+            contents,
+            index,
         ));
         return;
     }
@@ -842,6 +870,9 @@ fn scan_root_entry(
         areas.push(with_parent(
             target_from_route(route, CaptureTargetKind::Area, None, aliases),
             parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
+            &relative_path,
+            &contents,
+            index,
         ));
         return;
     }
@@ -866,6 +897,9 @@ fn scan_root_entry(
             aliases,
         ),
         parent_route_from_raw(frontmatter_value(&frontmatter, "parent")),
+        &relative_path,
+        &contents,
+        index,
     ));
 }
 
@@ -959,22 +993,17 @@ fn parent_route_from_raw(raw: Option<&str>) -> Option<String> {
 fn with_parent(
     mut target: CaptureTarget,
     parent: Option<String>,
+    relative: &Path,
+    contents: &str,
+    index: &NoteIndex,
 ) -> CaptureTarget {
+    // Mirror `is_inbox_note` exactly: the synthetic default inbox is true,
+    // root `inbox.md` is true, and only direct area children whose parent
+    // canonically resolves to it are true. Projects, untyped notes, and
+    // area grandchildren are false, whatever their stem.
     target.is_inbox = match target.kind {
-        CaptureTargetKind::Area => {
-            matches!(
-                target.route.as_str(),
-                "inbox"
-                    | "mac_inbox"
-                    | "gkeep_inbox"
-                    | "gmail_inbox"
-                    | "meet_inbox"
-            ) || parent.as_deref() == Some("inbox")
-        }
         CaptureTargetKind::Inbox => true,
-        CaptureTargetKind::Project
-        | CaptureTargetKind::Record
-        | CaptureTargetKind::Notebook => false,
+        _ => is_inbox_note(relative, contents, index),
     };
     target.parent = parent;
     target
@@ -1915,6 +1944,177 @@ mod tests {
         assert_eq!(
             row["breadcrumb"],
             serde_json::json!(["dev", "Developer tools"])
+        );
+    }
+
+    #[test]
+    fn scan_is_inbox_matches_classifier_for_all_scanners() {
+        let temp = TempDir::new("bob-cli-capture-targets-inbox-parity");
+        // Five normal inboxes: root plus four area children of inbox.
+        write_file(&temp.path().join("inbox.md"), "---\ntype: [[area]]\n---\n");
+        write_file(
+            &temp.path().join("mac_inbox.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("gkeep_inbox.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("gmail_inbox.md"),
+            "---\ntype: [[area]]\nparent: inbox\n---\n",
+        );
+        write_file(
+            &temp.path().join("meet_inbox.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox.md]]\"\n---\n",
+        );
+        // Custom direct area child, project child, and area grandchild.
+        write_file(
+            &temp.path().join("custom_area.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("proj_child.md"),
+            "---\ntype: [[project]]\nstatus: wip\nparent: \"[[inbox]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("grandchild.md"),
+            "---\ntype: [[area]]\nparent: \"[[custom_area]]\"\n---\n",
+        );
+        // Familiar stem shape with missing/different parents stays false.
+        write_file(
+            &temp.path().join("noparent_area.md"),
+            "---\ntype: [[area]]\n---\n",
+        );
+        write_file(&temp.path().join("other.md"), "---\ntype: [[area]]\n---\n");
+        write_file(
+            &temp.path().join("stray.md"),
+            "---\ntype: [[area]]\nparent: \"[[other]]\"\n---\n",
+        );
+        // Supported parent link spellings all resolve to inbox.
+        write_file(
+            &temp.path().join("alias_spelling.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox|Inbox]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("section_spelling.md"),
+            "---\ntype: [[area]]\nparent: \"[[inbox#section]]\"\n---\n",
+        );
+        write_file(
+            &temp.path().join("upper_spelling.md"),
+            "---\ntype: [[area]]\nparent: \"[[INBOX]]\"\n---\n",
+        );
+
+        let reports = [
+            scan_capture_targets_inner(temp.path()),
+            scan_capture_targets_with_notebooks(temp.path()),
+            scan_capture_targets_read_only(temp.path()),
+            scan_capture_targets_with_notebooks_inner(
+                temp.path(),
+                SnapshotCachePolicy::ReadOnly,
+            ),
+            scan_task_bearing_targets_inner(
+                temp.path(),
+                SnapshotCachePolicy::Writable,
+            )
+            .0,
+        ];
+        // Completion variants share the same inbox facts.
+        let completion_reports = [
+            scan_capture_targets_for_completion(temp.path()),
+            scan_capture_targets_with_notebooks_for_completion(temp.path()),
+        ];
+
+        for report in reports.iter().chain(completion_reports.iter()) {
+            let by_route = report
+                .targets
+                .iter()
+                .map(|target| (target.route.as_str(), target.is_inbox))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            // Synthetic default inbox is always true.
+            assert_eq!(by_route.get("mac_inbox"), Some(&true));
+            // Root and direct area children are true.
+            for route in [
+                "inbox",
+                "gkeep_inbox",
+                "gmail_inbox",
+                "meet_inbox",
+                "custom_area",
+                "alias_spelling",
+                "section_spelling",
+                "upper_spelling",
+            ] {
+                assert_eq!(
+                    by_route.get(route),
+                    Some(&true),
+                    "route {route} should be inbox"
+                );
+            }
+            // Projects, grandchildren, and non-inbox parents are false.
+            for route in [
+                "proj_child",
+                "grandchild",
+                "noparent_area",
+                "other",
+                "stray",
+            ] {
+                assert_eq!(
+                    by_route.get(route),
+                    Some(&false),
+                    "route {route} should not be inbox"
+                );
+            }
+        }
+
+        // Parity against the classifier for every note on disk.
+        let snapshot = VaultSnapshot::load(temp.path());
+        let index = snapshot.index();
+        for (relative, file) in &snapshot.files {
+            let contents = file.contents.as_deref().unwrap_or(&file.header);
+            let expected = is_inbox_note(relative, contents, &index);
+            let route = relative
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            // mac_inbox.md is skipped in the scan; the synthetic default
+            // row carries its inbox fact.
+            if route == "mac_inbox" {
+                assert!(expected, "mac_inbox fixture should classify as inbox");
+                continue;
+            }
+            let report = scan_capture_targets_inner(temp.path());
+            if let Some(target) =
+                report.targets.iter().find(|target| target.route == route)
+            {
+                assert_eq!(target.is_inbox, expected, "parity for {route}");
+            } else {
+                assert!(
+                    !expected || file.lite.has_project || !file.lite.has_area,
+                    "missing target for inbox {route}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn familiar_inbox_stem_with_different_parent_is_not_inbox() {
+        let temp = TempDir::new("bob-cli-capture-targets-inbox-stray");
+        write_file(&temp.path().join("inbox.md"), "---\ntype: [[area]]\n---\n");
+        write_file(&temp.path().join("other.md"), "---\ntype: [[area]]\n---\n");
+        write_file(
+            &temp.path().join("gmail_inbox.md"),
+            "---\ntype: [[area]]\nparent: \"[[other]]\"\n---\n",
+        );
+        let report = scan_capture_targets_inner(temp.path());
+        let gmail = report
+            .targets
+            .iter()
+            .find(|target| target.route == "gmail_inbox")
+            .expect("gmail_inbox target");
+        assert!(
+            !gmail.is_inbox,
+            "familiar stem with non-inbox parent must be false"
         );
     }
 

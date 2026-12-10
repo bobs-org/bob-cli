@@ -179,6 +179,19 @@ struct DirectiveRequest<'a> {
     today: NaiveDate,
 }
 
+pub(super) fn is_reference_item(
+    item: &EditorItemParse,
+    raw_text: &str,
+    field: &CompletionField,
+    policy: Option<&UrlRoutingPolicy>,
+) -> bool {
+    item.mode == EditorMode::Ref
+        || item.spans.iter().any(|span| span.kind == SpanKind::RefUrl)
+        || policy.is_some_and(|policy| {
+            bare_url_reference(raw_text, field, item, policy)
+        })
+}
+
 fn stage_one_candidates(
     request: &DirectiveRequest<'_>,
 ) -> Vec<DirectiveCandidate> {
@@ -189,16 +202,12 @@ fn stage_one_candidates(
             .and_then(|config| config.listen_command().map(str::to_string))
             .is_some();
     let is_reference = request.item.is_some_and(|item| {
-        item.mode == EditorMode::Ref
-            || item.spans.iter().any(|span| span.kind == SpanKind::RefUrl)
-            || request.reference_policy.is_some_and(|policy| {
-                bare_url_reference(
-                    request.raw_text,
-                    request.field,
-                    item,
-                    policy,
-                )
-            })
+        is_reference_item(
+            item,
+            request.raw_text,
+            request.field,
+            request.reference_policy,
+        )
     });
     let notebook_create = request.item.and_then(|item| {
         notebook_create_offer(

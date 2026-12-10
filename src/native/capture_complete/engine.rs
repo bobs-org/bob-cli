@@ -684,15 +684,12 @@ fn build_result_inner(
     let (mut candidates, mut warnings) = match field.context {
         CompletionContext::Route => {
             let reference_item = editor_item.as_ref().is_some_and(|item| {
-                item.mode == capture_language::EditorMode::Ref
-                    || item.spans.iter().any(|span| {
-                        span.kind == capture_language::SpanKind::RefUrl
-                    })
-                    || editor_options.url_routing.is_some_and(|policy| {
-                        super::directives::bare_url_reference(
-                            raw_text, &field, item, policy,
-                        )
-                    })
+                super::directives::is_reference_item(
+                    item,
+                    raw_text,
+                    &field,
+                    editor_options.url_routing,
+                )
             });
             (
                 route_candidates(bob_dir, &field.query, reference_item)?,

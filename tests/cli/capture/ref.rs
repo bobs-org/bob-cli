@@ -1,8 +1,8 @@
-//! Reference items: bare links queue for the reading queue (phase capture).
+//! Reference items: bare links refuse without a named parent.
 //!
 //! Routing is on by default (`bob_command()` points at a missing config
-//! file, which gives the defaults): a lone bare URL becomes `kind: ref`
-//! with `placement: queued`, a staged spool job, and no vault write.
+//! file, which gives the defaults): a lone bare URL refuses with
+//! `ref_parent_required`, and no job is staged or written.
 //! Every test isolates `XDG_STATE_HOME`, so the spool is inspectable.
 
 use crate::highlights::fake_clip::{failure_response, FakeClip};
