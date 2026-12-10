@@ -647,8 +647,12 @@ fn plan_classic_promotion(
         &id_map,
     );
 
-    let mapped =
-        map_promoted_anatomy(&repaired_fragment.contents, &created_date)?;
+    // Link repair turns same-note `[[#^id]]` entries into cross-note
+    // `[[parent#^id]]` ones, which changes their LINKED FROM sort rank;
+    // re-sort so a later reconcile has nothing to canonicalize.
+    let repaired_contents =
+        canonicalize_linked_from_lines(&repaired_fragment.contents);
+    let mapped = map_promoted_anatomy(&repaired_contents, &created_date)?;
     let dest_skeleton = replace_owner_with_fragment(
         &birth_plan.project_contents,
         &mapped.owner_fragment,
@@ -758,6 +762,13 @@ fn plan_classic_promotion(
         false,
     );
     postimages.insert(ref_path.clone(), ref_contents);
+    // Settle every staged note, as `bob task move` does: the cut parent's
+    // Tasks section needs its status groups and badge row recounted, so a
+    // later reconcile plans nothing note-local.
+    crate::native::task_settle::settle_plan_postimages(
+        &config.bob_dir,
+        &mut postimages,
+    );
 
     postimages.retain(|path, contents| {
         originals.get(path).map(String::as_str) != Some(contents.as_str())
@@ -2738,6 +2749,51 @@ fn owner_line_claims_reference(
         return false;
     };
     slash_path(&resolved) == slash_path(note_path)
+}
+
+/// Rewrite each accepted, non-canonical LINKED FROM line in `contents` to
+/// its canonical sorted form. Lines with duplicate entries, malformed
+/// lines, and every other line pass through unchanged (reconcile owns
+/// deduplication and repair).
+fn canonicalize_linked_from_lines(contents: &str) -> String {
+    use crate::native::task_relations::{
+        format::format_linked_from_line, parse::parse_linked_from_line,
+        LinkedFromLine,
+    };
+
+    let mut out = String::with_capacity(contents.len());
+    for raw in contents.split_inclusive('\n') {
+        let (line, ending) = match raw.strip_suffix("\r\n") {
+            Some(line) => (line, "\r\n"),
+            None => match raw.strip_suffix('\n') {
+                Some(line) => (line, "\n"),
+                None => (raw, ""),
+            },
+        };
+        let LinkedFromLine::Accepted {
+            entries,
+            canonical: false,
+        } = parse_linked_from_line(line)
+        else {
+            out.push_str(raw);
+            continue;
+        };
+        let display: Vec<(String, Option<String>)> = entries
+            .iter()
+            .map(|entry| (entry.canonical_text(), entry.storage_label()))
+            .collect();
+        let unique: BTreeSet<&String> =
+            display.iter().map(|(link, _)| link).collect();
+        if unique.len() != display.len() {
+            out.push_str(raw);
+            continue;
+        }
+        let indent_len =
+            line.len() - line.trim_start_matches([' ', '\t']).len();
+        out.push_str(&format_linked_from_line(&line[..indent_len], &display));
+        out.push_str(ending);
+    }
+    out
 }
 
 fn first_wiki_inner(line: &str) -> Option<&str> {

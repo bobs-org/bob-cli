@@ -1272,3 +1272,150 @@ fn whole_book_kept_scan_drains_classic_and_clears_pending() {
         "verified classic birth clears its pending intent"
     );
 }
+
+/// Seed a classic `-W` book, relate its reading task from its own parent
+/// and from a note that sorts before the parent, and settle that state.
+fn seed_related_classic_book(
+    temp: &TempDir,
+    vault: &Path,
+    daily: &Path,
+    fixture: &Path,
+    pandoc: &Path,
+) {
+    let initial = create_command(temp, vault, fixture, fixture, pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-W")
+        .env("BOB_DAY_FILE", daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("initial classic book create");
+    assert_success(&initial);
+    let parent_path = vault.join("sase.md");
+    let parent = fs::read_to_string(&parent_path).expect("classic parent");
+    let reading = parent
+        .lines()
+        .find(|line| line.contains("^ref-ideas"))
+        .unwrap_or_else(|| panic!("no classic reading task:\n{parent}"))
+        .to_string();
+    write_file(
+        &parent_path,
+        &format!(
+            "---\ntype: \"[[area]]\"\n---\n\n# Sase\n\n## Tasks\n\n{reading}\n- [ ] #task Find a book ^find-book\n\t- 🪢 **LINKS:** implemented by [[#^ref-ideas]]\n"
+        ),
+    );
+    write_file(
+        &vault.join("alpha.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Alpha\n\n## Tasks\n\n- [ ] #task Ask about the book ^ask-book\n\t- 🪢 **LINKS:** implemented by [[sase#^ref-ideas]]\n",
+    );
+    let settle = bob_command()
+        .args(["task", "reconcile"])
+        .arg("--bob-dir")
+        .arg(vault)
+        .env("BOB_DIR", vault)
+        .env("BOB_DAY_FILE", daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("settle classic relations");
+    assert_success(&settle);
+    git_in(vault, ["add", "-A"]);
+    git_in(vault, ["commit", "-q", "-m", "relate classic book"]);
+    git_in(vault, ["push", "-q", "origin", "master"]);
+    let settled = fs::read_to_string(&parent_path).expect("settled parent");
+    assert!(
+        settled.contains("[[#^find-book]] (implemented by)")
+            && settled.contains("[[alpha#^ask-book]] (implemented by)"),
+        "classic reading task must carry both LINKED FROM entries:\n{settled}"
+    );
+}
+
+#[test]
+fn classic_promotion_is_reconcile_clean_and_reads_as_a_book() {
+    let temp = TempDir::new("bob-cli-book-promotion-settled");
+    let (vault, _peer) = seed_synced_vault(&temp);
+    write_blocked_tasks_settings(&vault);
+    let daily = vault.join("2026/20261209.md");
+    write_file(&daily, "## Pomodoros\n\n- [ ] Current (0900-0930)\n");
+    let (fixture, pandoc) = create_fixture(&temp);
+    seed_related_classic_book(&temp, &vault, &daily, &fixture, &pandoc);
+    let chapters =
+        write_chapters(temp.path(), "chapters.txt", &["Alpha", "Beta"]);
+
+    let promote = create_command(&temp, &vault, &fixture, &fixture, &pandoc)
+        .arg("-t")
+        .arg("books")
+        .arg("-N")
+        .arg("ideas")
+        .arg("-f")
+        .arg("overwrite")
+        .arg("-c")
+        .arg(&chapters)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .output()
+        .expect("promote classic book");
+    assert_success(&promote);
+
+    // The promoted owner keeps the classic path link, re-sorts its LINKED
+    // FROM entries for their new cross-note spelling, and the cut parent's
+    // Tasks section is settled.
+    let project =
+        fs::read_to_string(vault.join("book_ideas.md")).expect("project");
+    assert!(
+        project.contains(
+            "🪢 **LINKED FROM:** [[alpha#^ask-book]] (implemented by) • [[sase#^find-book]] (implemented by)"
+        ),
+        "promoted LINKED FROM must be canonical:\n{project}"
+    );
+    let json = reconcile_dry_run_json(&vault, &daily, &temp);
+    for key in ["grouped_task_sections", "linked_from_line_updates"] {
+        assert_eq!(
+            json.get(key).and_then(|v| v.as_array()).map(|a| a.len()),
+            Some(0),
+            "{key} must be empty after a promotion:\n{}",
+            serde_json::to_string_pretty(&json).unwrap_or_default()
+        );
+    }
+
+    // Every book reader recognizes the promoted `^prj`.
+    let show = bob_command()
+        .args(["ref", "show", "ideas", "-f", "json", "-b"])
+        .arg(&vault)
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("ref show");
+    assert_success(&show);
+    let shown: serde_json::Value =
+        serde_json::from_str(stdout(&show).trim()).expect("ref show JSON");
+    assert_eq!(
+        shown
+            .pointer("/refs/0/book/project")
+            .and_then(|v| v.as_str()),
+        Some("book_ideas.md"),
+        "{}",
+        serde_json::to_string_pretty(&shown).unwrap_or_default()
+    );
+    let today = bob_command()
+        .args(["ref", "today", "ideas", "-d", "-f", "json", "-b"])
+        .arg(&vault)
+        .env("BOB_DIR", &vault)
+        .env("BOB_DAY_FILE", &daily)
+        .env("BOB_NOW", PINNED_NOW)
+        .env("XDG_STATE_HOME", temp.path().join("state"))
+        .output()
+        .expect("ref today");
+    assert_success(&today);
+    let planned: serde_json::Value =
+        serde_json::from_str(stdout(&today).trim()).expect("ref today JSON");
+    assert_eq!(
+        planned.pointer("/task/block_id").and_then(|v| v.as_str()),
+        Some("ch-alpha"),
+        "{}",
+        serde_json::to_string_pretty(&planned).unwrap_or_default()
+    );
+}

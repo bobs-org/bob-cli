@@ -151,7 +151,20 @@ fn prj_claims_ref(lines: &[&str], line_index: usize, ref_stem: &str) -> bool {
         return false;
     }
     first_wikilink_target(line)
-        .is_some_and(|target| target.eq_ignore_ascii_case(ref_stem))
+        .is_some_and(|target| wikilink_names_stem(&target, ref_stem))
+}
+
+/// Whether a wikilink target names the reference stem: a bare stem as
+/// births write it, or a vault path (`ref/books/<stem>`, with or without
+/// `.md`) as a promoted classic reading task keeps it.
+fn wikilink_names_stem(target: &str, ref_stem: &str) -> bool {
+    let normalized = target.replace('\\', "/");
+    let last = normalized.rsplit('/').next().unwrap_or(&normalized);
+    let stem = last
+        .strip_suffix(".md")
+        .or_else(|| last.strip_suffix(".MD"))
+        .unwrap_or(last);
+    stem.eq_ignore_ascii_case(ref_stem)
 }
 
 /// The target stem of the first `[[link]]` on a line: before any `|`
@@ -522,6 +535,29 @@ mod tests {
         let (_temp, vault) = vault(&project(' ', &[("ch-01", ' ', None)]));
         let facts = load_book_facts(&vault, "book_ideas.md", "other", None);
         assert!(facts.is_none(), "another ref's project is not this book");
+    }
+
+    #[test]
+    fn promoted_path_link_still_claims_the_book() {
+        // `-f overwrite` promotion keeps the classic reading task's
+        // vault-path link (`[[ref/books/<stem>|Title]]`) on the `^prj`.
+        let classic = project(' ', &[("ch-01", ' ', None)])
+            .replace("[[ideas]]", "Read [[ref/books/ideas|Ideas]]!");
+        let (_temp, vault) = vault(&classic);
+        let facts = load_book_facts(&vault, "book_ideas.md", REF_STEM, None)
+            .expect("a promoted ^prj with a path link is still the book");
+        assert_eq!(facts.chapters.len(), 1);
+        let suffixed =
+            classic.replace("ref/books/ideas|", "ref/books/ideas.md|");
+        assert!(
+            load(&vault, &suffixed).is_some(),
+            ".md suffix names the stem"
+        );
+        let other = classic.replace("ref/books/ideas|", "ref/books/ideas_2|");
+        assert!(
+            load(&vault, &other).is_none(),
+            "a sibling stem is another book"
+        );
     }
 
     #[test]

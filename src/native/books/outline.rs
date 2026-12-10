@@ -367,6 +367,8 @@ fn is_skip_matter(folded: &str) -> bool {
         "notes",
         "endnotes",
         "bibliography",
+        "glossary",
+        "colophon",
         "index",
         "acknowledgments",
         "acknowledgements",
@@ -778,6 +780,9 @@ mod tests {
             classify_role("About the Author", hints(9, 10)),
             ChapterRole::Back
         );
+        // Designing Data-Intensive Applications ends with both.
+        assert_eq!(classify_role("Glossary", hints(8, 10)), ChapterRole::Back);
+        assert_eq!(classify_role("Colophon", hints(9, 10)), ChapterRole::Back);
         assert_eq!(
             classify_role("Also by Oliver Burkeman", hints(9, 10)),
             ChapterRole::Back

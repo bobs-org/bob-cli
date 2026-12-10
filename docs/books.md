@@ -155,8 +155,9 @@ Every source runs the same classifier. Each entry gets a role:
 | `back` | No | End credits, and skip-list titles in the second half |
 
 The skip list is title page, copyright, dedication, contents, praise,
-credits, notes, endnotes, bibliography, index, acknowledgments, also by,
-about the author, newsletter, and excerpt, preview, or sample titles.
+credits, notes, endnotes, bibliography, glossary, colophon, index,
+acknowledgments, also by, about the author, newsletter, and excerpt,
+preview, or sample titles.
 Titles are cleaned before classifying: HTML entities decode, NBSP and
 invisible spaces fold, whitespace collapses, and a duplicated title half
 collapses. A display override fixes Audible's `Apendix` spelling while

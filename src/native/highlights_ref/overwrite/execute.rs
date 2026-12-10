@@ -4643,11 +4643,35 @@ mod tests {
         let progressed =
             before.replacen("- [ ] Chapter 1", "- [x] Chapter 1", 1);
         fs::write(&project_path, &progressed).expect("progress chapter");
+        // A read chapter derives `wip`; Highlights sync converges the note
+        // and marker before overwrite accepts the reference as in sync.
+        super::super::super::sync::sync_pdf(
+            &fixture.config,
+            &fixture.pdf,
+            SyncOptions {
+                dry_run: false,
+                write_pdf: true,
+                prefer: None,
+                ignore_unannotated_sidecar: false,
+                book_birth: None,
+            },
+        )
+        .expect("sync chapter progress");
+        assert!(
+            fs::read_to_string(&fixture.note)
+                .expect("synced note")
+                .contains("\nstatus: wip\n"),
+            "a read chapter makes the promoted book wip"
+        );
         git(&fixture.vault, &["add", "-A"]);
         git(&fixture.vault, &["commit", "-q", "-m", "progress chapter"]);
         fixture.request.explicit_title = Some("Even Better Report".into());
-        restage_book_marker(&mut fixture, "Even Better Report", "next");
+        // Without `-s`, staging stamps the chapter-derived status
+        // (`stamp_status`), which a read chapter makes `wip`.
+        fixture.request.explicit_status = None;
+        restage_book_marker(&mut fixture, "Even Better Report", "wip");
         refresh_fixture_plan(&mut fixture);
+        assert_eq!(fixture.plan.status, "wip", "book status follows chapters");
         let book = fixture.plan.book.as_ref().expect("overlay");
         assert_eq!(
             book.mode,

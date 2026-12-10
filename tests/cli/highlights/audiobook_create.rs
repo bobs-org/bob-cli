@@ -843,6 +843,32 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
     )
     .expect("mark chapter read");
     commit_if_dirty(&book.vault, "mark an authored chapter read");
+    // A read chapter derives `wip` for the promoted book; overwrite refuses
+    // until Highlights sync has converged the note and PDF marker.
+    let mut progress_sync = bob_command();
+    progress_sync
+        .args(["ref", "sync", "-w"])
+        .arg(book.vault.join(format!("lib/books/{STEM}.pdf")))
+        .env("BOB_DIR", &book.vault)
+        .env("NO_COLOR", "1")
+        .env("BOB_NOW", "2026-12-08 12:00:00")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            book.temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            book.temp.path().join("vault-sync.json"),
+        );
+    let progress_synced =
+        progress_sync.output().expect("sync promoted book progress");
+    assert_success(&progress_synced);
+    assert!(
+        book.note().contains("\nstatus: wip\n"),
+        "a read chapter makes the promoted book wip:\n{}",
+        book.note()
+    );
+    commit_if_dirty(&book.vault, "sync promoted book progress");
     let project_before_overwrite = fs::read(&project_path).expect("project");
 
     let preserve_preview =

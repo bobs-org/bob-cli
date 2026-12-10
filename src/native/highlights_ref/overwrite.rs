@@ -475,9 +475,19 @@ pub(super) fn prepare(
             )
         })?
         .projection;
-    let status = task_status(task_view.mark).unwrap_or_else(|| {
-        row.status.clone().unwrap_or_else(|| "legacy".to_string())
-    });
+    // A settled book's status derives from its chapters, not from the
+    // `^prj` lane, so a book with read chapters keeps `wip` instead of
+    // stamping the owner's `ready` onto the replacement marker.
+    let book_status = row
+        .reading_state_source
+        .starts_with("book_chapters:")
+        .then(|| row.status.clone())
+        .flatten();
+    let status = book_status
+        .or_else(|| task_status(task_view.mark))
+        .unwrap_or_else(|| {
+            row.status.clone().unwrap_or_else(|| "legacy".to_string())
+        });
     let title = projection
         .get("title")
         .and_then(super::MarkerValue::as_string)
