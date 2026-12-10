@@ -128,8 +128,9 @@ pub(crate) fn rewrite_draft(
 /// (literal `/` on an album record route). The caller performs any vault
 /// I/O (see [`req_marker_may_need_notebook_policy`],
 /// [`drawer_marker_may_need_notebook_policy`],
-/// [`bullet_sigil_may_need_notebook_policy`], and
-/// [`slash_route_may_need_album_policy`]); this function itself never
+/// [`bullet_sigil_may_need_notebook_policy`],
+/// [`slash_route_may_need_album_policy`], and
+/// [`record_sigil_may_need_album_policy`]); this function itself never
 /// touches the filesystem.
 pub(crate) fn rewrite_draft_with(
     raw_text: &str,
@@ -508,6 +509,26 @@ pub(crate) fn slash_route_may_need_album_policy(
         return None;
     }
     Some(route.to_string())
+}
+
+/// Cheap lexical preflight for the record-note comma alias and `+` tip:
+/// true when the byte before `cursor` is `,` or `+`. The `capture-rewrite`
+/// adapter builds its one bounded album-head read only when this is true
+/// and [`super::record::candidate_dirs`] is non-empty. Every other rewrite
+/// stays filesystem-free.
+pub(crate) fn record_sigil_may_need_album_policy(
+    raw_text: &str,
+    cursor: usize,
+) -> bool {
+    if cursor == 0 || cursor > raw_text.len() {
+        return false;
+    }
+    if !raw_text.is_char_boundary(cursor)
+        || !raw_text.is_char_boundary(cursor - 1)
+    {
+        return false;
+    }
+    matches!(raw_text.as_bytes().get(cursor - 1), Some(b',') | Some(b'+'))
 }
 
 /// Typing `.`, `;`, `,`, `-`, `\`, `/`, `=`, `x`, or `s` in a position where

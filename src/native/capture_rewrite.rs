@@ -109,8 +109,11 @@ the shared capture resolver can decide whether the marker is a requirement. \
 When the cursor ends a lone-star bullet body (`- *`, or `- **` with the \
 caret between the pair), it reads the same route metadata so the shared \
 editor parser can decide whether that position admits a drawer container. \
-Every other rewrite never opens the vault, never reads the clipboard, and \
-never touches the filesystem. The rules are described below.\n\n\
+When the byte before --cursor is `,` or `+` and the draft has a record \
+route (`@album/stem`), it reads that album's head so a comma on record-note \
+text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref` \
+tip. Every other rewrite never opens the vault, never reads the clipboard, \
+and never touches the filesystem. The rules are described below.\n\n\
 Block-ID separator toggle (requires --cursor): typing '^' immediately after \
 a complete plain '@route:id' or '@route+id', ':' after '@route^id' or \
 '@route+id', or '+' after '@route:id' or '@route^id' consumes that character \
@@ -188,9 +191,11 @@ becomes '- #'; under a notebook note it stays literal. Deciding that reads \
 notebook route frontmatter from the configured vault (BOB_DIR). A '/' glued \
 to a single-'@' album route stays literal ('@eat/' keeps the record route); \
 a typed '#' still opens the section menu. Deciding that reads one album head \
-from the configured vault. Those are the command's two bounded vault reads, \
-and a draft with neither a notebook bullet nor an album-route '/' or '#' \
-reads no files. A slash glued to a word, or right after another slash, stays \
+from the configured vault. Those are the command's two bounded vault reads \
+(notebook route frontmatter and one album head). A record-note comma or '+' \
+uses the same album-head read. A draft with no notebook bullet, no \
+album-route '/' or '#', and no record-route comma or '+' reads no files. \
+A slash glued to a word, or right after another slash, stays \
 literal. A '/' also stays literal where bob reads it as a field (the '/query' \
 and '//query' Go To claims, the '=/' split, wikilink note paths, section and \
 Pomodoro names); block-ID fields do not count. A '/' glued to a complete \
@@ -206,7 +211,9 @@ Glued to a word, doubled after another '\\', or anywhere the swapped '%' \
 would not open that menu stays literal. For example, 'Buy milk \\' becomes \
 'Buy milk %'. For example, '@cash,' becomes '@cash+', '@cash+goog-exit,' becomes \
 '@cash+goog-exit +', and 'Buy milk ,' becomes 'Buy milk +'; '@errands.' \
-and '@errands;' still become '@errands^' and '@errands:'. Bob's completion \
+and '@errands;' still become '@errands^' and '@errands:'. On record-note \
+text a comma after whitespace becomes '+' with alias id 'record_ref' and \
+the phrase 'on a record note'; a glued comma stays literal. Bob's completion \
 grammar decides when a comma is eligible; prose and other picker contexts \
 keep it literal. The aliases use the same picker behavior as the real sigils. \
 Typing '=' after a \
@@ -307,6 +314,8 @@ the sigil alias rule also carries an 'alias' object with its 'id', 'key', \
 and 'sigil'. For a typed `- #` in a notebook body the proof uses the same \
 notebook read, so the tip teaches `/`. For a typed `@eat#` after an album \
 route the proof uses the same album-head read, so the tip stays silent. \
+For a typed '+' on record-note text the proof uses the same album-head \
+read, so the tip teaches ',' with the phrase 'on a record note'. \
 A typed '#' at an empty item start teaches '\\'; after body text it teaches \
 '/'. A typed '@' at an empty item start teaches '.'. Human output keeps 'no rewrite' \
 and adds one dim 'tip' line.\n\n\
@@ -471,8 +480,9 @@ impl CaptureRewriteResult {
         // Build route policies only for the rewrites that need them:
         // notebook metadata for a section alias, a requirement-marker
         // candidate, or a drawer-marker candidate, and record metadata
-        // for an album alias or a marker candidate with a record route.
-        // Every other rewrite stays filesystem-free.
+        // for an album alias, a marker candidate with a record route, or
+        // a record-note comma or `+`. Every other rewrite stays
+        // filesystem-free.
         let req_marker_candidate = cursor.is_some_and(|position| {
             capture_language::req_marker_may_need_notebook_policy(
                 &input, position,
@@ -503,7 +513,14 @@ impl CaptureRewriteResult {
                 &input, position,
             )
         });
-        let record_store = if (req_marker_candidate || drawer_marker_candidate)
+        let record_sigil = cursor.is_some_and(|position| {
+            capture_language::record_sigil_may_need_album_policy(
+                &input, position,
+            )
+        });
+        let record_store = if (req_marker_candidate
+            || drawer_marker_candidate
+            || record_sigil)
             && !capture_language::candidate_dirs(&input).is_empty()
         {
             Some(super::capture_record::record_policy_for_draft(

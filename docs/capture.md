@@ -10640,7 +10640,10 @@ so the shared resolver can decide whether that checkbox is a requirement.
 When the cursor ends a lone-star bullet body (`- *`, or `- **` with the
 caret between the pair), it reads the same route metadata so the shared
 editor parser can decide whether that position admits a drawer container.
-Every other rewrite never opens the vault, never reads the clipboard or the
+When the byte before `--cursor` is `,` or `+` and the draft has a record
+route (`@album/stem`), it reads that album's head so a comma on record-note
+text aliases `+` as `record_ref` and a typed `+` teaches the `record_ref`
+tip. Every other rewrite never opens the vault, never reads the clipboard or the
 URL routing config, and never touches the filesystem. `bob capture-parse` reads that config unless
 `--no-ref` is set; see [above](#bob-capture-parse).
 If `TEXT` is omitted and stdin is piped, it reads the complete piped stdin
@@ -10844,8 +10847,8 @@ text `,` never yields `parent_task`: after whitespace it becomes `+` with the
 `record_ref` alias id (`on a record note`) where the record probe claims
 `record_ref` at the swapped position. Glued commas (`hello,`, `+stem,`) stay
 literal, `@album,` is unchanged, the `record_ref` list carries no `,`
-continuation alias. Bob sends alias id `record_ref` with position phrase "on a
-record note"; the app presents its "link a record" tip.
+continuation alias. Bob sends alias id `record_ref` with the phrase "on a
+record note", and Bob Mac Capture shows that tip on the completion list.
 
 Typing `-` or `.` inside an `x=` past token aliases `~` where the swapped text
 opens the `pomodoro_past_segment` picker: `x=-` becomes `x=~`, `x=2-`

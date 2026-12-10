@@ -53,7 +53,9 @@ Vault-specific ids (route, block id, type, pomodoro name, Go To sigil) come
 from `capture-complete` before timing, so the same suite runs on any vault.
 `complete-slash` uses `/` or `\` depending on which still opens `task_goto`.
 `complete-star` uses `buy milk *` because a bare `*` is not completable.
-`parse-after-commit` deletes only the private copy of the drawer and relation
+`complete-record-ref` times `+` on a note in the first record album from
+`capture-complete @`. `rewrite-record-comma` times the comma alias on that
+same note. `parse-after-commit` deletes only the private copy of the drawer and relation
 caches, then runs `capture-parse`.
 
 ## Frozen Mac budgets (accept 2026-12-03)

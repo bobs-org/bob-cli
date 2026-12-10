@@ -34,6 +34,12 @@ fn capture_rewrite_help_describes_only_the_remaining_rules() {
         !output.stdout.contains(&b'\r'),
         "capture-rewrite help contains a raw CR byte"
     );
+    assert!(
+        out.contains("record-note")
+            && out.contains("record_ref")
+            && out.contains("on a record note"),
+        "capture-rewrite help should describe the record-note comma read:\n{out}"
+    );
 }
 
 #[test]
@@ -834,6 +840,44 @@ fn capture_rewrite_never_touches_the_vault_or_clipboard() {
     assert_eq!(json["text"], "@eat#");
     assert_eq!(json["changed"], true);
     assert_eq!(json["rule"], "expand_sigil_alias");
+    assert!(
+        !missing.exists(),
+        "capture-rewrite must not create the vault directory"
+    );
+
+    let no_route_comma = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("10")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("Buy milk ,")
+        .env("BOB_DIR", &missing)
+        .output()
+        .expect("run bob capture-rewrite comma without a record route");
+    assert_success(&no_route_comma);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&no_route_comma).trim())
+            .expect("capture-rewrite JSON");
+    assert_eq!(json["alias"]["id"], "parent_task", "{json}");
+    assert!(
+        !missing.exists(),
+        "capture-rewrite must not create the vault directory"
+    );
+
+    let no_route_plus = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("10")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("Buy milk +")
+        .env("BOB_DIR", &missing)
+        .output()
+        .expect("run bob capture-rewrite plus without a record route");
+    assert_success(&no_route_plus);
     assert!(
         !missing.exists(),
         "capture-rewrite must not create the vault directory"
@@ -2056,6 +2100,50 @@ fn notebook_alias_vault(temp: &TempDir) -> std::path::PathBuf {
     vault
 }
 
+fn record_alias_vault(temp: &TempDir) -> std::path::PathBuf {
+    let vault = temp.path().join("vault");
+    std::fs::create_dir_all(vault.join("eat")).expect("create eat");
+    write_file(
+        &vault.join("body.md"),
+        "---\ntype: [[area]]\n---\n\n# Body\n",
+    );
+    write_file(
+        &vault.join("eat.md"),
+        concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[body]]\"\n",
+            "summary: Places to eat.\n",
+            "emoji: \"🍽️\"\n",
+            "record:\n",
+            "  noun: restaurant\n",
+            "  label: Restaurant\n",
+            "  fields:\n",
+            "    status:\n",
+            "      description: Whether we've eaten here yet.\n",
+            "      required: true\n",
+            "      values:\n",
+            "        to_try: To try\n",
+            "        liked: Liked\n",
+            "    category: {required: true, suggest: true}\n",
+            "    location: {required: true, suggest: true}\n",
+            "---\n\n",
+            "# Ideas\n"
+        ),
+    );
+    write_file(
+        &vault.join("eat/nagi.md"),
+        "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\n\
+         title: Nagi\nstatus: liked\ncategory: Ramen\nlocation: Clark\n---\n# Nagi\n",
+    );
+    write_file(
+        &vault.join("eat/west_1.md"),
+        "---\nparent: \"[[eat]]\"\ntype: \"[[restaurant]]\"\n\
+         title: West 1\nstatus: liked\ncategory: Pizza\nlocation: Westfield\n---\n# West 1\n",
+    );
+    vault
+}
+
 fn rewrite_with_vault_json(
     draft: &str,
     cursor: Option<usize>,
@@ -2078,6 +2166,61 @@ fn rewrite_with_vault_json(
     assert_success(&output);
     assert!(stderr(&output).is_empty(), "{}", format_output(&output));
     serde_json::from_str(stdout(&output).trim()).expect("capture-rewrite JSON")
+}
+
+#[test]
+fn capture_rewrite_loads_record_policy_for_record_note_comma_and_plus() {
+    let temp = TempDir::new("bob-cli-rewrite-record-comma");
+    let vault = record_alias_vault(&temp);
+    let draft = "@eat/nagi\n- note ,";
+    let json = rewrite_with_vault_json(draft, Some(draft.len()), &vault);
+    assert_eq!(json["changed"], true, "{json}");
+    assert_eq!(json["text"], "@eat/nagi\n- note +", "{json}");
+    assert_eq!(json["rule"], "expand_sigil_alias", "{json}");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({
+            "id": "record_ref",
+            "key": ",",
+            "sigil": "+"
+        }),
+        "{json}"
+    );
+
+    let glued = "@eat/nagi\n- note hello,";
+    let json = rewrite_with_vault_json(glued, Some(glued.len()), &vault);
+    assert_eq!(json["changed"], false, "{json}");
+    assert_eq!(json["text"], glued, "{json}");
+    assert!(json.get("alias").is_none(), "{json}");
+
+    let task = "@cash,";
+    let json = rewrite_with_vault_json(task, Some(task.len()), &vault);
+    assert_eq!(json["changed"], true, "{json}");
+    assert_eq!(json["text"], "@cash+", "{json}");
+    assert_eq!(
+        json["alias"],
+        serde_json::json!({
+            "id": "parent_task",
+            "key": ",",
+            "sigil": "+"
+        }),
+        "{json}"
+    );
+
+    let plus = "@eat/nagi\n- note +";
+    let json = rewrite_with_vault_json(plus, Some(plus.len()), &vault);
+    assert_eq!(json["changed"], false, "{json}");
+    assert_eq!(
+        json["sigil_alias_tip"],
+        serde_json::json!({
+            "id": "record_ref",
+            "sigil": "+",
+            "keys": [","],
+            "range": { "start": plus.len() - 1, "end": plus.len() },
+            "where": "on a record note",
+        }),
+        "{json}"
+    );
 }
 
 #[test]

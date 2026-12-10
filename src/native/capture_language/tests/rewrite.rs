@@ -3351,6 +3351,37 @@ fn slash_route_album_preflight_only_fires_on_glued_single_at_routes() {
 }
 
 #[test]
+fn record_sigil_album_preflight_only_fires_on_comma_or_plus() {
+    for (raw, cursor) in [
+        ("@eat/nagi\n- note ,", "@eat/nagi\n- note ,".len()),
+        ("@eat/nagi\n- note +", "@eat/nagi\n- note +".len()),
+        ("Buy milk ,", 10),
+        ("Buy milk +", 10),
+        ("@cash,", 6),
+        (",", 1),
+        ("+", 1),
+    ] {
+        assert!(
+            record_sigil_may_need_album_policy(raw, cursor),
+            "{raw:?} at {cursor}"
+        );
+    }
+    for (raw, cursor) in [
+        ("@eat/nagi\n- note ,", 0),
+        ("@eat/nagi\n- note .", "@eat/nagi\n- note .".len()),
+        ("@eat/", 5),
+        ("Buy milk", 8),
+        (",", 0),
+        ("@eat/nagi\n- note ,", 99),
+    ] {
+        assert!(
+            !record_sigil_may_need_album_policy(raw, cursor),
+            "{raw:?} at {cursor} must not gate the album policy read"
+        );
+    }
+}
+
+#[test]
 fn rewrite_draft_keeps_slash_literal_after_an_album_route() {
     let valid = RecordRoutePolicy::absent()
         .insert_route("eat".to_owned(), album_valid_decision());

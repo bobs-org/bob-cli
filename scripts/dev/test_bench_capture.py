@@ -53,7 +53,8 @@ class BenchCaptureTests(unittest.TestCase):
             "if argv[:1] == ['capture-complete']:\n"
             "    draft = argv[-1]\n"
             "    if draft == '@':\n"
-            "        rows = [{'replacement': 'sase', 'route': 'sase', 'kind': 'area'}]\n"
+            "        rows = [{'replacement': 'sase', 'route': 'sase', 'kind': 'area'},\n"
+            "                {'replacement': 'eat', 'route': 'eat', 'kind': 'record'}]\n"
             "    elif draft == '#':\n"
             "        rows = [{'replacement': '#focus', 'name': 'FOCUS', 'key': 'focus'}]\n"
             "    elif draft in ('/', '\\\\'):\n"
@@ -156,6 +157,33 @@ class BenchCaptureTests(unittest.TestCase):
                 ".",
             ),
         )
+        record_comma = "@eat/x\n- note ,"
+        self.assertEqual(
+            bench_capture.rewrite_argv(record_comma),
+            (
+                "capture-rewrite",
+                "--cursor",
+                str(bench_capture.utf8_len(record_comma)),
+                "--format",
+                "json",
+                "--",
+                record_comma,
+            ),
+        )
+        record_plus = "@eat/x\n- note +"
+        self.assertEqual(
+            bench_capture.complete_argv(record_plus),
+            (
+                "capture-complete",
+                "--all-tasks",
+                "--cursor",
+                str(bench_capture.utf8_len(record_plus)),
+                "--format",
+                "json",
+                "--",
+                record_plus,
+            ),
+        )
         self.assertEqual(
             bench_capture.related_argv("buy milk"),
             ("capture-related", "--format", "json", "--", "buy milk"),
@@ -195,6 +223,13 @@ class BenchCaptureTests(unittest.TestCase):
         )
         with self.assertRaises(bench_capture.BenchError):
             bench_capture.selected_lanes(["not-a-lane"])
+        selected = bench_capture.selected_lanes(
+            ["rewrite-record-comma,complete-record-ref"]
+        )
+        self.assertEqual(
+            [lane.name for lane in selected],
+            ["complete-record-ref", "rewrite-record-comma"],
+        )
 
     def test_help_is_available_without_a_vault(self):
         result = subprocess.run(
@@ -212,6 +247,8 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertIn("nearest-rank percentiles", help_text)
         self.assertIn("parse-after-commit", help_text)
         self.assertRegex(result.stdout, r"complete-field-\s*key")
+        self.assertIn("rewrite-record-comma", help_text)
+        self.assertRegex(result.stdout, r"complete-record-\s*ref")
         self.assertIn("DATE and BOB_NOW are unset", help_text)
 
     def test_status_change_reports_the_command_that_caused_it(self):
@@ -286,7 +323,7 @@ class BenchCaptureTests(unittest.TestCase):
                 },
                 [
                     "--only",
-                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit",
+                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit,rewrite-record-comma,complete-record-ref",
                     "--runs",
                     "1",
                     "--warmup",
@@ -315,6 +352,16 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertEqual(payload["drafts"]["typed"], "#focus buy milk")
             self.assertEqual(payload["drafts"]["star"], "buy milk *")
             self.assertEqual(payload["drafts"]["goto"], "/")
+            self.assertEqual(payload["drafts"]["record_comma"], "@eat/x\n- note ,")
+            self.assertEqual(payload["drafts"]["record_plus"], "@eat/x\n- note +")
+            self.assertEqual(
+                payload["lanes"]["rewrite-record-comma"][str(binary)]["argv"][-1],
+                "@eat/x\n- note ,",
+            )
+            self.assertEqual(
+                payload["lanes"]["complete-record-ref"][str(binary)]["argv"][-1],
+                "@eat/x\n- note +",
+            )
             self.assertEqual(
                 payload["lanes"]["complete-slash"][str(binary)]["argv"][-1],
                 "/",

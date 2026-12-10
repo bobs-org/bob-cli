@@ -327,6 +327,7 @@ pub(crate) use self::record_ref::record_completion_at;
 pub(crate) use self::record_ref::RecordCompletionClaim;
 pub(crate) use self::rewrite::bullet_sigil_may_need_notebook_policy;
 pub(crate) use self::rewrite::drawer_marker_may_need_notebook_policy;
+pub(crate) use self::rewrite::record_sigil_may_need_album_policy;
 pub(crate) use self::rewrite::req_marker_may_need_notebook_policy;
 pub(crate) use self::rewrite::rewrite_draft;
 pub(crate) use self::rewrite::rewrite_draft_with;
