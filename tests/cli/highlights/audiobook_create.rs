@@ -615,6 +615,24 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
         "{classic_parent}"
     );
 
+    write_file(
+        &book.vault.join("related.md"),
+        "# Related\n\n- [ ] follow-up #task\n\t- 🪢 **LINKS:** [[sase#^ref-four-thousand-weeks]]\n",
+    );
+    write_file(
+        &book.vault.join("scratch.md"),
+        "# Scratch\n\n- 2026-12-08 09:00: mentioned [[sase#^ref-four-thousand-weeks]] in the log\n",
+    );
+    write_file(
+        &book.vault.join("2026-12-08.md"),
+        "# 2026-12-08\n\n- [ ] [[sase#^ref-four-thousand-weeks]] Four Thousand Weeks\n",
+    );
+    write_file(
+        &book.vault.join("notes.md"),
+        "# Notes\n\nSee [the book](sase.md#^ref-four-thousand-weeks).\n",
+    );
+    commit_if_dirty(&book.vault, "add promotion consumers");
+
     let requests_before_mismatch = book.audible.requests().len();
     let mismatch =
         book.run(&[CANONICAL, "-f", "overwrite", "-P", "obsidian", "-d"]);
@@ -646,6 +664,22 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
             .count(),
         17
     );
+    let link_changes = preview_json["book_overwrite"]["link_changes"]
+        .as_array()
+        .expect("link_changes");
+    for (path, from) in [
+        ("related.md", "sase#^ref-four-thousand-weeks"),
+        ("scratch.md", "sase#^ref-four-thousand-weeks"),
+        ("2026-12-08.md", "sase#^ref-four-thousand-weeks"),
+        ("notes.md", "sase#^ref-four-thousand-weeks"),
+    ] {
+        assert!(
+            link_changes.iter().any(|change| {
+                change["path"] == path && change["from"] == from
+            }),
+            "preview missing {path} {from}: {link_changes:?}"
+        );
+    }
     assert!(!book.vault.join(format!("book_{STEM}.md")).exists());
 
     book.stage_source_view();
@@ -667,6 +701,30 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
     let note = book.note();
     assert!(note.contains(&format!("![[book_{STEM}#^prj]]")), "{note}");
     assert!(note.contains("[!chapters]"), "{note}");
+    assert!(
+        fs::read_to_string(book.vault.join("related.md"))
+            .expect("relation")
+            .contains(&format!("[[book_{STEM}#^prj]]")),
+        "relation consumer follows promotion"
+    );
+    assert!(
+        fs::read_to_string(book.vault.join("scratch.md"))
+            .expect("log mention")
+            .contains(&format!("[[book_{STEM}#^prj]]")),
+        "log mention follows promotion"
+    );
+    assert!(
+        fs::read_to_string(book.vault.join("2026-12-08.md"))
+            .expect("daily")
+            .contains(&format!("[[book_{STEM}#^prj]]")),
+        "daily Task Link follows promotion"
+    );
+    let notes =
+        fs::read_to_string(book.vault.join("notes.md")).expect("markdown link");
+    assert!(
+        notes.contains(&format!("book_{STEM}")) && notes.contains("^prj"),
+        "Markdown link follows promotion: {notes}"
+    );
 
     let project_before_preview =
         fs::read(&project_path).expect("project bytes");
@@ -688,6 +746,49 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
         note_before_preview
     );
 
+    book.stage_source_view();
+    let mut identical = book.command(&[CANONICAL, "-f", "overwrite"]);
+    book.with_store_tools(&mut identical);
+    let identical = identical.output().expect("identical overwrite");
+    assert_success(&identical);
+    let project_after_identical =
+        fs::read_to_string(&project_path).expect("identical project");
+    assert_eq!(
+        project_after_identical.as_bytes(),
+        project_before_preview,
+        "identical overwrite stays byte-stable"
+    );
+    let prj_owners = project_after_identical
+        .lines()
+        .filter(|line| line.contains("^prj") && line.contains("#prj"))
+        .count();
+    assert_eq!(prj_owners, 1, "identical overwrite keeps one owner");
+    let extra_projects: Vec<_> = fs::read_dir(&book.vault)
+        .expect("vault")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| {
+            name.starts_with("book_")
+                && name.ends_with(".md")
+                && name != &format!("book_{STEM}.md")
+        })
+        .collect();
+    assert!(
+        extra_projects.is_empty(),
+        "identical overwrite mints no second project: {extra_projects:?}"
+    );
+    let note_after_identical =
+        fs::read_to_string(book.vault.join(format!("ref/books/{STEM}.md")))
+            .expect("note after identical overwrite");
+    assert!(
+        note_after_identical.contains(&format!("![[book_{STEM}#^prj]]")),
+        "identical overwrite keeps the project embed: {note_after_identical}"
+    );
+    assert!(
+        note_after_identical.contains("[!chapters]"),
+        "identical overwrite keeps the chapters callout: {note_after_identical}"
+    );
+
     let chapter_file = book.temp.path().join("replacement-chapters.txt");
     write_file(&chapter_file, "Authored Alpha\nAuthored Beta\n");
     let chapter_file = chapter_file.to_str().expect("chapter file path");
@@ -700,7 +801,8 @@ fn audible_overwrite_promotes_and_previews_replacement_chapters() {
     let project = fs::read_to_string(&project_path).expect("authored project");
     assert!(
         project.contains("Authored Alpha #task #chapter"),
-        "{project}"
+        "authored overwrite did not replace chapters\n{}\n{project}",
+        format_output(&authored)
     );
     assert!(
         project.contains("Authored Beta #task #chapter"),

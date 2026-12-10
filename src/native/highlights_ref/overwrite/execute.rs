@@ -4496,6 +4496,227 @@ mod tests {
         assert_committed_book_state(&fixture, &result);
     }
 
+    fn promoted_book_fixture(tag: &str) -> ExecuteFixture {
+        let mut fixture = book_execute_fixture(tag);
+        run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("promote book: {error}"));
+        restage_book_marker(&mut fixture, "A Better Report", "next");
+        refresh_fixture_plan(&mut fixture);
+        fixture
+    }
+
+    fn restage_book_marker(
+        fixture: &mut ExecuteFixture,
+        title: &str,
+        status: &str,
+    ) {
+        let marker = format!(
+            "- status: {status}\n- parent: book_report\n- title: {title}\n- id: report\n- captured: 2026-10-16\n"
+        );
+        write_marker_pdf(&fixture.staged.private_pdf, &marker);
+        fixture.staged.marker.parent = Some("book_report".into());
+        fixture.staged.marker.title = title.to_string();
+        fixture.staged.marker.status = status.to_string();
+    }
+
+    fn project_chapter_bytes(project: &str) -> String {
+        project
+            .split_once("## Tasks")
+            .map(|(_, tasks)| tasks.to_string())
+            .expect("tasks section")
+    }
+
+    #[test]
+    fn book_execute_identical_rerun_keeps_reference_projection() {
+        let fixture = promoted_book_fixture("bob-cli-overwrite-book-identical");
+        let project_path = fixture.vault.join("book_report.md");
+        let note_path = fixture.vault.join("ref/books/report.md");
+        let project_before = fs::read(&project_path).expect("project");
+        let note_before = fs::read_to_string(&note_path).expect("note");
+        assert!(
+            note_before.contains("source_chapters:"),
+            "promoted reference keeps its chapter store pointer"
+        );
+        assert!(
+            note_before.contains("[!chapters]"),
+            "promoted reference keeps its chapters catalog"
+        );
+        let book = fixture.plan.book.as_ref().expect("overlay");
+        assert_eq!(
+            book.mode,
+            super::super::book::BookOverwriteMode::ReconcileUntouched
+        );
+        assert!(
+            !book
+                .postimages
+                .contains_key(Path::new("ref/books/report.md")),
+            "identical rerun omits an unchanged reference postimage"
+        );
+        run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("identical rerun: {error}"));
+        assert_eq!(
+            fs::read(&project_path).expect("project after"),
+            project_before,
+            "identical rerun stays byte-stable on the project"
+        );
+        let note_after = fs::read_to_string(&note_path).expect("note after");
+        assert!(
+            note_after.contains("source_chapters:"),
+            "identical rerun keeps the chapter store pointer: {note_after}"
+        );
+        assert!(
+            note_after.contains("[!chapters]"),
+            "identical rerun keeps the chapters catalog: {note_after}"
+        );
+        assert!(
+            note_after.contains("parent: \"[[book_report]]\""),
+            "identical rerun keeps the project parent: {note_after}"
+        );
+        assert!(
+            note_after.contains("![[book_report#^prj]]"),
+            "identical rerun keeps the project embed: {note_after}"
+        );
+    }
+
+    #[test]
+    fn book_execute_explicit_owner_status_on_untouched_reconciliation() {
+        let mut fixture =
+            promoted_book_fixture("bob-cli-overwrite-book-owner-status");
+        let project_path = fixture.vault.join("book_report.md");
+        let before = fs::read_to_string(&project_path).expect("project");
+        let chapters_before = project_chapter_bytes(&before);
+        fixture.request.explicit_status = Some("read".into());
+        restage_book_marker(&mut fixture, "A Better Report", "read");
+        refresh_fixture_plan(&mut fixture);
+        let book = fixture.plan.book.as_ref().expect("overlay");
+        assert_eq!(
+            book.mode,
+            super::super::book::BookOverwriteMode::ReconcileProtected
+        );
+        let result = run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("explicit status: {error}"));
+        assert_eq!(result.task_mark, 'x');
+        let after = fs::read_to_string(&project_path).expect("finished");
+        let owner = after
+            .lines()
+            .find(|line| line.contains("^prj"))
+            .expect("owner");
+        assert!(
+            owner.starts_with("- [x] "),
+            "explicit -s read finishes the owner: {owner}"
+        );
+        assert_eq!(project_chapter_bytes(&after), chapters_before);
+    }
+
+    #[test]
+    fn book_execute_reopens_a_terminal_owner() {
+        let mut fixture =
+            promoted_book_fixture("bob-cli-overwrite-book-reopen");
+        fixture.request.explicit_status = Some("read".into());
+        restage_book_marker(&mut fixture, "A Better Report", "read");
+        refresh_fixture_plan(&mut fixture);
+        run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("finish owner: {error}"));
+        fixture.request.explicit_status = Some("ready".into());
+        restage_book_marker(&mut fixture, "A Better Report", "ready");
+        refresh_fixture_plan(&mut fixture);
+        let result = run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("reopen owner: {error}"));
+        assert_eq!(result.task_mark, ' ');
+        let owner = fs::read_to_string(fixture.vault.join("book_report.md"))
+            .expect("project")
+            .lines()
+            .find(|line| line.contains("^prj"))
+            .expect("owner")
+            .to_string();
+        assert!(
+            owner.starts_with("- [ ] "),
+            "-s ready reopens a finished owner: {owner}"
+        );
+    }
+
+    #[test]
+    fn book_execute_title_change_keeps_protected_chapters() {
+        let mut fixture = promoted_book_fixture("bob-cli-overwrite-book-title");
+        let project_path = fixture.vault.join("book_report.md");
+        let before = fs::read_to_string(&project_path).expect("project");
+        let progressed =
+            before.replacen("- [ ] Chapter 1", "- [x] Chapter 1", 1);
+        fs::write(&project_path, &progressed).expect("progress chapter");
+        git(&fixture.vault, &["add", "-A"]);
+        git(&fixture.vault, &["commit", "-q", "-m", "progress chapter"]);
+        fixture.request.explicit_title = Some("Even Better Report".into());
+        restage_book_marker(&mut fixture, "Even Better Report", "next");
+        refresh_fixture_plan(&mut fixture);
+        let book = fixture.plan.book.as_ref().expect("overlay");
+        assert_eq!(
+            book.mode,
+            super::super::book::BookOverwriteMode::ReconcileProtected
+        );
+        run_execute(&fixture, |_| Ok(()))
+            .unwrap_or_else(|error| panic!("title overwrite: {error}"));
+        let after = fs::read_to_string(&project_path).expect("retitled");
+        assert!(
+            after.contains("[[ref/books/report|Even Better Report]]"),
+            "owner alias follows the replacement title: {after}"
+        );
+        assert_eq!(
+            project_chapter_bytes(&after),
+            project_chapter_bytes(&progressed)
+        );
+    }
+
+    #[test]
+    fn book_presync_chapter_consumer_refuses_with_preimage_changed() {
+        let mut fixture =
+            promoted_book_fixture("bob-cli-overwrite-book-presync-ch");
+        fixture.request.book_birth = Some(
+            crate::native::books::BookBirthRequest::authored(
+                "Chapter 1\nRenamed Ending\n",
+            )
+            .expect("retitle"),
+        );
+        refresh_fixture_plan(&mut fixture);
+        let book = fixture.plan.book.as_ref().expect("overlay");
+        assert_eq!(
+            book.mode,
+            super::super::book::BookOverwriteMode::ReconcileUntouched,
+            "retitle without consumers replaces chapters"
+        );
+        let project_path = fixture.vault.join("book_report.md");
+        let before = fs::read(&project_path).expect("project bytes");
+        let consumer = fixture.vault.join("chapter-consumer.md");
+        let error = run_execute(&fixture, |pre| {
+            if pre {
+                fs::write(
+                    &consumer,
+                    "# Consumer\n\nSee [[book_report#^ch-02]].\n",
+                )
+                .map_err(|error| error.to_string())?;
+                git(&fixture.vault, &["add", "chapter-consumer.md"]);
+                git(
+                    &fixture.vault,
+                    &["commit", "-q", "-m", "late chapter consumer"],
+                );
+            }
+            Ok(())
+        })
+        .expect_err("a newly linked chapter must invalidate the plan");
+        assert_eq!(
+            error.code,
+            Some("preimage_changed"),
+            "unexpected pre-sync refusal: {error}"
+        );
+        assert_eq!(
+            fs::read(&project_path).expect("unchanged project"),
+            before,
+            "invalidated retitle publishes no chapter rewrite"
+        );
+        assert!(super::super::recovery::load_intent(&fixture.config)
+            .expect("load intent")
+            .is_none());
+    }
+
     #[test]
     fn newly_dirty_inbound_book_note_refuses_before_publication() {
         let fixture = book_execute_fixture("bob-cli-overwrite-book-dirty");

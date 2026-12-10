@@ -30,15 +30,28 @@ use crate::native::books::{
     store::plan_chapters_store,
     BookBirthRequest, BookBirthSelection, BookOutline,
 };
+use crate::native::capture::{line_spans, list_item_body, LineSpan};
+use crate::native::capture_drawers::{
+    drawer_body_title, drawer_for_heading, drawer_key, heading_for_drawer,
+    DrawerTitleRefusal,
+};
+use crate::native::capture_language::split_leading_checkbox;
 use crate::native::collect_done::{
     self, vault_relative_link_target, MovedBlockTarget, MovedBlockTargets,
 };
 use crate::native::config as bob_config;
 use crate::native::env as bob_env;
+use crate::native::markdown;
+use crate::native::note_tasks;
 use crate::native::parent_notes::{self, ParentError};
+use crate::native::projects::edits::task_metadata_insertion_offset;
 use crate::native::ref_tasks::{
     has_ref_token, managed_embed_line, sanitize_title_alias,
     strip_blockquote_prefix, task_mark,
+};
+use crate::native::task_anatomy::{task_anatomy, AnatomyRole};
+use crate::native::task_block_layout::{
+    canonicalize_new_req_block, NOTES_KEY, NOTES_SECTION_TITLE,
 };
 use crate::native::task_fields::all_inline_fields;
 use crate::native::task_move::{
@@ -186,59 +199,83 @@ pub(super) fn apply_reference_projection(
     fresh: &str,
     overlay: &BookOverwriteOverlay,
 ) -> Result<String, String> {
-    let Some(planned) = overlay.postimages.get(&overlay.reference_path) else {
-        // Identical-rerun reconciliation keeps the reference byte-identical:
-        // there is no planned postimage, so the fresh skeleton stands.
-        if overlay.mode != BookOverwriteMode::ClassicPromotion {
-            return Ok(fresh.to_string());
-        }
+    let planned = overlay.postimages.get(&overlay.reference_path);
+    if overlay.mode == BookOverwriteMode::ClassicPromotion && planned.is_none()
+    {
         return Err(
             "book promotion is missing its reference postimage".to_string()
         );
-    };
-    let planned_note = parse_note(planned);
-    let mut fresh_note = parse_note(fresh);
-    for key in [FIELD_PARENT, FIELD_SOURCE_CHAPTERS] {
-        let entry = planned_note
-            .frontmatter
-            .iter()
-            .find(|entry| entry.key.as_deref() == Some(key))
-            .cloned();
-        if let Some(entry) = entry {
-            if let Some(existing) = fresh_note
-                .frontmatter
-                .iter_mut()
-                .find(|existing| existing.key.as_deref() == Some(key))
-            {
-                *existing = entry;
-            } else {
-                fresh_note.frontmatter.push(entry);
-            }
-        } else {
-            fresh_note
-                .frontmatter
-                .retain(|existing| existing.key.as_deref() != Some(key));
-        }
     }
+    let book_stem = overlay
+        .destination_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .ok_or_else(|| {
+            format!(
+                "book project {} has no stem",
+                overlay.destination_path.display()
+            )
+        })?;
+    if let Some(planned) = planned {
+        let planned_note = parse_note(planned);
+        let mut fresh_note = parse_note(fresh);
+        for key in [FIELD_PARENT, FIELD_SOURCE_CHAPTERS] {
+            let entry = planned_note
+                .frontmatter
+                .iter()
+                .find(|entry| entry.key.as_deref() == Some(key))
+                .cloned();
+            if let Some(entry) = entry {
+                if let Some(existing) = fresh_note
+                    .frontmatter
+                    .iter_mut()
+                    .find(|existing| existing.key.as_deref() == Some(key))
+                {
+                    *existing = entry;
+                } else {
+                    fresh_note.frontmatter.push(entry);
+                }
+            } else {
+                fresh_note
+                    .frontmatter
+                    .retain(|existing| existing.key.as_deref() != Some(key));
+            }
+        }
 
-    let (_, planned_body) = super::super::split_frontmatter(planned)
-        .unwrap_or_else(|| (Vec::new(), planned.clone()));
+        let (_, planned_body) = super::super::split_frontmatter(planned)
+            .unwrap_or_else(|| (Vec::new(), planned.clone()));
+        let chapters_region =
+            crate::native::books::plan::book_chapters_span(&planned_body)
+                .map(|(start, end)| {
+                    planned_body
+                        .split_inclusive('\n')
+                        .skip(start)
+                        .take(end - start + 1)
+                        .collect::<String>()
+                })
+                .unwrap_or_default();
+        fresh_note.body = apply_ref_body_overlay(
+            &fresh_note.body,
+            overlay.final_parent_route(),
+            &chapters_region,
+        );
+        return Ok(fresh_note.render_original());
+    }
+    // Identical-rerun reconciliation omits an unchanged reference postimage.
+    // Execute still writes a freshly rendered skeleton, so re-apply the
+    // overlay-owned parent, chapter-store pointer, embed, and catalog.
     let chapters_region =
-        crate::native::books::plan::book_chapters_span(&planned_body)
-            .map(|(start, end)| {
-                planned_body
-                    .split_inclusive('\n')
-                    .skip(start)
-                    .take(end - start + 1)
-                    .collect::<String>()
-            })
-            .unwrap_or_default();
-    fresh_note.body = apply_ref_body_overlay(
-        &fresh_note.body,
-        overlay.final_parent_route(),
+        crate::native::books::plan::render_book_chapters_region(
+            book_stem,
+            &overlay.outline,
+        );
+    Ok(apply_ref_note_overlay(
+        fresh,
+        book_stem,
         &chapters_region,
-    );
-    Ok(fresh_note.render_original())
+        overlay.reference_chapters_pointer.as_deref(),
+        overlay.reference_chapters_pointer.is_none(),
+    ))
 }
 
 /// Inputs the overlay planner needs from overwrite preflight.
@@ -610,11 +647,13 @@ fn plan_classic_promotion(
         &id_map,
     );
 
+    let mapped =
+        map_promoted_anatomy(&repaired_fragment.contents, &created_date)?;
     let dest_skeleton = replace_owner_with_fragment(
         &birth_plan.project_contents,
-        &repaired_fragment.contents,
+        &mapped.owner_fragment,
     )?;
-    let mut dest_contents = dest_skeleton;
+    let mut dest_contents = assemble_promoted_project(&dest_skeleton, &mapped);
     let settled =
         crate::native::task_settle::SettleContext::for_vault(&config.bob_dir)
             .settle_written_note(&dest_path, &dest_contents);
@@ -1627,6 +1666,12 @@ fn external_chapter_blocker(
     }
     let index = NoteIndex::from_paths(notes.keys().cloned());
     for (path, contents) in notes {
+        // Frozen overwrite history is a snapshot of a previous capture, not
+        // a live consumer. A real identical rerun archives the promoted
+        // catalog; that archive must not freeze a later authored replacement.
+        if is_frozen_history_note(path) {
+            continue;
+        }
         // Every supported link or dependency form spells the block ID.
         if !at_risk.iter().any(|id| contents.contains(id.as_str())) {
             continue;
@@ -1779,6 +1824,15 @@ const CONSUMER_PROBE: &str = "__bob_book_overwrite_probe__";
 /// blocks in the project, the generated `## Chapters` catalog in the
 /// reference) so links inside them are not mistaken for live consumers.
 /// Line structure and endings are kept.
+fn is_frozen_history_note(path: &Path) -> bool {
+    path.components().next().is_some_and(|component| {
+        matches!(
+            component.as_os_str().to_str(),
+            Some("ref_history" | "old_lib" | "lit_review")
+        )
+    })
+}
+
 fn mask_regenerated_spans(
     path: &Path,
     contents: &str,
@@ -2762,6 +2816,426 @@ fn owner_mark(current: char, explicit_status: Option<&str>) -> char {
         Some(other) => status_mark(other),
         None => current,
     }
+}
+
+/// Mapped classic-promotion anatomy: the `^prj` owner keeps only managed
+/// children; outer reqs/subtasks become `## Tasks` rows; notes and drawers
+/// become project H2s.
+struct PromotedAnatomy {
+    owner_fragment: String,
+    task_blocks: Vec<String>,
+    sections: Vec<PromotedSection>,
+}
+
+struct PromotedSection {
+    title: String,
+    body: String,
+}
+
+fn map_promoted_anatomy(
+    fragment: &str,
+    created_date: &str,
+) -> Result<PromotedAnatomy, OverwriteRefusal> {
+    let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
+    let spans = line_spans(fragment);
+    if spans.is_empty() {
+        return Ok(PromotedAnatomy {
+            owner_fragment: fragment.to_string(),
+            task_blocks: Vec::new(),
+            sections: Vec::new(),
+        });
+    }
+    let owner_idx = spans
+        .iter()
+        .position(|span| {
+            let trimmed = span.text.trim_start();
+            trimmed.contains("^prj") && trimmed.contains("#prj")
+        })
+        .unwrap_or(0);
+    let rows =
+        task_anatomy(fragment, &settings.global_filter, &settings.gmail_folder);
+    refuse_drawer_attempts(&spans, &rows, owner_idx)?;
+
+    let direct: Vec<usize> = rows
+        .iter()
+        .filter(|row| row.owner_line == owner_idx && row.depth == 1)
+        .map(|row| row.line_index)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+
+    if direct.is_empty() {
+        return Ok(PromotedAnatomy {
+            owner_fragment: fragment.to_string(),
+            task_blocks: Vec::new(),
+            sections: Vec::new(),
+        });
+    }
+
+    let role_at = |line: usize| {
+        rows.iter()
+            .find(|row| row.line_index == line)
+            .map(|row| row.role)
+    };
+
+    let mut owner = String::new();
+    owner.push_str(span_bytes(fragment, &spans, owner_idx, direct[0]));
+    let mut task_blocks = Vec::new();
+    let mut sections = Vec::new();
+    for (position, &start) in direct.iter().enumerate() {
+        let end = direct.get(position + 1).copied().unwrap_or(spans.len());
+        let span = span_bytes(fragment, &spans, start, end);
+        match role_at(start) {
+            Some(
+                AnatomyRole::Link
+                | AnatomyRole::LogHeader
+                | AnatomyRole::LogEntry,
+            ) => {
+                owner.push_str(span);
+            }
+            Some(AnatomyRole::Req)
+                if req_mark(spans[start].text) == Some('>') =>
+            {
+                push_notes(&mut sections, rebase_to_column_zero(span));
+            }
+            Some(AnatomyRole::Req) => {
+                task_blocks.push(promote_req_or_subtask(
+                    span,
+                    created_date,
+                    false,
+                    &settings,
+                ));
+            }
+            Some(AnatomyRole::Subtask) => {
+                task_blocks.push(promote_req_or_subtask(
+                    span,
+                    created_date,
+                    true,
+                    &settings,
+                ));
+            }
+            Some(AnatomyRole::Drawer) => {
+                map_drawer_span(span, spans[start].text, &mut sections)?;
+            }
+            Some(
+                AnatomyRole::Note | AnatomyRole::Wire | AnatomyRole::Checklist,
+            )
+            | None => {
+                push_notes(&mut sections, rebase_to_column_zero(span));
+            }
+        }
+    }
+
+    Ok(PromotedAnatomy {
+        owner_fragment: owner,
+        task_blocks,
+        sections,
+    })
+}
+
+fn refuse_drawer_attempts(
+    spans: &[LineSpan<'_>],
+    rows: &[crate::native::task_anatomy::AnatomyRow],
+    owner_idx: usize,
+) -> Result<(), OverwriteRefusal> {
+    for row in rows {
+        if row.owner_line != owner_idx || row.depth != 1 {
+            continue;
+        }
+        match row.role {
+            AnatomyRole::Link
+            | AnatomyRole::LogHeader
+            | AnatomyRole::LogEntry
+            | AnatomyRole::Req
+            | AnatomyRole::Subtask => continue,
+            _ => {}
+        }
+        let Some(body) = list_item_body(spans[row.line_index].text) else {
+            continue;
+        };
+        let Some(inner) = whole_bold_inner(body) else {
+            continue;
+        };
+        match drawer_for_heading(inner) {
+            Ok(_) => {}
+            Err(DrawerTitleRefusal::Reserved) => {
+                return Err(refusal(
+                    "reserved",
+                    format!(
+                        "cannot promote drawer `{inner}`: the title is reserved"
+                    ),
+                    Some("rename the drawer and retry the overwrite"),
+                ));
+            }
+            Err(DrawerTitleRefusal::NotADrawerTitle) => {
+                return Err(refusal(
+                    "not_a_drawer_title",
+                    format!(
+                        "cannot promote `{inner}`: not a valid drawer title"
+                    ),
+                    Some("use a whole-bold drawer title without reserved punctuation"),
+                ));
+            }
+            Err(DrawerTitleRefusal::EmptyDrawer) => {}
+        }
+    }
+    Ok(())
+}
+
+fn whole_bold_inner(body: &str) -> Option<&str> {
+    if split_leading_checkbox(body.trim()).0.is_some() {
+        return None;
+    }
+    let trimmed = body.trim();
+    let inner = trimmed.strip_prefix("**")?.strip_suffix("**")?;
+    (!inner.is_empty()).then_some(inner)
+}
+
+fn req_mark(line: &str) -> Option<char> {
+    list_item_body(line).and_then(|body| split_leading_checkbox(body).0)
+}
+
+fn is_notes_drawer_title(title: &str) -> bool {
+    let key = drawer_key(title);
+    key == NOTES_KEY || key == drawer_key("REQUIREMENTS")
+}
+
+fn map_drawer_span(
+    span: &str,
+    header_line: &str,
+    sections: &mut Vec<PromotedSection>,
+) -> Result<(), OverwriteRefusal> {
+    let body = list_item_body(header_line).unwrap_or(header_line.trim());
+    let (title, marker) = drawer_body_title(body).ok_or_else(|| {
+        refusal(
+            "not_a_drawer_title",
+            "promoted drawer header is not a valid drawer title",
+            Some("use a whole-bold drawer title and retry the overwrite"),
+        )
+    })?;
+    let heading = heading_for_drawer(title, marker);
+    let contents = drawer_contents_at_column_zero(span);
+    if is_notes_drawer_title(title) {
+        if contents.is_empty() {
+            push_empty_section(sections, NOTES_SECTION_TITLE);
+        } else {
+            push_notes(sections, contents);
+        }
+    } else if contents.is_empty() {
+        push_empty_section(sections, &heading);
+    } else {
+        push_section(sections, &heading, contents);
+    }
+    Ok(())
+}
+
+fn drawer_contents_at_column_zero(span: &str) -> String {
+    let (_header, rest) = split_first_line(span);
+    let rest = rest.trim_start_matches(['\r', '\n']);
+    if rest.trim().is_empty() {
+        return String::new();
+    }
+    let nested = rest
+        .split_inclusive('\n')
+        .find(|line| !line.trim().is_empty())
+        .map(leading_indent)
+        .unwrap_or_default();
+    if nested.is_empty() {
+        rest.to_string()
+    } else {
+        transplant::rebase_fragment(rest, &nested, "", &nested, "\t", false)
+    }
+}
+
+fn promote_req_or_subtask(
+    span: &str,
+    created_date: &str,
+    keep_mark: bool,
+    settings: &note_tasks::NoteTaskSettings,
+) -> String {
+    let rebased = rebase_to_column_zero(span);
+    let (first, rest) = split_first_line(&rebased);
+    let mut block = promote_task_line(&first, created_date, keep_mark);
+    block.push_str(rest);
+    match canonicalize_new_req_block(&block, settings) {
+        Some(canonical) => canonical.updated,
+        None => block,
+    }
+}
+
+fn promote_task_line(
+    line: &str,
+    created_date: &str,
+    keep_mark: bool,
+) -> String {
+    let (logical, ending) = markdown::split_line_ending(line);
+    let indent_len = logical
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    let indent = &logical[..indent_len];
+    let Some(body) = list_item_body(logical) else {
+        return line.to_string();
+    };
+    let (mark, rest) = split_leading_checkbox(body);
+    let mark = match mark {
+        Some('-') => '-',
+        Some('x') => 'x',
+        Some('X') => 'X',
+        Some(other) if keep_mark => other,
+        _ => ' ',
+    };
+    let has_task = body.split_whitespace().any(|token| token == "#task")
+        || rest.split_whitespace().any(|token| token == "#task");
+    let task_body = if has_task {
+        rest.to_string()
+    } else if rest.is_empty() {
+        "#task".to_string()
+    } else {
+        format!("#task {rest}")
+    };
+    let mut rebuilt = format!("{indent}- [{mark}] {task_body}");
+    if !created_date.is_empty()
+        && !all_inline_fields(&rebuilt)
+            .iter()
+            .any(|field| field.key == "created")
+    {
+        let offset = task_metadata_insertion_offset(&rebuilt);
+        let before = rebuilt[..offset].trim_end();
+        let after = rebuilt[offset..].trim_start();
+        rebuilt = if after.is_empty() {
+            format!("{before} [created::{created_date}]")
+        } else {
+            format!("{before} [created::{created_date}] {after}")
+        };
+    }
+    rebuilt.push_str(ending);
+    rebuilt
+}
+
+fn rebase_to_column_zero(span: &str) -> String {
+    let indent = span
+        .split_inclusive('\n')
+        .find(|line| !line.trim().is_empty())
+        .map(leading_indent)
+        .unwrap_or_default();
+    if indent.is_empty() {
+        span.to_string()
+    } else {
+        transplant::rebase_fragment(span, &indent, "", &indent, "\t", false)
+    }
+}
+
+fn leading_indent(line: &str) -> String {
+    let logical = line.trim_end_matches(['\r', '\n']);
+    let len = logical
+        .bytes()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    logical[..len].to_string()
+}
+
+fn span_bytes<'a>(
+    contents: &'a str,
+    spans: &[LineSpan<'_>],
+    start: usize,
+    end: usize,
+) -> &'a str {
+    if start >= spans.len() || start >= end {
+        return "";
+    }
+    let from = if start == 0 { 0 } else { spans[start - 1].end };
+    let to = spans[end.min(spans.len()) - 1].end;
+    &contents[from..to]
+}
+
+fn section_key(title: &str) -> String {
+    title
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn push_notes(sections: &mut Vec<PromotedSection>, body: String) {
+    push_section(sections, NOTES_SECTION_TITLE, body);
+}
+
+fn push_empty_section(sections: &mut Vec<PromotedSection>, title: &str) {
+    let key = section_key(title);
+    if sections
+        .iter()
+        .any(|section| section_key(&section.title) == key)
+    {
+        return;
+    }
+    sections.push(PromotedSection {
+        title: title.to_string(),
+        body: String::new(),
+    });
+}
+
+fn push_section(
+    sections: &mut Vec<PromotedSection>,
+    title: &str,
+    body: String,
+) {
+    let key = section_key(title);
+    if let Some(existing) = sections
+        .iter_mut()
+        .find(|section| section_key(&section.title) == key)
+    {
+        if body.trim().is_empty() {
+            return;
+        }
+        if !existing.body.is_empty() && !existing.body.ends_with('\n') {
+            existing.body.push('\n');
+        }
+        existing.body.push_str(&body);
+        return;
+    }
+    sections.push(PromotedSection {
+        title: title.to_string(),
+        body,
+    });
+}
+
+fn assemble_promoted_project(
+    skeleton: &str,
+    mapped: &PromotedAnatomy,
+) -> String {
+    if mapped.task_blocks.is_empty() && mapped.sections.is_empty() {
+        return skeleton.to_string();
+    }
+    let newline = if skeleton.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut out = skeleton.to_string();
+    if !out.ends_with('\n') {
+        out.push_str(newline);
+    }
+    for block in &mapped.task_blocks {
+        out.push_str(block);
+        if !block.ends_with('\n') {
+            out.push_str(newline);
+        }
+    }
+    for section in &mapped.sections {
+        out.push_str(newline);
+        out.push_str("## ");
+        out.push_str(&section.title);
+        out.push_str(newline);
+        if !section.body.trim().is_empty() {
+            out.push_str(newline);
+            out.push_str(&section.body);
+            if !section.body.ends_with('\n') {
+                out.push_str(newline);
+            }
+        }
+    }
+    out
 }
 
 fn rewrite_owner_fragment(
@@ -4622,18 +5096,43 @@ mod tests {
                 "{label} example is not a live consumer"
             );
         }
+        let archive = plan_retitle_with_consumer(
+            "archive",
+            "ref_history/books/ideas__2026-12-08.md",
+            "See [[book_ideas#^ch-02]].",
+        );
+        assert_eq!(
+            archive.mode,
+            BookOverwriteMode::ReconcileUntouched,
+            "frozen overwrite archives are not live chapter consumers"
+        );
     }
 
     #[test]
-    fn classic_promotion_carries_owner_children_verbatim() {
+    fn classic_promotion_maps_owner_anatomy_one_level_out() {
         let (_temp, config) = temp_vault("anatomy");
-        // Until promotion maps anatomy one level out, the owner carries its
-        // requirement (with its note), loose note, and subtask verbatim.
         let parent = gtd_parent(
-            "\n\t- [ ] outer requirement ^req-1\n\t\t- note on requirement\n\t- loose note\n\t- [ ] subtask #task ^sub\n",
+            "\t- [ ] outer requirement ^req-1\n\
+             \t\t- note on requirement\n\
+             \t\t- [ ] child req\n\
+             \t- [-] dropped requirement ^drop\n\
+             \t\t- **Cancel Log**\n\
+             \t\t\t- 2026-01-03: changed my mind\n\
+             \t- loose note with **bytes**\n\
+             \t- **NOTES**\n\
+             \t\t- filed already\n\
+             \t- **Research**\n\
+             \t\t- look this up\n\
+             \t- [>] carried stub [[#^sub]]\n\
+             \t- [ ] nested work #task ^sub\n\
+             \t\t- subtask note\n",
             "",
         );
         seed_classic(&config, &parent);
+        write(
+            &config.bob_dir.join("linked.md"),
+            "# Linked\n\nSee the subtask [[gtd#^sub]].\n",
+        );
         let overlay = plan_for(&config, authored())
             .expect("plan")
             .expect("classic overlay");
@@ -4641,17 +5140,58 @@ mod tests {
             .postimages
             .get(Path::new("book_ideas.md"))
             .expect("dest postimage");
+        let tasks = dest
+            .split_once("## Tasks")
+            .map(|(_, rest)| rest)
+            .unwrap_or(dest);
+        let notes = dest
+            .split_once("## Notes")
+            .map(|(_, rest)| rest.split("## ").next().unwrap_or(rest))
+            .unwrap_or("");
+        let research = dest
+            .split_once("## Research")
+            .map(|(_, rest)| rest.split("## ").next().unwrap_or(rest))
+            .unwrap_or("");
         assert!(
-            dest.contains("outer requirement")
-                && dest.contains("note on requirement"),
-            "requirements survive with their notes: {dest}"
+            tasks.contains("- [ ] #task outer requirement")
+                && tasks.contains("^req-1")
+                && tasks.contains("- [ ] child req")
+                && tasks.contains("- **Notes**")
+                && tasks.contains("note on requirement"),
+            "req with child reqs becomes a ## Tasks row and files its note: {dest}"
         );
         assert!(
-            dest.contains("\t- loose note\n")
-                && dest.contains("\t- [ ] subtask #task ^sub"),
-            "loose notes and subtasks survive: {dest}"
+            tasks.contains("- [-] #task dropped requirement")
+                && tasks.contains("^drop")
+                && tasks.contains("**Cancel Log**")
+                && tasks.contains("changed my mind"),
+            "dropped req keeps its Cancel Log on the promoted row: {dest}"
         );
-        // Link repair still renames consumers vault-wide.
+        assert!(
+            tasks.contains("- [ ] nested work #task")
+                && tasks.contains("^sub")
+                && tasks.contains("subtask note"),
+            "anchored subtask becomes a ## Tasks row: {dest}"
+        );
+        assert!(
+            notes.contains("loose note with **bytes**")
+                && notes.contains("filed already")
+                && notes.contains("[>] carried stub")
+                && notes.contains("started the preface"),
+            "loose notes, NOTES, carried stubs, and the work-log note land in ## Notes: {dest}"
+        );
+        assert!(
+            research.contains("look this up"),
+            "other drawers become ## Title: {dest}"
+        );
+        assert!(
+            overlay.expected_subtree.contains("^prj")
+                && !overlay.expected_subtree.contains("outer requirement")
+                && !overlay.expected_subtree.contains("loose note")
+                && !overlay.expected_subtree.contains("## Notes"),
+            "verification expects only the mapped ^prj owner plus managed children: {}",
+            overlay.expected_subtree
+        );
         let daily = overlay
             .postimages
             .get(Path::new("2026-01-03.md"))
@@ -4660,6 +5200,42 @@ mod tests {
             daily.contains("[[book_ideas#^prj]]"),
             "daily Task Link follows the promotion: {daily}"
         );
+        let linked = overlay
+            .postimages
+            .get(Path::new("linked.md"))
+            .expect("subtask consumer");
+        assert!(
+            linked.contains("[[book_ideas#^sub]]"),
+            "anchored subtask consumer is repaired: {linked}"
+        );
+        let settled = crate::native::task_settle::SettleContext::for_vault(
+            &config.bob_dir,
+        )
+        .settle_written_note(Path::new("book_ideas.md"), dest);
+        assert!(
+            !settled.changed,
+            "mapped dest is already settled: {}",
+            settled.contents
+        );
+    }
+
+    #[test]
+    fn classic_promotion_refuses_reserved_and_invalid_drawers() {
+        let (_temp, config) = temp_vault("drawer-reserved");
+        seed_classic(
+            &config,
+            &gtd_parent("\t- **Tasks**\n\t\t- would collide\n", ""),
+        );
+        let error = plan_for(&config, authored()).expect_err("reserved");
+        assert_eq!(error.code, "reserved", "{error:?}");
+
+        let (_temp, config) = temp_vault("drawer-invalid");
+        seed_classic(
+            &config,
+            &gtd_parent("\t- **Title:**\n\t\t- not a drawer\n", ""),
+        );
+        let error = plan_for(&config, authored()).expect_err("invalid");
+        assert_eq!(error.code, "not_a_drawer_title", "{error:?}");
     }
 
     fn plan_owner_edit(

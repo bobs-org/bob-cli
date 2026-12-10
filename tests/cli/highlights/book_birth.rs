@@ -823,14 +823,21 @@ fn markdown_heading_outline_promotes_classic_book_on_overwrite() {
         .arg("-f")
         .arg("overwrite")
         .arg("-d")
+        .arg("-j")
         .output()
         .expect("Markdown book overwrite dry run");
     assert_success(&dry);
-    let preview = stdout(&dry);
-    assert!(
-        preview.contains("Chapter One") && preview.contains("Chapter Three"),
-        "{preview}"
-    );
+    let preview_json: serde_json::Value =
+        serde_json::from_slice(&dry.stdout).expect("markdown overwrite JSON");
+    assert_eq!(preview_json["writes"], "none");
+    let previewed: Vec<String> = preview_json["book_overwrite"]["chapters"]
+        .as_array()
+        .expect("outline entries")
+        .iter()
+        .filter(|entry| entry["role"] == "chapter")
+        .filter_map(|entry| entry["block_id"].as_str().map(str::to_string))
+        .collect();
+    assert_eq!(previewed.len(), 3, "{preview_json}");
     assert!(!vault.join("book_ideas.md").exists());
 
     let overwrite = create_command(&temp, &vault, &source, &fixture, &pandoc)
@@ -849,6 +856,17 @@ fn markdown_heading_outline_promotes_classic_book_on_overwrite() {
         project.contains("Chapter One #task #chapter")
             && project.contains("Chapter Three #task #chapter"),
         "{project}"
+    );
+    let executed: Vec<String> = project
+        .lines()
+        .filter(|line| line.contains("#task #chapter"))
+        .filter_map(|line| {
+            line.rsplit_once('^').map(|(_, id)| id.trim().to_string())
+        })
+        .collect();
+    assert_eq!(
+        executed, previewed,
+        "previewed Markdown chapter identities match the executed project"
     );
 }
 
