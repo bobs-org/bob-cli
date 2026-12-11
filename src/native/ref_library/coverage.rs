@@ -475,6 +475,7 @@ mod tests {
             reading_state: "finished".to_string(),
             reading_state_source: "legacy_status:read".to_string(),
             parent: None,
+            parent_chain: Vec::new(),
             task: None,
             book: None,
             urls: Vec::new(),

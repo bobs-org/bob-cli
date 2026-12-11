@@ -1367,6 +1367,12 @@ Each `ref` object is the full index row: path, link, title, origin,
 `marker_id` (the frontmatter `id`, or `null` when absent), ref_type, era,
 status, status_sync, legacy_status,
 reading_state and its source, `blocked`, `blocked_by`, parent, `task`, urls, the
+`parent_chain` lists the area's and project's ancestry from the frontmatter
+parent, nearest first. Each entry has `route`, `kind` (`project` or `area`),
+and `closed` (true only for done or canceled projects); it is `[]` when no
+home resolves. This is additive under schema version 1. `-P` continues to
+filter by the direct parent.
+
 `earlier:` lineage entries (`target`, `label`, `kind`: `reading` or
 `replaced`) and the `reading` number (`null` for rows outside a family,
 `1` for a root), identity
@@ -1380,7 +1386,8 @@ research_ref, superseded_by, and diagnostics. `show` rows add `later`
 `block_id: "ref"`, `link: [[ref/…#^ref]]`, `archived: false`, and the
 same `priority`/`scheduled` fields from the tracker line. One
 `(path, block_id)` join works for both eras. `blocked`, `blocked_by`,
-`task`, `marker_id`, `added_at`, `reading`, `earlier`, and `later` are
+`task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`, and
+`parent_chain` are
 additive under `schema_version` 1.
 
 Diagnostics: `multiple_open_ref_tasks` (several open v2 claim the ref;

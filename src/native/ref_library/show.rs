@@ -1905,6 +1905,7 @@ mod tests {
                 reading_state: "finished".to_string(),
                 reading_state_source: "ref_task:[x]".to_string(),
                 parent: Some("sase_ref".to_string()),
+                parent_chain: Vec::new(),
                 task: None,
                 book: None,
                 urls: vec!["https://arxiv.org/pdf/2608.04278".to_string()],

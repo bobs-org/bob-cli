@@ -593,6 +593,7 @@ mod tests {
             reading_state: "queued".to_string(),
             reading_state_source: "ref_task:[?]".to_string(),
             parent: Some("sase".to_string()),
+            parent_chain: Vec::new(),
             task: Some(RefTaskView {
                 path: "sase.md".to_string(),
                 block_id: Some("ref-a".to_string()),

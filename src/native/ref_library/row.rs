@@ -32,6 +32,7 @@ pub(crate) struct RefRow {
     /// the line.
     pub blocked_by: Vec<BlockedReason>,
     pub parent: Option<String>,
+    pub parent_chain: Vec<ParentChainEntry>,
     pub task: Option<RefTaskView>,
     /// The settled book project behind a `books` reference (`null`
     /// otherwise). List and find strip `chapters.rows`; show keeps it.
@@ -102,6 +103,14 @@ pub(crate) struct RefRow {
     pub task_line: Option<String>,
 }
 
+/// A project or area in a reference note's home ancestry, nearest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ParentChainEntry {
+    pub route: String,
+    pub kind: String,
+    pub closed: bool,
+}
+
 /// A settled book project behind one `books` reference (phase `state`):
 /// the additive `book` JSON on list/show/find. `rows` carries one entry
 /// per chapter task with its `chapters.json` locator; it is populated on
@@ -148,7 +157,7 @@ pub(crate) struct BookChapterRow {
     pub status_name: String,
 }
 
-/// One located reading task, serialized right after `parent` and always
+/// One located reading task, serialized after `parent_chain` and always
 /// present (`null` when there is no task). One `(path, block_id)` join
 /// works for both eras.
 #[derive(Debug, Clone, PartialEq, Serialize)]

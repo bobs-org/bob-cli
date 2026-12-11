@@ -22,6 +22,7 @@ mod find;
 mod frontmatter;
 mod identity;
 pub(crate) mod lineage;
+mod parent_chain;
 pub(crate) mod links;
 pub(crate) mod list;
 pub(crate) mod output;
@@ -59,7 +60,7 @@ pub(crate) use resolve::{
 pub(crate) use row::{
     bare_parent_name, strip_wikilink_brackets, BookChapterRow, BookChapters,
     BookCurrent, BookView, Coverage, Diagnostic, LibraryCounts, RefIdentity,
-    RefRow, RefSnapshot, RefTaskView,
+    ParentChainEntry, RefRow, RefSnapshot, RefTaskView,
 };
 pub(crate) use status::decide_status;
 
@@ -254,6 +255,7 @@ pub(crate) fn build_index(
     apply_supersession(&mut rows);
     apply_reference_identity(&mut rows);
     blocked_by::apply_blocked_by(&config.bob_dir, &ref_tasks, &mut rows);
+    parent_chain::apply(&config.bob_dir, &mut rows);
     for row in &mut rows {
         row.diagnostics
             .sort_by(|a, b| (&a.code, &a.detail).cmp(&(&b.code, &b.detail)));
@@ -734,6 +736,7 @@ pub(super) fn build_row(
         reading_state: outcome.reading_state.to_string(),
         reading_state_source: outcome.reading_state_source.clone(),
         parent,
+        parent_chain: Vec::new(),
         task,
         book: book_view,
         urls,

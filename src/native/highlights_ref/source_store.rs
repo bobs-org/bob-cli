@@ -1577,6 +1577,7 @@ mod tests {
             reading_state: "queued".to_string(),
             reading_state_source: "ref_task:[ ]".to_string(),
             parent: None,
+            parent_chain: Vec::new(),
             task: None,
             book: None,
             urls: Vec::new(),

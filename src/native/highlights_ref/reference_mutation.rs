@@ -574,6 +574,7 @@ mod tests {
             blocked: false,
             blocked_by: Vec::new(),
             parent: None,
+            parent_chain: Vec::new(),
             task: None,
             book: None,
             urls: Vec::new(),
