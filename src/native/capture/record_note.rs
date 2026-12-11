@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::*;
+use crate::native::agent_signature::AgentSignature;
 use crate::native::albums::{parse_album_declaration, write as album_write};
 use crate::native::capture_language::record::RecordNoteIntent;
 use crate::native::capture_language::record_ref::RecordRefLink;
@@ -102,6 +103,7 @@ fn plan_record_create_item(
         )));
     }
     let render_identity = records::RecordRenderIdentity::Album;
+    let agent = batch_agent(record_context, warnings);
     // The records planner consumes a single-type schema view supplied by the
     // album route.
     let synthetic;
@@ -135,7 +137,7 @@ fn plan_record_create_item(
             timezone,
             vault_root: &request.bob_dir,
             reserved_paths: &reserved_paths,
-            agent: None,
+            agent: agent.as_ref(),
         },
         catalog,
         render_identity,
@@ -160,6 +162,7 @@ fn plan_record_create_item(
     };
     let target = request.bob_dir.join(&plan.path);
     planner.stage(&target, markdown.clone())?;
+    note_signed_notes(record_context, &record_type, &notes, agent.as_ref());
     if source == "album" {
         record_context.record_created_record(&record_type.dir, &plan.path);
         stage_album_index(request, planner, record_context, &record_type)?;
@@ -237,6 +240,42 @@ fn plan_record_create_item(
         req_owners: Vec::new(),
         req_closing: None,
     })
+}
+
+/// The batch's record-note signer. The first record item resolves it —
+/// one agent-config read per capture request, never on drafts without
+/// record items — and reports `agent_*` warnings once.
+fn batch_agent(
+    record_context: &mut CaptureRecordContext,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Option<AgentSignature> {
+    let (agent, agent_warnings) = record_context.resolve_agent();
+    warnings.extend(agent_warnings.into_iter().map(|warning| {
+        CaptureWarning::Structured(StructuredCaptureWarning {
+            code: warning.code,
+            label: None,
+            count: None,
+            message: warning.message,
+        })
+    }));
+    agent
+}
+
+/// Record that this staged item signed a bullet, so the batch reports its
+/// signer. Mirrors the renderer: dated albums sign ordinary first-level
+/// notes that are not already canonical.
+fn note_signed_notes(
+    record_context: &mut CaptureRecordContext,
+    record_type: &RecordType,
+    notes: &[records::RecordNoteInput],
+    agent: Option<&AgentSignature>,
+) {
+    if let Some(agent) = agent
+        && record_type.dated_notes
+        && records::notes_take_signature(notes)
+    {
+        record_context.note_signed(agent);
+    }
 }
 
 /// Plan the final radius once per album after every capture item has
@@ -430,6 +469,7 @@ fn plan_record_update_item(
             finding.code, finding.message
         )));
     }
+    let agent = batch_agent(record_context, warnings);
     let synthetic = records::RecordsConfig {
         types: vec![record_type.clone()],
     };
@@ -477,7 +517,7 @@ fn plan_record_update_item(
         fields: &field_inputs,
         notes: &notes,
         now,
-        agent: None,
+        agent: agent.as_ref(),
     }) {
         Ok(plan) => plan,
         Err(error) => {
@@ -504,6 +544,7 @@ fn plan_record_update_item(
     } else {
         let _ = planner.ensure_loaded(&absolute)?;
     }
+    note_signed_notes(record_context, &record_type, &notes, agent.as_ref());
     if source == "album" {
         stage_album_index(request, planner, record_context, &record_type)?;
     }

@@ -542,6 +542,7 @@ mod tests {
             req_aware: false,
             req_outcomes: Vec::new(),
             mail_close: None,
+            agent: None,
         }
     }
 

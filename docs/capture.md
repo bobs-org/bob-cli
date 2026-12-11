@@ -7827,7 +7827,18 @@ title, current field values, proposed values, and historical warnings. Parent
 text is the first note; authored bullets remain notes or `key:: value` field
 inputs. Record notes carry the italic write-minute stamp
 (`- *YYYY-MM-DD HH:MM* — body`); the whole draft shares one clock read, so
-every record it creates or updates carries the same minute. Only explicitly supplied fields are validated, so old missing or
+every record it creates or updates carries the same minute. When the host
+config lists `agent.name_env` and one of those variables names the running
+agent, first-level notes in `dated_notes: true` albums are signed
+(`- *YYYY-MM-DD HH:MM · 🤖 NAME* — body`), exactly as `bob records` signs
+them (see [Agent-signed notes](records.md#agent-signed-notes)). The signer
+resolves once per capture and only for drafts with record items, so every
+record in the draft carries one name, and dry-run, the Mac preview, and the
+commit show the same signed bytes. Nested notes, `- #section` children, and
+notes that already carry an italic lead stay as typed. When a bullet was
+signed, capture JSON adds a top-level `agent` (`{"name", "source"}`; absent
+otherwise), human runs print one dim `🤖 signed as NAME (VAR)` stderr line,
+and `agent_config_invalid` / `agent_name_invalid` join `warnings`. Only explicitly supplied fields are validated, so old missing or
 invalid fields do not become required inputs. `bob capture` stages the update
 through the same preimage-checked writer as other edits: dry-run and commit
 share the planned Markdown, later updates in the same draft see earlier staged

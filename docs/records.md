@@ -1128,14 +1128,16 @@ non-mapping root, is refused with the original note unchanged.
 ## Agent-signed notes
 
 When an agent adds a first-level note to a dated album through `bob records
-new` or `bob records update -n`, the note's italic lead
+new`, `bob records update -n`, or a capture `@album/…` create or update, the
+note's italic lead
 names the agent right after the write minute: `- *2026-12-11 11:22 ·
 🤖 research.91.grk* — body`. Bob takes the name from environment variables
 listed in the host config (`agent.name_env`, first set variable wins), so
 bob itself has no SASE coupling — and with the list absent or empty, every
 run writes exactly today's bytes. The label records who filed the note; it
-does not authenticate them, and direct file edits bypass it. Capture record
-notes do not sign yet; they keep today's bytes.
+does not authenticate them, and direct file edits bypass it. Capture signs
+the same way, once per draft (see [Record notes in
+capture](capture.md#record-notes)).
 
 - Only first-level ordinary notes in `dated_notes: true` albums sign. Nested
   children, `- #Section` group children, undated albums, task Work Logs, and

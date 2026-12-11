@@ -6,6 +6,9 @@
 //! purpose: record notes use it now and deploy provenance (`bob-cli-x1`)
 //! reuses it later.
 
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+
 use super::config as bob_config;
 use super::env as bob_env;
 
@@ -64,14 +67,96 @@ pub(crate) fn resolve_agent_signature(
     (None, Vec::new())
 }
 
+/// One resolution: the signer, when one resolved, plus its warnings.
+pub(crate) type AgentResolution = (Option<AgentSignature>, Vec<AgentWarning>);
+
+thread_local! {
+    /// Per-thread request-scoped resolution. One `bob capture`,
+    /// `capture-parse`, or `capture-complete` invocation (including every
+    /// pull-in replan inside it) shares one config read and one signer:
+    /// one gesture, one name. Served and stored only while a
+    /// `RequestScope` is active and keyed by the config path, so outside a
+    /// scope every call re-reads and thread-local env overrides still win.
+    static REQUEST_AGENT_CACHE: RefCell<Option<(PathBuf, AgentResolution)>> =
+        const { RefCell::new(None) };
+}
+
+#[cfg(test)]
+static AGENT_CONFIG_LOADS: std::sync::Mutex<Vec<(PathBuf, usize)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// How many times this process loaded the `agent` block from `config`.
+/// Keyed by path so parallel tests on their own configs stay independent.
+#[cfg(test)]
+pub(crate) fn test_agent_config_load_count(config: &Path) -> usize {
+    AGENT_CONFIG_LOADS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .iter()
+        .find_map(|(path, count)| (path == config).then_some(*count))
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+fn bump_agent_config_load_count(config: &Path) {
+    let mut counts = AGENT_CONFIG_LOADS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some((_, count)) = counts.iter_mut().find(|(path, _)| path == config)
+    {
+        *count += 1;
+    } else {
+        counts.push((config.to_path_buf(), 1));
+    }
+}
+
+/// Clear the per-thread request resolution. Called by capture's
+/// `RequestScope` on outermost entry and drop so a later request never
+/// reuses this one's signer.
+pub(crate) fn clear_request_agent_cache() {
+    REQUEST_AGENT_CACHE.with(|slot| {
+        *slot.borrow_mut() = None;
+    });
+}
+
+/// Capture's resolution: at most one config read per request scope, so a
+/// batch that touches two records — or a pull-in probe and its final
+/// replan — signs with one name. Outside a scope this is
+/// [`resolve_agent_for_records`].
+pub(crate) fn resolve_agent_for_request() -> AgentResolution {
+    let config = bob_config::config_path();
+    let active = crate::native::request_scope::is_active();
+    if active
+        && let Some(cached) = REQUEST_AGENT_CACHE.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .filter(|(path, _)| *path == config)
+                .map(|(_, resolution)| resolution.clone())
+        })
+    {
+        return cached;
+    }
+    let resolution = resolve_agent_from(&config);
+    if active {
+        REQUEST_AGENT_CACHE.with(|slot| {
+            *slot.borrow_mut() = Some((config, resolution.clone()));
+        });
+    }
+    resolution
+}
+
 /// Resolve once per invocation, beside the clock read: load
 /// `agent.name_env` from the host config and read env through
 /// [`bob_env::var`] so [`bob_env::TestEnvGuard`] overrides win in tests.
 /// A malformed block warns with `agent_config_invalid` and resolves human.
-pub(crate) fn resolve_agent_for_records(
-) -> (Option<AgentSignature>, Vec<AgentWarning>) {
-    let (config, config_warnings) =
-        bob_config::load_agent_config(&bob_config::config_path());
+pub(crate) fn resolve_agent_for_records() -> AgentResolution {
+    resolve_agent_from(&bob_config::config_path())
+}
+
+fn resolve_agent_from(config: &Path) -> AgentResolution {
+    #[cfg(test)]
+    bump_agent_config_load_count(config);
+    let (config, config_warnings) = bob_config::load_agent_config(config);
     let mut warnings: Vec<AgentWarning> = config_warnings
         .into_iter()
         .map(|message| AgentWarning {

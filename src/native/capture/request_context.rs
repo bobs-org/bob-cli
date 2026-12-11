@@ -1,8 +1,9 @@
 //! One shared lazy request context for `capture --dry-run`.
 //!
 //! A single preview shares one Tasks-plugin settings read, one theme
-//! `Catalog`, one note catalog walk, and one link-resolver basename index
-//! across the planner and the budget's before/after close vaults. The
+//! `Catalog`, one note catalog walk, one link-resolver basename index, and
+//! one record-note agent signer across the planner and the budget's
+//! before/after close vaults. The
 //! sharing is per-thread and per-batch: `plan_capture_batch` holds a
 //! [`RequestScope`] for exactly one batch, which clears every slot on
 //! entry and on drop. `capture-parse` and `capture-complete` hold the
@@ -54,4 +55,5 @@ fn clear() {
     crate::native::task_status_hooks::clear_request_settings_cache();
     crate::native::pomodoro_themes::clear_request_catalog_cache();
     crate::native::vault_links::clear_request_resolver_index();
+    crate::native::agent_signature::clear_request_agent_cache();
 }

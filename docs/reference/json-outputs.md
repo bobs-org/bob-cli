@@ -115,7 +115,9 @@ and `invalid[]`. `+stem` refs add `record.links` (parse) and
 (`path`, `state`, `before`, `after`). Creates add `walk_files[]` with changed
 neighbours' original and final Markdown. Created `markdown` includes the walk
 line; `body` stays authored. Updates omit `walk_files[]`. Damaged neighbours
-warn `record_walk_damaged`. Dry runs match commits.
+warn `record_walk_damaged`. A signed record note adds top-level `agent`
+(`{"name", "source"}`, else absent) and `agent_*` warnings
+([Agent-signed notes](../records.md#agent-signed-notes)). Dry runs match commits.
 
 ```bash
 bob capture -f json --dry-run -- "$(printf '%s\n' 'Went back, still great @eat/ninja_sushi' '- status:: liked')"

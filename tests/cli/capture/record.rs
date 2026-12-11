@@ -3301,3 +3301,262 @@ fn capture_record_ref_update_parent_line_expands() {
         "{markdown}"
     );
 }
+
+// Agent-signed record notes on capture surfaces (bob-cli-x2.4). The listed
+// variable is test-only (`BOB_TEST_AGENT_NAME`), and every test sets or
+// removes it explicitly, so results never depend on ambient
+// `SASE_AGENT_NAME` in the runner.
+
+const AGENT_NAME: &str = "research.91.grk";
+
+fn agent_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (temp, vault, config) = complete_fixture();
+    let mut text = fs::read_to_string(&config).expect("read capture config");
+    text.push_str("agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    write_file(&config, &text);
+    (temp, vault, config)
+}
+
+fn signed_capture(
+    vault: &Path,
+    config: &Path,
+    args: &[&str],
+    agent: Option<&str>,
+) -> Output {
+    let mut command = capture(vault, config, args);
+    match agent {
+        Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
+        None => command.env_remove("BOB_TEST_AGENT_NAME"),
+    };
+    command.output().expect("run signed capture")
+}
+
+const SIGNED_DRAFT: &str = concat!(
+    "Ramen Nagi @eat/\n",
+    "- status:: liked\n",
+    "- category:: Ramen\n",
+    "- Spicy broth, like +ninja_sushi\n",
+    "  - nested detail\n",
+    "- #Evidence\n",
+    "  - Cited the original menu"
+);
+
+#[test]
+fn capture_record_preview_signs_with_configured_agent_and_matches_commit() {
+    let (_temp, vault, config) = agent_fixture();
+    write_ninja(&vault);
+    let dry = signed_capture(
+        &vault,
+        &config,
+        &["--dry-run", "-f", "json", SIGNED_DRAFT],
+        Some(AGENT_NAME),
+    );
+    assert_success(&dry);
+    let dry_json = json_output(&dry);
+    let markdown = dry_json["note_files"][0]["markdown"]
+        .as_str()
+        .expect("planned markdown");
+    assert!(
+        markdown.contains(
+            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Spicy broth, like [[eat/ninja_sushi|Ninja Sushi]]\n  - nested detail\n"
+        ),
+        "first-level note signed, `+stem` expanded, nested child unsigned:\n{markdown}"
+    );
+    assert!(
+        markdown.contains("## Evidence\n\n- Cited the original menu"),
+        "`- #Section` children stay unsigned:\n{markdown}"
+    );
+    assert_eq!(markdown.matches('🤖').count(), 1, "{markdown}");
+    assert_eq!(dry_json["agent"]["name"], AGENT_NAME);
+    assert_eq!(dry_json["agent"]["source"], "BOB_TEST_AGENT_NAME");
+    assert_eq!(dry_json["note_files"][0]["links"][0]["stem"], "ninja_sushi");
+    assert!(
+        !stderr(&dry).contains("signed as"),
+        "JSON runs keep stderr quiet:\n{}",
+        format_output(&dry)
+    );
+
+    let committed = signed_capture(
+        &vault,
+        &config,
+        &["-f", "json", SIGNED_DRAFT],
+        Some(AGENT_NAME),
+    );
+    assert_success(&committed);
+    let committed_json = json_output(&committed);
+    assert_eq!(committed_json["agent"], dry_json["agent"]);
+    assert_eq!(
+        committed_json["note_files"][0]["markdown"],
+        dry_json["note_files"][0]["markdown"]
+    );
+    let written = fs::read_to_string(vault.join("eat/ramen_nagi.md"))
+        .expect("read committed record");
+    assert_eq!(written, markdown, "commit bytes equal dry-run bytes");
+}
+
+#[test]
+fn capture_record_preview_without_signer_keeps_todays_bytes() {
+    let (_temp, vault, config) = agent_fixture();
+    let (_plain_temp, plain_vault, plain_config) = complete_fixture();
+    let unset = signed_capture(
+        &vault,
+        &config,
+        &["--dry-run", "-f", "json", COMPLETE_RAMEN],
+        None,
+    );
+    assert_success(&unset);
+    let unconfigured = capture(
+        &plain_vault,
+        &plain_config,
+        &["--dry-run", "-f", "json", COMPLETE_RAMEN],
+    )
+    .env("BOB_TEST_AGENT_NAME", AGENT_NAME)
+    .output()
+    .expect("dry-run without agent config");
+    assert_success(&unconfigured);
+    for output in [&unset, &unconfigured] {
+        let payload = json_output(output);
+        let markdown = payload["note_files"][0]["markdown"]
+            .as_str()
+            .expect("planned markdown");
+        assert!(
+            markdown.contains("- *2026-10-07 13:40* — Spicy tuna was great.\n"),
+            "unsigned lead:\n{markdown}"
+        );
+        assert!(!markdown.contains('🤖'), "{markdown}");
+        assert!(payload.get("agent").is_none(), "agent omitted: {payload}");
+        assert!(payload.get("warnings").is_none(), "{payload}");
+    }
+    assert_eq!(
+        json_output(&unset)["note_files"][0]["markdown"],
+        json_output(&unconfigured)["note_files"][0]["markdown"],
+        "an unset listed variable writes exactly the unconfigured bytes"
+    );
+}
+
+#[test]
+fn capture_batch_touching_two_records_signs_once_with_one_name() {
+    let (_temp, vault, config) = agent_fixture();
+    let existing = write_ninja(&vault);
+    let draft = concat!(
+        "Ramen Nagi @eat/\n- status:: liked\n- category:: Ramen\n- First bowl",
+        "\n\n",
+        "@eat/ninja_sushi\n- Went back, still great\n- 2025-07-03: Lunch",
+    );
+    let committed = signed_capture(&vault, &config, &[draft], Some(AGENT_NAME));
+    assert_success(&committed);
+    let signed_lines = stderr(&committed)
+        .lines()
+        .filter(|line| line.contains("🤖 signed as"))
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        signed_lines,
+        vec!["🤖 signed as research.91.grk (BOB_TEST_AGENT_NAME)".to_owned()],
+        "one stderr line per capture:\n{}",
+        format_output(&committed)
+    );
+    let created = fs::read_to_string(vault.join("eat/ramen_nagi.md"))
+        .expect("read created record");
+    assert!(
+        created.contains(
+            "- *2026-10-07 13:40 · 🤖 research.91.grk* — First bowl\n"
+        ),
+        "{created}"
+    );
+    let updated = fs::read_to_string(&existing).expect("read updated record");
+    assert!(
+        updated.contains(
+            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Went back, still great\n"
+        ),
+        "{updated}"
+    );
+    assert!(
+        updated.contains("- *2025-07-03 00:00 · 🤖 research.91.grk* — Lunch\n"),
+        "date-colon notes keep their date and gain the signer:\n{updated}"
+    );
+    assert!(
+        updated.contains("- 2025-01-02: First visit.\n"),
+        "existing notes are never backfilled:\n{updated}"
+    );
+}
+
+#[test]
+fn capture_keeps_canonical_leads_verbatim_and_reports_no_signer() {
+    let (_temp, vault, config) = agent_fixture();
+    write_ninja(&vault);
+    let draft = concat!(
+        "@eat/ninja_sushi\n",
+        "- *2025-07-03 18:30* — Dinner\n",
+        "- *2025-07-04 12:00 · 🤖 x.y.z* — Lunch",
+    );
+    let dry = signed_capture(
+        &vault,
+        &config,
+        &["--dry-run", "-f", "json", draft],
+        Some(AGENT_NAME),
+    );
+    assert_success(&dry);
+    let payload = json_output(&dry);
+    let markdown = payload["note_files"][0]["markdown"]
+        .as_str()
+        .expect("planned markdown");
+    assert!(
+        markdown.contains("- *2025-07-03 18:30* — Dinner\n"),
+        "{markdown}"
+    );
+    assert!(
+        markdown.contains("- *2025-07-04 12:00 · 🤖 x.y.z* — Lunch\n"),
+        "{markdown}"
+    );
+    assert!(!markdown.contains(AGENT_NAME), "{markdown}");
+    assert!(payload.get("agent").is_none(), "nothing signed: {payload}");
+}
+
+#[test]
+fn capture_invalid_agent_name_warns_without_the_value_and_stays_unsigned() {
+    let (_temp, vault, config) = agent_fixture();
+    let dry = signed_capture(
+        &vault,
+        &config,
+        &["--dry-run", "-f", "json", COMPLETE_RAMEN],
+        Some("has space"),
+    );
+    assert_success(&dry);
+    let payload = json_output(&dry);
+    let markdown = payload["note_files"][0]["markdown"]
+        .as_str()
+        .expect("planned markdown");
+    assert!(
+        markdown.contains("- *2026-10-07 13:40* — Spicy tuna was great.\n"),
+        "{markdown}"
+    );
+    assert!(payload.get("agent").is_none(), "{payload}");
+    let warnings = payload["warnings"].as_array().expect("warnings");
+    let warning = warnings
+        .iter()
+        .find(|warning| warning["code"] == "agent_name_invalid")
+        .unwrap_or_else(|| panic!("agent_name_invalid warning: {payload}"));
+    let message = warning["message"].as_str().expect("message");
+    assert!(message.contains("BOB_TEST_AGENT_NAME"), "{message}");
+    assert!(!message.contains("has space"), "{message}");
+}
+
+#[test]
+fn capture_task_draft_with_signer_set_reports_no_agent() {
+    let (_temp, vault, config) = agent_fixture();
+    let output = signed_capture(
+        &vault,
+        &config,
+        &["--dry-run", "-f", "json", "Buy milk"],
+        Some(AGENT_NAME),
+    );
+    assert_success(&output);
+    let payload = json_output(&output);
+    assert!(payload.get("agent").is_none(), "{payload}");
+    assert!(
+        !stdout(&output).contains('🤖'),
+        "{}",
+        format_output(&output)
+    );
+}

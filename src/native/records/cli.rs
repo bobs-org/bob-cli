@@ -23,7 +23,6 @@ use super::{
         AlbumRecordIdentity, RecordContext, RecordKindResolution,
         ResolvedRecordKind,
     },
-    note_stamp::{classify_note_text, NoteLead},
     plan::{plan_create_with_identity, RecordCreateRequest},
     render::RecordNoteInput,
     schema::{FieldInputState, FieldKind, RecordFieldInput, RecordsConfig},
@@ -2154,15 +2153,7 @@ fn notes_were_signed(
     dated_notes: bool,
     agent: Option<&AgentSignature>,
 ) -> bool {
-    agent.is_some()
-        && dated_notes
-        && notes.iter().any(|note| {
-            !(note.section && !note.children.is_empty())
-                && !matches!(
-                    classify_note_text(&note.text),
-                    Some(NoteLead::Canonical { .. })
-                )
-        })
+    agent.is_some() && dated_notes && super::notes_take_signature(notes)
 }
 
 /// Human stderr line for a signing run, plus each agent warning.

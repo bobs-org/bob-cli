@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use super::agent_signature::{AgentSignature, AgentWarning};
 use super::albums::registry::RecordTypeSource;
 use super::records::context::{RecordContext, RecordKindResolution};
 use super::{
@@ -44,6 +45,12 @@ pub(crate) struct CaptureRecordContext {
     catalog: Option<RecordCatalog>,
     album_edits: Vec<AlbumIndexEdit>,
     created_records: HashMap<String, HashSet<String>>,
+    /// Record-note signer, resolved by the first record item and shared by
+    /// every later one. `None` until then, so drafts without record items
+    /// never read the agent config.
+    agent: Option<Option<AgentSignature>>,
+    /// The signer that signed at least one bullet in this batch.
+    signed_by: Option<AgentSignature>,
 }
 
 /// One staged album records-index edit reported for batch output.
@@ -64,11 +71,40 @@ impl CaptureRecordContext {
             catalog: None,
             album_edits: Vec::new(),
             created_records: HashMap::new(),
+            agent: None,
+            signed_by: None,
         }
     }
 
     pub(crate) fn policy(&self) -> &RecordRoutePolicy {
         &self.policy
+    }
+
+    /// The batch's record-note signer. The first call resolves it (one
+    /// agent-config read per capture request) and returns its `agent_*`
+    /// warnings; later calls reuse the signer and return no warnings, so a
+    /// batch reports them once and signs every record with one name.
+    pub(crate) fn resolve_agent(
+        &mut self,
+    ) -> (Option<AgentSignature>, Vec<AgentWarning>) {
+        if let Some(agent) = &self.agent {
+            return (agent.clone(), Vec::new());
+        }
+        let (agent, warnings) =
+            super::agent_signature::resolve_agent_for_request();
+        self.agent = Some(agent.clone());
+        (agent, warnings)
+    }
+
+    /// Remember that `agent` signed at least one staged bullet.
+    pub(crate) fn note_signed(&mut self, agent: &AgentSignature) {
+        self.signed_by.get_or_insert_with(|| agent.clone());
+    }
+
+    /// The signer that signed a bullet in this batch, if any. Feeds the
+    /// additive capture JSON `agent` field and the human stderr line.
+    pub(crate) fn signed_agent(&self) -> Option<&AgentSignature> {
+        self.signed_by.as_ref()
     }
 
     pub(crate) fn catalog_mut(&mut self) -> &mut RecordCatalog {
@@ -437,6 +473,9 @@ pub(crate) fn resolve_record_intents_with_catalog(
 
     let now = super::env::current_datetime();
     let timezone = super::day_timezone().ok().flatten();
+    // One gesture, one minute, one signer: parse and complete preview the
+    // same signed bytes the commit writes. Warnings surface on the commit.
+    let (agent, _) = super::agent_signature::resolve_agent_for_request();
     let today = now.date();
     let mut reserved_paths = Vec::new();
     let mut overlay = HashMap::new();
@@ -515,7 +554,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                     timezone,
                     vault_root,
                     reserved_paths: &reserved_paths,
-                    agent: None,
+                    agent: agent.as_ref(),
                 };
                 match records::plan_create_with_identity(
                     request,
@@ -678,7 +717,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                     fields: &field_inputs,
                     notes: &notes,
                     now,
-                    agent: None,
+                    agent: agent.as_ref(),
                 }) {
                     Ok(plan) => {
                         if let Some(markdown) = plan.markdown.as_ref() {

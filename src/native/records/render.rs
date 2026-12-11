@@ -241,6 +241,21 @@ fn is_section_note(note: &RecordNoteInput) -> bool {
     note.section && !note.children.is_empty()
 }
 
+/// True when a signing gesture on a `dated_notes` album would sign at least
+/// one of these notes: an ordinary first-level bullet (never a `- #Section`
+/// group, whose children stay unstamped) whose text is not already a
+/// canonical lead (canonical leads, signed or not, stay verbatim). Mirrors
+/// [`render_note_bullet`] so JSON `agent` reports agree with the bytes.
+pub(crate) fn notes_take_signature(notes: &[RecordNoteInput]) -> bool {
+    notes.iter().any(|note| {
+        !is_section_note(note)
+            && !matches!(
+                super::note_stamp::classify_note_text(&note.text),
+                Some(super::note_stamp::NoteLead::Canonical { .. })
+            )
+    })
+}
+
 fn render_note_bullet(
     dated_notes: bool,
     note_stamp: Option<NoteStamp<'_>>,

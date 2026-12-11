@@ -45,9 +45,10 @@ pub(crate) use plan::{
 };
 #[allow(unused_imports)]
 pub(crate) use render::{
-    yaml_quote, yaml_string_scalar, AppliedRecordUpdate, RecordNoteInput,
-    RecordRenderIdentity, RecordRenderRequest, RecordUpdateError,
-    RecordUpdateErrorCode, RecordUpdateRequest, RenderedRecord,
+    notes_take_signature, yaml_quote, yaml_string_scalar, AppliedRecordUpdate,
+    RecordNoteInput, RecordRenderIdentity, RecordRenderRequest,
+    RecordUpdateError, RecordUpdateErrorCode, RecordUpdateRequest,
+    RenderedRecord,
 };
 #[allow(unused_imports)]
 pub(crate) use schema::{

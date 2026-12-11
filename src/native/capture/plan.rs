@@ -133,6 +133,9 @@ pub(super) struct PlannedCaptureBatch {
     /// Guarded Gmail Task closes in the final plan. Absent when nothing
     /// is guarded.
     pub(super) mail_close: Option<MailCloseReport>,
+    /// The agent that signed at least one record-note bullet in this
+    /// batch. `None` when no signer resolved or nothing was signed.
+    pub(super) agent: Option<crate::native::agent_signature::AgentSignature>,
 }
 
 /// One reference item's staged ref job plus its position in the
@@ -1445,6 +1448,7 @@ fn plan_capture_batch_inner(
         &planner,
         &request.bob_dir,
     );
+    let agent = record_context.signed_agent().cloned();
     #[cfg(test)]
     let (record_folders, record_files_opened) = record_context.catalog_stats();
     // Derive the final album report from the planner's original/current
@@ -1541,6 +1545,7 @@ fn plan_capture_batch_inner(
         req_aware: super::req_choice::is_req_aware(request),
         req_outcomes: Vec::new(),
         mail_close,
+        agent,
     })
 }
 

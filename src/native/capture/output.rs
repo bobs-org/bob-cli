@@ -619,6 +619,28 @@ pub(super) struct CaptureResult {
     /// Copy-text capability and, with `-y`, the rendered strings. Always
     /// present; `supported` is the Mac's positive proof and reads no config.
     pub(super) copy_text: CopyTextJson,
+    /// The agent that signed at least one record-note bullet. Additive and
+    /// omitted (read as null) unless a bullet was signed, so unsigned
+    /// captures stay byte-identical to older capture JSON.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) agent: Option<CaptureAgentJson>,
+}
+
+/// Batch-level record-note signer: the agent name and the configured
+/// environment variable that supplied it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct CaptureAgentJson {
+    pub(super) name: String,
+    pub(super) source: String,
+}
+
+impl From<crate::native::agent_signature::AgentSignature> for CaptureAgentJson {
+    fn from(agent: crate::native::agent_signature::AgentSignature) -> Self {
+        Self {
+            name: agent.name,
+            source: agent.source,
+        }
+    }
 }
 
 /// Batch-level `copy_text` object. Every success carries `supported`; `-y`
@@ -740,6 +762,7 @@ impl CaptureResult {
             mail_close: None,
             gap_note: None,
             copy_text: CopyTextJson::supported_only(),
+            agent: None,
         }
     }
 }
@@ -2551,6 +2574,7 @@ pub(super) fn print_success(
 ) {
     match output_format {
         OutputFormat::Human => {
+            print_agent_signature(result);
             print_capture_warnings(result);
             print_human_success(result);
             super::copy_text::print_copy_texts(result);
@@ -2568,6 +2592,20 @@ pub(super) fn print_success(
             }
         }
         OutputFormat::Json => println!("{}", success_json(result)),
+    }
+}
+
+/// One dim stderr line naming the agent that signed this capture's
+/// record notes. Silent when nothing was signed.
+fn print_agent_signature(result: &CaptureResult) {
+    if let Some(agent) = result.agent.as_ref() {
+        eprintln!(
+            "{}",
+            Styler::detect().dim(&format!(
+                "🤖 signed as {} ({})",
+                agent.name, agent.source
+            ))
+        );
     }
 }
 

@@ -643,6 +643,7 @@ fn capture(
     );
     result.mail_close = batch.mail_close;
     result.clip_sha256 = batch.clip_sha256;
+    result.agent = batch.agent.map(Into::into);
     result.gap_note = gap_note_json;
     if let Some(copy_text_json) = copy_text_json {
         result.copy_text = copy_text_json;
