@@ -32,6 +32,8 @@ pub(crate) struct RefRow {
     /// the line.
     pub blocked_by: Vec<BlockedReason>,
     pub parent: Option<String>,
+    /// Project and area ancestry from the frontmatter `parent`, nearest
+    /// first; `[]` when no home resolves. Always present in JSON.
     pub parent_chain: Vec<ParentChainEntry>,
     pub task: Option<RefTaskView>,
     /// The settled book project behind a `books` reference (`null`
@@ -103,12 +105,24 @@ pub(crate) struct RefRow {
     pub task_line: Option<String>,
 }
 
-/// A project or area in a reference note's home ancestry, nearest first.
+/// One area or project note in a reference's `parent_chain`, the home
+/// ancestry walked from its frontmatter `parent`, nearest first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ParentChainEntry {
+    /// Vault-relative note path without `.md` (the stem for root notes).
     pub route: String,
-    pub kind: String,
+    pub kind: ParentChainKind,
+    /// True only for a project whose frontmatter `status` is done or
+    /// canceled; always false for areas.
     pub closed: bool,
+}
+
+/// The home kind of a [`ParentChainEntry`]; other notes are never emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum ParentChainKind {
+    Project,
+    Area,
 }
 
 /// A settled book project behind one `books` reference (phase `state`):

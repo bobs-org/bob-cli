@@ -22,10 +22,10 @@ mod find;
 mod frontmatter;
 mod identity;
 pub(crate) mod lineage;
-mod parent_chain;
 pub(crate) mod links;
 pub(crate) mod list;
 pub(crate) mod output;
+mod parent_chain;
 pub(crate) mod recatalog;
 mod resolve;
 mod row;
@@ -60,7 +60,7 @@ pub(crate) use resolve::{
 pub(crate) use row::{
     bare_parent_name, strip_wikilink_brackets, BookChapterRow, BookChapters,
     BookCurrent, BookView, Coverage, Diagnostic, LibraryCounts, RefIdentity,
-    ParentChainEntry, RefRow, RefSnapshot, RefTaskView,
+    RefRow, RefSnapshot, RefTaskView,
 };
 pub(crate) use status::decide_status;
 
@@ -195,6 +195,7 @@ pub(crate) fn build_index(
         unread.insert(display, error.to_string());
     }
     let mut rows = Vec::with_capacity(files.len());
+    let mut parent_chains = parent_chain::ParentChains::new(&config.bob_dir);
     for path in &files {
         // Display paths are vault-relative (`ref/papers/x.md`); the
         // under-ref path drives `ref_type` and `origin`.
@@ -243,19 +244,15 @@ pub(crate) fn build_index(
             &fact.front,
             &selection,
         );
-        rows.push(build_row(
-            &display,
-            &under_ref,
-            &fact,
-            selection,
-            book.as_ref(),
-        ));
+        let mut row =
+            build_row(&display, &under_ref, &fact, selection, book.as_ref());
+        row.parent_chain = parent_chains.chain(&display, parent.as_deref());
+        rows.push(row);
     }
     lineage::apply_families(&mut rows, &config.bob_dir);
     apply_supersession(&mut rows);
     apply_reference_identity(&mut rows);
     blocked_by::apply_blocked_by(&config.bob_dir, &ref_tasks, &mut rows);
-    parent_chain::apply(&config.bob_dir, &mut rows);
     for row in &mut rows {
         row.diagnostics
             .sort_by(|a, b| (&a.code, &a.detail).cmp(&(&b.code, &b.detail)));

@@ -434,7 +434,9 @@ counted in `hidden.superseded` (`find` and `show` still reach them).
 `project_name_aliases` (`bob-cli` matches `bob`); any other name matches
 the frontmatter parent literally (ASCII case-insensitive, never an
 error). `filters.parent` echoes the canonical route when the input
-resolved, else the normalized input.
+resolved, else the normalized input. `-P` matches only the direct
+parent; each row's `parent_chain` carries the wider area and project
+ancestry (see [JSON envelope](#json-envelope)).
 
 The row date is `finished` for the finished and dropped states, `added`
 otherwise. `--since` accepts `YYYY-MM-DD` or `<N>d|w|m|y` relative to
@@ -1366,20 +1368,24 @@ intake directory). `library` counts exclude superseded notes.
 Each `ref` object is the full index row: path, link, title, origin,
 `marker_id` (the frontmatter `id`, or `null` when absent), ref_type, era,
 status, status_sync, legacy_status,
-reading_state and its source, `blocked`, `blocked_by`, parent, `task`, urls, the
-`parent_chain` lists the area's and project's ancestry from the frontmatter
-parent, nearest first. Each entry has `route`, `kind` (`project` or `area`),
-and `closed` (true only for done or canceled projects); it is `[]` when no
-home resolves. This is additive under schema version 1. `-P` continues to
-filter by the direct parent.
-
+reading_state and its source, `blocked`, `blocked_by`, parent,
+`parent_chain`, `task`, urls, the
 `earlier:` lineage entries (`target`, `label`, `kind`: `reading` or
 `replaced`) and the `reading` number (`null` for rows outside a family,
 `1` for a root), identity
 keys, author/published/captured, added date/source/instant and finished dates/sources,
 source_pdf, audio, annotation and comment counts, snapshot,
 research_ref, superseded_by, and diagnostics. `show` rows add `later`
-(the family paths newer than the shown row). `task` is always present
+(the family paths newer than the shown row). `parent_chain` is always
+present: the area and project notes walked up from the frontmatter
+`parent`, nearest first, the parent itself included when it is a home.
+Each entry is `{route, kind, closed}`: `route` is the vault-relative note
+path without `.md`, `kind` is `project` or `area`, and `closed` is true
+only for a project whose `status` is done or canceled. Reference
+collections such as `sase_ref`, notebooks, and `root.md` are walked
+through but never listed, so a `sase_ref` row reports `sase` then `dev`.
+It is `[]` when the parent is missing, ambiguous, or unresolvable, or when
+the walk reaches no area or project. `task` is always present
 (`null` when there is no task): v2 carries `path` (the residence file),
 `block_id`, `link` (`[[path#^id]]` or `[[path]]`), `mark`,
 `archived`, `priority`, and `scheduled`; v1 carries the ref note path,
@@ -1387,8 +1393,7 @@ research_ref, superseded_by, and diagnostics. `show` rows add `later`
 same `priority`/`scheduled` fields from the tracker line. One
 `(path, block_id)` join works for both eras. `blocked`, `blocked_by`,
 `task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`, and
-`parent_chain` are
-additive under `schema_version` 1.
+`parent_chain` are additive under `schema_version` 1.
 
 Diagnostics: `multiple_open_ref_tasks` (several open v2 claim the ref;
 detail lists `path:line` and, when every claimant has the same block ID,
