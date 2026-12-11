@@ -3305,9 +3305,11 @@ fn capture_record_ref_update_parent_line_expands() {
 // Agent-signed record notes on capture surfaces (bob-cli-x2.4). The listed
 // variable is test-only (`BOB_TEST_AGENT_NAME`), and every test sets or
 // removes it explicitly, so results never depend on ambient
-// `SASE_AGENT_NAME` in the runner.
+// `SASE_AGENT_NAME` in the runner. The signer is qualified with the host
+// label, pinned through `HOSTNAME`.
 
 const AGENT_NAME: &str = "research.91.grk";
+const SIGNED_NAME: &str = "apollo.research.91.grk";
 
 fn agent_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
     let (temp, vault, config) = complete_fixture();
@@ -3324,6 +3326,7 @@ fn signed_capture(
     agent: Option<&str>,
 ) -> Output {
     let mut command = capture(vault, config, args);
+    command.env("HOSTNAME", "apollo");
     match agent {
         Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
         None => command.env_remove("BOB_TEST_AGENT_NAME"),
@@ -3358,7 +3361,7 @@ fn capture_record_preview_signs_with_configured_agent_and_matches_commit() {
         .expect("planned markdown");
     assert!(
         markdown.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Spicy broth, like [[eat/ninja_sushi|Ninja Sushi]]\n  - nested detail\n"
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — Spicy broth, like [[eat/ninja_sushi|Ninja Sushi]]\n  - nested detail\n"
         ),
         "first-level note signed, `+stem` expanded, nested child unsigned:\n{markdown}"
     );
@@ -3367,7 +3370,7 @@ fn capture_record_preview_signs_with_configured_agent_and_matches_commit() {
         "`- #Section` children stay unsigned:\n{markdown}"
     );
     assert_eq!(markdown.matches('🤖').count(), 1, "{markdown}");
-    assert_eq!(dry_json["agent"]["name"], AGENT_NAME);
+    assert_eq!(dry_json["agent"]["name"], SIGNED_NAME);
     assert_eq!(dry_json["agent"]["source"], "BOB_TEST_AGENT_NAME");
     assert_eq!(dry_json["note_files"][0]["links"][0]["stem"], "ninja_sushi");
     assert!(
@@ -3452,7 +3455,8 @@ fn capture_batch_touching_two_records_signs_once_with_one_name() {
         .collect::<Vec<_>>();
     assert_eq!(
         signed_lines,
-        vec!["🤖 signed as research.91.grk (BOB_TEST_AGENT_NAME)".to_owned()],
+        vec!["🤖 signed as apollo.research.91.grk (BOB_TEST_AGENT_NAME)"
+            .to_owned()],
         "one stderr line per capture:\n{}",
         format_output(&committed)
     );
@@ -3460,19 +3464,21 @@ fn capture_batch_touching_two_records_signs_once_with_one_name() {
         .expect("read created record");
     assert!(
         created.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — First bowl\n"
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — First bowl\n"
         ),
         "{created}"
     );
     let updated = fs::read_to_string(&existing).expect("read updated record");
     assert!(
         updated.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Went back, still great\n"
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — Went back, still great\n"
         ),
         "{updated}"
     );
     assert!(
-        updated.contains("- *2025-07-03 00:00 · 🤖 research.91.grk* — Lunch\n"),
+        updated.contains(
+            "- *2025-07-03 00:00 · 🤖 apollo.research.91.grk* — Lunch\n"
+        ),
         "date-colon notes keep their date and gain the signer:\n{updated}"
     );
     assert!(

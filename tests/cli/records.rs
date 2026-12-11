@@ -4839,7 +4839,8 @@ fn literal_comma_list_groups_and_updates_without_false_warning() {
 // signing writer threaded through `records new` and `records update -n`,
 // with tidy leaving signed leads untouched. The listed variable is test-only
 // (`BOB_TEST_AGENT_NAME`), and every test sets or removes it explicitly, so
-// results never depend on ambient `SASE_AGENT_NAME` in the runner.
+// results never depend on ambient `SASE_AGENT_NAME` in the runner. The
+// signer is qualified with the host label, pinned through `HOSTNAME`.
 
 fn agent_fixture() -> RecordsFixture {
     let fixture = update_fixture();
@@ -4848,6 +4849,12 @@ fn agent_fixture() -> RecordsFixture {
     config.push_str("agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
     write_file(&fixture.config, &config);
     fixture
+}
+
+fn agent_command(fixture: &RecordsFixture) -> std::process::Command {
+    let mut command = records_command(fixture);
+    command.env("HOSTNAME", "apollo");
+    command
 }
 
 fn agent_new_args() -> [&'static str; 11] {
@@ -4869,7 +4876,7 @@ fn agent_new_args() -> [&'static str; 11] {
 #[test]
 fn records_new_without_signer_is_byte_identical_to_today() {
     let fixture = agent_fixture();
-    let dry_run = records_command(&fixture)
+    let dry_run = agent_command(&fixture)
         .args(agent_new_args())
         .args(["-d", "-f", "json"])
         .env_remove("BOB_TEST_AGENT_NAME")
@@ -4889,7 +4896,7 @@ fn records_new_without_signer_is_byte_identical_to_today() {
 #[test]
 fn records_new_signs_with_configured_agent_and_dry_run_matches_commit() {
     let fixture = agent_fixture();
-    let dry_run = records_command(&fixture)
+    let dry_run = agent_command(&fixture)
         .args(agent_new_args())
         .args(["-d", "-f", "json"])
         .env("BOB_TEST_AGENT_NAME", "research.91.grk")
@@ -4900,27 +4907,28 @@ fn records_new_signs_with_configured_agent_and_dry_run_matches_commit() {
     let markdown = payload["markdown"].as_str().expect("markdown");
     assert!(
         markdown.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Spicy broth\n"
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — Spicy broth\n"
         ),
         "signed lead:\n{markdown}"
     );
-    assert_eq!(payload["agent"]["name"], "research.91.grk");
+    assert_eq!(payload["agent"]["name"], "apollo.research.91.grk");
     assert_eq!(payload["agent"]["source"], "BOB_TEST_AGENT_NAME");
     assert!(
-        stderr(&dry_run)
-            .contains("🤖 signed as research.91.grk (BOB_TEST_AGENT_NAME)"),
+        stderr(&dry_run).contains(
+            "🤖 signed as apollo.research.91.grk (BOB_TEST_AGENT_NAME)"
+        ),
         "signed stderr:\n{}",
         format_output(&dry_run)
     );
 
-    let created = records_command(&fixture)
+    let created = agent_command(&fixture)
         .args(agent_new_args())
         .args(["-f", "json"])
         .env("BOB_TEST_AGENT_NAME", "research.91.grk")
         .output()
         .expect("create signed record");
     assert_success(&created);
-    assert_eq!(json(&created)["agent"]["name"], "research.91.grk");
+    assert_eq!(json(&created)["agent"]["name"], "apollo.research.91.grk");
     let written = fs::read_to_string(fixture.vault.join("eat/ramen_nagi.md"))
         .expect("read created record");
     assert_eq!(written, markdown, "commit bytes equal dry-run bytes");
@@ -4930,7 +4938,7 @@ fn records_new_signs_with_configured_agent_and_dry_run_matches_commit() {
 fn records_update_signs_notes_with_configured_agent() {
     let fixture = agent_fixture();
     write_ninja_update(&fixture.vault);
-    let updated = records_command(&fixture)
+    let updated = agent_command(&fixture)
         .args([
             "update",
             "restaurant",
@@ -4945,24 +4953,25 @@ fn records_update_signs_notes_with_configured_agent() {
         .expect("update signs note");
     assert_success(&updated);
     let payload = json(&updated);
-    assert_eq!(payload["agent"]["name"], "research.91.grk");
+    assert_eq!(payload["agent"]["name"], "apollo.research.91.grk");
     assert_eq!(payload["agent"]["source"], "BOB_TEST_AGENT_NAME");
     let written = fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md"))
         .expect("read updated record");
     assert!(
         written.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Went back, still great\n"
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — Went back, still great\n"
         ),
         "signed bullet:\n{written}"
     );
     assert!(
-        stderr(&updated)
-            .contains("🤖 signed as research.91.grk (BOB_TEST_AGENT_NAME)"),
+        stderr(&updated).contains(
+            "🤖 signed as apollo.research.91.grk (BOB_TEST_AGENT_NAME)"
+        ),
         "signed stderr:\n{}",
         format_output(&updated)
     );
 
-    let unsigned = records_command(&fixture)
+    let unsigned = agent_command(&fixture)
         .args([
             "update",
             "restaurant",
@@ -4988,7 +4997,7 @@ fn records_update_signs_notes_with_configured_agent() {
 #[test]
 fn records_new_invalid_agent_name_warns_and_writes_unattributed() {
     let fixture = agent_fixture();
-    let dry_run = records_command(&fixture)
+    let dry_run = agent_command(&fixture)
         .args(agent_new_args())
         .args(["-d", "-f", "json"])
         .env("BOB_TEST_AGENT_NAME", "1")
@@ -5026,7 +5035,7 @@ fn records_new_malformed_agent_block_warns_and_writes_unattributed() {
         fs::read_to_string(&fixture.config).expect("read records config");
     config.push_str("agent:\n  name_env: [1]\n");
     write_file(&fixture.config, &config);
-    let dry_run = records_command(&fixture)
+    let dry_run = agent_command(&fixture)
         .args(agent_new_args())
         .args(["-d", "-f", "json"])
         .env("BOB_TEST_AGENT_NAME", "research.91.grk")
@@ -5060,11 +5069,11 @@ fn records_tidy_leaves_signed_notes_untouched() {
             "---\nparent: \"[[eat]]\"\ntype: \"[[record]]\"\ntitle: Signed\n",
             "status: to_try\ncategory: Ramen\nlocation: Clark\n",
             "created: 2026-10-07T13:40:00-0400\n---\n\n## Notes\n\n",
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Already signed\n",
+            "- *2026-10-07 13:40 · 🤖 apollo.research.91.grk* — Already signed\n",
         ),
     );
     let before = fs::read_to_string(&path).expect("read signed record");
-    let output = records_command(&fixture)
+    let output = agent_command(&fixture)
         .args(["tidy", "-d", "-f", "json"])
         .env_remove("BOB_TEST_AGENT_NAME")
         .output()

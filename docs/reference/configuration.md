@@ -65,19 +65,9 @@ See [Plan](../plan.md).
 
 ### `agent`
 
-| Key | Type and rules | Default or effect |
-| --- | --- | --- |
-| `agent.name_env` | List of environment variable names (`[A-Za-z_][A-Za-z0-9_]*`) | Unset (bob ships the list empty; every run writes unattributed notes) |
-
-The first listed variable that is set and non-blank after trimming names the
-agent in dated record-note leads (`records new`, `records update -n`,
-capture); its
-**value is written into the vault**. The value must match
-`[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}` with at least one letter. An invalid
-selected value warns (`agent_name_invalid`) and writes unattributed, with no
-fall-through past it; a malformed `agent` block warns (`agent_config_invalid`)
-and writes unattributed. Unknown `agent` sub-keys are ignored. See
-[Agent-signed notes](../records.md#agent-signed-notes).
+`agent.name_env` lists environment variables; the first one set signs agent
+record notes: its **value is written into the vault**
+([Agent-signed notes](../records.md#agent-signed-notes)).
 
 ### `properties` and priority windows
 
@@ -548,7 +538,7 @@ plugins in Obsidian. See [plugin deployment](../plugins.md#sync).
 | `DATE` | Optional clock fallback after `BOB_NOW`: an ISO date/time, or a command whose output accepts Bob's date-time format. A command runs in `timezone` when set. |
 | `TZ` | Time zone for the operating system's local clock and calendar formatting. |
 | `NO_COLOR` | Any set value disables ANSI colors in terminal output. Wins over `CLICOLOR_FORCE`. |
-| `CLICOLOR_FORCE` | A non-empty value other than `0` enables ANSI color even when stdout is not a TTY. Native help and `Styler::detect` honor it; `NO_COLOR` still wins. Compatibility shims (`BOB_CLI_USE_SCRIPT=1`) print plain text and have no separate color path. |
+| `CLICOLOR_FORCE` | A non-empty value other than `0` enables ANSI color even when stdout is not a TTY. Native help and `Styler::detect` honor it. Compatibility shims (`BOB_CLI_USE_SCRIPT=1`) print plain text. |
 | `COLUMNS` | Positive integer width for `bob plugins list` and `bob gkeep`; otherwise 100 columns. |
 | `PATH` | Discovery for `git`, `curl`, `pandoc`, `xelatex`, `uv`, browser tools, and configured command names. |
 | `TMPDIR` | Temporary-directory base for reference rendering scratch files. |
@@ -562,10 +552,9 @@ requirements.
 
 ## Mac Capture hotkeys
 
-Bob CLI owns no hotkey. On a Mac menu-bar hotkey conflict,
-follow
-[Resolve a Mac Capture hotkey conflict](../guides/resolve-mac-capture-hotkey-conflict.md).
-The live chords are in
+Bob CLI owns no hotkey. For a Mac menu-bar conflict, see
+[Resolve a Mac Capture hotkey conflict](../guides/resolve-mac-capture-hotkey-conflict.md);
+live chords are in
 [Mac Capture settings](mac-capture/settings.md#hotkey)
 and [Keyboard](mac-capture/keyboard.md).
 
@@ -573,6 +562,5 @@ and [Keyboard](mac-capture/keyboard.md).
 
 - [Your first Bob day](../start/first-bob-day.md)
 - [Requirements and compatibility](compatibility.md)
-- [Configuration contracts for plan, freshness, and stats](../plan.md#config), [freshness](../freshness.md#2-fields-overrides-and-config), and [stats](../stats.md#stats-config)
+- [Plan](../plan.md#config), [freshness](../freshness.md#2-fields-overrides-and-config), and [stats](../stats.md#stats-config) configuration contracts
 - [Capture](../capture.md) and [reference library](../ref.md)
-- [Resolve a Mac Capture hotkey conflict](../guides/resolve-mac-capture-hotkey-conflict.md)

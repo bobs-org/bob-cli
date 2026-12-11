@@ -5,7 +5,8 @@
 //! batch and every replan) loads it exactly once, so a batch touching two
 //! records signs both with one name. Tests list the test-only
 //! `BOB_TEST_AGENT_NAME` and set or remove it explicitly, so ambient
-//! `SASE_AGENT_NAME` in the runner never leaks in.
+//! `SASE_AGENT_NAME` in the runner never leaks in. `HOSTNAME` pins the host
+//! label that qualifies the signer.
 use super::*;
 
 use std::ffi::OsStr;
@@ -112,6 +113,7 @@ fn env_guard(
         ("BOB_NOW", Some(OsStr::new("2026-10-07 13:40:00"))),
         ("TZ", Some(OsStr::new("UTC0"))),
         ("BOB_TEST_AGENT_NAME", agent.map(OsStr::new)),
+        ("HOSTNAME", Some(OsStr::new("Apollo Test"))),
     ])
 }
 
@@ -183,19 +185,19 @@ fn two_record_batch_and_replans_load_the_agent_config_once() {
         "one request reads the agent config once, across items and replans"
     );
     let agent = batch.agent.as_ref().expect("batch reports its signer");
-    assert_eq!(agent.name, "research.91.grk");
+    assert_eq!(agent.name, "apollo-test.research.91.grk");
     assert_eq!(agent.source, "BOB_TEST_AGENT_NAME");
     let created = staged(&batch, &fixture.vault.join("eat/ramen_nagi.md"));
     assert!(
         created.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — First bowl\n"
+            "- *2026-10-07 13:40 · 🤖 apollo-test.research.91.grk* — First bowl\n"
         ),
         "{created}"
     );
     let updated = staged(&batch, &fixture.vault.join("eat/ninja_sushi.md"));
     assert!(
         updated.contains(
-            "- *2026-10-07 13:40 · 🤖 research.91.grk* — Went back\n"
+            "- *2026-10-07 13:40 · 🤖 apollo-test.research.91.grk* — Went back\n"
         ),
         "{updated}"
     );
@@ -232,7 +234,7 @@ fn parse_preview_resolves_the_signer_once_per_request() {
     assert_eq!(first, second);
     assert_eq!(
         first.0.as_ref().map(|agent| agent.name.as_str()),
-        Some("research.91.grk")
+        Some("apollo-test.research.91.grk")
     );
     assert_eq!(test_agent_config_load_count(&fixture.config) - before, 1);
 }

@@ -486,20 +486,17 @@ title heading. Ordinary bullets live under `## Notes`. The album's
 `record.dated_notes: true` stamps new first-level notes as
 `- *YYYY-MM-DD HH:MM* — body`; valid stamps remain verbatim.
 `YYYY-MM-DD: body` backdates to `00:00`;
-`YYYY-MM-DD HH:MM: body` preserves the minute. When the host config lists
-`agent.name_env` and the run resolves a name, `records new`, `records
-update -n`, and capture stamp agent runs as `- *YYYY-MM-DD HH:MM · 🤖 NAME* — body`
-instead; any other ` · …` interior stays non-canonical. Nested notes stay
-unstamped. `bob records tidy` converts valid date-colon notes but leaves
-undated notes alone, and never signs.
+`YYYY-MM-DD HH:MM: body` preserves the minute. [Agent runs
+sign](../records.md#agent-signed-notes) `*STAMP · 🤖 HOST.NAME*`. Nested notes
+stay unstamped.
 
 The first body line [links](../records.md#record-walk) previous/album/next
 in `walk_by` group order, otherwise title order; a single record links only to its
 album. Sync repairs missing and stale lines, leaving damaged lines untouched.
 
 Capture's `@album/` creates records; `@album/stem` updates them. Writes refresh
-indexes; creates refresh safe walk lines. Tidy removes empty Notes sections and
-redundant H1s.
+indexes; creates refresh safe walk lines. Tidy converts valid date-colon
+notes, removes empty Notes sections and redundant H1s.
 
 Contract: [Albums and record notes](../records.md).
 

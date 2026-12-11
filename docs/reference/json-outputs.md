@@ -115,9 +115,7 @@ and `invalid[]`. `+stem` refs add `record.links` (parse) and
 (`path`, `state`, `before`, `after`). Creates add `walk_files[]` with changed
 neighbours' original and final Markdown. Created `markdown` includes the walk
 line; `body` stays authored. Updates omit `walk_files[]`. Damaged neighbours
-warn `record_walk_damaged`. A signed record note adds top-level `agent`
-(`{"name", "source"}`, else absent) and `agent_*` warnings
-([Agent-signed notes](../records.md#agent-signed-notes)). Dry runs match commits.
+warn `record_walk_damaged`. Signed notes add [`agent`](../records.md#agent-signed-notes). Dry runs match commits.
 
 ```bash
 bob capture -f json --dry-run -- "$(printf '%s\n' 'Went back, still great @eat/ninja_sushi' '- status:: liked')"
@@ -203,8 +201,7 @@ Details are in the [Album tracks contract](../records.md#album-tracks).
 | --- | --- | --- | --- | --- |
 | `bob records show` | `-f json` | Schema for `TYPE`; with `STEM`, properties, identity, findings, full suggestions, fingerprint, group membership and directional group stops in the walk ring. Refusals add `error.code` | `schema_version: 1` | [Reading one record](../records.md#reading-one-record) |
 | `bob records check` | `-f json` | Types with findings, including `record_walk_stale` and `record_walk_damaged` warnings | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
-| `bob records new` | `-f json` | Created record's exact `markdown`, optional `album_index`, `walk_files[]` for changed pre-existing neighbours, `record_walk_damaged` warnings, additive `agent` (`{"name", "source"}` when a bullet was signed, else `null`) and `agent_*` warnings | `schema_version: 1` | [`bob records`](../records.md#bob-records), [Agent-signed notes](../records.md#agent-signed-notes) |
-| `bob records update` | `-f json` (note path) | Same additive `agent` field and `agent_*` warnings alongside the note-path payload | `schema_version: 1` | [Updating notes](../records.md#updating-notes), [Agent-signed notes](../records.md#agent-signed-notes) |
+| `bob records new` | `-f json` | Created record's exact `markdown`, optional `album_index`, `walk_files[]` for changed pre-existing neighbours, `record_walk_damaged` warnings, and [`agent`](../records.md#agent-signed-notes) | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
 | `bob records tidy` | `-f json` | Tidied notes, restamp and removal counts, and transaction results | `schema_version: 1` | [Tidying record Notes](../records.md#tidying-record-notes) |
 | `bob records update` | `-i FILE -f json` | Guarded envelope: `changed[]`, `changes[]`, fingerprints, `inverse_ops`, groups, `consequence`, and typed `error` | `schema_version: 1` | [Updating with an envelope](../records.md#updating-with-an-envelope) |
 
@@ -251,8 +248,8 @@ is reported as `relation_updates[].action: "unchanged"` with
 `subsumed_by: "dependency"` and a
 `plain_link_subsumed_by_dependency` warning. Naming the same resolved
 target with a dependency sigil and a plain relation sigil in one item
-refuses with `dependency_and_plain_link`. These fields are additive and
-do not change the unversioned capture shape.
+refuses with `dependency_and_plain_link`. These fields are additive; the
+capture shape stays unversioned.
 
 ### Bank reports {#bank-reports}
 

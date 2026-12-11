@@ -7830,7 +7830,7 @@ inputs. Record notes carry the italic write-minute stamp
 every record it creates or updates carries the same minute. When the host
 config lists `agent.name_env` and one of those variables names the running
 agent, first-level notes in `dated_notes: true` albums are signed
-(`- *YYYY-MM-DD HH:MM · 🤖 NAME* — body`), exactly as `bob records` signs
+(`- *YYYY-MM-DD HH:MM · 🤖 HOST.NAME* — body`), exactly as `bob records` signs
 them (see [Agent-signed notes](records.md#agent-signed-notes)). The signer
 resolves once per capture and only for drafts with record items, so every
 record in the draft carries one name, and dry-run, the Mac preview, and the

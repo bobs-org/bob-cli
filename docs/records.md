@@ -1080,7 +1080,7 @@ carries the write minute as an italic lead: `- *YYYY-MM-DD HH:MM* — body`
 (local time, seconds truncated; `BOB_NOW` when set). When an agent writes the
 note and Bryan's config lists its name (see [Agent-signed
 notes](#agent-signed-notes)), the lead names the agent: `- *YYYY-MM-DD HH:MM
-· 🤖 NAME* — body`. A note that already reads `*YYYY-MM-DD HH:MM* — body`
+· 🤖 HOST.NAME* — body`. A note that already reads `*YYYY-MM-DD HH:MM* — body`
 (or the signed form) with a valid minute and nonblank body is kept verbatim;
 a `YYYY-MM-DD: body` (or `YYYY-MM-DD HH:MM: body`) lead with
 a valid calendar date and nonblank body is rewritten to the italic lead
@@ -1129,29 +1129,44 @@ non-mapping root, is refused with the original note unchanged.
 
 When an agent adds a first-level note to a dated album through `bob records
 new`, `bob records update -n`, or a capture `@album/…` create or update, the
-note's italic lead
-names the agent right after the write minute: `- *2026-12-11 11:22 ·
-🤖 research.91.grk* — body`. Bob takes the name from environment variables
-listed in the host config (`agent.name_env`, first set variable wins), so
+note's italic lead names the agent right after the write minute:
+`- *2026-12-11 11:22 · 🤖 apollo.research.91.grk* — body`. Bob takes the name
+from environment variables listed in the host config (`agent.name_env`), so
 bob itself has no SASE coupling — and with the list absent or empty, every
 run writes exactly today's bytes. The label records who filed the note; it
 does not authenticate them, and direct file edits bypass it. Capture signs
 the same way, once per draft (see [Record notes in
 capture](capture.md#record-notes)).
 
+- `agent.name_env` lists environment variable names
+  (`[A-Za-z_][A-Za-z0-9_]*`) in order. The first one that is set and
+  non-blank after trimming is selected, with no fall-through past it, and
+  its **value is written into the vault** as `HOST.VALUE`.
+- HOST is this machine's label, because per-run agent names are unique only
+  on one machine. It is vault-sync's hostname slug: `HOSTNAME`, else the
+  `hostname` command, lowercased, with characters other than ASCII letters,
+  digits, `-`, and `_` turned into `-` (`apollo` above).
+- The value and `HOST.VALUE` must each match
+  `[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}` with at least one letter. Otherwise
+  the run warns `agent_name_invalid`, naming the variable but never its
+  value, and writes unattributed. A malformed `agent` block warns
+  `agent_config_invalid` and writes unattributed. Unknown `agent` sub-keys
+  are ignored.
 - Only first-level ordinary notes in `dated_notes: true` albums sign. Nested
   children, `- #Section` group children, undated albums, task Work Logs, and
   notebooks keep today's bytes, as does `records tidy`, which never signs.
 - A note that already carries a valid italic lead — signed or not — is kept
   verbatim. Agent runs never rewrite an unsigned canonical lead, never sign
-  twice, and never backfill history.
+  twice, and never backfill history. Any other ` · …` interior inside the
+  stamp is not a valid lead.
 - To write one unattributed command, unset the listed variables: `env -u
   SASE_AGENT_NAME bob records new …`.
 - A signing run prints one dim `🤖 signed as NAME (VAR)` line to stderr.
   `records new -f json` and the `records update` note-path JSON gain an
-  additive top-level `agent` field (`{"name", "source"}`, else `null`), and
-  the `agent_config_invalid` / `agent_name_invalid` warnings join the
-  existing `warnings` arrays.
+  additive top-level `agent` field (`{"name", "source"}` when a bullet was
+  signed, else `null`); capture JSON omits it when nothing was signed. The
+  `agent_config_invalid` / `agent_name_invalid` warnings join the existing
+  `warnings` arrays.
 
 ## Filename rule
 

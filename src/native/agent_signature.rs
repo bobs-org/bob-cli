@@ -2,9 +2,10 @@
 //!
 //! Bob ships with no configured names, so output is byte-identical to today
 //! until Bryan's config lists `agent.name_env`. The value is the name —
-//! `SASE_AGENT=1` cannot say _which_ agent ran. Resolution is generic on
-//! purpose: record notes use it now and deploy provenance (`bob-cli-x1`)
-//! reuses it later.
+//! `SASE_AGENT=1` cannot say _which_ agent ran — qualified with this host's
+//! label (`apollo.research.91.grk`), because per-run agent names are only
+//! unique on one machine. Resolution is generic on purpose: record notes use
+//! it now and deploy provenance (`bob-cli-x1`) reuses it later.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,8 @@ use std::path::{Path, PathBuf};
 use super::config as bob_config;
 use super::env as bob_env;
 
-/// One resolved signer: the agent name plus the variable that provided it.
+/// One resolved signer: the host-qualified agent name
+/// (`apollo.research.91.grk`) plus the variable that provided it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentSignature {
     pub(crate) name: String,
@@ -32,10 +34,14 @@ pub(crate) const AGENT_NAME_INVALID: &str = "agent_name_invalid";
 
 /// Pure resolution: walk `name_env` in order. The first variable that is set
 /// and non-blank after trim is the selected source; there is no fall-through
-/// past it. A value that fails the NAME grammar warns and stays unattributed.
+/// past it. A valid value is signed as `HOST.value`, where `host` yields this
+/// machine's label and is called only once a value passes. A value that
+/// fails the NAME grammar, alone or once qualified, warns and stays
+/// unattributed.
 pub(crate) fn resolve_agent_signature(
     name_env: &[String],
     lookup: impl Fn(&str) -> Option<String>,
+    host: impl FnOnce() -> String,
 ) -> (Option<AgentSignature>, Vec<AgentWarning>) {
     for variable in name_env {
         let Some(raw) = lookup(variable) else {
@@ -44,15 +50,18 @@ pub(crate) fn resolve_agent_signature(
         if raw.trim().is_empty() {
             continue;
         }
-        let name = raw.trim().to_owned();
-        if is_valid_agent_name(&name) {
-            return (
-                Some(AgentSignature {
-                    name,
-                    source: variable.clone(),
-                }),
-                Vec::new(),
-            );
+        let value = raw.trim();
+        if is_valid_agent_name(value) {
+            let name = format!("{}.{value}", host());
+            if is_valid_agent_name(&name) {
+                return (
+                    Some(AgentSignature {
+                        name,
+                        source: variable.clone(),
+                    }),
+                    Vec::new(),
+                );
+            }
         }
         return (
             None,
@@ -164,8 +173,11 @@ fn resolve_agent_from(config: &Path) -> AgentResolution {
             message,
         })
         .collect();
-    let (signature, mut resolve_warnings) =
-        resolve_agent_signature(&config.name_env, |key| bob_env::var(key).ok());
+    let (signature, mut resolve_warnings) = resolve_agent_signature(
+        &config.name_env,
+        |key| bob_env::var(key).ok(),
+        super::vault_sync::hostname_slug,
+    );
     warnings.append(&mut resolve_warnings);
     (signature, warnings)
 }
@@ -213,16 +225,21 @@ mod tests {
         }
     }
 
+    fn host() -> String {
+        "apollo".to_owned()
+    }
+
     #[test]
     fn first_set_wins_with_order_and_blank_skip() {
         let (signature, warnings) = resolve_agent_signature(
             &["A".to_owned(), "B".to_owned()],
-            lookup(&[("B", "research.91.grk"), ("A", "  ")]),
+            lookup(&[("B", " research.91.grk "), ("A", "  ")]),
+            host,
         );
         assert_eq!(
             signature,
             Some(AgentSignature {
-                name: "research.91.grk".to_owned(),
+                name: "apollo.research.91.grk".to_owned(),
                 source: "B".to_owned(),
             })
         );
@@ -230,10 +247,50 @@ mod tests {
     }
 
     #[test]
+    fn host_label_is_read_only_for_a_valid_value() {
+        let (signature, warnings) = resolve_agent_signature(
+            &["A".to_owned()],
+            lookup(&[("A", "1")]),
+            || panic!("an invalid value never reads the host label"),
+        );
+        assert_eq!(signature, None);
+        assert_eq!(warnings[0].code, AGENT_NAME_INVALID);
+        let (signature, _) =
+            resolve_agent_signature(&["A".to_owned()], lookup(&[]), || {
+                panic!("no selected source never reads the host label")
+            });
+        assert_eq!(signature, None);
+    }
+
+    #[test]
+    fn qualified_name_must_still_pass_the_grammar() {
+        // 60 characters alone, 67 once `apollo.` qualifies it.
+        let value = "a".repeat(60);
+        let (signature, warnings) = resolve_agent_signature(
+            &["A".to_owned()],
+            lookup(&[("A", value.as_str())]),
+            host,
+        );
+        assert_eq!(signature, None);
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].code, AGENT_NAME_INVALID);
+        assert!(!warnings[0].message.contains(&value));
+        // A host label the grammar rejects degrades the same way.
+        let (signature, warnings) = resolve_agent_signature(
+            &["A".to_owned()],
+            lookup(&[("A", "research.91.grk")]),
+            || "_odd".to_owned(),
+        );
+        assert_eq!(signature, None);
+        assert_eq!(warnings[0].code, AGENT_NAME_INVALID);
+    }
+
+    #[test]
     fn invalid_selected_source_warns_without_value_or_fallthrough() {
         let (signature, warnings) = resolve_agent_signature(
             &["A".to_owned(), "B".to_owned()],
             lookup(&[("A", "1"), ("B", "research.91.grk")]),
+            host,
         );
         assert_eq!(signature, None);
         assert_eq!(warnings.len(), 1);
@@ -247,11 +304,11 @@ mod tests {
     #[test]
     fn absent_or_empty_config_writes_human() {
         let (signature, warnings) =
-            resolve_agent_signature(&[], lookup(&[("A", "x.y")]));
+            resolve_agent_signature(&[], lookup(&[("A", "x.y")]), host);
         assert_eq!(signature, None);
         assert!(warnings.is_empty());
         let (signature, warnings) =
-            resolve_agent_signature(&["MISSING".to_owned()], lookup(&[]));
+            resolve_agent_signature(&["MISSING".to_owned()], lookup(&[]), host);
         assert_eq!(signature, None);
         assert!(warnings.is_empty());
     }
