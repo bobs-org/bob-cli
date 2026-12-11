@@ -1,18 +1,38 @@
 //! Shared record-note stamp grammar.
 //!
 //! Dated record notes carry the task-log minute as an italic lead:
-//! `*YYYY-MM-DD HH:MM* — body`. Reuse
+//! `*YYYY-MM-DD HH:MM* — body` (human) or
+//! `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Reuse
 //! [`crate::native::task_log_stamp`] for formatting and validation; this
-//! module adds only the record-note lead rules (canonical, date-colon
-//! backdate, or plain).
+//! module adds only the record-note lead rules (canonical, date-colon,
+//! or plain).
 
 use crate::native::task_log_stamp::parse_task_log_stamp;
+
+/// One gesture's write minute plus its optional agent signer. The minute and
+/// the signer travel together so a gesture stamps every bullet with one
+/// minute and one name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct NoteStamp<'a> {
+    pub(crate) minute: &'a str,
+    pub(crate) signer: Option<&'a str>,
+}
+
+impl<'a> NoteStamp<'a> {
+    pub(crate) fn human(minute: &'a str) -> Self {
+        Self {
+            minute,
+            signer: None,
+        }
+    }
+}
 
 /// How one first-level note text presents its lead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NoteLead {
-    /// Already `*STAMP* — body` with a valid minute and nonblank body.
-    Canonical,
+    /// Already `*STAMP* — body` or `*STAMP · 🤖 NAME* — body` with a valid
+    /// minute and nonblank body. The signer is the agent name, when present.
+    Canonical { signer: Option<String> },
     /// A backdateable `YYYY-MM-DD: body` or `YYYY-MM-DD HH:MM: body` lead
     /// with a valid calendar date (and time, when present) and a nonblank
     /// body. The time defaults to `00:00` when the author typed a date only.
@@ -33,30 +53,57 @@ pub(crate) fn classify_note_text(text: &str) -> Option<NoteLead> {
     classify_date_colon(text)
 }
 
-/// Stamp one first-level note text for a dated album. `stamp` is the
+/// Stamp one first-level note text for a dated album. `minute` is the
 /// gesture's write minute (`YYYY-MM-DD HH:MM`, as produced by
-/// [`crate::native::task_log_stamp::task_log_stamp`]).
-pub(crate) fn stamp_note_text(text: &str, stamp: &str) -> String {
+/// [`crate::native::task_log_stamp::task_log_stamp`]); `signer` is the
+/// resolved agent name, when this run signs. An unsigned canonical lead
+/// stays verbatim even on an agent run (no invention of provenance); a
+/// signed lead is never signed twice.
+pub(crate) fn stamp_note_text(
+    text: &str,
+    minute: &str,
+    signer: Option<&str>,
+) -> String {
     match classify_note_text(text) {
-        Some(NoteLead::Canonical) => text.to_owned(),
+        Some(NoteLead::Canonical { .. }) => text.to_owned(),
         Some(NoteLead::DateColon { date, time, body }) => {
             let time = time.as_deref().unwrap_or("00:00");
-            format!("*{date} {time}* — {body}")
+            match signer {
+                Some(name) => format!("*{date} {time} · 🤖 {name}* — {body}"),
+                None => format!("*{date} {time}* — {body}"),
+            }
         }
-        None => format!("*{stamp}* — {text}"),
+        None => match signer {
+            Some(name) => format!("*{minute} · 🤖 {name}* — {text}"),
+            None => format!("*{minute}* — {text}"),
+        },
     }
 }
 
 const EM_DASH_LEAD: &str = " — ";
+const SIGNER_SEP: &str = " · \u{1f916} ";
 
 fn classify_canonical(text: &str) -> Option<NoteLead> {
     let rest = text.strip_prefix('*')?;
     let stamp = rest.get(..16)?;
     if parse_task_log_stamp(stamp).is_some_and(|(_, time)| time.is_some()) {
         let after = rest.get(16..)?;
+        // Signed lead first: ` · 🤖 NAME* — body`.
+        if let Some(signed) = after.strip_prefix(SIGNER_SEP)
+            && let Some(star) = signed.find('*')
+            && let (name, after_star) = signed.split_at(star)
+            && crate::native::agent_signature::is_valid_agent_name(name)
+            && let Some(body) =
+                after_star.strip_prefix('*')?.strip_prefix(EM_DASH_LEAD)
+            && !body.trim().is_empty()
+        {
+            return Some(NoteLead::Canonical {
+                signer: Some(name.to_owned()),
+            });
+        }
         let body = after.strip_prefix('*')?.strip_prefix(EM_DASH_LEAD)?;
         if !body.trim().is_empty() {
-            return Some(NoteLead::Canonical);
+            return Some(NoteLead::Canonical { signer: None });
         }
     }
     None
@@ -95,34 +142,99 @@ fn classify_date_colon(text: &str) -> Option<NoteLead> {
 mod tests {
     use super::*;
 
+    const MINUTE: &str = "2026-12-11 08:13";
+    const NAME: &str = "research.91.grk";
+
+    fn signed(body: &str) -> String {
+        format!("*{MINUTE} · 🤖 {NAME}* — {body}")
+    }
+
     #[test]
     fn writer_conformance_vectors() {
-        let now = "2026-12-03 12:59";
         let cases = [
+            ("Spicy tuna", "*2026-12-11 08:13* — Spicy tuna".to_owned(), signed("Spicy tuna")),
             (
-                "Spicy tuna was great",
-                "- *2026-12-03 12:59* — Spicy tuna was great",
+                "2025-07-03: Lunch",
+                "*2025-07-03 00:00* — Lunch".to_owned(),
+                "*2025-07-03 00:00 · 🤖 research.91.grk* — Lunch".to_owned(),
             ),
+            (
+                "2025-07-03 18:30: Dinner",
+                "*2025-07-03 18:30* — Dinner".to_owned(),
+                "*2025-07-03 18:30 · 🤖 research.91.grk* — Dinner".to_owned(),
+            ),
+            // Unsigned canonical input stays verbatim even on agent runs.
             (
                 "*2025-07-03 18:30* — Dinner",
-                "- *2025-07-03 18:30* — Dinner",
+                "*2025-07-03 18:30* — Dinner".to_owned(),
+                "*2025-07-03 18:30* — Dinner".to_owned(),
             ),
-            ("2025-07-03: Lunch", "- *2025-07-03 00:00* — Lunch"),
-            ("2025-07-03 18:30: Dinner", "- *2025-07-03 18:30* — Dinner"),
+            // Signed canonical input is never signed twice.
             (
-                "2025-02-30: Typo",
-                "- *2026-12-03 12:59* — 2025-02-30: Typo",
+                "*2025-07-03 18:30 · 🤖 x.y.z* — Dinner",
+                "*2025-07-03 18:30 · 🤖 x.y.z* — Dinner".to_owned(),
+                "*2025-07-03 18:30 · 🤖 x.y.z* — Dinner".to_owned(),
             ),
+            // Invalid leads take a fresh stamp; agent runs add the signer.
             (
-                "2025-07-03 24:10: Late",
-                "- *2026-12-03 12:59* — 2025-07-03 24:10: Late",
+                "*2025-02-30 18:30* — Typo",
+                "*2026-12-11 08:13* — *2025-02-30 18:30* — Typo".to_owned(),
+                "*2026-12-11 08:13 · 🤖 research.91.grk* — *2025-02-30 18:30* — Typo".to_owned(),
             ),
         ];
-        for (input, expected) in cases {
+        for (input, human, agent) in cases {
+            assert_eq!(stamp_note_text(input, MINUTE, None), human, "{input}");
             assert_eq!(
-                format!("- {}", stamp_note_text(input, now)),
-                expected,
+                stamp_note_text(input, MINUTE, Some(NAME)),
+                agent,
                 "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn reader_accepts_signed_leads_and_rejects_malformed_interiors() {
+        assert_eq!(
+            classify_note_text("*2026-12-11 08:13* — body"),
+            Some(NoteLead::Canonical { signer: None }),
+        );
+        assert_eq!(
+            classify_note_text(
+                "*2026-12-11 08:13 · 🤖 research.91.grk* — body"
+            ),
+            Some(NoteLead::Canonical {
+                signer: Some("research.91.grk".to_owned()),
+            }),
+        );
+        // Multibyte body right next to the dash still classifies.
+        assert_eq!(
+            classify_note_text("*2026-12-11 08:13 · 🤖 a.b* — é✅"),
+            Some(NoteLead::Canonical {
+                signer: Some("a.b".to_owned()),
+            }),
+        );
+        // Malformed interiors stay non-canonical.
+        for text in [
+            "*2026-12-11 08:13 · research.91.grk* — body",
+            "*2026-12-11 08:13 · 🤖 * — body",
+            "*2026-12-11 08:13 · 🤖* — body",
+            "*2026-12-11 08:13 · 🤖 1* — body",
+            &format!("*2026-12-11 08:13 · 🤖 {}* — body", "a".repeat(65)),
+            "*2026-12-11 08:13 · 🤖 a*b* — body",
+            "*2026-12-11 08:13 · 🤖 research.91.grk* — ",
+            "*2026-12-11 08:13 · 🤖 research.91.grk* —    ",
+        ] {
+            assert_eq!(
+                classify_note_text(text),
+                classify_date_colon(text),
+                "malformed interior is not a lead: {text}"
+            );
+            assert!(
+                classify_note_text(text).is_none_or(|lead| !matches!(
+                    lead,
+                    NoteLead::Canonical { .. }
+                )),
+                "malformed interior: {text}"
             );
         }
     }
@@ -130,15 +242,19 @@ mod tests {
     #[test]
     fn invalid_canonical_falls_back_to_the_write_minute() {
         assert_eq!(
-            stamp_note_text("*2025-02-30 18:30* — Typo", "2026-12-03 12:59"),
+            stamp_note_text(
+                "*2025-02-30 18:30* — Typo",
+                "2026-12-03 12:59",
+                None
+            ),
             "*2026-12-03 12:59* — *2025-02-30 18:30* — Typo",
         );
         assert_eq!(
-            stamp_note_text("*2026-11-08* — Dinner", "2026-12-03 12:59"),
+            stamp_note_text("*2026-11-08* — Dinner", "2026-12-03 12:59", None),
             "*2026-12-03 12:59* — *2026-11-08* — Dinner",
         );
         assert_eq!(
-            stamp_note_text("2025-07-03:", "2026-12-03 12:59"),
+            stamp_note_text("2025-07-03:", "2026-12-03 12:59", None),
             "*2026-12-03 12:59* — 2025-07-03:",
         );
     }

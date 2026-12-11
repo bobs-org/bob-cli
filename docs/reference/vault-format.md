@@ -486,8 +486,12 @@ title heading. Ordinary bullets live under `## Notes`. The album's
 `record.dated_notes: true` stamps new first-level notes as
 `- *YYYY-MM-DD HH:MM* — body`; valid stamps remain verbatim.
 `YYYY-MM-DD: body` backdates to `00:00`;
-`YYYY-MM-DD HH:MM: body` preserves the minute. Nested notes stay
-unstamped. `bob records tidy` converts valid date-colon notes but leaves undated notes alone.
+`YYYY-MM-DD HH:MM: body` preserves the minute. When the host config lists
+`agent.name_env` and the run resolves a name, `records new` and `records
+update -n` stamp agent runs as `- *YYYY-MM-DD HH:MM · 🤖 NAME* — body`
+instead; any other ` · …` interior stays non-canonical. Nested notes stay
+unstamped. `bob records tidy` converts valid date-colon notes but leaves
+undated notes alone, and never signs.
 
 The first body line [links](../records.md#record-walk) previous/album/next
 in `walk_by` group order, otherwise title order; a single record links only to its

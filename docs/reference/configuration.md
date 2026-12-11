@@ -63,6 +63,21 @@ Offset-free values use Bob's timezone; RFC 3339 `BOB_NOW` values preserve the in
 Created/captured stamps share that zone. Custom `DATE` commands use its `TZ`.
 See [Plan](../plan.md).
 
+### `agent`
+
+| Key | Type and rules | Default or effect |
+| --- | --- | --- |
+| `agent.name_env` | List of environment variable names (`[A-Za-z_][A-Za-z0-9_]*`) | Unset (bob ships the list empty; every run writes unattributed notes) |
+
+The first listed variable that is set and non-blank after trimming names the
+agent in dated record-note leads (`records new`, `records update -n`); its
+**value is written into the vault**. The value must match
+`[A-Za-z0-9][A-Za-z0-9._@+-]{0,64}` with at least one letter. An invalid
+selected value warns (`agent_name_invalid`) and writes unattributed, with no
+fall-through past it; a malformed `agent` block warns (`agent_config_invalid`)
+and writes unattributed. Unknown `agent` sub-keys are ignored. See
+[Agent-signed notes](../records.md#agent-signed-notes).
+
 ### `properties` and priority windows
 
 The CLI finds priority settings by exact `values: priority`.

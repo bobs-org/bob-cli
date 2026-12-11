@@ -227,6 +227,7 @@ fn build_payload(
         fields: &[],
         notes: &[],
         now,
+        agent: None,
     })
     .ok();
     let mapping = parse_frontmatter_mapping(contents);

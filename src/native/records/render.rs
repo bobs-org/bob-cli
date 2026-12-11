@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 
 use super::super::capture_project_note::normalize_project_section_title;
-use super::note_stamp::stamp_note_text;
+use super::note_stamp::{stamp_note_text, NoteStamp};
 use super::schema::{
     validate_field_input, FieldInputState, RecordDiagnostic,
     RecordDiagnosticCode, RecordField, RecordScalar, RecordType, RecordValue,
@@ -47,10 +47,10 @@ impl RecordNoteInput {
 }
 
 /// Everything `render_record` needs. Dates arrive resolved: `created` is the
-/// already-formatted frontmatter timestamp, `note_stamp` is the
-/// `YYYY-MM-DD HH:MM` write minute for dated notes, and `today` resolves
-/// dynamic `today`/`yesterday` date values that survived validation as
-/// dynamic defaults.
+/// already-formatted frontmatter timestamp, `note_stamp` is the gesture's
+/// write minute plus its optional agent signer for dated notes, and `today`
+/// resolves dynamic `today`/`yesterday` date values that survived validation
+/// as dynamic defaults.
 #[derive(Debug, Clone)]
 pub(crate) struct RecordRenderRequest<'a> {
     pub(crate) record_type: &'a RecordType,
@@ -59,7 +59,7 @@ pub(crate) struct RecordRenderRequest<'a> {
     pub(crate) created: &'a str,
     pub(crate) values: &'a BTreeMap<String, RecordValue>,
     pub(crate) notes: &'a [RecordNoteInput],
-    pub(crate) note_stamp: Option<&'a str>,
+    pub(crate) note_stamp: Option<NoteStamp<'a>>,
     pub(crate) today: NaiveDate,
 }
 
@@ -88,7 +88,7 @@ pub(crate) struct RecordUpdateRequest<'a> {
     pub(crate) original: &'a str,
     pub(crate) fields: &'a [super::schema::RecordFieldInput],
     pub(crate) notes: &'a [RecordNoteInput],
-    pub(crate) note_stamp: Option<&'a str>,
+    pub(crate) note_stamp: Option<NoteStamp<'a>>,
     pub(crate) today: NaiveDate,
 }
 
@@ -243,14 +243,15 @@ fn is_section_note(note: &RecordNoteInput) -> bool {
 
 fn render_note_bullet(
     dated_notes: bool,
-    note_stamp: Option<&str>,
+    note_stamp: Option<NoteStamp<'_>>,
     note: &RecordNoteInput,
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let first = match (dated_notes, note_stamp) {
-        (true, Some(stamp)) => {
-            format!("- {}", stamp_note_text(&note.text, stamp))
-        }
+        (true, Some(stamp)) => format!(
+            "- {}",
+            stamp_note_text(&note.text, stamp.minute, stamp.signer)
+        ),
         _ => format!("- {}", note.text),
     };
     lines.push(first);
@@ -1344,7 +1345,7 @@ fn append_notes_to_body(
     body_lines: &mut Vec<SplitLine>,
     record_type: &RecordType,
     notes: &[RecordNoteInput],
-    note_stamp: Option<&str>,
+    note_stamp: Option<NoteStamp<'_>>,
     newline: &str,
 ) {
     if notes.is_empty() {
@@ -1939,6 +1940,7 @@ mod tests {
     use chrono::NaiveDate;
     use url::Url;
 
+    use super::super::note_stamp::NoteStamp;
     use super::super::schema::{
         FieldInputState, FieldKind, RecordChoice, RecordField,
         RecordFieldInput, RecordScalar, RecordType, RecordValue,
@@ -2273,7 +2275,7 @@ mod tests {
             notes: &[RecordNoteInput::bullet(
                 "Spicy tuna was great; Kelly loved the salmon.",
             )],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2349,7 +2351,7 @@ mod tests {
                 created: CREATED,
                 values: &vals,
                 notes,
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
         };
@@ -2402,7 +2404,7 @@ mod tests {
             created: CREATED,
             values: &BTreeMap::new(),
             notes: &[RecordNoteInput::bullet("hello")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         });
         assert!(
@@ -2454,7 +2456,7 @@ mod tests {
                 ),
             ]),
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2502,7 +2504,7 @@ mod tests {
                 ("location", text_value("0")),
             ]),
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2551,7 +2553,7 @@ mod tests {
                 ("location", number_value(0.0)),
             ]),
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let number_rendered = render_record(&number_request);
@@ -2597,7 +2599,7 @@ mod tests {
                 ("location", text_value("Clark")),
             ]),
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2635,7 +2637,7 @@ mod tests {
                     vec!["try decaf".to_owned()],
                 ),
             ],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -2670,7 +2672,7 @@ mod tests {
                     ("location", text_value("Clark")),
                 ]),
                 notes,
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
         };
@@ -2714,7 +2716,7 @@ mod tests {
             created: CREATED,
             values: &BTreeMap::new(),
             notes: &[RecordNoteInput::bullet("2025-07-03: Lunch")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         });
         assert!(
@@ -2749,7 +2751,7 @@ mod tests {
                 original,
                 fields: &[field_input("status", &["not_liked"])],
                 notes: &[],
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
             .expect("scalar edit succeeds");
@@ -2794,7 +2796,7 @@ mod tests {
                 field_input("category", &["Ramen"]),
             ],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("inserts succeed");
@@ -2837,7 +2839,7 @@ mod tests {
                 source_range: None,
             }],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("list replace succeeds");
@@ -2853,7 +2855,7 @@ mod tests {
             original: &replaced.markdown,
             fields: &[empty_input("companions")],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("optional clear removes key");
@@ -2874,7 +2876,7 @@ mod tests {
             original,
             fields: &[empty_input("status")],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect_err("required empty refuses");
@@ -2887,7 +2889,7 @@ mod tests {
             original: missing,
             fields: &[empty_input("status")],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect_err("missing required field cannot be explicitly empty");
@@ -2904,7 +2906,7 @@ mod tests {
             original: duplicate,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect_err("duplicate refuses");
@@ -2917,7 +2919,7 @@ mod tests {
             original: flow,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect_err("flow refuses");
@@ -2937,7 +2939,7 @@ mod tests {
                 original: &unsupported,
                 fields: &[field_input("status", &["liked"])],
                 notes: &[],
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
             .expect_err("anchors, aliases, and tags refuse");
@@ -2951,7 +2953,7 @@ mod tests {
             original: malformed,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect_err("malformed refuses");
@@ -2972,7 +2974,7 @@ mod tests {
                 field_input("location", &["Westfield"]),
             ],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("quoted and multiline preserved");
@@ -3014,7 +3016,7 @@ mod tests {
             original: nested,
             fields: &[field_input("status", &["liked"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("root status is inserted independently of legacy.status");
@@ -3033,7 +3035,7 @@ mod tests {
                 original: unsupported,
                 fields: &[field_input("status", &["liked"])],
                 notes: &[],
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
             .expect_err("non-block mapping roots refuse");
@@ -3051,7 +3053,7 @@ mod tests {
             original,
             fields: &[field_input("status", &["not_liked"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("field-only update succeeds");
@@ -3067,7 +3069,7 @@ mod tests {
             original,
             fields: &[],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("no-op update succeeds");
@@ -3090,7 +3092,7 @@ mod tests {
             original: ahrres,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[RecordNoteInput::bullet("Revisit was great")],
-            note_stamp: Some("2026-11-08 12:41"),
+            note_stamp: Some(NoteStamp::human("2026-11-08 12:41")),
             today: TODAY,
         })
         .expect("ahrres update succeeds");
@@ -3171,7 +3173,7 @@ mod tests {
                 ("url", url_value("https://example.com/menu")),
             ]),
             notes: &[RecordNoteInput::bullet("hello")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         };
         let rendered = render_record(&request);
@@ -3213,7 +3215,7 @@ mod tests {
             original,
             fields: &[],
             notes: &[RecordNoteInput::bullet("new")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("fenced headings ignored");
@@ -3236,7 +3238,7 @@ mod tests {
             original: crlf_original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[RecordNoteInput::bullet("crlf note")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("CRLF preserved");
@@ -3263,7 +3265,7 @@ mod tests {
             original: no_newline,
             fields: &[],
             notes: &[RecordNoteInput::bullet("tail")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("no-final-newline appends");
@@ -3281,7 +3283,7 @@ mod tests {
             original: final_bullet,
             fields: &[],
             notes: &[RecordNoteInput::bullet("new")],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("append after final no-newline bullet");
@@ -3302,7 +3304,7 @@ mod tests {
                 "Future Work",
                 vec!["new item".to_owned()],
             )],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("section merges");
@@ -3333,7 +3335,7 @@ mod tests {
                 original,
                 fields: &[],
                 notes: &notes,
-                note_stamp: Some(NOTE_STAMP),
+                note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
                 today: TODAY,
             })
             .expect("new section")
@@ -3412,7 +3414,7 @@ mod tests {
             original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("literal comma update applies");
@@ -3437,7 +3439,7 @@ mod tests {
             original,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("unrelated defect warns");
@@ -3466,7 +3468,7 @@ mod tests {
                 original,
                 fields: &[],
                 notes: &[RecordNoteInput::bullet("x")],
-                note_stamp: Some("2026-11-17 09:05"),
+                note_stamp: Some(NoteStamp::human("2026-11-17 09:05")),
                 today: TODAY,
             })
             .expect("note appends")
@@ -3580,7 +3582,7 @@ mod tests {
             original: &body_only,
             fields: &[field_input("location", &["Westfield"])],
             notes: &[],
-            note_stamp: Some(NOTE_STAMP),
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
             today: TODAY,
         })
         .expect("field-only succeeds");

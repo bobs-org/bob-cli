@@ -515,6 +515,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                     timezone,
                     vault_root,
                     reserved_paths: &reserved_paths,
+                    agent: None,
                 };
                 match records::plan_create_with_identity(
                     request,
@@ -677,6 +678,7 @@ pub(crate) fn resolve_record_intents_with_catalog(
                     fields: &field_inputs,
                     notes: &notes,
                     now,
+                    agent: None,
                 }) {
                     Ok(plan) => {
                         if let Some(markdown) = plan.markdown.as_ref() {
@@ -1480,6 +1482,7 @@ mod tests {
                     timezone: None,
                     vault_root: root,
                     reserved_paths: &[],
+                    agent: None,
                 },
                 catalog,
             )
@@ -1506,6 +1509,7 @@ mod tests {
                     timezone: None,
                     vault_root: root,
                     reserved_paths: &[],
+                    agent: None,
                 },
                 catalog,
             )
@@ -1610,6 +1614,7 @@ mod tests {
                 timezone: None,
                 vault_root: root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
             records::RecordRenderIdentity::Album,

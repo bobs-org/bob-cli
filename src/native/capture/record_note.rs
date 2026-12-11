@@ -135,6 +135,7 @@ fn plan_record_create_item(
             timezone,
             vault_root: &request.bob_dir,
             reserved_paths: &reserved_paths,
+            agent: None,
         },
         catalog,
         render_identity,
@@ -476,6 +477,7 @@ fn plan_record_update_item(
         fields: &field_inputs,
         notes: &notes,
         now,
+        agent: None,
     }) {
         Ok(plan) => plan,
         Err(error) => {

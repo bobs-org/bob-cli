@@ -15,6 +15,7 @@ pub(crate) fn is_always_excluded_note_directory_name(name: &OsStr) -> bool {
     })
 }
 
+pub(crate) mod agent_signature;
 pub(crate) mod albums;
 pub(crate) mod areas;
 pub(crate) mod attachments;

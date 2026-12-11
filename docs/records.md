@@ -514,7 +514,7 @@ first-level `- ` bullets inside `## Notes` sections as
 `*YYYY-MM-DD HH:MM* — body`. A date without a time gets `00:00`. Invalid dates,
 blank bodies, nested bullets, continuation lines, other sections, fenced code,
 and albums without `dated_notes: true` stay unchanged. Tidy never invents a
-date.
+date, and it never signs: signed leads are left untouched.
 
 An empty `## Notes` section holds only blank lines between its heading and the
 next level-1 or level-2 heading (or EOF). Any other content keeps the section:
@@ -1077,12 +1077,17 @@ The position and album size render live and are never stored. `created` uses Bob
 `BOB_NOW` when set. `## Notes` exists only when the new note holds ordinary
 bullets. With `dated_notes: true`, each first-level ordinary note bullet
 carries the write minute as an italic lead: `- *YYYY-MM-DD HH:MM* — body`
-(local time, seconds truncated; `BOB_NOW` when set). A note that already
-reads `*YYYY-MM-DD HH:MM* — body` with a valid minute and nonblank body is
-kept verbatim; a `YYYY-MM-DD: body` (or `YYYY-MM-DD HH:MM: body`) lead with
+(local time, seconds truncated; `BOB_NOW` when set). When an agent writes the
+note and Bryan's config lists its name (see [Agent-signed
+notes](#agent-signed-notes)), the lead names the agent: `- *YYYY-MM-DD HH:MM
+· 🤖 NAME* — body`. A note that already reads `*YYYY-MM-DD HH:MM* — body`
+(or the signed form) with a valid minute and nonblank body is kept verbatim;
+a `YYYY-MM-DD: body` (or `YYYY-MM-DD HH:MM: body`) lead with
 a valid calendar date and nonblank body is rewritten to the italic lead
-(`00:00` when no time was typed, so a backdated note keeps its own date);
-anything else is stamped with the write minute. Nested bullets stay nested
+(`00:00` when no time was typed, so a backdated note keeps its own date,
+plus the agent signer on agent runs);
+anything else is stamped with the write minute (plus the signer on agent
+runs). Nested bullets stay nested
 and unstamped. A whole-bold first-level container with
 nested bullets becomes a `##` group with the authored title preserved. Plain uppercase group bullets remain ordinary content and do not create
 groups. A note with no ordinary bullets and
@@ -1119,6 +1124,32 @@ Bob edits the original YAML spans and preserves every untouched key, comment,
 body byte, and line ending. Existing unrelated schema problems are returned as
 warnings. Ambiguous or unsupported YAML, including a flow-style root or a
 non-mapping root, is refused with the original note unchanged.
+
+## Agent-signed notes
+
+When an agent adds a first-level note to a dated album through `bob records
+new` or `bob records update -n`, the note's italic lead
+names the agent right after the write minute: `- *2026-12-11 11:22 ·
+🤖 research.91.grk* — body`. Bob takes the name from environment variables
+listed in the host config (`agent.name_env`, first set variable wins), so
+bob itself has no SASE coupling — and with the list absent or empty, every
+run writes exactly today's bytes. The label records who filed the note; it
+does not authenticate them, and direct file edits bypass it. Capture record
+notes do not sign yet; they keep today's bytes.
+
+- Only first-level ordinary notes in `dated_notes: true` albums sign. Nested
+  children, `- #Section` group children, undated albums, task Work Logs, and
+  notebooks keep today's bytes, as does `records tidy`, which never signs.
+- A note that already carries a valid italic lead — signed or not — is kept
+  verbatim. Agent runs never rewrite an unsigned canonical lead, never sign
+  twice, and never backfill history.
+- To write one unattributed command, unset the listed variables: `env -u
+  SASE_AGENT_NAME bob records new …`.
+- A signing run prints one dim `🤖 signed as NAME (VAR)` line to stderr.
+  `records new -f json` and the `records update` note-path JSON gain an
+  additive top-level `agent` field (`{"name", "source"}`, else `null`), and
+  the `agent_config_invalid` / `agent_name_invalid` warnings join the
+  existing `warnings` arrays.
 
 ## Filename rule
 

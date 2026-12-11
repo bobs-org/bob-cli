@@ -201,7 +201,8 @@ Details are in the [Album tracks contract](../records.md#album-tracks).
 | --- | --- | --- | --- | --- |
 | `bob records show` | `-f json` | Schema for `TYPE`; with `STEM`, properties, identity, findings, full suggestions, fingerprint, group membership and directional group stops in the walk ring. Refusals add `error.code` | `schema_version: 1` | [Reading one record](../records.md#reading-one-record) |
 | `bob records check` | `-f json` | Types with findings, including `record_walk_stale` and `record_walk_damaged` warnings | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
-| `bob records new` | `-f json` | Created record's exact `markdown`, optional `album_index`, `walk_files[]` for changed pre-existing neighbours, and `record_walk_damaged` warnings | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
+| `bob records new` | `-f json` | Created record's exact `markdown`, optional `album_index`, `walk_files[]` for changed pre-existing neighbours, `record_walk_damaged` warnings, additive `agent` (`{"name", "source"}` when a bullet was signed, else `null`) and `agent_*` warnings | `schema_version: 1` | [`bob records`](../records.md#bob-records), [Agent-signed notes](../records.md#agent-signed-notes) |
+| `bob records update` | `-f json` (note path) | Same additive `agent` field and `agent_*` warnings alongside the note-path payload | `schema_version: 1` | [Updating notes](../records.md#updating-notes), [Agent-signed notes](../records.md#agent-signed-notes) |
 | `bob records tidy` | `-f json` | Tidied notes, restamp and removal counts, and transaction results | `schema_version: 1` | [Tidying record Notes](../records.md#tidying-record-notes) |
 | `bob records update` | `-i FILE -f json` | Guarded envelope: `changed[]`, `changes[]`, fingerprints, `inverse_ops`, groups, `consequence`, and typed `error` | `schema_version: 1` | [Updating with an envelope](../records.md#updating-with-an-envelope) |
 

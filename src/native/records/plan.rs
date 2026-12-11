@@ -45,6 +45,10 @@ pub(crate) struct RecordCreateRequest<'a> {
     pub(crate) vault_root: &'a Path,
     /// Paths reserved by earlier items in the same caller-owned draft.
     pub(crate) reserved_paths: &'a [PathBuf],
+    /// Resolved agent signer for this gesture; `None` writes unattributed.
+    /// Capture call sites pass `None` in this phase.
+    pub(crate) agent:
+        Option<&'a crate::native::agent_signature::AgentSignature>,
 }
 
 /// How a property's value entered the plan.
@@ -288,6 +292,7 @@ pub(crate) fn plan_create_with_identity(
         let parent = resolve_parent(&request, record_type);
         let created = format_created_timestamp(request.now, request.timezone);
         let stamp = task_log_stamp(request.now);
+        let signer = request.agent.map(|agent| agent.name.as_str());
         let rendered = render_record_with_identity(
             &RecordRenderRequest {
                 record_type,
@@ -296,7 +301,12 @@ pub(crate) fn plan_create_with_identity(
                 created: &created,
                 values: &values,
                 notes: request.notes,
-                note_stamp: record_type.dated_notes.then_some(stamp.as_str()),
+                note_stamp: record_type.dated_notes.then_some(
+                    super::note_stamp::NoteStamp {
+                        minute: stamp.as_str(),
+                        signer,
+                    },
+                ),
                 today,
             },
             render_identity,
@@ -1047,6 +1057,10 @@ pub(crate) struct PlanUpdateRequest<'a> {
     pub(crate) fields: &'a [RecordFieldInput],
     pub(crate) notes: &'a [RecordNoteInput],
     pub(crate) now: NaiveDateTime,
+    /// Resolved agent signer for this gesture; `None` writes unattributed.
+    /// The guarded envelope path and capture call sites pass `None`.
+    pub(crate) agent:
+        Option<&'a crate::native::agent_signature::AgentSignature>,
 }
 
 /// One schema property with its snapshot current value and its planned
@@ -1283,12 +1297,18 @@ pub(crate) fn plan_update(
     }
 
     let stamp = task_log_stamp(request.now);
+    let signer = request.agent.map(|agent| agent.name.as_str());
     let applied = apply_record_update(&RecordUpdateRequest {
         record_type,
         original: request.original,
         fields: &filtered_fields,
         notes: request.notes,
-        note_stamp: record_type.dated_notes.then_some(stamp.as_str()),
+        note_stamp: record_type.dated_notes.then_some(
+            super::note_stamp::NoteStamp {
+                minute: stamp.as_str(),
+                signer,
+            },
+        ),
         today,
     })?;
     let body =
@@ -1645,6 +1665,7 @@ records:
                 timezone: Some(chrono_tz::America::New_York),
                 vault_root: root,
                 reserved_paths,
+                agent: None,
             },
             &mut catalog,
         )
@@ -1715,6 +1736,7 @@ records:
                 timezone: Some(chrono_tz::America::New_York),
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
             RecordRenderIdentity::Album,
@@ -1911,6 +1933,7 @@ records:
                 timezone: None,
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -1931,6 +1954,7 @@ records:
                 timezone: None,
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -1951,6 +1975,7 @@ records:
                 timezone: None,
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -1986,6 +2011,7 @@ records:
                     timezone: None,
                     vault_root: &root,
                     reserved_paths: &[],
+                    agent: None,
                 },
                 &mut catalog,
             )
@@ -2041,6 +2067,7 @@ records:
                 timezone: None,
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -2104,6 +2131,7 @@ records:
                 timezone: Some(chrono_tz::UTC),
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut default_catalog,
         )
@@ -2135,6 +2163,7 @@ records:
                 timezone: Some(chrono_tz::UTC),
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut typed_catalog,
         )
@@ -2187,6 +2216,7 @@ records:
                 timezone: Some(chrono_tz::UTC),
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -2220,6 +2250,7 @@ records:
                 timezone: None,
                 vault_root: &root,
                 reserved_paths: &[],
+                agent: None,
             },
             &mut catalog,
         )
@@ -2268,6 +2299,7 @@ records:
                                 timezone,
                                 vault_root: &root,
                                 reserved_paths: &[],
+                                agent: None,
                             },
                             &mut catalog,
                         )
@@ -2507,6 +2539,7 @@ records:
             fields: &fields,
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2536,6 +2569,7 @@ records:
             fields: &[],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2574,6 +2608,7 @@ records:
             fields: &[update_empty("companions")],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2587,6 +2622,7 @@ records:
             fields: &[update_empty("status")],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert_eq!(missing.missing, vec!["status".to_owned()]);
@@ -2623,6 +2659,7 @@ records:
             fields: &fields,
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         let markdown = plan.markdown.expect("list replace completes");
@@ -2665,6 +2702,7 @@ records:
             fields: &[update_values("status", &["bogus"])],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.markdown.is_none());
@@ -2685,6 +2723,7 @@ records:
             fields: &[update_values("nope", &["x"])],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(unknown.markdown.is_none());
@@ -2716,6 +2755,7 @@ records:
             fields: &[update_values("location", &["Westfield"])],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.missing.is_empty());
@@ -2758,6 +2798,7 @@ records:
             fields: &[],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert!(plan.markdown.is_some());
@@ -2790,6 +2831,7 @@ records:
             fields: &[],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         assert_eq!(plan.original, snapshot);
@@ -2822,6 +2864,7 @@ records:
             fields: &[update_values("location", &["Clark"])],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap_err();
         assert_eq!(
@@ -2842,6 +2885,7 @@ records:
             fields: &[update_values("status", &["liked"])],
             notes: &[],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap_err();
         assert_eq!(
@@ -2907,6 +2951,7 @@ records:
             fields: &[update_values("location", &["Clark"])],
             notes: &[RecordNoteInput::bullet("Revisit was great")],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         let expected = ahrres
@@ -2946,6 +2991,7 @@ records:
             fields: &[update_values("category", &["rust"])],
             notes: &[RecordNoteInput::bullet("Listened to the async episode")],
             now: UPDATE_NOW,
+            agent: None,
         })
         .unwrap();
         let expected = talk_python

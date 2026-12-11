@@ -23,10 +23,12 @@ use super::{
         AlbumRecordIdentity, RecordContext, RecordKindResolution,
         ResolvedRecordKind,
     },
+    note_stamp::{classify_note_text, NoteLead},
     plan::{plan_create_with_identity, RecordCreateRequest},
     render::RecordNoteInput,
     schema::{FieldInputState, FieldKind, RecordFieldInput, RecordsConfig},
 };
+use crate::native::agent_signature::{AgentSignature, AgentWarning};
 use crate::native::{
     albums::{
         grouping::{group_value, GroupingRecord},
@@ -622,6 +624,8 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         .collect();
     let stem = matches.get_one::<String>("stem").map(String::as_str);
     let now = bob_env::current_datetime();
+    let (agent, agent_warnings) =
+        crate::native::agent_signature::resolve_agent_for_records();
     let mut catalog = RecordCatalog::new(&vault);
     let plan = match plan_create_with_identity(
         RecordCreateRequest {
@@ -635,6 +639,7 @@ fn execute_new(matches: &ArgMatches) -> i32 {
             timezone,
             vault_root: &vault,
             reserved_paths: &[],
+            agent: agent.as_ref(),
         },
         &mut catalog,
         kind.render_identity(),
@@ -676,6 +681,11 @@ fn execute_new(matches: &ArgMatches) -> i32 {
     {
         markdown = edit.after.clone();
     }
+    let signed = notes_were_signed(
+        &notes,
+        kind.record_type().dated_notes,
+        agent.as_ref(),
+    );
     let target = vault.join(&plan.path);
     if matches.get_flag("dry-run") {
         print_new_dry_run(
@@ -684,6 +694,15 @@ fn execute_new(matches: &ArgMatches) -> i32 {
             Some(&kind),
             album.as_ref(),
             output_format,
+            agent.as_ref(),
+            &agent_warnings,
+            signed,
+        );
+        print_agent_stderr(
+            "bob records new",
+            agent.as_ref(),
+            &agent_warnings,
+            signed,
         );
         return 0;
     }
@@ -743,6 +762,11 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         );
     }
 
+    let mut walk_warnings = album
+        .as_ref()
+        .map(planned_walk_warnings_json)
+        .unwrap_or_default();
+    walk_warnings.extend(agent_warnings_json(&agent_warnings));
     let mut payload = json!({
         "schema_version": SCHEMA_VERSION,
         "status": "written",
@@ -751,7 +775,8 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         "path": plan.path.display().to_string(),
         "markdown": markdown,
         "walk_files": album.as_ref().map(planned_walk_files_json).unwrap_or_default(),
-        "warnings": album.as_ref().map(planned_walk_warnings_json).unwrap_or_default(),
+        "warnings": walk_warnings,
+        "agent": agent_json(agent.as_ref(), signed),
         "properties": plan.properties.iter().map(|property| json!({
             "key": property.key,
             "label": property.label,
@@ -768,7 +793,16 @@ fn execute_new(matches: &ArgMatches) -> i32 {
     if let Some(album) = album.as_ref() {
         merge_album_index(&mut payload, album);
     }
-    print_new_success(&payload, &plan, &kind, album.as_ref(), output_format);
+    print_new_success(
+        &payload,
+        &plan,
+        &kind,
+        album.as_ref(),
+        output_format,
+        agent.as_ref(),
+        &agent_warnings,
+        signed,
+    );
     if matches.get_flag("open")
         && let Err(message) = open_in_obsidian(&vault, &plan.path)
     {
@@ -832,6 +866,8 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         .map(|text| RecordNoteInput::bullet(text.clone()))
         .collect();
     let now = bob_env::current_datetime();
+    let (agent, agent_warnings) =
+        crate::native::agent_signature::resolve_agent_for_records();
     let mut catalog = RecordCatalog::new(&vault);
     let target = match super::plan::resolve_update_target(
         &config,
@@ -871,6 +907,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             fields: &fields,
             notes: &notes,
             now,
+            agent: agent.as_ref(),
         }) {
             Ok(plan) => plan,
             Err(error) => {
@@ -911,6 +948,11 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     let markdown =
         final_record_postimage(&plan.path, &planned_markdown, album.as_ref());
     set_update_plan_markdown(&mut plan, markdown.clone());
+    let signed = notes_were_signed(
+        &notes,
+        kind.record_type().dated_notes,
+        agent.as_ref(),
+    );
     if matches.get_flag("dry-run") {
         print_update_dry_run(
             &config,
@@ -919,6 +961,9 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             Some(&kind),
             album.as_ref(),
             output_format,
+            agent.as_ref(),
+            &agent_warnings,
+            signed,
         );
         return 0;
     }
@@ -932,6 +977,9 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             Some(&kind),
             album.as_ref(),
             output_format,
+            agent.as_ref(),
+            &agent_warnings,
+            signed,
         );
         return 0;
     }
@@ -993,6 +1041,9 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         Some(&kind),
         album.as_ref(),
         output_format,
+        agent.as_ref(),
+        &agent_warnings,
+        signed,
     );
     if matches.get_flag("open")
         && let Err(message) = open_in_obsidian(&vault, &plan.path)
@@ -1237,6 +1288,7 @@ fn execute_update_envelope(
             fields: &inputs,
             notes: &[],
             now,
+            agent: None,
         }) {
             Ok(plan) => plan,
             Err(error) => {
@@ -1778,10 +1830,23 @@ fn emit_envelope_success(
                 Some(kind),
                 album,
                 format,
+                None,
+                &[],
+                false,
             );
             return 0;
         }
-        print_update_success(&config, plan, &[], Some(kind), album, format);
+        print_update_success(
+            &config,
+            plan,
+            &[],
+            Some(kind),
+            album,
+            format,
+            None,
+            &[],
+            false,
+        );
         if matches.get_flag("open")
             && let Err(message) =
                 open_in_obsidian(&vault_from(matches), &plan.path)
@@ -2054,6 +2119,79 @@ fn update_warning_text(warning: &super::schema::RecordDiagnostic) -> String {
     )
 }
 
+/// Additive `agent` JSON field: the signer when this run signed at least one
+/// bullet, else null. Non-null only when bytes carry a fresh signature.
+fn agent_json(agent: Option<&AgentSignature>, signed: bool) -> Value {
+    match (agent, signed) {
+        (Some(agent), true) => json!({
+            "name": agent.name,
+            "source": agent.source,
+        }),
+        _ => Value::Null,
+    }
+}
+
+/// Agent warnings as JSON objects. The messages name the variable only,
+/// never the value.
+fn agent_warnings_json(warnings: &[AgentWarning]) -> Vec<Value> {
+    warnings
+        .iter()
+        .map(|warning| {
+            json!({
+                "field": Value::Null,
+                "code": warning.code,
+                "message": warning.message,
+            })
+        })
+        .collect()
+}
+
+/// True when this run's signer stamped at least one ordinary first-level
+/// note: the album is dated, a signer resolved, and some ordinary bullet was
+/// not already canonical (canonical leads stay verbatim, even signed ones).
+fn notes_were_signed(
+    notes: &[RecordNoteInput],
+    dated_notes: bool,
+    agent: Option<&AgentSignature>,
+) -> bool {
+    agent.is_some()
+        && dated_notes
+        && notes.iter().any(|note| {
+            !(note.section && !note.children.is_empty())
+                && !matches!(
+                    classify_note_text(&note.text),
+                    Some(NoteLead::Canonical { .. })
+                )
+        })
+}
+
+/// Human stderr line for a signing run, plus each agent warning.
+fn print_agent_stderr(
+    command: &str,
+    agent: Option<&AgentSignature>,
+    warnings: &[AgentWarning],
+    signed: bool,
+) {
+    if signed && let Some(agent) = agent {
+        eprintln!(
+            "{}",
+            Styler::detect().dim(&format!(
+                "🤖 signed as {} ({})",
+                agent.name, agent.source
+            ))
+        );
+    }
+    let styler = Styler::detect();
+    for warning in warnings {
+        eprintln!(
+            "{}: {}: {}",
+            command,
+            styler.warning_prefix(),
+            warning.message
+        );
+    }
+}
+
 fn print_update_dry_run(
     _config: &RecordsConfig,
     plan: &super::plan::RecordUpdatePlan,
@@ -2061,8 +2199,25 @@ fn print_update_dry_run(
     kind: Option<&ResolvedRecordKind>,
     album: Option<&PlannedAlbumWrite>,
     format: OutputFormat,
+    agent: Option<&AgentSignature>,
+    agent_warnings: &[AgentWarning],
+    signed: bool,
 ) {
+    // Stderr first: JSON payloads and dry-run Markdown stay clean on stdout.
+    print_agent_stderr("bob records update", agent, agent_warnings, signed);
     if format == OutputFormat::Json {
+        let mut warnings: Vec<Value> = plan
+            .warnings
+            .iter()
+            .map(|warning| {
+                json!({
+                    "field": warning.field,
+                    "code": warning.diagnostic_code(),
+                    "message": warning.message,
+                })
+            })
+            .collect();
+        warnings.extend(agent_warnings_json(agent_warnings));
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "status": "planned",
@@ -2074,11 +2229,8 @@ fn print_update_dry_run(
             "body": plan.body,
             "changed": plan.changed,
             "properties": plan.properties.iter().map(update_property_json).collect::<Vec<_>>(),
-            "warnings": plan.warnings.iter().map(|warning| json!({
-                "field": warning.field,
-                "code": warning.diagnostic_code(),
-                "message": warning.message,
-            })).collect::<Vec<_>>(),
+            "warnings": warnings,
+            "agent": agent_json(agent, signed),
         });
         if let Some(kind) = kind {
             merge_kind_metadata(&mut payload, kind);
@@ -2109,12 +2261,29 @@ fn print_update_success(
     kind: Option<&ResolvedRecordKind>,
     album: Option<&PlannedAlbumWrite>,
     format: OutputFormat,
+    agent: Option<&AgentSignature>,
+    agent_warnings: &[AgentWarning],
+    signed: bool,
 ) {
+    // Stderr first: JSON payloads stay machine-clean on stdout.
+    print_agent_stderr("bob records update", agent, agent_warnings, signed);
     let record_type = config.record_type(&plan.record_type);
     let emoji = record_type.and_then(|kind| kind.emoji.as_deref());
     let label = record_type
         .map_or(plan.record_type.as_str(), |kind| kind.label.as_str());
     if format == OutputFormat::Json {
+        let mut warnings: Vec<Value> = plan
+            .warnings
+            .iter()
+            .map(|warning| {
+                json!({
+                    "field": warning.field,
+                    "code": warning.diagnostic_code(),
+                    "message": warning.message,
+                })
+            })
+            .collect();
+        warnings.extend(agent_warnings_json(agent_warnings));
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "status": "written",
@@ -2126,11 +2295,8 @@ fn print_update_success(
             "markdown": plan.markdown,
             "notes": notes.len(),
             "properties": plan.properties.iter().map(update_property_json).collect::<Vec<_>>(),
-            "warnings": plan.warnings.iter().map(|warning| json!({
-                "field": warning.field,
-                "code": warning.diagnostic_code(),
-                "message": warning.message,
-            })).collect::<Vec<_>>(),
+            "warnings": warnings,
+            "agent": agent_json(agent, signed),
         });
         if let Some(kind) = kind {
             merge_kind_metadata(&mut payload, kind);
@@ -2471,8 +2637,14 @@ fn print_new_dry_run(
     kind: Option<&ResolvedRecordKind>,
     album: Option<&PlannedAlbumWrite>,
     format: OutputFormat,
+    agent: Option<&AgentSignature>,
+    agent_warnings: &[AgentWarning],
+    signed: bool,
 ) {
     if format == OutputFormat::Json {
+        let mut walk_warnings =
+            album.map(planned_walk_warnings_json).unwrap_or_default();
+        walk_warnings.extend(agent_warnings_json(agent_warnings));
         let mut payload = json!({
             "schema_version": SCHEMA_VERSION,
             "status": "planned",
@@ -2481,7 +2653,8 @@ fn print_new_dry_run(
             "path": plan.path.display().to_string(),
             "markdown": markdown,
             "walk_files": album.map(planned_walk_files_json).unwrap_or_default(),
-            "warnings": album.map(planned_walk_warnings_json).unwrap_or_default(),
+            "warnings": walk_warnings,
+            "agent": agent_json(agent, signed),
             "properties": plan.properties.iter().map(|property| json!({
                 "key": property.key,
                 "label": property.label,
@@ -2609,7 +2782,12 @@ fn print_new_success(
     kind: &ResolvedRecordKind,
     album: Option<&PlannedAlbumWrite>,
     format: OutputFormat,
+    agent: Option<&AgentSignature>,
+    agent_warnings: &[AgentWarning],
+    signed: bool,
 ) {
+    // Stderr first: JSON payloads stay machine-clean on stdout.
+    print_agent_stderr("bob records new", agent, agent_warnings, signed);
     if format == OutputFormat::Json {
         println!("{payload}");
         return;
