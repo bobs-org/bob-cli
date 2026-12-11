@@ -73,7 +73,7 @@ The first listed variable that is set and non-blank after trimming names the
 agent in dated record-note leads (`records new`, `records update -n`,
 capture); its
 **value is written into the vault**. The value must match
-`[A-Za-z0-9][A-Za-z0-9._@+-]{0,64}` with at least one letter. An invalid
+`[A-Za-z0-9][A-Za-z0-9._@+-]{0,63}` with at least one letter. An invalid
 selected value warns (`agent_name_invalid`) and writes unattributed, with no
 fall-through past it; a malformed `agent` block warns (`agent_config_invalid`)
 and writes unattributed. Unknown `agent` sub-keys are ignored. See
