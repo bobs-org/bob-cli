@@ -106,11 +106,22 @@ where
             }
         };
         catalog.note_paths.insert(relative_path.clone());
+        let lines = logical_lines(&contents);
         for task in parse_tasks(&contents, settings) {
             if let Some(block_id) = task.block_id {
+                let text = kept_notes_display_text(
+                    lines[task.line_index],
+                    &settings.global_filter,
+                    Some(&block_id),
+                );
+                let identity = (relative_path.clone(), block_id);
+                catalog
+                    .display_texts
+                    .entry(identity.clone())
+                    .or_insert(text);
                 catalog
                     .task_blocks
-                    .entry((relative_path.clone(), block_id))
+                    .entry(identity)
                     .or_insert_with(Vec::new)
                     .push(task.status);
             }
@@ -239,7 +250,7 @@ pub(super) fn current_duplicate_block_reason(
         .any(|status| !is_canceled_status(*status, &settings.status_types));
     if has_done && has_not_done && has_canceled {
         format!(
-            "{} has {} tasks with conflicting statuses; completed-link normalization and canceled-reference list-item removal were skipped",
+            "{} has {} tasks with conflicting statuses; completed-link normalization and canceled-reference cleanup were skipped",
             display_path(path),
             statuses.len()
         )
@@ -251,7 +262,7 @@ pub(super) fn current_duplicate_block_reason(
         )
     } else if has_canceled && has_not_canceled {
         format!(
-            "{} has {} tasks with conflicting statuses; canceled-reference list-item removal was skipped",
+            "{} has {} tasks with conflicting statuses; canceled-reference cleanup was skipped",
             display_path(path),
             statuses.len()
         )

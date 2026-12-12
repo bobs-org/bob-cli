@@ -29,6 +29,13 @@ pub(crate) enum LinkStatus {
     Done { path: PathBuf },
     /// The link resolves to an open task with this status character.
     Live { path: PathBuf, status: char },
+    /// The link resolves to a canceled task. `text` is the task's clean
+    /// text, which stands in for the link when its bullet has child notes.
+    Canceled {
+        path: PathBuf,
+        status: char,
+        text: String,
+    },
 }
 
 /// One moved bullet's source and destination entries.
@@ -100,8 +107,10 @@ fn entry_details(
 /// `completed` holds the batch's completed identities as
 /// (vault-relative path, block ID). `link_statuses` carries the caller's
 /// per-link resolution against the staged snapshot: `Done` for links to
-/// this batch's completed identities, `Live` for links to open tasks, and
-/// omission for anything else. Done tasks completed elsewhere and not yet
+/// this batch's completed identities, `Live` for links to open tasks,
+/// `Canceled` for links to canceled ones, and omission for anything else.
+/// Canceled links go under the same keep-notes rules as in reconcile
+/// (`docs/task-status-hooks.md`). Done tasks completed elsewhere and not yet
 /// reconciled are therefore left untouched, and mixed bullets with a live
 /// second link keep the liveness the planner needs to hold them back.
 pub(crate) fn retire_completed_links(
@@ -125,6 +134,7 @@ pub(crate) fn retire_completed_links(
     };
     let model = scan_pomodoros(&lines, section);
     let mut resolved = BTreeMap::<RawReference, ResolvedReference>::new();
+    let mut display_texts = BTreeMap::new();
     for (reference, status) in link_statuses {
         match status {
             LinkStatus::Done { path }
@@ -151,18 +161,33 @@ pub(crate) fn retire_completed_links(
                     },
                 );
             }
+            LinkStatus::Canceled { path, status, text } => {
+                display_texts.insert(
+                    (path.clone(), reference.block_id.clone()),
+                    text.clone(),
+                );
+                resolved.insert(
+                    reference.clone(),
+                    ResolvedReference {
+                        path: path.clone(),
+                        statuses: vec![*status],
+                    },
+                );
+            }
         }
     }
     if resolved.is_empty() {
         return unchanged(day_text);
     }
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         true,
+        &display_texts,
     );
     let updated = apply_structural_plan(day_text, &model, &plan);
     let empty_plan =

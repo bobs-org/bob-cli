@@ -143,6 +143,46 @@ fn placeholder_link_moves_to_running_entry_and_placeholder_is_removed() {
 }
 
 #[test]
+fn completion_keeps_notes_under_a_canceled_link() {
+    let (_temp, vault) =
+        vault_with_settings("bob-cli-task-complete-canceled-notes");
+    let day_file = vault.join("20261005.md");
+    write_file(
+        &vault.join("sase.md"),
+        concat!(
+            "- [*] #task Finish me ^fin\n",
+            "- [-] #task Dropped idea #later [cancelled:: 2026-10-05] ^gone\n",
+            "- [ ] #task Other live ^other\n",
+        ),
+    );
+    write_file(
+        &day_file,
+        concat!(
+            "## Pomodoros\n",
+            "- [ ] (**0920-0950**) \u{2014} CAPTURE\n",
+            "  - [[sase#^fin]]\n",
+            "  - [[sase#^gone]]\n",
+            "    - why it was dropped\n",
+            "  - [[sase#^gone]] leads to [[sase#^other]]\n",
+            "  - [[sase#^gone]]\n",
+        ),
+    );
+
+    capture_json(&vault, &day_file, &["!sase:fin"]);
+    assert_eq!(
+        fs::read_to_string(&day_file).expect("read day"),
+        concat!(
+            "## Pomodoros\n",
+            "- [ ] (**0920-0950** [t:: 30m]) \u{2014} CAPTURE\n",
+            "  - ~~[[sase#^fin]]~~\n",
+            "  - Dropped idea\n",
+            "    - why it was dropped\n",
+            "  - leads to [[sase#^other]]\n",
+        )
+    );
+}
+
+#[test]
 fn carried_link_dedupes_into_morning_entry_when_nothing_runs() {
     let (_temp, vault) = vault_with_settings("bob-cli-task-complete-dedupe");
     let day_file = vault.join("20261005.md");

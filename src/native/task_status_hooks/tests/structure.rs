@@ -149,12 +149,14 @@ fn full_line_deletion_preserves_children_crlf_and_final_line_ending() {
     assert_eq!(removals[0].duplicate_tasks.len(), 2);
     let deleted_lines = BTreeSet::from([removals[0].line_number - 1]);
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &deleted_lines,
         false,
+        &BTreeMap::new(),
     );
 
     assert_eq!(
@@ -188,12 +190,14 @@ fn deleted_completed_duplicate_is_not_retired_moved_or_reinserted() {
         .map(|item| item.line_number - 1)
         .collect::<BTreeSet<_>>();
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &deleted_lines,
         false,
+        &BTreeMap::new(),
     );
 
     assert_eq!(plan.struck.len(), 1);
@@ -235,12 +239,14 @@ fn completed_fallback_does_not_take_mixed_live_bullets() {
     ];
     let model = scan_pomodoros(&lines, 0..lines.len());
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("dev", "done", vec!['x']), ("dev", "live", vec![' '])]),
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(plan.moves.is_empty());
     assert_eq!(plan.struck.len(), 1);
@@ -388,12 +394,14 @@ fn moves_completed_mixed_bullet_subtree_to_current_and_strikes_only_done() {
     let model = scan_pomodoros(&lines, 0..lines.len());
     assert!(!model.raw_references.contains(&reference("dev", "fenced")));
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("dev", "done", vec!['x']), ("dev", "todo", vec![' '])]),
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     let updated = apply_structural_plan(contents, &model, &plan);
     assert_eq!(
@@ -426,12 +434,14 @@ fn repairs_completed_pomodoro_links_in_place_and_is_idempotent() {
     assert!(model.raw_references.is_empty());
     assert_eq!(model.all_references.len(), 1);
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("dev", "done", vec!['x'])]),
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(plan.moves.is_empty());
     assert_eq!(plan.struck.len(), 3);
@@ -450,12 +460,14 @@ fn repairs_completed_pomodoro_links_in_place_and_is_idempotent() {
     let updated_lines = logical_lines(&updated);
     let updated_model = scan_pomodoros(&updated_lines, 0..updated_lines.len());
     let second = plan_structural_changes(
+        &updated_lines,
         &updated_model,
         &resolved(&[("dev", "done", vec!['x'])]),
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(
         second.token_edits.is_empty(),
@@ -484,6 +496,7 @@ fn repairs_markers_by_owner_and_marks_completed_fallback_moves() {
     let lines = logical_lines(contents);
     let model = scan_pomodoros(&lines, 0..lines.len());
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[
             ("dev", "live", vec![' ']),
@@ -494,6 +507,7 @@ fn repairs_markers_by_owner_and_marks_completed_fallback_moves() {
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert_eq!(plan.marker_added.len(), 1);
     assert_eq!(plan.marker_removed.len(), 2);
@@ -525,6 +539,7 @@ fn completed_mentions_strip_markers_and_dedicated_links_keep_them() {
     let lines = logical_lines(contents);
     let model = scan_pomodoros(&lines, 0..lines.len());
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[
             ("20261122", "rahway-station-ucpac", vec![' ']),
@@ -535,6 +550,7 @@ fn completed_mentions_strip_markers_and_dedicated_links_keep_them() {
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     let updated = apply_structural_plan(contents, &model, &plan);
     assert_eq!(
@@ -553,6 +569,7 @@ fn completed_mentions_strip_markers_and_dedicated_links_keep_them() {
     let updated_lines = logical_lines(&updated);
     let updated_model = scan_pomodoros(&updated_lines, 0..updated_lines.len());
     let second = plan_structural_changes(
+        &updated_lines,
         &updated_model,
         &resolved(&[
             ("20261122", "rahway-station-ucpac", vec![' ']),
@@ -563,6 +580,7 @@ fn completed_mentions_strip_markers_and_dedicated_links_keep_them() {
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(second.token_edits.is_empty());
     assert!(second.marker_added.is_empty());
@@ -575,12 +593,14 @@ fn conflicting_duplicate_statuses_are_not_normalized() {
     let lines = logical_lines(contents);
     let model = scan_pomodoros(&lines, 0..lines.len());
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("dev", "duplicate", vec!['x', ' '])]),
         &BTreeSet::from(['x', 'X']),
         &test_settings().status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(plan.token_edits.is_empty());
     assert!(plan.moves.is_empty());
@@ -588,7 +608,7 @@ fn conflicting_duplicate_statuses_are_not_normalized() {
 }
 
 #[test]
-fn canceled_reference_removal_deletes_complete_mixed_content_items() {
+fn canceled_reference_removal_keeps_the_rest_of_mixed_lines() {
     let contents = concat!(
         "- [ ] Open (0900-0930) with [[tasks#^plain]]\r\n",
         "  - start [[tasks#^plain]] middle ![[tasks#^custom|Alias]] end\r\n",
@@ -617,12 +637,14 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
     let mut settings = test_settings();
     settings.status_types.insert('C', TaskStatusType::Cancelled);
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
 
     assert_eq!(
@@ -634,6 +656,7 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
                 line_number: 2,
                 pomodoro: "- [ ] Open (0900-0930) with [[tasks#^plain]]"
                     .to_string(),
+                action: BlockedLinkAction::TokenRemoved,
             },
             RemovedCanceledReference {
                 target: "tasks".to_string(),
@@ -641,6 +664,7 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
                 line_number: 2,
                 pomodoro: "- [ ] Open (0900-0930) with [[tasks#^plain]]"
                     .to_string(),
+                action: BlockedLinkAction::TokenRemoved,
             },
             RemovedCanceledReference {
                 target: "tasks".to_string(),
@@ -648,6 +672,7 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
                 line_number: 3,
                 pomodoro: "- [ ] Open (0900-0930) with [[tasks#^plain]]"
                     .to_string(),
+                action: BlockedLinkAction::TokenRemoved,
             },
             RemovedCanceledReference {
                 target: "tasks".to_string(),
@@ -655,6 +680,7 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
                 line_number: 3,
                 pomodoro: "- [ ] Open (0900-0930) with [[tasks#^plain]]"
                     .to_string(),
+                action: BlockedLinkAction::TokenRemoved,
             },
             RemovedCanceledReference {
                 target: "tasks".to_string(),
@@ -662,12 +688,14 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
                 line_number: 4,
                 pomodoro: "- [ ] Open (0900-0930) with [[tasks#^plain]]"
                     .to_string(),
+                action: BlockedLinkAction::TokenRemoved,
             },
         ]
     );
-    assert!(plan.struck.is_empty());
+    assert!(plan.deleted_lines.is_empty());
+    assert_eq!(plan.struck.len(), 1);
+    assert_eq!(plan.struck[0].block_id, "done");
     assert!(plan.moved.is_empty());
-    assert!(plan.token_edits.is_empty());
     assert!(plan.marker_added.is_empty());
     assert!(plan.marker_removed.is_empty());
     let updated = apply_structural_plan(contents, &model, &plan);
@@ -675,6 +703,9 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
         updated,
         concat!(
             "- [ ] Open (0900-0930) with [[tasks#^plain]]\r\n",
+            "  - start middle end\r\n",
+            "  - and and ~~[[tasks#^done]]~~ and [[tasks#^live]]\r\n",
+            "  - and [[tasks#^mixed]] and [[missing#^unknown]]\r\n",
             "  ```md\r\n",
             "  - [[tasks#^plain]]\r\n",
             "  ```\r\n",
@@ -689,19 +720,21 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
     assert!(!updated_model
         .raw_references
         .contains(&reference("tasks", "plain")));
-    assert!(!updated_model
+    assert!(updated_model
         .raw_references
         .contains(&reference("tasks", "live")));
-    assert!(!updated_model
+    assert!(updated_model
         .raw_references
         .contains(&reference("tasks", "mixed")));
     let second = plan_structural_changes(
+        &updated_lines,
         &updated_model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert!(second.removed_canceled.is_empty());
     assert!(second.token_edits.is_empty());
@@ -711,97 +744,233 @@ fn canceled_reference_removal_deletes_complete_mixed_content_items() {
     );
 }
 
-#[test]
-fn canceled_subtrees_compose_with_nested_and_moving_bullets() {
-    let contents = concat!(
-        "- [x] Completed\r\n",
-        "  - existing completed child\r\n",
-        "- [ ] Future\r\n",
-        "  - surviving [[tasks#^live]]\r\n",
-        "    - canceled child [[tasks#^canceled]]\r\n",
-        "      - nested detail [[tasks#^done]]\r\n",
-        "    - surviving child [[tasks#^other]]\r\n",
-        "  - canceled parent [[tasks#^canceled]]\r\n",
-        "    - redundant [[tasks#^custom]]\r\n",
-        "  - moving parent [[tasks#^done]]\r\n",
-        "    - omitted [[tasks#^custom]]\r\n",
-        "      - omitted detail\r\n",
-    );
-    let lines = logical_lines(contents);
-    let model = scan_pomodoros(&lines, 0..lines.len());
-    let resolved = resolved(&[
-        ("tasks", "live", vec![' ']),
-        ("tasks", "other", vec![' ']),
-        ("tasks", "canceled", vec!['-']),
-        ("tasks", "custom", vec!['C']),
-        ("tasks", "done", vec!['x']),
-    ]);
+/// Plan and apply one pass, then prove a second pass finds nothing to do.
+fn cancel_pass(
+    contents: &str,
+    resolved: &BTreeMap<RawReference, ResolvedReference>,
+) -> (StructuralPlan, String) {
     let mut settings = test_settings();
     settings.status_types.insert('C', TaskStatusType::Cancelled);
+    let display_texts = BTreeMap::from([
+        (identity("canceled"), "Canceled task".to_string()),
+        (identity("custom"), "Custom task".to_string()),
+        (identity("empty"), String::new()),
+    ]);
+    let run = |contents: &str| {
+        let lines = logical_lines(contents);
+        let model = scan_pomodoros(&lines, 0..lines.len());
+        let plan = plan_structural_changes(
+            &lines,
+            &model,
+            resolved,
+            &settings.done_statuses,
+            &settings.status_types,
+            &BTreeSet::new(),
+            true,
+            &display_texts,
+        );
+        let updated = apply_structural_plan(contents, &model, &plan);
+        (plan, updated)
+    };
+    let (plan, updated) = run(contents);
+    let (second, unchanged) = run(&updated);
+    assert!(second.removed_canceled.is_empty());
+    assert_eq!(unchanged, updated);
+    (plan, updated)
+}
 
-    let plan = plan_structural_changes(
-        &model,
-        &resolved,
-        &settings.done_statuses,
-        &settings.status_types,
-        &BTreeSet::new(),
-        false,
+fn canceled_actions(
+    plan: &StructuralPlan,
+) -> Vec<(&str, usize, BlockedLinkAction)> {
+    plan.removed_canceled
+        .iter()
+        .map(|item| (item.block_id.as_str(), item.line_number, item.action))
+        .collect()
+}
+
+#[test]
+fn canceled_link_only_bullets_keep_surviving_children_as_plain_text() {
+    let contents = concat!(
+        "- [ ] Open\n",
+        "  - [[tasks#^canceled]]\n",
+        "    - authored note\n",
+        "  - ~~[[tasks#^canceled|old]]~~ ![[tasks#^custom]]\n",
+        "    - [[tasks#^live]]\n",
+        "  - [[tasks#^unnamed]]\n",
+        "    - note without known task text\n",
+        "  - [[tasks#^empty]]\n",
+        "    - note under a task with no words\n",
+        "  - [[tasks#^canceled]]\n",
+        "  - ~~[[tasks#^canceled]] [[tasks#^custom]]~~\n",
+        "    continuation text\n",
     );
+    let resolved = resolved(&[
+        ("tasks", "canceled", vec!['-']),
+        ("tasks", "custom", vec!['C']),
+        ("tasks", "unnamed", vec!['-']),
+        ("tasks", "empty", vec!['-']),
+        ("tasks", "live", vec![' ']),
+    ]);
+
+    let (plan, updated) = cancel_pass(contents, &resolved);
 
     assert_eq!(
-        plan.removed_canceled
-            .iter()
-            .map(|item| (item.block_id.as_str(), item.line_number))
-            .collect::<Vec<_>>(),
-        vec![("canceled", 5), ("canceled", 8), ("custom", 11)]
+        canceled_actions(&plan),
+        vec![
+            ("canceled", 2, BlockedLinkAction::NotesKept),
+            ("canceled", 4, BlockedLinkAction::NotesKept),
+            ("custom", 4, BlockedLinkAction::NotesKept),
+            ("unnamed", 6, BlockedLinkAction::NotesKept),
+            ("empty", 8, BlockedLinkAction::NotesKept),
+            ("canceled", 10, BlockedLinkAction::Removed),
+            ("canceled", 11, BlockedLinkAction::Removed),
+            ("custom", 11, BlockedLinkAction::Removed),
+        ]
     );
-    assert_eq!(plan.struck.len(), 1);
-    assert_eq!(plan.moved.len(), 1);
     assert_eq!(
-        apply_structural_plan(contents, &model, &plan),
+        updated,
         concat!(
-            "- [x] Completed\r\n",
-            "  - existing completed child\r\n",
-            "  - moving parent ~~[[tasks#^done]]~~\r\n",
-            "- [ ] Future\r\n",
-            "  - surviving [[tasks#^live]]\r\n",
-            "    - surviving child [[tasks#^other]]\r\n",
+            "- [ ] Open\n",
+            "  - Canceled task\n",
+            "    - authored note\n",
+            "  - Canceled task Custom task\n",
+            "    - [[tasks#^live]]\n",
+            "  - unnamed\n",
+            "    - note without known task text\n",
+            "  - empty\n",
+            "    - note under a task with no words\n",
         )
     );
 }
 
 #[test]
-fn canceled_subtree_deletion_preserves_crlf_and_no_final_newline() {
+fn nested_canceled_bullets_are_decided_before_their_parent() {
     let contents = concat!(
-        "- [ ] Open\r\n",
-        "  - keep [[tasks#^live]]\r\n",
-        "  - remove [[tasks#^canceled]]\r\n",
-        "    - nested detail\r\n",
-        "  - final [[tasks#^other]]",
+        "- [ ] Open\n",
+        "  - [[tasks#^canceled]]\n",
+        "    - [[tasks#^custom]]\n",
+        "      - [[tasks#^canceled]]\n",
+        "  - [[tasks#^canceled]]\n",
+        "    - [[tasks#^custom]]\n",
+        "      - deep note\n",
+        "  - parent [[tasks#^live]]\n",
+        "    - [[tasks#^custom]]\n",
+        "    - sibling note\n",
     );
-    let lines = logical_lines(contents);
-    let model = scan_pomodoros(&lines, 0..lines.len());
+    let resolved = resolved(&[
+        ("tasks", "canceled", vec!['-']),
+        ("tasks", "custom", vec!['C']),
+        ("tasks", "live", vec![' ']),
+    ]);
+
+    let (plan, updated) = cancel_pass(contents, &resolved);
+
+    assert_eq!(
+        canceled_actions(&plan),
+        vec![
+            ("canceled", 2, BlockedLinkAction::Removed),
+            ("custom", 3, BlockedLinkAction::Removed),
+            ("canceled", 4, BlockedLinkAction::Removed),
+            ("canceled", 5, BlockedLinkAction::NotesKept),
+            ("custom", 6, BlockedLinkAction::NotesKept),
+            ("custom", 9, BlockedLinkAction::Removed),
+        ]
+    );
+    assert_eq!(
+        updated,
+        concat!(
+            "- [ ] Open\n",
+            "  - Canceled task\n",
+            "    - Custom task\n",
+            "      - deep note\n",
+            "  - parent [[tasks#^live]]\n",
+            "    - sibling note\n",
+        )
+    );
+}
+
+#[test]
+fn canceled_links_compose_with_moving_bullets() {
+    let contents = concat!(
+        "- [x] Completed\r\n",
+        "  - existing completed child\r\n",
+        "  - 🍅 ~~[[tasks#^copied]]~~\r\n",
+        "- [ ] Future\r\n",
+        "  - surviving [[tasks#^live]]\r\n",
+        "  - [[tasks#^canceled]]\r\n",
+        "    - moves away [[tasks#^done]]\r\n",
+        "  - moving parent [[tasks#^done]]\r\n",
+        "    - [[tasks#^custom]]\r\n",
+        "    - [[tasks#^custom]]\r\n",
+        "      - moved note\r\n",
+        "  - [[tasks#^canceled]] [[tasks#^marked]]\r\n",
+        "  - [[tasks#^canceled]] [[tasks#^copied]]\r\n",
+        "  - prose [[tasks#^canceled]] [[tasks#^copied]]\r\n",
+    );
     let resolved = resolved(&[
         ("tasks", "live", vec![' ']),
         ("tasks", "canceled", vec!['-']),
-        ("tasks", "other", vec![' ']),
+        ("tasks", "custom", vec!['C']),
+        ("tasks", "done", vec!['x']),
+        ("tasks", "marked", vec!['x']),
+        ("tasks", "copied", vec!['x']),
     ]);
-    let settings = test_settings();
-    let plan = plan_structural_changes(
-        &model,
-        &resolved,
-        &settings.done_statuses,
-        &settings.status_types,
-        &BTreeSet::new(),
-        false,
-    );
+
+    let (plan, updated) = cancel_pass(contents, &resolved);
 
     assert_eq!(
-        apply_structural_plan(contents, &model, &plan),
+        canceled_actions(&plan),
+        vec![
+            ("canceled", 6, BlockedLinkAction::Removed),
+            ("custom", 9, BlockedLinkAction::Removed),
+            ("custom", 10, BlockedLinkAction::NotesKept),
+            ("canceled", 12, BlockedLinkAction::TokenRemoved),
+            ("canceled", 13, BlockedLinkAction::TokenRemoved),
+            ("canceled", 14, BlockedLinkAction::TokenRemoved),
+        ]
+    );
+    assert_eq!(plan.deduplicated.len(), 1);
+    assert_eq!(
+        updated,
+        concat!(
+            "- [x] Completed\r\n",
+            "  - existing completed child\r\n",
+            "  - 🍅 ~~[[tasks#^copied]]~~\r\n",
+            "  - moves away ~~[[tasks#^done]]~~\r\n",
+            "  - moving parent ~~[[tasks#^done]]~~\r\n",
+            "    - Custom task\r\n",
+            "      - moved note\r\n",
+            "  - 🍅 ~~[[tasks#^marked]]~~\r\n",
+            "  - prose ~~[[tasks#^copied]]~~\r\n",
+            "- [ ] Future\r\n",
+            "  - surviving [[tasks#^live]]\r\n",
+        )
+    );
+}
+
+#[test]
+fn canceled_link_removal_keeps_the_list_marker_and_final_bytes() {
+    let contents = concat!(
+        "- [ ] Open\r\n",
+        "\t- [[tasks#^canceled]], then [[tasks#^live]]\r\n",
+        "\t\t- nested detail\r\n",
+        "\t- [[tasks#^canceled]] review\r\n",
+        "\t- [[tasks#^canceled]]",
+    );
+    let resolved = resolved(&[
+        ("tasks", "live", vec![' ']),
+        ("tasks", "canceled", vec!['-']),
+    ]);
+
+    let (_, updated) = cancel_pass(contents, &resolved);
+
+    assert_eq!(
+        updated,
         concat!(
             "- [ ] Open\r\n",
-            "  - keep [[tasks#^live]]\r\n",
-            "  - final [[tasks#^other]]",
+            "\t- , then [[tasks#^live]]\r\n",
+            "\t\t- nested detail\r\n",
+            "\t- review\r\n",
         )
     );
 }
@@ -824,12 +993,14 @@ fn duplicate_deleted_lines_do_not_report_canceled_reference_edits() {
         .collect::<BTreeSet<_>>();
     let settings = test_settings();
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &deleted_lines,
         false,
+        &BTreeMap::new(),
     );
 
     assert_eq!(removals.len(), 1);
@@ -958,12 +1129,14 @@ fn entries_emptied_by_duplicate_cleanup_are_removed_in_same_pass() {
         .collect::<BTreeSet<_>>();
     let settings = test_settings();
     let structural = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &deleted_lines,
         false,
+        &BTreeMap::new(),
     );
     let structurally_updated =
         apply_structural_plan(contents, &model, &structural);
@@ -1002,12 +1175,14 @@ fn moving_last_child_removes_source_but_retains_destination() {
     let model = scan_pomodoros(&lines, 0..lines.len());
     let settings = test_settings();
     let structural = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("tasks", "done", vec!['x'])]),
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     let structurally_updated =
         apply_structural_plan(contents, &model, &structural);
@@ -1051,12 +1226,14 @@ fn empty_timed_entries_are_not_current_targets_or_ambiguity_inputs() {
         .count();
     let settings = test_settings();
     let structural = plan_structural_changes(
+        &lines,
         &model,
         &resolved(&[("tasks", "done", vec!['x'])]),
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
 
     assert_eq!(non_empty_timed, 1);
@@ -1410,12 +1587,14 @@ fn empty_blocked_set_does_not_consume_question_status_links() {
     let model = scan_pomodoros(&lines, 0..lines.len());
     let settings = test_settings();
     let plan = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
 
     assert!(plan.removed_blocked.is_empty());

@@ -1141,7 +1141,9 @@ fn compute_link_statuses(
     completed: &BTreeSet<(PathBuf, String)>,
 ) -> BTreeMap<crate::native::task_status_hooks::RawReference, engine::LinkStatus>
 {
-    use crate::native::task_status_hooks::{logical_lines, scan_pomodoros};
+    use crate::native::task_status_hooks::{
+        kept_notes_display_text, logical_lines, scan_pomodoros, TaskStatusType,
+    };
     let mut statuses = BTreeMap::new();
     let day_text = match planner.peek_text(day_file) {
         Some(text) => text,
@@ -1167,8 +1169,10 @@ fn compute_link_statuses(
     // One read and one task scan per distinct linked note: a busy day
     // links the same note dozens of times, and rescanning it per link
     // dominates close latency on large vaults.
-    let mut scans: BTreeMap<PathBuf, Option<note_tasks::NoteTaskScan>> =
-        BTreeMap::new();
+    let mut scans: BTreeMap<
+        PathBuf,
+        Option<(String, note_tasks::NoteTaskScan)>,
+    > = BTreeMap::new();
     for reference in model.all_references.iter() {
         let resolved = match vault.resolve_target(day_file, &reference.target) {
             LinkResolution::Found(path) => path,
@@ -1183,28 +1187,43 @@ fn compute_link_statuses(
         }
         let scan = scans.entry(resolved.clone()).or_insert_with(|| {
             let contents = vault.read_latest(&resolved).ok().flatten();
-            contents.map(|text| note_tasks::scan(&text, &settings))
+            contents.map(|text| {
+                let scan = note_tasks::scan(&text, &settings);
+                (text, scan)
+            })
         });
-        let task = match scan.as_ref().and_then(|scan| {
-            match scan.by_block_id(&reference.block_id) {
-                BlockIdLookup::Found(task) => Some(task.status_symbol),
-                _ => None,
-            }
-        }) {
-            Some(symbol) => symbol,
-            _ => continue,
+        let Some((text, scan)) = scan else {
+            continue;
         };
-        if is_done_status(task, &settings) {
+        let BlockIdLookup::Found(task) = scan.by_block_id(&reference.block_id)
+        else {
+            continue;
+        };
+        let status = task.status_symbol;
+        if is_done_status(status, &settings) {
             // Done elsewhere and not yet reconciled: untouched.
             continue;
         }
-        statuses.insert(
-            reference.clone(),
+        let link_status = if task.status_type == TaskStatusType::Cancelled {
+            engine::LinkStatus::Canceled {
+                path: resolved,
+                status,
+                text: kept_notes_display_text(
+                    logical_lines(text)
+                        .get(task.line_index)
+                        .copied()
+                        .unwrap_or_default(),
+                    &settings.global_filter,
+                    Some(&reference.block_id),
+                ),
+            }
+        } else {
             engine::LinkStatus::Live {
                 path: resolved,
-                status: task,
-            },
-        );
+                status,
+            }
+        };
+        statuses.insert(reference.clone(), link_status);
     }
     // Also cover staged-new notes the resolver cannot see yet.
     statuses

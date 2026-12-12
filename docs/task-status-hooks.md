@@ -28,7 +28,7 @@ In practice it:
 - Marks a task Blocked (`[?]`) when it has an open Dataview dependency or a
   future `[scheduled:: YYYY-MM-DD]` date
 - Cleans the ledger: de-duplicates links across open Pomodoros, retires
-  completed references, removes canceled-task bullets, consumes live Task
+  completed references, removes links to canceled tasks, consumes live Task
   Links to effectively Blocked tasks under today's open Pomodoros, deletes
   childless Pomodoros, and repairs `🍅` markers
 - Settles ended off-clock Event Tasks still parked under an unstarted `()`
@@ -52,8 +52,9 @@ promotes a Ready task and is never written. Completed-task references are retire
 non-embedded links. Live non-transcluded links on dedicated Task Link bullets beneath completed
 Pomodoros carry the machine-owned `🍅` marker; mentions, embedded links, and
 provenance-unknown retired links do not. Links beneath open Pomodoros are unmarked. A link to an
-unambiguously canceled Tasks task removes its complete Markdown list-item
-subtree from an open Pomodoro without changing the canceled task itself.
+unambiguously canceled Tasks task is removed from an open Pomodoro without
+changing the canceled task itself; notes beneath the link and other text on its
+line stay.
 
 ## Contents
 
@@ -164,23 +165,53 @@ candidates.
 After duplicate-line ownership is decided, every surviving block-link
 occurrence beneath an open Pomodoro is checked against the Tasks status
 registry. When an occurrence resolves only to tasks with a recognized
-`CANCELLED` status, its complete Markdown list item is removed: deletion starts
-on the containing bullet's line and continues through the end of its nested
-list-item subtree. This includes conventional `[-]` tasks and any configured
-single-character symbol whose `statusSettings.coreStatuses` or
-`statusSettings.customStatuses` entry has type `CANCELLED`. The task itself
+`CANCELLED` status, the link is removed. This includes conventional `[-]` tasks
+and any configured single-character symbol whose `statusSettings.coreStatuses`
+or `statusSettings.customStatuses` entry has type `CANCELLED`. The task itself
 remains canceled.
 
+What happens to the bullet follows the rules that
+[blocked-link consumption](#blocked-task-links-are-consumed) uses:
+
+| Bullet | Result | `action` |
+| --- | --- | --- |
+| Only canceled links, and no child list item survives | The bullet is removed | `removed` |
+| Only canceled links, with surviving child list items | Each link becomes the task's plain text; the children stay | `notes_kept` |
+| Other text or links on the same line | Only the canceled link goes; the line and its children stay | `token_removed` |
+
+For example, when `^draft` is canceled:
+
+```markdown
+- [ ] Current work (0900-0930)
+  - [[blog#^draft]]
+    - the opening needs a second example
+  - [[blog#^draft]] then [[blog#^publish]]
+```
+
+becomes:
+
+```markdown
+- [ ] Current work (0900-0930)
+  - Draft the post
+    - the opening needs a second example
+  - then [[blog#^publish]]
+```
+
 Plain, embedded, aliased, Pomodoro-marked, and exactly struck forms all
-qualify. The list item is the mutation unit, so authored prose, live or
-completed sibling links, unresolved links, embeds, aliases, markers,
-strikethrough, and nested content on that item are removed with it. A canceled
-link in a nested bullet removes that nested item without removing its parent;
-a canceled link on the parent removes the parent and all descendants. Multiple
-qualifying occurrences on one bullet still produce separate compatibility
-records in occurrence order even though the subtree is deleted once. Covered
-descendant bullets do not produce redundant cancellation, token-edit, move, or
-marker reports.
+qualify. The plain text is the task's description without its tags, inline
+fields, and block ID, or the block ID when no description is left. Nested
+bullets are decided first, so a child that is itself removed, or that moves to
+another Pomodoro, does not count as a surviving child. The spaces after a
+removed link go with it, so the line's children stay nested under it.
+
+Links that survive are treated as if the canceled one had never been there: a
+live link still sets its task to Next or keeps it In Progress, and a completed
+link is struck and moved as usual. Multiple qualifying occurrences on one
+bullet produce separate records in occurrence order, all with the same
+`action`.
+
+Completing a task with `bob capture` runs the same planner over today's note, so
+canceled links there follow the same rules.
 
 Cleanup is limited to indented bullets owned by open Pomodoros in the selected
 daily note. Links beneath completed or canceled Pomodoros, on top-level
@@ -189,14 +220,13 @@ untouched by this rule. Unresolved links and links that do not resolve to a
 scanned Tasks task also remain and keep their warning behavior.
 
 If one block ID matches several Tasks task lines, every match must have a
-recognized `CANCELLED` type before the containing item qualifies. All-canceled
+recognized `CANCELLED` type before the link qualifies. All-canceled
 duplicates qualify; canceled/open, canceled/done, and canceled/unknown mixes
 remain in place and produce an ambiguity warning. A physical line already
 selected by cross-Pomodoro duplicate cleanup is deleted once and does not also
 produce a canceled-reference report. Duplicate cleanup remains physical-line
-only; canceled-reference cleanup uses the full list-item subtree. When a
-completed parent bullet is relocated, any independently canceled descendant
-subtree is omitted from the moved content.
+only. When a completed parent bullet is relocated, canceled links beneath it
+follow the same rules, so nested notes move with it.
 
 The `Ctrl+Shift+P` Cancel row in Bob Navigation Hotkeys, and a
 [cancel-label commit](task-relations.md#17-cancel-labels), apply an
@@ -205,14 +235,15 @@ immediate prune of today's open-Pomodoro links using dedicated-bullet
 subtree; otherwise only the link token is removed. Struck links,
 closed Pomodoros, top-level entry lines, fenced examples, text
 outside `## Pomodoros`, and other days' notes stay. Reconcile does
-**not** re-derive that same cleanup: its canceled-reference pass also
-removes struck links and mixed-prose items that the immediate prune
-keeps. Reconcile stays authoritative for later healing; the immediate
-prune is the gesture's feedback.
+**not** re-derive that same cleanup. Its canceled-reference pass also
+removes struck links, which the immediate prune keeps, and it keeps child
+notes under a dedicated link bullet, which the immediate prune deletes.
+Reconcile stays authoritative for later healing; the immediate prune is
+the gesture's feedback.
 
 ### Empty Pomodoros
 
-After duplicate-line removal, canceled-reference subtree removal, blocked-link
+After duplicate-line removal, canceled-reference removal, blocked-link
 consumption, completed-reference retirement or relocation, and marker repair
 have been composed, the command removes childless Pomodoro entries from the
 selected current daily note only when this pass emptied them. An entry must
@@ -411,11 +442,10 @@ canceled/completed-reference structural rewrites, marker repair, and empty
 Pomodoro cleanup. Only references that will actually be written contribute to
 the direct desired-status map and dependency graph, except that live links to
 effectively Blocked tasks still seed promotion in the same run and are
-consumed afterwards. Thus an otherwise-live task
-mentioned only as sibling or nested content in a removed item, a removed
-canceled root, a removed empty Pomodoro, and any otherwise-unreachable
-dependency chain stop contributing desired Next or In-Progress state in that
-same run.
+consumed afterwards. Thus a removed canceled root, a removed empty Pomodoro,
+and any otherwise-unreachable dependency chain stop contributing desired Next
+or In-Progress state in that same run, while a live link beside or beneath a
+removed canceled link still contributes.
 
 After resolving the surviving direct Pomodoro links, the command reads
 dependency edges only from the linked tasks' Depends-On lines, per the
@@ -825,8 +855,9 @@ unchanged `[?]` rows that still have a reason), the command removes those
 tasks' live, unstruck Task Links under **today's open** Pomodoros. Closed
 entries, `🍅` history, other days, and Depends-On links are never touched.
 
-A link-only bullet is removed with its subtree; otherwise only the link
-token is removed. The empty-Pomodoro rule then runs and may delete a running
+A link-only bullet is removed when it has no child list items. With children, it
+keeps them and the task's plain text replaces the link. On any other line, only
+the link token is removed. The empty-Pomodoro rule then runs and may delete a running
 timed entry (accepted; matches cancel). Before removal, the link seeds
 promotion along `edges(T)` exactly as a surviving link would, so open
 prerequisites (own plus inherited) rise to at least Next. A link whose
@@ -1154,7 +1185,7 @@ Unresolved direct or dependency links are warnings, not failures. If duplicate
 task block IDs occur in one resolved note, every matching task is synchronized
 and the ambiguity is reported. Completed-link normalization proceeds only when
 all duplicate matches are complete; conflicting completion states are warned
-and left structurally unchanged. Canceled-reference list-item removal likewise
+and left structurally unchanged. Canceled-reference removal likewise
 proceeds only when every match has a recognized `CANCELLED` status; mixed
 cancellation states are warned and retained.
 
@@ -1229,14 +1260,14 @@ Human output lists every Next promotion, In-Progress promotion, daily-note
 Next clear, Blocked transition, unblock, duplicate line removal,
 empty Pomodoro removal, retired reference, move, marker repair, settled
 off-clock event, and sorted closed Pomodoro, plus every
-canceled-reference list-item trigger, followed by a summary. The legacy
+removed link to a canceled task, followed by a summary. The legacy
 `cleared in progress` section is retained but always empty, and the kept line
 (`kept X already next · Y in progress`) counts only daily-note Next grace
 keeps plus In Progress tasks that already held a desired rank. The selected
 previous daily path and its reference count appear in changed and no-op
 reports.
 Canceled-reference rows show the target, block ID, original one-based line
-number, and owning Pomodoro that triggered complete list-item deletion. Blocked
+number, owning Pomodoro, and what happened to the bullet. Blocked
 rows identify the reason kinds (`local_dependency`, `local_schedule`,
 `project_dependency`, `project_schedule`), the future scheduled date, open
 dependency IDs, and — for inherited reasons — the project path with its open
@@ -1398,7 +1429,8 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
       "target": "dev",
       "block_id": "canceled-work",
       "line_number": 8,
-      "pomodoro": "- [ ] Current work (0900-0930)"
+      "pomodoro": "- [ ] Current work (0900-0930)",
+      "action": "notes_kept"
     }
   ],
   "consumed_blocked_references": [
@@ -1651,11 +1683,11 @@ arrays and nullable `future_scheduled_date` explain the derived decision. The
 date is present only when the task-level schedule is later than the effective
 anchor. Each
 `removed_canceled_references` item represents one removed occurrence and
-contains its link `target`, `block_id`, one-based original `line_number`, and
-owning `pomodoro`. This stable compatibility field reports the qualifying
-references that triggered list-item deletion; multiple qualifying occurrences
-on one deleted item remain separate entries. The array follows deterministic
-file/occurrence order. Each
+contains its link `target`, `block_id`, one-based original `line_number`,
+owning `pomodoro`, and `action`: `removed`, `token_removed`, or `notes_kept`
+(see [Canceled Task References](#canceled-task-references)). Multiple
+qualifying occurrences on one bullet remain separate entries with the same
+`action`. The array follows deterministic file/occurrence order. Each
 `consumed_blocked_references` item is one live Task Link removed because its
 target is effectively Blocked: the daily-note `path`, one-based `line`, owning
 `pomodoro`, the blocked `task` `{path, block_id}`, `reasons` (the §13.9

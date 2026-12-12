@@ -223,22 +223,26 @@ fn reconcile_without_flag_moves_instead_of_deduping() {
     )]);
     let settings = test_settings();
     let without = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         false,
+        &BTreeMap::new(),
     );
     assert_eq!(without.moved.len(), 1);
     assert!(without.deduplicated.is_empty());
     let with = plan_structural_changes(
+        &lines,
         &model,
         &resolved,
         &settings.done_statuses,
         &settings.status_types,
         &BTreeSet::new(),
         true,
+        &BTreeMap::new(),
     );
     assert!(with.moved.is_empty());
     assert_eq!(with.deduplicated.len(), 1);
@@ -303,6 +307,56 @@ fn aliases_to_one_completed_identity_are_both_retired() {
     assert_eq!(retirement.struck, 2);
     assert!(retirement.text.contains("~~[[sase#^done]]~~"));
     assert!(retirement.text.contains("~~[[sase.md#^done|same task]]~~"));
+}
+
+#[test]
+fn retirement_keeps_notes_under_canceled_links() {
+    let canceled = |text: &str| LinkStatus::Canceled {
+        path: PathBuf::from("sase.md"),
+        status: '-',
+        text: text.to_string(),
+    };
+    let day = concat!(
+        "## Pomodoros\n\n",
+        "- [x] Morning (0800-0830)\n",
+        "  - 🍅 [[sase#^gone]]\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^done]]\n",
+        "  - [[sase#^gone]]\n",
+        "    - authored note\n",
+        "  - [[sase#^gone]] beside [[sase#^live]]\n",
+        "- [ ] Emptied\n",
+        "  - [[sase#^bare]]\n",
+        "- [ ] Placeholder\n",
+    );
+    let retirement = retire_completed_links(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("sase", "gone", canceled("Dropped idea")),
+            ("sase", "bare", canceled("Bare")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+    );
+
+    assert_eq!(
+        retirement.text,
+        concat!(
+            "## Pomodoros\n\n",
+            "- [x] Morning (0800-0830)\n",
+            "  - 🍅 [[sase#^gone]]\n",
+            "- [ ] CAPTURE (0900-0930)\n",
+            "  - ~~[[sase#^done]]~~\n",
+            "  - Dropped idea\n",
+            "    - authored note\n",
+            "  - beside [[sase#^live]]\n",
+            "- [ ] Placeholder\n",
+        )
+    );
+    assert_eq!(retirement.removed_placeholders.len(), 1);
+    assert!(retirement.removed_placeholders[0].line.contains("Emptied"));
 }
 
 #[test]

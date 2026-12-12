@@ -153,13 +153,32 @@ pub(super) fn plan_duplicate_line_removals(
     removed
 }
 
+/// One open-Pomodoro bullet whose line links at least one canceled task.
+struct CanceledBullet {
+    line_index: usize,
+    end_line: usize,
+    entry_index: usize,
+    /// The canceled links, in occurrence order.
+    links: Vec<LinkOccurrence>,
+    /// The line holds nothing besides those links.
+    only_links: bool,
+}
+
+/// Plan one pass over the ledger: cut links to canceled tasks, then strike,
+/// move, dedupe, and mark what is left.
+///
+/// `display_texts` gives the plain text that replaces a canceled link whose
+/// bullet keeps authored children; a missing task falls back to its block ID.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_structural_changes(
+    lines: &[&str],
     model: &PomodoroModel,
     resolved: &BTreeMap<RawReference, ResolvedReference>,
     done_statuses: &BTreeSet<char>,
     status_types: &BTreeMap<char, TaskStatusType>,
     duplicate_deleted_lines: &BTreeSet<usize>,
     dedupe_into_destination: bool,
+    display_texts: &BTreeMap<(PathBuf, String), String>,
 ) -> StructuralPlan {
     let current = model
         .entries
@@ -205,42 +224,50 @@ pub(crate) fn plan_structural_changes(
     let mut removed_canceled = Vec::new();
     let mut deleted_lines = duplicate_deleted_lines.clone();
 
-    // Cancellation owns the complete list-item subtree. Plan it before any
-    // token edits or moves so descendants and sibling links that will be
-    // deleted cannot produce additional structural work or reports.
-    for bullet in &model.bullets {
-        if deleted_lines.contains(&bullet.line_index) {
+    // Cut canceled links first, so every rule below reads a bullet as it will
+    // stand without them. Whether a bullet left with no text goes or stays is
+    // decided last, once it is known which of its children move away.
+    let mut bullets = model.bullets.clone();
+    let mut canceled_bullets: Vec<CanceledBullet> = Vec::new();
+    for bullet in &mut bullets {
+        if deleted_lines.contains(&bullet.line_index)
+            || !model.entries[bullet.entry_index].open
+        {
             continue;
         }
-        let source = &model.entries[bullet.entry_index];
-        let canceled_links = bullet
-            .links
-            .iter()
-            .filter(|link| {
-                source.open
-                    && resolved.get(&link.reference).is_some_and(|reference| {
-                        !reference.statuses.is_empty()
-                            && reference.statuses.iter().all(|status| {
-                                is_canceled_status(*status, status_types)
-                            })
-                    })
-            })
-            .collect::<Vec<_>>();
-        if canceled_links.is_empty() {
-            continue;
-        }
-        for link in canceled_links {
-            removed_canceled.push(RemovedCanceledReference {
-                target: link.reference.target.clone(),
-                block_id: link.reference.block_id.clone(),
-                line_number: bullet.line_index + 1,
-                pomodoro: source.context.clone(),
+        let (canceled, kept): (Vec<_>, Vec<_>) =
+            bullet.links.iter().cloned().partition(|link| {
+                resolved.get(&link.reference).is_some_and(|reference| {
+                    !reference.statuses.is_empty()
+                        && reference.statuses.iter().all(|status| {
+                            is_canceled_status(*status, status_types)
+                        })
+                })
             });
+        if canceled.is_empty() {
+            continue;
         }
-        deleted_lines.extend(bullet.line_index..bullet.end_line);
+        let remaining = line_without_links(lines[bullet.line_index], &canceled);
+        canceled_bullets.push(CanceledBullet {
+            line_index: bullet.line_index,
+            end_line: bullet.end_line,
+            entry_index: bullet.entry_index,
+            links: canceled,
+            only_links: has_no_list_item_text(&remaining),
+        });
+        bullet.links = kept;
+        bullet.dedicated =
+            crate::native::capture_pomodoro_close::dedicated_task_link(
+                &remaining,
+            )
+            .is_some();
     }
+    let canceled_lines = canceled_bullets
+        .iter()
+        .map(|bullet| bullet.line_index)
+        .collect::<BTreeSet<_>>();
 
-    for bullet in &model.bullets {
+    for bullet in &bullets {
         if deleted_lines.contains(&bullet.line_index) {
             continue;
         }
@@ -278,6 +305,9 @@ pub(crate) fn plan_structural_changes(
             && let Some(target) = move_target
             && bullet.end_line == bullet.line_index + 1
             && !bullet.links.is_empty()
+            // Prose that outlives a canceled link moves with its line.
+            && (bullet.dedicated
+                || !canceled_lines.contains(&bullet.line_index))
             && bullet.links.iter().all(|link| {
                 resolved.get(&link.reference).is_some_and(|reference| {
                     destination_identities.contains(&(
@@ -367,6 +397,68 @@ pub(crate) fn plan_structural_changes(
             continue;
         }
         moves.push(candidate);
+    }
+
+    // Nested bullets come first: a child list item that is itself removed, or
+    // that moves to another Pomodoro, is not a note to keep.
+    let mut canceled_actions: BTreeMap<usize, BlockedLinkAction> =
+        BTreeMap::new();
+    for bullet in canceled_bullets.iter().rev() {
+        let subtree = bullet.line_index + 1..bullet.end_line;
+        let moves_away = |line_index: usize| {
+            moves.iter().any(|item| {
+                item.start_line > bullet.line_index
+                    && (item.start_line..item.end_line).contains(&line_index)
+            })
+        };
+        let action = if !bullet.only_links {
+            BlockedLinkAction::TokenRemoved
+        } else if subtree.clone().any(|line_index| {
+            is_list_item(lines[line_index])
+                && !deleted_lines.contains(&line_index)
+                && !moves_away(line_index)
+        }) {
+            BlockedLinkAction::NotesKept
+        } else {
+            deleted_lines.insert(bullet.line_index);
+            deleted_lines
+                .extend(subtree.filter(|line_index| !moves_away(*line_index)));
+            BlockedLinkAction::Removed
+        };
+        canceled_actions.insert(bullet.line_index, action);
+    }
+    for bullet in canceled_bullets {
+        let action = canceled_actions[&bullet.line_index];
+        let line = lines[bullet.line_index];
+        for link in &bullet.links {
+            removed_canceled.push(RemovedCanceledReference {
+                target: link.reference.target.clone(),
+                block_id: link.reference.block_id.clone(),
+                line_number: bullet.line_index + 1,
+                pomodoro: model.entries[bullet.entry_index].context.clone(),
+                action,
+            });
+            let edit = match action {
+                BlockedLinkAction::Removed => continue,
+                BlockedLinkAction::TokenRemoved => link_removal(line, link),
+                BlockedLinkAction::NotesKept => TokenEdit {
+                    start: link.edit_start,
+                    end: link.edit_end,
+                    replacement: resolved
+                        .get(&link.reference)
+                        .and_then(|reference| {
+                            display_texts.get(&(
+                                reference.path.clone(),
+                                link.reference.block_id.clone(),
+                            ))
+                        })
+                        .filter(|text| !text.is_empty())
+                        .unwrap_or(&link.reference.block_id)
+                        .clone(),
+                },
+            };
+            token_edits.entry(bullet.line_index).or_default().push(edit);
+        }
     }
 
     StructuralPlan {
@@ -516,6 +608,45 @@ fn bullet_has_child(lines: &[&str], bullet: &LinkBullet) -> bool {
                 == Some(bullet.line_index)
             && leading_indentation_len(lines[line_index]) > parent_indentation
     })
+}
+
+fn is_list_item(line: &str) -> bool {
+    after_list_marker(line, leading_indentation_len(line)).is_some()
+}
+
+/// The edit that drops one link from a line that stays.
+///
+/// The gap after the link goes with it when there is one before it too. Two
+/// spaces left behind a list marker would push the item's text right, and
+/// Markdown would then stop nesting the item's children beneath it.
+fn link_removal(line: &str, link: &LinkOccurrence) -> TokenEdit {
+    let follows_gap = line[..link.edit_start].ends_with([' ', '\t']);
+    let gap = if follows_gap {
+        leading_indentation_len(&line[link.edit_end..])
+    } else {
+        0
+    };
+    TokenEdit {
+        start: link.edit_start,
+        end: link.edit_end + gap,
+        replacement: String::new(),
+    }
+}
+
+fn line_without_links(line: &str, links: &[LinkOccurrence]) -> String {
+    let mut remaining = line.to_string();
+    for link in links.iter().rev() {
+        let edit = link_removal(line, link);
+        remaining.replace_range(edit.start..edit.end, "");
+    }
+    remaining
+}
+
+/// True when a list item holds no text, ignoring the empty strikethrough a
+/// removed link can leave behind.
+fn has_no_list_item_text(line: &str) -> bool {
+    after_list_marker(line, leading_indentation_len(line))
+        .is_some_and(|after| line[after..].replace("~~", "").trim().is_empty())
 }
 
 fn is_link_only_bullet(line: &str, link: &LinkOccurrence) -> bool {

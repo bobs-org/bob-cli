@@ -1405,7 +1405,8 @@ link bullet goes with its subtree; otherwise only the link token goes).
 Struck links, closed Pomodoros, and other days' notes stay.
 [`bob task reconcile`](task-status-hooks.md#canceled-task-references) does
 not re-derive that same cleanup: its canceled-reference pass also removes
-struck links and mixed-prose items that this immediate prune keeps.
+struck links, which this immediate prune keeps, and it keeps child notes under
+a dedicated link bullet, which this immediate prune deletes.
 Reconcile stays authoritative for later healing. After the writes land, the
 picker reuses the Task Status Cycler
 `api.recoverBlockedDependents` recovery: a Blocked dependent with no
@@ -1455,10 +1456,11 @@ or ` · was In Progress` only for `[*]` and `[/]`. The link uses the shortest
 unambiguous target: the basename when unique, otherwise the vault-relative path
 without `.md`. One gesture or one sync run shares one stamp; the stamp's own
 date is the `[cancelled::]` date. The write also strips `#prj_is_blocked`,
-prunes today's open Pomodoro links (authored notes and recorded time kept;
-never rebuilt on restore), and recovers outside dependents through the
-ordinary recovery planner. Project residents are handled by the cascade
-instead of individual dependent recovery.
+prunes today's open Pomodoro links the same way a single cancel does (a
+dedicated link bullet goes with any notes beneath it; the Pomodoro entry and its
+recorded time stay; nothing is rebuilt on restore), and recovers outside
+dependents through the ordinary recovery planner. Project residents are handled
+by the cascade instead of individual dependent recovery.
 
 A cascade entry is pristine when it is the newest Cancel Log entry, matches
 the grammar with a strict minute stamp, resolves through the `NoteIndex` to

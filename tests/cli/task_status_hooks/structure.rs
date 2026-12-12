@@ -454,7 +454,7 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
         .expect("canceled cleanup dry-run JSON");
     assert_eq!(json["references"], 7);
     assert_eq!(json["dependency_references"], 0);
-    assert_eq!(json["marked_next"].as_array().unwrap().len(), 1);
+    assert_eq!(json["marked_next"].as_array().unwrap().len(), 2);
     assert!(json["cleared"].as_array().unwrap().is_empty());
     assert_eq!(
         json["removed_canceled_references"],
@@ -463,25 +463,29 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
                 "target": "tasks",
                 "block_id": "standard",
                 "line_number": 6,
-                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]"
+                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]",
+                "action": "token_removed"
             },
             {
                 "target": "tasks",
                 "block_id": "custom",
                 "line_number": 7,
-                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]"
+                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]",
+                "action": "token_removed"
             },
             {
                 "target": "tasks",
                 "block_id": "standard",
                 "line_number": 8,
-                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]"
+                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]",
+                "action": "token_removed"
             },
             {
                 "target": "tasks",
                 "block_id": "all-canceled",
                 "line_number": 9,
-                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]"
+                "pomodoro": "- [ ] Current (0900-0930) [[tasks#^standard]]",
+                "action": "token_removed"
             }
         ])
     );
@@ -493,7 +497,7 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
             && item["reason"]
                 .as_str()
                 .unwrap()
-                .contains("canceled-reference list-item removal was skipped")));
+                .contains("canceled-reference cleanup was skipped")));
 
     let human_dry_run = bob_command()
         .args(["task", "reconcile"])
@@ -505,9 +509,9 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
         .expect("human dry-run canceled Pomodoro cleanup");
     assert_success(&human_dry_run);
     assert!(
-        stdout(&human_dry_run).contains(
-            "would remove list items containing canceled task references"
-        ) && stdout(&human_dry_run).contains("4 canceled-reference triggers"),
+        stdout(&human_dry_run).contains("would remove links to canceled tasks")
+            && stdout(&human_dry_run).contains("(rest of line kept)")
+            && stdout(&human_dry_run).contains("4 canceled-reference triggers"),
         "unexpected canceled cleanup dry-run report:\n{}",
         format_output(&human_dry_run)
     );
@@ -523,8 +527,7 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
         .expect("apply canceled Pomodoro cleanup");
     assert_success(&applied);
     assert!(
-        stdout(&applied)
-            .contains("removed list items containing canceled task references")
+        stdout(&applied).contains("removed links to canceled tasks")
             && stdout(&applied).contains("4 canceled-reference triggers"),
         "unexpected canceled cleanup report:\n{}",
         format_output(&applied)
@@ -535,6 +538,10 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
             "# Daily\n\n",
             "## Pomodoros\n\n",
             "- [ ] Current (0900-0930) [[tasks#^standard]]\n",
+            "  - standard \n",
+            "  - live [[tasks#^live]] custom tail\n",
+            "  - history and ~~[[tasks#^done]]~~\n",
+            "  - all \n",
             "  - mixed [[tasks#^mixed]]\n",
             "  - unresolved [[missing#^nope]]\n",
             "  ```md\n",
@@ -550,7 +557,7 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
     for expected in [
         "- [-] #task Standard canceled root ^standard",
         "- [C] #task Custom canceled root ^custom",
-        "- [ ] #task Live root ^live",
+        "- [*] #task Live root ^live",
         "- [x] #task Completed task ^done",
         "- [-] #task All canceled conventional ^all-canceled",
         "- [C] #task All canceled custom ^all-canceled",
@@ -584,6 +591,136 @@ fn task_status_hooks_removes_canceled_open_pomodoro_references() {
         .is_empty());
     assert!(second_json["marked_next"].as_array().unwrap().is_empty());
     assert!(second_json["cleared"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read_to_string(&daily).unwrap(), daily_after);
+    assert_eq!(fs::read_to_string(&tasks).unwrap(), tasks_after);
+}
+
+#[test]
+fn task_status_hooks_keeps_notes_under_canceled_references() {
+    let temp = TempDir::new("bob-cli-task-status-hooks-canceled-notes");
+    let vault = temp.path().join("vault");
+    let daily = vault.join("2026/20260716.md");
+    let tasks = vault.join("tasks.md");
+    let archive = vault.join("done/dev_done.md");
+    let daily_before = concat!(
+        "## Pomodoros\n\n",
+        "- [x] Early (0700-0730)\n",
+        "- [x] Morning (0800-0830)\n",
+        "  - 🍅 [[tasks#^gone]]\n",
+        "    - closed note\n",
+        "- [ ] Current (0900-0930)\n",
+        "  - [[tasks#^gone]]\n",
+        "    - my note about gone\n",
+        "    - [[tasks#^nested-live]]\n",
+        "  - [[tasks#^gone]] follow up with [[tasks#^live]]\n",
+        "    - mixed note\n",
+        "  - [[done/dev_done#^archived]]\n",
+        "    - archive note\n",
+        "  - [[tasks#^bare]]\n",
+        "    - [[tasks#^gone]]\n",
+        "- [ ] Emptied\n",
+        "  - ~~[[tasks#^alone]]~~\n",
+        "- [ ] Placeholder\n",
+    );
+    let tasks_before = concat!(
+        "- [-] #task Draft [[other#^x|the post]] #deep ",
+        "[cancelled:: 2026-07-16] ^gone\n",
+        "- [-] #task Bare ^bare\n",
+        "- [-] #task Alone ^alone\n",
+        "- [ ] #task Nested live ^nested-live\n",
+        "- [ ] #task Live ^live\n",
+    );
+    let archive_before = "- [-] #task Archived work ^archived\n";
+    write_file(&daily, daily_before);
+    write_file(&tasks, tasks_before);
+    write_file(&archive, archive_before);
+    write_blocked_tasks_settings(&vault);
+    let run = |dry_run: bool| {
+        let mut command = bob_command();
+        command.args(["task", "reconcile", "--format", "json"]);
+        if dry_run {
+            command.arg("--dry-run");
+        }
+        let output = command
+            .arg("--bob-dir")
+            .arg(&vault)
+            .env("BOB_DAY_FILE", &daily)
+            .output()
+            .expect("reconcile canceled references with notes");
+        assert_success(&output);
+        serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+            .expect("reconcile JSON")
+    };
+
+    let dry_run = run(true);
+    assert_eq!(fs::read_to_string(&daily).unwrap(), daily_before);
+    assert_eq!(fs::read_to_string(&tasks).unwrap(), tasks_before);
+    let applied = run(false);
+    assert_eq!(
+        fs::read_to_string(&daily).unwrap(),
+        concat!(
+            "## Pomodoros\n\n",
+            "- [x] Early (0700-0730)\n",
+            "- [x] Morning (0800-0830)\n",
+            "  - 🍅 [[tasks#^gone]]\n",
+            "    - closed note\n",
+            "- [ ] Current (0900-0930)\n",
+            "  - Draft the post\n",
+            "    - my note about gone\n",
+            "    - [[tasks#^nested-live]]\n",
+            "  - follow up with [[tasks#^live]]\n",
+            "    - mixed note\n",
+            "  - Archived work\n",
+            "    - archive note\n",
+            "- [ ] Placeholder\n",
+        )
+    );
+    assert_eq!(fs::read_to_string(&archive).unwrap(), archive_before);
+    let tasks_after = fs::read_to_string(&tasks).unwrap();
+    assert!(tasks_after.contains("- [*] #task Nested live ^nested-live\n"));
+    assert!(tasks_after.contains("- [*] #task Live ^live\n"));
+    for field in [
+        "removed_canceled_references",
+        "removed_empty_pomodoros",
+        "marked_next",
+    ] {
+        assert_eq!(dry_run[field], applied[field], "{field}");
+    }
+    assert_eq!(
+        applied["removed_canceled_references"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| (
+                item["block_id"].as_str().unwrap(),
+                item["line_number"].as_u64().unwrap(),
+                item["action"].as_str().unwrap_or_default(),
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            ("gone", 8, "notes_kept"),
+            ("gone", 11, "token_removed"),
+            ("archived", 13, "notes_kept"),
+            ("bare", 15, "removed"),
+            ("gone", 16, "removed"),
+            ("alone", 18, "removed"),
+        ]
+    );
+    assert_eq!(
+        applied["removed_empty_pomodoros"],
+        serde_json::json!([{"line_number": 17, "line": "- [ ] Emptied"}])
+    );
+
+    let daily_after = fs::read_to_string(&daily).unwrap();
+    let second = run(false);
+    for field in [
+        "removed_canceled_references",
+        "removed_empty_pomodoros",
+        "marked_next",
+        "applied_files",
+    ] {
+        assert_eq!(second[field], serde_json::json!([]), "{field}");
+    }
     assert_eq!(fs::read_to_string(&daily).unwrap(), daily_after);
     assert_eq!(fs::read_to_string(&tasks).unwrap(), tasks_after);
 }
@@ -719,8 +856,8 @@ fn task_status_hooks_normalizes_live_archive_terminal_references() {
         "## Pomodoros\n\n",
         "- [ ] Current (0900-0930)\n",
         "  - complete ![[done/dev_done#^archived-done|done alias]]\n",
-        "  - cancel [[done/dev_done#^archived-cancel]]\n",
-        "    - child removed with canceled reference\n",
+        "  - cancel [[done/dev_done#^archived-cancel]] early\n",
+        "    - child kept after the canceled reference\n",
         "  - active [[tasks#^active]]\n",
     );
     let tasks_before = "- [ ] #task Active work ^active\n";
@@ -793,6 +930,8 @@ fn task_status_hooks_normalizes_live_archive_terminal_references() {
             "## Pomodoros\n\n",
             "- [ ] Current (0900-0930)\n",
             "  - complete ~~[[done/dev_done#^archived-done|done alias]]~~\n",
+            "  - cancel early\n",
+            "    - child kept after the canceled reference\n",
             "  - active [[tasks#^active]]\n",
         )
     );

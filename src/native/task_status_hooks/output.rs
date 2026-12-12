@@ -876,7 +876,7 @@ pub(super) fn print_canceled_reference_section(result: &SyncResult) {
     }
     println!();
     println!(
-        "  {} list items containing canceled task references",
+        "  {} links to canceled tasks",
         if result.dry_run {
             "would remove"
         } else {
@@ -884,8 +884,13 @@ pub(super) fn print_canceled_reference_section(result: &SyncResult) {
         }
     );
     for item in &result.removed_canceled_references {
+        let outcome = match item.action {
+            BlockedLinkAction::Removed => "bullet removed",
+            BlockedLinkAction::TokenRemoved => "rest of line kept",
+            BlockedLinkAction::NotesKept => "notes kept under plain text",
+        };
         println!(
-            "    [[{}#^{}]]  line {}  {}",
+            "    [[{}#^{}]]  line {}  {}  ({outcome})",
             item.target, item.block_id, item.line_number, item.pomodoro
         );
     }

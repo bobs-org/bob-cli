@@ -748,13 +748,18 @@ pub(super) fn plan_pending(
         .iter()
         .map(|item| item.line_number - 1)
         .collect::<BTreeSet<_>>();
+    let mut display_texts =
+        task_display_texts(&files, &original_resolved_references, &settings);
+    display_texts.extend(archive_catalog.display_texts.clone());
     let structural_plan = plan_structural_changes(
+        &daily_lines,
         &pomodoro_model,
         &original_resolved_references,
         &settings.done_statuses,
         &settings.status_types,
         &deleted_lines,
         true,
+        &display_texts,
     );
     let structurally_updated_daily = apply_structural_plan(
         &daily_contents,
@@ -2052,6 +2057,43 @@ pub(super) fn transition(
     }
 }
 
+/// Clean text of every resolved reference's task, for the bullets that keep
+/// authored notes after losing their link.
+fn task_display_texts(
+    files: &[FileScan],
+    resolved: &BTreeMap<RawReference, ResolvedReference>,
+    settings: &TasksSettings,
+) -> BTreeMap<(PathBuf, String), String> {
+    let mut display_texts = BTreeMap::new();
+    for (reference, resolved) in resolved {
+        let Some(file) = files
+            .iter()
+            .find(|file| file.relative_path == resolved.path)
+        else {
+            continue;
+        };
+        let Some(task) = file.tasks.iter().find(|task| {
+            task.block_id.as_deref() == Some(reference.block_id.as_str())
+        }) else {
+            continue;
+        };
+        let task_lines = logical_lines(&file.contents);
+        let Some(task_line) = task_lines.get(task.line_index).copied() else {
+            continue;
+        };
+        display_texts
+            .entry((resolved.path.clone(), reference.block_id.clone()))
+            .or_insert_with(|| {
+                kept_notes_display_text(
+                    task_line,
+                    &settings.global_filter,
+                    Some(&reference.block_id),
+                )
+            });
+    }
+    display_texts
+}
+
 fn consume_blocked_links_after_compose(
     compose: &mut ComposeResult,
     files: &[FileScan],
@@ -2109,33 +2151,7 @@ fn consume_blocked_links_after_compose(
             }
         }
     }
-    let mut display_texts = BTreeMap::new();
-    for (reference, resolved) in &consume_resolved {
-        let Some(file) = files
-            .iter()
-            .find(|file| file.relative_path == resolved.path)
-        else {
-            continue;
-        };
-        let Some(task) = file.tasks.iter().find(|task| {
-            task.block_id.as_deref() == Some(reference.block_id.as_str())
-        }) else {
-            continue;
-        };
-        let task_lines = logical_lines(&file.contents);
-        let Some(task_line) = task_lines.get(task.line_index).copied() else {
-            continue;
-        };
-        display_texts
-            .entry((resolved.path.clone(), reference.block_id.clone()))
-            .or_insert_with(|| {
-                kept_notes_display_text(
-                    task_line,
-                    &settings.global_filter,
-                    Some(&reference.block_id),
-                )
-            });
-    }
+    let display_texts = task_display_texts(files, &consume_resolved, settings);
     let consumption = apply_blocked_consumption_with_options(
         &daily_text,
         &consume_resolved,

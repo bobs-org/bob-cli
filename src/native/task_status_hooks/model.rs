@@ -176,6 +176,7 @@ pub(crate) struct RemovedCanceledReference {
     pub(crate) block_id: String,
     pub(crate) line_number: usize,
     pub(crate) pomodoro: String,
+    pub(crate) action: BlockedLinkAction,
 }
 
 /// One live Task Link removed because its target is effectively Blocked
@@ -209,10 +210,16 @@ pub(crate) struct RemovedBlockedReference {
     pub(crate) action: BlockedLinkAction,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What became of the bullet that held a consumed link. Links to effectively
+/// Blocked tasks and links to canceled tasks share these outcomes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub(crate) enum BlockedLinkAction {
+    /// Nothing else was on the bullet, so it went with its subtree.
     Removed,
+    /// Other text or links keep the line; only the link went.
     TokenRemoved,
+    /// Child list items keep the bullet; plain task text replaced the link.
     NotesKept,
 }
 
@@ -664,6 +671,9 @@ pub(super) struct ArchiveReferenceCatalog {
     pub(super) note_paths: BTreeSet<PathBuf>,
     pub(super) load_failures: BTreeMap<PathBuf, String>,
     pub(super) task_blocks: BTreeMap<(PathBuf, String), Vec<char>>,
+    /// Clean text of each archived task, used where a canceled link to it
+    /// gives way to plain text.
+    pub(super) display_texts: BTreeMap<(PathBuf, String), String>,
 }
 
 pub(super) struct TaskReferenceResolver<'a> {

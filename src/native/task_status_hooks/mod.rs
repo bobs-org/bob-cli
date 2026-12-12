@@ -130,14 +130,16 @@ Completed linked-task references \
 are retired as struck, non-embedded links. References found under open \
 Pomodoros keep the existing policy of moving their containing bullets beneath \
 the current timed Pomodoro, or the last completed Pomodoro when \
-there is no current one. A link to an unambiguously cancelled Tasks task \
-removes its complete Markdown list-item subtree from an open Pomodoro, \
-including for custom single-character statuses whose Tasks type is CANCELLED; \
-the cancelled task status itself is left unchanged. \
+there is no current one. A link to an unambiguously cancelled Tasks task is \
+removed from an open Pomodoro, including for custom single-character statuses \
+whose Tasks type is CANCELLED; the cancelled task status itself is left \
+unchanged. A bullet holding only such links is removed when no child list item \
+survives; with surviving children it stays, and each link becomes the task's \
+plain text. On any other line only the link goes. \
 A live Task Link to an effectively Blocked task under today's open \
 Pomodoros is consumed: it seeds promotion along the task's dependency \
-edges, then the link is removed (a link-only bullet with its subtree; \
-otherwise only the token). After duplicate, canceled, blocked-link \
+edges, then the link is removed under the same bullet rules. \
+After duplicate, canceled, blocked-link \
 consumption, completed-reference, and marker repairs are \
 composed, childless open or completed Pomodoro entries in the current daily \
 ledger are removed with their full entry blocks. \
@@ -149,7 +151,7 @@ embeds, same-note links, and alternate note spellings compare by resolved \
 vault-relative path plus block ID. Repeats within one owning Pomodoro are \
 preserved, as are unresolved links and links beneath completed or cancelled \
 Pomodoros. If a block ID matches multiple task lines, canceled-reference \
-list-item removal requires every match to have a recognized CANCELLED status.\n\n\
+removal requires every match to have a recognized CANCELLED status.\n\n\
 After final checkbox and daily structural changes are composed, eligible \
 area/project Tasks sections are grouped into generated child headings: \
 Next & In Progress, Blocked, and Done & Canceled. Ready [ ] tasks and \
