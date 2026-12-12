@@ -476,6 +476,11 @@ bundle their own fonts (`Source Serif 4`, `Inter`, `JetBrains Mono`, Noto
 Emoji) and write them to the scratch `fonts/` directory, so no system-font
 install is needed for that route.
 
+Page-safe wrapping of [code blocks](#code-blocks) needs `fvextra` 1.5
+(2022-11-30) or newer. An older copy still renders, but keeps the old
+wrapping: a long line can run off the bottom of a page, and a long token off
+its right edge. Doctor checks that the package exists, not its version.
+
 ### Mermaid diagrams
 
 `bob ref create` renders explicit Mermaid code blocks as fitted vector figures
@@ -735,6 +740,33 @@ image-selection table-to-CSV export. Changing the default never touches
 existing PDFs or notes: only an explicit create or `-f overwrite` uses the
 new layout, and nothing bulk re-renders.
 
+## Code blocks
+
+Markdown-born PDFs (plain `.md`, `-M`/`--plain` vault-note renders, and
+vault-note snapshots) keep every code block inside the page's text area.
+
+- **Long lines wrap.** A line breaks at a space when it can. A token longer
+  than a row, such as a hash, a URL, or minified JSON, breaks inside the
+  token. Each continued row starts with a `↪` marker and a hanging indent.
+- **Blocks continue across pages.** A page can end between any two rows, even
+  inside one wrapped line, and syntax colors carry over. The first two and the
+  last two rows of a wrapped line stay together, so no page starts or ends
+  with a single leftover piece of one.
+- **Unlabelled blocks print like `text` blocks.** A fence with no language and
+  an indented block wrap the same way and get the same grey tint as any other
+  block.
+- **Containers work too.** A block inside a list item, callout, quote, table
+  cell, or footnote wraps to the width it has there.
+
+Only the print changes. The saved `source.md` and the
+[code catalog](#code-and-link-catalog) keep the original text, so
+`bob ref code` returns each block without wrap markers or added line breaks,
+and an unlabelled block still reports no language.
+
+One limit remains: a single line whose highlighted TeX passes 200,000 bytes
+(about 25,000 characters of minified code) exceeds a fixed XeTeX buffer and
+fails the render.
+
 ## Callouts
 
 Markdown-born PDFs (plain `.md`, `-M`/`--plain` vault-note renders, and
@@ -800,10 +832,10 @@ title row never ends a page on its own. The body splits across pages, and
 every fragment repeats the rule and tint. Nested callouts sit inside the
 parent's padding, separated like a paragraph, with no doubled outer spacing.
 
-Inside a box, code blocks wrap with the existing `Highlighting` setup and
-keep their code-catalog anchors; lists, images (bounded by the box width),
-tables (a long table splits; its header row does not repeat), and Mermaid
-figures all work. Footnotes print at the foot of the page. A heading prints
+Inside a box, [code blocks](#code-blocks) wrap to the box width, continue
+across pages with it, and keep their code-catalog anchors; lists, images
+(bounded by the box width), tables (a long table splits; its header row does
+not repeat), and Mermaid figures all work. Footnotes print at the foot of the page. A heading prints
 as a bold sans subhead inside the box at body size: it keeps its id as a
 link target and same-document links into the callout keep resolving, but it
 is never numbered and never listed in the Contents or bookmarks. Icons are

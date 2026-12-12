@@ -62,9 +62,12 @@ const DEFAULT_AUDIO_LINK_TEMPLATE: &str =
     "obsidian://open?vault={vault}&file={path}";
 /// LaTeX preamble that wraps long code blocks instead of overflowing the page.
 ///
-/// Pandoc emits every fenced block as a `Highlighting` environment, which does
-/// not wrap by default, so a single long log or command line silently runs off
-/// the right margin.
+/// Pandoc emits a code block with a class as a `Highlighting` environment,
+/// which does not wrap by default, and one without classes as a plain
+/// `verbatim`, which never wraps; [`PANDOC_CODE_BREAK_FILTER`] labels the
+/// latter `text` so every block gets this environment. `code_blocks.tex`
+/// replaces this definition with one that also breaks across pages; this one
+/// is the fallback for fvextra older than 1.5.
 pub(super) const PANDOC_HEADER_INCLUDES: &str = concat!(
     r"\usepackage{fvextra}",
     r"\DefineVerbatimEnvironment{Highlighting}{Verbatim}",
@@ -75,7 +78,9 @@ pub(super) const PANDOC_HEADER_INCLUDES: &str = concat!(
     r"\newcommand{\BobListenPlay}{\colorbox{BobListenRule}{\textcolor{white}{\textbf{▶\,Play}}}}",
     r"\AtBeginDocument{\raggedright\hyphenpenalty=10000\exhyphenpenalty=10000}",
 );
-/// Pandoc Lua filter that gives long inline code somewhere to break, renders
+/// Pandoc Lua filter that gives long inline code somewhere to break, labels
+/// unlabelled code blocks `text` for LaTeX so they wrap like the others (after
+/// the code-catalog filter has recorded them without a language), renders
 /// listen-card Divs as a compact LaTeX callout, and numbers sections from the
 /// file's top section level (a lone H1 becomes an unnumbered, unlisted title
 /// heading and every other heading moves up) whenever pandoc numbers sections
@@ -112,6 +117,15 @@ function Code(code)
     table.insert(pieces, pandoc.Code(buffer, code.attr))
   end
   return pieces
+end
+
+-- Pandoc writes a block without classes as plain verbatim, which never wraps.
+function CodeBlock(cb)
+  if not FORMAT:match("latex") or #cb.classes > 0 then
+    return nil
+  end
+  cb.classes:insert("text")
+  return cb
 end
 
 local function is_relative_target(target)
@@ -243,7 +257,7 @@ local function number_from_top_level(doc)
   return doc
 end
 
-return {{Meta = Meta}, {Code = Code, Div = Div}, {Pandoc = number_from_top_level}}
+return {{Meta = Meta}, {Code = Code, CodeBlock = CodeBlock, Div = Div}, {Pandoc = number_from_top_level}}
 "#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -7276,12 +7290,13 @@ fn render_temp_pdf_from(
         .arg("monofontoptions=Ligatures=NoCommon")
         .arg("-V")
         .arg(format!(
-            "header-includes={PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "header-includes={PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             super::return_links::HEADER_INCLUDES,
             super::diagrams::HEADER_INCLUDES,
             super::code_catalog::HEADER_INCLUDES,
             super::table_layout::HEADER_INCLUDES,
             super::callouts::HEADER_INCLUDES,
+            super::code_blocks::HEADER_INCLUDES,
             generic_glyph_header(&fallback_font_dir),
         ))
         .arg("--metadata")
@@ -7519,6 +7534,9 @@ fn print_plan(
 
 #[cfg(test)]
 mod tests {
+    use super::super::code_blocks::test_support::{
+        assert_code_inside_text_area, bbox_words, BboxWord, TextArea,
+    };
     use super::super::{
         parse_marker_with_normalization, stamp_and_install, MarkerValue,
         FIELD_HIDDEN_NOTES, FIELD_ID,
@@ -8238,6 +8256,62 @@ mod tests {
             latex.contains(r"\texttt{bead}"),
             "code without separators must stay a single span: {latex}"
         );
+    }
+
+    #[test]
+    fn code_break_filter_labels_only_unlabelled_code_blocks() {
+        let Some(pandoc) = pandoc_command() else {
+            eprintln!("skipping code label filter test: pandoc is required");
+            return;
+        };
+        let temp = TempDir::new("code-label");
+        let filter = temp.path.join("code-break.lua");
+        fs::write(&filter, PANDOC_CODE_BREAK_FILTER).expect("write filter");
+        // Echo the classes every block reaches the writer with.
+        let probe = temp.path.join("probe.lua");
+        fs::write(
+            &probe,
+            "function CodeBlock(cb)\n  return pandoc.RawBlock(FORMAT, cb.text .. '=[' .. table.concat(cb.classes, ' ') .. ']' .. cb.identifier)\nend\n",
+        )
+        .expect("write probe");
+        let source = temp.path.join("report.md");
+        fs::write(
+            &source,
+            "```\nfence\n```\n\n    indented\n\n``` {#named}\nidonly\n```\n\n```rust\nlabelled\n```\n\n``` {.mystery .numberLines}\nunknown\n```\n\n> ```\n> quoted\n> ```\n",
+        )
+        .expect("write source");
+        let classes_for = |format: &str| {
+            let output = Command::new(&pandoc)
+                .arg(&source)
+                .arg("--to")
+                .arg(format)
+                .arg("--lua-filter")
+                .arg(&filter)
+                .arg("--lua-filter")
+                .arg(&probe)
+                .output()
+                .expect("run pandoc");
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8_lossy(&output.stdout).into_owned()
+        };
+
+        let latex = classes_for("latex");
+        for expected in [
+            "fence=[text]",
+            "indented=[text]",
+            "idonly=[text]named",
+            "labelled=[rust]",
+            "unknown=[mystery numberLines]",
+            "quoted=[text]",
+        ] {
+            assert!(latex.contains(expected), "{expected}: {latex}");
+        }
+        // The attach path reads the same filter's non-LaTeX output, where an
+        // unlabelled block must stay unlabelled.
+        let html = classes_for("html");
+        for expected in ["fence=[]", "idonly=[]named", "labelled=[rust]"] {
+            assert!(html.contains(expected), "{expected}: {html}");
+        }
     }
 
     fn section_latex(source_text: &str, numbered: bool, toc: bool) -> String {
@@ -9731,6 +9805,8 @@ mod tests {
             .map(|line| format!("row-{line:03}"))
             .collect::<Vec<_>>()
             .join("\n");
+        let wrapped_line =
+            format!("BEGIN_WRAPPED {} END_WRAPPED", unique_tokens("wrap", 600));
         let markdown = format!(
             r##"# Catalog
 
@@ -9771,6 +9847,12 @@ echo fenced
 BEGIN_LONG_BLOCK
 {long_lines}
 END_LONG_BLOCK
+```
+
+## Wrapped
+
+```
+{wrapped_line}
 ```
 "##
         );
@@ -9879,7 +9961,7 @@ END_LONG_BLOCK
             panic!("render should produce a code catalog: {reports:?}");
         };
         assert_eq!(catalog.version, 1);
-        assert_eq!(catalog.blocks.len(), 6, "all nested and plain blocks");
+        assert_eq!(catalog.blocks.len(), 7, "all nested and plain blocks");
         assert_eq!(catalog.blocks[0].kind, "code");
         assert_eq!(catalog.blocks[0].lang.as_deref(), Some("makefile"));
         assert_eq!(
@@ -9897,6 +9979,10 @@ END_LONG_BLOCK
             catalog.blocks[5].text,
             format!("BEGIN_LONG_BLOCK\n{long_lines}\nEND_LONG_BLOCK")
         );
+        // The render labels this block `text`; the catalog must not.
+        assert_eq!(catalog.blocks[6].text, wrapped_line);
+        assert!(catalog.blocks[6].classes.is_empty());
+        assert_eq!(catalog.blocks[6].lang, None);
         assert!(catalog.blocks[0].attrs.is_empty());
         assert_eq!(
             catalog.blocks[0].section.as_ref().map(|section| (
@@ -9926,6 +10012,7 @@ END_LONG_BLOCK
             "untagged",
             "echo fenced",
             "BEGIN_LONG_BLOCK",
+            "BEGIN_WRAPPED",
         ]
         .into_iter()
         .enumerate()
@@ -9948,6 +10035,148 @@ END_LONG_BLOCK
             catalog.blocks[5].page_end > catalog.blocks[5].page,
             "long block spans pages: {:?}",
             catalog.blocks[5]
+        );
+        assert_eq!(
+            catalog.blocks[6].page_end,
+            Some(page_with("END_WRAPPED")),
+            "one wrapped source line maps to its last page"
+        );
+        assert!(
+            catalog.blocks[6].page_end > catalog.blocks[6].page,
+            "one wrapped source line spans pages: {:?}",
+            catalog.blocks[6]
+        );
+    }
+
+    /// The generic route's text area: letter paper less its 0.85in margins.
+    const GENERIC_TEXT_AREA: TextArea = TextArea {
+        left: GENERIC_MARGIN_IN * PT_PER_IN,
+        right: LETTER_WIDTH_PT - GENERIC_MARGIN_IN * PT_PER_IN,
+        top: GENERIC_MARGIN_IN * PT_PER_IN,
+        bottom: LETTER_HEIGHT_PT - GENERIC_MARGIN_IN * PT_PER_IN,
+    };
+
+    /// `count` space-separated tokens that each occur once in a document.
+    fn unique_tokens(prefix: &str, count: usize) -> String {
+        (0..count)
+            .map(|index| format!("{prefix}{index:04}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    /// `count` lines, each a token that occurs once in a document.
+    fn unique_lines(prefix: &str, count: usize) -> String {
+        unique_tokens(prefix, count).replace(' ', "\n")
+    }
+
+    fn render_code_blocks(temp: &TempDir, markdown: &str) -> PathBuf {
+        let source = temp.path.join("code.md");
+        fs::write(&source, markdown).expect("write source");
+        let mut plan = mermaid_plan(temp, &source);
+        plan.title = "Code".to_string();
+        let filters = filters_with_optional_diagrams(&temp.path, None);
+        let render_path = temp.path.join("code.pdf");
+        render_temp_pdf_from(
+            &pandoc_command().expect("pandoc checked by caller"),
+            &plan,
+            &render_path,
+            &filters,
+            None,
+            None,
+        )
+        .expect("render code blocks");
+        render_path
+    }
+
+    #[test]
+    fn code_blocks_stay_inside_the_page_edges() {
+        if skip_pandoc_xelatex("code block page edges") {
+            return;
+        }
+        let temp = TempDir::new("code-page-edges");
+        // Taller than a page at about 80 columns by 50 rows.
+        let tall_line = unique_tokens("tall", 600);
+        // XeTeX crashes on one word this long when it is typeset whole.
+        let long_token = unique_tokens("k", 300).replace(' ', "");
+        assert_eq!(long_token.len(), 1500);
+        let json = format!(
+            "{{\"ids\":[{}]}}",
+            unique_tokens("id", 60)
+                .split(' ')
+                .map(|id| format!("\"{id}\""))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        let unlabelled = unique_tokens("bare", 40);
+        let indented = unique_tokens("dent", 40);
+        let markdown = format!(
+            "# Code\n\n```text\n{tall_line}\n```\n\n```sh\n{long_token}\n```\n\n```json\n{json}\n```\n\n```\n{unlabelled}\n```\n\nProse.\n\n    {indented}\n\nEnd.\n"
+        );
+        let pdf = render_code_blocks(&temp, &markdown);
+        assert_code_inside_text_area(
+            &pdf,
+            GENERIC_TEXT_AREA,
+            &[
+                ("line taller than a page", &tall_line),
+                ("1,500-character token", &long_token),
+                ("JSON one-liner", &json),
+                ("unlabelled fence", &unlabelled),
+                ("indented block", &indented),
+            ],
+        );
+        // A space wins over a break inside a token that fits on a row.
+        let printed: std::collections::BTreeSet<String> =
+            (1..=page_count(&pdf))
+                .flat_map(|page| bbox_words(&pdf, page))
+                .map(|word| word.text)
+                .collect();
+        for token in tall_line.split(' ') {
+            assert!(printed.contains(token), "{token} was split across rows");
+        }
+    }
+
+    #[test]
+    fn code_blocks_inside_containers_stay_inside_the_text_area() {
+        if skip_pandoc_xelatex("code block containers") {
+            return;
+        }
+        let temp = TempDir::new("code-containers");
+        let callout = unique_lines("call", 120);
+        let listed = unique_tokens("item", 60);
+        let cell = unique_tokens("c", 24).replace(' ', "");
+        let footnote = unique_tokens("foot", 40);
+        let markdown = format!(
+            "# Containers\n\n\
+             > [!note] Long fence\n>\n> ```text\n> {}\n> ```\n\n\
+             - A list item.\n\n  ```sh\n  {listed}\n  ```\n\n\
+             ::: {{.bob-grid}}\n\n\
+             +--------+{dashes}+\n\
+             | Step   | {command:<130} |\n\
+             +========+{equals}+\n\
+             | Run    | {open:<130} |\n\
+             |        | {cell:<130} |\n\
+             |        | {close:<130} |\n\
+             +--------+{dashes}+\n\n\
+             :::\n\n\
+             Body text.[^code]\n\n\
+             [^code]: A note.\n\n    ```text\n    {footnote}\n    ```\n",
+            callout.replace('\n', "\n> "),
+            dashes = "-".repeat(132),
+            equals = "=".repeat(132),
+            command = "Command",
+            open = "```sh",
+            close = "```",
+        );
+        let pdf = render_code_blocks(&temp, &markdown);
+        assert_code_inside_text_area(
+            &pdf,
+            GENERIC_TEXT_AREA,
+            &[
+                ("120-line fence in a callout", &callout),
+                ("long line in a list item", &listed),
+                ("fence in a table cell", &cell),
+                ("fence in a footnote", &footnote),
+            ],
         );
     }
 
@@ -10275,64 +10504,6 @@ fn main() {}
             .collect::<Vec<_>>()
             .join(" ");
         kept.trim().is_empty()
-    }
-
-    #[derive(Debug, Clone)]
-    struct BboxWord {
-        text: String,
-        y_min: f64,
-        y_max: f64,
-    }
-
-    fn bbox_words(pdf: &Path, page: u32) -> Vec<BboxWord> {
-        let output = Command::new("pdftotext")
-            .arg("-bbox")
-            .arg("-f")
-            .arg(page.to_string())
-            .arg("-l")
-            .arg(page.to_string())
-            .arg(pdf)
-            .arg("-")
-            .output()
-            .expect("run pdftotext -bbox");
-        assert!(output.status.success(), "{output:?}");
-        let xml = String::from_utf8_lossy(&output.stdout).into_owned();
-        let mut out = Vec::new();
-        let mut rest = xml.as_str();
-        while let Some(start) = rest.find("<word ") {
-            rest = &rest[start + "<word ".len()..];
-            let Some(end_tag) = rest.find('>') else {
-                break;
-            };
-            let attrs = &rest[..end_tag];
-            rest = &rest[end_tag + 1..];
-            let Some(close) = rest.find("</word>") else {
-                break;
-            };
-            let word_text = rest[..close].to_string();
-            rest = &rest[close + "</word>".len()..];
-            let mut y_min = None;
-            let mut y_max = None;
-            for attr in attrs.split_whitespace() {
-                if let Some(value) = attr.strip_prefix("yMin=\"") {
-                    y_min = value
-                        .strip_suffix('"')
-                        .and_then(|v| v.parse::<f64>().ok());
-                } else if let Some(value) = attr.strip_prefix("yMax=\"") {
-                    y_max = value
-                        .strip_suffix('"')
-                        .and_then(|v| v.parse::<f64>().ok());
-                }
-            }
-            if let (Some(y_min), Some(y_max)) = (y_min, y_max) {
-                out.push(BboxWord {
-                    text: word_text,
-                    y_min,
-                    y_max,
-                });
-            }
-        }
-        out
     }
 
     fn find_word<'a>(words: &'a [BboxWord], needle: &str) -> &'a BboxWord {
@@ -10720,7 +10891,7 @@ fn main() {}
         write_executable(
             &fake_pandoc,
             &format!(
-                "#!/bin/sh\nfor a in \"$@\"; do echo \"PANDOC-ARG:$a\" >> \"{}\"; done\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\nprintf '%%PDF-1.4\\n%%EOF\\n' > \"$out\"\nexit 0\n",
+                "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"PANDOC-ARG:$a\" >> \"{}\"; done\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\nprintf '%%PDF-1.4\\n%%EOF\\n' > \"$out\"\nexit 0\n",
                 calls.display()
             ),
         );
@@ -10766,6 +10937,14 @@ fn main() {}
             log.contains("bob-diagrams-results="),
             "results metadata: {log}"
         );
+        // `code_blocks.tex` uses `framed`, which the callout header loads.
+        let callout_header = log
+            .find("% Shared callout renderer")
+            .expect("callout header");
+        let code_header = log
+            .find("% bob ref create: page-safe code blocks")
+            .expect("code-block header");
+        assert!(callout_header < code_header, "header order: {log}");
     }
 
     const TABLE_PROSE_CELL: &str =

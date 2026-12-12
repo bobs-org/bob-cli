@@ -1,0 +1,147 @@
+% bob ref create: page-safe code blocks (see docs/highlights-create.md).
+%
+% fvextra typesets each wrapped source line as one \parbox[t]. TeX cannot
+% break that box, and counts every row after the first as box *depth*, which
+% neither the page builder nor framed's \vsplit measures. A long line at the
+% foot of a page therefore ran off the paper. Here every wrapped row becomes
+% its own box in the vertical list, so a page can end between any two rows.
+%
+% Loaded after fvextra and framed. Adds no packages. Needs fvextra 1.5+
+% (\FV@InsertBreaks#1#2); older copies keep the stock wrapping.
+\makeatletter
+\newbox\BobCodePending
+\newbox\BobCodeSource
+\newbox\BobCodeRow
+\newcount\BobCodeLines
+\newcount\BobCodeRowIndex
+\newcount\BobCodeRowCount
+\newif\ifBobCodeInset
+\newmarks\BobCodeColorMarks
+% Cost of breaking inside a token. A space always wins, but a token longer
+% than a row still wraps. Keep it well under 10000: TeX squares it per row.
+\newcommand{\BobCodeTokenBreak}{\penalty500\relax}
+\@ifpackagelater{fvextra}{2022/11/30}{%
+  \DefineVerbatimEnvironment{Highlighting}{Verbatim}%
+    {breaklines,breakanywhere,breaknonspaceingroup,commandchars=\\\{\},formatcom=\BobCodeFormat}%
+}{}
+% formatcom runs after fancyvrb has picked its line handlers; replace them for
+% this block only.
+\def\BobCodeFormat{%
+  \let\FancyVerbBreakAnywhereBreak\BobCodeTokenBreak
+  \XeTeXprotrudechars\z@
+  \BobCodeLines\z@
+  \global\setbox\BobCodePending\box\voidb@x
+  \let\FV@ProcessLine\BobCodeProcessLine
+  \let\FV@ListProcessLastLine\BobCodeLastLine}
+% One source line stays pending so the last one can take \widowpenalty.
+\def\BobCodeProcessLine#1{\BobCodeFlush\z@\BobCodeSplit{#1}}
+\def\BobCodeLastLine{%
+  \BobCodeFlush\widowpenalty
+  \ifnum\BobCodeLines>\z@
+    \ifBobCodeInset\nobreak\BobCodePad\fboxsep\fi
+    \prevdepth\dp\strutbox
+  \fi}
+\def\BobCodeFlush#1{%
+  \ifvoid\BobCodePending\else
+    \ifnum\BobCodeLines=\z@
+      \ifBobCodeInset\BobCodePad{\dimexpr\fboxsep+2pt\relax}\nobreak\nointerlineskip\fi
+      % Carries any list label and takes the normal glue above the block.
+      \setbox\z@\hbox{\ifvoid\@labels\else
+        \hbox to\z@{\kern\@totalleftmargin\box\@labels\hss}\fi}%
+      \ht\z@\ht\strutbox\dp\z@\z@\box\z@
+      \nobreak\kern-\ht\strutbox
+    \else
+      {\advance\interlinepenalty#1\relax
+       \ifnum\BobCodeLines=\@ne\advance\interlinepenalty\clubpenalty\fi
+       \penalty\interlinepenalty}%
+    \fi
+    \unvbox\BobCodePending
+    \advance\BobCodeLines\@ne
+  \fi}
+% A token's colour opens in one row and closes in a later one. Marks record
+% the colour in force at each row end so every row can open and close its own;
+% \relax means "back to the base colour", empty means "unchanged".
+\let\BobCodeSetColor\set@color
+\let\BobCodeResetColor\reset@color
+\def\BobCodeMarkColor{\marks\BobCodeColorMarks{%
+  \ifx\current@color\BobCodeBaseColor\noexpand\relax\else\current@color\fi}}
+\def\BobCodeBaseMark{\relax}
+% Typeset one source line as a paragraph, then move its rows to
+% \BobCodePending one at a time.
+\def\BobCodeSplit#1{%
+  \begingroup
+  \edef\BobCodeHsize{\the\hsize}\edef\BobCodeLinewidth{\the\linewidth}%
+  \setbox\BobCodeSource\vbox{%
+    \hsize\dimexpr\linewidth-\FV@BreakSymbolIndentLeft\relax
+    \@parboxrestore\FV@RaggedRight
+    \interlinepenalty\z@\clubpenalty\z@\widowpenalty\z@\brokenpenalty\z@
+    \hrule\@width\z@\@height\z@\penalty\z@
+    \let\BobCodeBaseColor\current@color
+    \def\set@color{\BobCodeSetColor\BobCodeMarkColor}%
+    \def\reset@color{\BobCodeResetColor\BobCodeMarkColor}%
+    \noindent\hskip-\FV@BreakSymbolIndentLeft
+    \strut\FV@InsertBreaks{\FancyVerbFormatText}{#1}\nobreak\strut\@@par
+    \global\BobCodeRowCount\prevgraf}%
+  % \splittopskip puts every split row's baseline at one known height, so rows
+  % keep an even pitch although colour marks trail them in the list.
+  \vbadness\@M\vfuzz\maxdimen\splitmaxdepth\maxdimen\boxmaxdepth\z@
+  \splittopskip4\baselineskip
+  \setbox\z@\vsplit\BobCodeSource to\z@
+  \let\BobCodeOpenColor\@empty
+  \BobCodeRowIndex\z@
+  \loop\ifnum\BobCodeRowIndex<\BobCodeRowCount
+    \advance\BobCodeRowIndex\@ne
+    \setbox\BobCodeRow\vsplit\BobCodeSource to\dimexpr\splittopskip+.5\baselineskip\relax
+    \setbox\BobCodeRow\vbox{\unvbox\BobCodeRow}%
+    \setbox\BobCodeRow\hbox{\lower\dimexpr\ht\BobCodeRow-\splittopskip\relax\box\BobCodeRow}%
+    \BobCodeDressRow
+    \global\setbox\BobCodePending\vbox{%
+      \baselineskip\z@\lineskip\z@
+      \ifnum\BobCodeRowIndex>\@ne
+        \unvbox\BobCodePending
+        % Never strand one wrapped row: the first and last gaps stay closed.
+        \penalty\ifnum\BobCodeRowIndex=\tw@\@M
+          \else\ifnum\BobCodeRowIndex=\BobCodeRowCount\@M
+          \else\interlinepenalty\fi\fi
+      \fi
+      \box\BobCodeRow}%
+  \repeat
+  \endgroup}
+\def\BobCodeDressRow{%
+  \edef\BobCodeCloseColor{\splitbotmarks\BobCodeColorMarks}%
+  \ifx\BobCodeCloseColor\@empty\let\BobCodeCloseColor\BobCodeOpenColor
+  \else\ifx\BobCodeCloseColor\BobCodeBaseMark\let\BobCodeCloseColor\@empty\fi\fi
+  \ht\BobCodeRow\ht\strutbox\dp\BobCodeRow\dp\strutbox
+  \setbox\BobCodeRow\hbox to\BobCodeHsize{%
+    \BobCodeFill{\ht\strutbox}{\dp\strutbox}%
+    \kern\leftmargin
+    \ifnum\BobCodeRowIndex=\@ne\FV@LeftListNumber\else
+      \hbox to\z@{\hbox to\FV@BreakSymbolIndentLeft{%
+        \hss\FancyVerbBreakSymbolLeft\hskip\FV@BreakSymbolSepLeft}\hss}%
+    \fi
+    \kern\FV@BreakSymbolIndentLeft
+    \ifx\BobCodeOpenColor\@empty\else\special{color push \BobCodeOpenColor}\fi
+    \box\BobCodeRow
+    \ifx\BobCodeCloseColor\@empty\else\special{color pop}\fi
+    \hss}%
+  \let\BobCodeOpenColor\BobCodeCloseColor}
+% framed cannot split a frame nested in another box. Code inside a callout,
+% quote, table cell, or footnote paints its tint row by row instead, so the
+% outer box can break between rows. The 0.25pt overlap hides viewer seams.
+\def\BobCodeFill#1#2{%
+  \ifBobCodeInset
+    \rlap{\kern\dimexpr\leftmargin-\fboxsep\relax\color{shadecolor}%
+      \vrule\@width\dimexpr\BobCodeLinewidth+2\fboxsep\relax
+        \@height\dimexpr#1+.25pt\relax\@depth#2}%
+  \fi}
+\def\BobCodePad#1{\nointerlineskip\hbox to\hsize{%
+  \edef\BobCodeLinewidth{\the\linewidth}\BobCodeFill{#1}{\z@}\vrule\@width\z@\@height#1\hss}}
+\AtBeginDocument{%
+  \providecolor{shadecolor}{RGB}{248,248,248}%
+  \def\Shaded{\par
+    \ifinner
+      \BobCodeInsettrue\addvspace\topsep
+      \def\endShaded{\par\addvspace\topsep}%
+    \else\snugshade\let\endShaded\endsnugshade\fi}%
+  \def\endShaded{}}
+\makeatother

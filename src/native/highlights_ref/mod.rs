@@ -47,6 +47,7 @@ pub(crate) mod cli;
 mod clip;
 mod clip_adapter;
 mod clip_url;
+pub(crate) mod code_blocks;
 pub(crate) mod code_catalog;
 mod collection;
 mod collection_name;

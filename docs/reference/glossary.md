@@ -1433,8 +1433,10 @@ tabs or on the focused PDF's Copy card. A search field filters two-line rows (ki
 tile, title, reading state, a NEW dot, and a Now pill while the row's
 [Reference Task](#reference-task) has a [Task Link](#task-link) under one of today's open ledger entries)
 grouped under pinned headers such as Just scanned, NEW, NOW, Reading, Next, and
-Ready; `Command-0` regroups them by date added and `Command-T` narrows them to
-Highlights' open tabs. An inspector column beside the list fills from `bob ref show`.
+Ready; `Command-0` regroups them by date added, `Command-T` narrows them to
+Highlights' open tabs, and `Command-P` scopes them to one project or area (direct
+`parent` or any ancestor in bob's `parent_chain`), shown as a removable scope token
+in the search bar. An inspector column beside the list fills from `bob ref show`.
 Return opens the PDF in Highlights (the note when the PDF is missing) and changes
 nothing in the vault; other keys open the note or the reading task in Obsidian,
 reveal the PDF in Finder, or raise in-panel cards: Copy (IDs, links, code blocks,

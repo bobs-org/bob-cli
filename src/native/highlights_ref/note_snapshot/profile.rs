@@ -255,13 +255,14 @@ pub(crate) fn render_profile_pdf(
         .arg("geometry:top=0.9in,bottom=1in,left=1.1in,right=1.1in,letterpaper")
         .arg("-V")
         .arg(format!(
-            "header-includes={}\n{}\n{}\n{}\n{}\n{}",
+            "header-includes={}\n{}\n{}\n{}\n{}\n{}\n{}",
             super::super::create::PANDOC_HEADER_INCLUDES,
             super::super::return_links::HEADER_INCLUDES,
             super::super::diagrams::HEADER_INCLUDES,
             super::super::code_catalog::HEADER_INCLUDES,
             super::super::table_layout::HEADER_INCLUDES,
-            super::super::callouts::HEADER_INCLUDES
+            super::super::callouts::HEADER_INCLUDES,
+            super::super::code_blocks::HEADER_INCLUDES
         ))
         .arg("--metadata")
         .arg(format!("title={}", profile.title))
@@ -800,7 +801,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         write_executable(
             &fake_pandoc,
             &format!(
-                "#!/bin/sh\necho \"pandoc-call cwd=$(pwd)\" >> \"{}\"\nfor a in \"$@\"; do echo \"PANDOC-ARG:$a\" >> \"{}\"; done\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\nprintf '\\\\documentclass{{article}}\\\\begin{{document}}Hi\\\\end{{document}}\\n' > \"$out\"\nfor a in \"$@\"; do case \"$a\" in *return-links.json*) printf '{{\"version\":1,\"enabled\":true,\"prefix\":\"bob:ret:\",\"paired\":0,\"targets\":0,\"untagged\":0,\"github\":0,\"dead\":[],\"duplicates\":[]}}' > \"$a\";; esac; done\nexit 0\n",
+                "#!/bin/sh\necho \"pandoc-call cwd=$(pwd)\" >> \"{}\"\nfor a in \"$@\"; do printf '%s\\n' \"PANDOC-ARG:$a\" >> \"{}\"; done\nout=\"\"\nprev=\"\"\nfor a in \"$@\"; do if [ \"$prev\" = \"-o\" ]; then out=\"$a\"; fi; prev=\"$a\"; done\nprintf '\\\\documentclass{{article}}\\\\begin{{document}}Hi\\\\end{{document}}\\n' > \"$out\"\nfor a in \"$@\"; do case \"$a\" in *return-links.json*) printf '{{\"version\":1,\"enabled\":true,\"prefix\":\"bob:ret:\",\"paired\":0,\"targets\":0,\"untagged\":0,\"github\":0,\"dead\":[],\"duplicates\":[]}}' > \"$a\";; esac; done\nexit 0\n",
                 calls.display(),
                 calls.display()
             ),
@@ -878,6 +879,14 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             "filter order: {log}"
         );
         assert!(log.contains("--preserve-tabs"), "reader flags: {log}");
+        // `code_blocks.tex` uses `framed`, which the callout header loads.
+        let callout_header = log
+            .find("% Shared callout renderer")
+            .expect("callout header");
+        let code_header = log
+            .find("% bob ref create: page-safe code blocks")
+            .expect("code-block header");
+        assert!(callout_header < code_header, "header order: {log}");
         // Two xelatex passes, same cwd=scratch, no shell splitting.
         let xelatex_calls: Vec<&str> = log
             .lines()
@@ -1762,6 +1771,76 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             document.get_pages().len() >= 6,
             "each framed block should exceed two pages; got {} pages",
             document.get_pages().len()
+        );
+    }
+
+    #[test]
+    fn snapshot_code_blocks_stay_inside_the_text_area() {
+        use super::super::super::code_blocks::test_support::{
+            assert_code_inside_text_area, TextArea,
+        };
+
+        if super::super::super::create::pandoc_command().is_none() {
+            eprintln!("skipping snapshot code render: pandoc is required");
+            return;
+        }
+        if std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("skipping snapshot code render: pdftotext is required");
+            return;
+        }
+        if skip_if_missing_note_profile_packages("snapshot code render") {
+            return;
+        }
+
+        let tokens = |prefix: &str, count: usize, separator: &str| {
+            (0..count)
+                .map(|index| format!("{prefix}{index:04}"))
+                .collect::<Vec<_>>()
+                .join(separator)
+        };
+        let wrapped = tokens("wrap", 600, " ");
+        let quoted = tokens("quote", 120, "\n");
+        let projected = format!(
+            "---\nbob-snapshot: true\nbob-kicker: NOTE\nbob-display-title: Code\nbob-snapshot-line: Snapshot\nbob-footer: Code\nbob-glyph-table: glyphs.lua\nbob-return-links: false\n---\n\n# Code\n\n```\n{wrapped}\n```\n\n::: {{.quote}}\nA plain quote.\n\n```text\n{quoted}\n```\n:::\n\nEnd.\n"
+        );
+        let temp = tempfile::tempdir().expect("tempdir");
+        let scratch = temp.path().join("scratch");
+        fs::create_dir_all(&scratch).expect("scratch");
+        let filters = write_filters_for_render(&scratch);
+        let outcome = render_note_pdf(
+            &projected,
+            &scratch,
+            &filters,
+            &NoteMeta {
+                identity_title: "Code · 2026-12-12".to_string(),
+                source_path: "code.md".to_string(),
+                kind: "note".to_string(),
+                listen_uri: None,
+            },
+        )
+        .expect("render snapshot code blocks");
+        assert!(
+            outcome.warnings.is_empty(),
+            "code blocks neither clip nor overflow: {:?}",
+            outcome.warnings
+        );
+        // The snapshot geometry: 0.9in top, 1in bottom, 1.1in sides.
+        assert_code_inside_text_area(
+            &outcome.pdf,
+            TextArea {
+                left: 1.1 * 72.0,
+                right: 612.0 - 1.1 * 72.0,
+                top: 0.9 * 72.0,
+                bottom: 792.0 - 72.0,
+            },
+            &[
+                ("line taller than a page", &wrapped),
+                ("120-line fence in a quote", &quoted),
+            ],
         );
     }
 

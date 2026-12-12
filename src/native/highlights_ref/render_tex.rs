@@ -62,8 +62,8 @@ pub(crate) struct TexPackage {
 /// File names were verified with `tlmgr search --file`.
 pub(crate) const RENDER_TEX_PACKAGES: &[TexPackage] = &[
     // Bob's own headers (`PANDOC_HEADER_INCLUDES`, `return_links.tex`,
-    // `table_layout.tex`, `callouts.tex`; `framed` is also used by the
-    // callout header).
+    // `table_layout.tex`, `callouts.tex`, `code_blocks.tex`; `framed` is
+    // also used by the callout and code-block headers).
     TexPackage {
         file: "fvextra.sty",
         tlmgr: "fvextra",
@@ -355,6 +355,7 @@ fn missing_tex_file(detail: &str) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::super::callouts::HEADER_INCLUDES as CALLOUTS_HEADER_INCLUDES;
+    use super::super::code_blocks::HEADER_INCLUDES as CODE_BLOCKS_HEADER_INCLUDES;
     use super::super::create::PANDOC_HEADER_INCLUDES;
     use super::super::diagrams::HEADER_INCLUDES as DIAGRAMS_HEADER_INCLUDES;
     use super::super::meeting_profile::MEETING_HEADER;
@@ -378,6 +379,7 @@ mod tests {
             MEETING_HEADER,
             TABLE_LAYOUT_HEADER_INCLUDES,
             CALLOUTS_HEADER_INCLUDES,
+            CODE_BLOCKS_HEADER_INCLUDES,
         ] {
             names.extend(tex_packages_in(header));
         }
