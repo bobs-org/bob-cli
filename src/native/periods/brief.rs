@@ -23,6 +23,7 @@ use serde_json::{json, Value};
 use super::{
     calendar::{PeriodId, PeriodState},
     cli, instructions, report,
+    rotten_log::{newest_reason, RottenLogs},
 };
 use crate::native::{
     config,
@@ -1774,6 +1775,7 @@ fn still_open_section(ctx: &Ctx) -> Value {
         .unwrap_or(ctx.today)
         .format("%Y-%m-%d")
         .to_string();
+    let mut rotten_logs = RottenLogs::new(&ctx.buffers, &ctx.vault);
     if !is_past {
         let (worked, worked_more) =
             worked_open(ctx, ctx.observed_end.unwrap_or(ctx.today));
@@ -1845,7 +1847,11 @@ fn still_open_section(ctx: &Ctx) -> Value {
                 kept.push(json!({
                     "link": link,
                     "keeps": keeps,
-                    "reason": index_rotten_log_reason(ctx, task),
+                    "reason": newest_reason(&rotten_logs.entries(
+                        task_effective_path(task),
+                        task.line_number,
+                        None,
+                    )),
                 }));
             }
         }
@@ -1903,12 +1909,16 @@ fn still_open_section(ctx: &Ctx) -> Value {
     });
     let mut kept: Vec<Value> = Vec::new();
     for task in historical {
-        let entries = rotten_entries_as_of(ctx, task, end);
+        let entries = rotten_logs.entries(
+            task_effective_path(task),
+            task.line_number,
+            Some(end),
+        );
         if entries.len() >= 3 {
             kept.push(json!({
                 "link": task_link(task),
                 "keeps": entries.len() as u64,
-                "reason": entries.last().map(|(_, reason)| reason.clone()).unwrap_or_default(),
+                "reason": newest_reason(&entries),
             }));
         }
     }
@@ -2006,63 +2016,6 @@ fn inline_date(line: &str, keys: &[&str]) -> Option<NaiveDate> {
     None
 }
 
-/// Dated Rotten Log entries on or before the span end, in file order.
-fn rotten_entries_as_of(
-    ctx: &Ctx,
-    task: &IndexedTask,
-    end: NaiveDate,
-) -> Vec<(NaiveDate, String)> {
-    let Some(contents) = ctx.buffers.get(task_effective_path(task)) else {
-        return Vec::new();
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    let at = task.line_number.saturating_sub(1);
-    let Some(task_line) = lines.get(at) else {
-        return Vec::new();
-    };
-    let indent = leading_spaces(task_line);
-    let mut in_rotten = false;
-    let mut entries = Vec::new();
-    for next in lines.iter().skip(at + 1) {
-        if next.trim().is_empty() {
-            continue;
-        }
-        let trimmed = next.trim_start();
-        if leading_spaces(next) <= indent
-            && (trimmed.starts_with("- ") || trimmed.starts_with("* "))
-            && !in_rotten
-        {
-            break;
-        }
-        if next.contains("ROTTEN LOG") {
-            in_rotten = true;
-            continue;
-        }
-        if in_rotten {
-            if let Some(reason) = dated_entry_text(next) {
-                if let Some(date) = dated_entry_date(next)
-                    && date <= end
-                {
-                    entries.push((date, reason));
-                }
-            } else if leading_spaces(next) <= indent {
-                break;
-            }
-        }
-    }
-    entries
-}
-
-/// The date of a `*YYYY-MM-DD …* — reason` drawer entry.
-fn dated_entry_date(line: &str) -> Option<NaiveDate> {
-    let star = line.find('*')?;
-    let after = &line[star + 1..];
-    let end = after.find('*')?;
-    let stamp = after[..end].trim();
-    let day = stamp.get(..10)?;
-    NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
-}
-
 /// `[keeps:: N]` from a raw task line (0 when absent).
 fn parse_keeps(line: &str) -> u32 {
     let marker = "[keeps::";
@@ -2150,51 +2103,8 @@ fn wikilinks(line: &str) -> Vec<String> {
     links
 }
 
-/// The latest Rotten Log entry under a task, `""` when it kept none.
-fn index_rotten_log_reason(ctx: &Ctx, task: &IndexedTask) -> String {
-    rotten_log_reason(ctx, task_effective_path(task), task.line_number)
-}
-
-fn rotten_log_reason(ctx: &Ctx, path: &str, line_1based: usize) -> String {
-    let Some(contents) = ctx.buffers.get(path) else {
-        return String::new();
-    };
-    let lines: Vec<&str> = contents.lines().collect();
-    let at = line_1based.saturating_sub(1);
-    let Some(task_line) = lines.get(at) else {
-        return String::new();
-    };
-    let indent = leading_spaces(task_line);
-    let mut in_rotten = false;
-    let mut latest = String::new();
-    for next in lines.iter().skip(at + 1) {
-        if next.trim().is_empty() {
-            continue;
-        }
-        let trimmed = next.trim_start();
-        if leading_spaces(next) <= indent
-            && (trimmed.starts_with("- ") || trimmed.starts_with("* "))
-            && !in_rotten
-        {
-            break;
-        }
-        if next.contains("ROTTEN LOG") {
-            in_rotten = true;
-            continue;
-        }
-        if in_rotten {
-            if let Some(entry) = dated_entry_text(next) {
-                latest = entry;
-            } else if leading_spaces(next) <= indent {
-                break;
-            }
-        }
-    }
-    latest
-}
-
 /// Text of a `*YYYY-MM-DD …* — reason` drawer entry, without the date.
-fn dated_entry_text(line: &str) -> Option<String> {
+pub(super) fn dated_entry_text(line: &str) -> Option<String> {
     let star = line.find('*')?;
     let after = &line[star + 1..];
     let end = after.find('*')?;

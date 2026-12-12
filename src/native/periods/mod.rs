@@ -21,6 +21,7 @@ pub(crate) mod migrate_intentions;
 pub(crate) mod note;
 pub(crate) mod problems;
 pub(crate) mod report;
+mod rotten_log;
 pub(crate) mod scaffold;
 pub(crate) mod update;
 pub(crate) mod when;

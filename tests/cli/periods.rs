@@ -1942,6 +1942,80 @@ fn brief_still_open_rebuilds_past_period_as_of_span_end() {
     );
 }
 
+/// `(block, keeps, reason)` for every "Kept 3+ times" row.
+fn kept_rows(body: &serde_json::Value) -> Vec<(String, u64, String)> {
+    body["still_open"]["kept"]
+        .as_array()
+        .expect("kept")
+        .iter()
+        .map(|row| {
+            let link = row["link"].as_str().unwrap_or_default();
+            let block = link
+                .split("#^")
+                .nth(1)
+                .and_then(|rest| rest.split(['|', ']']).next())
+                .unwrap_or_default();
+            (
+                block.to_string(),
+                row["keeps"].as_u64().unwrap_or_default(),
+                row["reason"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn brief_kept_reads_only_the_rotten_log_newest_entry_first() {
+    // bob-cli-rx: the readers ran past the Rotten Log into the sibling logs
+    // and the subtasks below it, and reported the last entry they saw, which
+    // is the oldest one in a newest-first log.
+    let vault = vault_dir("brief-rotten-bounds");
+    write_dataview_tasks_settings(vault.path());
+    for date in ["2026-10-26", "2026-11-09"] {
+        let _ = periods_command(vault.path(), "ensure", &["-d", date, "-q"]);
+    }
+    fs::write(
+        vault.path().join("proj.md"),
+        "---\nparent: \"[[org]]\"\n---\n\n\
+         - [ ] #task Kept twice [created:: 2026-10-20] [keeps:: 2] ^twice\n\
+         \t- 🥀 **ROTTEN LOG**\n\
+         \t\t- *2026-10-29 08:05* — newest · kept 2× in Next\n\
+         \t\t- *2026-10-27* — oldest · kept 1× in Next\n\
+         \t- 🗓️ **SCHEDULE LOG**\n\
+         \t\t- *2026-10-30 09:00 · 2026-10-30 → 2026-11-01* — moved again\n\
+         \t\t- *2026-10-28* — moved once\n\
+         - [ ] #task Kept thrice [created:: 2026-10-20] [keeps:: 4] ^thrice\n\
+         \t- 🥀 **ROTTEN LOG**\n\
+         \t\t- *2026-11-02 07:30* — after the week · kept 4× in Next\n\
+         \t\t- *2026-10-30 08:05* — still blocked on parts · kept 3× in Next\n\
+         \t\t- *2026-10-28* — second look · kept 2× in Next\n\
+         \t\t- *2026-10-27* — first look · kept 1× in Next\n\
+         \t- 🛠️ **WORK LOG**\n\
+         \t\t- *2026-10-31 10:00* — ordered the parts\n",
+    )
+    .unwrap();
+
+    let closed = brief_json(vault.path(), "2026-W44");
+    assert_eq!(closed["header"]["state"], "closed");
+    assert_eq!(
+        kept_rows(&closed),
+        [(
+            "thrice".to_string(),
+            3,
+            "still blocked on parts".to_string()
+        )],
+        "the closed week counts its own Rotten Log rows only"
+    );
+
+    let open = brief_json(vault.path(), "2026-W46");
+    assert_eq!(open["header"]["state"], "open");
+    assert_eq!(
+        kept_rows(&open),
+        [("thrice".to_string(), 4, "after the week".to_string())],
+        "the open week shows the newest reason"
+    );
+}
+
 #[test]
 fn brief_carries_the_previous_review() {
     // brief v3: the previous same-kind summary, Carried forward (Still
