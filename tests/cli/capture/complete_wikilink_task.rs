@@ -664,6 +664,260 @@ fn query_ranks_history_by_score_and_open_first_on_ties() {
     assert_eq!(json["candidates"][0]["group"], "completed");
 }
 
+/// A vault whose closed rows cover every ordering case: dated, undated,
+/// canceled, `#hide`, and `done/` (closed and still open).
+fn write_closed_fixture(vault: &std::path::Path) {
+    write_toggle_task_settings(vault);
+    write_file(
+        &vault.join("mac_inbox.md"),
+        "- [ ] #task Inbox gadget ^inbox-gadget\n",
+    );
+    write_file(
+        &vault.join("home.md"),
+        concat!(
+            "- [ ] #task Open chore ^open-chore\n",
+            "- [x] #task Undated chore ^undated\n",
+            "- [x] #task Oldest chore [completion:: 2026-08-01] ^oldest\n",
+            "- [-] #task Dropped chore [cancelled:: 2026-09-28] ^dropped\n",
+            "- [x] #task Hidden newest #hide [completion:: 2026-09-30] ^hidden-newest\n",
+            "- [x] #task Closed without ID [completion:: 2026-09-10]\n",
+        ),
+    );
+    write_file(
+        &vault.join("cash.md"),
+        concat!(
+            "- [x] #task Newest chore [completion:: 2026-09-29] ^newest\n",
+            "- [x] #task Tied chore [completion:: 2026-09-28] ^tied\n",
+            "- [x] #task Tune the gadget [completion:: 2026-09-27] ^tune\n",
+        ),
+    );
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [x] #task Gadget review [completion:: 2026-08-15] ^gadget-old\n",
+            "- [x] #task Gadget review [completion:: 2026-08-20] ^gadget-new\n",
+        ),
+    );
+    write_file(
+        &vault.join("done/old.md"),
+        concat!(
+            "- [x] #task Archived deed [completion:: 2026-09-15] ^archived\n",
+            "- [x] #task Archived plain [completion:: 2026-09-14]\n",
+            "- [ ] #task Archived open ^archived-open\n",
+        ),
+    );
+}
+
+fn complete_with_flags(
+    vault: &std::path::Path,
+    flags: &[&str],
+    format: &str,
+    text: &str,
+) -> std::process::Output {
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(vault)
+        .args(flags)
+        .arg("-c")
+        .arg(text.len().to_string())
+        .arg("-f")
+        .arg(format)
+        .arg("--")
+        .arg(text)
+        .env("BOB_NOW", BOB_NOW)
+        .output()
+        .expect("run wikilink_task completion");
+    assert_success(&output);
+    output
+}
+
+fn complete_json_flags(
+    vault: &std::path::Path,
+    flags: &[&str],
+    text: &str,
+) -> serde_json::Value {
+    let output = complete_with_flags(vault, flags, "json", text);
+    serde_json::from_str(stdout(&output).trim()).unwrap_or_else(|error| {
+        panic!(
+            "completion stdout should be JSON: {error}\n{}",
+            format_output(&output)
+        )
+    })
+}
+
+/// `(text, closed)` per row, in response order.
+fn closed_rows(json: &serde_json::Value) -> Vec<(&str, Option<&str>)> {
+    json["candidates"]
+        .as_array()
+        .expect("candidates array")
+        .iter()
+        .map(|row| {
+            (
+                row["text"].as_str().expect("text"),
+                row.get("closed").map(|date| date.as_str().expect("date")),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn closed_tasks_lists_closed_rows_newest_first_with_dates() {
+    let temp = TempDir::new("bob-cli-complete-wikilink-task-closed");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_closed_fixture(&vault);
+    let before = snapshot(&vault);
+
+    let expected = vec![
+        ("Newest chore", Some("2026-09-29")),
+        // Same day: `cash.md` before `home.md`.
+        ("Tied chore", Some("2026-09-28")),
+        ("Dropped chore", Some("2026-09-28")),
+        ("Tune the gadget", Some("2026-09-27")),
+        ("Archived deed", Some("2026-09-15")),
+        ("Archived plain", Some("2026-09-14")),
+        ("Closed without ID", Some("2026-09-10")),
+        ("Gadget review", Some("2026-08-20")),
+        ("Gadget review", Some("2026-08-15")),
+        ("Oldest chore", Some("2026-08-01")),
+        ("Archived open", None),
+        ("Undated chore", None),
+        ("Hidden newest #hide", Some("2026-09-30")),
+    ];
+    let text = "Follow up ((";
+    for flag in ["-C", "--closed-tasks"] {
+        let json = complete_json_flags(&vault, &[flag], text);
+        assert_eq!(json["context"], "wikilink_task", "{json}");
+        assert!(json.get("omitted_closed_tasks").is_none(), "{json}");
+        assert_eq!(closed_rows(&json), expected, "{flag}: {json}");
+    }
+
+    let json = complete_json_flags(&vault, &["-C"], text);
+    let deed = candidate_by_text(&json, "Archived deed");
+    assert_eq!(deed["group"], "completed");
+    assert_eq!(deed["replacement"], "[[done/old#^archived]]");
+    assert_eq!(
+        candidate_by_text(&json, "Archived plain")["disabled_reason"],
+        "archived tasks can't get an id"
+    );
+    let id_less = candidate_by_text(&json, "Closed without ID");
+    assert_eq!(id_less["requires_block_id"], true);
+    assert!(id_less.get("disabled_reason").is_none(), "{id_less}");
+    let dropped = candidate_by_text(&json, "Dropped chore");
+    assert_eq!(dropped["status_type"], "CANCELLED");
+
+    let prose = complete_json_flags(&vault, &["-L", "-T", "-C"], text);
+    assert_eq!(
+        prose["candidates"], json["candidates"],
+        "--links-only --task-links shares the closed list"
+    );
+    assert_eq!(snapshot(&vault), before, "completion writes nothing");
+}
+
+#[test]
+fn closed_tasks_query_ranks_by_score_then_date() {
+    let temp = TempDir::new("bob-cli-complete-wikilink-task-closed-query");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_closed_fixture(&vault);
+
+    // `Gadget review` and `^gadget-*` match as a prefix, so both outrank
+    // the newer `Tune the gadget`; equal scores list the newer date first.
+    let json = complete_json_flags(&vault, &["-C"], "Follow up ((gadget");
+    let ids: Vec<&str> = json["candidates"]
+        .as_array()
+        .expect("candidates array")
+        .iter()
+        .map(|row| row["block_id"].as_str().expect("block id"))
+        .collect();
+    assert_eq!(ids, vec!["gadget-new", "gadget-old", "tune"], "{json}");
+}
+
+#[test]
+fn only_closed_tasks_rows_carry_a_close_date() {
+    let temp = TempDir::new("bob-cli-complete-wikilink-task-closed-scope");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_closed_fixture(&vault);
+
+    let text = "Follow up ((";
+    let plain = complete_json_flags(&vault, &[], text);
+    let open = complete_json_flags(&vault, &["-O"], text);
+    for json in [&plain, &open] {
+        assert!(
+            closed_rows(json).iter().all(|(_, closed)| closed.is_none()),
+            "{json}"
+        );
+    }
+    assert_eq!(
+        candidate_texts(&open),
+        vec!["Inbox gadget", "Open chore"],
+        "{open}"
+    );
+    // The flagless list keeps history in path order, hidden rows last.
+    assert_eq!(
+        candidate_texts(&plain),
+        vec![
+            "Inbox gadget",
+            "Archived open",
+            "Open chore",
+            "Newest chore",
+            "Tied chore",
+            "Tune the gadget",
+            "Archived deed",
+            "Archived plain",
+            "Undated chore",
+            "Oldest chore",
+            "Dropped chore",
+            "Closed without ID",
+            "Gadget review",
+            "Gadget review",
+            "Hidden newest #hide",
+        ],
+        "{plain}"
+    );
+
+    let closed = complete_json_flags(&vault, &["-C"], text);
+    let count = |json: &serde_json::Value| {
+        json["candidates"].as_array().expect("array").len()
+    };
+    assert_eq!(open["omitted_closed_tasks"], count(&closed), "{open}");
+    assert_eq!(
+        count(&open) + count(&closed),
+        count(&plain),
+        "open-first and closed rows cover the whole catalog"
+    );
+}
+
+#[test]
+fn closed_tasks_human_lines_show_the_close_date() {
+    let temp = TempDir::new("bob-cli-complete-wikilink-task-closed-human");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_closed_fixture(&vault);
+
+    let text = "Follow up ((";
+    let closed = complete_with_flags(&vault, &["-C"], "human", text);
+    let out = stdout(&closed);
+    assert!(
+        out.contains(
+            "[x] Newest chore  · cash  · completed  · closed 2026-09-29"
+        ),
+        "{out}"
+    );
+    assert!(
+        out.contains("[x] Undated chore  · home  · completed\n"),
+        "{out}"
+    );
+    let plain = complete_with_flags(&vault, &[], "human", text);
+    assert!(
+        !stdout(&plain).contains("· closed "),
+        "{}",
+        format_output(&plain)
+    );
+}
+
 #[test]
 fn read_only_note_guards_id_less_rows_and_stays_untouched() {
     let temp = TempDir::new("bob-cli-complete-wikilink-task-readonly");

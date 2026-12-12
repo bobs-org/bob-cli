@@ -908,6 +908,53 @@ pub(crate) fn order_for_picker<'a>(
     scored.into_iter().map(|(task, _)| task).collect()
 }
 
+/// Close-date order for closed rows: dated rows first, newest first,
+/// undated last; ties break by `note_path`, then `line`. Shared by the
+/// closed-only `/` and `((` lists.
+pub(crate) fn closed_order_key(
+    task: &DependencyTask,
+) -> (u8, std::cmp::Reverse<&str>, &str, usize) {
+    let undated = u8::from(task.closed_on.is_none());
+    (
+        undated,
+        std::cmp::Reverse(task.closed_on.as_deref().unwrap_or_default()),
+        &task.note_path,
+        task.line,
+    )
+}
+
+/// Order the closed/archive history pool for a closed-only picker list:
+/// query matches by score, then `#hide` rows last, then
+/// [`closed_order_key`]. Rows outside [`is_closed_or_archived`] are
+/// dropped before scoring.
+pub(crate) fn order_closed_for_picker<'a>(
+    tasks: &'a [DependencyTask],
+    query: &str,
+) -> Vec<&'a DependencyTask> {
+    let mut scored: Vec<(&'a DependencyTask, u32)> = tasks
+        .iter()
+        .filter(|task| is_closed_or_archived(task))
+        .filter_map(|task| {
+            super::capture_link_tasks::match_score(
+                &dependency_search_fields(task),
+                query,
+            )
+            .map(|score| (task, score))
+        })
+        .collect();
+    scored.sort_by(|left, right| {
+        let (left_task, left_score) = left;
+        let (right_task, right_score) = right;
+        right_score
+            .cmp(left_score)
+            .then_with(|| left_task.hidden.cmp(&right_task.hidden))
+            .then_with(|| {
+                closed_order_key(left_task).cmp(&closed_order_key(right_task))
+            })
+    });
+    scored.into_iter().map(|(task, _)| task).collect()
+}
+
 /// Prerequisites already on the dependent that an accept must not
 /// duplicate: the managed Depends-On line of the existing dependent
 /// task (resolved against the vault index, same-note links included)
@@ -1626,6 +1673,116 @@ mod tests {
                 "- [x] #task First wins [completion:: 2026-10-02] [completion:: 2026-10-05] ^e",
             ),
             Some("2026-10-02".to_string())
+        );
+    }
+
+    fn closed_task(
+        note_path: &str,
+        line: usize,
+        closed_on: Option<&str>,
+    ) -> DependencyTask {
+        DependencyTask {
+            note_path: note_path.to_string(),
+            locator: note_path
+                .strip_suffix(".md")
+                .unwrap_or(note_path)
+                .to_string(),
+            block_id: None,
+            block_id_suggestions: Vec::new(),
+            status_symbol: 'x',
+            status_name: "Done".to_string(),
+            status_type: TaskStatusType::Done,
+            text: "closed".to_string(),
+            section: None,
+            depth: 0,
+            line,
+            task_ref: format!("{line}:deadbeef"),
+            hidden: false,
+            open: false,
+            duplicate_id: false,
+            task_kind: None,
+            closed_on: closed_on.map(str::to_string),
+            dependency_links: Vec::new(),
+            relation_links: Vec::new(),
+            malformed_relation_links: false,
+            scheduled: None,
+            recurring: false,
+        }
+    }
+
+    #[test]
+    fn dated_rows_come_before_undated_newest_first() {
+        let newest = closed_task("b.md", 1, Some("2026-10-03"));
+        let older = closed_task("a.md", 1, Some("2026-09-20"));
+        let undated = closed_task("a.md", 2, None);
+        assert!(
+            closed_order_key(&newest) < closed_order_key(&older),
+            "newest date should sort first"
+        );
+        assert!(
+            closed_order_key(&older) < closed_order_key(&undated),
+            "dated rows should sort before undated rows"
+        );
+    }
+
+    #[test]
+    fn ties_break_by_note_path_then_line() {
+        let first = closed_task("a.md", 1, Some("2026-09-20"));
+        let second = closed_task("b.md", 1, Some("2026-09-20"));
+        let later_line = closed_task("a.md", 2, Some("2026-09-20"));
+        assert!(closed_order_key(&first) < closed_order_key(&second));
+        assert!(closed_order_key(&first) < closed_order_key(&later_line));
+    }
+
+    #[test]
+    fn closed_picker_order_is_score_then_hidden_then_date() {
+        let mut hidden_newest = closed_task("a.md", 1, Some("2026-10-09"));
+        hidden_newest.hidden = true;
+        let older = closed_task("a.md", 2, Some("2026-09-20"));
+        let newest = closed_task("b.md", 1, Some("2026-10-03"));
+        let undated = closed_task("a.md", 3, None);
+        let mut best = closed_task("c.md", 1, None);
+        best.block_id = Some("gadget".to_string());
+        let mut weaker = closed_task("c.md", 2, Some("2026-10-08"));
+        weaker.text = "Fix the gadget".to_string();
+        let mut open = closed_task("a.md", 4, None);
+        open.open = true;
+        let mut archived_open = closed_task("done/a.md", 1, None);
+        archived_open.open = true;
+        let tasks = vec![
+            hidden_newest,
+            older,
+            undated,
+            open,
+            archived_open,
+            newest,
+            best,
+            weaker,
+        ];
+        let order = |query: &str| -> Vec<(String, usize)> {
+            order_closed_for_picker(&tasks, query)
+                .into_iter()
+                .map(|task| (task.note_path.clone(), task.line))
+                .collect()
+        };
+        let row = |path: &str, line: usize| (path.to_string(), line);
+        assert_eq!(
+            order(""),
+            vec![
+                row("c.md", 2),
+                row("b.md", 1),
+                row("a.md", 2),
+                row("a.md", 3),
+                row("c.md", 1),
+                row("done/a.md", 1),
+                row("a.md", 1),
+            ],
+            "an open row outside done/ never lists"
+        );
+        assert_eq!(
+            order("gadget"),
+            vec![row("c.md", 1), row("c.md", 2)],
+            "score outranks the newer date"
         );
     }
 }

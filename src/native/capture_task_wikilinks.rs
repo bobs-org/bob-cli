@@ -29,7 +29,7 @@ pub(crate) struct WikilinkTaskField {
 
 /// One `wikilink_task` candidate. Field names match the relation /
 /// dependency rows so the Mac's unified decoder stays unchanged, plus
-/// additive `cursor_after` and `link_target`.
+/// additive `cursor_after`, `link_target`, and `closed`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct WikilinkTaskCandidate {
     pub(crate) replacement: String,
@@ -56,6 +56,10 @@ pub(crate) struct WikilinkTaskCandidate {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cursor_after: Option<usize>,
     pub(crate) link_target: String,
+    /// The task's close date. Only `--closed-tasks` rows carry it, so the
+    /// flagless and open-first responses keep their bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) closed: Option<String>,
 }
 
 const QUERY_STOP: &[u8] = b"()[]`\n\r";
@@ -299,7 +303,9 @@ fn non_whitespace_run_end(raw: &str, cursor: usize, run_end: usize) -> usize {
 }
 
 /// Vault-wide `wikilink_task` snapshot for `field`, grouped against
-/// `owner_note` (vault-relative path with `.md`).
+/// `owner_note` (vault-relative path with `.md`). `open_first` keeps only
+/// open rows outside `done/`; `closed_tasks` keeps the rest, newest close
+/// date first. Together the two lists cover the whole catalog.
 pub(crate) fn candidates(
     bob_dir: &Path,
     field: &WikilinkTaskField,
@@ -309,11 +315,18 @@ pub(crate) fn candidates(
 ) -> (Vec<WikilinkTaskCandidate>, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
     let previous_daily = previous_daily_note(bob_dir, &discovered);
-    let mut ordered = capture_dependency_tasks::order_for_picker(
-        &discovered.tasks,
-        &field.query,
-        Some(owner_note),
-    );
+    let mut ordered = if closed_tasks {
+        capture_dependency_tasks::order_closed_for_picker(
+            &discovered.tasks,
+            &field.query,
+        )
+    } else {
+        capture_dependency_tasks::order_for_picker(
+            &discovered.tasks,
+            &field.query,
+            Some(owner_note),
+        )
+    };
     let omitted_closed_tasks = open_first.then(|| {
         discovered
             .tasks
@@ -329,10 +342,6 @@ pub(crate) fn candidates(
                 && !crate::native::done_archive::is_archive_path(Path::new(
                     &task.note_path,
                 ))
-        });
-    } else if closed_tasks {
-        ordered.retain(|task| {
-            capture_dependency_tasks::is_closed_or_archived(task)
         });
     }
     let rows = ordered
@@ -382,6 +391,7 @@ pub(crate) fn candidates(
                 task_kind: task.task_kind,
                 cursor_after,
                 link_target,
+                closed: closed_tasks.then(|| task.closed_on.clone()).flatten(),
             }
         })
         .collect();

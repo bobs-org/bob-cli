@@ -391,7 +391,8 @@ with backend-formatted `[[target#^id]]` replacements, `link_target`, \
 (`kind: wikilink_task`, `scope_token: \"((\"`). Shell completion returns \
 nothing for this field. The replacement covers the `((query` token \
 (including a closed `((query))`), and `query` is the bytes after `((` \
-up to the cursor.\n\n\
+up to the cursor. With -C/--closed-tasks, its rows list the newest close \
+date first and carry an optional `closed` date.\n\n\
 Pass -L/--links-only to complete wikilinks in plain prose instead of a \
 capture draft: only note, heading, and block fields complete (`[[note`, \
 `[[#...]]`, `[[##...]]`, `[[^^...]]`), every other caret position returns \

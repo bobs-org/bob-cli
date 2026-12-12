@@ -2533,7 +2533,8 @@ nothing is insertable.
 Pass `-C`/`--closed-tasks` to list done and canceled tasks from the whole
 vault instead of the open rows. For `task_dependency`, `relation_to`,
 `relation_from`, and `wikilink_task`, the same flag requests the closed/archive
-history pool. Closed task rows come from the vault-wide task catalog (the same
+history pool; of those, only `wikilink_task` uses the date order below and sends
+`closed`. Closed task rows come from the vault-wide task catalog (the same
 catalog the `&` and `((` pickers use), filtered by the query.
 For an empty query they order newest close date first, with undated rows last
 and ties by `note_path` then `line`; for a non-empty query score comes first.
@@ -11958,8 +11959,14 @@ Each row also carries `link_target` (the text before `#^`, display only)
 and `cursor_after` when `replacement` is non-empty (draft-global UTF-8
 bytes after the splice). `query` is the bytes after `((` up to the cursor.
 `-O`/`--open-first` returns only open tasks outside `done/` and adds the
-top-level `omitted_closed_tasks` count. `-C`/`--closed-tasks` requests the
-closed/archive rows; the flags are mutually exclusive.
+top-level `omitted_closed_tasks` count. `-C`/`--closed-tasks` returns the
+rest, done and canceled tasks plus everything in `done/`, so the two lists
+together cover the whole catalog; the flags are mutually exclusive. Closed rows
+list the newest close date first, with undated rows after dated ones, `#hide`
+rows last, and ties by `note_path` then `line`; a non-empty query ranks by score
+before that order. Each of these rows carries the task's close date as an
+optional `closed` (`YYYY-MM-DD`, omitted when the task line has none). No other
+`((` response carries `closed`.
 The replacement covers the `((query` token, including a closed
 `((query))`. The vault-scoped `picker` descriptor uses `kind:
 wikilink_task`, `scope_token: "(("`, `marker_range` equal to the

@@ -820,7 +820,7 @@ pub(super) fn candidate_lines(
 
 /// One human line for a `wikilink_task` candidate: the insertable
 /// `[[target#^id]]` (or a needs-ID marker) plus task text, locator,
-/// group, and any guard reason.
+/// group, `· closed DATE` on `--closed-tasks` rows, and any guard reason.
 pub(super) fn wikilink_task_line(
     item: &WikilinkTaskCandidate,
 ) -> (String, String) {
@@ -828,6 +828,9 @@ pub(super) fn wikilink_task_line(
         "[{}] {}  · {}  · {}",
         item.status_symbol, item.text, item.locator, item.group
     );
+    if let Some(closed) = &item.closed {
+        detail.push_str(&format!("  · closed {closed}"));
+    }
     if let Some(reason) = item.disabled_reason.as_deref() {
         detail.push_str(&format!("  · {reason}"));
     } else if item.requires_block_id {

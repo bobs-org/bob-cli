@@ -2188,8 +2188,8 @@ fn closed_task_goto_candidates(
         let (left_task, left_score) = left;
         let (right_task, right_score) = right;
         right_score.cmp(left_score).then_with(|| {
-            closed_goto_order_key(left_task)
-                .cmp(&closed_goto_order_key(right_task))
+            capture_dependency_tasks::closed_order_key(left_task)
+                .cmp(&capture_dependency_tasks::closed_order_key(right_task))
         })
     });
     let candidates: Vec<TaskGotoCandidate> = scored
@@ -2217,27 +2217,6 @@ fn closed_task_goto_candidates(
         })
         .collect();
     (Candidates::TaskGoto(candidates), vault.warnings)
-}
-
-/// Close-date order for a closed Go To row: dated rows first, newest
-/// first, undated last; ties break by `note_path`, then `line`.
-fn closed_goto_order_key(
-    task: &capture_dependency_tasks::DependencyTask,
-) -> (u8, std::cmp::Reverse<String>, String, usize) {
-    match &task.closed_on {
-        Some(date) => (
-            0,
-            std::cmp::Reverse(date.clone()),
-            task.note_path.clone(),
-            task.line,
-        ),
-        None => (
-            1,
-            std::cmp::Reverse(String::new()),
-            task.note_path.clone(),
-            task.line,
-        ),
-    }
 }
 
 /// `task_parent` candidates for a bare-plus selector. Reuses the colon
@@ -4108,71 +4087,5 @@ pub(super) fn read_target(
             "read target {}: {error}",
             target.display()
         ))),
-    }
-}
-
-#[cfg(test)]
-mod closed_goto_tests {
-    use super::*;
-    use crate::native::note_tasks::TaskStatusType;
-
-    fn closed_task(
-        note_path: &str,
-        line: usize,
-        closed_on: Option<&str>,
-    ) -> capture_dependency_tasks::DependencyTask {
-        capture_dependency_tasks::DependencyTask {
-            note_path: note_path.to_string(),
-            locator: note_path
-                .strip_suffix(".md")
-                .unwrap_or(note_path)
-                .to_string(),
-            block_id: None,
-            block_id_suggestions: Vec::new(),
-            status_symbol: 'x',
-            status_name: "Done".to_string(),
-            status_type: TaskStatusType::Done,
-            text: "closed".to_string(),
-            section: None,
-            depth: 0,
-            line,
-            task_ref: format!("{line}:deadbeef"),
-            hidden: false,
-            open: false,
-            duplicate_id: false,
-            task_kind: None,
-            closed_on: closed_on.map(str::to_string),
-            dependency_links: Vec::new(),
-            relation_links: Vec::new(),
-            malformed_relation_links: false,
-            scheduled: None,
-            recurring: false,
-        }
-    }
-
-    #[test]
-    fn dated_rows_come_before_undated_newest_first() {
-        let newest = closed_task("b.md", 1, Some("2026-10-03"));
-        let older = closed_task("a.md", 1, Some("2026-09-20"));
-        let undated = closed_task("a.md", 2, None);
-        assert!(
-            closed_goto_order_key(&newest) < closed_goto_order_key(&older),
-            "newest date should sort first"
-        );
-        assert!(
-            closed_goto_order_key(&older) < closed_goto_order_key(&undated),
-            "dated rows should sort before undated rows"
-        );
-    }
-
-    #[test]
-    fn ties_break_by_note_path_then_line() {
-        let first = closed_task("a.md", 1, Some("2026-09-20"));
-        let second = closed_task("b.md", 1, Some("2026-09-20"));
-        let later_line = closed_task("a.md", 2, Some("2026-09-20"));
-        assert!(closed_goto_order_key(&first) < closed_goto_order_key(&second));
-        assert!(
-            closed_goto_order_key(&first) < closed_goto_order_key(&later_line)
-        );
     }
 }
