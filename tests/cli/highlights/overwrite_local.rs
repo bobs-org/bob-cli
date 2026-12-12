@@ -1394,6 +1394,186 @@ fn vault_note_same_day_overwrite_plain_markdown() {
     );
 }
 
+/// Renderer stubs for the snapshot profile. The fake pandoc keeps a copy of
+/// the Markdown it was given, so a test can compare it with the saved source.
+fn write_snapshot_renderer_stubs(dir: &Path) -> (PathBuf, PathBuf) {
+    let pandoc = dir.join("fake-snapshot-pandoc.sh");
+    write_executable(
+        &pandoc,
+        r#"#!/bin/sh
+out=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$arg"; fi
+  prev="$arg"
+done
+if [ -z "$out" ]; then exit 0; fi
+cp projected.md "$FAKE_PANDOC_INPUT"
+printf '\\documentclass{article}\\begin{document}Hi\\end{document}\n' > "$out"
+"#,
+    );
+    let xelatex = dir.join("fake-snapshot-xelatex.sh");
+    write_executable(
+        &xelatex,
+        r#"#!/bin/sh
+cp "$FAKE_XELATEX_PDF" note.pdf
+printf 'fake log\n' > note.log
+"#,
+    );
+    (pandoc, xelatex)
+}
+
+#[test]
+fn vault_note_same_day_overwrite_preserves_the_markdown_it_rendered() {
+    use image::{DynamicImage, ImageBuffer, ImageFormat, Rgb};
+    use sha2::{Digest, Sha256};
+
+    let fixture =
+        filed_vault("bob-cli-overwrite-note-source", "ready", false, false);
+    let vault = &fixture.vault;
+    let note = vault.join("zk/harbor.md");
+    let note_text = |body: &str| {
+        format!(
+            "---\nparent: [[sase]]\n---\n# Harbor\n\n{body}\n\n\
+             ![[img/chart.webp]]\n\n![[img/broken.png]]\n\n\
+             ![[img/gone.png]]\n"
+        )
+    };
+    write_file(&note, &note_text("First version."));
+    // Asset preparation prints a WebP as PNG and swaps an image it cannot
+    // decode for a placeholder, so both change the projected Markdown.
+    let mut webp = std::io::Cursor::new(Vec::new());
+    DynamicImage::ImageRgb8(ImageBuffer::from_pixel(
+        24,
+        12,
+        Rgb([40, 80, 120]),
+    ))
+    .write_to(&mut webp, ImageFormat::WebP)
+    .expect("encode WebP");
+    fs::create_dir_all(vault.join("img")).expect("create image directory");
+    fs::write(vault.join("img/chart.webp"), webp.into_inner())
+        .expect("write WebP");
+    write_file(&vault.join("img/broken.png"), "not an image");
+    commit_vault(vault, "source note with images");
+
+    let (pandoc, xelatex) = write_snapshot_renderer_stubs(fixture.temp.path());
+    let rendered_markdown = fixture.temp.path().join("rendered.md");
+    let pdf = fixture.temp.path().join("snapshot.pdf");
+    let run = |args: &[&str], pdf_title: &str| {
+        // A new PDF per run keeps every overwrite a real change to commit.
+        write_bare_pdf(&pdf, Some(pdf_title));
+        let _ = fs::remove_file(&rendered_markdown);
+        let output = bob_command()
+            .args(["ref", "create", "[[zk/harbor]]"])
+            .args(args)
+            .arg("-b")
+            .arg(vault)
+            .env("BOB_DIR", vault)
+            .env("BOB_NOW", FIXED_NOW)
+            .env("TZ", "UTC")
+            .env("NO_COLOR", "1")
+            .env("HOME", fixture.temp.path().join("home"))
+            .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+            .env("XDG_CACHE_HOME", fixture.temp.path().join("cache"))
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                fixture.temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                fixture.temp.path().join("vault-sync.json"),
+            )
+            .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+            .env("BOB_PANDOC_COMMAND", &pandoc)
+            .env("BOB_XELATEX_COMMAND", &xelatex)
+            .env("FAKE_XELATEX_PDF", &pdf)
+            .env("FAKE_PANDOC_INPUT", &rendered_markdown)
+            .output()
+            .expect("run vault-note snapshot");
+        assert_success(&output);
+        stdout(&output)
+    };
+    let reported_pointer = |report: &str| {
+        report
+            .lines()
+            .find_map(|line| line.strip_prefix("source_markdown: "))
+            .unwrap_or_else(|| panic!("no source_markdown line:\n{report}"))
+            .to_string()
+    };
+    // The live note's pointer, after checking that it names an existing
+    // store whose hash and bytes are those of the Markdown just rendered.
+    let verified_pointer = || {
+        let filed =
+            fs::read_to_string(vault.join("ref/notes/harbor_261016.md"))
+                .expect("read snapshot reference");
+        let pointer = filed
+            .lines()
+            .find_map(|line| line.strip_prefix("source_markdown:"))
+            .unwrap_or_else(|| panic!("no source_markdown field:\n{filed}"))
+            .trim()
+            .trim_matches('"')
+            .to_string();
+        let stored = fs::read(vault.join(&pointer)).expect("read saved source");
+        assert_eq!(
+            String::from_utf8_lossy(&stored),
+            fs::read_to_string(&rendered_markdown).expect("rendered Markdown"),
+            "the saved source must be the Markdown that was rendered"
+        );
+        let hash = hex::encode(Sha256::digest(&stored));
+        assert_eq!(
+            pointer,
+            format!(
+                ".bob/ref-sources/notes/harbor_261016--{}/source.md",
+                &hash[..12]
+            )
+        );
+        pointer
+    };
+    let stores = || {
+        fs::read_dir(vault.join(".bob/ref-sources/notes"))
+            .expect("list note stores")
+            .count()
+    };
+
+    let created = run(&[], "Created");
+    let pointer = verified_pointer();
+    assert_eq!(reported_pointer(&created), pointer);
+    let first_source = fs::read(vault.join(&pointer)).expect("created source");
+    let first_text = String::from_utf8_lossy(&first_source);
+    assert!(
+        first_text.contains("assets/1.png")
+            && first_text.contains(r"Missing image · img\/broken\.png"),
+        "the fixture must change during asset preparation:\n{first_text}"
+    );
+    commit_if_dirty(vault, "file snapshot");
+
+    // The same note overwritten on the same day saves the same bytes.
+    let before = snapshot_tree(vault);
+    let dry = run(&["-f", "overwrite", "-d"], "Same bytes");
+    assert!(dry.contains("writes: none"), "{dry}");
+    assert_eq!(reported_pointer(&dry), pointer);
+    assert_eq!(snapshot_tree(vault), before, "a dry run writes nothing");
+    let same = run(&["-f", "overwrite"], "Same bytes");
+    assert!(same.contains("overwrite: notes/harbor_261016"), "{same}");
+    assert_eq!(verified_pointer(), pointer);
+    assert_eq!(stores(), 1, "unchanged bytes reuse the store");
+
+    // A changed note gets a new store and leaves the old one as history.
+    write_file(&note, &note_text("Second version."));
+    commit_vault(vault, "edit source note");
+    let dry = run(&["-f", "overwrite", "-d"], "New bytes");
+    run(&["-f", "overwrite"], "New bytes");
+    let new_pointer = verified_pointer();
+    assert_ne!(new_pointer, pointer);
+    assert_eq!(reported_pointer(&dry), new_pointer);
+    assert_eq!(stores(), 2);
+    assert_eq!(
+        fs::read(vault.join(&pointer)).expect("old source"),
+        first_source,
+        "the old store must not change"
+    );
+}
+
 #[test]
 fn library_pdf_target_still_refuses_overwrite() {
     let fixture =

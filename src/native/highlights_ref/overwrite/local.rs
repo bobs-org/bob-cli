@@ -24,6 +24,28 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
     json: bool,
     book_selection: Option<&crate::native::books::BookBirthSelection>,
 ) {
+    print_dry_run_with_source(
+        plan,
+        title,
+        replacing_audio,
+        explicit_status,
+        json,
+        book_selection,
+        None,
+    );
+}
+
+/// [`print_dry_run`] for a route that also names the saved source Markdown
+/// the overwrite would point at.
+pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
+    plan: &OverwritePreflight,
+    title: &str,
+    replacing_audio: bool,
+    explicit_status: Option<&str>,
+    json: bool,
+    book_selection: Option<&crate::native::books::BookBirthSelection>,
+    source_markdown: Option<&str>,
+) {
     if json
         && (plan.book.is_some()
             || matches!(
@@ -67,6 +89,9 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
         );
     } else {
         println!("audio: none");
+    }
+    if let Some(pointer) = source_markdown {
+        println!("source_markdown: {pointer}");
     }
     println!("writes: none");
 }

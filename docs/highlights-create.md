@@ -1676,7 +1676,8 @@ notes without a Highlights PDF (it warns and captures a fresh copy) or
 for a new-day vault-note snapshot (an ordinary dated create).
 
 A filed overwrite reports the same plan on dry runs and real runs, ending
-dry runs with `writes: none`:
+dry runs with `writes: none`. The dry run of a vault-note snapshot without
+`-M` also prints `source_markdown:` with the saved source it would point at:
 
 ```text
 ok replaced Highlights-ready PDF

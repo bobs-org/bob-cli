@@ -2760,7 +2760,7 @@ fn overwrite_markdown(
 
 fn overwrite_vault_note(
     config: &Config,
-    snapshot: note_snapshot::SnapshotPlan,
+    mut snapshot: note_snapshot::SnapshotPlan,
     scratch: &mut super::ScratchDir,
     options: &CreateOptions,
     listen: Option<&super::listen::ListenCommand>,
@@ -2768,22 +2768,26 @@ fn overwrite_vault_note(
 ) -> Result<()> {
     let title = snapshot.identity_title.clone();
     let source_note = snapshot.note.identity.route.clone();
-    let (store_bytes, store_route) = if options.plain {
-        (snapshot.source_markdown.as_bytes(), "plain_note")
+    // Asset preparation rewrites the projected Markdown. Run it before
+    // planning, because the planned store path is a hash of those bytes.
+    let asset_preparation = if options.plain {
+        note_snapshot::assets::AssetPreparation::default()
     } else {
-        (snapshot.projected_markdown.as_bytes(), "note_snapshot")
+        note_snapshot::assets::prepare(&mut snapshot)
+            .map_err(CommandError::new)?
     };
-    let book_source_markdown = if options.plain {
-        &snapshot.source_markdown
+    // The one Markdown text that is planned, rendered, and stored.
+    let (store_markdown, store_route) = if options.plain {
+        (&snapshot.source_markdown, "plain_note")
     } else {
-        &snapshot.projected_markdown
+        (&snapshot.projected_markdown, "note_snapshot")
     };
     let book_selection = overwrite_book_selection(
         options,
         crate::native::books::BookSourceKind::Markdown,
         None,
         Some(&crate::native::books::sources::markdown::from_markdown(
-            book_source_markdown,
+            store_markdown,
         )),
     )?;
     let (mut plan, mut request, replacing) =
@@ -2791,18 +2795,27 @@ fn overwrite_vault_note(
             config,
             options,
             selection,
-            OverwriteSourcePolicy::Save { bytes: store_bytes },
+            OverwriteSourcePolicy::Save {
+                bytes: store_markdown.as_bytes(),
+            },
             Some(book_selection),
             Some(&title),
         )?;
     if options.dry_run {
-        super::overwrite::local::print_dry_run(
+        super::overwrite::local::print_dry_run_with_source(
             &plan,
             &title,
             replacing,
             options.explicit_status.as_deref(),
             options.json,
             request.book_selection.as_ref(),
+            // Only the projected route names its store; `-M` keeps the
+            // report it shares with Markdown files.
+            request
+                .planned_source_store
+                .as_ref()
+                .filter(|_| !options.plain)
+                .map(|store| store.pointer.as_str()),
         );
         emit_plain_track_fallback_warnings(&snapshot);
         return Ok(());
@@ -2834,11 +2847,6 @@ fn overwrite_vault_note(
     let audio_uri = overwrite_play_uri(config, &plan, &request)?;
     let store_origin = snapshot.note.canonical_path.display().to_string();
     let store_note_sha = snapshot.source_digest.clone();
-    let store_bytes_owned = if options.plain {
-        snapshot.source_markdown.clone()
-    } else {
-        snapshot.projected_markdown.clone()
-    };
     let plain_track_fallback_warnings = if options.plain
         && snapshot.note.kind == note_snapshot::NoteKind::Track
         && snapshot.album.is_none()
@@ -2927,9 +2935,6 @@ fn overwrite_vault_note(
             String::new(),
         )
     } else {
-        let mut snapshot = snapshot;
-        let asset_preparation = note_snapshot::assets::prepare(&mut snapshot)
-            .map_err(CommandError::new)?;
         stage_snapshot_assets(&asset_preparation, scratch.path())?;
         let (layout_default, prose_words) = table_layout_settings()?;
         let mut filters =
@@ -3005,7 +3010,7 @@ fn overwrite_vault_note(
         config,
         &plan,
         scratch.path(),
-        store_bytes_owned.as_bytes(),
+        store_markdown.as_bytes(),
         store_route,
         store_origin,
         Some(source_note.clone()),
