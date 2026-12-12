@@ -76,9 +76,14 @@ fn missing_books_note_births_a_project_and_is_byte_stable() {
 
     let project = fs::read_to_string(config.bob_dir.join("book_ideas.md"))
         .expect("read project");
+    let owner = project
+        .lines()
+        .find(|line| line.ends_with(" ^prj"))
+        .unwrap_or_else(|| panic!("missing ^prj:\n{project}"));
     assert!(
-        project.contains("#task #prj #ref [[ideas]]")
-            && project.contains("^prj"),
+        owner.starts_with(
+            "- [/] Read [[ref/books/ideas|Ideas]]! #task #prj #ref "
+        ),
         "{project}"
     );
     let note = fs::read_to_string(config.bob_dir.join("ref/books/ideas.md"))

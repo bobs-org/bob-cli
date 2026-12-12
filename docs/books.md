@@ -21,7 +21,7 @@ Terms follow the glossary's **Book Project** and **Chapter Task** entries.
 | Part | Where | Owner |
 | --- | --- | --- |
 | Book project | `book_<id>.md` at the vault root, `type: "[[project]]"` | Bob at birth; Bryan afterwards |
-| Reading task | That note's `^prj` line: `#task #prj #ref [[<id>]]` | The book's only open reading-task owner |
+| Reading task | That note's `^prj` line: `Read [[ref/books/<id>\|<Title>]]! #task #prj #ref` | The book's only open reading-task owner |
 | Chapter tasks | `#task #chapter` rows in the project's `## Tasks` | One per readable unit, chained by Depends-On |
 | Reference note | `ref/books/<id>.md`, `parent: "[[book_<id>]]"` | Highlights sync |
 | Chapters catalog | The reference note's `## Chapters` `[!chapters]` callout | Bob only; a stored projection |

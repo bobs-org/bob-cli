@@ -94,9 +94,14 @@ fn v2_two_births_share_one_parent_and_settle() {
     );
     let project = fs::read_to_string(vault.join("book_alpha.md"))
         .expect("read book project");
+    let owner = project
+        .lines()
+        .find(|line| line.ends_with(" ^prj"))
+        .unwrap_or_else(|| panic!("missing ^prj:\n{project}"));
     assert!(
-        project.contains("#task #prj #ref [[alpha]]")
-            && project.contains("^prj"),
+        owner.starts_with(
+            "- [/] Read [[ref/books/alpha|Alpha]]! #task #prj #ref "
+        ),
         "{project}"
     );
     let second_contents =

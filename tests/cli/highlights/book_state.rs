@@ -183,8 +183,13 @@ fn progress_moves_state_and_the_current_chapter() {
     // Explicitly finishing the owner reads the book without auto-close
     // machinery: chapters stay exactly as they were.
     let contents = fs::read_to_string(&project_path).expect("project");
-    let finished = contents.replacen("- [ ] #task #prj", "- [x] #task #prj", 1);
-    assert_ne!(finished, contents);
+    let owner = contents
+        .lines()
+        .find(|line| line.ends_with(" ^prj"))
+        .unwrap_or_else(|| panic!("missing ^prj:\n{contents}"));
+    let closed = owner.replacen("- [ ] ", "- [x] ", 1);
+    assert_ne!(closed, owner, "born ^prj must be open:\n{contents}");
+    let finished = contents.replacen(owner, &closed, 1);
     fs::write(&project_path, finished).expect("close prj");
     let (_, list) = run_json(&vault, &["list", "-R", "all", "-A"]);
     let row = book_of(&list, "ref/books/ideas.md");
