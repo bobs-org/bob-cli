@@ -13,7 +13,7 @@ use crate::native::env::TestEnvGuard;
 
 use super::{
     classify::{self, is_machine_text},
-    parse, rank, scan, Excluded, LogKind, Phrase,
+    load, parse, rank, Excluded, LogKind, Phrase,
 };
 
 #[derive(Debug, Deserialize)]
@@ -298,7 +298,6 @@ fn collect_rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 #[test]
 fn parses_direct_children_and_all_four_log_kinds() {
-    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
     let text = concat!(
         "- [ ] Work task ^work\r\n",
         "  - 🛠️ **WORK LOG**\r\n",
@@ -322,7 +321,7 @@ fn parses_direct_children_and_all_four_log_kinds() {
         "    - *2026-11-19 08:00* — Ignore me\r\n",
         "```\r\n",
     );
-    let scan = parse::scan_note(text, today, None);
+    let scan = parse::scan_note(text, None);
     assert_eq!(scan.uses.len(), 4);
     assert!(scan.uses.iter().any(
         |entry| entry.kind == LogKind::Work && entry.key == "athena agent"
@@ -337,6 +336,44 @@ fn parses_direct_children_and_all_four_log_kinds() {
             .any(|entry| entry.kind == LogKind::Cancel
                 && entry.key == "follow up")
     );
+}
+
+#[test]
+fn a_log_ends_at_the_next_item_no_deeper_than_its_marker() {
+    let text = concat!(
+        "- [ ] First ^first\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-11-19 10:00* — first entry\n",
+        "\n",
+        "Prose between the tasks.\n",
+        "\n",
+        "      - *2026-11-19 09:00* — deeper first child\n",
+        "    - *2026-11-19 08:00* — after prose\n",
+        "  - Sibling bullet\n",
+        "    - *2026-11-19 07:00* — belongs to the sibling\n",
+        "- [ ] Second ^second\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "\t\t\t- *2026-11-19 06:00* — tab indented\n",
+    );
+    let keys = parse::scan_note(text, None)
+        .uses
+        .into_iter()
+        .map(|entry| entry.key)
+        .collect::<Vec<_>>();
+    assert_eq!(keys, ["first entry", "after prose", "tab indented"]);
+}
+
+#[test]
+fn parent_lookups_grow_with_entries_not_with_tasks_times_lines() {
+    let lookups = |tasks: usize| {
+        let text = "- [ ] Task\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — entry\n"
+            .repeat(tasks);
+        let (scan, lookups) = parse::scan_note_counted(&text, None);
+        assert_eq!(scan.uses.len(), tasks);
+        lookups
+    };
+    assert_eq!(lookups(50), 50);
+    assert_eq!(lookups(200), 200);
 }
 
 #[test]
@@ -363,10 +400,13 @@ fn reads_stamped_and_legacy_task_log_entries() {
         "    - *2026-11-28 14:32* — Minute cancel\n",
         "    - *2026-10-25* — Legacy cancel\n",
     );
-    let scan = parse::scan_note(text, today, None);
+    let uses = parse::scan_note(text, None)
+        .uses
+        .into_iter()
+        .map(|entry| entry.as_of(today))
+        .collect::<Vec<_>>();
     let entry = |kind, key: &str| {
-        scan.uses
-            .iter()
+        uses.iter()
             .find(|entry| entry.kind == kind && entry.key == key)
             .expect("log entry")
     };
@@ -419,6 +459,28 @@ fn reads_stamped_and_legacy_task_log_entries() {
 }
 
 #[test]
+fn cached_facts_keep_a_legacy_schedule_date_past_today() {
+    let text = concat!(
+        "- [ ] Schedule ^schedule\n",
+        "  - 🗓️ **SCHEDULE LOG**\n",
+        "    - *2026-12-05 → 2026-12-09* — Legacy future range\n",
+    );
+    let scan = parse::scan_note(text, None);
+    let stored = serde_json::to_string(&scan).unwrap();
+    let loaded: parse::NoteScan = serde_json::from_str(&stored).unwrap();
+    let last_used = |day| {
+        let today = NaiveDate::from_ymd_opt(2026, 12, day).unwrap();
+        let entry = loaded.uses[0].clone().as_of(today);
+        assert_eq!(entry.sort_key, format!("{} 00:00", entry.last_used));
+        entry.last_used
+    };
+    assert_eq!(last_used(3), "2026-12-03");
+    assert_eq!(last_used(4), "2026-12-04");
+    assert_eq!(last_used(5), "2026-12-05");
+    assert_eq!(last_used(6), "2026-12-05");
+}
+
+#[test]
 fn every_log_kind_reports_minute_precision() {
     for kind in LogKind::ALL {
         assert_eq!(kind.recency_precision(), "minute", "{kind:?}");
@@ -427,7 +489,6 @@ fn every_log_kind_reports_minute_precision() {
 
 #[test]
 fn rejects_noncanonical_minute_stamps_in_log_entries() {
-    let today = NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
     let text = concat!(
         "- [ ] Work ^work\n",
         "  - 🛠️ **WORK LOG**\n",
@@ -438,7 +499,7 @@ fn rejects_noncanonical_minute_stamps_in_log_entries() {
         "  - 🗓️ **SCHEDULE LOG**\n",
         "    - *2026-11-28 9:05 · 2026-11-06* — short hour\n",
     );
-    let scan = parse::scan_note(text, today, None);
+    let scan = parse::scan_note(text, None);
     assert!(scan.uses.is_empty());
     assert_eq!(scan.excluded[&LogKind::Work].unparsed, 3);
     assert_eq!(scan.excluded[&LogKind::Schedule].unparsed, 1);
@@ -446,12 +507,11 @@ fn rejects_noncanonical_minute_stamps_in_log_entries() {
 
 #[test]
 fn excludes_machine_blank_overlong_and_unparsed_entries() {
-    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
     let long = "x".repeat(201);
     let text = format!(
         "- [ ] Task ^t\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — 🎲 automatic\n    - *2026-11-19 09:00* —   \n    - *2026-11-19 08:00* — {long}\n    - malformed log row\n"
     );
-    let scan = parse::scan_note(&text, today, None);
+    let scan = parse::scan_note(&text, None);
     let counts = scan.excluded.get(&LogKind::Work).unwrap();
     assert_eq!(counts.machine, 1);
     assert_eq!(counts.blank, 1);
@@ -489,7 +549,7 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
     let body = "- [ ] Task ^t\n  - 🛠️ **WORK LOG**\n    - *2026-11-19 10:00* — Keep this\n";
     fs::write(vault.path().join("a.md"), body).unwrap();
     fs::write(vault.path().join("done/b.md"), body).unwrap();
-    let first = scan::load(vault.path(), None).unwrap();
+    let first = load(vault.path(), None).unwrap();
     assert_eq!(first.phrases_for(LogKind::Work)[0].uses, 1);
     assert_eq!(first.excluded_for(LogKind::Work).copies, 1);
 
@@ -504,8 +564,7 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
         .flatten()
         .flatten()
         .any(|entry| entry.path().extension() == Some(OsStr::new("json")));
-    let within_ttl =
-        scan::load(vault.path(), Some(Duration::from_secs(30))).unwrap();
+    let within_ttl = load(vault.path(), Some(Duration::from_secs(30))).unwrap();
     let expected_phrase = if had_cached_catalog {
         "keep this"
     } else {
@@ -519,7 +578,7 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
         .iter()
         .any(|row| row.key == expected_phrase));
     // The CLI path has no TTL and sees the edit immediately.
-    let refreshed = scan::load(vault.path(), None).unwrap();
+    let refreshed = load(vault.path(), None).unwrap();
     assert!(refreshed
         .phrases_for(LogKind::Work)
         .iter()
@@ -538,7 +597,8 @@ fn log_scanner_deduplicates_copies_and_refreshes_without_a_ttl() {
         .map(|entry| entry.path())
     {
         fs::write(&cache_file, "corrupt").unwrap();
-        let rebuilt = scan::load(vault.path(), None).unwrap();
+        let rebuilt =
+            load(vault.path(), Some(Duration::from_secs(30))).unwrap();
         assert!(rebuilt
             .phrases_for(LogKind::Work)
             .iter()
@@ -581,12 +641,11 @@ fn phrase(text: &str, key: &str, recency_rank: usize, score: f64) -> Phrase {
 fn shared_gap_scan_vectors_match() {
     let vectors = vectors();
     assert!(!vectors.gap_scan.is_empty(), "gap_scan must carry cases");
-    let today = NaiveDate::from_ymd_opt(2026, 11, 19).unwrap();
     for case in &vectors.gap_scan {
         let daily_date = case.daily_date.as_deref().map(|date| {
             NaiveDate::parse_from_str(date, "%Y-%m-%d").expect("gap daily_date")
         });
-        let scan = parse::scan_note(&case.note, today, daily_date);
+        let scan = parse::scan_note(&case.note, daily_date);
         let gap_uses = scan
             .uses
             .iter()
@@ -682,7 +741,7 @@ fn log_scanner_returns_catalog_without_persisting_during_completion() {
     let cache_dir = cache.path().join("bob-cli/log-history");
     let read_only = {
         let _guard = crate::native::ob::enter_completion_read_only();
-        let catalog = scan::load(vault.path(), None).unwrap();
+        let catalog = load(vault.path(), None).unwrap();
         assert_eq!(catalog.phrases_for(LogKind::Gap)[0].text, "Take a walk");
         assert!(
             !cache_dir.exists(),
@@ -692,7 +751,7 @@ fn log_scanner_returns_catalog_without_persisting_during_completion() {
         catalog
     };
 
-    let refreshed = scan::load(vault.path(), None).unwrap();
+    let refreshed = load(vault.path(), None).unwrap();
     assert_eq!(read_only.phrases, refreshed.phrases);
     assert_eq!(read_only.excluded, refreshed.excluded);
     assert_eq!(read_only.warnings, refreshed.warnings);
@@ -730,7 +789,7 @@ fn gap_notes_scan_only_canonical_daily_notes_and_dedupe_copies() {
         "## Gaps\n\n- **0845** shared phrase\n",
     )
     .unwrap();
-    let catalog = scan::load(vault.path(), None).unwrap();
+    let catalog = load(vault.path(), None).unwrap();
     let gap = catalog.phrases_for(LogKind::Gap);
     assert_eq!(gap.len(), 1);
     assert_eq!(gap[0].key, "shared phrase");
@@ -741,6 +800,6 @@ fn gap_notes_scan_only_canonical_daily_notes_and_dedupe_copies() {
     let work = catalog.phrases_for(LogKind::Work);
     assert!(work.iter().any(|row| row.key == "shared phrase"));
     // A second load hits the versioned cache and keeps the gap catalog.
-    let cached = scan::load(vault.path(), None).unwrap();
+    let cached = load(vault.path(), None).unwrap();
     assert_eq!(cached.phrases_for(LogKind::Gap), gap);
 }

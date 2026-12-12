@@ -124,6 +124,7 @@ LANES = (
     CaptureLane("complete-wikilink-task", "complete", sigil="(("),
     CaptureLane("complete-wikilink-note", "complete", sigil="[["),
     CaptureLane("complete-wikilink-note-query", "complete", sigil="[[d"),
+    CaptureLane("complete-work-log", "complete", sigil="x th"),
     CaptureLane("complete-record-ref", "complete", "record_plus"),
     CaptureLane("complete-record-wikilink-note", "complete", "record_wikilink"),
     CaptureLane("rewrite-alias", "rewrite", "rewrite"),

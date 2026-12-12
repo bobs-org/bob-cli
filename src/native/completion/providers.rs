@@ -121,7 +121,7 @@ fn reference_notes(context: &Context) -> Vec<String> {
 
 /// Gap Note phrases in the Log Recall frecency order.
 fn gap_phrases(bob_dir: &Path) -> Vec<String> {
-    let Ok(catalog) = crate::native::log_history::load(
+    let Ok(catalog) = crate::native::log_history::load_read_only(
         bob_dir,
         Some(Duration::from_secs(30)),
     ) else {

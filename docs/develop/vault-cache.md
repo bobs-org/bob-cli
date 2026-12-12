@@ -48,6 +48,7 @@ when it uses the shared cache (see [Namespaces](#namespaces)).
 | `wikilink-facts` | 1 | `wikilink-facts-v1` | Every Markdown note in the vault, skipping dot-directories and Bob's shared excluded note directories. | Per-note `[[` facts: aliases (plus alias warnings), headings, blocks, and outbound link targets. | Path tiers (recomputed from paths) and cross-note inbound counts derived from the cached outbound targets. |
 | `archive-pairs` | 1 | `archive-pairs-v1` | Every Markdown note the pair census walks (dot-directories skipped; `done/` included). | Per-note `done_tasks:` / archive `parent:` targets. Unreadable notes stay failures so lookups refuse instead of claiming no pair. | Source/archive bindings, refusals, and orphans. Mutating consumers (`collect-done`, writers) keep a fresh uncached census. |
 | `gmail-list-facts` | 1 | Configured mail-folder path | Hidden mail directories are included. Index membership is lowercase `.md` inside the mail folder; backlink input is case-insensitive Markdown across the vault. | Saved-mail frontmatter, note-local wikilink targets, Gmail URL digests, and zorg-generated flags. | Live archive and dead-link journals, account scoping, and the configured link template. |
+| `log-recall-facts` | 1 | `log-recall-facts-v1` | Every Markdown note the shared note walk lists, including `done/`; dot-directories, Bob's shared excluded note directories, and album track projections are skipped. Non-UTF-8 and unreadable notes leave no entry and warn on every run. | Per-note managed-log and Gap Note entries with their written stamps, plus exclusion counts. Legacy Schedule entries keep their uncapped transition date. | The cap at Bob's day, deduplication across notes, frecency scores, and recency ranks. |
 | `reconcile-facts` | 1 | Namespace prefix plus the raw Tasks settings bytes (not just the parsed filter) | The reconcile captured read-set. Archive notes loaded on demand after the initial scan keep their direct parse path. | Per-note task lines plus the pomodoro theme and root-area hue inputs derived from the same captured bytes. | Dependency assembly, schedule judgments, journal folding, edits, and reports. |
 
 `stats` and `periods` use no vault-cache namespace. They run a parallel
@@ -71,7 +72,8 @@ Callers pick one entrypoint:
   must not persist, including `bob __complete`. A warm envelope may be reused; a miss is
   parsed in memory and never written. `capture-complete` uses the writable lenient
   loader for `dependency-task-facts` and `wikilink-facts` and is each namespace's
-  populating reader.
+  populating reader. `log-recall-facts` is filled by `capture-complete` and
+  `bob logs list`.
 - **Captured-bytes** (`load_namespace_captured`): used by reconcile. The caller already
   holds the exact bytes its read-set preflight will check. The cache never re-reads file
   contents. A hit reuses facts whose stored content digest matches those bytes; a miss
@@ -108,7 +110,8 @@ for the cache: it may reuse a warm envelope but never creates directories or wri
 
 Set `BOB_NO_CACHE=1` to bypass cache reads, writes, directory setup, and cleanup. The
 inventory, parser, and post-load calculations still run. This variable controls the
-shared vault fact cache; it does not disable OAuth, script, or other application state.
+shared vault fact cache and [Log Recall's 30-second catalog](../log-recall.md#catalog-sources);
+it does not disable OAuth, script, or other application state.
 See [the configuration reference](../reference/configuration.md).
 
 ## Measured limitations

@@ -1,5 +1,6 @@
-use std::{ffi::OsString, path::PathBuf, time::SystemTime};
+use std::{ffi::OsString, path::PathBuf};
 
+use chrono::{NaiveDate, NaiveDateTime};
 use clap::{
     builder::OsStringValueParser, Arg, ArgAction, ArgMatches,
     Command as ClapCommand,
@@ -200,6 +201,7 @@ fn print_human(
     limit: usize,
 ) {
     let styler = Styler::detect();
+    let now = bob_env::current_datetime();
     for (index, kind) in kinds.iter().copied().enumerate() {
         if index > 0 {
             println!();
@@ -212,7 +214,7 @@ fn print_human(
             catalog.phrases_for(kind).len()
         );
         for row in ranked.iter().take(limit) {
-            let age = format_age(&row.phrase.last_used, SystemTime::now());
+            let age = format_age(&row.phrase.last_used, now);
             let phrase = highlight(&row.phrase.text, query, &styler);
             println!("  {:>4}×  {:<10}  {}", row.phrase.uses, age, phrase);
         }
@@ -246,9 +248,8 @@ fn print_human(
     }
 }
 
-fn format_age(last_used: &str, now: SystemTime) -> String {
-    let now: chrono::DateTime<chrono::Local> = now.into();
-    let date = chrono::NaiveDate::parse_from_str(
+fn format_age(last_used: &str, now: NaiveDateTime) -> String {
+    let date = NaiveDate::parse_from_str(
         &last_used[..10.min(last_used.len())],
         "%Y-%m-%d",
     )
@@ -256,16 +257,12 @@ fn format_age(last_used: &str, now: SystemTime) -> String {
     let Some(date) = date else {
         return "unknown".into();
     };
-    let days = now.date_naive().signed_duration_since(date).num_days();
+    let days = now.date().signed_duration_since(date).num_days();
     if last_used.len() > 10
         && let Ok(used) =
-            chrono::NaiveDateTime::parse_from_str(last_used, "%Y-%m-%d %H:%M")
+            NaiveDateTime::parse_from_str(last_used, "%Y-%m-%d %H:%M")
     {
-        let hours = now
-            .naive_local()
-            .signed_duration_since(used)
-            .num_hours()
-            .max(0);
+        let hours = now.signed_duration_since(used).num_hours().max(0);
         if hours < 1 {
             return "now".into();
         }
@@ -306,7 +303,6 @@ fn highlight(text: &str, query: Option<&str>, styler: &Styler) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::NaiveDate;
 
     #[test]
     fn one_kind_selection_preserves_canonical_order_and_repeated_kinds() {
@@ -340,11 +336,7 @@ mod tests {
         let now = NaiveDate::from_ymd_opt(2026, 11, 28)
             .unwrap()
             .and_hms_opt(14, 32, 0)
-            .unwrap()
-            .and_local_timezone(chrono::Local)
-            .single()
             .unwrap();
-        let now: SystemTime = now.into();
         assert_eq!(format_age("2026-11-28 08:32", now), "6h ago");
         assert_eq!(format_age("2026-11-28 14:00", now), "now");
         assert_eq!(format_age("2026-11-27", now), "yesterday");

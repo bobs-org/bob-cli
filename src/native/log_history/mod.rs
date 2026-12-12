@@ -13,6 +13,7 @@ mod cli;
 mod parse;
 mod rank;
 mod scan;
+mod snapshot;
 
 #[cfg(test)]
 mod tests;
@@ -159,7 +160,16 @@ pub(crate) fn load(
     vault: &Path,
     max_age: Option<Duration>,
 ) -> io::Result<LogCatalog> {
-    scan::load(vault, max_age)
+    scan::load(vault, max_age, scan::CacheAccess::ReadWrite)
+}
+
+/// Load a catalog for a caller that must leave Bob's cache files alone, such
+/// as shell completion. It still reuses whatever is already cached.
+pub(crate) fn load_read_only(
+    vault: &Path,
+    max_age: Option<Duration>,
+) -> io::Result<LogCatalog> {
+    scan::load(vault, max_age, scan::CacheAccess::ReadOnly)
 }
 
 /// Normalize a Work Log summary for exact-key comparison.

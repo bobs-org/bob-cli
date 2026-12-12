@@ -22,24 +22,55 @@ pub(crate) struct LogUse {
     pub(crate) last_used: String,
     /// Lexically sortable at the precision of this log kind.
     pub(crate) sort_key: String,
+    /// The date of a legacy Schedule entry, which records when the task moves
+    /// rather than when the entry was written. It can lie in the future, so
+    /// [`LogUse::as_of`] caps it at Bob's day after the facts load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) transition_date: Option<NaiveDate>,
 }
 
+impl LogUse {
+    /// This use as Bob's day `today` sees it.
+    pub(crate) fn as_of(mut self, today: NaiveDate) -> Self {
+        if self.transition_date.is_some_and(|date| date > today) {
+            self.last_used = format_date(today);
+            self.sort_key = midnight(&self.last_used);
+        }
+        self
+    }
+}
+
+/// Facts read from one note alone. They name no current day, so the shared
+/// vault cache can keep them until the note changes.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub(crate) struct NoteScan {
     pub(crate) uses: Vec<LogUse>,
     pub(crate) excluded: BTreeMap<LogKind, Excluded>,
-    pub(crate) warnings: Vec<String>,
+}
+
+impl NoteScan {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.uses.is_empty() && self.excluded.is_empty()
+    }
 }
 
 pub(crate) fn scan_note(
     contents: &str,
-    today: NaiveDate,
     daily_date: Option<NaiveDate>,
 ) -> NoteScan {
+    scan_note_counted(contents, daily_date).0
+}
+
+/// [`scan_note`] plus how many parent lookups it made, for the scaling guard.
+pub(super) fn scan_note_counted(
+    contents: &str,
+    daily_date: Option<NaiveDate>,
+) -> (NoteScan, usize) {
     let spans = capture::line_spans(contents);
     let lines = spans.iter().map(|line| line.text).collect::<Vec<_>>();
     let fenced = markdown::fenced_lines(&lines, 0..lines.len());
     let mut scan = NoteScan::default();
+    let mut parent_lookups = 0;
     if let Some(date) = daily_date {
         scan_gap_rows(&mut scan, contents, date);
     }
@@ -50,20 +81,28 @@ pub(crate) fn scan_note(
         let Some(kind) = marker_kind(spans[marker_index].text) else {
             continue;
         };
+        let marker_indent =
+            capture::leading_spaces_or_tabs_len(spans[marker_index].text);
         for child_index in marker_index + 1..spans.len() {
+            let child = spans[child_index].text;
+            let Some(body) = capture::list_item_body(child) else {
+                continue;
+            };
+            // A list item no deeper than the marker is a nearer parent for
+            // every later line, so the marker has no more direct children.
+            if capture::leading_spaces_or_tabs_len(child) <= marker_indent {
+                break;
+            }
+            if fenced.contains(&child_index) {
+                continue;
+            }
+            parent_lookups += 1;
             if capture::nearest_shallower_list_item_parent(&spans, child_index)
                 != Some(marker_index)
             {
                 continue;
             }
-            if fenced.contains(&child_index) {
-                continue;
-            }
-            let Some(body) = capture::list_item_body(spans[child_index].text)
-            else {
-                continue;
-            };
-            match parse_entry(kind, body, today) {
+            match parse_entry(kind, body) {
                 Ok(Some(entry)) => scan.uses.push(entry),
                 Ok(None) => {}
                 Err(EntryReject::Machine) => {
@@ -81,10 +120,7 @@ pub(crate) fn scan_note(
             }
         }
     }
-    if !scan.warnings.is_empty() {
-        scan.warnings.truncate(8);
-    }
-    scan
+    (scan, parent_lookups)
 }
 
 /// Scan the `## Gaps` rows of one canonical daily note dated `date`.
@@ -141,6 +177,7 @@ fn scan_gap_rows(scan: &mut NoteScan, contents: &str, date: NaiveDate) {
                 key,
                 last_used: stamp.clone(),
                 sort_key: stamp,
+                transition_date: None,
             });
         }
     }
@@ -169,7 +206,6 @@ enum EntryReject {
 fn parse_entry(
     kind: LogKind,
     entry: &str,
-    today: NaiveDate,
 ) -> Result<Option<LogUse>, EntryReject> {
     let Some((stamp_text, raw_body)) = entry
         .strip_prefix('*')
@@ -193,8 +229,12 @@ fn parse_entry(
     if body.chars().count() > 200 {
         return Err(EntryReject::TooLong);
     }
-    let (stamp, last_used, sort_key) =
-        parse_stamp(kind, stamp_text, today).ok_or(EntryReject::Unparsed)?;
+    let EntryTime {
+        stamp,
+        last_used,
+        sort_key,
+        transition_date,
+    } = parse_stamp(kind, stamp_text).ok_or(EntryReject::Unparsed)?;
     let key = rank::normalize(&body);
     if key.is_empty() {
         return Err(EntryReject::Blank);
@@ -206,14 +246,18 @@ fn parse_entry(
         key,
         last_used,
         sort_key,
+        transition_date,
     }))
 }
 
-fn parse_stamp(
-    kind: LogKind,
-    stamp: &str,
-    today: NaiveDate,
-) -> Option<(String, String, String)> {
+struct EntryTime {
+    stamp: String,
+    last_used: String,
+    sort_key: String,
+    transition_date: Option<NaiveDate>,
+}
+
+fn parse_stamp(kind: LogKind, stamp: &str) -> Option<EntryTime> {
     match kind {
         // Gap rows carry no `*STAMP* —` lead; their stamp is the note's date
         // plus the pin, built by `scan_gap_rows`, so this path never runs.
@@ -227,9 +271,14 @@ fn parse_stamp(
             };
             let sort_key = match time {
                 Some(_) => last_used.clone(),
-                None => format!("{date_text} 00:00"),
+                None => midnight(&date_text),
             };
-            Some((last_used.clone(), last_used, sort_key))
+            Some(EntryTime {
+                stamp: last_used.clone(),
+                last_used,
+                sort_key,
+                transition_date: None,
+            })
         }
         LogKind::Schedule => {
             let lead = split_schedule_log_lead(stamp)?;
@@ -238,21 +287,26 @@ fn parse_stamp(
                 let time = time?;
                 let value =
                     format!("{} {}", format_date(date), time.format("%H:%M"));
-                Some((value.clone(), value.clone(), value))
+                Some(EntryTime {
+                    stamp: value.clone(),
+                    last_used: value.clone(),
+                    sort_key: value,
+                    transition_date: None,
+                })
             } else {
                 let first = lead.from.or(lead.to)?;
                 let first = parse_date(first)?;
                 let date = match lead.from.zip(lead.to) {
                     Some((_, to)) => first.min(parse_date(to)?),
                     None => first,
-                }
-                .min(today);
+                };
                 let value = format_date(date);
-                Some((
-                    stamp.to_string(),
-                    value.clone(),
-                    format!("{value} 00:00"),
-                ))
+                Some(EntryTime {
+                    stamp: stamp.to_string(),
+                    sort_key: midnight(&value),
+                    last_used: value,
+                    transition_date: Some(date),
+                })
             }
         }
     }
@@ -264,6 +318,10 @@ fn parse_date(text: &str) -> Option<NaiveDate> {
 
 fn format_date(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
+}
+
+fn midnight(date: &str) -> String {
+    format!("{date} 00:00")
 }
 
 fn collapse_whitespace(text: &str) -> String {

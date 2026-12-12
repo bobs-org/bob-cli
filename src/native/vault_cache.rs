@@ -76,6 +76,11 @@ pub(crate) fn inventory(
     Ok(paths)
 }
 
+/// Whether `BOB_NO_CACHE=1` asks this command to leave cache files alone.
+pub(crate) fn bypassed() -> bool {
+    bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1")
+}
+
 pub(crate) fn markdown_file(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
@@ -226,8 +231,7 @@ where
         ));
     }
 
-    let bypass = bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1");
-    if bypass {
+    if bypassed() {
         return Ok(parse_inventory_lenient(vault, paths, &mut parse));
     }
 
@@ -425,7 +429,7 @@ where
         ));
     }
 
-    if bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1") {
+    if bypassed() {
         let mut output = BTreeMap::new();
         for (path, relative, bytes) in captured {
             let facts = parse(path, relative, bytes)?;
@@ -568,8 +572,7 @@ where
         ));
     }
 
-    let bypass = bob_env::var("BOB_NO_CACHE").is_ok_and(|value| value == "1");
-    if bypass {
+    if bypassed() {
         return parse_inventory(vault, paths, parse);
     }
 
@@ -911,14 +914,15 @@ fn serialize_count() -> usize {
     SERIALIZE_COUNT.with(std::cell::Cell::get)
 }
 
+/// The running executable, so another build never reuses stored results.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct BuildIdentity {
+pub(crate) struct BuildIdentity {
     executable: String,
     fingerprint: Fingerprint,
 }
 
 impl BuildIdentity {
-    fn current() -> Option<Self> {
+    pub(crate) fn current() -> Option<Self> {
         let executable =
             fs::canonicalize(std::env::current_exe().ok()?).ok()?;
         let fingerprint = Fingerprint::from_path(&executable)?;
@@ -1034,15 +1038,27 @@ fn persist(
             set_private_directory_permissions(app_cache_dir);
         }
     }
-    sweep_stale_temps(cache_root, namespace);
+    replace_private_file(cache_root, cache_path, namespace, bytes);
+}
+
+/// Atomically replace one private cache file in an existing directory.
+/// Failures leave the previous file in place. `name` labels the temporary
+/// files, whose abandoned copies are swept first.
+pub(crate) fn replace_private_file(
+    directory: &Path,
+    path: &Path,
+    name: &str,
+    bytes: &[u8],
+) {
+    sweep_stale_temps(directory, name);
 
     for attempt in 0..8_u8 {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
-        let temp_path = cache_root.join(format!(
-            ".{namespace}.tmp-{}-{unique}-{attempt}",
+        let temp_path = directory.join(format!(
+            ".{name}.tmp-{}-{unique}-{attempt}",
             std::process::id()
         ));
         let mut options = OpenOptions::new();
@@ -1057,7 +1073,7 @@ fn persist(
         }
         set_private_file_permissions(&file);
         drop(file);
-        if fs::rename(&temp_path, cache_path).is_ok() {
+        if fs::rename(&temp_path, path).is_ok() {
             return;
         }
         let _ = fs::remove_file(&temp_path);
@@ -1088,13 +1104,13 @@ fn sweep_stale_temps(cache_root: &Path, namespace: &str) {
 }
 
 #[cfg(unix)]
-fn set_private_directory_permissions(path: &Path) {
+pub(crate) fn set_private_directory_permissions(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
     let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
 }
 
 #[cfg(not(unix))]
-fn set_private_directory_permissions(_path: &Path) {}
+pub(crate) fn set_private_directory_permissions(_path: &Path) {}
 
 #[cfg(unix)]
 fn set_private_file_mode(options: &mut OpenOptions) {

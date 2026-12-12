@@ -52,14 +52,24 @@ reasons `Deleted in Google Calendar`, `Declined in Google Calendar`, and
 The Rust writer registry test exercises formatter samples and checks that known
 managed-log writer call sites are registered.
 
-Every `bob logs list` call walks and stats the vault. A per-note `(mtime_ns,
-size)` cache keeps unchanged-note parsing cheap; there is no CLI snapshot TTL, so
-a just-written entry appears on the next call. Keystroke-driven callers may reuse
-a scan up to 30 seconds.
+Every `bob logs list` call walks and stats the vault, and the [vault fact
+cache](develop/vault-cache.md) keeps unchanged notes cheap. There is no CLI
+snapshot TTL, so a just-written entry appears on the next call.
+Keystroke-driven callers may reuse a finished catalog for up to 30 seconds,
+but never one from an earlier Bob day or from another build of Bob.
 
-Catalog reads leave vault files unchanged. Cache writes and temporary-file
-cleanup are skipped while the same process holds the vault maintenance lock;
-the scan still returns its result.
+Today, scores, and ages all come from Bob's clock: the configured `timezone`,
+or `BOB_NOW` when it is set. Cached note facts hold no current day, so the cap
+on a legacy Schedule entry moves at midnight without a note edit.
+
+Catalog reads leave vault files unchanged. `BOB_NO_CACHE=1` neither reads nor
+writes cached facts or the 30-second catalog. Shell completion reads both and
+writes neither. Cache writes and cleanup are also skipped while the same
+process holds the vault maintenance lock; the scan still returns its result.
+
+The 30-second catalogs live in `log-history/` under Bob's cache directory. Each
+write removes those older than ten minutes, along with the
+`catalog-v<N>-<hash>.json` files that earlier versions of Bob left there.
 
 ## `bob logs list`
 
