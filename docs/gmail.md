@@ -688,6 +688,35 @@ left out of the threads. The footer reports `N Gmail links waiting · M gone`
 once `link` has something to count; it stays absent while both are zero, so it
 never claims zero links.
 
+Add `-r|--remote` to compare each displayed thread's current Gmail message
+count with its saved note; the table shows `+N new`, and JSON adds
+`new_messages`. This option makes one Gmail thread read per displayed row and
+uses only its message identities. It is uncached so the count is current.
+
+One thread that Gmail cannot return does not hide the others. Its row stays in
+the list with the reason beside its saved count, such as `3 (not found)` for a
+thread deleted in Gmail, and one line under the table counts the failures by
+reason. With `-r`, every JSON thread carries `remote_error`: `null` after a
+good read, otherwise `{kind, message}` with `new_messages: null`, so a count
+that was not read is never shown as zero.
+
+| `kind` | Table mark | Meaning |
+| --- | --- | --- |
+| `not_found` | `not found` | Gmail has no such thread |
+| `unresolvable` | `wrong thread` | Gmail returned a different thread |
+| `bad_json` | `bad response` | gog's answer was malformed |
+| `timeout` | `timed out` | The read ran out of time |
+| `rate_limited` | `rate limited` | Gmail throttled Bob; the rows after it are marked the same way without another request |
+| `transient` | `Gmail error` | Gmail had a temporary failure |
+| `network` | `no connection` | gog could not reach Google |
+| `gog` | `gog error` | gog failed for a reason Bob does not recognize |
+
+The list succeeds (`ok: true`, exit 0) when at least one displayed thread was
+read. When none was, the rows still print, `diagnostics` carries
+`remote_counts_unavailable`, `ok` is `false`, and the exit status is 1. A
+missing or old gog, a setup problem, or a sign-in failure is not about one
+thread: it fails the whole command with no rows.
+
 ## Link
 
 `bob gmail link NOTE...` scans the named notes for Gmail URLs, saves each
@@ -718,11 +747,6 @@ scans the whole vault instead: mail notes, `_generated/`, `_conflicts/`,
   needs-review entries, failures, and warnings. `-q` prints only failures.
 - `gmail.writer` blocks writes on other hosts; dry-run remains available
   there. `link` needs at least one NOTE or `-a`.
-
-Add `-r|--remote` to compare each displayed thread's current Gmail message
-count with its saved note; the table shows `+N new`, and JSON adds
-`new_messages`. This option makes one Gmail thread read per displayed row and
-uses only its message identities. It is uncached so the count is current.
 
 ## Search
 

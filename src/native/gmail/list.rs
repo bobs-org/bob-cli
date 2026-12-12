@@ -54,8 +54,47 @@ struct ListRow {
     entry: MailIndexEntry,
     updated: Option<DateTime<FixedOffset>>,
     backlinks: usize,
-    new_messages: Option<usize>,
+    /// The live Gmail read for `--remote`; `None` for an offline listing.
+    remote: Option<Result<usize, RemoteError>>,
     archive_receipts: Option<Vec<ArchiveReceiptView>>,
+}
+
+/// Why one thread's live count could not be read. The message is Bob's own
+/// fixed text from the gog boundary, never gog output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteError {
+    kind: String,
+    message: String,
+}
+
+impl RemoteError {
+    /// Keep a failure that says nothing about the other threads. A missing
+    /// or old gog, setup, sign-in, and any kind not named here come back as
+    /// the error for the whole command.
+    fn for_thread(error: GmailError) -> Result<Self, GmailError> {
+        match error.kind() {
+            "not_found" | "unresolvable" | "bad_json" | "timeout"
+            | "rate_limited" | "transient" | "network" | "gog" => Ok(Self {
+                kind: error.kind().to_string(),
+                message: error.message().to_string(),
+            }),
+            _ => Err(error),
+        }
+    }
+
+    /// The table's short mark for this failure.
+    fn mark(&self) -> &'static str {
+        match self.kind.as_str() {
+            "not_found" => "not found",
+            "unresolvable" => "wrong thread",
+            "bad_json" => "bad response",
+            "timeout" => "timed out",
+            "rate_limited" => "rate limited",
+            "transient" => "Gmail error",
+            "network" => "no connection",
+            _ => "gog error",
+        }
+    }
 }
 
 struct ListReport {
@@ -66,7 +105,8 @@ struct ListReport {
     skipped_malformed: usize,
     /// Waiting/gone footer folded by the `gmail-link` phase.
     footer: Option<String>,
-    receipt_diagnostics: Vec<ListDiagnostic>,
+    /// Problems that make the whole report `ok: false`.
+    diagnostics: Vec<ListDiagnostic>,
 }
 
 struct ListDiagnostic {
@@ -80,7 +120,7 @@ pub(crate) fn run(args: &ListArgs) -> i32 {
     match report(args) {
         Ok(report) => {
             print_report(args, &report);
-            if report.receipt_diagnostics.is_empty() {
+            if report.diagnostics.is_empty() {
                 0
             } else {
                 1
@@ -111,7 +151,7 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
     let (index, backlinks, footer) =
         scan_list_notes(&vault, folder, config.link_label())?;
     let mut rows = sorted_rows(&index, config.account(), &backlinks);
-    let mut receipt_diagnostics = Vec::new();
+    let mut diagnostics = Vec::new();
     if args.format.is_json() {
         let projection: Option<ListReceiptProjection> =
             match ArchiveJournal::load(&vault) {
@@ -122,7 +162,7 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
                         config.account(),
                     )
                     .or_else(|| {
-                        receipt_diagnostics.push(ListDiagnostic {
+                        diagnostics.push(ListDiagnostic {
                             kind: "archive_receipts_unavailable",
                             message: "Gmail archive receipt data is unsafe for this account scope.",
                         });
@@ -130,7 +170,7 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
                     })
                 }
                 Err(_) => {
-                    receipt_diagnostics.push(ListDiagnostic {
+                    diagnostics.push(ListDiagnostic {
                         kind: "archive_receipts_unavailable",
                         message: "Gmail archive receipt journal could not be read.",
                     });
@@ -162,14 +202,12 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
             config.timeout(),
         )?;
         gog.require_version()?;
-        for row in &mut rows {
-            let live = search_peek::remote_message_count(
-                &gog,
-                &row.entry.account,
-                &row.entry.thread_id,
-            )?;
-            row.new_messages =
-                Some(live.saturating_sub(row.entry.messages as usize));
+        read_remote_counts(&gog, &mut rows)?;
+        if !rows.is_empty() && remote_errors(&rows).count() == rows.len() {
+            diagnostics.push(ListDiagnostic {
+                kind: "remote_counts_unavailable",
+                message: "No displayed thread could be read from Gmail.",
+            });
         }
     }
     Ok(ListReport {
@@ -179,8 +217,72 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
         duplicates: index.duplicates.clone(),
         skipped_malformed: index.skipped_malformed,
         footer,
-        receipt_diagnostics,
+        diagnostics,
     })
+}
+
+/// Read each row's live count, keeping a failed thread's error on its own
+/// row. After a rate limit, the remaining rows carry the same error without
+/// another Gmail request.
+fn read_remote_counts(
+    gog: &Gog,
+    rows: &mut [ListRow],
+) -> Result<(), GmailError> {
+    let mut rate_limit: Option<RemoteError> = None;
+    for row in rows {
+        if let Some(error) = &rate_limit {
+            row.remote = Some(Err(error.clone()));
+            continue;
+        }
+        let live = search_peek::remote_message_count(
+            gog,
+            &row.entry.account,
+            &row.entry.thread_id,
+        );
+        row.remote = Some(match live {
+            Ok(live) => Ok(live.saturating_sub(row.entry.messages as usize)),
+            Err(error) => {
+                let error = RemoteError::for_thread(error)?;
+                if error.kind == "rate_limited" {
+                    rate_limit = Some(error.clone());
+                }
+                Err(error)
+            }
+        });
+    }
+    Ok(())
+}
+
+fn remote_errors(rows: &[ListRow]) -> impl Iterator<Item = &RemoteError> {
+    rows.iter()
+        .filter_map(|row| row.remote.as_ref()?.as_ref().err())
+}
+
+/// One line counting the threads whose live count could not be read, by
+/// reason in first-seen order. `None` when every read worked.
+fn remote_summary(rows: &[ListRow]) -> Option<String> {
+    let mut reasons: Vec<(&str, usize)> = Vec::new();
+    for error in remote_errors(rows) {
+        let mark = error.mark();
+        match reasons.iter_mut().find(|(seen, _)| *seen == mark) {
+            Some((_, count)) => *count += 1,
+            None => reasons.push((mark, 1)),
+        }
+    }
+    if reasons.is_empty() {
+        return None;
+    }
+    let failed: usize = reasons.iter().map(|(_, count)| count).sum();
+    let reasons: Vec<String> = reasons
+        .iter()
+        .map(|(mark, count)| format!("{count} {mark}"))
+        .collect();
+    Some(format!(
+        "could not read {failed} of {} thread{} from Gmail: {}",
+        rows.len(),
+        if rows.len() == 1 { "" } else { "s" },
+        reasons.join(", ")
+    ))
 }
 
 pub(crate) const GMAIL_LIST_NAMESPACE: &str = "gmail-list-facts";
@@ -653,7 +755,7 @@ fn sorted_rows(
                 entry: entry.clone(),
                 updated,
                 backlinks: count,
-                new_messages: None,
+                remote: None,
                 archive_receipts: None,
             }
         })
@@ -940,7 +1042,7 @@ fn print_report(args: &ListArgs, report: &ListReport) {
     if args.format.is_json() {
         let mut document = json!({
             "schema_version": 1,
-            "ok": report.receipt_diagnostics.is_empty(),
+            "ok": report.diagnostics.is_empty(),
             "total": report.total,
             "shown": report.rows.len(),
             "truncated": report.truncated,
@@ -963,8 +1065,12 @@ fn print_report(args: &ListArgs, report: &ListReport) {
                         receipts.iter().map(archive_receipt_json).collect::<Vec<_>>()
                     }),
                 });
-                if args.remote {
-                    thread["new_messages"] = json!(row.new_messages.unwrap_or_default());
+                if let Some(remote) = &row.remote {
+                    thread["new_messages"] = json!(remote.as_ref().ok());
+                    thread["remote_error"] = json!(remote.as_ref().err().map(|error| json!({
+                        "kind": error.kind,
+                        "message": error.message,
+                    })));
                 }
                 thread
             }).collect::<Vec<_>>(),
@@ -974,7 +1080,7 @@ fn print_report(args: &ListArgs, report: &ListReport) {
                 "paths": paths,
             })).collect::<Vec<_>>(),
             "skipped_malformed": report.skipped_malformed,
-            "diagnostics": report.receipt_diagnostics.iter().map(|diagnostic| json!({
+            "diagnostics": report.diagnostics.iter().map(|diagnostic| json!({
                 "kind": diagnostic.kind,
                 "message": diagnostic.message,
             })).collect::<Vec<_>>(),
@@ -1000,9 +1106,12 @@ fn print_report(args: &ListArgs, report: &ListReport) {
                     display_date(row),
                     row.entry.title.clone(),
                     row.entry.who.clone(),
-                    match row.new_messages {
-                        Some(new) if new > 0 => {
+                    match &row.remote {
+                        Some(Ok(new)) if *new > 0 => {
                             format!("{} (+{new} new)", row.entry.messages)
+                        }
+                        Some(Err(error)) => {
+                            format!("{} ({})", row.entry.messages, error.mark())
                         }
                         _ => row.entry.messages.to_string(),
                     },
@@ -1030,12 +1139,21 @@ fn print_report(args: &ListArgs, report: &ListReport) {
                     .join("  ")
             )
         );
-        for row in &rows {
+        for (row, source) in rows.iter().zip(&report.rows) {
+            let failed = matches!(source.remote, Some(Err(_)));
             println!(
                 "{}",
                 row.iter()
                     .zip(widths.iter())
-                    .map(|(cell, width)| style::pad_right(cell, *width))
+                    .enumerate()
+                    .map(|(column, (cell, width))| {
+                        let cell = style::pad_right(cell, *width);
+                        if failed && headers[column] == "messages" {
+                            styler.yellow(&cell)
+                        } else {
+                            cell
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("  ")
             );
@@ -1049,6 +1167,9 @@ fn print_report(args: &ListArgs, report: &ListReport) {
                     report.total
                 ))
             );
+        }
+        if let Some(summary) = remote_summary(&report.rows) {
+            println!("{}", styler.yellow(&summary));
         }
     }
     for (account, thread, paths) in &report.duplicates {
