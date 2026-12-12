@@ -3608,6 +3608,42 @@ fn list_section_bullet_editor_view(
     }
 }
 
+/// A lone `@notebook` header with no bullet text yet. The route is complete
+/// and only the note is missing, so the editor reports that next step
+/// instead of a problem. Strict capture keeps refusing the draft, because
+/// there is nothing to write.
+fn lone_header_editor_view(
+    item: &CaptureItem<'_>,
+    list: &super::model::ListContext,
+    info: &NotebookRouteInfo,
+) -> NotebookEditorView {
+    let header_len = item
+        .source
+        .get(list.header_start..list.header_end)
+        .map_or(list.header_end - list.header_start, |header| {
+            header.trim_end().len()
+        });
+    NotebookEditorView {
+        mode: EditorMode::NotebookNote,
+        body: String::new(),
+        route: list.route.clone(),
+        section: None,
+        block_id: None,
+        needs: vec![Need::NotebookNote],
+        spans: vec![Span {
+            start: list.header_start,
+            end: list.header_start + header_len,
+            kind: SpanKind::NotebookRoute,
+            project_note: None,
+            title: Some(info.title.clone()),
+            key: info.owner.clone(),
+            section_action: None,
+        }],
+        diagnostics: Vec::new(),
+        sub_bullets: Vec::new(),
+    }
+}
+
 pub(crate) fn editor_view_for_item(
     item: &CaptureItem<'_>,
     options: &EditorParseOptions<'_>,
@@ -3642,12 +3678,20 @@ pub(crate) fn editor_view_for_item(
         let owner = info.owner.as_deref();
         let header_range = (list.header_start, list.header_end);
         if list.count == 0 && list.kind == super::model::ListKind::Tasks {
-            return Some(notebook_editor_error(
-                list.route.clone(),
-                "notebook_holds_no_tasks",
-                super::line::notebook_holds_no_tasks_error(&list.route, owner),
-                Some(header_range),
-            ));
+            // Ownerless lines are stray content, not a header awaiting its
+            // note: strict capture refuses them, so never call them clean.
+            if list.ownerless {
+                return Some(notebook_editor_error(
+                    list.route.clone(),
+                    "notebook_holds_no_tasks",
+                    super::line::notebook_holds_no_tasks_error(
+                        &list.route,
+                        owner,
+                    ),
+                    Some(header_range),
+                ));
+            }
+            return Some(lone_header_editor_view(item, list, info));
         }
         if list.has_section_hash && list.section.is_none() {
             let hash = item

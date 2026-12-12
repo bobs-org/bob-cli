@@ -409,6 +409,35 @@ fn notebook_prefix_expands_with_overtype() {
 }
 
 #[test]
+fn lone_notebook_header_expands_wherever_it_sits_in_the_draft() {
+    // The expanded header's next step is its note, so nothing after or
+    // before it may stop the expansion.
+    let vault = ScopeVault::expanding("bob-cli-scope-expand-notebook-lone");
+    for (raw, cursor, after) in [
+        ("@2py", 4, "@python"),
+        ("@2py\n", 4, "@python\n"),
+        ("@2py\n- ", 4, "@python\n- "),
+        ("@2py\n\nNext task @body", 4, "@python\n\nNext task @body"),
+        (
+            "First task @body\n\n@2py",
+            22,
+            "First task @body\n\n@python",
+        ),
+    ] {
+        let value = vault.complete(raw, cursor);
+        let notebook = expanded(&value);
+        assert_eq!(notebook.route, "python", "{raw:?}");
+        assert_eq!(apply(raw, &value, &notebook.replacement), after);
+    }
+
+    // A task row under the header still cannot land on a notebook.
+    for raw in ["@2py\n- [ ] task", "@2py\n- [ ] "] {
+        let value = vault.complete(raw, 4);
+        assert!(value.auto_apply.is_none(), "{raw:?}: {value:?}");
+    }
+}
+
+#[test]
 fn notebook_segment_match_overtypes_the_rest_of_its_segment() {
     // A notebook row has no continuation, so a segment match absorbs the
     // stem letters after the matched segment prefix, just as a stem

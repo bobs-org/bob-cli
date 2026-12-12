@@ -111,6 +111,13 @@ seeds whole-bold first-level bullets as verbatim `##` sections and
 top region in source order), updates
 owner catalogs, and lets later same-draft notes use the new route. Plain uppercase section bullets remain ordinary content and do not create
 sections. The body stays opaque to task-marker parsing.
+
+A lone `@notes` header is waiting for its first note, not an error.
+`bob capture-parse` reports it as `notebook_note` with
+`needs: ["notebook_note"]` and no diagnostic, with or without blank lines or
+an empty `- ` bullet below it. `bob capture` still refuses it with
+`notebook_holds_no_tasks` and writes nothing until you type a note.
+
 `bob capture` writes these modes through the guarded
 capture transaction: top-level and section notes append after the last note
 in the target region (exact title or whole-slug match; duplicate headings

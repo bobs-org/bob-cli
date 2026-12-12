@@ -557,6 +557,68 @@ fn test_capture_parse_uses_shared_notebook_wire_span_labels() {
 }
 
 #[test]
+fn test_lone_notebook_header_parses_as_a_pending_note_and_never_captures() {
+    let temp = TempDir::new("bob-cli-capture-notebook-lone-header");
+    let vault = vault_with_notebook(&temp);
+    let before = snapshot_vault(&vault);
+
+    for draft in ["@dev_tools", "@dev_tools\n", "@dev_tools\n- "] {
+        let output = run_capture_parse(&vault, draft);
+        assert_success(&output);
+        let json: Value = serde_json::from_str(stdout(&output).trim())
+            .expect("capture-parse JSON");
+        assert_eq!(json["mode"], "notebook_note", "{draft:?}: {json}");
+        assert_eq!(
+            json["needs"],
+            serde_json::json!(["notebook_note"]),
+            "{draft:?}: {json}"
+        );
+        assert_eq!(json["diagnostics"], serde_json::json!([]), "{json}");
+        assert_eq!(
+            json["spans"],
+            serde_json::json!([{
+                "start": 0,
+                "end": 10,
+                "kind": "route",
+                "notebook": true,
+                "title": "Developer tools",
+                "key": "dev"
+            }]),
+            "{draft:?}: {json}"
+        );
+        let list = serde_json::json!({
+            "kind": "tasks",
+            "route": "dev_tools",
+            "section": null,
+            "header_line": 1,
+            "position": 0,
+            "count": 0
+        });
+        assert_eq!(json["list"], list, "{draft:?}: {json}");
+        assert_eq!(json["items"][0]["list"], list, "{draft:?}: {json}");
+        assert_eq!(
+            json["items"][0]["needs"],
+            serde_json::json!(["notebook_note"]),
+            "{draft:?}: {json}"
+        );
+
+        for write in [false, true] {
+            let output = run_capture(&vault, draft, &[], write);
+            assert_eq!(
+                output.status.code(),
+                Some(2),
+                "{draft:?}: {}",
+                format_output(&output)
+            );
+            let json: Value = serde_json::from_str(stdout(&output).trim())
+                .expect("capture refusal JSON");
+            assert_eq!(json["code"], "notebook_holds_no_tasks", "{json}");
+            assert_eq!(snapshot_vault(&vault), before, "{draft:?}");
+        }
+    }
+}
+
+#[test]
 fn test_notebook_checkbox_guard_covers_generated_authored_and_clip_rows() {
     let temp = TempDir::new("bob-cli-notebook-checkbox-guard");
     let vault = vault_with_notebook(&temp);

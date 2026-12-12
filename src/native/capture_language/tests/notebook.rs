@@ -388,9 +388,78 @@ fn notebook_section_list_inherits_the_header_section() {
 }
 
 #[test]
-fn empty_unsectioned_notebook_list_holds_no_tasks() {
-    assert_code("@dev", "notebook_holds_no_tasks");
-    assert_code("@dev\n- ", "notebook_holds_no_tasks");
+fn lone_notebook_header_needs_its_note_but_never_captures() {
+    for raw in [
+        "@dev",
+        "@dev ",
+        "@dev\n",
+        "@dev\n\n",
+        "@dev\n-",
+        "@dev\n- ",
+        "@dev\n- \n- ",
+    ] {
+        // Strict capture still refuses: there is nothing to write.
+        assert_eq!(draft_code(raw), "notebook_holds_no_tasks", "{raw:?}");
+
+        let parse = editor_full(raw);
+        assert!(parse.diagnostics.is_empty(), "{raw:?}: {parse:?}");
+        assert_eq!(parse.items.len(), 1, "{raw:?}: {parse:?}");
+        let item = &parse.items[0];
+        assert_eq!(item.mode, EditorMode::NotebookNote, "{raw:?}");
+        assert_eq!(item.needs, vec![Need::NotebookNote], "{raw:?}");
+        assert!(item.diagnostics.is_empty(), "{raw:?}: {item:?}");
+        assert_eq!(item.route.as_deref(), Some("dev"), "{raw:?}");
+        assert_eq!(item.section, None, "{raw:?}");
+        assert_eq!(item.body, "", "{raw:?}");
+        let list = item.list.as_ref().expect("list context");
+        assert_eq!(list.kind, ListKind::Tasks, "{raw:?}");
+        assert_eq!((list.position, list.count), (0, 0), "{raw:?}");
+        let [span] = item.spans.as_slice() else {
+            panic!("{raw:?}: one route span expected: {:?}", item.spans);
+        };
+        assert_eq!(span.kind, SpanKind::NotebookRoute, "{raw:?}");
+        assert_eq!((span.start, span.end), (0, "@dev".len()), "{raw:?}");
+        assert_eq!(span.title.as_deref(), Some("Developer tools"), "{raw:?}");
+        assert_eq!(span.key.as_deref(), Some("dev"), "{raw:?}");
+    }
+}
+
+#[test]
+fn lone_notebook_header_waits_beside_other_items() {
+    let parse = editor_full("First @work\n\n@dev\n\nLast @work");
+    assert_eq!(parse.items.len(), 3, "{parse:?}");
+    assert_eq!(parse.items[1].mode, EditorMode::NotebookNote);
+    assert_eq!(parse.items[1].needs, vec![Need::NotebookNote]);
+    for item in &parse.items {
+        assert!(item.diagnostics.is_empty(), "{item:?}");
+    }
+    assert!(parse.items[0].needs.is_empty(), "{parse:?}");
+    assert!(parse.items[2].needs.is_empty(), "{parse:?}");
+}
+
+#[test]
+fn notebook_header_over_a_task_or_stray_line_keeps_its_refusal() {
+    // A checkbox row is a task, so the notebook refuses it even when the
+    // checkbox is still empty.
+    for raw in ["@dev\n- [ ] ", "@dev\n- [ ] task", "@dev\n- [x] task"] {
+        assert_code(raw, "notebook_holds_no_tasks");
+    }
+    // Task markers and merges on the route line keep their own outcome;
+    // none of them is a header awaiting its first note.
+    for raw in ["@dev&", "@dev*", "@dev &", "@dev *", "@dev &work:abc"] {
+        let editor = editor_parse(raw);
+        assert!(!editor.diagnostics.is_empty(), "{raw:?}: {editor:?}");
+        assert!(editor.needs.is_empty(), "{raw:?}: {editor:?}");
+    }
+    let merge = editor_parse("@dev <");
+    assert!(!merge.needs.contains(&Need::NotebookNote), "{merge:?}");
+    // An orphaned child or a stray line is not a lone header. Bob cannot
+    // capture it, so the editor must not call it a clean draft.
+    for raw in ["@dev\n  - child", "@dev\nstray"] {
+        let editor = editor_parse(raw);
+        assert!(!editor.diagnostics.is_empty(), "{raw:?}: {editor:?}");
+        assert!(editor.needs.is_empty(), "{raw:?}: {editor:?}");
+    }
 }
 
 #[test]

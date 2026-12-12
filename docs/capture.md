@@ -1018,10 +1018,8 @@ as matches. Bob proposes a row only when all of these hold:
   on `dir/`, a notebook note route, a prose route plus `#`, or a task home's
   plain `@stem` route), and adds no diagnostic and no need beyond that
   destination's next step: a record title, a note, or a section; a task
-  home needs nothing more. A lone `@notebook` header's
-  `notebook_holds_no_tasks` counts as waiting for its note. A typed task
-  such as `#fix Title @1z` therefore stays a menu, while
-  `#fix Title @4mon` expands to its leaf project.
+  home needs nothing more. A typed task such as `#fix Title @1z` therefore
+  stays a menu, while `#fix Title @4mon` expands to its leaf project.
 
 The proposal's `peel` restores the scope token minus its last character
 (`@1z` peels to `@1`). Route-scope proposals have no lead. `overtype` holds
@@ -10077,6 +10075,12 @@ per-item list summary (`kind: "tasks"`, `count: 0`, `header_line`, and
 `header_range`) so an editor can still offer to start a task list. A lone
 `@route#section` remains an `empty_list` refusal; an `@route` followed by
 bullets remains a task list.
+
+When that lone `@route` names a [notebook](notebooks.md#capture), it reports
+mode `notebook_note`, `needs: ["notebook_note"]`, the notebook route span, the
+same `count: 0` list summary, and no diagnostics. Blank lines and empty `- `
+bullets below the header keep that state. `bob capture` still refuses such a
+draft with `notebook_holds_no_tasks` and writes nothing.
 
 The command is read-only and does not read the clipboard or contact the
 network; it takes no `--bob-dir`. Unless `--no-ref` is set, it reads the URL

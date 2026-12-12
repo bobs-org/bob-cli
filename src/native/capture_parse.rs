@@ -243,7 +243,9 @@ an unresolved scope refuses with `route_scope_unresolved`. \
 No Gmail calls are made.\n\n\
 A lone task-list header `@route` with no section, bullets, or other text \
 reports mode `note_pull`; `@route` with bullets remains a task list, and a \
-lone `@route#section` remains an empty-list refusal.\n\n\
+lone `@route#section` remains an empty-list refusal. A lone `@route` header \
+that names a notebook reports mode `notebook_note` with \
+`needs: [\"notebook_note\"]` until its note is typed.\n\n\
 Configured record create and update claims add a `record` object to the first \
 item and its `items[]` row. Updates resolve an exact existing stem and report \
 the stored title, current/effective field values (`before` for changed fields), \

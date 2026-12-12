@@ -189,6 +189,48 @@ fn capture_complete_proposes_unique_album_scope_expansion() {
     }
 }
 
+#[test]
+fn accepted_notebook_scope_rows_parse_clean_until_the_note_is_typed() {
+    let temp = TempDir::new("bob-cli-route-scope-notebook-need");
+    let (vault, config) = expanding_scope_vault(&temp);
+
+    // Picking the row from the bare `@2` menu and the unique `@2py`
+    // expansion both leave the lone header `@python`.
+    for draft in ["@2", "@2py"] {
+        let json = scope_complete(&temp, &vault, &config, draft);
+        let row = json["candidates"]
+            .as_array()
+            .expect("candidates")
+            .iter()
+            .find(|row| row["route"] == "python")
+            .unwrap_or_else(|| panic!("{draft}: python row: {json}"));
+        let start = json["replacement"]["start"].as_u64().unwrap() as usize;
+        let end = json["replacement"]["end"].as_u64().unwrap() as usize;
+        let mut accepted = draft.to_string();
+        accepted
+            .replace_range(start..end, row["replacement"].as_str().unwrap());
+        assert_eq!(accepted, "@python", "{json}");
+
+        let output = bob_command()
+            .arg("capture-parse")
+            .arg("-f")
+            .arg("json")
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_DIR", &vault)
+            .arg("--")
+            .arg(&accepted)
+            .output()
+            .expect("capture-parse");
+        assert_success(&output);
+        let parse: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim())
+                .expect("capture-parse JSON");
+        assert_eq!(parse["mode"], "notebook_note", "{parse}");
+        assert_eq!(parse["needs"], serde_json::json!(["notebook_note"]));
+        assert_eq!(parse["diagnostics"], serde_json::json!([]), "{parse}");
+    }
+}
+
 const HOME_SCOPE_CONFIG: &str = "capture:\n  route_scopes:\n    1: album\n    2: notebook\n    3: prose\n    4: leaf\n    5: root\n    6: project\n    7: area\n";
 
 fn home_scope_config(temp: &TempDir) -> std::path::PathBuf {

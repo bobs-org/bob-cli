@@ -698,26 +698,10 @@ fn scope_destination_is_proved(
         .iter()
         .map(|diagnostic| diagnostic.code)
         .collect::<BTreeSet<_>>();
-    after_item.diagnostics.iter().all(|diagnostic| {
-        before_codes.contains(diagnostic.code)
-            || awaits_first_notebook_note(scope.kind, after_item, diagnostic)
-    })
-}
-
-/// A lone `@notebook` header with nothing after it yet parses as a task
-/// list and reports `notebook_holds_no_tasks`; typing the note text clears
-/// it. That is the parser's spelling of "needs a note", the notebook
-/// destination's expected next step, not a new problem the expansion made.
-fn awaits_first_notebook_note(
-    kind: RouteScopeKind,
-    item: &EditorItemParse,
-    diagnostic: &capture_language::Diagnostic,
-) -> bool {
-    kind == RouteScopeKind::Notebook
-        && diagnostic.code == "notebook_holds_no_tasks"
-        && item.body.trim().is_empty()
-        && item.sub_bullets.is_empty()
-        && item.list.as_ref().is_some_and(|list| list.count == 0)
+    after_item
+        .diagnostics
+        .iter()
+        .all(|diagnostic| before_codes.contains(diagnostic.code))
 }
 
 fn eligible_context(context: CompletionContext) -> bool {
