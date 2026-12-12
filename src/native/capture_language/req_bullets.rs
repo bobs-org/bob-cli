@@ -23,9 +23,11 @@ use super::draft::{
 use super::editor_model::{
     Diagnostic, EditorMode, ReqMarker, Severity, Span, SpanKind,
 };
-use super::line::invalid_child_line_error;
+use super::editor_parse::parse_editor_line;
+use super::line::{invalid_child_line_error, normalize_task_text};
 use super::model::{
-    AuthoredDepth, AuthoredSubBullet, CaptureItem, CaptureKind, ReqBulletInfo,
+    tokenize_with_spans, AuthoredDepth, AuthoredSubBullet, CaptureItem,
+    CaptureKind, ReqBulletInfo,
 };
 use super::project_tasks::split_leading_checkbox;
 use crate::native::task_reqs::{copy, MAX_REQ_DEPTH};
@@ -311,6 +313,45 @@ pub(crate) fn admitted_authored_lines<'a>(
         admitted.push(Some(AdmittedLine { authored, level }));
     }
     admitted
+}
+
+/// Whether the line at `index` nests under no bullet, so the editor
+/// helpers offer nothing on it. The effective level decides: a task-list
+/// child is first-level because its bullet is the item line, so it is an
+/// orphan only in an ownerless list block, where every line is. Any deeper
+/// line needs an earlier first-level bullet that still holds text once its
+/// markers leave, which is when the parser loops count an owner.
+pub(crate) fn is_orphaned_line(
+    item: &CaptureItem<'_>,
+    admitted: &[Option<AdmittedLine<'_>>],
+    index: usize,
+) -> bool {
+    if item.list.as_ref().is_some_and(|list| list.ownerless) {
+        return true;
+    }
+    let Some(Some(line)) = admitted.get(index) else {
+        return false;
+    };
+    line.level > 1
+        && !admitted[..index].iter().flatten().any(|previous| {
+            previous.level == 1 && keeps_text(previous.authored.body)
+        })
+}
+
+/// Whether a bullet body still holds text after its terminal markers and
+/// relationship modifiers leave.
+fn keeps_text(body: &str) -> bool {
+    let normalized = normalize_task_text(body);
+    !normalized.is_empty()
+        && !parse_editor_line(
+            tokenize_with_spans(&normalized),
+            &normalized,
+            0,
+            false,
+            false,
+        )
+        .body
+        .is_empty()
 }
 
 /// The bullet-prefix cap for one authored child line's edge scans (type

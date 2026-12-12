@@ -1551,6 +1551,17 @@ byte-for-byte what the equivalent blank-line batch writes.
 | `  - detail` (nested) | A child of that task, one indentation unit beneath it |
 | `- [ ] Call the bank` | A leading open checkbox is dropped; the bullet becomes an open task |
 
+A bullet's nested lines open the same completion pickers as the child lines
+of the ordinary `<bullet text> @route` task. While a `&`, `*`, `~`, or `~~`
+marker is unfinished on the bullet or on a nested line, `capture-parse` reports
+its need: `task_dependency`, `blocked_task`, `relation_target`, or
+`relation_label`. A finished marker joins `dependencies`, `blocked_tasks`, or
+`relations`, and `dependency_target` names the bullet's new task. Under
+`@route#section` the bullets are notes, so any of these markers is
+`dependency_unsupported_target`. The `@` and `+` pickers open too, but neither
+has a finished form in a list: both keep the `list_bullet_marker` refusal
+described below, and an open `+` reports `task_parent` beside it.
+
 A section header with no bullets captures nothing: `capture-parse` reports
 `incomplete` needing `list_item`, and `bob capture` refuses `empty_list`. A
 bare `@route` header with no bullets is the note-pull form, not an empty-list
@@ -10952,8 +10963,9 @@ unclosed backtick spans, wikilinks, and positions with no route field stay
 literal. For example, `Buy milk .` becomes
 `Buy milk @`, while `@errands.` still becomes
 `@errands^` as the first `.` rule. Once the item already owns a route marker,
-a spaced `.` tries `&` first and falls back to `@` only where `&` cannot
-open; otherwise a spaced `.` that does not become `@` becomes `&` wherever a
+or is a task-list bullet that its header routes, a spaced `.` tries `&` first
+and falls back to `@` only where `&` cannot open; otherwise a spaced `.` that
+does not become `@` becomes `&` wherever a
 bare `&` would open the Depends On picker. A spaced `;` that does not become
 `:` becomes `*` wherever a bare `*` would open the Blocks picker; both follow
 the same literal positions. For example, `@home .` becomes `@home &`,

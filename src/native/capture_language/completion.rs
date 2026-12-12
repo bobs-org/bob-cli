@@ -11,7 +11,6 @@ use super::item::{
     named_start_name_offset, session_equals_token, start_timing_len,
     EqualsToken,
 };
-use super::line::*;
 use super::markers::*;
 use super::model::*;
 use super::project_tasks::*;
@@ -2584,24 +2583,16 @@ pub(crate) fn completion_field_at_with(
         return Some(field);
     }
 
+    let admitted = super::req_bullets::admitted_authored_lines(item);
+    if super::req_bullets::is_orphaned_line(item, &admitted, line_index) {
+        return None;
+    }
     let scan_line = if leading {
         line
     } else {
         // Deeper lines complete only where the parsers admit them:
         // beneath a requirement chain, exactly like a level-2 line.
-        let Some(Some(admitted)) =
-            super::req_bullets::admitted_authored_lines(item)
-                .get(line_index)
-                .copied()
-        else {
-            return None;
-        };
-        let authored = admitted.authored;
-        if authored.depth.is_nested()
-            && !has_previous_first_level_authored_item(&item.lines, line_index)
-        {
-            return None;
-        }
+        let authored = (*admitted.get(line_index)?)?.authored;
         if cursor < authored.body_start {
             return None;
         }
@@ -3408,30 +3399,6 @@ fn project_task_splice(
 fn clean_project_task_body(stripped: &str) -> String {
     let (_, rest) = split_leading_checkbox(stripped.trim_start());
     rest.trim().to_string()
-}
-
-pub(super) fn has_previous_first_level_authored_item(
-    lines: &[ItemLine<'_>],
-    current_line_index: usize,
-) -> bool {
-    lines[1..current_line_index].iter().any(|line| {
-        let AuthoredLineClass::Item(authored) =
-            classify_authored_line_capped(line.raw, TWO_LEVEL_CAP)
-        else {
-            return false;
-        };
-        if !authored.depth.is_first() {
-            return false;
-        }
-        let normalized = normalize_task_text(authored.body);
-        if normalized.is_empty() {
-            return false;
-        }
-        let tokens = tokenize_with_spans(&normalized);
-        !parse_editor_line(tokens, &normalized, 0, false, false)
-            .body
-            .is_empty()
-    })
 }
 
 /// Mirror [`select_marker_token`]'s leading-then-trailing precedence, but

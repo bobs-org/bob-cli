@@ -137,6 +137,7 @@ mod exact_name;
 mod globals;
 mod goto;
 mod grammar;
+mod list_children;
 mod lists;
 mod merge_in;
 mod move_bullet;

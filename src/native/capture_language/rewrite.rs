@@ -1041,8 +1041,9 @@ fn expand_dot_route_alias(
     ))
 }
 
-/// Whether the `.` item already owns a complete local route marker, so a
-/// spaced `.` should try `&` before `@`.
+/// Whether the `.` item is already routed, so a spaced `.` should try `&`
+/// before `@`: it owns a complete local route marker, or it is a task-list
+/// bullet, which its header routes and where every `@` is refused.
 ///
 /// Make the pre-key draft by removing the typed `.` (`start..cursor`) and
 /// parse that draft, not the post-key one: with the `.` still present, a
@@ -1050,7 +1051,7 @@ fn expand_dot_route_alias(
 /// prose. Find the item holding `start` and read its
 /// `local_destination_markers`, which already lists exactly the complete,
 /// item-owned markers on any of its lines (no `@@route` declarations,
-/// list-header routes, incomplete markers, or record/notebook views).
+/// incomplete markers, or record/notebook views).
 fn alias_item_is_routed(raw_text: &str, start: usize, cursor: usize) -> bool {
     if start >= cursor
         || cursor > raw_text.len()
@@ -1070,10 +1071,15 @@ fn alias_item_is_routed(raw_text: &str, start: usize, cursor: usize) -> bool {
     }) else {
         return false;
     };
-    !parse_editor_item(item)
-        .item
-        .local_destination_markers
-        .is_empty()
+    let task_list = item
+        .list
+        .as_ref()
+        .is_some_and(|list| list.kind == ListKind::Tasks);
+    task_list
+        || !parse_editor_item(item)
+            .item
+            .local_destination_markers
+            .is_empty()
 }
 
 /// Typing `.` after a space or tab that follows body text aliases `&` only

@@ -1589,6 +1589,46 @@ fn invalid_dependency_target_diagnostic(
     }
 }
 
+/// Add the need of every relationship modifier that is still being typed.
+fn push_relationship_needs(needs: &mut Vec<Need>, found: &ItemDependencySet) {
+    for (open, need) in [
+        (&found.partials, Need::TaskDependency),
+        (&found.blocked_partials, Need::BlockedTask),
+        (&found.relation_target_partials, Need::RelationTarget),
+        (&found.relation_label_partials, Need::RelationLabel),
+    ] {
+        if !open.is_empty() && !needs.contains(&need) {
+            needs.push(need);
+        }
+    }
+}
+
+/// One diagnostic per malformed relationship modifier: `&` and `*` first,
+/// then `~` / `~~`.
+fn invalid_relationship_diagnostics(
+    found: &ItemDependencySet,
+) -> Vec<Diagnostic> {
+    let dependencies = found
+        .invalid
+        .iter()
+        .chain(&found.blocked_invalid)
+        .map(|invalid| ("invalid_dependency", invalid));
+    let relations = found
+        .relation_invalid
+        .iter()
+        .map(|invalid| ("invalid_relation", invalid));
+    dependencies
+        .chain(relations)
+        .map(|(code, invalid)| Diagnostic {
+            severity: Severity::Error,
+            code,
+            message: invalid.message.clone(),
+            range: Some((invalid.start, invalid.end)),
+            rewrite: None,
+        })
+        .collect()
+}
+
 /// Attach a dependency rejection to an operator item (Pomodoro close,
 /// start, adjustment, or shift) that claimed the draft before the generic
 /// marker pass could: the modifiers are listed, malformed ones diagnosed,
@@ -1604,24 +1644,10 @@ pub(super) fn attach_operator_dependency_rejection<'a>(
     outcome.item.dependencies = found.dependency_entries();
     outcome.item.blocked_tasks = found.blocked_task_entries();
     outcome.item.relations = found.relation_entries();
-    for invalid in found.invalid.iter().chain(found.blocked_invalid.iter()) {
-        outcome.item.diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "invalid_dependency",
-            message: invalid.message.clone(),
-            range: Some((invalid.start, invalid.end)),
-            rewrite: None,
-        });
-    }
-    for invalid in found.relation_invalid.iter() {
-        outcome.item.diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "invalid_relation",
-            message: invalid.message.clone(),
-            range: Some((invalid.start, invalid.end)),
-            rewrite: None,
-        });
-    }
+    outcome
+        .item
+        .diagnostics
+        .extend(invalid_relationship_diagnostics(&found));
     outcome
         .item
         .diagnostics
@@ -1630,26 +1656,7 @@ pub(super) fn attach_operator_dependency_rejection<'a>(
             None,
             found.sigil(),
         ));
-    if !found.partials.is_empty()
-        && !outcome.item.needs.contains(&Need::TaskDependency)
-    {
-        outcome.item.needs.push(Need::TaskDependency);
-    }
-    if !found.blocked_partials.is_empty()
-        && !outcome.item.needs.contains(&Need::BlockedTask)
-    {
-        outcome.item.needs.push(Need::BlockedTask);
-    }
-    if !found.relation_target_partials.is_empty()
-        && !outcome.item.needs.contains(&Need::RelationTarget)
-    {
-        outcome.item.needs.push(Need::RelationTarget);
-    }
-    if !found.relation_label_partials.is_empty()
-        && !outcome.item.needs.contains(&Need::RelationLabel)
-    {
-        outcome.item.needs.push(Need::RelationLabel);
-    }
+    push_relationship_needs(&mut outcome.item.needs, &found);
     outcome
 }
 
@@ -2050,42 +2057,8 @@ pub(super) fn parse_editor_parent_task_item<'a>(
     let token = selector.token;
     let found = scan_item_dependencies(item);
     let mut needs = vec![Need::TaskParent];
-    if !found.partials.is_empty() && !needs.contains(&Need::TaskDependency) {
-        needs.push(Need::TaskDependency);
-    }
-    if !found.blocked_partials.is_empty() && !needs.contains(&Need::BlockedTask)
-    {
-        needs.push(Need::BlockedTask);
-    }
-    if !found.relation_target_partials.is_empty()
-        && !needs.contains(&Need::RelationTarget)
-    {
-        needs.push(Need::RelationTarget);
-    }
-    if !found.relation_label_partials.is_empty()
-        && !needs.contains(&Need::RelationLabel)
-    {
-        needs.push(Need::RelationLabel);
-    }
-    let mut diagnostics = Vec::new();
-    for invalid in found.invalid.iter().chain(found.blocked_invalid.iter()) {
-        diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "invalid_dependency",
-            message: invalid.message.clone(),
-            range: Some((invalid.start, invalid.end)),
-            rewrite: None,
-        });
-    }
-    for invalid in found.relation_invalid.iter() {
-        diagnostics.push(Diagnostic {
-            severity: Severity::Error,
-            code: "invalid_relation",
-            message: invalid.message.clone(),
-            range: Some((invalid.start, invalid.end)),
-            rewrite: None,
-        });
-    }
+    push_relationship_needs(&mut needs, &found);
+    let diagnostics = invalid_relationship_diagnostics(&found);
     let parent = item.lines.first()?;
     let parent_tokens = tokenize_line_with_spans(&parent.raw);
     let (_, parent_deps) = extract_line_dependencies(
@@ -5117,11 +5090,16 @@ pub(super) fn parse_editor_list_item<'a>(
         parent_parse.declarations,
         parent_line.line_number,
     );
+    let mut item_dependencies = ItemDependencySet::default();
+    item_dependencies.absorb(&parent_parse.dependencies);
+    push_relationship_needs(&mut needs, &item_dependencies);
     spans.extend(parent_parse.terminal_spans);
     spans.extend(parent_parse.dependencies.spans.iter().cloned());
     diagnostics.extend(parent_parse.diagnostics);
-    // A route marker on the bullet would file it elsewhere.
+    // A route marker on the bullet would file it elsewhere. Its spans stay,
+    // so the route picker still opens on it.
     if let Some(marker) = parent_parse.marker {
+        spans.extend(marker.spans.iter().cloned());
         let range = marker.spans.first().map(|span| (span.start, span.end));
         let marker_text = parent_parse.marker_text.clone().unwrap_or_default();
         let suggestion = list_bullet_marker_suggestion(
@@ -5141,20 +5119,17 @@ pub(super) fn parse_editor_list_item<'a>(
         list_affix_token(&parent_parse.body_tokens, item.source)
     {
         let suggestion = list_bullet_marker_suggestion(
-            affix,
+            affix.text,
             parent_parse.body.trim(),
             &list.route,
         );
+        mark_open_parent_selector(&affix, item.source, &mut spans, &mut needs);
         return error_item(
             spans.clone(),
             needs.clone(),
             "list_bullet_marker",
-            list_bullet_marker_error(&header, &file, affix, &suggestion),
-            parent_parse
-                .body_tokens
-                .iter()
-                .find(|token| token.text == affix)
-                .map(|token| (token.start, token.end)),
+            list_bullet_marker_error(&header, &file, affix.text, &suggestion),
+            Some((affix.start, affix.end)),
         );
     }
     // The stripped ID decides the mode: ` :id` links (pomodoro task), ` ^id`
@@ -5336,10 +5311,13 @@ pub(super) fn parse_editor_list_item<'a>(
             child_parse.declarations,
             line_number,
         ));
+        item_dependencies.absorb(&child_parse.dependencies);
+        push_relationship_needs(&mut needs, &item_dependencies);
         spans.extend(child_parse.terminal_spans);
         spans.extend(child_parse.dependencies.spans.iter().cloned());
         diagnostics.extend(child_parse.diagnostics);
         if let Some(marker) = child_parse.marker {
+            spans.extend(marker.spans.iter().cloned());
             let range = marker.spans.first().map(|span| (span.start, span.end));
             let marker_text =
                 child_parse.marker_text.clone().unwrap_or_default();
@@ -5365,20 +5343,27 @@ pub(super) fn parse_editor_list_item<'a>(
             list_affix_token(&child_parse.body_tokens, item.source)
         {
             let suggestion = list_bullet_marker_suggestion(
-                affix,
+                affix.text,
                 owner_body.trim(),
                 &list.route,
+            );
+            mark_open_parent_selector(
+                &affix,
+                item.source,
+                &mut spans,
+                &mut needs,
             );
             return error_item(
                 spans.clone(),
                 needs.clone(),
                 "list_bullet_marker",
-                list_bullet_marker_error(&header, &file, affix, &suggestion),
-                child_parse
-                    .body_tokens
-                    .iter()
-                    .find(|token| token.text == affix)
-                    .map(|token| (token.start, token.end)),
+                list_bullet_marker_error(
+                    &header,
+                    &file,
+                    affix.text,
+                    &suggestion,
+                ),
+                Some((affix.start, affix.end)),
             );
         }
         if let Some(stripped) = child_parse.stripped_task_id {
@@ -5432,13 +5417,17 @@ pub(super) fn parse_editor_list_item<'a>(
             }
         }
         if child_parse.body.trim().is_empty() {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Error,
-                code: "empty_child_after_markers",
-                message: empty_child_after_markers_error(line_number),
-                range: Some((line.raw.start, line.raw.end)),
-                rewrite: None,
-            });
+            // A child holding only relationship modifiers writes no bullet:
+            // they belong to the item's task.
+            if child_parse.dependencies.stripped_tokens == 0 {
+                diagnostics.push(Diagnostic {
+                    severity: Severity::Error,
+                    code: "empty_child_after_markers",
+                    message: empty_child_after_markers_error(line_number),
+                    range: Some((line.raw.start, line.raw.end)),
+                    rewrite: None,
+                });
+            }
             continue;
         }
         // The bullet line is this item's text line, so its nested lines sit
@@ -5489,6 +5478,26 @@ pub(super) fn parse_editor_list_item<'a>(
         &mut spans,
         &mut diagnostics,
     );
+    // Relationships belong to the bullet's new task. A section list files
+    // notes, which own none, so `bob capture` refuses them there.
+    diagnostics.extend(invalid_relationship_diagnostics(&item_dependencies));
+    let mut dependency_target = None;
+    if !item_dependencies.is_empty() {
+        if notes {
+            diagnostics.push(dependency_unsupported_target_diagnostic(
+                mode,
+                None,
+                item_dependencies.sigil(),
+            ));
+        } else {
+            dependency_target = Some(DependencyTarget {
+                kind: DependencyTargetKind::NewTask,
+                route: route.clone(),
+                block_id: block_id.clone(),
+                inherited: false,
+            });
+        }
+    }
     spans.sort_by_key(|span| (span.start, span.end));
     EditorItemOutcome {
         item: EditorItemParse {
@@ -5511,10 +5520,10 @@ pub(super) fn parse_editor_list_item<'a>(
             pomodoro_merge: None,
             pomodoro_close: None,
             pomodoro_past: None,
-            dependencies: Vec::new(),
-            blocked_tasks: Vec::new(),
-            relations: Vec::new(),
-            dependency_target: None,
+            dependencies: item_dependencies.dependency_entries(),
+            blocked_tasks: item_dependencies.blocked_task_entries(),
+            relations: item_dependencies.relation_entries(),
+            dependency_target,
             task_complete: None,
             list: Some(list),
             spans,
@@ -5766,7 +5775,36 @@ fn interpret_editor_move(
     }
 }
 
-fn list_affix_token<'a>(tokens: &[Token<'a>], source: &str) -> Option<&'a str> {
+/// Keep an open `+` / `+query` on a list line visible beside its
+/// `list_bullet_marker` refusal: the placeholder span and `task_parent` need
+/// an ordinary task's lines report, so the same picker opens on it.
+fn mark_open_parent_selector(
+    token: &Token<'_>,
+    source: &str,
+    spans: &mut Vec<Span>,
+    needs: &mut Vec<Need>,
+) {
+    if !is_parent_task_selector_token(token, source) {
+        return;
+    }
+    spans.push(Span {
+        start: token.start,
+        end: token.end,
+        kind: SpanKind::InteractivePlaceholder,
+        project_note: None,
+        title: None,
+        key: None,
+        section_action: None,
+    });
+    if !needs.contains(&Need::TaskParent) {
+        needs.push(Need::TaskParent);
+    }
+}
+
+fn list_affix_token<'a>(
+    tokens: &[Token<'a>],
+    source: &str,
+) -> Option<Token<'a>> {
     for token in tokens {
         if crate::native::capture_links::is_protected_markup_range(
             source,
@@ -5780,7 +5818,7 @@ fn list_affix_token<'a>(tokens: &[Token<'a>], source: &str) -> Option<&'a str> {
             && !token.text.starts_with("!!")
             && !token.text.starts_with("![")
         {
-            return Some(token.text);
+            return Some(*token);
         }
     }
     if let Some(token) = tokens.last()
@@ -5797,7 +5835,7 @@ fn list_affix_token<'a>(tokens: &[Token<'a>], source: &str) -> Option<&'a str> {
             token.end,
         )
     {
-        return Some(token.text);
+        return Some(*token);
     }
     None
 }
@@ -7596,28 +7634,8 @@ pub(super) fn parse_editor_item_inner<'a>(
     // ledger links, and session operators reject the modifiers.
     let mut dependency_target: Option<DependencyTarget> = None;
     if !item_dependencies.is_empty() {
-        for invalid in item_dependencies
-            .invalid
-            .iter()
-            .chain(item_dependencies.blocked_invalid.iter())
-        {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Error,
-                code: "invalid_dependency",
-                message: invalid.message.clone(),
-                range: Some((invalid.start, invalid.end)),
-                rewrite: None,
-            });
-        }
-        for invalid in item_dependencies.relation_invalid.iter() {
-            diagnostics.push(Diagnostic {
-                severity: Severity::Error,
-                code: "invalid_relation",
-                message: invalid.message.clone(),
-                range: Some((invalid.start, invalid.end)),
-                rewrite: None,
-            });
-        }
+        diagnostics
+            .extend(invalid_relationship_diagnostics(&item_dependencies));
         let parent_marker = parent_parse.marker.as_ref();
         let caret_aliased = has_caret_item
             && body.is_empty()
@@ -7821,26 +7839,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             });
         }
 
-        if !item_dependencies.partials.is_empty()
-            && !needs.contains(&Need::TaskDependency)
-        {
-            needs.push(Need::TaskDependency);
-        }
-        if !item_dependencies.blocked_partials.is_empty()
-            && !needs.contains(&Need::BlockedTask)
-        {
-            needs.push(Need::BlockedTask);
-        }
-        if !item_dependencies.relation_target_partials.is_empty()
-            && !needs.contains(&Need::RelationTarget)
-        {
-            needs.push(Need::RelationTarget);
-        }
-        if !item_dependencies.relation_label_partials.is_empty()
-            && !needs.contains(&Need::RelationLabel)
-        {
-            needs.push(Need::RelationLabel);
-        }
+        push_relationship_needs(&mut needs, &item_dependencies);
         if pomodoro_close.is_some()
             && !item_dependencies.blocked_entries.is_empty()
         {

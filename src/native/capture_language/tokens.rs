@@ -3,7 +3,6 @@
 use super::bare_name::{start_name_spelling, NameSpelling};
 use super::close_selection::*;
 use super::dependencies::*;
-use super::draft::*;
 use super::editor_parse::*;
 use super::item::*;
 use super::markers::*;
@@ -733,24 +732,16 @@ pub(super) fn parent_task_selector_tokens<'a>(
     let admitted = super::req_bullets::admitted_authored_lines(item);
     for (line_index, item_line) in item.lines.iter().enumerate() {
         let line = item_line.raw;
+        if super::req_bullets::is_orphaned_line(item, &admitted, line_index) {
+            continue;
+        }
         let scan_line = if line_index == 0 {
             line
         } else {
-            let Some(admitted) = admitted[line_index] else {
+            let Some(admitted_line) = admitted[line_index] else {
                 continue;
             };
-            let authored = admitted.authored;
-            if authored.depth.is_nested()
-                && !item.lines[1..line_index].iter().any(|previous| {
-                    matches!(
-                        classify_authored_line_capped(previous.raw, TWO_LEVEL_CAP),
-                        AuthoredLineClass::Item(found)
-                            if found.depth.is_first()
-                    )
-                })
-            {
-                continue;
-            }
+            let authored = admitted_line.authored;
             RawLine {
                 text: authored.body,
                 start: authored.body_start,
