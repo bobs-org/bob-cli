@@ -2,9 +2,11 @@
 
 This guide is the authoritative display contract for Today marks. The JavaScript
 mirror lives in bob-ledger-tools: `src/143-today-marks.js` (pure core),
-`src/275-plugin-today-marks.js` (Live Preview, toggle, and jump), and
-`src/276-plugin-today-marks-reading.js` (rendered views). Its tests run the
-conformance vectors below verbatim. There is no api namespace.
+`src/275-plugin-today-marks.js` (Live Preview, toggle, and jump),
+`src/276-plugin-today-marks-reading.js` (rendered views), and
+`src/276a-plugin-today-marks-reading-refresh.js` (repaint after Tasks replaces
+rows). Its tests run the conformance vectors below verbatim. There is no api
+namespace.
 
 ## What you see
 
@@ -171,6 +173,11 @@ revalidation. The readiness gate applies. Detail-only changes (start, rename,
 or moving a task between entries) refresh tooltips without reloading Tasks. Late
 async reads are dropped by a generation guard. A read failure degrades to no
 marks.
+
+Rendered Reading rows keep `data-bob-today-key` when the Tasks plugin replaces
+their inner HTML. A short bounded frame pass then re-applies the mark to those
+stamped rows so the tomato is not lost. Turning marks off drops that queue and
+removes the marks.
 
 ## Conformance vectors
 
