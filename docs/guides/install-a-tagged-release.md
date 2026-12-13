@@ -73,13 +73,16 @@ bob completion install
 bob --version
 ```
 
+A GitHub Release archive prints the tagged version:
+
 ```text { .no-copy title="Output" }
 bob 0.2.0
 ```
 
-The printed number should match the tag you installed (`v0.2.0` prints
-`bob 0.2.0`). The check passes when the command prints a version and
-exits 0.
+`cargo install --git --tag` has no build stamp, so it prints
+`bob 0.2.0+unstamped`. Both are fine. Compare the part before `+` with
+the tag (`v0.2.0`). The check passes when the command prints a version
+and exits 0.
 
 ## If it goes wrong
 

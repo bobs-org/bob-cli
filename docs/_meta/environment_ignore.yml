@@ -1,3 +1,4 @@
+BOB_BUILD_VERSION: "Compile-time rustc env baked into bob --version by just install and the release binary job; runtime bob ignores it. Documented in docs/reference/releases.md."
 BOB_COMPLETE_DEADLINE_MS: "Hidden shell-completion test override for the fixed prompt deadline."
 BOB_COMPLETION_PROBE: "Private child-process marker used by shell-completion verification."
 BOB_COMPLETION_PROBE_TIMEOUT_MS: "Hidden test override for the completion-verification subprocess deadline."

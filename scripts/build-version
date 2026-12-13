@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+# Print the display version for this checkout: one line, always exit 0.
+# Never fails a build. Compatible with macOS bash 3.2.
+#
+# Clean at tag v<base>:        <base>
+# Clean N commits past tag:    <base>+N.g<sha7>
+# Dirty at tag:                <base>+0.g<sha7>.dirty
+# Dirty N commits past tag:    <base>+N.g<sha7>.dirty
+# Count unknown (shallow, tag missing or not an ancestor): <base>+g<sha7>
+# No git, no commit, or nested inside another checkout:    <base>+unstamped
+#
+# SHA_LEN is the reviewed sha_length = seven decision. Slice the full SHA;
+# git's abbreviated form lengthens when the prefix is ambiguous.
+
+SHA_LEN=7
+
+base=0.0.0
+if [[ -f Cargo.toml ]]; then
+    parsed=$(awk '
+        /^\[package\]/ { in_pkg = 1; next }
+        /^\[/ { in_pkg = 0 }
+        in_pkg && /^[[:space:]]*version[[:space:]]*=/ {
+            val = $0
+            sub(/^[^=]*=[[:space:]]*/, "", val)
+            gsub(/"/, "", val)
+            sub(/[[:space:]]+#.*$/, "", val)
+            print val
+            exit
+        }
+    ' Cargo.toml 2>/dev/null) || parsed=
+    if [[ -n "$parsed" ]]; then
+        base=$parsed
+    fi
+fi
+
+unstamped() {
+    printf '%s+unstamped\n' "$base"
+    exit 0
+}
+
+g() {
+    command git --no-optional-locks "$@"
+}
+
+prefix=$(g rev-parse --show-prefix 2>/dev/null) || unstamped
+if [[ -n "$prefix" ]]; then
+    unstamped
+fi
+
+sha=$(g rev-parse 'HEAD^{commit}' 2>/dev/null) || unstamped
+if [[ ${#sha} -lt $SHA_LEN ]]; then
+    unstamped
+fi
+short=g${sha:0:$SHA_LEN}
+
+dirty=
+status=$(g status --porcelain=v1 -uall 2>/dev/null) || unstamped
+if [[ -n "$status" ]]; then
+    while IFS= read -r line; do
+        [[ -z "$line" ]] && continue
+        xy=${line:0:2}
+        path=${line:3}
+        if [[ "$xy" == "??" ]]; then
+            if [[ "$path" == src || "$path" == src/* || "$path" == crates || "$path" == crates/* ]]; then
+                dirty=.dirty
+                break
+            fi
+        else
+            dirty=.dirty
+            break
+        fi
+    done <<EOF
+$status
+EOF
+fi
+
+count=
+tag=v${base}
+shallow=$(g rev-parse --is-shallow-repository 2>/dev/null) || shallow=true
+if g merge-base --is-ancestor "$tag" HEAD >/dev/null 2>&1; then
+    n=$(g rev-list --count "${tag}..HEAD" 2>/dev/null) || n=
+    if [[ -n "$n" ]]; then
+        if [[ "$shallow" == true && "$n" != 0 ]]; then
+            n=
+        fi
+        count=$n
+    fi
+fi
+
+if [[ -z "$dirty" && "$count" == 0 ]]; then
+    printf '%s\n' "$base"
+    exit 0
+fi
+
+if [[ -n "$count" ]]; then
+    printf '%s+%s.%s%s\n' "$base" "$count" "$short" "$dirty"
+else
+    printf '%s+%s%s\n' "$base" "$short" "$dirty"
+fi
+exit 0

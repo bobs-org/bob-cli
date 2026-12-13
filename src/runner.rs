@@ -7,6 +7,7 @@ use std::{
     io::IsTerminal,
     path::{Path, PathBuf},
     process::{self, Command as ProcessCommand, ExitStatus, Stdio},
+    sync::OnceLock,
 };
 
 use clap::{
@@ -1786,15 +1787,25 @@ impl fmt::Display for RunnerError {
 
 impl Error for RunnerError {}
 
-pub fn run_bob() -> i32 {
+static DISPLAY_VERSION: OnceLock<&'static str> = OnceLock::new();
+
+pub fn run_bob(version: &'static str) -> i32 {
     // Rust ignores SIGPIPE, so a closed stdout/stderr pipe surfaces as an
     // EPIPE `print!`/`eprintln!` panic, not a signal. Silence only that
     // panic at this boundary and map it to a quiet exit 0. SIGPIPE
     // disposition is unchanged: bob writes to child stdin in production,
     // where the default disposition would kill bob mid-operation.
+    let _ = DISPLAY_VERSION.set(version);
     let exit_code = run_with_quiet_epipe(run_bob_inner);
     write_run_receipt(exit_code);
     exit_code
+}
+
+fn display_version() -> &'static str {
+    DISPLAY_VERSION
+        .get()
+        .copied()
+        .unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
 /// When `BOB_RUN_RECEIPT` is set, write
@@ -2390,7 +2401,7 @@ fn cli_styles() -> Styles {
 
 fn build_cli() -> ClapCommand {
     let mut command = ClapCommand::new("bob")
-        .version(env!("CARGO_PKG_VERSION"))
+        .version(display_version())
         .about(ABOUT)
         .long_about(LONG_ABOUT)
         .styles(cli_styles())

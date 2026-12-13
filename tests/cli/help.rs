@@ -15,18 +15,36 @@ struct LegacyHelpCase {
     marker: &'static str,
 }
 
+fn expected_bob_version_line() -> String {
+    let stamp = option_env!("BOB_BUILD_VERSION")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(concat!(env!("CARGO_PKG_VERSION"), "+unstamped"));
+    format!("bob {stamp}\n")
+}
+
 #[test]
 fn version_flag_prints_package_version() {
-    // Bob Mac Capture's capture-panel title parses this first line.
+    // Bob Mac Capture parses this first line as the CLI display version.
+    // A stamped build names its commit after `+`; a tagged release prints
+    // the crate version alone; an unstamped build appends `+unstamped`.
     let output = bob_command()
         .arg("--version")
         .output()
         .expect("run bob --version");
     assert_success(&output);
+    let printed = stdout(&output);
+    let pkg = env!("CARGO_PKG_VERSION");
+    let base = printed
+        .trim_end()
+        .strip_prefix("bob ")
+        .and_then(|rest| rest.split('+').next())
+        .unwrap_or("");
     assert_eq!(
-        stdout(&output),
-        format!("bob {}\n", env!("CARGO_PKG_VERSION"))
+        base, pkg,
+        "display version base must stay the crate version"
     );
+    assert_eq!(printed, expected_bob_version_line());
 }
 
 #[test]

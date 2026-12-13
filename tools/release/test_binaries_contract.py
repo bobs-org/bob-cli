@@ -63,6 +63,26 @@ class BinariesContractTests(unittest.TestCase):
                 rendered_archive = self.archive.replace("$target", target)
                 self.assertEqual(filename, f"{rendered_archive}.tar.gz")
 
+    def test_stamp_step_precedes_upload_and_checks_the_built_binary(self) -> None:
+        workflow = self.workflow
+        stamp = "Stamp the release version"
+        upload = "Build and upload binaries to the GitHub Release"
+        check = "Check the built bob --version"
+        self.assertIn(stamp, workflow)
+        self.assertIn(upload, workflow)
+        self.assertIn(check, workflow)
+        self.assertLess(workflow.index(stamp), workflow.index(upload))
+        self.assertLess(workflow.index(upload), workflow.index(check))
+        self.assertIn("scripts/build-version", workflow)
+        self.assertIn("BOB_BUILD_VERSION", workflow)
+        self.assertIn("GITHUB_ENV", workflow)
+        self.assertIn("${TAG#v}", workflow)
+        self.assertIn('TARGET: ${{ matrix.target }}', workflow)
+        self.assertIn('built="target/${TARGET}/release/bob"', workflow)
+        self.assertIn("skipping stamp for older tag", workflow)
+        self.assertIn("skipping version check for older tag", workflow)
+        self.assertIn('Release stamp \'$stamp\' must equal \'$expected\' for tag $TAG.', workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

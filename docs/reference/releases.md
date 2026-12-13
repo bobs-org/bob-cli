@@ -61,14 +61,21 @@ says otherwise.
 bob --version
 ```
 
-```text { .no-copy title="Output" }
-bob 0.2.0
-```
+`bob --version` is a display string. The part before `+` is the release to
+compare with GitHub Releases. The suffix names the commit this binary was
+built from:
 
-The printed number is the version compiled into that binary. Compare it
-with the newest `vX.Y.Z` tag on GitHub Releases. A Git checkout of `master`
-can contain changes that have not reached a tagged release. The daily
-schedule does not guarantee a release: the train must pass its guard and CI.
+| Build | `bob --version` |
+| --- | --- |
+| Clean tagged release | `bob 0.8.0` |
+| Clean commit past the tag | `bob 0.8.0+130.g9b60a31` |
+| Uncommitted changes | `bob 0.8.0+130.g9b60a31.dirty` |
+| Commit count unknown | `bob 0.8.0+g9b60a31` |
+| Stamp skipped (`cargo install --git`, no git) | `bob 0.8.0+unstamped` |
+
+A Git checkout of `master` can contain changes that have not reached a
+tagged release. The daily schedule does not guarantee a release: the train
+must pass its guard and CI.
 
 ## Companion tools
 

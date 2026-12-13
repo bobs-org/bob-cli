@@ -58,6 +58,26 @@ jobs:
         with:
           ref: refs/tags/${{ inputs.tag }}
 
+      - name: Stamp the release version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          # binaries_tag retries today's workflow against an old tag that
+          # has no scripts/build-version; that tag's bob already prints
+          # the bare version.
+          if [[ ! -f scripts/build-version ]]; then
+            echo "scripts/build-version is missing; skipping stamp for older tag $TAG"
+            exit 0
+          fi
+          stamp="$(bash scripts/build-version)"
+          expected="${TAG#v}"
+          if [[ "$stamp" != "$expected" ]]; then
+            echo "Release stamp '$stamp' must equal '$expected' for tag $TAG." >&2
+            exit 1
+          fi
+          echo "BOB_BUILD_VERSION=$stamp" >> "$GITHUB_ENV"
+
       - name: Build and upload binaries to the GitHub Release
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1.30.2
         with:
@@ -69,3 +89,25 @@ jobs:
           tar: unix
           locked: true
           ref: refs/tags/${{ inputs.tag }}
+
+      - name: Check the built bob --version
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f scripts/build-version ]]; then
+            echo "scripts/build-version is missing; skipping version check for older tag $TAG"
+            exit 0
+          fi
+          # Pinned taiki-e/upload-rust-binary-action@f0d45ae: when `target`
+          # is set and the profile is the default `release`, cargo writes
+          # binaries to target/<target>/release/<bin> (main.sh uses cargo
+          # metadata's target_directory plus that suffix).
+          built="target/${TARGET}/release/bob"
+          actual="$("$built" --version)"
+          expected="bob ${TAG#v}"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "Built bob --version was '$actual'; expected '$expected'." >&2
+            exit 1
+          fi

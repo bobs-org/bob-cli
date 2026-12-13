@@ -93,11 +93,12 @@ _banner color icon label:
     fi
 
 check-scripts:
-    bash -n scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/bob-host-currency
+    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/bob-host-currency
     bash scripts/test_install_migration
     bash scripts/dev/note_snapshot_corpus_gate_test
     bash scripts/dev/capture_related_calibrate_test
     bash scripts/dev/highlights_coordination_acceptance --self-test
+    python3 -B scripts/dev/test_build_version.py
     python3 -B scripts/dev/test_bob_host_currency.py
     python3 -B scripts/dev/test_macos_ci_check.py
     python3 -B scripts/dev/test_reconcile_drift.py
@@ -156,12 +157,18 @@ install *shells:
     root="${CARGO_INSTALL_ROOT:-${CARGO_HOME:-$HOME/.cargo}}"
     bob_prepare_install_root "$root"
     profile="${BOB_INSTALL_PROFILE:-local-install}"
+    stamp="$(scripts/build-version)"
     # An empty RUSTC_WRAPPER disables any configured rustc wrapper (sccache or
     # sase-rustc-wrapper), which would strip or refuse -C incremental. sccache
     # cannot cache the changed bob_cli crate on a reinstall anyway.
     install_ui_run bob-cli cargo "$PWD" built \
         --crate bob-obsidian --profile "$profile" -- \
-        env RUSTC_WRAPPER= cargo install --path . --locked --profile "$profile" --root "$root"
+        env RUSTC_WRAPPER= BOB_BUILD_VERSION="$stamp" cargo install --path . --locked --profile "$profile" --root "$root"
+    stamp_after="$(scripts/build-version)"
+    if [[ "$stamp" != "$stamp_after" ]]; then
+        printf 'warning: checkout moved during the build (%s -> %s); bob --version records the earlier stamp\n' \
+            "$stamp" "$stamp_after" >&2
+    fi
     if ! "$root/bin/bob" completion install ${completion_quiet[@]+"${completion_quiet[@]}"} "$@"; then
         printf '\nbob is installed at %s; shell completion needs attention (see above).\n' \
             "$root/bin/bob" >&2

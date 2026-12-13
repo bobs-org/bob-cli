@@ -154,10 +154,11 @@ bob --version
 ```
 
 ```text { .no-copy title="Output" }
-bob 0.2.0
+bob 0.8.0+130.g9b60a31
 ```
 
-The printed version changes over time. The check passes when the command prints
+`just install` stamps the built commit into `bob --version`. The printed
+string changes with the checkout. The check passes when the command prints
 a version and exits 0.
 
 ## Restart Obsidian
