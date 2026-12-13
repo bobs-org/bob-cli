@@ -1,11 +1,12 @@
 # Task date marks
 
 This guide is the authoritative display contract for task date-family
-marks (canonical task dates plus recurrence rules), in the style of
-`docs/freshness.md` §11 and the `docs/projects.md` "Priority marks"
-section. The JavaScript mirror is `api.dateMarks` (namespace v1,
-top-level api v3) in bob-ledger-tools, which stays dates-only; its
-tests run the conformance vectors below verbatim.
+marks (canonical task dates plus recurrence rules) and note/log stamp
+shorthands, in the style of `docs/freshness.md` §11 and the
+`docs/projects.md` "Priority marks" section. The JavaScript mirror is
+`api.dateMarks` (namespace v1, top-level api v3) in bob-ledger-tools,
+which stays dates-only; its tests run the conformance vectors below
+verbatim.
 
 ## What you see
 
@@ -34,6 +35,10 @@ Hovering any mark shows the exact date and its distance, for example
 `Scheduled Fri, Oct 9 · in 2 days` followed by
 `Ctrl+Shift+P to reschedule`. Moving the cursor into a mark, or
 clicking it, reveals `[scheduled:: 2026-10-09]` for editing.
+
+A dated note reads `16:39 — text` today and `Dec 8 — text` later,
+in Live Preview and Reading view, with the exact datetime on hover
+and the stored Markdown unchanged (see [Stamps](#stamps)).
 
 ## Principles
 
@@ -251,6 +256,59 @@ The blocked-reason `repeat` checkbox shares this loop mask, so the
 checkbox loop matches the `⟲ daily` mark on the same line
 (`docs/blocked-marks.md`).
 
+## Stamps
+
+A dated note (or task log row) leads with an italic stamp
+`*YYYY-MM-DD HH:MM* — body`, or `*STAMP · 🤖 NAME* — body` for an
+agent-signed note. Obsidian shows the stamp as a shorthand; the
+stored bytes never change. Task log rows shorten too, including
+Schedule dates (`06:55 · Dec 11 → Thu`).
+
+**Today shows the time. Any other day shows the day.**
+
+| Stamp | Shown on Dec 13, 2026 |
+| --- | --- |
+| `2026-12-13 16:39` | `16:39` |
+| `2026-12-12 22:10` | `yesterday` |
+| `2026-12-08 20:22` | `Dec 8` |
+| `2025-07-07 00:00` | `Jul 7, 2025` |
+| `2026-12-13 00:00` | `today` |
+| `2026-12-13 15:02 · 🤖 athena.foo` | `15:02 · 🤖 athena.foo` |
+| `2026-12-13 06:55 · 2026-12-11 → 2026-12-17` (Schedule Log) | `06:55 · Dec 11 → Thu` |
+
+- The day uses the [label grammar](#label-grammar), so a note's
+  `yesterday` and the task's `+ yesterday` always agree. A bare
+  24-hour time already means today on snooze marks.
+- `00:00` means "no time given": Bob writes it when a note is
+  backdated to a day, so it shows as a day and never as a clock time.
+- The tooltip is `{short date}[ at HH:MM] · {relative}`, using the
+  freshness short date and `dateMarkRelativePhrase`. It has no verb,
+  because a backdated stamp is not when the note was written. Example:
+  `Tue, Dec 8 at 20:22 · 5 days ago`; for `00:00` the time is left
+  out: `Mon, Jul 7, 2025 · 524 days ago`.
+- Look: the whole lead is upright, slightly smaller (`0.88em`), and
+  muted with tabular numbers; its dash is faint and an agent's name
+  quiets with it. There is no icon: the row already has a marker, and
+  position says what the label is.
+- Eligibility: a lead is one italic span at the very start of a list
+  item, then `—`, then a nonblank body. `*…*` and `_…_` both match
+  (Prettier writes underscores; Reading view cannot tell them apart).
+  The inside is exactly one of `STAMP`, `STAMP · 🤖 NAME`, `DATE`,
+  `STAMP · DATE`, `STAMP · DATE → DATE`, or `DATE → DATE`. One
+  invalid date rejects the whole lead.
+- Caret rule: the shorthand stays while typing in the note. Moving
+  the cursor onto the stamp (or clicking it) shows the full source
+  text.
+- Copying is exact: copying from either view gives the full
+  datetime, because `16:39` in another document would be meaningless
+  tomorrow.
+- Vectors: `ST` (note stamps), `SL` (Schedule/task-log shapes), `SN`
+  (rejected leads), `SC` (caret), and `SR` (rollover) below.
+
+Display-only: no Markdown changes, and no writer, parser, or Rust
+code changes. `api.dateMarks` v1 does not change: `fields` stays the
+same four, and `model("stamp", …)` is `null`.
+
 ## Surfaces and interaction
 
 Live Preview uses a `Prec.highest` ViewPlugin emitting one
@@ -263,13 +321,16 @@ the field start and focuses the editor; it never writes. Widget
 equality includes the label, `when`, and tooltip, so a new day
 always re-renders. Rebuilds happen on doc, viewport, or selection
 changes, Live Preview or file switches, and the `dateMarksRefresh`
-effect. The rendered-view post-processor (sort order 50, before
-Dataview's pass at 100) splits each matching text node into
+effect. Stamps join the same extension, toggle, refresh effect,
+and rollover; they add no new extension, command, or setting. The
+rendered-view post-processor (sort order 50, before Dataview's pass
+at 100) splits each matching text node into
 text / mark / text / mark / … for every eligible field, covering
 reading view, embeds, hover previews, Dataview `TASK` views, and
 Tasks descriptions with a non-trailing field. A duplicate split
 across separate text nodes is not detected (the accepted priority
-limit).
+limit). Stamp marks wrap the datetime tokens, the lead, and the
+dash without changing any text (see [Stamps](#stamps)).
 
 ## Tasks query results
 
@@ -340,10 +401,12 @@ The existing minute interval calls
 `refreshDateMarksForRollover(now)`: when the local date changed, it
 dispatches `dateMarksRefresh` to every markdown editor and relabels
 every `.bob-date-mark[data-rendered="true"]` in place (label,
-`aria-label`, `data-when`). Live Preview widget DOM is never edited
-in place. The command "Toggle task date marks" (id
-`toggle-date-marks`) is session-only and on by default: it flips
-`body.bob-date-marks` (which also gates the repair flag), dispatches
+`aria-label`, `data-when`; stamps also relabel `data-label`). Live
+Preview widget DOM is never edited in place. The command "Toggle
+task date marks" (id `toggle-date-marks`) is session-only and on by
+default, and it also covers stamps: it flips
+`body.bob-date-marks` (which also gates the repair flag and all
+stamp CSS), dispatches
 the refresh effect, triggers the Tasks re-render event, and shows
 `Date marks on` / `Date marks off`. When off, JS creates no marks:
 a Tasks-result frame that runs after toggle-off drops its queue
@@ -360,8 +423,9 @@ options) }`. Both are synchronous and never throw. `render` appends
 to `host` and returns the element, or `null` for an unknown field or
 a non-canonical date. `options.decorative` renders `aria-hidden`
 with no tooltip; `options.inheritColor` makes the ink
-`currentColor`. Nothing consumes the namespace yet; it exists so a
-later Task Card or notice can show `⧗ Fri` with the same glyph.
+`currentColor`. `model("stamp", …)` is `null` and `fields` never
+grows a stamp entry. Nothing consumes the namespace yet; it exists
+so a later Task Card or notice can show `⧗ Fri` with the same glyph.
 
 ## Rejected alternatives
 
@@ -384,12 +448,18 @@ status colors, and a past scheduled date is not overdue. Hiding
 created on closed tasks drops data; the resting tone quiets it
 instead. One lifecycle chip per task loses per-field reveal. Click
 never opens a card or picker: display surfaces never act. `due` and
-`start` are out of scope (see above).
+`start` are out of scope (see above). For stamps: a time on every
+day (`yesterday 22:10`, `Dec 8 20:22`) stays nearly as long as the
+original; past weekdays (`Tue`) are ambiguous because `Tue` means
+next Tuesday elsewhere; ages (`3h`, `5d`) add a second vocabulary
+and change while you read; the 0.8em bold date-mark look reads as a
+badge at the start of a sentence; replacing text in Reading view
+breaks the freshness tooltip and copying.
 
 Non-goals: storage, parser, Rust CLI/TUI, `bob query`, Bob Mac
 Capture output; Task Card, notice, and picker rows (the api enables
-them later); italic dates in Schedule/Work/Cancel Log entries; Tasks
-group headings; project-note frontmatter properties; memory notes.
+them later); Tasks group headings; project-note frontmatter
+properties; memory notes.
 
 ## Conformance vectors
 
@@ -466,6 +536,27 @@ lines. `fold N` is `foldLength` in Live Preview.
 | RR1  | reading view postprocessor invoked on a PRE/POST li root or containing wrapper; open li text holds `[repeat:: every day]` / `… when done`; closed li holds `[repeat:: every day]` | no mark / `daily` mark for permitted `when done` and closed rows, regardless of root shape |
 | RO2  | rollover over a rendered repeat mark | untouched; no error |
 | RA1  | `api.dateMarks.fields` / `api.dateMarks.model("repeat", "every day")` | unchanged four fields / `null` |
+| ST1  | `*2026-10-07 16:39* — Ping Alice` | `16:39` · `Wed, Oct 7 at 16:39 · today` |
+| ST2  | `*2026-10-06 22:10* — x` | `yesterday` · `Tue, Oct 6 at 22:10 · yesterday` |
+| ST3  | `*2026-09-30 08:12* — x` | `Sep 30` · `Wed, Sep 30 at 08:12 · 7 days ago` |
+| ST4  | `*2025-07-07 00:00* — x` | `Jul 7, 2025` · `Mon, Jul 7, 2025 · 457 days ago` |
+| ST5  | `*2026-10-07 00:00* — x` | `today` · `Wed, Oct 7 · today` |
+| ST6  | `*2026-10-07 15:02 · 🤖 athena.research.91.grk* — x` | `15:02`; the agent name stays as text |
+| ST7  | `_2026-10-07 16:39_ — x`, and the same on a `- [ ]` line | `16:39` |
+| ST8  | `*2026-10-09 09:00* — x` | `Fri` · `Fri, Oct 9 at 09:00 · in 2 days` |
+| SL1  | `*2026-10-07 06:55 · 2026-10-05 → 2026-10-11* — 🎲 P1 roll` | `06:55 · Oct 5 → Sun` |
+| SL2  | `*2026-09-26 → 2026-10-01* — x` | `Sep 26 → Oct 1` |
+| SL3  | `*2026-10-07 06:55 · 2026-10-08* — x` | `06:55 · tomorrow` |
+| SL4  | `*2026-10-01* — x` | `Oct 1` |
+| SN1  | `*2025-02-30 18:30* — x`; `*2026-10-07 06:55 · 2026-13-01* — x` | untouched (invalid date; the whole lead is rejected) |
+| SN2  | `*2026-10-07 15:02 · research.91.grk* — x` | untouched (not a valid signature) |
+| SN3  | `*2026-10-07 16:39* - x`; `*2026-10-07 16:39* —` with no body | untouched |
+| SN4  | `*2026-10-07 16:39_ — x`; `**2026-10-07 16:39** — x` | untouched |
+| SN5  | `Moved *2026-10-07 16:39* — x`; the ST1 lead in a plain paragraph | untouched (not the start of a list item) |
+| SN6  | `*2026-10-07T16:39* — x`; `*2026-10-07 16:39:05* — x`; inside code | untouched |
+| SC1  | ST1, cursor at the first `*`, inside, or just after the last `*` | full source, no stamp decorations on that line |
+| SC2  | ST1, cursor in the dash, at the body start, or at the line end | shorthand stays |
+| SR1  | a rendered ST1 when the day becomes `2026-10-08` | label and tooltip become `yesterday`; `textContent` is same |
 
 Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates tooltip lines.
 
@@ -489,3 +580,8 @@ Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates toolti
 - [ ] Toggling off restores Tasks' emoji dates
 - [ ] `gtd_daily.md`, `recur.md`, and `cash.md` rows show `daily`, `Mondays`, `monthly · 1st` in Live Preview and reading view
 - [ ] A hand-typed `#task #gtd #pre … [repeat:: every day]` without `when done` keeps the dashed orange repair pill
+- [ ] A note stamped today shows only its time, an older one shows only its day, with the exact datetime on hover, in Live Preview and Reading view
+- [ ] Typing in a note never changes its shorthand, and putting the cursor on the stamp shows the real text
+- [ ] Labels change after midnight without a reload
+- [ ] Copying a Reading view row gives the full datetime on one line, and the note's bytes are unchanged
+- [ ] Toggling task date marks off restores the full datetimes at once in both views

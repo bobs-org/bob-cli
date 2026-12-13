@@ -14,7 +14,9 @@ in the same change.
 Inside a task block, a row wears Obsidian's default dot if and only if Bob's
 classifier calls it a note bullet. Every other row wears a purpose mark from
 the same stroke family as the requirement diamond and the drawer tray. The
-marks are display-only: bytes never change.
+marks are display-only: bytes never change. Obsidian shows a note's stamp as
+a shorthand (see [date marks](date-marks.md#stamps)); the stored bytes do not
+change.
 
 ## Roles
 

@@ -29,7 +29,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 ## Tasks and projects
 
 - [Dashboard navigation and child pages](../dashboard.md) — Dashboard Review / Work / Browse navigation and collection pages
-- [Task date marks](../date-marks.md) — Task date marks: calendar-label display contract for canonical task dates and recurrence rules
+- [Task date marks](../date-marks.md) — Task date marks and note/log stamp shorthands: calendar-label display contract for canonical task dates, recurrence rules, and stamps
 - [Blocked-reason marks](../blocked-marks.md) — Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors
 - [Task freshness](../freshness.md) — Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), and JSON schema 16
 - [Walk attention](../walks.md) — `bob walks` s/w/b attention report, labels, JSON schema 1, and conformance vectors

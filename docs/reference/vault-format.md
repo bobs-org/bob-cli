@@ -183,19 +183,21 @@ blanks log `🤷 no reason given`. Stay, step, P4 re-roll, and drop use
 `stayed in <Rung> after N keeps`, `🍂 <From> → <To> · after N keeps`,
 `🍂 rolled again at <Level> · after N keeps`, and
 `🍂 <Rung> → dropped · after N keeps`. Legacy `kept N×` means Ready;
-`kept in Next` means an uncounted Next keep. Marker readers accept optional
+`kept in Next` means an uncounted Next keep. Marker readers accept
 emoji VS16, emoji-less `**ROTTEN LOG**`, legacy `**Rotten log**`, and an
 optional colon. None is a Pomodoro Task Link; `<Level>` is the configured
 label, not `[priority::]`.
 
 The stamp is the commit minute, never a prompt-open, session-start, or note
-date. One clock read covers every target and log kind of a gesture, and
-previews render the bytes the commit writes. Pull-forward Schedule entries
+date. One clock read covers every target and log kind, and
+previews render the commit bytes. Pull-forward Schedule entries
 keep `_` emphasis. Reopen's card alias keeps the arrival minute; dedup stays
-keyed on the card id. bob-cli uses its resolved `now`; plugins use host local
+keyed on the card id. bob-cli uses its resolved `now`; plugins use host
 time. Logs are immutable: no backfill, and moves, splits, merges, promotions,
 and reversals carry entries byte for byte. Displays append ` HH:MM` when
-present. DST can repeat wall-clock minutes; newest-first order is
+present. Obsidian shows stamps as shorthands
+([contract](../date-marks.md#stamps)).
+DST can repeat wall-clock minutes; newest-first order is
 authoritative.
 
 ## Lane, freshness, and Today
@@ -482,9 +484,11 @@ Contract: [Album tracks](../records.md#album-tracks).
 
 Records live at `<album>/<stem>.md` with `type: "[[record]]"`,
 `parent: "[[<album>]]"`, `title`, schema fields, `created`, and no `#`
-title heading. Ordinary bullets live under `## Notes`. The album's
+title heading. Bullets live under `## Notes`. The album's
 `record.dated_notes: true` stamps new first-level notes as
 `- *YYYY-MM-DD HH:MM* — body`; valid stamps remain verbatim.
+Obsidian shows stamps as shorthands
+([contract](../date-marks.md#stamps)).
 `YYYY-MM-DD: body` backdates to `00:00`;
 `YYYY-MM-DD HH:MM: body` preserves the minute. [Agent runs
 sign](../records.md#agent-signed-notes) `*STAMP · 🤖 HOST.NAME*`. Nested notes
@@ -495,7 +499,7 @@ in `walk_by` group order, otherwise title order; a single record links only to i
 album. Sync repairs missing and stale lines, leaving damaged lines untouched.
 
 Capture's `@album/` creates records; `@album/stem` updates them. Writes refresh
-indexes; creates refresh safe walk lines. Tidy converts valid date-colon
+indexes; creates refresh walk lines. Tidy converts date-colon
 notes, removes empty Notes sections and redundant H1s.
 
 Contract: [Albums and record notes](../records.md).

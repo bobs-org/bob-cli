@@ -60,7 +60,7 @@ groups:
         summary: "Dashboard Review / Work / Browse navigation and collection pages"
         order: 5
       - stem: date-marks
-        summary: "Task date marks: calendar-label display contract for canonical task dates and recurrence rules"
+        summary: "Task date marks and note/log stamp shorthands: calendar-label display contract for canonical task dates, recurrence rules, and stamps"
         order: 6
       - stem: blocked-marks
         summary: "Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors"

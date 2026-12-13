@@ -37,7 +37,7 @@ queued intake; full scans also synchronize annotations. The
 | [completion.md](completion.md) | Shell completion: the runtime model, protocol 1, and what completes |
 | [dataview.md](dataview.md) | `bob query` Dataview and Tasks |
 | [dashboard.md](dashboard.md) | Dashboard Review / Work / Browse navigation and collection pages |
-| [date-marks.md](date-marks.md) | Task date marks: calendar-label display contract for canonical task dates and recurrence rules |
+| [date-marks.md](date-marks.md) | Task date marks and note/log stamp shorthands: calendar-label display contract for canonical task dates, recurrence rules, and stamps |
 | [blocked-marks.md](blocked-marks.md) | Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors |
 | [freshness.md](freshness.md) | Task review queue, confirmation dates, recurring occurrences, returning tasks (ticklers), and JSON schema 16 |
 | [walks.md](walks.md) | `bob walks` s/w/b attention report, labels, JSON schema 1, and conformance vectors |
