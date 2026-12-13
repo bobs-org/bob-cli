@@ -1,11 +1,11 @@
-//! Shared record-note stamp grammar.
+//! Shared note-stamp grammar.
 //!
-//! Dated record notes carry the task-log minute as an italic lead:
+//! Dated notes carry the task-log minute as an italic lead:
 //! `*YYYY-MM-DD HH:MM* — body` (human) or
 //! `*YYYY-MM-DD HH:MM · 🤖 NAME* — body` (agent). Reuse
 //! [`crate::native::task_log_stamp`] for formatting and validation; this
-//! module adds only the record-note lead rules (canonical, date-colon,
-//! or plain).
+//! module adds the lead rules (canonical, date-colon, or plain) and
+//! [`strip_note_stamp`] for readers that turn a stamped note into a task.
 
 use crate::native::task_log_stamp::parse_task_log_stamp;
 
@@ -19,6 +19,7 @@ pub(crate) struct NoteStamp<'a> {
 }
 
 impl<'a> NoteStamp<'a> {
+    #[cfg(test)]
     pub(crate) fn human(minute: &'a str) -> Self {
         Self {
             minute,
@@ -77,6 +78,19 @@ pub(crate) fn stamp_note_text(
             Some(name) => format!("*{minute} · 🤖 {name}* — {text}"),
             None => format!("*{minute}* — {text}"),
         },
+    }
+}
+
+/// Drop a canonical lead, signed or not, and leave anything else untouched.
+/// Date-colon leads and malformed stamps stay; only
+/// [`NoteLead::Canonical`] is removed.
+pub(crate) fn strip_note_stamp(text: &str) -> &str {
+    if !matches!(classify_note_text(text), Some(NoteLead::Canonical { .. })) {
+        return text;
+    }
+    match text.find(EM_DASH_LEAD) {
+        Some(index) => &text[index + EM_DASH_LEAD.len()..],
+        None => text,
     }
 }
 
@@ -257,5 +271,36 @@ mod tests {
             stamp_note_text("2025-07-03:", "2026-12-03 12:59", None),
             "*2026-12-03 12:59* — 2025-07-03:",
         );
+    }
+
+    #[test]
+    fn shared_note_stamp_vectors() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../tests/fixtures/note_stamp/vectors.json"
+        ))
+        .expect("note_stamp vectors parse");
+        let default_minute =
+            vectors["minute"].as_str().expect("fixture minute");
+        for case in vectors["cases"].as_array().expect("cases") {
+            let id = case["id"].as_str().expect("case id");
+            let input = case["input"].as_str().expect("case input");
+            let expect = case["expect"].as_str().expect("case expect");
+            match case["op"].as_str().expect("case op") {
+                "stamp" => {
+                    let minute =
+                        case["minute"].as_str().unwrap_or(default_minute);
+                    let signer = case["signer"].as_str();
+                    assert_eq!(
+                        stamp_note_text(input, minute, signer),
+                        expect,
+                        "{id}"
+                    );
+                }
+                "strip" => {
+                    assert_eq!(strip_note_stamp(input), expect, "{id}");
+                }
+                other => panic!("{id}: unknown op {other}"),
+            }
+        }
     }
 }

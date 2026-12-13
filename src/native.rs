@@ -94,6 +94,7 @@ pub(crate) mod human_bytes;
 mod ledger_place;
 mod log_history;
 mod markdown;
+pub(crate) mod note_stamp;
 mod task_log_stamp;
 // Meeting layers land independently; only the agenda surface has a production
 // caller so far, so the remaining layers stay warning-free behind this gate

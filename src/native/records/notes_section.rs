@@ -4,7 +4,7 @@
 //! section from a record note, preserving frontmatter bytes, BOM, line
 //! endings, and every other line.
 
-use super::note_stamp::{classify_note_text, NoteLead};
+use crate::native::note_stamp::{classify_note_text, NoteLead};
 
 #[derive(Debug, Clone)]
 struct Line {

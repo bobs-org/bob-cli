@@ -2606,6 +2606,332 @@
           "path": "db.md"
         }
       }
+    },
+    {
+      "id": "SP56",
+      "title": "a stamped loose note drops the lead from the title, alias, and minted ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - *2026-12-13 15:02* — Ping Alice\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice|Ping Alice]]\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping-alice\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice",
+            "title": "Ping Alice",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^ping-alice|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP57",
+      "title": "a stamped drawer entry with a trailing anchor reuses that ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - **FUTURE WORK**\n    - *2026-12-13 15:02* — Try logical replication ^try-logical\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - **FUTURE WORK**\n    - [[#^try-logical|Try logical replication]]\n- [ ] #task Try logical replication [created:: 2026-11-03] ^try-logical\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "try-logical",
+            "title": "Try logical replication",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [[#^try-logical|Try logical replication]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Try logical replication",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP58",
+      "title": "a signed lead is dropped from the title, alias, and minted ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - *2026-12-13 15:02 · 🤖 research.91.grk* — Ping Alice\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice|Ping Alice]]\n- [ ] #task Ping Alice [created:: 2026-11-03] ^ping-alice\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice",
+            "title": "Ping Alice",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^ping-alice|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP59",
+      "title": "a stamped requirement carries with a clean title",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n  - [ ] *2026-12-13 15:02* — Docs cover every flag\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n  - [>] [[#^docs-cover-every|Docs cover every flag]]\n- [ ] #task Docs cover every flag [created:: 2026-11-03] ^docs-cover-every\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "docs-cover-every",
+            "title": "Docs cover every flag",
+            "anchor_reused": false,
+            "child_lines": 0,
+            "req_depth": 1,
+            "moves": []
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [>] [[#^docs-cover-every|Docs cover every flag]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Docs cover every flag",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP60",
+      "title": "a stamped section bullet routes with a clean title",
+      "input": {
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- *2026-12-13 15:02* — Try logical replication\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n"
+        },
+        "owner": {
+          "path": "dev.md",
+          "line": 4
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 4
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- [[#^try-logical|Try logical replication]]\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n- [ ] #task Try logical replication [created:: 2026-11-03] ^try-logical\n"
+        },
+        "tasks": [
+          {
+            "path": "dev.md",
+            "block_id": "try-logical",
+            "title": "Try logical replication",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "dev.md",
+            "line": 4,
+            "text": "- [[#^try-logical|Try logical replication]]"
+          }
+        ],
+        "cursor": {
+          "path": "dev.md",
+          "line": 8
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Try logical replication",
+        "placement": {
+          "kind": "tasks_section",
+          "path": "dev.md"
+        }
+      }
+    },
+    {
+      "id": "SP61",
+      "title": "a stamped note with children keeps those child bytes",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - *2026-12-13 15:02* — Write the rollback runbook\n    - include pg_dump timing\n  - Ping Alice about the cutover window\n- [ ] #task Rotate the replica certs [created:: 2026-10-21] ^rotate\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^write-rollback|Write the rollback runbook]]\n  - Ping Alice about the cutover window\n- [ ] #task Write the rollback runbook [created:: 2026-11-03] ^write-rollback\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n  - include pg_dump timing\n- [ ] #task Rotate the replica certs [created:: 2026-10-21] ^rotate\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "write-rollback",
+            "title": "Write the rollback runbook",
+            "anchor_reused": false,
+            "child_lines": 1
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^write-rollback|Write the rollback runbook]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Write the rollback runbook",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
     }
   ]
 }

@@ -24,6 +24,7 @@ use crate::native::{
     intentions::{
         fields::canonical_subject, repair::rewrite_owned_moved_links,
     },
+    note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTaskSettings},
     periods::note::carry_rewrite_digests,
     task_children::{self, TaskChildKind},
@@ -921,8 +922,7 @@ fn collect_candidates(
             {
                 continue;
             }
-            let (title, _) = parse_bullet(body);
-            let title = without_trailing_id(title).to_string();
+            let title = split_candidate_title(body);
             let end = list_subtree_end(&content, index, owner_end);
             let child_lines = if end > index {
                 lines[index + 1..=end.min(lines.len().saturating_sub(1))]
@@ -972,7 +972,7 @@ fn collect_candidates(
                 end,
                 indent: indent(content[index]).to_string(),
                 raw_body: body.to_string(),
-                title: node.text.clone(),
+                title: strip_note_stamp(&node.text).to_string(),
                 child_lines,
                 drawer_title: None,
                 parent: Some(node.parent.unwrap_or(owner_line)),
@@ -990,8 +990,7 @@ fn collect_candidates(
             if !indent(content[index]).is_empty() {
                 continue;
             }
-            let (title, _) = parse_bullet(body);
-            let title = without_trailing_id(title).to_string();
+            let title = split_candidate_title(body);
             let end = list_subtree_end(&content, index, owner_end);
             let child_lines = if end > index {
                 lines[index + 1..=end.min(lines.len().saturating_sub(1))]
@@ -1226,6 +1225,7 @@ fn validate_candidates(
             continue;
         }
         let (title, checked) = parse_bullet(&item.raw_body);
+        let title = strip_note_stamp(without_trailing_id(title));
         if item.raw_body.contains("#task") {
             return Err(error("split_already_task", "Already a task — split one of its notes or drawer entries instead"));
         }
@@ -1460,6 +1460,11 @@ fn split_notice(tasks: &[SplitTask]) -> String {
         "✂ Split {} {noun} into tasks · {display_titles}",
         tasks.len()
     )
+}
+
+fn split_candidate_title(body: &str) -> String {
+    let (title, _) = parse_bullet(body);
+    strip_note_stamp(without_trailing_id(title)).to_string()
 }
 
 fn parse_bullet(body: &str) -> (&str, bool) {

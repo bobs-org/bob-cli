@@ -3,13 +3,15 @@ use std::collections::BTreeMap;
 use chrono::NaiveDate;
 
 use super::super::capture_project_note::normalize_project_section_title;
-use super::note_stamp::{stamp_note_text, NoteStamp};
 use super::schema::{
     validate_field_input, FieldInputState, RecordDiagnostic,
     RecordDiagnosticCode, RecordField, RecordScalar, RecordType, RecordValue,
     ValidatedFieldInput,
 };
 use crate::native::markdown;
+use crate::native::note_stamp::{
+    classify_note_text, stamp_note_text, NoteLead, NoteStamp,
+};
 
 /// One first-level authored note plus its nested bullets.
 ///
@@ -250,8 +252,8 @@ pub(crate) fn notes_take_signature(notes: &[RecordNoteInput]) -> bool {
     notes.iter().any(|note| {
         !is_section_note(note)
             && !matches!(
-                super::note_stamp::classify_note_text(&note.text),
-                Some(super::note_stamp::NoteLead::Canonical { .. })
+                classify_note_text(&note.text),
+                Some(NoteLead::Canonical { .. })
             )
     })
 }
@@ -1955,7 +1957,6 @@ mod tests {
     use chrono::NaiveDate;
     use url::Url;
 
-    use super::super::note_stamp::NoteStamp;
     use super::super::schema::{
         FieldInputState, FieldKind, RecordChoice, RecordField,
         RecordFieldInput, RecordScalar, RecordType, RecordValue,
@@ -1966,6 +1967,7 @@ mod tests {
         AppliedRecordUpdate, RecordNoteInput, RecordRenderIdentity,
         RecordRenderRequest, RecordUpdateErrorCode, RecordUpdateRequest,
     };
+    use crate::native::note_stamp::NoteStamp;
 
     const TODAY: NaiveDate = match NaiveDate::from_ymd_opt(2026, 11, 8) {
         Some(date) => date,

@@ -302,7 +302,7 @@ pub(crate) fn plan_create_with_identity(
                 values: &values,
                 notes: request.notes,
                 note_stamp: record_type.dated_notes.then_some(
-                    super::note_stamp::NoteStamp {
+                    crate::native::note_stamp::NoteStamp {
                         minute: stamp.as_str(),
                         signer,
                     },
@@ -1304,7 +1304,7 @@ pub(crate) fn plan_update(
         fields: &filtered_fields,
         notes: request.notes,
         note_stamp: record_type.dated_notes.then_some(
-            super::note_stamp::NoteStamp {
+            crate::native::note_stamp::NoteStamp {
                 minute: stamp.as_str(),
                 signer,
             },

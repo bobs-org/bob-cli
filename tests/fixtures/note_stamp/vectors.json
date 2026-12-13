@@ -1,0 +1,109 @@
+{
+  "schema_version": 1,
+  "minute": "2026-12-13 15:02",
+  "cases": [
+    {
+      "id": "NS1",
+      "op": "stamp",
+      "input": "Ping Alice",
+      "expect": "*2026-12-13 15:02* — Ping Alice"
+    },
+    {
+      "id": "NS2",
+      "op": "stamp",
+      "input": "2026-12-01: Talked to Bob",
+      "expect": "*2026-12-01 00:00* — Talked to Bob"
+    },
+    {
+      "id": "NS3",
+      "op": "stamp",
+      "input": "2026-12-01 18:30: Dinner",
+      "expect": "*2026-12-01 18:30* — Dinner"
+    },
+    {
+      "id": "NS4",
+      "op": "stamp",
+      "input": "*2026-12-01 18:30* — Dinner",
+      "expect": "*2026-12-01 18:30* — Dinner"
+    },
+    {
+      "id": "NS5",
+      "op": "stamp",
+      "input": "*2026-12-01 18:30 · 🤖 x.y.z* — Dinner",
+      "expect": "*2026-12-01 18:30 · 🤖 x.y.z* — Dinner"
+    },
+    {
+      "id": "NS6",
+      "op": "stamp",
+      "input": "*2025-02-30 18:30* — Typo",
+      "expect": "*2026-12-13 15:02* — *2025-02-30 18:30* — Typo"
+    },
+    {
+      "id": "NS7",
+      "op": "stamp",
+      "input": "*2026-12-13 15:02 · research.91.grk* — body",
+      "expect": "*2026-12-13 15:02* — *2026-12-13 15:02 · research.91.grk* — body"
+    },
+    {
+      "id": "NS8",
+      "op": "stamp",
+      "signer": "research.91.grk",
+      "input": "Ping Alice",
+      "expect": "*2026-12-13 15:02 · 🤖 research.91.grk* — Ping Alice"
+    },
+    {
+      "id": "NS9",
+      "op": "stamp",
+      "input": "é✅",
+      "expect": "*2026-12-13 15:02* — é✅"
+    },
+    {
+      "id": "NS10",
+      "op": "strip",
+      "input": "Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS11",
+      "op": "strip",
+      "input": "2026-12-01: Talked to Bob",
+      "expect": "2026-12-01: Talked to Bob"
+    },
+    {
+      "id": "NS12",
+      "op": "strip",
+      "input": "2026-12-01 18:30: Dinner",
+      "expect": "2026-12-01 18:30: Dinner"
+    },
+    {
+      "id": "NS13",
+      "op": "strip",
+      "input": "*2026-12-13 15:02* — Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS14",
+      "op": "strip",
+      "input": "*2026-12-13 15:02 · 🤖 research.91.grk* — Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS15",
+      "op": "strip",
+      "input": "*2025-02-30 18:30* — Typo",
+      "expect": "*2025-02-30 18:30* — Typo"
+    },
+    {
+      "id": "NS16",
+      "op": "strip",
+      "input": "*2026-12-13 15:02 · research.91.grk* — body",
+      "expect": "*2026-12-13 15:02 · research.91.grk* — body"
+    },
+    {
+      "id": "NS17",
+      "op": "strip",
+      "input": "*2026-12-13 15:02 · 🤖 a.b* — é✅",
+      "expect": "é✅"
+    }
+  ]
+}

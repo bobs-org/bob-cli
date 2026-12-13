@@ -1,16 +1,17 @@
 # Task-split vectors
 
 `vectors.json` is the single source of truth for split-bullet planners in
-bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP55`,
+bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP61`,
 covering cursor, count, clamped count, line-range, non-contiguous `nth`, and
 `match` selection; anchor reuse; silent owner mint; alias flattening (`|`,
 `]]`, `#`, links, emphasis); 80-character truncation; bold drawers;
 tab- and space-indented notes; daily-note routing to a root note and to the
 inbox; section bullets routed to `## Tasks` (created when missing); disabled
-mentions; every refusal code in §5.1; and requirement carry
+mentions; every refusal code in §5.1; requirement carry
 (`docs/task-requirements.md` §6): `[>]` stubs, whole-branch moves with
 rebased depth, the NOTES rule, move maps, the innermost-candidate rule, and
-the `split_req_excluded` and `split_overlap` refusals.
+the `split_req_excluded` and `split_overlap` refusals; and dropping a
+canonical note stamp from a new task's title, alias, and minted ID.
 
 bob-plugins copies this file byte-for-byte. A behavior change edits
 bob-cli first; never hand-edit the copy.
@@ -39,6 +40,7 @@ collapse whitespace, truncate at 80 characters on a word boundary with `…`).
 | `SP52` | a bold note under a drawer remains splittable note content |
 | `SP53`–`SP54` | cursor on a REOPEN LOG or Gmail wire refused as `split_managed_line` |
 | `SP55` | a count split moves only the notes; the REOPEN LOG subtree and wire stay |
+| `SP56`–`SP61` | a canonical note stamp is dropped from the title, alias, and minted ID for a loose note, a drawer entry with a trailing `^anchor`, a signed lead, a carried requirement, a section bullet, and a note with children |
 
 ## Selection kinds
 

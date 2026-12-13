@@ -63,6 +63,11 @@ These are never splittable, and each gets a teaching notice or code:
   - An existing trailing `^anchor` on the bullet **becomes** the task ID, so
     links to it now resolve to a task. Otherwise the ID is minted with
     `mint_block_id` against the destination note's used IDs.
+  - A canonical note-stamp lead (`*YYYY-MM-DD HH:MM* — ` or the signed
+    `*YYYY-MM-DD HH:MM · 🤖 NAME* — ` form) is dropped from the new title,
+    stub alias, and minted ID after the checkbox is parsed and before the
+    stub check. Date-colon leads and malformed stamps stay. Children keep
+    their bytes.
   - The bullet's children travel byte-for-byte, re-based one level up. An
     plain uppercase child with notes therefore remains ordinary content under the new task's
     drawer.
@@ -313,3 +318,9 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP53 | Managed REOPEN LOG refused as `split_managed_line` |
 | SP54 | Gmail wire refused as `split_managed_line` |
 | SP55 | Count splits notes and leaves the REOPEN LOG subtree and Gmail wire on the owner |
+| SP56 | A stamped loose note drops the lead from the title, alias, and minted ID |
+| SP57 | A stamped drawer entry with a trailing `^anchor` reuses that ID |
+| SP58 | A signed lead is dropped the same way |
+| SP59 | A stamped requirement carries with a clean title |
+| SP60 | A stamped section bullet routes with a clean title |
+| SP61 | A stamped note with children keeps those child bytes |

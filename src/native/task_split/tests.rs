@@ -148,6 +148,32 @@ fn split_conformance_vectors_match_byte_for_byte() {
 }
 
 #[test]
+fn split_refuses_a_stamped_link_only_note_as_a_stub() {
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        concat!(
+            "- [ ] #task Parent ^parent\n",
+            "  - *2026-12-13 15:02* — [[#^other]]\n",
+        )
+        .to_string(),
+    )]);
+    let error = plan_task_split(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("db.md"),
+            owner_line: 1,
+            selection: SplitSelection::Cursor { line: 2 },
+        },
+        "2026-11-19",
+        &settings(),
+        &task_settings(),
+    )
+    .expect_err("stamped stub is still a stub");
+
+    assert_eq!(error.code, "split_stub");
+}
+
+#[test]
 fn split_refuses_a_gmail_wire_as_a_managed_line() {
     let snapshot = VaultSnapshot::from_notes([(
         PathBuf::from("db.md"),
