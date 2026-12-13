@@ -222,15 +222,16 @@ fn report(args: &ListArgs) -> Result<ListReport, GmailError> {
 }
 
 /// Read each row's live count, keeping a failed thread's error on its own
-/// row. After a rate limit, the remaining rows carry the same error without
-/// another Gmail request.
+/// row. After a rate limit or two consecutive timeouts, the remaining rows
+/// carry the same error without another Gmail request.
 fn read_remote_counts(
     gog: &Gog,
     rows: &mut [ListRow],
 ) -> Result<(), GmailError> {
-    let mut rate_limit: Option<RemoteError> = None;
+    let mut stop_asking: Option<RemoteError> = None;
+    let mut consecutive_timeouts = 0;
     for row in rows {
-        if let Some(error) = &rate_limit {
+        if let Some(error) = &stop_asking {
             row.remote = Some(Err(error.clone()));
             continue;
         }
@@ -240,11 +241,21 @@ fn read_remote_counts(
             &row.entry.thread_id,
         );
         row.remote = Some(match live {
-            Ok(live) => Ok(live.saturating_sub(row.entry.messages as usize)),
+            Ok(live) => {
+                consecutive_timeouts = 0;
+                Ok(live.saturating_sub(row.entry.messages as usize))
+            }
             Err(error) => {
                 let error = RemoteError::for_thread(error)?;
                 if error.kind == "rate_limited" {
-                    rate_limit = Some(error.clone());
+                    stop_asking = Some(error.clone());
+                } else if error.kind == "timeout" {
+                    consecutive_timeouts += 1;
+                    if consecutive_timeouts == 2 {
+                        stop_asking = Some(error.clone());
+                    }
+                } else {
+                    consecutive_timeouts = 0;
                 }
                 Err(error)
             }

@@ -398,6 +398,89 @@ fn list_remote_stops_asking_gmail_after_a_rate_limit() {
 }
 
 #[test]
+fn list_remote_stops_asking_after_two_timeouts_in_a_row() {
+    const HEALTHY: &str = "00000000000000c4";
+    const TIMEOUT_ONE: &str = "00000000000000c5";
+    const TIMEOUT_TWO: &str = "00000000000000c6";
+    const UNASKED: &str = "00000000000000c7";
+    let env = GmailEnv::new("bob-cli-gmail-list-two-timeouts");
+    saved_threads(env.vault(), &[HEALTHY, TIMEOUT_ONE, TIMEOUT_TWO, UNASKED]);
+    let fake = FakeGog::new(&env, "gog");
+    for thread in [TIMEOUT_ONE, TIMEOUT_TWO] {
+        fake.set_thread_fail(thread, "context deadline exceeded: timed out", 1);
+    }
+
+    let output = run_gmail(&env, &fake, &["list", "-r", "-f", "json"]);
+    assert_success(&output, "gmail list remote after two timeouts");
+    let document = json_stdout(&output);
+    assert_eq!(document["ok"], true);
+    assert_eq!(document["threads"][0]["new_messages"], 1);
+    for row in 1..4 {
+        assert_eq!(document["threads"][row]["new_messages"], Value::Null);
+        assert_eq!(document["threads"][row]["remote_error"]["kind"], "timeout");
+    }
+    let calls = thread_get_calls(&fake);
+    assert_eq!(calls.len(), 3);
+    assert!(!calls.iter().flatten().any(|item| item == UNASKED));
+
+    let output = run_gmail(&env, &fake, &["list", "-r"]);
+    assert_success(&output, "gmail list remote table after two timeouts");
+    assert!(stdout(&output)
+        .contains("could not read 3 of 4 threads from Gmail: 3 timed out"));
+}
+
+#[test]
+fn list_remote_resets_consecutive_timeout_count_after_a_good_read() {
+    let threads = [
+        "00000000000000c8",
+        "00000000000000c9",
+        "00000000000000ca",
+        "00000000000000cb",
+    ];
+    let env = GmailEnv::new("bob-cli-gmail-list-timeout-reset");
+    saved_threads(env.vault(), &threads);
+    let fake = FakeGog::new(&env, "gog");
+    for thread in [threads[0], threads[2]] {
+        fake.set_thread_fail(thread, "context deadline exceeded: timed out", 1);
+    }
+
+    let output = run_gmail(&env, &fake, &["list", "-r", "-f", "json"]);
+    assert_success(&output, "gmail list remote with timeout reset");
+    let document = json_stdout(&output);
+    assert_eq!(document["ok"], true);
+    for row in [0, 2] {
+        assert_eq!(document["threads"][row]["new_messages"], Value::Null);
+        assert_eq!(document["threads"][row]["remote_error"]["kind"], "timeout");
+    }
+    for row in [1, 3] {
+        assert_eq!(document["threads"][row]["new_messages"], 1);
+        assert_eq!(document["threads"][row]["remote_error"], Value::Null);
+    }
+    assert_eq!(thread_get_calls(&fake).len(), 4);
+}
+
+#[test]
+fn list_remote_stops_after_two_timeouts_when_none_was_read() {
+    let threads = ["00000000000000cc", "00000000000000cd", "00000000000000ce"];
+    let env = GmailEnv::new("bob-cli-gmail-list-no-timeout-success");
+    saved_threads(env.vault(), &threads);
+    let fake = FakeGog::new(&env, "gog");
+    for thread in [threads[0], threads[1]] {
+        fake.set_thread_fail(thread, "context deadline exceeded: timed out", 1);
+    }
+
+    let output = run_gmail(&env, &fake, &["list", "-r", "-f", "json"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    let document = json_stdout(&output);
+    assert_eq!(document["ok"], false);
+    for row in document["threads"].as_array().unwrap() {
+        assert_eq!(row["new_messages"], Value::Null);
+        assert_eq!(row["remote_error"]["kind"], "timeout");
+    }
+    assert_eq!(thread_get_calls(&fake).len(), 2);
+}
+
+#[test]
 fn list_remote_fails_when_no_displayed_thread_could_be_read() {
     let env = GmailEnv::new("bob-cli-gmail-list-remote-none");
     let threads = ["00000000000000d1", "00000000000000d2"];

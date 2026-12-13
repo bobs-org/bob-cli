@@ -705,7 +705,7 @@ that was not read is never shown as zero.
 | `not_found` | `not found` | Gmail has no such thread |
 | `unresolvable` | `wrong thread` | Gmail returned a different thread |
 | `bad_json` | `bad response` | gog's answer was malformed |
-| `timeout` | `timed out` | The read ran out of time |
+| `timeout` | `timed out` | The read ran out of time; after two timeouts in a row, later rows are marked the same way without another request |
 | `rate_limited` | `rate limited` | Gmail throttled Bob; the rows after it are marked the same way without another request |
 | `transient` | `Gmail error` | Gmail had a temporary failure |
 | `network` | `no connection` | gog could not reach Google |
