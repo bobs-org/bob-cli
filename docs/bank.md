@@ -1079,6 +1079,27 @@ can identify a first charge; interval candidates need an amount spread no
 greater than 25% of the median. Check proposes records or a `bank.rules`
 dismissal and never writes either one.
 
+Some merchants end each charge with a new payment code, such as
+`Google Cloud 4l2t4` and then `GOOGLE *CLOUD KLCW`. Check joins such charges
+into one candidate when all of these hold:
+
+- Ignoring case and punctuation, the names match once the last word is
+  removed, and at least two words remain.
+- Every last word appears on only one charge, and at least one of them mixes
+  letters and digits. Endings made only of letters never join by themselves.
+- All of the joined charges form one run that passes the timing and amount
+  checks above.
+
+When the endings look like codes but the run check fails, the charges stay
+separate candidates and their stable name is uncertain.
+
+Check suggests `match` text only after testing it against the journal:
+together, the suggested texts must match every charge in the candidate and no
+other outflow. A merchant with two statement spellings gets one text for
+each, in the create command and as one `bank.rules` entry each. When the name
+is uncertain or no text passes the test, the candidate is still listed, but
+with no `match` and no rule.
+
 ## JSON
 
 `schema_version: 1`. Amounts are always signed integer `*_cents`, never
@@ -1158,9 +1179,9 @@ bank rule. A missing or invalid album forces the whole projection to
 - `check` adds `findings[] {code, severity, path, line, message, hint}`;
   configuration findings also include `key_path`. Subscription candidate
   findings also include `proposal {title, amount_cents, cadence, match,
-  category}`, where `match` is a one-item string array or `null`, and category
-  is a bank category key or `null`. An invalid subscription album adds one
-  `bank_subscription_album_invalid` warning finding.
+  category}`, where `match` is an array of one or more strings or `null`, and
+  category is a bank category key or `null`. An invalid subscription album
+  adds one `bank_subscription_album_invalid` warning finding.
 - `ensure` adds `{path, line, day, created_note, created_heading}`.
 - `subscriptions` adds `all`, `album {stem, path, title, emoji}` (or `null`),
   `totals {monthly_cents, yearly_cents, by_status {<status>: {count, monthly_cents}}}`,

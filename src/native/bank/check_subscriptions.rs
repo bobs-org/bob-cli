@@ -16,7 +16,10 @@ use super::{
     identity::merchant_key,
     journal::{JournalSnapshot, TxnEvent},
     model::BankRow,
-    naming::{classify_builtin, clean_description, sanitize_payee, title_case},
+    naming::{
+        classify_builtin, clean_description, contains_folded, sanitize_payee,
+        title_case,
+    },
     subscriptions::{
         ledger::{compute_ledger, LedgerSnapshot, RecordLedger},
         registry::{
@@ -406,11 +409,31 @@ struct Candidate {
     title: String,
     amount_cents: i64,
     cadence: SubscriptionCadence,
-    needle: Option<String>,
+    /// Proven against the journal: together they match every charge in the
+    /// group and no other outflow. Empty when no set passes that proof.
+    needles: Vec<String>,
     category: Option<String>,
     annualized_cents: i128,
     latest: NaiveDate,
     merchant: String,
+}
+
+/// How much of a group's cleaned merchant text names the merchant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupName {
+    /// All of it.
+    Whole,
+    /// Everything but the last word, which is a per-payment code.
+    Shared,
+    /// The last word looks like a per-payment code, but the charges do not
+    /// form the steady run that would prove it.
+    Uncertain,
+}
+
+struct CandidateGroup<'a> {
+    merchant: String,
+    transactions: Vec<CandidateTxn<'a>>,
+    name: GroupName,
 }
 
 fn append_candidate_findings(
@@ -433,21 +456,32 @@ fn append_candidate_findings(
             "title": candidate.title,
             "amount_cents": candidate.amount_cents,
             "cadence": candidate.cadence.as_str(),
-            "match": candidate.needle.as_ref().map(|needle| vec![needle]),
+            "match": (!candidate.needles.is_empty())
+                .then_some(&candidate.needles),
             "category": candidate.category,
         });
         let command = candidate_command(&proposal);
-        let hint = if let Some(needle) = candidate.needle.as_deref() {
-            let rule = dismissal_rule(
-                needle,
-                &candidate.title,
-                candidate.category.as_deref(),
-            );
-            format!(
-                "Create it with `{command}`, or add this bank.rules entry: `{rule}`."
-            )
-        } else {
-            format!("Create it with `{command}`.")
+        let rules = candidate
+            .needles
+            .iter()
+            .map(|needle| {
+                let rule = dismissal_rule(
+                    needle,
+                    &candidate.title,
+                    candidate.category.as_deref(),
+                );
+                format!("`{rule}`")
+            })
+            .collect::<Vec<_>>();
+        let hint = match rules.as_slice() {
+            [] => format!("Create it with `{command}`."),
+            [rule] => format!(
+                "Create it with `{command}`, or add this bank.rules entry: {rule}."
+            ),
+            rules => format!(
+                "Create it with `{command}`, or add these bank.rules entries: {}.",
+                rules.join(", ")
+            ),
         };
         findings.push(Finding {
             code: "bank_subscription_candidate",
@@ -537,16 +571,19 @@ fn find_candidates(
             .push(CandidateTxn { event, row });
     }
 
-    groups
+    let outflows = journal
+        .transactions
+        .values()
+        .filter(|event| event.cents < 0)
+        .collect::<Vec<_>>();
+    merge_payment_codes(groups)
         .into_iter()
-        .filter_map(|(merchant, mut transactions)| {
-            transactions.sort_by(|left, right| {
-                left.event
-                    .posted
-                    .cmp(&right.event.posted)
-                    .then(left.event.account.cmp(&right.event.account))
-                    .then(left.event.id.cmp(&right.event.id))
-            });
+        .filter_map(|group| {
+            let CandidateGroup {
+                merchant,
+                transactions,
+                name,
+            } = group;
             let has_marker = transactions.iter().any(|txn| {
                 txn.event
                     .desc
@@ -561,8 +598,25 @@ fn find_candidates(
             let latest = transactions.last()?;
             let amount_cents = latest.event.cents.saturating_neg();
             let cleaned = clean_description(&latest.event.desc);
-            let title = sanitize_payee(&title_case(&cleaned));
-            let needle = candidate_needle(&title);
+            let title = match name {
+                GroupName::Shared => shared_title(&cleaned),
+                GroupName::Whole | GroupName::Uncertain => {
+                    sanitize_payee(&title_case(&cleaned))
+                }
+            };
+            let needles = match name {
+                GroupName::Whole => {
+                    candidate_needle(&title).into_iter().collect()
+                }
+                GroupName::Shared => shared_needles(&title, &transactions),
+                GroupName::Uncertain => Vec::new(),
+            };
+            let needles =
+                if needles_are_proven(&needles, &transactions, &outflows) {
+                    needles
+                } else {
+                    Vec::new()
+                };
             let category = latest.row.and_then(|row| {
                 row.category.clone().or_else(|| {
                     row.suggestion
@@ -576,7 +630,7 @@ fn find_candidates(
                 title,
                 amount_cents,
                 cadence,
-                needle,
+                needles,
                 category,
                 annualized_cents,
                 latest: latest.event.posted,
@@ -586,9 +640,198 @@ fn find_candidates(
         .collect()
 }
 
+/// Merge one-charge groups whose names differ only by a per-payment code in
+/// the last word. `merchant_key` stays as it is because import history depends
+/// on it, so this grouping lives only in candidate detection.
+///
+/// A last word that repeats names a product, so its charges never join a
+/// merge. Every merged charge must sit in one steady run: a stray charge means
+/// the shared words may cover two merchants.
+fn merge_payment_codes(
+    groups: BTreeMap<String, Vec<CandidateTxn<'_>>>,
+) -> Vec<CandidateGroup<'_>> {
+    let mut merged = Vec::new();
+    let mut families =
+        BTreeMap::<String, BTreeMap<String, Vec<CandidateGroup<'_>>>>::new();
+    for (merchant, mut transactions) in groups {
+        sort_by_posted(&mut transactions);
+        let key = split_last_word(&merchant).map(|(shared, last)| {
+            (folded_words(shared).join(" "), folded_words(last).concat())
+        });
+        let group = CandidateGroup {
+            merchant,
+            transactions,
+            name: GroupName::Whole,
+        };
+        match key {
+            Some((shared, last)) if shared.contains(' ') => families
+                .entry(shared)
+                .or_default()
+                .entry(last)
+                .or_default()
+                .push(group),
+            _ => merged.push(group),
+        }
+    }
+
+    for (shared, by_last_word) in families {
+        let mut codes = Vec::new();
+        let mut has_mixed_code = false;
+        for (last, mut groups) in by_last_word {
+            if let [group] = groups.as_slice()
+                && group.transactions.len() == 1
+            {
+                has_mixed_code |= mixes_letters_and_digits(&last);
+                codes.append(&mut groups);
+            } else {
+                merged.append(&mut groups);
+            }
+        }
+        if codes.len() < 2 || !has_mixed_code {
+            merged.append(&mut codes);
+            continue;
+        }
+        let mut transactions = codes
+            .iter()
+            .flat_map(|group| group.transactions.iter().copied())
+            .collect::<Vec<_>>();
+        sort_by_posted(&mut transactions);
+        if longest_run(&transactions)
+            .is_some_and(|(length, _)| length == transactions.len())
+        {
+            merged.push(CandidateGroup {
+                merchant: shared,
+                transactions,
+                name: GroupName::Shared,
+            });
+        } else {
+            merged.extend(codes.into_iter().map(|group| CandidateGroup {
+                name: GroupName::Uncertain,
+                ..group
+            }));
+        }
+    }
+    merged
+}
+
+fn sort_by_posted(transactions: &mut [CandidateTxn<'_>]) {
+    transactions.sort_by(|left, right| {
+        left.event
+            .posted
+            .cmp(&right.event.posted)
+            .then(left.event.account.cmp(&right.event.account))
+            .then(left.event.id.cmp(&right.event.id))
+    });
+}
+
+/// `•` stands for masked digits, so it belongs to the word around it.
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '•'
+}
+
+/// Punctuation inside one name, so `AT&T` and `NETFLIX.COM` stay one word.
+fn joins_word(ch: char) -> bool {
+    matches!(ch, '&' | '\'' | '’' | '.')
+}
+
+/// Split cleaned text into its name and its last word, keeping the statement
+/// spelling of both. Text with fewer than two words has no split.
+fn split_last_word(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_matches(|ch| !is_word_char(ch));
+    let (gap, separator) = text
+        .char_indices()
+        .rfind(|(_, ch)| !is_word_char(*ch) && !joins_word(*ch))?;
+    let name = text[..gap].trim_matches(|ch| !is_word_char(ch));
+    let last =
+        text[gap + separator.len_utf8()..].trim_matches(|ch| !is_word_char(ch));
+    (!name.is_empty() && !last.is_empty()).then_some((name, last))
+}
+
+/// The words of `text` with case and punctuation folded away.
+fn folded_words(text: &str) -> Vec<String> {
+    text.split(|ch| !is_word_char(ch) && !joins_word(ch))
+        .map(|word| {
+            word.chars()
+                .filter(|ch| is_word_char(*ch))
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn mixes_letters_and_digits(word: &str) -> bool {
+    word.chars().any(char::is_alphabetic)
+        && word.chars().any(|ch| ch.is_ascii_digit() || ch == '•')
+}
+
+/// Title for a merged group: the shared name without the processor's `*`.
+fn shared_title(cleaned: &str) -> String {
+    let name = split_last_word(cleaned).map_or(cleaned, |(name, _)| name);
+    sanitize_payee(&title_case(&name.replace('*', " ")))
+}
+
+/// One needle per statement spelling of a merged group's shared name.
+fn shared_needles(
+    title: &str,
+    transactions: &[CandidateTxn<'_>],
+) -> Vec<String> {
+    let mut needles = Vec::<String>::new();
+    for txn in transactions.iter().rev() {
+        if needles
+            .iter()
+            .any(|needle| contains_folded(&txn.event.desc, needle))
+        {
+            continue;
+        }
+        let cleaned = clean_description(&txn.event.desc);
+        let Some((name, _)) = split_last_word(&cleaned) else {
+            return Vec::new();
+        };
+        let needle = if name.to_lowercase() == title.to_lowercase() {
+            title.to_owned()
+        } else {
+            sanitize_payee(name)
+        };
+        if super::subscriptions::registry::validate_needle(&needle).is_some() {
+            return Vec::new();
+        }
+        needles.push(needle);
+    }
+    needles
+}
+
+/// True when the needles match every charge in the group and no other outflow
+/// in the journal, using the same folded test that attributes real charges.
+fn needles_are_proven(
+    needles: &[String],
+    transactions: &[CandidateTxn<'_>],
+    outflows: &[&TxnEvent],
+) -> bool {
+    let charges = transactions
+        .iter()
+        .map(|txn| txn.event.key.as_str())
+        .collect::<HashSet<_>>();
+    !needles.is_empty()
+        && outflows.iter().all(|event| {
+            charges.contains(event.key.as_str())
+                == needles
+                    .iter()
+                    .any(|needle| contains_folded(&event.desc, needle))
+        })
+}
+
 fn detect_cadence(
     transactions: &[CandidateTxn<'_>],
 ) -> Option<SubscriptionCadence> {
+    longest_run(transactions).map(|(_, cadence)| cadence)
+}
+
+/// The longest steadily timed and priced run, newest on a tie: how many
+/// charges it holds, and its cadence.
+fn longest_run(
+    transactions: &[CandidateTxn<'_>],
+) -> Option<(usize, SubscriptionCadence)> {
     let mut best: Option<(usize, NaiveDate, SubscriptionCadence)> = None;
     for (minimum, low, high, cadence) in [
         (3, 26, 33, SubscriptionCadence::FourWeekly),
@@ -643,7 +886,7 @@ fn detect_cadence(
             }
         }
     }
-    best.map(|(_, _, cadence)| cadence)
+    best.map(|(length, _, cadence)| (length, cadence))
 }
 
 fn stable_amounts(transactions: &[CandidateTxn<'_>]) -> bool {
@@ -725,10 +968,11 @@ fn candidate_command(proposal: &Value) -> String {
         decimal_amount(amount),
         cadence
     );
-    if let Some(needle) = proposal["match"]
+    for needle in proposal["match"]
         .as_array()
-        .and_then(|items| items.first())
-        .and_then(Value::as_str)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
     {
         command.push_str(&format!(
             " -s {}",
@@ -1076,10 +1320,11 @@ mod tests {
             .iter()
             .any(|item| item.title == "Streamline Premium"));
         assert!(candidates.iter().all(|item| {
-            item.needle.as_deref().is_some_and(|needle| {
-                super::super::subscriptions::registry::validate_needle(needle)
-                    .is_none()
-            })
+            item.needles.len() == 1
+                && super::super::subscriptions::registry::validate_needle(
+                    &item.needles[0],
+                )
+                .is_none()
         }));
     }
 
@@ -1239,6 +1484,335 @@ mod tests {
             .unwrap()
             .contains("category=bills"));
         assert!(findings[0].hint.as_deref().unwrap().contains("- { match:"));
+    }
+
+    /// The four real descriptor shapes: both spellings, one code per charge,
+    /// and the statement tail that follows the code.
+    fn google_cloud_charges() -> Vec<TxnEvent> {
+        vec![
+            event(
+                "a2000001",
+                2026,
+                8,
+                5,
+                -2000,
+                "GOOGLE *CLOUD KLCW PURCHASE 08/03 g.co/helppay# CA CARD ••••",
+            ),
+            event(
+                "a2000002",
+                2026,
+                9,
+                5,
+                -2000,
+                "Google CLOUD 4L2T4 RECURRING PAYMENT 09/03 650-•••• CA CARD ••••",
+            ),
+            event(
+                "a2000003",
+                2026,
+                10,
+                5,
+                -2100,
+                "GOOGLE *CLOUD 9QX2B PURCHASE 10/03 g.co/helppay# CA CARD ••••",
+            ),
+            event(
+                "a2000004",
+                2026,
+                11,
+                5,
+                -2000,
+                "Google CLOUD Z7PM1 RECURRING PAYMENT 11/03 650-•••• CA CARD ••••",
+            ),
+        ]
+    }
+
+    fn candidate_findings(journal: &JournalSnapshot) -> Vec<Finding> {
+        let mut findings = Vec::new();
+        append_candidate_findings(None, journal, &[], None, &mut findings);
+        findings
+    }
+
+    fn proposal_for<'a>(findings: &'a [Finding], title: &str) -> &'a Finding {
+        findings
+            .iter()
+            .find(|finding| {
+                finding
+                    .proposal
+                    .as_ref()
+                    .is_some_and(|proposal| proposal["title"] == title)
+            })
+            .unwrap_or_else(|| panic!("no candidate titled {title:?}"))
+    }
+
+    #[test]
+    fn payment_codes_in_both_spellings_give_one_proven_suggestion() {
+        let mut events = google_cloud_charges();
+        events.push(event(
+            "a2000005",
+            2026,
+            10,
+            9,
+            -1500,
+            "GOOGLE *PLAY KLCW PURCHASE 10/08 CA CARD ••••",
+        ));
+        let journal = journal(events);
+        let findings = candidate_findings(&journal);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let proposal = findings[0].proposal.as_ref().unwrap();
+        assert_eq!(proposal["title"], "Google Cloud");
+        assert_eq!(proposal["amount_cents"], 2000);
+        assert_eq!(proposal["cadence"], "monthly");
+        assert_eq!(proposal["match"], json!(["Google Cloud", "GOOGLE *CLOUD"]));
+        let hint = findings[0].hint.as_deref().unwrap();
+        assert!(
+            hint.contains("-s 'match=Google Cloud' -s 'match=GOOGLE *CLOUD'"),
+            "{hint}"
+        );
+        assert!(
+            hint.contains(
+                "these bank.rules entries: `- { match: 'Google Cloud', payee: 'Google Cloud' }`, `- { match: 'GOOGLE *CLOUD', payee: 'Google Cloud' }`"
+            ),
+            "{hint}"
+        );
+
+        // The pasted record owns all four charges, and only those.
+        let mut pasted =
+            record("Google Cloud", SubscriptionStatus::ToDecide, 2000, &[]);
+        pasted.needles = proposal["match"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|needle| needle.as_str().unwrap().to_owned())
+            .collect();
+        let ledger = compute_ledger(
+            &registry(vec![pasted]),
+            &journal,
+            &[],
+            date(12),
+            None,
+            &HashMap::new(),
+        );
+        let owned = journal
+            .transactions
+            .values()
+            .filter(|event| {
+                ledger.by_id.get(&event.id).is_some_and(|attribution| {
+                    attribution.record_path.is_some()
+                })
+            })
+            .count();
+        assert_eq!(owned, 4);
+    }
+
+    #[test]
+    fn payment_codes_in_one_spelling_need_one_needle() {
+        let journal = journal(vec![
+            event("a3000001", 2026, 8, 5, -2000, "GOOGLE CLOUD KLCW"),
+            event("a3000002", 2026, 9, 5, -2000, "GOOGLE CLOUD 4L2T4"),
+            event("a3000003", 2026, 10, 5, -2000, "GOOGLE CLOUD 9QX2B"),
+        ]);
+        let findings = candidate_findings(&journal);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert_eq!(
+            findings[0].proposal.as_ref().unwrap()["match"],
+            json!(["Google Cloud"])
+        );
+        let hint = findings[0].hint.as_deref().unwrap();
+        assert!(
+            hint.contains("this bank.rules entry: `- { match:"),
+            "{hint}"
+        );
+    }
+
+    #[test]
+    fn merchants_sharing_two_words_never_merge() {
+        // Two products that take turns, month by month, at one price. Each
+        // name repeats, so neither last word is a payment code.
+        let alternating = ["PRO2", "TEAM", "PRO2", "TEAM"];
+        let events = alternating
+            .iter()
+            .enumerate()
+            .map(|(index, product)| {
+                event(
+                    &format!("a400000{index}"),
+                    2026,
+                    u32::try_from(index).unwrap() + 7,
+                    5,
+                    -2000,
+                    &format!("ACME CLOUD {product}"),
+                )
+            })
+            .collect();
+        assert!(candidate_rows(&journal(events)).is_empty());
+
+        // A one-time purchase that breaks the run stays out of it too.
+        let mut events = google_cloud_charges();
+        events.push(event(
+            "a4000009",
+            2026,
+            11,
+            8,
+            -19900,
+            "GOOGLE CLOUD STORAGE",
+        ));
+        assert!(candidate_rows(&journal(events))
+            .iter()
+            .all(|candidate| candidate.title != "Google Cloud"));
+
+        // Only the last word may differ, and one shared word is not a name.
+        for descs in [
+            ["ACME X1 CLOUD", "ACME Y2 CLOUD", "ACME Z3 CLOUD"],
+            ["ACME X1", "ACME Y2", "ACME Z3"],
+            ["AT&T X1", "AT&T Y2", "AT&T Z3"],
+        ] {
+            let events = descs
+                .iter()
+                .enumerate()
+                .map(|(index, desc)| {
+                    event(
+                        &format!("a500000{index}"),
+                        2026,
+                        u32::try_from(index).unwrap() + 7,
+                        5,
+                        -2000,
+                        desc,
+                    )
+                })
+                .collect();
+            assert!(candidate_rows(&journal(events)).is_empty(), "{descs:?}");
+        }
+    }
+
+    #[test]
+    fn all_letter_endings_never_justify_a_merge() {
+        let unmarked = journal(vec![
+            event("a6000001", 2026, 8, 5, -2000, "GOOGLE CLOUD KLCW"),
+            event("a6000002", 2026, 9, 5, -2000, "GOOGLE *CLOUD QZRT"),
+            event("a6000003", 2026, 10, 5, -2000, "GOOGLE CLOUD STORAGE"),
+        ]);
+        assert!(candidate_rows(&unmarked).is_empty());
+
+        let marked = journal(vec![
+            event(
+                "a6000004",
+                2026,
+                11,
+                5,
+                -2000,
+                "RECURRING PAYMENT 11/05/26 ACME CLOUD STORAGE",
+            ),
+            event(
+                "a6000005",
+                2026,
+                11,
+                6,
+                -2000,
+                "RECURRING PAYMENT 11/06/26 ACME CLOUD BACKUP",
+            ),
+        ]);
+        let findings = candidate_findings(&marked);
+        assert_eq!(findings.len(), 2);
+        for title in ["Acme Cloud Storage", "Acme Cloud Backup"] {
+            let proposal =
+                proposal_for(&findings, title).proposal.as_ref().unwrap();
+            assert_eq!(proposal["match"], json!([title]));
+        }
+    }
+
+    #[test]
+    fn codes_without_a_steady_run_stay_apart_and_omit_the_needle() {
+        // The reported state: two charges, two months apart.
+        let journal = journal(vec![
+            event(
+                "a7000001",
+                2026,
+                10,
+                5,
+                -2000,
+                "GOOGLE *CLOUD KLCW PURCHASE 10/03 g.co/helppay# CA CARD ••••",
+            ),
+            event(
+                "a7000002",
+                2026,
+                12,
+                7,
+                -2000,
+                "Google CLOUD 4L2T4 RECURRING PAYMENT 12/05 650-•••• CA CARD ••••",
+            ),
+        ]);
+        let findings = candidate_findings(&journal);
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        let finding = proposal_for(&findings, "Google Cloud 4l2t4");
+        assert_eq!(finding.proposal.as_ref().unwrap()["match"], Value::Null);
+        let hint = finding.hint.as_deref().unwrap();
+        assert!(hint.contains("bob records new subscription"), "{hint}");
+        assert!(!hint.contains("match"), "{hint}");
+        assert!(!hint.contains("bank.rules"), "{hint}");
+    }
+
+    #[test]
+    fn a_needle_that_matches_another_outflow_is_omitted() {
+        let mut events = google_cloud_charges();
+        // Covered by a bank rule, so it is no candidate, yet a pasted
+        // `Google Cloud` needle would still claim it.
+        events.push(event(
+            "a8000001",
+            2026,
+            10,
+            20,
+            -19900,
+            "GOOGLE CLOUD SUMMIT TICKET",
+        ));
+        // An ordinary candidate whose name sits inside another merchant's.
+        for (index, month) in [8, 9, 10].into_iter().enumerate() {
+            events.push(event(
+                &format!("a810000{index}"),
+                2026,
+                month,
+                1,
+                -999,
+                "TUNELY BILL",
+            ));
+        }
+        events.push(event("a8200000", 2026, 10, 2, -450, "TUNELY BILLIARDS"));
+        // A refund is not an outflow, so it cannot spoil the proof.
+        events.push(event("a8300000", 2026, 10, 3, 999, "NEWSLETTER PLAN"));
+        for (index, month) in [8, 9, 10].into_iter().enumerate() {
+            events.push(event(
+                &format!("a840000{index}"),
+                2026,
+                month,
+                15,
+                -1499,
+                "NEWSLETTER PLAN",
+            ));
+        }
+        let journal = journal(events);
+        let cfg = config("    - { match: SUMMIT, payee: Summit }\n");
+        let mut findings = Vec::new();
+        append_candidate_findings(
+            Some(&cfg),
+            &journal,
+            &[],
+            None,
+            &mut findings,
+        );
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        for title in ["Google Cloud", "Tunely Bill"] {
+            let finding = proposal_for(&findings, title);
+            assert_eq!(
+                finding.proposal.as_ref().unwrap()["match"],
+                Value::Null,
+                "{title}"
+            );
+            assert!(!finding.hint.as_deref().unwrap().contains("bank.rules"));
+        }
+        assert_eq!(
+            proposal_for(&findings, "Newsletter Plan")
+                .proposal
+                .as_ref()
+                .unwrap()["match"],
+            json!(["Newsletter Plan"])
+        );
     }
 
     #[test]

@@ -1738,6 +1738,108 @@ fn subscriptions_reports_records_and_teaches_without_an_album() {
     assert_eq!(entry["next_expected"], "2026-12-12");
 }
 
+/// Statement names end in a per-payment code and come in two spellings. The
+/// suggested command must create one record that claims every charge.
+#[test]
+fn payment_code_candidate_command_creates_a_record_owning_every_charge() {
+    let vault = syncable(HUB);
+    write_file(
+        &vault.path.join("subscriptions.md"),
+        &subscription_album("subscriptions", "cash", "Subscriptions"),
+    );
+    commit_all(&vault.path, "subscriptions album");
+    let qfx = write_qfx(
+        &vault,
+        "Checking1.qfx",
+        &ofx(
+            "20260801",
+            "20261111",
+            "1000.00",
+            "20261111",
+            &[
+                (
+                    "DEBIT",
+                    "20260805",
+                    "-20.00",
+                    "fit-cloud-aug",
+                    "GOOGLE *CLOUD KLCW PURCHASE 08/03 g.co/helppay# CA CARD 4321",
+                ),
+                (
+                    "DEBIT",
+                    "20260905",
+                    "-20.00",
+                    "fit-cloud-sep",
+                    "Google CLOUD 4L2T4 RECURRING PAYMENT 09/03 CA CARD 4321",
+                ),
+                (
+                    "DEBIT",
+                    "20261005",
+                    "-20.00",
+                    "fit-cloud-oct",
+                    "GOOGLE *CLOUD 9QX2B PURCHASE 10/03 g.co/helppay# CA CARD 4321",
+                ),
+                (
+                    "DEBIT",
+                    "20261105",
+                    "-20.00",
+                    "fit-cloud-nov",
+                    "Google CLOUD Z7PM1 RECURRING PAYMENT 11/03 CA CARD 4321",
+                ),
+                (
+                    "DEBIT",
+                    "20261009",
+                    "-15.00",
+                    "fit-play-oct",
+                    "GOOGLE *PLAY KLCW PURCHASE 10/08 CA CARD 4321",
+                ),
+            ],
+        ),
+    );
+    assert_success(&run(&vault, &["import", "-a", "checking", path_str(&qfx)]));
+
+    let candidates = |payload: &Value| {
+        payload["findings"]
+            .as_array()
+            .unwrap_or_else(|| panic!("{payload}"))
+            .iter()
+            .filter(|finding| finding["code"] == "bank_subscription_candidate")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let payload = json(&run(&vault, &["check", "-f", "json"]));
+    let found = candidates(&payload);
+    assert_eq!(found.len(), 1, "{payload}");
+    assert_eq!(found[0]["proposal"]["title"], "Google Cloud");
+    assert_eq!(
+        found[0]["proposal"]["match"],
+        serde_json::json!(["Google Cloud", "GOOGLE *CLOUD"])
+    );
+
+    let hint = found[0]["hint"].as_str().expect("hint");
+    let command = hint.split('`').nth(1).expect("create command");
+    let arguments = command.strip_prefix("bob ").expect("bob command");
+    let mut shell = Command::new("sh");
+    shell
+        .arg("-c")
+        .arg(format!("\"$BOB_UNDER_TEST\" {arguments}"))
+        .env("BOB_UNDER_TEST", BOB_BIN);
+    for (key, value) in bank_command(&vault).get_envs() {
+        match value {
+            Some(value) => shell.env(key, value),
+            None => shell.env_remove(key),
+        };
+    }
+    assert_success(&shell.output().expect("run the suggested command"));
+
+    let payload = json(&run(&vault, &["check", "-f", "json"]));
+    assert!(candidates(&payload).is_empty(), "{payload}");
+    let report = json(&run(&vault, &["subscriptions", "-f", "json"]));
+    let entry = &report["subscriptions"][0];
+    assert_eq!(entry["title"], "Google Cloud", "{report}");
+    assert_eq!(entry["charges"]["count"], 4, "{report}");
+    assert_eq!(entry["charges"]["total_cents"], 8000, "{report}");
+}
+
 #[test]
 fn subscriptions_reports_every_located_config_finding() {
     let hub = concat!(
