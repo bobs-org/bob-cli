@@ -8,11 +8,14 @@ Usage: bob-host-currency (--commit <sha>... | --probe <name>...) --plugin <id>=<
 Check that bob on every Bob host includes the requested change and that each
 host's deployed vault plugins contain the requested markers.
 
-Without --probe, a host's bob is current when its installed release is at least
-the earliest v* release tag that contains every --commit. With --probe, the
-probes decide: a host's bob is current when it passes every probe, and the
-release row is informational. Probes cover hosts that run a build from master
-ahead of the newest release, whose bob --version still prints that release.
+Without --probe, a host whose bob names its commit (bob --version prints
++g<sha>) is current when that commit contains every --commit; a host whose bob
+names no commit is current when its installed release is at least the earliest
+v* release tag that contains every --commit. With --probe, the probes decide:
+a host's bob is current when it passes every probe, and the release row is
+informational. Probes cover hosts whose bob cannot name its commit (unstamped
+builds and versions older than stamping): only builds without a stamp still
+print the release when they run ahead of it.
 
 Options:
   --commit <sha>       Commit that must be present in the installed release (repeatable)
@@ -241,7 +244,7 @@ required_version=${required_tag#v}
 if ((${#commits[@]} == 0)); then
     required_version='none (probes decide)'
 elif [[ -z $required_tag ]]; then
-    required_version='no release tag contains all requested commits'
+    required_version='none yet (commits not in any release; stamped hosts still answer by commit)'
 fi
 
 if [[ -t 1 ]]; then
@@ -281,6 +284,44 @@ version_at_least() {
     return 0
 }
 
+# Split a `bob --version` string into its base release, commit SHA, and
+# dirtiness. Accepts every display-version grammar row with a 7-40 hex SHA:
+# a bare base (tagged release), <base>+unstamped, <base>+<count>.g<sha>, and
+# <base>+g<sha>, each optionally ending in .dirty. Sets parsed_base,
+# parsed_sha (empty when the build names no commit), and parsed_dirty (empty
+# unless the string ends in .dirty). Returns nonzero for anything else.
+parse_version() {
+    local version=$1 rest=$1
+    parsed_base=
+    parsed_sha=
+    parsed_dirty=
+    if [[ $rest == *.dirty ]]; then
+        parsed_dirty=dirty
+        rest=${rest%.dirty}
+    fi
+    if [[ $rest =~ ^([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+        # .dirty without a stamp is not a grammar row.
+        if [[ -n $parsed_dirty ]]; then
+            return 1
+        fi
+        parsed_base=${BASH_REMATCH[1]}
+    elif [[ $rest =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+unstamped$ ]]; then
+        if [[ -n $parsed_dirty ]]; then
+            return 1
+        fi
+        parsed_base=${BASH_REMATCH[1]}
+    elif [[ $rest =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]+)\.g([0-9a-f]{7,40})$ ]]; then
+        parsed_base=${BASH_REMATCH[1]}
+        parsed_sha=${BASH_REMATCH[3]}
+    elif [[ $rest =~ ^([0-9]+\.[0-9]+\.[0-9]+)\+g([0-9a-f]{7,40})$ ]]; then
+        parsed_base=${BASH_REMATCH[1]}
+        parsed_sha=${BASH_REMATCH[2]}
+    else
+        return 1
+    fi
+    return 0
+}
+
 # The remote script is POSIX sh read from stdin, so it runs the same under
 # every login shell. Non-interactive SSH may omit ~/.cargo/bin, where
 # just install puts bob, so append it as a fallback; a bob earlier on PATH
@@ -307,7 +348,7 @@ done
 
 for host in "${hosts[@]}"; do
     if output=$(timeout 10 ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" 'sh -s' <<<"$remote_script" 2>/dev/null); then
-        host_version=$(sed -n 's/^VERSION=bob \([0-9][0-9.]*\)$/\1/p' <<<"$output")
+        host_version=$(sed -n 's/^VERSION=bob \(.*\)$/\1/p' <<<"$output")
         # With probes, the release row is informational: probes decide.
         if ((${#probes[@]})); then
             release_fail_color=$yellow
@@ -319,12 +360,38 @@ for host in "${hosts[@]}"; do
         if [[ -z $host_version ]]; then
             printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$yellow" unknown "$reset" "bob --version unavailable$release_note"
             ((${#probes[@]})) || overall_ok=false
+        elif ! parse_version "$host_version"; then
+            printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$yellow" unknown "$reset" "unrecognized bob version: $host_version$release_note"
+            ((${#probes[@]})) || overall_ok=false
         elif ((${#commits[@]} == 0)); then
             printf '%-10s %-22s %-10s %s\n' "$host" release installed "installed=$host_version"
+        elif [[ -n $parsed_sha ]]; then
+            if [[ -n $parsed_dirty ]]; then
+                dirty_note='; dirty tree'
+            else
+                dirty_note=
+            fi
+            if ! git cat-file -e "${parsed_sha}^{commit}" 2>/dev/null; then
+                printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$yellow" unknown "$reset" "installed=$host_version; commit $parsed_sha not in this clone; run git fetch$dirty_note$release_note"
+                ((${#probes[@]})) || overall_ok=false
+            else
+                missing=()
+                for commit in "${commits[@]}"; do
+                    if ! git merge-base --is-ancestor "$commit" "$parsed_sha" 2>/dev/null; then
+                        missing+=("$commit")
+                    fi
+                done
+                if ((${#missing[@]} == 0)); then
+                    printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$green" current "$reset" "installed=$host_version; commit $parsed_sha contains every requested commit$dirty_note"
+                else
+                    printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$release_fail_color" behind "$reset" "installed=$host_version; missing commit(s): ${missing[*]}$dirty_note$release_note"
+                    ((${#probes[@]})) || overall_ok=false
+                fi
+            fi
         elif [[ -z $required_tag ]]; then
             printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$release_fail_color" behind "$reset" "installed=$host_version; $required_version$release_note"
             ((${#probes[@]})) || overall_ok=false
-        elif version_at_least "$required_version" "$host_version"; then
+        elif version_at_least "$required_version" "$parsed_base"; then
             printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$green" current "$reset" "installed=$host_version; required>=$required_version"
         else
             printf '%-10s %-22s %b%-10s%b %s\n' "$host" release "$release_fail_color" behind "$reset" "installed=$host_version; required>=$required_version$release_note"

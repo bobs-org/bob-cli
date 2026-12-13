@@ -98,6 +98,7 @@ check-scripts:
     bash scripts/dev/note_snapshot_corpus_gate_test
     bash scripts/dev/capture_related_calibrate_test
     bash scripts/dev/highlights_coordination_acceptance --self-test
+    python3 -B scripts/dev/test_bob_host_currency.py
     python3 -B scripts/dev/test_macos_ci_check.py
     python3 -B scripts/dev/test_reconcile_drift.py
     python3 -B scripts/dev/test_bench_scans.py
