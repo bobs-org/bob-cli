@@ -131,7 +131,9 @@ headers still get their glyph.
 
 **Hierarchy = actionability.** Loudness follows this order, asserted through
 computed ink contrast: note dot ≈ req diamond > drawer tray > link-authored
-> log-header > link-generated > link-frozen > log-entry. New glyphs use
+> log-header > link-generated > link-frozen > log-entry. Log-entry now covers
+the row text as well as its tick; links, inline code, and emoji keep their own
+color. New glyphs use
 `--text-muted` or `--text-faint` plus an opacity tier, defined once as CSS
 custom properties (`--bob-anatomy-ink-*`). They are never owner-hued: hue
 stays reserved for structure (reqs, drawers).
@@ -152,9 +154,12 @@ Emoji show again on the caret line, in source mode, with the toggle off,
 and with the plugin unloaded.
 
 **Log headers read as archive labels.** The label text keeps its verbatim
-bytes and semibold weight in `--text-muted` ink. A folded log header
-appends ` · n` (its direct entries) in tabular numerals, exactly like a
-folded drawer.
+bytes and becomes a small, tracked, medium-weight eyebrow in `--text-muted`
+ink. The log glyph draws at `0.8em`, centered in the same `0.95em` marker
+slot. A folded log header appends ` · n` (its direct entries) in tabular
+numerals, matching the eyebrow. A log is drawn one typographic step below a
+drawer: the header is smaller, lighter, and quieter, and its rows use muted
+ink.
 
 **Closed owners fade the whole gutter**, using the tray rule
 (`grayscale(1)`, opacity `0.58`): a done or cancelled owner multiplies
@@ -162,7 +167,8 @@ each glyph's tier opacity by `0.58`, so the hierarchy survives the fade.
 `done/` archives render faded and unmodified.
 
 **Honest everywhere.** The caret line reveals the native marker and source,
-as the tray does. Forced-colors uses `CanvasText`/`GrayText`. Reduced
+as the tray does; the archive-label size and muted log-row ink stay steady.
+Forced-colors uses `CanvasText`/`GrayText`. Reduced
 motion is respected. There are no new focus stops. Glyphs are decorative:
 the row text already names the row, so screen readers hear it once. Wrapped
 text hangs under the text column, not under the glyph.
@@ -200,7 +206,18 @@ the shipped SVG `d` values (a circle is a `<circle>` element).
 | Reopen loop | `M3.2 5.5A5.6 5.6 0 1 1 2.7 9.8 M3.2 2.3v3.4h3.4` |
 
 The ink tiers are CSS custom properties (`--bob-anatomy-ink-*` and
-`--bob-anatomy-opacity-*`). The look-e2e asserts their order through
+`--bob-anatomy-opacity-*`). Log typography uses these properties:
+
+| Property | Value |
+| --- | --- |
+| `--bob-anatomy-log-label-size` | `0.76em` |
+| `--bob-anatomy-log-label-weight` | `500` |
+| `--bob-anatomy-log-label-tracking` | `0.06em` |
+| `--bob-anatomy-log-label-rise` | `0.08em` |
+| `--bob-anatomy-log-glyph-size` | `0.8em 0.8em` |
+| `--bob-anatomy-ink-log-text` | `var(--text-muted)` |
+
+The look-e2e asserts the ink order through
 computed ink contrast against the pane, in light and dark themes:
 
 | Tier | Rows | Ink | Opacity |
