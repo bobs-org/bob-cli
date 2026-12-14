@@ -206,7 +206,11 @@ impl RecordContext {
         self.album_entry(kind).is_some_and(AlbumEntry::prose_ready)
     }
 
-    fn album_entry(&self, kind: &ResolvedRecordKind) -> Option<&AlbumEntry> {
+    /// The claimed album behind a resolved kind.
+    pub(super) fn album_entry(
+        &self,
+        kind: &ResolvedRecordKind,
+    ) -> Option<&AlbumEntry> {
         let RecordTypeSource::Album { path } = &kind.sourced.source;
         self.registry
             .albums

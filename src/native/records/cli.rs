@@ -11,7 +11,7 @@ use std::{
 };
 
 use clap::{
-    builder::OsStringValueParser, Arg, ArgAction, ArgMatches,
+    builder::OsStringValueParser, Arg, ArgAction, ArgGroup, ArgMatches,
     Command as ClapCommand, ValueHint,
 };
 use serde_json::{json, Value};
@@ -24,7 +24,8 @@ use super::{
         ResolvedRecordKind,
     },
     plan::{plan_create_with_identity, RecordCreateRequest},
-    protocol::{ops_to_inputs, Request},
+    prose_gate::{bound_album, plan_record_update, refusal_extra, ProseGate},
+    protocol::{ops_to_inputs, MoveTo, Request},
     render::RecordNoteInput,
     schema::{FieldInputState, FieldKind, RecordFieldInput, RecordsConfig},
 };
@@ -34,7 +35,9 @@ use crate::native::{
         grouping::{group_value, GroupingRecord},
         index::IndexState,
         parse_album_declaration,
+        prose_binding::{ProseBlock, ORDER_FIELD},
         prose_report::project_prose,
+        prose_rules::ProseRefusal,
         registry::{AlbumEntry, DiscoveryHealth, RecordTypeSource},
         walk as album_walk,
         walk::WalkWarning,
@@ -65,6 +68,10 @@ pub(crate) fn run_new(args: Vec<OsString>) -> i32 {
         Err(code) => return code,
     };
     execute_new(&matches)
+}
+
+pub(crate) fn run_reorder(args: Vec<OsString>) -> i32 {
+    run_parsed(args, build_cli_reorder(), execute_reorder)
 }
 
 pub(crate) fn run_update(args: Vec<OsString>) -> i32 {
@@ -265,11 +272,58 @@ pub(crate) fn build_cli_new() -> ClapCommand {
         )
 }
 
+pub(crate) fn build_cli_reorder() -> ClapCommand {
+    let place = |name: &'static str, short: char, help: &'static str| {
+        Arg::new(name).short(short).long(name).help(help)
+    };
+    let beside = |name, short, help| {
+        place(name, short, help)
+            .value_name("SIBLING")
+            .value_hint(ValueHint::Other)
+    };
+    ClapCommand::new("bob records reorder")
+        .about("Move one beat of a prose album among its siblings")
+        .long_about(
+            "Set a record's story position in an album bound to a prose note. STEM moves only among its siblings: anchors in one section, folds under one host, or folds with no host in one section. Name exactly one place. Bob writes a number in the gap where there is one, and renumbers that sibling group in tens where there is not. Change the role, host, or section with `bob records update` first when the beat belongs elsewhere.",
+        )
+        .after_help(
+            "Examples:\n  bob records reorder zettel audited_reads --after memory_webs\n  bob records reorder zettel audited_reads --before memory_webs -d\n  bob records reorder zettel audited_reads --first\n  bob records reorder zettel audited_reads --last -f json\n\nSee docs/records.md for prose albums and story order.",
+        )
+        .disable_help_flag(true)
+        .arg(record_type_arg(true))
+        .arg(
+            Arg::new("stem")
+                .value_name("STEM")
+                .required(true)
+                .value_hint(ValueHint::Other)
+                .help("Filename stem of the record to move"),
+        )
+        .arg(beside("after", 'a', "Put it right after this sibling's stem"))
+        .arg(beside("before", 'B', "Put it right before this sibling's stem"))
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg())
+        .arg(
+            place("first", 'F', "Put it ahead of every sibling")
+                .action(ArgAction::SetTrue),
+        )
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(
+            place("last", 'l', "Put it behind every sibling")
+                .action(ArgAction::SetTrue),
+        )
+        .group(
+            ArgGroup::new("place")
+                .args(["after", "before", "first", "last"])
+                .required(true),
+        )
+}
+
 pub(crate) fn build_cli_update() -> ClapCommand {
     ClapCommand::new("bob records update")
         .about("Update one existing Record Note in place")
         .long_about(
-            "Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write; STEM is optional when every op names its own stem. --dry-run prints the exact Markdown without writing.",
+            "Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write, and can also move beats with order.move; STEM is optional when every op names its own stem. On a prose album, an edit that would strand a beat is refused with the fix. --dry-run prints the exact Markdown without writing.",
         )
         .after_help(
             "Examples:\n  bob records update restaurant ninja_sushi -s status=liked -n 'Went back, still great'\n  bob records update eat ninja_sushi -s status=liked\n  bob records update restaurant ninja_sushi -s location= -d\n  bob records update podcast talk_python -n 'Listened to the async episode' -d -f json\n  bob records update eat ninja_sushi -i envelope.json -f json\n  bob records update eat -i several.json -d\n\nSee docs/records.md for update semantics, the guarded envelope, optional clearing, and failure behavior.",
@@ -661,6 +715,16 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         return report_incomplete(&config, &plan, output_format);
     };
     let mut markdown = markdown.to_owned();
+    let gate = bound_album(&context, &kind)
+        .map(|entry| ProseGate::open(&entry.declaration, &mut catalog));
+    if let Some(code) = report_prose_refusal(
+        "bob records new",
+        output_format,
+        gate.as_ref(),
+        &[(plan.path.clone(), markdown.clone())],
+    ) {
+        return code;
+    }
     // Plan the album write set before any dry-run output, directory
     // creation, or real write, so dry-run and commit share bytes and an
     // incomplete record never stages an album edit.
@@ -884,31 +948,44 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             );
         }
     };
-    let mut plan =
-        match super::plan::plan_update(super::plan::PlanUpdateRequest {
+    let bound = bound_album(&context, &kind);
+    let gate =
+        bound.map(|entry| ProseGate::open(&entry.declaration, &mut catalog));
+    let mut plan = match plan_record_update(
+        gate.as_ref(),
+        &super::plan::PlanUpdateRequest {
             target: &target,
             original: &original,
             fields: &fields,
             notes: &notes,
             now,
             agent: agent.as_ref(),
-        }) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return report_error(
-                    "bob records update",
-                    output_format,
-                    &error.to_string(),
-                    2,
-                );
-            }
-        };
+        },
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            return report_error(
+                "bob records update",
+                output_format,
+                &error.to_string(),
+                2,
+            );
+        }
+    };
     if !plan.missing.is_empty() || !plan.invalid.is_empty() {
         return report_update_incomplete(&config, &plan, output_format);
     }
     let Some(planned_markdown) = plan.markdown.clone() else {
         return report_update_incomplete(&config, &plan, output_format);
     };
+    if let Some(code) = report_prose_refusal(
+        "bob records update",
+        output_format,
+        gate.as_ref(),
+        &[(plan.path.clone(), planned_markdown.clone())],
+    ) {
+        return code;
+    }
     // Plan the album before the no-op early return so a no-op record
     // update still repairs a stale index. Index planning never writes.
     let album = match plan_album_write_for_record(
@@ -933,6 +1010,13 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     let markdown =
         final_record_postimage(&plan.path, &planned_markdown, album.as_ref());
     set_update_plan_markdown(&mut plan, markdown.clone());
+    let prose = fresh_prose(
+        output_format,
+        &vault,
+        bound,
+        gate.as_ref(),
+        &[(plan.path.clone(), markdown.clone())],
+    );
     let signed = notes_were_signed(
         &notes,
         kind.record_type().dated_notes,
@@ -945,6 +1029,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             &markdown,
             Some(&kind),
             album.as_ref(),
+            prose,
             output_format,
             agent.as_ref(),
             &agent_warnings,
@@ -961,6 +1046,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             &notes,
             Some(&kind),
             album.as_ref(),
+            prose,
             output_format,
             agent.as_ref(),
             &agent_warnings,
@@ -1004,6 +1090,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         &notes,
         Some(&kind),
         album.as_ref(),
+        prose,
         output_format,
         agent.as_ref(),
         &agent_warnings,
@@ -1024,6 +1111,8 @@ pub(super) struct EnvelopeError {
     pub(super) message: String,
     pub(super) field: Option<String>,
     pub(super) hint: Option<String>,
+    /// Beat rows a refused write would strand.
+    pub(super) affected: Vec<Value>,
     pub(super) exit: i32,
 }
 
@@ -1037,6 +1126,7 @@ impl EnvelopeError {
             message: message.into(),
             field: None,
             hint: None,
+            affected: Vec::new(),
             exit: 2,
         }
     }
@@ -1050,8 +1140,18 @@ impl EnvelopeError {
             message: message.into(),
             field: None,
             hint: None,
+            affected: Vec::new(),
             exit: 1,
         }
+    }
+
+    /// A write the prose rules refuse.
+    pub(super) fn prose(gate: &ProseGate<'_>, refusal: &ProseRefusal) -> Self {
+        let mut error = Self::refusal(refusal.code, refusal.message.clone())
+            .with_field(refusal.field.clone())
+            .with_hint(refusal.hint.clone());
+        error.affected = gate.affected_json(refusal);
+        error
     }
 
     pub(super) fn with_field(mut self, field: impl Into<String>) -> Self {
@@ -1120,7 +1220,19 @@ fn execute_update_envelope(
         Ok(Request::Single(envelope)) => envelope,
         Ok(Request::Batch(envelope)) => {
             return super::update_batch::execute(
-                matches, format, vault, context, kind, &envelope,
+                &super::update_batch::Invocation {
+                    command: "update",
+                    type_id,
+                    stem,
+                    dry_run,
+                    open: matches.get_flag("open"),
+                    format,
+                    vault,
+                    context,
+                    kind,
+                    guarded: true,
+                },
+                &envelope,
             );
         }
         Err(error) => return failed(error.into(), ("", "")),
@@ -1269,28 +1381,41 @@ fn execute_update_envelope(
                 .into();
             }
         };
-    let mut plan =
-        match super::plan::plan_update(super::plan::PlanUpdateRequest {
+    let bound = bound_album(context, kind);
+    let gate =
+        bound.map(|entry| ProseGate::open(&entry.declaration, &mut catalog));
+    let mut plan = match plan_record_update(
+        gate.as_ref(),
+        &super::plan::PlanUpdateRequest {
             target: &target,
             original: &original,
             fields: &inputs,
             notes: &[],
             now,
             agent: None,
-        }) {
-            Ok(plan) => plan,
-            Err(error) => {
-                return failed_at_target(
-                    apply_envelope_error(&error),
-                    (&fingerprint_before, &fingerprint_before),
-                )
-                .into();
-            }
-        };
+        },
+    ) {
+        Ok(plan) => plan,
+        Err(error) => {
+            return failed_at_target(
+                apply_envelope_error(&error),
+                (&fingerprint_before, &fingerprint_before),
+            )
+            .into();
+        }
+    };
     let planned_markdown = match envelope_plan_markdown(&plan) {
         Ok(markdown) => markdown,
         Err(error) => return refuse_with_plan(error, &plan).into(),
     };
+    if let Some(gate) = &gate
+        && let Some(refusal) = gate
+            .refusals(&[(plan.path.clone(), planned_markdown.clone())])
+            .first()
+    {
+        return refuse_with_plan(EnvelopeError::prose(gate, refusal), &plan)
+            .into();
+    }
     // Plan the album before the no-op early return so a no-op record update
     // still repairs a stale index. Index planning never writes.
     let album = match plan_album_write_for_record(
@@ -1316,6 +1441,13 @@ fn execute_update_envelope(
     set_update_plan_markdown(&mut plan, markdown.clone());
     let (fingerprint_after, _) =
         super::show::current_record_fingerprint(context, kind, &markdown);
+    let prose = fresh_prose(
+        format,
+        vault,
+        bound,
+        gate.as_ref(),
+        &[(plan.path.clone(), markdown.clone())],
+    );
     if dry_run {
         return emit_envelope_success(
             matches,
@@ -1326,6 +1458,7 @@ fn execute_update_envelope(
             &fingerprint_before,
             &fingerprint_after,
             album.as_ref(),
+            prose,
             true,
         );
     }
@@ -1341,6 +1474,7 @@ fn execute_update_envelope(
             &fingerprint_before,
             &fingerprint_after,
             album.as_ref(),
+            prose,
             false,
         );
     }
@@ -1382,7 +1516,90 @@ fn execute_update_envelope(
         &fingerprint_before,
         &fingerprint_after,
         album.as_ref(),
+        prose,
         false,
+    )
+}
+
+/// The fresh beat plan for a JSON response, with the album as this write
+/// leaves it.
+fn fresh_prose(
+    format: OutputFormat,
+    vault: &Path,
+    bound: Option<&AlbumEntry>,
+    gate: Option<&ProseGate<'_>>,
+    overlays: &[(PathBuf, String)],
+) -> Option<Value> {
+    (format == OutputFormat::Json).then_some(())?;
+    gate?.plan_json(bound?, vault, overlays)
+}
+
+/// Refuse a flag-driven write the prose rules turn down.
+fn report_prose_refusal(
+    command: &str,
+    format: OutputFormat,
+    gate: Option<&ProseGate<'_>>,
+    overlays: &[(PathBuf, String)],
+) -> Option<i32> {
+    let gate = gate?;
+    let refusals = gate.refusals(overlays);
+    let refusal = refusals.first()?;
+    if format == OutputFormat::Json {
+        let mut error = json!({
+            "code": refusal.code,
+            "message": refusal.message,
+        });
+        for (key, value) in refusal_extra(gate, refusal) {
+            error[key] = value;
+        }
+        println!(
+            "{}",
+            json!({ "schema_version": SCHEMA_VERSION, "error": error })
+        );
+    } else {
+        eprintln!("{command}: {}", refusal.message);
+        eprintln!("  hint: {}", refusal.hint);
+    }
+    Some(2)
+}
+
+/// `bob records reorder`: one `order.move` through the batch writer.
+fn execute_reorder(matches: &ArgMatches) -> i32 {
+    const COMMAND: &str = "bob records reorder";
+    let format = format_from(matches);
+    let vault = vault_from(matches);
+    let text = |key: &str| matches.get_one::<String>(key).cloned();
+    let type_id = matches.get_one::<String>("type").expect("required by clap");
+    let stem = matches.get_one::<String>("stem").expect("required by clap");
+    let context = load_context(&vault);
+    if let Some(code) = report_discovery_errors(COMMAND, format, &context) {
+        return code;
+    }
+    let kind = match resolve_usable_kind(&context, type_id) {
+        Ok(kind) => kind,
+        Err(message) => return report_error(COMMAND, format, &message, 2),
+    };
+    print_warnings(COMMAND, format, &kind_warnings(&context, type_id));
+    let to = match (text("after"), text("before")) {
+        (Some(sibling), _) => MoveTo::After(sibling),
+        (_, Some(sibling)) => MoveTo::Before(sibling),
+        _ if matches.get_flag("first") => MoveTo::First,
+        _ => MoveTo::Last,
+    };
+    super::update_batch::execute(
+        &super::update_batch::Invocation {
+            command: "reorder",
+            type_id,
+            stem: Some(stem),
+            dry_run: matches.get_flag("dry-run"),
+            open: false,
+            format,
+            vault: &vault,
+            context: &context,
+            kind: &kind,
+            guarded: false,
+        },
+        &super::protocol::BatchEnvelope::of_move(to),
     )
 }
 
@@ -1502,7 +1719,7 @@ fn emit_envelope_refusal(
     {
         object.insert("record".to_owned(), record);
     }
-    print_envelope_refusal(format, &payload, &error, None);
+    print_envelope_refusal("update", format, &payload, &error, None);
     EnvelopeRefusal {
         payload,
         exit: error.exit,
@@ -1510,17 +1727,22 @@ fn emit_envelope_refusal(
 }
 
 pub(super) fn envelope_error_json(error: &EnvelopeError) -> Value {
-    json!({
+    let mut value = json!({
         "code": error.code,
         "message": error.message,
         "field": error.field,
         "hint": error.hint,
-    })
+    });
+    if !error.affected.is_empty() {
+        value["affected"] = json!(error.affected);
+    }
+    value
 }
 
 /// Print one refused envelope. `stem` names the refused record when the
 /// envelope holds several and the message alone would not say which.
 pub(super) fn print_envelope_refusal(
+    command: &str,
     format: OutputFormat,
     payload: &Value,
     error: &EnvelopeError,
@@ -1534,7 +1756,7 @@ pub(super) fn print_envelope_refusal(
         .filter(|stem| !error.message.contains(stem))
         .map(|stem| format!("{stem}: "))
         .unwrap_or_default();
-    eprintln!("bob records update: {record}{}", error.message);
+    eprintln!("bob records {command}: {record}{}", error.message);
     if let Some(hint) = &error.hint {
         eprintln!("  hint: {hint}");
     }
@@ -1715,34 +1937,40 @@ fn envelope_changes(plan: &super::plan::RecordUpdatePlan) -> Vec<Value> {
 
 /// Inverse ops in reverse op order, restricted to changed fields, so Undo
 /// replays with `expect` = `fingerprint_after` and `ops` = `inverse_ops`.
-/// Typed priors come from the snapshot currents; absent priors unset.
+/// Typed priors come from the snapshot currents; absent priors unset. An
+/// `order` Bob managed itself comes last: one it cleared is named here, and
+/// so is one that merely survived a change of siblings, because replaying
+/// that change without it would clear it.
 fn envelope_inverse_ops(
     ops: &[&super::protocol::Op],
     plan: &super::plan::RecordUpdatePlan,
 ) -> Vec<Value> {
-    ops.iter()
-        .rev()
-        .filter_map(|op| {
-            let field = op.field();
-            if !plan.changed.iter().any(|key| key == field) {
-                return None;
-            }
-            let current = plan
-                .properties
-                .iter()
-                .find(|row| row.key == field)
-                .and_then(|row| row.current.as_ref());
-            match current {
-                Some(value) => Some(json!({
-                    "op": "field.set",
-                    "field": field,
-                    "value": crate::native::capture_record::record_value_json(value),
-                })),
-                None => Some(json!({
-                    "op": "field.unset",
-                    "field": field,
-                })),
-            }
+    let current = |field: &str| {
+        plan.properties
+            .iter()
+            .find(|row| row.key == field)
+            .and_then(|row| row.current.as_ref())
+    };
+    let changed = |field: &str| plan.changed.iter().any(|key| key == field);
+    let named = ops.iter().rev().map(|op| op.field());
+    let managed_order = if changed(ORDER_FIELD) {
+        !named.clone().any(|field| field == ORDER_FIELD)
+    } else {
+        plan.left_siblings && current(ORDER_FIELD).is_some()
+    };
+    named
+        .filter(|field| changed(field))
+        .chain(managed_order.then_some(ORDER_FIELD))
+        .map(|field| match current(field) {
+            Some(value) => json!({
+                "op": "field.set",
+                "field": field,
+                "value": crate::native::capture_record::record_value_json(value),
+            }),
+            None => json!({
+                "op": "field.unset",
+                "field": field,
+            }),
         })
         .collect()
 }
@@ -1803,6 +2031,7 @@ fn emit_envelope_success(
     fingerprint_before: &str,
     fingerprint_after: &str,
     album: Option<&PlannedAlbumWrite>,
+    prose: Option<Value>,
     dry_run: bool,
 ) -> i32 {
     let config = config_from_kind(kind);
@@ -1814,6 +2043,7 @@ fn emit_envelope_success(
                 plan.markdown.as_deref().unwrap_or(""),
                 Some(kind),
                 album,
+                None,
                 format,
                 None,
                 &[],
@@ -1827,6 +2057,7 @@ fn emit_envelope_success(
             &[],
             Some(kind),
             album,
+            None,
             format,
             None,
             &[],
@@ -1847,12 +2078,13 @@ fn emit_envelope_success(
         (fingerprint_before, fingerprint_after),
         dry_run,
     );
-    merge_envelope_result(&mut payload, &plan.record_type, dry_run);
+    merge_envelope_result(&mut payload, "update", &plan.record_type, dry_run);
     if let Some(album) = album {
         merge_album_index(&mut payload, album);
         merge_walk_output(&mut payload, album);
     }
     merge_kind_metadata(&mut payload, kind);
+    merge_prose(&mut payload, prose);
     println!("{payload}");
     if matches.get_flag("open")
         && let Err(message) = open_in_obsidian(&vault_from(matches), &plan.path)
@@ -1907,15 +2139,23 @@ pub(super) fn envelope_record_json(
 /// Add the keys every successful envelope response carries.
 pub(super) fn merge_envelope_result(
     payload: &mut Value,
+    command: &str,
     type_id: &str,
     dry_run: bool,
 ) {
     payload["schema_version"] = json!(SCHEMA_VERSION);
     payload["ok"] = json!(true);
-    payload["command"] = json!("update");
+    payload["command"] = json!(command);
     payload["dry_run"] = json!(dry_run);
     payload["type"] = json!(type_id);
     payload["error"] = Value::Null;
+}
+
+/// Add the fresh beat plan, on a prose album only.
+pub(super) fn merge_prose(payload: &mut Value, prose: Option<Value>) {
+    if let Some(prose) = prose {
+        payload["prose"] = prose;
+    }
 }
 
 fn parse_field_inputs(
@@ -2198,6 +2438,7 @@ fn print_update_dry_run(
     markdown: &str,
     kind: Option<&ResolvedRecordKind>,
     album: Option<&PlannedAlbumWrite>,
+    prose: Option<Value>,
     format: OutputFormat,
     agent: Option<&AgentSignature>,
     agent_warnings: &[AgentWarning],
@@ -2239,6 +2480,7 @@ fn print_update_dry_run(
             merge_album_index(&mut payload, album);
             merge_walk_output(&mut payload, album);
         }
+        merge_prose(&mut payload, prose);
         println!("{payload}");
         return;
     }
@@ -2276,6 +2518,7 @@ pub(super) fn print_update_success(
     notes: &[RecordNoteInput],
     kind: Option<&ResolvedRecordKind>,
     album: Option<&PlannedAlbumWrite>,
+    prose: Option<Value>,
     format: OutputFormat,
     agent: Option<&AgentSignature>,
     agent_warnings: &[AgentWarning],
@@ -2321,6 +2564,7 @@ pub(super) fn print_update_success(
             merge_album_index(&mut payload, album);
             merge_walk_output(&mut payload, album);
         }
+        merge_prose(&mut payload, prose);
         println!("{payload}");
     } else {
         let prefix = Styler::detect().green("✓");
@@ -2355,6 +2599,17 @@ pub(super) fn print_update_success(
                 "  {}  {}",
                 Styler::detect().dim(&property.label),
                 display
+            );
+        }
+        if plan.left_siblings
+            && let Some(order) = plan.properties.iter().find(|property| {
+                property.key == ORDER_FIELD && property.display.is_none()
+            })
+            && let Some(before) = order.current_display.as_deref()
+        {
+            println!(
+                "  {}  {before} → cleared, since its siblings changed",
+                Styler::detect().dim(&order.label)
             );
         }
         if !notes.is_empty() {
@@ -2910,8 +3165,16 @@ pub(super) fn plan_album_write_for_record(
         }
     };
     // Bind the schema to this same preimage: a declaration change after
-    // kind resolution refuses instead of rendering with a stale schema.
-    if declaration.record_type.as_ref() != Some(record_type) {
+    // kind resolution refuses instead of rendering with a stale schema. The
+    // `prose:` block decides which rules the record was checked against.
+    let checked_prose = context
+        .album_entry(kind)
+        .map(|entry| &entry.declaration.prose);
+    if declaration.record_type.as_ref() != Some(record_type)
+        || checked_prose.is_some_and(|prose| {
+            !same_binding(prose.as_ref(), declaration.prose.as_ref())
+        })
+    {
         return Err(format!(
             "refusing to update records index in {path}: album changed on disk after planning"
         ));
@@ -3004,6 +3267,16 @@ pub(super) fn plan_album_write_for_record(
         folder_membership,
         member_frontmatter,
     }))
+}
+
+/// Whether two reads of one album name the same binding, wherever the block
+/// sits in the file.
+fn same_binding(left: Option<&ProseBlock>, right: Option<&ProseBlock>) -> bool {
+    let binding = |block: &ProseBlock| ProseBlock {
+        line: None,
+        ..block.clone()
+    };
+    left.map(binding) == right.map(binding)
 }
 
 /// Compare each target's indexed preimage with its staged postimage using

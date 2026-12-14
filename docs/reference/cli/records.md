@@ -16,12 +16,13 @@ Bare `bob records` runs the read-only list. `new` creates a note through the sha
 Usage: bob records [COMMAND]
 
 Commands:
-  check   Check Record Notes against their album schemas
-  list    List Record Note collections (default)
-  new     Create one Record Note from its schema
-  show    Show one record schema, or one record
-  tidy    Remove empty `## Notes` sections from Record Notes
-  update  Update one existing Record Note in place
+  check    Check Record Notes against their album schemas
+  list     List Record Note collections (default)
+  new      Create one Record Note from its schema
+  reorder  Move one beat of a prose album among its siblings
+  show     Show one record schema, or one record
+  tidy     Remove empty `## Notes` sections from Record Notes
+  update   Update one existing Record Note in place
 
 Options:
   -h, --help  Print help
@@ -34,6 +35,7 @@ Examples:
   bob records show restaurant ninja_sushi         Read one record
   bob records check -f json                       Lint every record folder
   bob records new restaurant 'Ramen Nagi' -s status=to_try
+  bob records reorder zettel audits --after webs  Move one beat of a prose album
   bob records tidy -d                             Preview empty Notes cleanup as diffs
 
 See docs/records.md for the schema, CLI, and lint contract.
@@ -159,6 +161,59 @@ Examples:
 See docs/records.md for field kinds, defaults, and failure behavior.
 ```
 
+## bob records reorder
+
+Move one beat of a prose album among its siblings
+
+```text title="bob records reorder --help"
+Set a record's story position in an album bound to a prose note. STEM moves only among its siblings: anchors in one section, folds under one host, or folds with no host in one section. Name exactly one place. Bob writes a number in the gap where there is one, and renumbers that sibling group in tens where there is not. Change the role, host, or section with `bob records update` first when the beat belongs elsewhere.
+
+Usage: bob records reorder [OPTIONS] <--after <SIBLING>|--before <SIBLING>|--first|--last> <TYPE> <STEM>
+
+Arguments:
+  <TYPE>
+          Record noun or album stem
+
+  <STEM>
+          Filename stem of the record to move
+
+Options:
+  -a, --after <SIBLING>
+          Put it right after this sibling's stem
+
+  -B, --before <SIBLING>
+          Put it right before this sibling's stem
+
+  -b, --bob-dir <PATH>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -d, --dry-run
+          Print the planned note without writing
+
+  -F, --first
+          Put it ahead of every sibling
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -l, --last
+          Put it behind every sibling
+
+Examples:
+  bob records reorder zettel audited_reads --after memory_webs
+  bob records reorder zettel audited_reads --before memory_webs -d
+  bob records reorder zettel audited_reads --first
+  bob records reorder zettel audited_reads --last -f json
+
+See docs/records.md for prose albums and story order.
+```
+
 ## bob records show
 
 Show one record schema, or one record
@@ -241,7 +296,7 @@ See docs/records.md for the Notes rule and lifecycle.
 Update one existing Record Note in place
 
 ```text title="bob records update --help"
-Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write; STEM is optional when every op names its own stem. --dry-run prints the exact Markdown without writing.
+Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write, and can also move beats with order.move; STEM is optional when every op names its own stem. On a prose album, an edit that would strand a beat is refused with the fix. --dry-run prints the exact Markdown without writing.
 
 Usage: bob records update [OPTIONS] <TYPE> [STEM]
 

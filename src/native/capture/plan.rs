@@ -1438,6 +1438,11 @@ fn plan_capture_batch_inner(
         &planner,
         &request.bob_dir,
     );
+    super::record_note::refuse_stranded_beats(
+        request,
+        &mut planner,
+        &mut record_context,
+    )?;
     let walk_files = super::record_note::stage_record_walks(
         request,
         &mut planner,

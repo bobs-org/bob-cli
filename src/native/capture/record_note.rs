@@ -6,8 +6,9 @@ use std::collections::{HashMap, HashSet};
 use super::*;
 use crate::native::agent_signature::AgentSignature;
 use crate::native::albums::{
-    parse_album_declaration, prose_binding::is_bound_on_disk,
-    write as album_write,
+    parse_album_declaration,
+    prose_binding::{is_bound_on_disk, HOST_FIELD, ROLE_FIELD, STATUS_FIELD},
+    write as album_write, AlbumDeclaration,
 };
 use crate::native::capture_language::record::RecordNoteIntent;
 use crate::native::capture_language::record_ref::RecordRefLink;
@@ -15,6 +16,9 @@ use crate::native::capture_record::{
     collision_message, field_inputs_from_intent,
     record_note_inputs_with_sections, record_value_json, resolve_intent_refs,
     CaptureRecordContext,
+};
+use crate::native::records::prose_gate::{
+    plan_record_update, refusal_extra, ProseGate,
 };
 use crate::native::records::{
     self, FieldKind, PlanUpdateRequest, RecordCatalog, RecordCreatePlan,
@@ -169,6 +173,13 @@ fn plan_record_create_item(
     if source == "album" {
         record_context.record_created_record(&record_type.dir, &plan.path);
         stage_album_index(request, planner, record_context, &record_type)?;
+        // Filled defaults count too, so read the planned values.
+        let keys = plan
+            .properties
+            .iter()
+            .filter(|property| property.value.is_some())
+            .map(|property| property.key.as_str());
+        note_prose_album(request, planner, record_context, &record_type, keys)?;
     }
     let relative = plan.path.display().to_string().replace('\\', "/");
     let properties = plan
@@ -514,14 +525,29 @@ fn plan_record_update_item(
         intent.update_stem.as_deref(),
         Some(&original),
     )?;
-    let plan = match records::plan_update(PlanUpdateRequest {
+    let update = PlanUpdateRequest {
         target: &target,
         original: &original,
         fields: &field_inputs,
         notes: &notes,
         now,
         agent: agent.as_ref(),
-    }) {
+    };
+    let keys = field_inputs.iter().map(|input| input.key.as_str());
+    let planned = if source == "album"
+        && note_prose_album(
+            request,
+            planner,
+            record_context,
+            &record_type,
+            keys,
+        )? {
+        plan_beat_update(request, planner, record_context, &update)?
+    } else {
+        records::plan_update(update)
+    };
+    let catalog = record_context.catalog_mut();
+    let plan = match planned {
         Ok(plan) => plan,
         Err(error) => {
             return Err(CaptureError::usage_code(
@@ -1006,6 +1032,106 @@ fn stage_album_index(
             planner.stage(&album_absolute, edit.after)?;
         }
         None => planner.guard_merge_read(&album_absolute, None),
+    }
+    Ok(())
+}
+
+/// The album's declaration as this batch sees it, bound to the schema its
+/// records were planned with.
+fn staged_declaration(
+    request: &CaptureRequest,
+    planner: &mut CaptureBatchPlanner,
+    record_type: &RecordType,
+) -> Result<AlbumDeclaration, CaptureError> {
+    let relative = PathBuf::from(format!("{}.md", record_type.dir));
+    planner
+        .current_contents(&request.bob_dir.join(&relative))?
+        .and_then(|contents| parse_album_declaration(&relative, &contents))
+        .filter(|declaration| {
+            declaration.record_type.as_ref() == Some(record_type)
+        })
+        .ok_or_else(|| {
+            stale_album_error(&relative, "changed on disk after planning")
+        })
+}
+
+/// Note an item that sets a field the beat rules read, and say whether it
+/// does. A schema with no roles or hosts has no beats, so every other album
+/// stops there. The album note is part of this batch either way, so nothing
+/// extra is read.
+fn note_prose_album<'k>(
+    request: &CaptureRequest,
+    planner: &mut CaptureBatchPlanner,
+    record_context: &mut CaptureRecordContext,
+    record_type: &RecordType,
+    mut keys: impl Iterator<Item = &'k str>,
+) -> Result<bool, CaptureError> {
+    if [ROLE_FIELD, HOST_FIELD]
+        .iter()
+        .any(|key| record_type.field(key).is_none())
+    {
+        return Ok(false);
+    }
+    let declaration = staged_declaration(request, planner, record_type)?;
+    let Some(block) = declaration.prose.filter(|block| block.valid) else {
+        return Ok(false);
+    };
+    let judged = keys.any(|key| {
+        [STATUS_FIELD, ROLE_FIELD, HOST_FIELD, &block.section_field]
+            .contains(&key)
+    });
+    if judged {
+        record_context.note_prose_album(&record_type.dir);
+    }
+    Ok(judged)
+}
+
+/// Plan an update that may move a beat to new siblings, which clears its
+/// stale `order`. A held binding plans like any other album.
+fn plan_beat_update(
+    request: &CaptureRequest,
+    planner: &mut CaptureBatchPlanner,
+    record_context: &mut CaptureRecordContext,
+    update: &PlanUpdateRequest<'_>,
+) -> Result<Result<RecordUpdatePlan, records::RecordUpdateError>, CaptureError>
+{
+    let record_type = &update.target.record_type;
+    let declaration = staged_declaration(request, planner, record_type)?;
+    let gate = ProseGate::open(&declaration, record_context.catalog_mut());
+    let planned = plan_record_update(Some(&gate), update);
+    if planned.as_ref().is_ok_and(|plan| plan.left_siblings)
+        && !record_context.prose_binding_ready(&record_type.dir)
+    {
+        return Ok(records::plan_update(*update));
+    }
+    Ok(planned)
+}
+
+/// Refuse a batch that would strand a beat. Every item is staged by now, so
+/// the rules see the final state, as they do for one `bob records` envelope.
+pub(super) fn refuse_stranded_beats(
+    request: &CaptureRequest,
+    planner: &mut CaptureBatchPlanner,
+    record_context: &mut CaptureRecordContext,
+) -> Result<(), CaptureError> {
+    for directory in record_context.prose_albums() {
+        let Some((record_type, ..)) = record_context.route_kind_for(&directory)
+        else {
+            continue;
+        };
+        let declaration = staged_declaration(request, planner, &record_type)?;
+        let gate = ProseGate::open(&declaration, record_context.catalog_mut());
+        let overlays = record_overlays(planner, &request.bob_dir);
+        if let Some(refusal) = gate.refusals(&overlays).first()
+            && record_context.prose_binding_ready(&directory)
+        {
+            let mut error = CaptureError::usage_code(
+                format!("{}; {}", refusal.message, refusal.hint),
+                refusal.code,
+            );
+            error.extra = Some(refusal_extra(&gate, refusal));
+            return Err(error);
+        }
     }
     Ok(())
 }

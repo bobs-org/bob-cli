@@ -221,13 +221,7 @@ impl ProseProjection {
             return prose;
         };
         let row = |beat: &Beat| beat_json(beat, fingerprint);
-        // Off the tree, a row's position no longer says where it belongs.
-        let stray = |beat: &Beat| {
-            let mut value = row(beat);
-            value["section"] = json!(beat.section);
-            value["host"] = json!(beat.host);
-            value
-        };
+        let stray = |beat: &Beat| stray_json(beat, fingerprint);
         let strays =
             |beats: &[Beat]| beats.iter().map(stray).collect::<Vec<_>>();
         prose["counts"] = counts_json(plan.counts);
@@ -295,6 +289,17 @@ fn section_json(
         "anchors": section.anchors.iter().map(anchor).collect::<Vec<_>>(),
         "loose": strays(&section.loose),
     })
+}
+
+/// A row off the tree, where position no longer says where it belongs.
+pub(crate) fn stray_json(
+    beat: &Beat,
+    fingerprint: &dyn Fn(&str) -> Option<String>,
+) -> Value {
+    let mut value = beat_json(beat, fingerprint);
+    value["section"] = json!(beat.section);
+    value["host"] = json!(beat.host);
+    value
 }
 
 fn beat_json(

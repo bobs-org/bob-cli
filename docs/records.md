@@ -990,11 +990,11 @@ prose:
   heading. An unknown choice warns and is ignored.
 
 A block that can't be used is **held**: the album works exactly like an unbound
-one, and a warning names the fix. Binding never stops a record from being saved. It
-puts the generated pages in [story order](#story-order-on-generated-pages), adds the
-report and the findings below, and [locks](#what-binding-locks) the fields the plan
-reads. An album without the key keeps its `schema_fingerprint`, its JSON, and its
-pages.
+one, and a warning names the fix. Binding puts the generated pages in
+[story order](#story-order-on-generated-pages), adds the report and the findings
+below, and [locks](#what-binding-locks) the fields the plan reads.
+[Typed writes](#writing-beats) then keep the draft whole. An album without the key
+keeps its `schema_fingerprint`, its JSON, and its pages.
 
 ### Binding an album
 
@@ -1136,6 +1136,66 @@ _Cue — one clause: routing around an exhausted allowance._
 Every command that rewrites the index uses this order, so the next sync has nothing
 to undo. The [record walk](#record-walk) keeps its own order: `[n` and `]n` don't
 follow the story.
+
+### Writing beats
+
+`bob records update`, `bob records new`, and record capture won't break the
+draft. They check the result of the whole write, so an anchor and its folds can
+change together. A refusal writes nothing, exits 2, and gives a fix that works.
+
+| Code | Refuses when |
+| --- | --- |
+| `prose_role_required` | A record would be in this draft with no role. |
+| `prose_host_required` | A fold would have no host in a section that has an active anchor. |
+| `prose_host_invalid` | The host isn't a record of this album, is the fold itself, or isn't an anchor. |
+| `prose_host_section` | A fold and its host would be in different sections. |
+| `prose_host_on_non_fold` | A record that isn't a fold would have a host. Clear it in the same write. |
+| `prose_anchor_has_folds` | An anchor would leave this draft, stop being an anchor, or change section while active folds still name it. `affected` lists those folds. |
+
+- **Only what the write breaks.** Bob checks a record when the write changes its
+  role, host, or section, or gives it an active status. A problem that was
+  already there never blocks an edit, and neither does a claim or a note. A
+  hand-edited problem stays a [finding](#prose-findings).
+- **Parking is free.** A record may always leave the draft, unless it is an anchor
+  with active folds. It is checked in full when it comes back.
+- **Nothing cascades.** Placing an anchor doesn't place its folds. Making a new
+  anchor doesn't refuse loose folds already in its section; they become
+  findings.
+
+```text
+$ bob records update zettel memory_webs -s status=cut
+bob records update: “Memory Webs” still hosts 1 fold in this draft: “Audited Reads”
+  hint: park it too, or pick it a new host, in the same write
+```
+
+Park them together with [one envelope](#updating-several-records-at-once), or put
+both records in one capture.
+
+The rules need a `role` field with both choices and a `host` link field. Until the
+schema has them, no write is refused.
+
+### Story order
+
+`order` places a beat among its siblings. `bob records reorder TYPE STEM` sets it
+for you, with exactly one place:
+
+```sh
+bob records reorder zettel audited_reads --after memory_webs_grow
+bob records reorder zettel audited_reads --before memory_webs_grow -d
+bob records reorder zettel audited_reads --first
+bob records reorder zettel audited_reads --last
+```
+
+Bob writes a whole number in the gap where there is one. Where there isn't, it
+renumbers that sibling group in tens: 10, 20, 30. A parked sibling with an `order`
+keeps its place in the line. The neighbour must be a sibling; otherwise the move
+is refused with `order_move_not_sibling`. Change the role, host, or section first
+when the beat belongs elsewhere.
+
+An `order` only means something among the same siblings. When a write gives a beat
+a new host, role, or section and doesn't set `order`, Bob clears the old number, so
+the beat sorts last in its new group. A fold that moves with its host keeps its
+place. Undo puts the number back.
 
 ### Heading alignment
 
@@ -1494,6 +1554,10 @@ JSON `walk_files[]` lists each changed pre-existing record with its exact
 `before` and `after` Markdown. A damaged neighbour is left untouched and
 reported as `record_walk_damaged`.
 
+On a [prose album](#writing-beats), capture checks the beats of the whole batch
+before it writes, and `--dry-run` refuses the same way. The error text carries the
+fix, and the JSON error adds `stem`, `field`, `hint`, and any `affected` rows.
+
 `--dry-run` prints the exact bytes commit writes, including the staged album
 index edit (`album_files` in JSON) and neighbour edits (`walk_files`). A later-item failure,
 including an incomplete record after a task, writes nothing. Duplicate paths
@@ -1590,6 +1654,7 @@ the noun or folder stem, such as `restaurant` or `eat`. It is separate from
 | `bob records init TYPE` | Retired hidden command; always refuses and points to `bob albums create`. |
 | `bob records list` | Show kinds, albums, folders, note counts, and required fields. |
 | `bob records new TYPE TITLE` | Create one record through the same planner used by capture. |
+| `bob records reorder TYPE STEM` | Move one beat of a [prose album](#story-order) among its siblings, with `--after`, `--before`, `--first`, or `--last`. |
 | `bob records show TYPE [STEM]` | Show the schema, choice labels, defaults, and common suggested values; with STEM, read one record. |
 | `bob records tidy [TYPE]` | Restamp date-colon notes in dated albums, remove empty `## Notes` sections, and remove redundant H1s from record bodies in one guarded commit. |
 | `bob records update TYPE STEM` | Edit one existing record in place through the shared update planner, or apply a guarded JSON envelope with `-i FILE`. An envelope can also update several records of one album, and then `STEM` is optional. |
@@ -1704,6 +1769,13 @@ or `field.unset`, in reverse order), `group_before` / `group_after`
 `album_index` when it changes, `warnings[]`, and a nullable typed `error`
 (`code`, `message`, `field`, `hint`).
 
+On a ready [prose album](#prose-albums), every update, with or without an
+envelope, also returns `prose`: the [beat plan](#the-prose-object) as the write
+leaves it, with the fingerprints the next write needs. A
+[refused beat](#writing-beats) uses the same `error` keys, and
+`prose_anchor_has_folds` adds `error.affected[]`: the beat rows left behind, with
+`section`, `host`, and the `fingerprint` each has now.
+
 Error codes are `stale_record`, `record_invalid_value`,
 `record_required_empty`, `record_unknown_field`, `envelope_*` (malformed,
 duplicate key or field, unknown key/version/op, wrong type, empty-string
@@ -1718,6 +1790,10 @@ Undo replays the returned `inverse_ops` with the returned
 ```json
 { "schema_version": 1, "expect": "<fingerprint_after>", "ops": "<inverse_ops>" }
 ```
+
+On a prose album these ops are a plain write, so the rules can refuse an undo that
+would bring back a problem the write fixed. The `inverse` of an `expect_records`
+envelope has no such limit.
 
 ### Updating several records at once
 
@@ -1748,10 +1824,25 @@ bob records update zettel -i cut.json -d
 - **Fingerprints.** Every edited record needs its fingerprint in
   `expect_records`. A record that is listed but not edited still guards the
   write.
-- **Fields.** Each field may appear at most once per record.
+- **Fields.** Each field may appear at most once per record. An `order.move` counts
+  as that record's `order`.
 - **One write.** bob plans every record together, rebuilds the album index and
   walk once, and installs all the files in one guarded transaction. If any
   record is stale, invalid, or fails to install, no file changes.
+
+On a prose album, `order.move` places a beat among its siblings:
+
+```json
+{ "op": "order.move", "stem": "audited_reads", "after": "memory_webs_grow" }
+```
+
+It takes exactly one of `before` or `after` with a sibling's stem, `first: true`, or
+`last: true`. Moves run in envelope order once the field ops are settled, so one
+envelope can give a beat a new host and place it there. The moved record needs its
+fingerprint, as any edited record does. Siblings that Bob renumbers don't: Bob
+guards them itself, and lists them in `records[]` and `inverse`.
+[`bob records reorder`](#story-order) sends one `order.move` and returns this same
+response with `command: "reorder"`.
 
 The response keeps the single-record keys for the command's `STEM`; without
 `STEM` they are null or empty. It adds:
@@ -1777,6 +1868,10 @@ belong to this form:
 | `envelope_duplicate_record` | Two spellings in `expect_records` or `restore` name one record. |
 | `envelope_conflicting_expect` | The envelope has both `expect` and `expect_records`. |
 | `envelope_restore_invalid` | A `restore` entry disagrees with the ops. |
+| `envelope_order_move_place` | An `order.move` names no place, or more than one. |
+| `envelope_order_move_unguarded` | An `order.move` comes in an `expect` envelope, which can't renumber siblings. |
+| `order_move_unbound` | The album isn't a ready prose album, or has no number field `order`. |
+| `order_move_no_role` / `order_move_not_sibling` | The record has no role, or the neighbour isn't its sibling. |
 
 To undo, send `inverse` back unchanged and without `STEM`:
 
@@ -1791,7 +1886,9 @@ carries `restore`, which maps a stem to the `expected` and `prior` frontmatter.
 bob writes this block, and clients only pass it along. It applies while the note
 still reads `expected`. If the note was reformatted since, the ops apply on their
 own and the newer formatting stays. A `restore` entry can't change a field that
-no op names. The index and walk lines are rebuilt, not restored, so one that was
+no op names. On a prose album, `restore` also covers a record whose problem this
+write fixed, and a record restored to its exact bytes isn't judged by the
+[beat rules](#writing-beats). The index and walk lines are rebuilt, not restored, so one that was
 stale before the write can come back current.
 
 ### Reading one record

@@ -74,7 +74,7 @@ impl Role {
 
 /// Where a status puts a beat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
+pub(super) enum Stage {
     Active {
         placed: bool,
     },
@@ -97,7 +97,7 @@ impl Stage {
         }
     }
 
-    fn is_active(self) -> bool {
+    pub(super) fn is_active(self) -> bool {
         matches!(self, Self::Active { .. })
     }
 }
@@ -320,7 +320,7 @@ impl ProsePlan {
 
 /// What a `host` value names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum HostLink {
+pub(super) enum HostLink {
     Unset,
     /// A position in the sorted facts.
     Record(usize),
@@ -329,17 +329,17 @@ enum HostLink {
 }
 
 /// One record's facts, read once before any beat is placed.
-struct Facts<'a> {
-    record: &'a GroupingRecord,
-    status: Option<String>,
+pub(super) struct Facts<'a> {
+    pub(super) record: &'a GroupingRecord,
+    pub(super) status: Option<String>,
     /// The schema declares this status value.
     status_declared: bool,
-    stage: Stage,
-    role: Option<Role>,
+    pub(super) stage: Stage,
+    pub(super) role: Option<Role>,
     /// Position in the section outline.
-    section: Option<usize>,
-    host: HostLink,
-    order: Option<f64>,
+    pub(super) section: Option<usize>,
+    pub(super) host: HostLink,
+    pub(super) order: Option<f64>,
     cue: Option<String>,
     lead: Option<String>,
 }
@@ -365,7 +365,7 @@ pub(crate) fn plan_album(
 
 /// The section field as a tree. A flat or held outline reads flat in
 /// declared order, as it does for walks and the index.
-fn section_outline(
+pub(super) fn section_outline(
     declaration: &AlbumDeclaration,
     key: &str,
 ) -> Option<ChoiceOutline> {
@@ -392,15 +392,7 @@ fn section_outline(
 pub(crate) fn build_plan(input: &PlanInput<'_>) -> ProsePlan {
     let facts = read_facts(input);
     let sections = input.outline.preorder();
-    let mut active_anchors = vec![false; sections.len()];
-    for fact in &facts {
-        if fact.stage.is_active()
-            && fact.role == Some(Role::Anchor)
-            && let Some(section) = fact.section
-        {
-            active_anchors[section] = true;
-        }
-    }
+    let active_anchors = anchored_sections(&facts, sections.len());
     let notices = (0..facts.len())
         .map(|index| notices_for(input, &facts, index, &active_anchors))
         .collect::<Vec<_>>();
@@ -503,50 +495,89 @@ pub(crate) fn build_plan(input: &PlanInput<'_>) -> ProsePlan {
     plan
 }
 
-fn read_facts<'a>(input: &PlanInput<'a>) -> Vec<Facts<'a>> {
+/// Which sections hold an active anchor.
+pub(super) fn anchored_sections(
+    facts: &[Facts<'_>],
+    sections: usize,
+) -> Vec<bool> {
+    let mut anchored = vec![false; sections];
+    for fact in facts {
+        if fact.stage.is_active()
+            && fact.role == Some(Role::Anchor)
+            && let Some(section) = fact.section
+        {
+            anchored[section] = true;
+        }
+    }
+    anchored
+}
+
+/// Every record's facts, sorted by path. Hosts name positions in this order.
+pub(super) fn read_facts<'a>(input: &PlanInput<'a>) -> Vec<Facts<'a>> {
     let mut records = input.records.iter().collect::<Vec<_>>();
     records.sort_by(|left, right| left.path.cmp(&right.path));
-    let mut targets = HashMap::new();
-    for (index, record) in records.iter().enumerate() {
-        let path = strip_markdown(&record.path).to_lowercase();
-        targets.entry(path).or_insert(index);
-        // A bare stem holds no slash, so it can't shadow a folder path.
-        targets.entry(record.stem.to_lowercase()).or_insert(index);
-    }
-    let field = |key: &str| input.fields.iter().find(|field| field.key == key);
-    let section_field = field(input.section_field);
-    let leads = lead_keys(input);
+    let reader = FactReader::new(input);
     records
         .into_iter()
-        .map(|record| {
-            let (status, status_declared) =
-                choice(field(STATUS_FIELD), record, STATUS_FIELD);
-            let (role, _) = choice(field(ROLE_FIELD), record, ROLE_FIELD);
-            Facts {
-                record,
-                stage: Stage::parse(status.as_deref()),
-                status,
-                status_declared,
-                role: role.as_deref().and_then(Role::parse),
-                section: section_field
-                    .and_then(|field| group_value(field, record))
-                    .and_then(|value| input.outline.node(&value))
-                    .map(|node| node.index),
-                host: host_link(record, &targets),
-                order: match raw(record, ORDER_FIELD) {
-                    Raw::Text(text) => text
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|number| number.is_finite()),
-                    Raw::Unset | Raw::Unusable => None,
-                },
-                cue: text(record, PLACEMENT_FIELD),
-                lead: leads.iter().find_map(|key| {
-                    text(record, key).filter(|text| !is_stub_text(text))
-                }),
-            }
-        })
+        .map(|record| reader.read(record))
         .collect()
+}
+
+/// Reads one record at a time against the rest of its album.
+pub(super) struct FactReader<'a> {
+    input: PlanInput<'a>,
+    /// Lowercase link target to a position in path order.
+    targets: HashMap<String, usize>,
+    leads: Vec<String>,
+}
+
+impl<'a> FactReader<'a> {
+    pub(super) fn new(input: &PlanInput<'a>) -> Self {
+        let mut records = input.records.iter().collect::<Vec<_>>();
+        records.sort_by(|left, right| left.path.cmp(&right.path));
+        let mut targets = HashMap::new();
+        for (index, record) in records.iter().enumerate() {
+            let path = strip_markdown(&record.path).to_lowercase();
+            targets.entry(path).or_insert(index);
+            // A bare stem holds no slash, so it can't shadow a folder path.
+            targets.entry(record.stem.to_lowercase()).or_insert(index);
+        }
+        Self {
+            input: *input,
+            targets,
+            leads: lead_keys(input),
+        }
+    }
+
+    pub(super) fn read<'r>(&self, record: &'r GroupingRecord) -> Facts<'r> {
+        let field =
+            |key: &str| self.input.fields.iter().find(|field| field.key == key);
+        let (status, status_declared) =
+            choice(field(STATUS_FIELD), record, STATUS_FIELD);
+        let (role, _) = choice(field(ROLE_FIELD), record, ROLE_FIELD);
+        Facts {
+            record,
+            stage: Stage::parse(status.as_deref()),
+            status,
+            status_declared,
+            role: role.as_deref().and_then(Role::parse),
+            section: field(self.input.section_field)
+                .and_then(|field| group_value(field, record))
+                .and_then(|value| self.input.outline.node(&value))
+                .map(|node| node.index),
+            host: host_link(record, &self.targets),
+            order: match raw(record, ORDER_FIELD) {
+                Raw::Text(text) => {
+                    text.parse::<f64>().ok().filter(|number| number.is_finite())
+                }
+                Raw::Unset | Raw::Unusable => None,
+            },
+            cue: text(record, PLACEMENT_FIELD),
+            lead: self.leads.iter().find_map(|key| {
+                text(record, key).filter(|text| !is_stub_text(text))
+            }),
+        }
+    }
 }
 
 /// Fields that can hold a record's lead, best first: the album's featured
@@ -659,7 +690,11 @@ fn usable_host(facts: &[Facts<'_>], index: usize) -> Option<usize> {
         .then_some(host)
 }
 
-fn story_order(facts: &[Facts<'_>], left: usize, right: usize) -> Ordering {
+pub(super) fn story_order(
+    facts: &[Facts<'_>],
+    left: usize,
+    right: usize,
+) -> Ordering {
     let (first, second) = (facts[left].order, facts[right].order);
     match (first, second) {
         (Some(first), Some(second)) => first.total_cmp(&second),
@@ -689,7 +724,11 @@ fn beats(
         .collect()
 }
 
-fn beat(input: &PlanInput<'_>, facts: &[Facts<'_>], index: usize) -> Beat {
+pub(super) fn beat(
+    input: &PlanInput<'_>,
+    facts: &[Facts<'_>],
+    index: usize,
+) -> Beat {
     let fact = &facts[index];
     Beat {
         stem: fact.record.stem.clone(),
@@ -896,12 +935,12 @@ fn notices_for(
     notices
 }
 
-fn quoted(text: &str) -> String {
+pub(super) fn quoted(text: &str) -> String {
     format!("“{text}”")
 }
 
 /// `a, b or c`.
-fn one_of(values: &[&str]) -> String {
+pub(super) fn one_of(values: &[&str]) -> String {
     match values {
         [head @ .., last] if !head.is_empty() => {
             format!("{} or {last}", head.join(", "))

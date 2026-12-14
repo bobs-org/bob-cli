@@ -12,6 +12,7 @@ pub(crate) mod prose_binding;
 pub(crate) mod prose_contract;
 pub(crate) mod prose_plan;
 pub(crate) mod prose_report;
+pub(crate) mod prose_rules;
 pub(crate) mod prose_story;
 pub(crate) mod registry;
 pub(crate) mod report;

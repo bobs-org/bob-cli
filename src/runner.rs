@@ -681,6 +681,14 @@ const RECORDS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "reorder",
+        about: "Move one beat of a prose album among its siblings",
+        leaf: Leaf {
+            native_command: NativeCommand::RecordsReorder,
+            script_command: None,
+        },
+    },
+    Member {
         name: "show",
         about: "Show one record schema, or one record",
         leaf: Leaf {
@@ -715,6 +723,7 @@ Examples:
   bob records show restaurant ninja_sushi         Read one record
   bob records check -f json                       Lint every record folder
   bob records new restaurant 'Ramen Nagi' -s status=to_try
+  bob records reorder zettel audits --after webs  Move one beat of a prose album
   bob records tidy -d                             Preview empty Notes cleanup as diffs
 
 See docs/records.md for the schema, CLI, and lint contract.
@@ -3074,6 +3083,7 @@ mod tests {
             NativeCommand::RecordsInit,
             NativeCommand::RecordsList,
             NativeCommand::RecordsNew,
+            NativeCommand::RecordsReorder,
             NativeCommand::RecordsShow,
             NativeCommand::RecordsTidy,
             NativeCommand::RecordsUpdate,

@@ -233,6 +233,9 @@ impl NativeCommand {
             NativeCommand::RecordsNew => {
                 crate::native::records::cli::build_cli_new()
             }
+            NativeCommand::RecordsReorder => {
+                crate::native::records::cli::build_cli_reorder()
+            }
             NativeCommand::RecordsShow => {
                 crate::native::records::cli::build_cli_show()
             }

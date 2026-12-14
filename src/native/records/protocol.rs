@@ -14,7 +14,10 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
-use super::super::albums::update::protocol::check_duplicate_keys as check_duplicates;
+use super::super::albums::{
+    prose_binding::ORDER_FIELD,
+    update::protocol::check_duplicate_keys as check_duplicates,
+};
 
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
@@ -131,6 +134,20 @@ pub(crate) struct BatchEnvelope {
     pub(crate) restore: BTreeMap<String, Restoration>,
 }
 
+impl BatchEnvelope {
+    /// The envelope behind `bob records reorder`, which moves the command's
+    /// `STEM`.
+    pub(crate) fn of_move(to: MoveTo) -> Self {
+        Self {
+            ops: vec![RecordOp {
+                stem: None,
+                op: Op::OrderMove { to },
+            }],
+            ..Self::default()
+        }
+    }
+}
+
 /// One batch op. `stem: None` targets the command's `STEM`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RecordOp {
@@ -148,13 +165,33 @@ pub(crate) struct Restoration {
     pub(crate) prior: String,
 }
 
-/// The two v1 operations. `field.set` carries the raw JSON value so the
+/// The v1 operations. `field.set` carries the raw JSON value so the
 /// caller converts it against the field schema (numbers stay numeric,
-/// list members stay literal).
+/// list members stay literal). `order.move` belongs to the batch form,
+/// because making room can renumber the record's siblings.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
     FieldSet { field: String, value: JsonValue },
     FieldUnset { field: String },
+    OrderMove { to: MoveTo },
+}
+
+/// Where `order.move` puts a beat. Neighbours are the caller's stems.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MoveTo {
+    First,
+    Last,
+    Before(String),
+    After(String),
+}
+
+impl MoveTo {
+    pub(crate) fn neighbour(&self) -> Option<&str> {
+        match self {
+            Self::First | Self::Last => None,
+            Self::Before(stem) | Self::After(stem) => Some(stem),
+        }
+    }
 }
 
 impl Op {
@@ -162,12 +199,14 @@ impl Op {
         match self {
             Self::FieldSet { .. } => "field.set",
             Self::FieldUnset { .. } => "field.unset",
+            Self::OrderMove { .. } => "order.move",
         }
     }
 
     pub(crate) fn field(&self) -> &str {
         match self {
             Self::FieldSet { field, .. } | Self::FieldUnset { field } => field,
+            Self::OrderMove { .. } => ORDER_FIELD,
         }
     }
 }
@@ -461,13 +500,67 @@ fn parse_op(
     match op_name {
         "field.set" => parse_field_set(mapping, index, shared_keys),
         "field.unset" => parse_field_unset(mapping, index, shared_keys),
+        "order.move" => parse_order_move(mapping, index, shared_keys),
         _ => Err(ProtocolError::op_hint(
             "envelope_unknown_op",
             index,
             format!("unknown op {op_name:?}"),
-            "expected one of field.set, field.unset",
+            "expected one of field.set, field.unset, order.move",
         )),
     }
+}
+
+fn parse_order_move(
+    mapping: &serde_json::Map<String, JsonValue>,
+    index: usize,
+    shared_keys: &[&str],
+) -> Result<Op, ProtocolError> {
+    if !shared_keys.contains(&"stem") {
+        return Err(ProtocolError::op_hint(
+            "envelope_order_move_unguarded",
+            index,
+            "order.move can renumber several records, so it needs the form that guards several",
+            "guard the envelope with expect_records instead of expect",
+        ));
+    }
+    const PLACES: &[&str] = &["before", "after", "first", "last"];
+    reject_unknown_op_keys(mapping, shared_keys, PLACES, index)?;
+    let given = PLACES
+        .iter()
+        .filter_map(|key| Some((*key, mapping.get(*key)?)))
+        .collect::<Vec<_>>();
+    let [(key, value)] = given[..] else {
+        return Err(ProtocolError::op(
+            "envelope_order_move_place",
+            index,
+            format!(
+                "order.move takes exactly one of before, after, first, and last; got {}",
+                given.len()
+            ),
+        ));
+    };
+    let to = match (key, value) {
+        ("before", JsonValue::String(stem)) if !stem.trim().is_empty() => {
+            MoveTo::Before(stem.clone())
+        }
+        ("after", JsonValue::String(stem)) if !stem.trim().is_empty() => {
+            MoveTo::After(stem.clone())
+        }
+        ("first", JsonValue::Bool(true)) => MoveTo::First,
+        ("last", JsonValue::Bool(true)) => MoveTo::Last,
+        _ => {
+            let shape = match key {
+                "before" | "after" => "a sibling's stem",
+                _ => "true",
+            };
+            return Err(ProtocolError::op(
+                "envelope_wrong_type",
+                index,
+                format!("{key} must be {shape}"),
+            ));
+        }
+    };
+    Ok(Op::OrderMove { to })
 }
 
 fn reject_unknown_op_keys(
@@ -580,27 +673,32 @@ fn parse_field_unset(
 /// planning refuses `record_unknown_field`; empty strings never reach here.
 ///
 /// Each op arrives with its envelope index, so a batch that splits its ops
-/// by record still reports the position the caller wrote.
+/// by record still reports the position the caller wrote. `order.move`
+/// sets no value of its own: the batch settles it once every record is
+/// planned.
 pub(crate) fn ops_to_inputs<'a>(
     record_type: &super::schema::RecordType,
     ops: impl IntoIterator<Item = (usize, &'a Op)>,
 ) -> Result<Vec<super::schema::RecordFieldInput>, ProtocolError> {
     ops.into_iter()
-        .map(|(index, op)| match op {
-            Op::FieldUnset { field } => Ok(super::schema::RecordFieldInput {
-                key: field.clone(),
-                state: super::schema::FieldInputState::SuppliedEmpty,
-                source_range: None,
-            }),
+        .filter_map(|(index, op)| match op {
+            Op::FieldUnset { field } => {
+                Some(Ok(super::schema::RecordFieldInput {
+                    key: field.clone(),
+                    state: super::schema::FieldInputState::SuppliedEmpty,
+                    source_range: None,
+                }))
+            }
             Op::FieldSet { field, value } => {
-                value_state(record_type, field, value, index).map(|state| {
-                    super::schema::RecordFieldInput {
+                Some(value_state(record_type, field, value, index).map(
+                    |state| super::schema::RecordFieldInput {
                         key: field.clone(),
                         state,
                         source_range: None,
-                    }
-                })
+                    },
+                ))
             }
+            Op::OrderMove { .. } => None,
         })
         .collect()
 }
@@ -685,7 +783,7 @@ fn expected_json_shape(
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_envelope, BatchEnvelope, Envelope, Request};
+    use super::{parse_envelope, BatchEnvelope, Envelope, MoveTo, Op, Request};
 
     fn envelope(ops: &str) -> String {
         format!(
@@ -793,6 +891,43 @@ mod tests {
         ))
         .expect_err("stem without expect_records");
         assert_eq!(error.code, "envelope_unknown_key");
+        assert!(error.hint.unwrap_or_default().contains("expect_records"));
+    }
+
+    #[test]
+    fn order_move_names_exactly_one_place() {
+        let moved = |place: &str| {
+            format!(
+                r#"{{"schema_version":1,"expect_records":{{}},
+                    "ops":[{{"op":"order.move","stem":"a"{place}}}]}}"#
+            )
+        };
+        for (place, expected) in [
+            (r#","before":"b""#, MoveTo::Before("b".to_owned())),
+            (r#","after":"b""#, MoveTo::After("b".to_owned())),
+            (r#","first":true"#, MoveTo::First),
+            (r#","last":true"#, MoveTo::Last),
+        ] {
+            let op = batch(&moved(place)).ops.remove(0).op;
+            assert_eq!(op.name(), "order.move");
+            assert_eq!(op.field(), "order");
+            assert_eq!(op, Op::OrderMove { to: expected });
+        }
+        for (place, code) in [
+            ("", "envelope_order_move_place"),
+            (r#","first":true,"before":"b""#, "envelope_order_move_place"),
+            (r#","before":"""#, "envelope_wrong_type"),
+            (r#","after":3"#, "envelope_wrong_type"),
+            (r#","last":false"#, "envelope_wrong_type"),
+            (r#","last":true,"field":"order""#, "envelope_unknown_key"),
+        ] {
+            assert_eq!(refusal(&moved(place)), code, "{place}");
+        }
+        // One guarded record can't vouch for the siblings a move renumbers.
+        let error =
+            parse_envelope(&envelope(r#"{"op":"order.move","first":true}"#))
+                .expect_err("single form");
+        assert_eq!(error.code, "envelope_order_move_unguarded");
         assert!(error.hint.unwrap_or_default().contains("expect_records"));
     }
 

@@ -7,7 +7,7 @@
 
 use serde_json::json;
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     ops::Range,
     path::{Path, PathBuf},
 };
@@ -51,6 +51,9 @@ pub(crate) struct CaptureRecordContext {
     agent: Option<Option<AgentSignature>>,
     /// The signer that signed at least one bullet in this batch.
     signed_by: Option<AgentSignature>,
+    /// Albums with a `prose:` block whose fields this batch set, each with
+    /// whether the vault holds its binding ready once that was asked.
+    prose_albums: BTreeMap<String, Option<bool>>,
 }
 
 /// One staged album records-index edit reported for batch output.
@@ -73,7 +76,36 @@ impl CaptureRecordContext {
             created_records: HashMap::new(),
             agent: None,
             signed_by: None,
+            prose_albums: BTreeMap::new(),
         }
+    }
+
+    /// Remember that this batch set fields on an album with a `prose:` block.
+    pub(crate) fn note_prose_album(&mut self, directory: &str) {
+        self.prose_albums
+            .entry(directory.to_owned())
+            .or_insert(None);
+    }
+
+    pub(crate) fn prose_albums(&self) -> Vec<String> {
+        self.prose_albums.keys().cloned().collect()
+    }
+
+    /// Whether the album's `prose:` binding holds across the vault: one
+    /// prose note, named by no other album. It takes a whole-vault look, so
+    /// only a capture about to be refused or rearranged asks, and asks once.
+    pub(crate) fn prose_binding_ready(&mut self, directory: &str) -> bool {
+        if let Some(Some(ready)) = self.prose_albums.get(directory) {
+            return *ready;
+        }
+        let ready = RecordContext::discover_read_only(&self.vault_root)
+            .album_claims()
+            .iter()
+            .any(|entry| {
+                entry.declaration.stem == directory && entry.prose_ready()
+            });
+        self.prose_albums.insert(directory.to_owned(), Some(ready));
+        ready
     }
 
     pub(crate) fn policy(&self) -> &RecordRoutePolicy {

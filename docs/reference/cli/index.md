@@ -111,6 +111,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob records check`](records.md#bob-records-check) | Check Record Notes against their album schemas |
 | [`bob records list`](records.md#bob-records-list) | List Record Note collections (default) |
 | [`bob records new`](records.md#bob-records-new) | Create one Record Note from its schema |
+| [`bob records reorder`](records.md#bob-records-reorder) | Move one beat of a prose album among its siblings |
 | [`bob records show`](records.md#bob-records-show) | Show one record schema, or one record |
 | [`bob records tidy`](records.md#bob-records-tidy) | Remove empty `## Notes` sections from Record Notes |
 | [`bob records update`](records.md#bob-records-update) | Update one existing Record Note in place |

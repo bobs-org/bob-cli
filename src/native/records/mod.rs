@@ -12,6 +12,7 @@ pub(crate) mod fingerprint;
 pub(crate) mod init;
 pub(crate) mod notes_section;
 pub(crate) mod plan;
+pub(crate) mod prose_gate;
 pub(crate) mod protocol;
 pub(crate) mod render;
 pub(crate) mod schema;

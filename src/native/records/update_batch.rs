@@ -3,6 +3,11 @@
 //! An envelope guarded by `expect_records` plans every record it names
 //! against one overlay, rebuilds the index and walk once, and installs the
 //! lot through one guarded write. Any refusal leaves every file alone.
+//!
+//! On a prose album the planned records then settle their story positions:
+//! each `order.move` runs in envelope order, and can bring in siblings the
+//! envelope never named. The prose rules judge the final state of the whole
+//! envelope. `bob records reorder` is one such move.
 
 use std::{
     collections::HashMap,
@@ -11,25 +16,31 @@ use std::{
 };
 
 use chrono::NaiveDateTime;
-use clap::ArgMatches;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Map, Number, Value};
 
 use super::{
     catalog::RecordCatalog,
     cli::{self, EnvelopeError, OutputFormat, PlannedAlbumWrite},
     context::{RecordContext, ResolvedRecordKind},
     plan::{
-        plan_restore, plan_update, resolve_update_target, PlanUpdateRequest,
+        plan_restore, resolve_update_target, PlanUpdateRequest,
         RecordUpdatePlan, RecordUpdateTargetErrorCode, ResolvedUpdateTarget,
     },
+    prose_gate::{bound_album, plan_record_update, ProseGate},
     protocol::{
-        self, ops_to_inputs, BatchEnvelope, Op, ProtocolError, Restoration,
+        self, ops_to_inputs, BatchEnvelope, MoveTo, Op, ProtocolError,
+        Restoration,
     },
     render::frontmatter_range,
-    schema::{RecordFieldInput, RecordsConfig},
+    schema::{FieldInputState, RecordFieldInput, RecordsConfig},
     show,
 };
 use crate::native::{
+    albums::{
+        prose_binding::ORDER_FIELD,
+        prose_rules::{order_text, set_order, Destination},
+        registry::AlbumEntry,
+    },
     capture::{write_staged_files_guarded, StagedTextFile},
     capture_record::record_value_json,
     env as bob_env,
@@ -39,33 +50,58 @@ use crate::native::{
 /// Titles a summary sentence spells out before it counts the rest.
 const NAMED_RECORDS: usize = 3;
 
+/// One command that runs a batch.
+pub(super) struct Invocation<'a> {
+    /// The `bob records` member the caller ran.
+    pub(super) command: &'static str,
+    pub(super) type_id: &'a str,
+    pub(super) stem: Option<&'a str>,
+    pub(super) dry_run: bool,
+    pub(super) open: bool,
+    pub(super) format: OutputFormat,
+    pub(super) vault: &'a Path,
+    pub(super) context: &'a RecordContext,
+    pub(super) kind: &'a ResolvedRecordKind,
+    /// The envelope came from outside, so each edited record must prove the
+    /// caller read it. A command that plans from its own read need not.
+    pub(super) guarded: bool,
+}
+
 /// Run one parsed batch envelope and print its result.
 pub(super) fn execute(
-    matches: &ArgMatches,
-    format: OutputFormat,
-    vault: &Path,
-    context: &RecordContext,
-    kind: &ResolvedRecordKind,
+    invocation: &Invocation<'_>,
     envelope: &BatchEnvelope,
 ) -> i32 {
-    let mut batch = Batch {
+    let Invocation {
+        command,
+        format,
         vault,
-        context,
-        kind,
-        config: cli::config_from_kind(kind),
-        catalog: RecordCatalog::new(vault),
+        ..
+    } = *invocation;
+    let mut catalog = RecordCatalog::new(vault);
+    let bound = bound_album(invocation.context, invocation.kind);
+    let mut batch = Batch {
+        command,
+        vault,
+        context: invocation.context,
+        kind: invocation.kind,
+        config: cli::config_from_kind(invocation.kind),
+        gate: bound
+            .map(|entry| ProseGate::open(&entry.declaration, &mut catalog)),
+        bound,
+        catalog,
         now: bob_env::current_datetime(),
-        dry_run: matches.get_flag("dry-run"),
-        command_stem: matches.get_one::<String>("stem").map(String::as_str),
+        dry_run: invocation.dry_run,
+        guarded: invocation.guarded,
+        command_stem: invocation.stem,
         command_note: None,
         notes: Vec::new(),
         album: None,
     };
     if let Err(refusal) = batch.run(envelope) {
-        let type_id =
-            matches.get_one::<String>("type").expect("required by clap");
-        let payload = batch.refusal_json(type_id, &refusal);
+        let payload = batch.refusal_json(invocation.type_id, &refusal);
         cli::print_envelope_refusal(
+            command,
             format,
             &payload,
             &refusal.error,
@@ -78,11 +114,11 @@ pub(super) fn execute(
     } else {
         batch.print_success();
     }
-    if matches.get_flag("open")
+    if invocation.open
         && let Some(note) = batch.command_note()
         && let Err(message) = cli::open_in_obsidian(vault, &note.target.path)
     {
-        eprintln!("bob records update: warning: {message}");
+        eprintln!("bob records {command}: warning: {message}");
     }
     0
 }
@@ -106,7 +142,7 @@ impl Refusal {
     }
 }
 
-/// One existing record the envelope names.
+/// One existing record the envelope names, or a sibling a move renumbers.
 struct Note {
     target: ResolvedUpdateTarget,
     original: String,
@@ -114,7 +150,13 @@ struct Note {
     expected: Option<String>,
     /// This record's ops with their position in the envelope.
     ops: Vec<(usize, Op)>,
+    /// The story position Bob settled on, when a move placed or renumbered
+    /// this record. The inner `None` leaves it unset.
+    order: Option<Option<f64>>,
     restore: Option<Restoration>,
+    /// Bob's own undo landed byte for byte, so this record returns to a
+    /// state it already had and no rule judges it.
+    restored: bool,
     /// Present once planned: every edited record, plus the command's `STEM`.
     plan: Option<RecordUpdatePlan>,
     markdown: String,
@@ -123,7 +165,28 @@ struct Note {
 
 impl Note {
     fn edited(&self) -> bool {
-        !self.ops.is_empty()
+        !self.ops.is_empty() || self.order.is_some()
+    }
+
+    /// This record's ops as field edits, with a settled `order` spelled out.
+    fn field_ops(&self) -> Vec<Op> {
+        let order = self.order.map(|order| {
+            let field = ORDER_FIELD.to_owned();
+            match order.and_then(Number::from_f64) {
+                Some(value) => Op::FieldSet {
+                    field,
+                    value: Value::Number(value),
+                },
+                None => Op::FieldUnset { field },
+            }
+        });
+        self.ops
+            .iter()
+            .map(|(_, op)| op)
+            .filter(|op| order.is_none() || op.field() != ORDER_FIELD)
+            .cloned()
+            .chain(order.clone())
+            .collect()
     }
 
     fn changed(&self) -> bool {
@@ -134,13 +197,18 @@ impl Note {
 }
 
 struct Batch<'a> {
+    command: &'static str,
     vault: &'a Path,
     context: &'a RecordContext,
     kind: &'a ResolvedRecordKind,
     config: RecordsConfig,
+    /// The album, when a prose note is bound to it.
+    bound: Option<&'a AlbumEntry>,
+    gate: Option<ProseGate<'a>>,
     catalog: RecordCatalog,
     now: NaiveDateTime,
     dry_run: bool,
+    guarded: bool,
     command_stem: Option<&'a str>,
     command_note: Option<usize>,
     /// Edited records in envelope order, then the rest the envelope names.
@@ -157,6 +225,8 @@ impl Batch<'_> {
                 self.plan_note(index)?;
             }
         }
+        self.settle_moves(envelope)?;
+        self.refuse_stranded_beats()?;
         self.plan_album()?;
         if self.dry_run {
             return Ok(());
@@ -212,7 +282,7 @@ impl Batch<'_> {
         }
         for note in &self.notes {
             let stem = note.target.stem.as_str();
-            if note.edited() && note.expected.is_none() {
+            if self.guarded && note.edited() && note.expected.is_none() {
                 return Err(Refusal::new(
                     Some(stem),
                     EnvelopeError::refusal(
@@ -249,7 +319,30 @@ impl Batch<'_> {
         if let Some(place) = places.get(stem) {
             return Ok(*place);
         }
-        let target = resolve_update_target(
+        let target = self.target(stem)?;
+        let place = self.note_at(target)?;
+        places.insert(stem.to_owned(), place);
+        Ok(place)
+    }
+
+    fn note_at(
+        &mut self,
+        target: ResolvedUpdateTarget,
+    ) -> Result<usize, Refusal> {
+        let known = self
+            .notes
+            .iter()
+            .position(|note| note.target.path == target.path);
+        if let Some(place) = known {
+            return Ok(place);
+        }
+        let note = self.read(target)?;
+        self.notes.push(note);
+        Ok(self.notes.len() - 1)
+    }
+
+    fn target(&mut self, stem: &str) -> Result<ResolvedUpdateTarget, Refusal> {
+        resolve_update_target(
             &self.config,
             &mut self.catalog,
             &self.kind.record_type().id,
@@ -273,21 +366,7 @@ impl Batch<'_> {
                 ));
             }
             Refusal::new(Some(stem), refusal)
-        })?;
-        let known = self
-            .notes
-            .iter()
-            .position(|note| note.target.path == target.path);
-        let place = match known {
-            Some(place) => place,
-            None => {
-                let note = self.read(target)?;
-                self.notes.push(note);
-                self.notes.len() - 1
-            }
-        };
-        places.insert(stem.to_owned(), place);
-        Ok(place)
+        })
     }
 
     fn read(&self, target: ResolvedUpdateTarget) -> Result<Note, Refusal> {
@@ -313,7 +392,9 @@ impl Batch<'_> {
             fingerprint,
             expected: None,
             ops: Vec::new(),
+            order: None,
             restore: None,
+            restored: false,
             plan: None,
         })
     }
@@ -382,11 +463,13 @@ impl Batch<'_> {
         let note = &self.notes[index];
         let stem = note.target.stem.clone();
         let refused = |error: EnvelopeError| Refusal::new(Some(&stem), error);
+        let mut restored = false;
         let plan = match &note.restore {
             Some(restore)
                 if frontmatter(&note.original)
                     == Some(restore.expected.as_str()) =>
             {
+                restored = true;
                 self.plan_restored(note, restore).map_err(|message| {
                     refused(EnvelopeError::refusal(
                         "envelope_restore_invalid",
@@ -399,8 +482,12 @@ impl Batch<'_> {
             // Someone reformatted the note since; the ops still hold.
             _ => {
                 let ops = note.ops.iter().map(|(index, op)| (*index, op));
-                let inputs = ops_to_inputs(self.kind.record_type(), ops)
+                let mut inputs = ops_to_inputs(self.kind.record_type(), ops)
                     .map_err(|error| refused(error.into()))?;
+                if let Some(order) = note.order {
+                    inputs.retain(|input| input.key != ORDER_FIELD);
+                    inputs.push(order_input(order));
+                }
                 self.plan_fields(note, &note.original, &inputs).map_err(
                     |error| refused(cli::apply_envelope_error(&error)),
                 )?
@@ -411,9 +498,131 @@ impl Batch<'_> {
         // own record from it.
         let note = &mut self.notes[index];
         note.plan = Some(plan);
+        note.restored = restored;
         note.markdown =
             planned.map_err(|error| Refusal::new(Some(&stem), error))?;
         Ok(())
+    }
+
+    /// Run every `order.move` in envelope order against the planned records,
+    /// then replan each record whose position it settled.
+    fn settle_moves(
+        &mut self,
+        envelope: &BatchEnvelope,
+    ) -> Result<(), Refusal> {
+        let mut moves = Vec::new();
+        for (index, note) in self.notes.iter().enumerate() {
+            for (place, op) in &note.ops {
+                if let Op::OrderMove { to } = op {
+                    moves.push((*place, index, to.clone()));
+                }
+            }
+        }
+        if moves.is_empty() {
+            return Ok(());
+        }
+        moves.sort_by_key(|(place, ..)| *place);
+        let mut neighbours = Vec::new();
+        for (_, _, to) in &moves {
+            neighbours.push(match to.neighbour() {
+                Some(stem) => Some(self.target(stem)?),
+                None => None,
+            });
+        }
+        let Some(rules) = self.gate.as_ref().and_then(ProseGate::rules) else {
+            return Err(self.unbound(moves[0].1));
+        };
+        let mut members = self
+            .gate
+            .as_ref()
+            .map(|gate| gate.after(&self.overlays()))
+            .unwrap_or_default();
+        let mut settled: Vec<(String, Option<f64>)> = Vec::new();
+        for ((place, index, to), neighbour) in moves.iter().zip(neighbours) {
+            let target = &self.notes[*index].target;
+            let beside = neighbour.map(|neighbour| slash(&neighbour.path));
+            let destination = match (to, beside) {
+                (MoveTo::Before(_), Some(path)) => Destination::Before(path),
+                (MoveTo::After(_), Some(path)) => Destination::After(path),
+                (MoveTo::Last, _) => Destination::Last,
+                _ => Destination::First,
+            };
+            let orders = rules
+                .move_record(&members, &slash(&target.path), &destination)
+                .map_err(|error| {
+                    let message = if envelope.ops.len() > 1 {
+                        format!("op {place}: {}", error.message)
+                    } else {
+                        error.message
+                    };
+                    Refusal::new(
+                        Some(&target.stem),
+                        EnvelopeError::refusal(error.code, message)
+                            .with_field(ORDER_FIELD)
+                            .with_hint(error.hint),
+                    )
+                })?;
+            for (path, order) in orders {
+                if let Some(member) =
+                    members.iter_mut().find(|member| member.path == path)
+                {
+                    set_order(member, order);
+                }
+                settled.retain(|(known, _)| *known != path);
+                settled.push((path, order));
+            }
+        }
+        for (path, order) in settled {
+            let member = members.iter().find(|member| member.path == path);
+            let stem = member.map(|member| member.stem.clone());
+            let target = self.target(&stem.unwrap_or_default())?;
+            let index = self.note_at(target)?;
+            self.notes[index].order = Some(order);
+            self.plan_note(index)?;
+        }
+        Ok(())
+    }
+
+    fn unbound(&self, index: usize) -> Refusal {
+        let album = &self.kind.record_type().dir;
+        Refusal::new(
+            Some(&self.notes[index].target.stem),
+            EnvelopeError::refusal(
+                "order_move_unbound",
+                format!("{album} has no story order to move records in"),
+            )
+            .with_hint(
+                "only an album bound to a prose note has one; run `bob albums check` to see what its `prose:` block needs",
+            ),
+        )
+    }
+
+    /// Judge the final state of the whole envelope.
+    fn refuse_stranded_beats(&self) -> Result<(), Refusal> {
+        let Some(gate) = &self.gate else {
+            return Ok(());
+        };
+        let refusals = gate.refusals(&self.overlays());
+        let judged = refusals.iter().find(|refusal| {
+            !self
+                .notes
+                .iter()
+                .any(|note| note.restored && note.target.stem == refusal.stem)
+        });
+        match judged {
+            Some(refusal) => Err(Refusal::new(
+                Some(&refusal.stem),
+                EnvelopeError::prose(gate, refusal),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    /// Every edited record as planned so far, by vault-relative path.
+    fn overlays(&self) -> Vec<(PathBuf, String)> {
+        self.edited()
+            .map(|note| (note.target.path.clone(), note.markdown.clone()))
+            .collect()
     }
 
     fn plan_fields(
@@ -422,14 +631,17 @@ impl Batch<'_> {
         markdown: &str,
         fields: &[RecordFieldInput],
     ) -> Result<RecordUpdatePlan, super::render::RecordUpdateError> {
-        plan_update(PlanUpdateRequest {
-            target: &note.target,
-            original: markdown,
-            fields,
-            notes: &[],
-            now: self.now,
-            agent: None,
-        })
+        plan_record_update(
+            self.gate.as_ref(),
+            &PlanUpdateRequest {
+                target: &note.target,
+                original: markdown,
+                fields,
+                notes: &[],
+                now: self.now,
+                agent: None,
+            },
+        )
     }
 
     /// Plan bob's own byte-exact undo, holding it to the values its ops
@@ -464,6 +676,9 @@ impl Batch<'_> {
             let stated = match op {
                 Op::FieldSet { value, .. } => value,
                 Op::FieldUnset { .. } => &Value::Null,
+                Op::OrderMove { .. } => {
+                    return Err(format!("op {index} moves the record"));
+                }
             };
             if !same_value(&prior, stated) {
                 return Err(format!(
@@ -477,11 +692,9 @@ impl Batch<'_> {
     /// Rebuild the index and walk once over every planned record, then fix
     /// each record's final bytes.
     fn plan_album(&mut self) -> Result<(), Refusal> {
-        let edited = || self.notes.iter().filter(|note| note.edited());
-        let overlays: Vec<(PathBuf, String)> = edited()
-            .map(|note| (note.target.path.clone(), note.markdown.clone()))
-            .collect();
-        let preimages: Vec<(PathBuf, String)> = edited()
+        let overlays = self.overlays();
+        let preimages: Vec<(PathBuf, String)> = self
+            .edited()
             .map(|note| (note.target.path.clone(), note.original.clone()))
             .collect();
         self.album = cli::plan_album_write_for_record(
@@ -561,11 +774,10 @@ impl Batch<'_> {
 
     fn record_json(&self, note: &Note) -> Value {
         let plan = note.plan.as_ref().expect("reported records are planned");
-        let ops: Vec<&Op> = note.ops.iter().map(|(_, op)| op).collect();
         cli::envelope_record_json(
             self.kind,
             plan,
-            &ops,
+            &note.field_ops().iter().collect::<Vec<_>>(),
             (&note.fingerprint, &note.fingerprint_after),
             self.dry_run,
         )
@@ -578,6 +790,7 @@ impl Batch<'_> {
         };
         cli::merge_envelope_result(
             &mut payload,
+            self.command,
             &self.kind.record_type().id,
             self.dry_run,
         );
@@ -590,19 +803,37 @@ impl Batch<'_> {
             cli::merge_walk_output(&mut payload, album);
         }
         cli::merge_kind_metadata(&mut payload, self.kind);
+        let prose =
+            self.gate
+                .as_ref()
+                .zip(self.bound)
+                .and_then(|(gate, entry)| {
+                    gate.plan_json(entry, self.vault, &self.overlays())
+                });
+        cli::merge_prose(&mut payload, prose);
         payload
     }
 
     /// The envelope that undoes this one, ready to send as is. It names
-    /// every record, so it replays without `STEM`.
+    /// every record, so it replays without `STEM`. A record goes back byte
+    /// for byte when plain ops can't rebuild it, and also when this write
+    /// repaired it: undo must not be refused for a problem that was there
+    /// first.
     fn inverse_json(&self) -> Value {
+        let repaired: Vec<String> = self
+            .gate
+            .iter()
+            .flat_map(|gate| gate.undo_refusals(&self.overlays()))
+            .map(|refusal| refusal.stem)
+            .collect();
         let mut expect_records = Map::new();
         let mut ops = Vec::new();
         let mut restore = Map::new();
         for note in self.edited().rev().filter(|note| note.changed()) {
             let stem = &note.target.stem;
             let inverse = self.inverse_ops(note);
-            if !self.replays_exactly(note, &inverse) {
+            if repaired.contains(stem) || !self.replays_exactly(note, &inverse)
+            {
                 restore.insert(
                     stem.clone(),
                     json!({
@@ -672,6 +903,9 @@ impl Batch<'_> {
     /// One sentence for the whole envelope.
     fn consequence(&self) -> String {
         let edited: Vec<&Note> = self.edited().collect();
+        if let Some(sentence) = self.move_consequence(&edited) {
+            return self.conditional(sentence);
+        }
         let titles: Vec<&str> = edited
             .iter()
             .filter(|note| note.changed())
@@ -709,11 +943,58 @@ impl Batch<'_> {
                 format!("{count} records updated ({names})")
             }
         };
+        self.conditional(sentence)
+    }
+
+    fn conditional(&self, sentence: String) -> String {
         if self.dry_run {
             format!("would apply: {sentence}")
         } else {
             sentence
         }
+    }
+
+    /// Where the beat went, for an envelope that is one `order.move`.
+    fn move_consequence(&self, edited: &[&Note]) -> Option<String> {
+        let mut ops = edited
+            .iter()
+            .flat_map(|note| note.ops.iter().map(move |(_, op)| (note, op)));
+        let (Some((note, Op::OrderMove { to })), None) =
+            (ops.next(), ops.next())
+        else {
+            return None;
+        };
+        let title = |stem: &str| {
+            let members = self.gate.as_ref()?.after(&self.overlays());
+            members
+                .into_iter()
+                .find(|member| member.stem.eq_ignore_ascii_case(stem))
+                .map(|member| member.title)
+        };
+        let place = match to {
+            MoveTo::First => "first among its siblings".to_owned(),
+            MoveTo::Last => "last among its siblings".to_owned(),
+            MoveTo::Before(stem) => {
+                format!("before {}", title(stem).as_deref().unwrap_or(stem))
+            }
+            MoveTo::After(stem) => {
+                format!("after {}", title(stem).as_deref().unwrap_or(stem))
+            }
+        };
+        let name = title(&note.target.stem)
+            .unwrap_or_else(|| note.target.stem.clone());
+        let changed = edited.iter().filter(|note| note.changed()).count();
+        if changed == 0 {
+            return Some(format!("no changes: {name} is already {place}"));
+        }
+        let others = changed - usize::from(note.changed());
+        Some(match others {
+            0 => format!("moved {name} {place}"),
+            1 => format!("moved {name} {place}, and renumbered 1 sibling"),
+            _ => format!(
+                "moved {name} {place}, and renumbered {others} siblings"
+            ),
+        })
     }
 
     fn print_success(&self) {
@@ -732,6 +1013,7 @@ impl Batch<'_> {
                     plan,
                     &[],
                     Some(self.kind),
+                    None,
                     None,
                     OutputFormat::Human,
                     None,
@@ -775,7 +1057,12 @@ impl Batch<'_> {
                 payload["group_after"] = group;
             }
         }
-        cli::merge_envelope_result(&mut payload, type_id, self.dry_run);
+        cli::merge_envelope_result(
+            &mut payload,
+            self.command,
+            type_id,
+            self.dry_run,
+        );
         payload["ok"] = json!(false);
         payload["records"] = json!([]);
         payload["inverse"] = Value::Null;
@@ -806,6 +1093,24 @@ fn no_command_record() -> Value {
         "consequence": "",
         "warnings": [],
     })
+}
+
+fn order_input(order: Option<f64>) -> RecordFieldInput {
+    RecordFieldInput {
+        key: ORDER_FIELD.to_owned(),
+        state: match order {
+            Some(order) => {
+                FieldInputState::SuppliedValues(vec![order_text(order)])
+            }
+            None => FieldInputState::SuppliedEmpty,
+        },
+        source_range: None,
+    }
+}
+
+/// A vault path as records index it.
+fn slash(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }
 
 fn duplicate_record(note: &Note, key: &str) -> Refusal {

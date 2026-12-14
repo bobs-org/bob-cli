@@ -1895,6 +1895,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  from a terminal",
     },
     Excluded {
+        path: &["records", "reorder"],
+        reason: "Needs exactly one of four places among a beat's siblings; \
+                 run it from a terminal",
+    },
+    Excluded {
         path: &["props", "update"],
         reason: "JSON-input property edit owned by the Property Editor; run \
                  it from a terminal",

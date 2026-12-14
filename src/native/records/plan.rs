@@ -1051,6 +1051,7 @@ fn symlink_target_stem(
 /// catalog-resolved identity; `original` is the caller-owned full-text
 /// snapshot that will be edited; `now` is Bob's already-resolved wall-clock
 /// minute for typed validation and the dated-note stamp.
+#[derive(Clone, Copy)]
 pub(crate) struct PlanUpdateRequest<'a> {
     pub(crate) target: &'a ResolvedUpdateTarget,
     pub(crate) original: &'a str,
@@ -1099,6 +1100,9 @@ pub(crate) struct RecordUpdatePlan {
     pub(crate) missing: Vec<String>,
     pub(crate) invalid: Vec<RecordDiagnostic>,
     pub(crate) warnings: Vec<RecordDiagnostic>,
+    /// On a prose album, the edit put the record among new siblings. Undo
+    /// must then name `order`, or the way back would clear it.
+    pub(crate) left_siblings: bool,
 }
 
 /// Plan an existing-record update without writing anything.
@@ -1293,6 +1297,7 @@ pub(crate) fn plan_update(
             missing,
             invalid,
             warnings: Vec::new(),
+            left_siblings: false,
         });
     }
 
@@ -1329,6 +1334,7 @@ pub(crate) fn plan_update(
         missing,
         invalid,
         warnings: applied.warnings,
+        left_siblings: false,
     })
 }
 

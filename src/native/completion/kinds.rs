@@ -278,6 +278,26 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["records", "reorder"],
+        arg: "type",
+        kind: Kind::RecordType,
+    },
+    Entry {
+        path: &["records", "reorder"],
+        arg: "stem",
+        kind: Kind::RecordStem,
+    },
+    Entry {
+        path: &["records", "reorder"],
+        arg: "after",
+        kind: Kind::RecordStem,
+    },
+    Entry {
+        path: &["records", "reorder"],
+        arg: "before",
+        kind: Kind::RecordStem,
+    },
+    Entry {
         path: &["records", "show"],
         arg: "type",
         kind: Kind::RecordType,
