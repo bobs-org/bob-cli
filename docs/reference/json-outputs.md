@@ -195,16 +195,16 @@ sets `one_off: true`.
 | `bob albums create` | `-f json` | `album`, `changed`, `changes[]`, `catalogs`, `commit`, `error` | `schema_version: 1` | [Albums](../records.md#creating-an-album) |
 | `bob albums update` | `-f json` | Fingerprints, per-op results, `changes[]`, `inverse_ops`, outline `tracks` preview | `schema_version: 1` | [Album update](../records.md#updating-an-album-schema) |
 
-See the [Album tracks contract](../records.md#album-tracks).
+See [Album tracks](../records.md#album-tracks).
 
 ### Record reports {#record-reports}
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob records show` | `-f json` | Schema for `TYPE`; with `STEM`, properties, identity, findings, full suggestions, fingerprint, walk group and stops. Refusals add `error.code` | `schema_version: 1` | [Reading one record](../records.md#reading-one-record) |
-| `bob records check` | `-f json` | Types with findings, including `record_walk_stale` and `record_walk_damaged` | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
-| `bob records new` | `-f json` | Exact `markdown`, optional `album_index`, `walk_files[]` for changed neighbours, `record_walk_damaged` warnings, [`agent`](../records.md#agent-signed-notes) | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
-| `bob records reorder` | `-f json` | The `expect_records` response for one `order.move` | `schema_version: 1` | [Story order](../records.md#story-order) |
+| `bob records check` | `-f json` | Types with findings, including `record_walk_stale`, `record_walk_damaged` | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
+| `bob records new` | `-f json` | Exact `markdown`, optional `album_index`, `walk_files[]` for changed neighbours, `record_walk_damaged`, [`agent`](../records.md#agent-signed-notes) | `schema_version: 1` | [`bob records`](../records.md#bob-records) |
+| `bob records reorder` | `-f json` | `expect_records` response for one `order.move` | `schema_version: 1` | [Story order](../records.md#story-order) |
 | `bob records tidy` | `-f json` | Tidied notes, restamp/removal counts, transaction results | `schema_version: 1` | [Tidying record Notes](../records.md#tidying-record-notes) |
 | `bob records update` | `-i FILE -f json` | Guarded envelope: `changed[]`, `changes[]`, fingerprints, `inverse_ops`, groups, `consequence`, typed `error`; `expect_records` adds `records[]`, `inverse`, `stale_records[]`; prose albums add `prose`, `error.affected[]` | `schema_version: 1` | [One record](../records.md#updating-with-an-envelope), [several](../records.md#updating-several-records-at-once) |
 
