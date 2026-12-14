@@ -1,10 +1,10 @@
 //! Parity guard between authored property-card keys and their edit routes.
 //!
-//! Area, Project, and Reference keys come from `settings::for_kind`. Prose and
-//! Notebook have no species-specific typed settings contract yet, so their
-//! current authored keys live in explicit legacy inventories in `families()`.
-//! Replace those inventories with the contract's keys when `settings::for_kind`
-//! covers those species. A generic Property Editor `prop.set` route is not that
+//! Area, Project, Reference, and Prose keys come from `settings::for_kind`.
+//! Notebook has no species-specific typed settings contract yet, so its
+//! current authored keys live in an explicit legacy inventory in `families()`.
+//! Replace that inventory with the contract's keys when `settings::for_kind`
+//! covers that species. A generic Property Editor `prop.set` route is not that
 //! contract, and the Prose numbering command is not an accepted album/props op.
 //!
 //! Notebook's displayed title is opening H1, then alias/stem; it is not an
@@ -147,25 +147,13 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         "parent",
         Coverage::Identity("bob ref reparent"),
     ),
-    (
-        "props.prose",
-        "title",
-        Coverage::Deferred("prose-notebook-contracts"),
-    ),
-    (
-        "props.prose",
-        "summary",
-        Coverage::Deferred("prose-notebook-contracts"),
-    ),
-    (
-        "props.prose",
-        "parent",
-        Coverage::Deferred("prose-notebook-contracts"),
-    ),
+    ("props.prose", "title", Coverage::Op("setting.set")),
+    ("props.prose", "summary", Coverage::Op("setting.set")),
+    ("props.prose", "parent", Coverage::Op("setting.set")),
     (
         "props.prose",
         "section_numbers",
-        Coverage::Deferred("prose-notebook-contracts"),
+        Coverage::Op("setting.set"),
     ),
     (
         "props.notebook",
@@ -178,10 +166,6 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         Coverage::Deferred("prose-notebook-contracts"),
     ),
 ];
-
-/// Authored Prose settings with no `settings::for_kind` contract yet.
-const PROSE_LEGACY_KEYS: &[&str] =
-    &["title", "summary", "parent", "section_numbers"];
 
 /// Authored Notebook settings with no `settings::for_kind` contract yet.
 const NOTEBOOK_LEGACY_KEYS: &[&str] = &["summary", "parent"];
@@ -203,14 +187,20 @@ fn settings_family(kind: NoteKind) -> &'static str {
         NoteKind::Area => "props.area",
         NoteKind::Project => "props.project",
         NoteKind::Reference => "props.reference",
+        NoteKind::Prose => "props.prose",
         _ => unreachable!("only settings contract species are included"),
     }
 }
 
 fn settings_kind_for_family(family: &str) -> Option<NoteKind> {
-    [NoteKind::Area, NoteKind::Project, NoteKind::Reference]
-        .into_iter()
-        .find(|kind| settings_family(*kind) == family)
+    [
+        NoteKind::Area,
+        NoteKind::Project,
+        NoteKind::Reference,
+        NoteKind::Prose,
+    ]
+    .into_iter()
+    .find(|kind| settings_family(*kind) == family)
 }
 
 fn families() -> Vec<Family> {
@@ -222,7 +212,12 @@ fn families() -> Vec<Family> {
         family("album", albums::ALBUM_FRONTMATTER_KEYS),
     ];
 
-    for kind in [NoteKind::Area, NoteKind::Project, NoteKind::Reference] {
+    for kind in [
+        NoteKind::Area,
+        NoteKind::Project,
+        NoteKind::Reference,
+        NoteKind::Prose,
+    ] {
         let keys = settings::for_kind(kind)
             .iter()
             .flat_map(|setting| setting.keys.iter().copied())
@@ -230,9 +225,8 @@ fn families() -> Vec<Family> {
         families.push(family(settings_family(kind), &keys));
     }
 
-    // Explicit until `settings::for_kind` covers these species. Do not invent
-    // empty production settings contracts just to feed this guard.
-    families.push(family("props.prose", PROSE_LEGACY_KEYS));
+    // Explicit until `settings::for_kind` covers this species. Do not invent
+    // an empty production settings contract just to feed this guard.
     families.push(family("props.notebook", NOTEBOOK_LEGACY_KEYS));
     families
 }
@@ -258,7 +252,6 @@ fn assert_legacy_family(families: &[Family], name: &str, keys: &[&str]) {
 #[test]
 fn every_authored_property_card_key_has_one_live_editor_classification() {
     let families = families();
-    assert_legacy_family(&families, "props.prose", PROSE_LEGACY_KEYS);
     assert_legacy_family(&families, "props.notebook", NOTEBOOK_LEGACY_KEYS);
 
     for family in &families {

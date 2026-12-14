@@ -48,6 +48,14 @@ fn context(kind: NoteKind, note: &str) -> InspectContext {
             "---\ntype: '[[notebook]]'\nparent: '[[dev]]'\n---\n",
         ),
         (
+            "essay.md",
+            "---\ntype: '[[prose]]'\nparent: '[[dev]]'\ntitle: Essay\n---\n",
+        ),
+        (
+            "loop.md",
+            "---\ntype: '[[prose]]'\nparent: '[[note]]'\n---\n",
+        ),
+        (
             "child.md",
             "---\ntype: '[[area]]'\nparent: '[[note]]'\n---\n",
         ),
@@ -869,6 +877,185 @@ fn reference_title_retargets_only_matching_first_h1_and_undoes_exactly() {
             expected_body,
             "{note}"
         );
+    }
+}
+
+#[test]
+fn prose_contract_reports_capability_order_and_ghost_rows() {
+    let note = "---\ntype: '[[prose]]'\n---\nBody\n";
+    let report = inspect(note, &context(NoteKind::Prose, note)).report;
+    assert_eq!(report.note_kind, "prose");
+    assert_eq!(
+        report.capabilities,
+        vec!["props_v1", "props_prose_contract_v1"]
+    );
+    let contract = report.contract.as_ref().expect("prose contract");
+    assert_eq!(contract.kind, "prose");
+    assert_eq!(
+        contract
+            .settings
+            .iter()
+            .map(|row| row.id)
+            .collect::<Vec<_>>(),
+        ["title", "summary", "parent", "section_numbers"]
+    );
+    let ids: Vec<&str> = contract.settings.iter().map(|row| row.id).collect();
+    assert_eq!(ids, ["title", "summary", "parent", "section_numbers"]);
+    for row in &contract.settings {
+        assert!(!row.declared, "{} should be a ghost", row.id);
+        assert!(!row.disabled, "{} should be editable", row.id);
+    }
+    let title = contract
+        .settings
+        .iter()
+        .find(|row| row.id == "title")
+        .expect("title");
+    assert_eq!(title.value, json!(null));
+    assert_eq!(title.effective.value, json!(null));
+    let numbers = contract
+        .settings
+        .iter()
+        .find(|row| row.id == "section_numbers")
+        .expect("section_numbers");
+    assert_eq!(numbers.value, json!(null));
+    assert_eq!(numbers.effective.value, json!(true));
+    assert_eq!(numbers.effective.source, "none");
+}
+
+#[test]
+fn prose_settings_set_clear_and_undo_roundtrip() {
+    let note = "---\ntype: '[[prose]]'\nparent: '[[dev]]'\ntitle: Old\nsummary: Old summary\nsection_numbers: true\n---\nBody\n";
+    let titled = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.set","setting":"title","value":"He said \"hi\" 🎉"}]),
+    );
+    assert!(titled.candidate.contains("He said"));
+    assert!(titled.candidate.contains("🎉"));
+
+    let summarized = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.set","setting":"summary","value":"New summary"}]),
+    );
+    assert!(summarized.candidate.contains("summary: New summary"));
+
+    let unnumbered = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.set","setting":"section_numbers","value":false}]),
+    );
+    assert!(unnumbered.candidate.contains("section_numbers: false"));
+
+    let rehomed = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.set","setting":"parent","value":"[[sase]]"}]),
+    );
+    assert!(rehomed.candidate.contains("[[sase]]"));
+
+    let cleared_title = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.clear","setting":"title"}]),
+    );
+    assert!(!cleared_title.candidate.contains("title:"));
+
+    let cleared_summary = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.clear","setting":"summary"}]),
+    );
+    assert!(!cleared_summary.candidate.contains("summary:"));
+
+    let cleared_numbers = roundtrip(
+        note,
+        NoteKind::Prose,
+        json!([{"op":"setting.clear","setting":"section_numbers"}]),
+    );
+    assert!(!cleared_numbers.candidate.contains("section_numbers:"));
+
+    assert_eq!(
+        run(
+            note,
+            NoteKind::Prose,
+            json!([{"op":"setting.clear","setting":"parent"}])
+        )
+        .unwrap_err()
+        .code,
+        "prop_required"
+    );
+}
+
+#[test]
+fn prose_parent_accepts_area_project_and_prose_but_refuses_the_rest() {
+    let note = "---\ntype: '[[prose]]'\nparent: '[[dev]]'\n---\nBody\n";
+    for target in ["area", "dev", "sase", "essay"] {
+        let result = run(
+            note,
+            NoteKind::Prose,
+            json!([{"op":"setting.set","setting":"parent","value":format!("[[{target}]]")}]),
+        )
+        .unwrap();
+        assert!(
+            result.candidate.contains(&format!("[[{target}]]")),
+            "{target}"
+        );
+    }
+    for (target, code) in [
+        ("note", "prop_parent_cycle"),
+        ("loop", "prop_parent_cycle"),
+        ("child", "prop_parent_cycle"),
+        ("notebook", "prop_parent_kind"),
+        ("closed", "prop_parent_kind"),
+        ("missing", "prop_parent_missing"),
+        ("duplicate", "prop_parent_missing"),
+        ("done/dev", "prop_parent_kind"),
+        ("_conflicts/dev", "prop_parent_kind"),
+    ] {
+        for op in [
+            json!({"op":"setting.set","setting":"parent","value":format!("[[{target}]]")}),
+            json!({"op":"prop.set","key":"parent","value":format!("[[{target}]]")}),
+        ] {
+            assert_eq!(
+                run(note, NoteKind::Prose, json!([op])).unwrap_err().code,
+                code,
+                "{target}"
+            );
+        }
+    }
+    for op in [
+        json!({"op":"prop.unset","key":"parent"}),
+        json!({"op":"setting.clear","setting":"parent"}),
+        json!({"op":"prop.rename","key":"parent","to":"old_parent"}),
+    ] {
+        assert_eq!(
+            run(note, NoteKind::Prose, json!([op])).unwrap_err().code,
+            "prop_required"
+        );
+    }
+}
+
+#[test]
+fn prose_settings_reject_bad_values() {
+    let note = "---\ntype: '[[prose]]'\nparent: '[[dev]]'\n---\nBody\n";
+    for (setting, value, code) in [
+        ("title", json!(""), "prop_bad_value"),
+        ("title", json!("two\nlines"), "prop_bad_value"),
+        ("title", json!(5), "prop_bad_value"),
+        ("summary", json!("two\nlines"), "area_summary_multiline"),
+        ("summary", json!(5), "prop_bad_value"),
+        ("section_numbers", json!("yes"), "prop_bad_value"),
+        ("section_numbers", json!(1), "prop_bad_value"),
+        ("parent", json!(["[[dev]]"]), "prop_bad_value"),
+    ] {
+        let error = run(
+            note,
+            NoteKind::Prose,
+            json!([{"op":"setting.set","setting":setting,"value":value}]),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, code, "{setting}: {value}");
     }
 }
 

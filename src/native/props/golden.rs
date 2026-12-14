@@ -142,6 +142,7 @@ mod tests {
             "project" => NoteKind::Project,
             "notebook" => NoteKind::Notebook,
             "reference" => NoteKind::Reference,
+            "prose" => NoteKind::Prose,
             "note" => NoteKind::Note,
             other => panic!("unknown note kind {other}"),
         }

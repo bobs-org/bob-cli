@@ -94,8 +94,8 @@ rather than invented values.
 
 Text `show` is a colored aligned key/value/kind/role table with the path, note
 kind, fingerprint, frontmatter state, and readable diagnostics. Area, project,
-and bank notes add a compact Settings section of effective values; undeclared
-settings render as dim ghost rows.
+prose, and bank notes add a compact Settings section of effective values;
+undeclared settings render as dim ghost rows.
 
 ## Kinds, styles, and null conventions
 
@@ -142,13 +142,13 @@ body, spacing, comment, and order changes; semantic changes alter the digest.
 resolve from canonical subjects, canonical records and albums through the
 existing rules, bank from the bank hub rule, root by its exact `root.md` path
 beside the bank check and before any frontmatter classification,
-and area/project/notebook through
+and area/project/notebook/prose through
 the existing predicates. A `type: [[ref]]` note is `reference` only when it is
 a Markdown member of the configured reference-library coverage used by
 `bob ref list`; hubs outside that directory, `ref_history/`, and excluded
 `.assets/` content remain ordinary notes. Otherwise the kind is `note`. The wire
 kind names are `day`, `week`, `quarter`, `year`, `all_time`, `record`,
-`track`, `album`, `bank`, `root`, `area`, `project`, `notebook`, `reference`, and `note`.
+`track`, `album`, `bank`, `root`, `area`, `project`, `notebook`, `reference`, `prose`, and `note`.
 Track pages (`type: [[track]]`) are bob-owned projections: every key is
 read-only, so the Properties cabinet never invites an edit.
 
@@ -259,17 +259,31 @@ writes report `syncs: ["pdf_marker"]` when the note has a Highlights marker
 base. These settings update reference Markdown only; they do not write PDFs,
 scan references, create tasks, or move bundles.
 
+Covered prose notes expose `props_prose_contract_v1` and a `contract` with
+these settings in order: Title, Summary, Lives under, and Section numbers.
+Title, summary, and section numbers can be edited through `setting.set` /
+`setting.clear`. Title is one nonblank line; quotes and emoji are kept as
+written. Summary is one line of text with the same 140-character warning as
+areas. Section numbers is `true` or `false`; clearing it removes the key and
+numbering stays on. Lives under is required and accepts an area (or the area
+root), an open project, or another prose note; it refuses cycles, terminal
+projects, and `done/` or `_conflicts/` targets. A note with only
+`type: [[prose]]` still reports all four settings as ghosts.
+
 Settings have this stable order:
 
 - Area: Summary, Lives under, Hue, Default type, Clock, Ready cap, Review,
   Capture names.
 - Project: Lives under, Hue, Default type, Clock, Stats root, Ready cap,
   Review, Capture names.
+- Prose: Title, Summary, Lives under, Section numbers.
 
 | Setting id | Keys | Valid values |
 | --- | --- | --- |
+| `title` (prose) | `title` | One nonblank line of text. |
 | `summary` (area) | `summary` | One line of text; over 140 characters warns. |
-| `parent` | `parent` | One scalar wikilink to an existing home. Areas allow the `area` root or another area; projects allow an area or a non-terminal project. Required. |
+| `section_numbers` (prose) | `section_numbers` | `true` or `false`; clear to keep numbering on. |
+| `parent` | `parent` | One scalar wikilink to an existing home. Areas allow the `area` root or another area; projects allow an area or a non-terminal project; prose notes allow an area (or the area root), an open project, or another prose note. Required. |
 | `color` | `color` | blue, orange, aqua, yellow, magenta, green, violet, red, grey/gray. Grey is an explicit mute. |
 | `task_type` | `task_type`, legacy `theme` | One valid type name or `off` (Stop parent defaults). Unconfigured names warn. |
 | `clock` | `offclock`, `offclock_types` | Boolean `offclock`, or a nonempty type name/list for `offclock_types`. Typed clock gestures use the modes below. |
@@ -356,7 +370,8 @@ leaves the note unchanged.
 
 `bob props show -f json` on an area or project note adds a `contract`
 block and the `props_contract_v1` capability. Covered references add a
-reference-kind `contract` and `props_ref_contract_v1`. Ordinary notes omit both.
+reference-kind `contract` and `props_ref_contract_v1`. Covered prose notes add
+a prose-kind `contract` and `props_prose_contract_v1`. Ordinary notes omit both.
 
 ```json
 {
@@ -410,9 +425,9 @@ report that they apply to tasks living in this note only. Text update output
 prints the same messages.
 
 Successful `bob props update -f json` also returns the planned post-image
-`contract` on area, project, and covered reference notes, using the same shape as
-`props show`. Preview reports the candidate; apply and restore report the
-confirmed result. Semantic no-ops include it too. Ordinary notes omit the
+`contract` on area, project, covered reference, and covered prose notes, using
+the same shape as `props show`. Preview reports the candidate; apply and restore
+report the confirmed result. Semantic no-ops include it too. Ordinary notes omit the
 field. The schema version stays `1`.
 
 ## Update envelope and operations

@@ -8,7 +8,8 @@ use crate::native::{
     intentions::subject::NoteSubject,
     projects::{
         frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
-        frontmatter_is_project, frontmatter_type_names, parse_frontmatter,
+        frontmatter_is_project, frontmatter_is_prose, frontmatter_type_names,
+        parse_frontmatter,
     },
     records::{
         catalog::RecordCatalog,
@@ -33,6 +34,7 @@ pub(crate) enum NoteKind {
     Project,
     Notebook,
     Reference,
+    Prose,
     Note,
 }
 
@@ -53,6 +55,7 @@ impl NoteKind {
             Self::Project => "project",
             Self::Notebook => "notebook",
             Self::Reference => "reference",
+            Self::Prose => "prose",
             Self::Note => "note",
         }
     }
@@ -342,6 +345,9 @@ pub(crate) fn resolve_note_context_without_discovery(
     if frontmatter_is_notebook(&frontmatter) {
         return Some(temporal_context(NoteKind::Notebook));
     }
+    if frontmatter_is_prose(&frontmatter) {
+        return Some(temporal_context(NoteKind::Prose));
+    }
 
     let type_names = frontmatter_type_names(&frontmatter);
     // Tracks are bob-owned projections (`type: [[track]]`); every key
@@ -443,6 +449,14 @@ pub(crate) fn resolve_note_context(
         if frontmatter_is_notebook(frontmatter) {
             return RoleContext {
                 note_kind: NoteKind::Notebook,
+                record_fields: None,
+                reference_has_task: false,
+                diagnostics,
+            };
+        }
+        if frontmatter_is_prose(frontmatter) {
+            return RoleContext {
+                note_kind: NoteKind::Prose,
                 record_fields: None,
                 reference_has_task: false,
                 diagnostics,

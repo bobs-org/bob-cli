@@ -80,6 +80,7 @@ pub(crate) enum LiteKind {
     Area,
     Project { terminal: bool },
     Notebook,
+    Prose,
     Album,
     Ref,
     RecordInstance,
@@ -455,6 +456,14 @@ pub(crate) fn kind_from_fact(
     }
     if !fact.has_album && fact.has_notebook {
         return LiteKind::Notebook;
+    }
+    if !fact.has_album
+        && fact
+            .type_names
+            .iter()
+            .any(|name| name == "prose" || name == "article")
+    {
+        return LiteKind::Prose;
     }
     if fact.type_names.iter().any(|name| name == "ref") {
         return LiteKind::Ref;

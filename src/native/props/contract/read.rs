@@ -214,6 +214,10 @@ pub(crate) fn capabilities(kind: NoteKind) -> Vec<&'static str> {
         NoteKind::Area | NoteKind::Project => {
             vec![crate::native::props::show::CAPABILITY, CONTRACT_CAPABILITY]
         }
+        NoteKind::Prose => vec![
+            crate::native::props::show::CAPABILITY,
+            crate::native::props::show::PROSE_CONTRACT_CAPABILITY,
+        ],
         _ => vec![crate::native::props::show::CAPABILITY],
     }
 }
@@ -277,8 +281,12 @@ fn setting_report(
         .any(|key| document.entries.iter().any(|entry| entry.key == *key));
     let value = declared_value(setting, document);
     let (effective, disabled) = match setting.id {
+        "title" if kind == NoteKind::Prose => {
+            title_effective(document, declared)
+        }
         "summary" => summary_effective(document, declared),
         "parent" => parent_effective(view, path, declared, document),
+        "section_numbers" => section_numbers_effective(document, declared),
         "color" => color_effective(view, path, facts, home, declared),
         "task_type" => type_effective(view, path, facts, declared),
         "clock" => clock_effective(view, path, facts, declared),
@@ -475,6 +483,77 @@ fn declared_value(setting: &Setting, document: &PropsDocument) -> JsonValue {
                     .map(|entry| entry.value.clone())
             })
             .unwrap_or(JsonValue::Null)
+    }
+}
+
+fn title_effective(
+    document: &PropsDocument,
+    declared: bool,
+) -> (Effective, bool) {
+    if declared {
+        let value = document
+            .entries
+            .iter()
+            .find(|entry| entry.key == "title")
+            .map(|entry| entry.value.clone())
+            .unwrap_or(JsonValue::Null);
+        (
+            Effective {
+                value,
+                source: "self",
+                from: None,
+                label: "set on this note".to_owned(),
+            },
+            false,
+        )
+    } else {
+        (
+            Effective {
+                value: JsonValue::Null,
+                source: "none",
+                from: None,
+                label: "no title — the editor shows an empty row".to_owned(),
+            },
+            false,
+        )
+    }
+}
+
+fn section_numbers_effective(
+    document: &PropsDocument,
+    declared: bool,
+) -> (Effective, bool) {
+    if declared {
+        let value = document
+            .entries
+            .iter()
+            .find(|entry| entry.key == "section_numbers")
+            .map(|entry| entry.value.clone())
+            .unwrap_or(JsonValue::Null);
+        let label = match &value {
+            JsonValue::Bool(true) => "on · set on this note".to_owned(),
+            JsonValue::Bool(false) => "off · set on this note".to_owned(),
+            _ => "set on this note".to_owned(),
+        };
+        (
+            Effective {
+                value,
+                source: "self",
+                from: None,
+                label,
+            },
+            false,
+        )
+    } else {
+        (
+            Effective {
+                value: json!(true),
+                source: "none",
+                from: None,
+                label: "on · Bob default".to_owned(),
+            },
+            false,
+        )
     }
 }
 
@@ -1105,11 +1184,22 @@ fn issue_belongs(setting: &str, code: &str) -> bool {
 
 fn help_for(id: &str, kind: NoteKind) -> String {
     match id {
+        "title" if kind == NoteKind::Prose => {
+            "Set one nonblank line; a matching first H1 follows this title."
+                .to_owned()
+        }
         "summary" => "One line of text; over 140 characters warns.".to_owned(),
         "parent" if kind == NoteKind::Project => {
             "Required. An area or a non-terminal project.".to_owned()
         }
+        "parent" if kind == NoteKind::Prose => {
+            "Required. An area, an open project, or another prose note."
+                .to_owned()
+        }
         "parent" => "Required. The area root or another area.".to_owned(),
+        "section_numbers" => {
+            "On or off; numbering stays on when cleared.".to_owned()
+        }
         "color" => "Palette hue or grey. Clear to inherit.".to_owned(),
         "task_type" => {
             "A type name or off (Stop parent defaults). Clear to inherit."

@@ -133,6 +133,13 @@ const ALIASES: Setting = Setting {
     stage: "list",
     kinds: &["list"],
 };
+const PROSE_SECTION_NUMBERS: Setting = Setting {
+    id: "section_numbers",
+    label: "Section numbers",
+    keys: &["section_numbers"],
+    stage: "toggle",
+    kinds: &["checkbox"],
+};
 
 pub(crate) fn for_kind(kind: NoteKind) -> &'static [Setting] {
     match kind {
@@ -153,6 +160,7 @@ pub(crate) fn for_kind(kind: NoteKind) -> &'static [Setting] {
             REF_PARENT,
             FILE_NAME,
         ],
+        NoteKind::Prose => &[REF_TITLE, SUMMARY, PARENT, PROSE_SECTION_NUMBERS],
         _ => &[],
     }
 }
@@ -171,6 +179,7 @@ pub(crate) fn known_id(id: &str) -> bool {
     by_id(NoteKind::Area, id).is_some()
         || by_id(NoteKind::Project, id).is_some()
         || by_id(NoteKind::Reference, id).is_some()
+        || by_id(NoteKind::Prose, id).is_some()
 }
 
 /// Choose the stored source key for the one-field Source setting. Legacy

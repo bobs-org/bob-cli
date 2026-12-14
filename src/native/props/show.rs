@@ -13,6 +13,7 @@ pub(crate) const CAPABILITY: &str = "props_v1";
 pub(crate) const CONTRACT_CAPABILITY: &str = "props_contract_v1";
 pub(crate) const REF_CONTRACT_CAPABILITY: &str = "props_ref_contract_v1";
 pub(crate) const REF_REPARENT_CAPABILITY: &str = "props_ref_reparent_v1";
+pub(crate) const PROSE_CONTRACT_CAPABILITY: &str = "props_prose_contract_v1";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct ShowReport {

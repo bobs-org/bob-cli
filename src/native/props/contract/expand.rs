@@ -29,7 +29,7 @@ pub(crate) fn expand(
                 id,
                 index,
                 format!("setting {id:?} is unavailable on this note kind"),
-                "Use a setting defined for this area or project.",
+                "Use a setting defined for this note kind.",
             )
         })?;
     if context.roles.note_kind == super::super::roles::NoteKind::Reference
@@ -69,7 +69,9 @@ pub(crate) fn expand(
         return Ok(clear(document, setting.keys));
     }
     let value = value.expect("set value");
-    if id == "title" {
+    if id == "title"
+        && context.roles.note_kind == super::super::roles::NoteKind::Reference
+    {
         return Ok(vec![op.clone()]);
     }
     if id == "ready_cap"

@@ -98,7 +98,11 @@ pub(crate) fn validate(
             "parent",
             op,
             "archived and conflicted notes cannot be parents",
-            "Choose an area or an open project.",
+            if context.roles.note_kind == NoteKind::Prose {
+                "Choose an area, an open project, or another prose note."
+            } else {
+                "Choose an area or an open project."
+            },
         ));
     }
     // Typed expansion asks for canonicalization before the splice. Give the area
@@ -128,25 +132,37 @@ pub(crate) fn validate(
     }
     let kind = snapshot.files.get(&parent).map(|file| file.lite.kind);
     let is_area = context.roles.note_kind != NoteKind::Project;
-    let allowed = if is_area {
-        root.as_ref() == Some(&parent) || kind == Some(LiteKind::Area)
-    } else {
-        kind == Some(LiteKind::Area)
-            || kind == Some(LiteKind::Project { terminal: false })
+    let allowed = match context.roles.note_kind {
+        NoteKind::Project => {
+            kind == Some(LiteKind::Area)
+                || kind == Some(LiteKind::Project { terminal: false })
+        }
+        NoteKind::Prose => {
+            root.as_ref() == Some(&parent)
+                || kind == Some(LiteKind::Area)
+                || kind == Some(LiteKind::Project { terminal: false })
+                || kind == Some(LiteKind::Prose)
+        }
+        _ => root.as_ref() == Some(&parent) || kind == Some(LiteKind::Area),
     };
     if !allowed
         || excluded(&parent)
-        || (!is_area && root.as_ref() == Some(&parent))
+        || (context.roles.note_kind == NoteKind::Project
+            && root.as_ref() == Some(&parent))
     {
         return Err(error(
             "prop_parent_kind",
             "parent",
             op,
             "parent has the wrong kind or is terminal",
-            if is_area {
-                "Choose the area root or an area."
-            } else {
-                "Choose an area or a non-terminal project."
+            match context.roles.note_kind {
+                NoteKind::Project => {
+                    "Choose an area or a non-terminal project."
+                }
+                NoteKind::Prose => {
+                    "Choose an area, an open project, or another prose note."
+                }
+                _ => "Choose the area root or an area.",
             },
         ));
     }

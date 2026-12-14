@@ -74,7 +74,7 @@ fn fingerprint(vault: &Path, note: &str) -> String {
 }
 
 #[test]
-fn prose_and_legacy_article_types_are_plain_notes_to_props() {
+fn prose_and_legacy_article_types_use_prose_contract() {
     let vault = vault("prose-note-kind");
     write_note(
         vault.path(),
@@ -94,8 +94,25 @@ fn prose_and_legacy_article_types_are_plain_notes_to_props() {
     assert_success(&prose);
     let legacy = report(&legacy);
     let prose = report(&prose);
-    assert_eq!(legacy["note_kind"], "note");
-    assert_eq!(prose["note_kind"], "note");
+    assert_eq!(legacy["note_kind"], "prose");
+    assert_eq!(prose["note_kind"], "prose");
+    for report in [&legacy, &prose] {
+        let capabilities =
+            report["capabilities"].as_array().expect("capabilities");
+        assert!(capabilities.contains(&json!("props_v1")));
+        assert!(
+            capabilities.contains(&json!("props_prose_contract_v1")),
+            "{capabilities:?}"
+        );
+        assert_eq!(report["contract"]["kind"], "prose");
+        let ids: Vec<&str> = report["contract"]["settings"]
+            .as_array()
+            .expect("settings")
+            .iter()
+            .map(|setting| setting["id"].as_str().expect("id"))
+            .collect();
+        assert_eq!(ids, vec!["title", "summary", "parent", "section_numbers"]);
+    }
     assert_eq!(
         legacy["ownership_diagnostics"],
         prose["ownership_diagnostics"]

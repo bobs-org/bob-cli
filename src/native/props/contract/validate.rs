@@ -52,10 +52,20 @@ pub(crate) fn value(
     let facts = NoteFacts::parse(&text);
     let mut warnings = Vec::new();
     let canonical = match key {
-        "title" if context.roles.note_kind == crate::native::props::roles::NoteKind::Reference => {
+        "title" if matches!(
+            context.roles.note_kind,
+            crate::native::props::roles::NoteKind::Reference
+                | crate::native::props::roles::NoteKind::Prose
+        ) => {
             let title = value.as_str().ok_or_else(|| bad(key, index, "Use one nonblank line of text."))?;
             if title.trim().is_empty() || title.contains(['\n', '\r']) {
                 return Err(bad(key, index, "Use one nonblank line of text."));
+            }
+            value.clone()
+        }
+        "section_numbers" if context.roles.note_kind == crate::native::props::roles::NoteKind::Prose => {
+            if !value.is_bool() {
+                return Err(bad(key, index, "Use true or false; clear to keep numbering on."));
             }
             value.clone()
         }
