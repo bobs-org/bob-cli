@@ -596,6 +596,7 @@ pub(crate) fn histories(
 /// the history both before and after it publishes without a second scan.
 pub(crate) struct NoteScan {
     pub(crate) note: String,
+    created: Option<String>,
     stored: Vec<StoredVersion>,
     readings: Vec<ReadingCopy>,
 }
@@ -609,9 +610,29 @@ pub(crate) struct RecoverableCopy {
 }
 
 impl NoteScan {
-    /// The history as it reads now.
+    /// Read the same note's history again, to see what another process did
+    /// since this scan.
+    pub(crate) fn rescan(&self, bob_dir: &Path) -> Result<Self, String> {
+        scan_current(
+            bob_dir,
+            CurrentNote {
+                path: self.note.clone(),
+                created: self.created.clone(),
+            },
+        )
+    }
+
+    /// The history as this scan read it.
     pub(crate) fn rows(&self) -> Vec<SnapshotVersion> {
         combine_history(self.stored.clone(), self.readings.clone())
+    }
+
+    /// Every reading copy's reference path, in capture order.
+    pub(crate) fn reading_paths(&self) -> Vec<String> {
+        self.readings
+            .iter()
+            .map(|reading| reading.path.clone())
+            .collect()
     }
 
     /// Reading copies that still have no kept text, in capture order.
@@ -666,10 +687,19 @@ pub(crate) fn scan_note(
     if !super::post_outline::is_prose_note(note_path, note_text) {
         return Err(format!("{} is not a prose note", note_path.display()));
     }
-    let current = CurrentNote {
-        path: forward(note_path),
-        created: note_created(note_text),
-    };
+    scan_current(
+        bob_dir,
+        CurrentNote {
+            path: forward(note_path),
+            created: note_created(note_text),
+        },
+    )
+}
+
+fn scan_current(
+    bob_dir: &Path,
+    current: CurrentNote,
+) -> Result<NoteScan, String> {
     let stored =
         versions_of_note(bob_dir, &current, scan_stored_versions(bob_dir)?)?;
     let aliases = note_aliases(&current.path, &stored);
@@ -683,6 +713,7 @@ pub(crate) fn scan_note(
         .collect::<Vec<_>>();
     Ok(NoteScan {
         note: current.path,
+        created: current.created,
         stored,
         readings,
     })
@@ -1752,6 +1783,39 @@ mod tests {
                 entry.file_name().to_string_lossy().ends_with(".tmp")
             }));
         }
+    }
+
+    #[test]
+    fn text_that_reads_back_differently_is_never_published() {
+        let temp = tempfile::tempdir().unwrap();
+        let text = b"# saved";
+        let manifest = manifest(
+            "post.md",
+            &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
+            "2026-12-13T20:12-0400",
+            text,
+            None,
+        );
+        let note_store = temp.path().join(STORE_ROOT).join("post");
+        let staged = note_store.join(format!(
+            "{}.{}.tmp",
+            manifest.id,
+            std::process::id()
+        ));
+        let mut verified = false;
+        let error = publish_with(temp.path(), &manifest, text, |step| {
+            // The last step before the read-back.
+            if step == PublishStep::Synced {
+                fs::write(staged.join("original.md"), b"# saveD").unwrap();
+            }
+            verified |= step == PublishStep::Verified;
+            Ok(())
+        })
+        .unwrap_err();
+        assert!(error.contains("read-back did not match"), "{error}");
+        assert!(!verified);
+        assert!(!note_store.join(&manifest.id).exists());
+        assert!(scan_stored_versions(temp.path()).unwrap().is_empty());
     }
 
     #[test]

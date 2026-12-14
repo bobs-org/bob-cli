@@ -172,6 +172,7 @@ impl RefIndex {
 pub(crate) fn build_index(
     config: &LibraryConfig,
 ) -> Result<RefIndex, LibraryError> {
+    log_build_for_tests();
     if !config.ref_dir.is_dir() {
         return Err(LibraryError::new(format!(
             "reference directory not found: {}",
@@ -279,6 +280,50 @@ pub(crate) fn build_index(
         counts,
         ref_tasks,
     })
+}
+
+/// Rows for just these notes, by vault-relative path and read straight from
+/// disk. What a row says about its own note, and how these notes form reading
+/// families, matches [`build_index`]. What only the rest of the vault knows is
+/// left out: its task, its blockers, and other references with its URL.
+pub(crate) fn rows_for_notes(
+    config: &LibraryConfig,
+    paths: &[String],
+) -> Vec<RefRow> {
+    let mut rows = paths
+        .iter()
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter_map(|display| {
+            let path = config.bob_dir.join(display);
+            let under_ref = strip_forward(&path, &config.ref_dir)?;
+            let contents = std::fs::read_to_string(&path).ok()?;
+            Some(build_row(
+                display,
+                &under_ref,
+                &facts::parse_note_fact(&contents),
+                crate::native::ref_tasks::RefTaskIndex::build_empty_selection(),
+                None,
+            ))
+        })
+        .collect::<Vec<_>>();
+    lineage::apply_families(&mut rows, &config.bob_dir);
+    rows
+}
+
+/// Append one line per index build to the file `BOB_REF_INDEX_TEST_LOG` names,
+/// so CLI tests can hold a command to a number of builds instead of a time.
+/// Release builds compile this into a no-op.
+fn log_build_for_tests() {
+    #[cfg(debug_assertions)]
+    if let Some(path) = std::env::var_os("BOB_REF_INDEX_TEST_LOG") {
+        use std::io::Write;
+        let _ = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| file.write_all(b"build\n"));
+    }
 }
 
 /// Collect member files: `<ref-dir>/**/*.md` minus hidden directories,

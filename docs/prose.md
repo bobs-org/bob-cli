@@ -447,7 +447,8 @@ version is kept, the command exits 1 and leaves the text available for retry wit
 already recorded in the archive reports `exists`, one still waiting in this host's intake
 queue reports `queued`, and one claimed by another host reports `elsewhere`. The
 per-version render lock reports `busy` when another process on this host is making that
-copy.
+copy. Bob looks for an existing copy again once it holds that lock, so two requests at
+once file one reading task unless one of them passes `-a`.
 
 Once the version has been read back, bob makes one local vault Git commit of its two
 files, unless vault sync is running; the next sync then commits them. When either
@@ -775,9 +776,11 @@ before this one. `sync` is `committed`, `pending` (the next vault sync commits i
 `filed`, `queued`, `exists`, `elsewhere`, `failed`, `busy`, or `skipped`; `ref` and
 `task` identify outputs when available. A `would_file` preview names the note the task
 would go to in `task.note`, with `task.block_id` null. When the newest reading's task
-home can't take another task, `warnings` says which note takes this one. A refusal has `version` and `reading` null and
-`error: {code, message}`. Exit 1 means the text is kept but its reading copy failed or
-is busy; exit 2 means no version was kept.
+home can't take another task, `warnings` says which note takes this one. A preview's
+`warnings` also name what the PDF would miss, such as an image that isn't in the vault.
+A refusal has `version` and `reading` null and `error: {code, message}`. Exit 1 means
+the text is kept but its reading copy failed or is busy; exit 2 means no version was
+kept.
 
 When a write has verified the text, one JSON line goes to stderr before anything else
 happens, so a caller can report it at once:

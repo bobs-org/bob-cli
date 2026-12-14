@@ -20,7 +20,7 @@ use std::path::Path;
 use super::sources::RecordedSource;
 use super::{CommandError, Config};
 use crate::native::ref_library::{
-    build_index, LibraryConfig, ParsedFrontmatter, RefRow,
+    build_index, rows_for_notes, LibraryConfig, ParsedFrontmatter, RefRow,
 };
 
 /// One live family member: a filed ref note, or a queued intake PDF.
@@ -243,14 +243,27 @@ pub(super) enum StemIdentity<'a> {
 /// behaves like an empty library, and the legacy duplicate checks keep
 /// refusing truthfully.
 pub(super) fn index_rows(config: &Config) -> Vec<RefRow> {
-    let library = LibraryConfig {
+    build_index(&library_config(config))
+        .map(|index| index.rows)
+        .unwrap_or_default()
+}
+
+/// The rows that name a note's next reading copy, from the reading copies the
+/// caller already found: enough for [`preflight_for_stem`] by source note,
+/// without indexing the library.
+pub(super) fn reading_rows(
+    config: &Config,
+    readings: &[String],
+) -> Vec<RefRow> {
+    rows_for_notes(&library_config(config), readings)
+}
+
+fn library_config(config: &Config) -> LibraryConfig {
+    LibraryConfig {
         bob_dir: config.bob_dir.clone(),
         ref_dir: config.ref_dir.clone(),
         xlib_dir: config.xlib_dir.clone(),
-    };
-    build_index(&library)
-        .map(|index| index.rows)
-        .unwrap_or_default()
+    }
 }
 
 /// Defaults from a family member's actual located task and type.
@@ -265,12 +278,7 @@ pub(super) fn family_defaults(member: &FamilyMember) -> FamilyDefaults {
 /// row in a multi-reading family. Best-effort: an unreadable index
 /// yields no readings and refusals render as before.
 pub(super) fn family_readings_for(config: &Config) -> BTreeMap<String, u32> {
-    let library = LibraryConfig {
-        bob_dir: config.bob_dir.clone(),
-        ref_dir: config.ref_dir.clone(),
-        xlib_dir: config.xlib_dir.clone(),
-    };
-    let Ok(index) = build_index(&library) else {
+    let Ok(index) = build_index(&library_config(config)) else {
         return BTreeMap::new();
     };
     index

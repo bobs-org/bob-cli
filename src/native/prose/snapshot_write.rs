@@ -18,7 +18,7 @@ use super::{
     outline,
     plan::Refusal,
     scan, snapshots,
-    snapshots::{SnapshotMode, SnapshotVersion},
+    snapshots::{NoteScan, SnapshotMode, SnapshotVersion},
     vault,
 };
 use crate::native::{ob, style::Styler};
@@ -193,6 +193,18 @@ impl ReadingReport {
             error: None,
         }
     }
+
+    /// A reading copy that could not be made, and why.
+    fn stopped(state: &'static str, code: &str, message: String) -> Self {
+        Self {
+            state,
+            error: Some(Refusal {
+                code: code.to_string(),
+                message,
+            }),
+            ..Self::skipped()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -341,10 +353,17 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
             bytes,
         };
         let summary = version_report(&rows, &version.id, &selected);
-        let report =
-            report(history.note, false, summary, SyncState::None, warnings);
+        let report = report(
+            history.note.clone(),
+            false,
+            summary,
+            SyncState::None,
+            warnings,
+        );
         drop(lock);
-        return finish_reading_copy(request, report, &version, &selected);
+        return finish_reading_copy(
+            request, report, &history, &version, &selected,
+        );
     }
 
     let latest = rows.iter().rev().find(|row| row.is_snapshot);
@@ -359,7 +378,7 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
         }
         VaultGit::inspect(request.bob_dir, &mut warnings);
         let report = report(
-            history.note,
+            history.note.clone(),
             false,
             VersionReport {
                 unchanged: true,
@@ -373,7 +392,9 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
         if request.markdown_only {
             return Ok((report, 0));
         }
-        return finish_reading_copy(request, report, &version, &frozen);
+        return finish_reading_copy(
+            request, report, &history, &version, &frozen,
+        );
     }
 
     let manifest = snapshots::new_manifest(
@@ -395,7 +416,7 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
         let version = version_report(&rows, &manifest.id, &frozen);
         VaultGit::inspect(request.bob_dir, &mut warnings);
         let report = report(
-            history.note,
+            history.note.clone(),
             false,
             VersionReport {
                 id: None,
@@ -412,7 +433,9 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
             .iter()
             .find(|row| row.id == manifest.id)
             .expect("preview history includes the planned version");
-        return finish_reading_copy(request, report, version, &frozen);
+        return finish_reading_copy(
+            request, report, &history, version, &frozen,
+        );
     }
 
     let published =
@@ -439,7 +462,7 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
         &mut warnings,
     );
     let report = report(
-        history.note,
+        history.note.clone(),
         published.created,
         VersionReport {
             created: published.created,
@@ -455,40 +478,21 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
         .iter()
         .find(|row| row.id == manifest.id)
         .expect("published history includes the version");
-    finish_reading_copy(request, report, version, &frozen)
+    finish_reading_copy(request, report, &history, version, &frozen)
 }
 
+/// Print and file `version`'s reading copy, unless it already has one.
 fn finish_reading_copy(
     request: &Request<'_>,
     mut report: Report,
+    history: &NoteScan,
     version: &SnapshotVersion,
     frozen: &Frozen,
 ) -> Result<(Report, i32), Failure> {
-    if !request.again && !version.readings.is_empty() {
-        report.reading = Some(ReadingReport {
-            state: "exists",
-            reference: version
-                .readings
-                .first()
-                .map(|reading| reading.path.clone()),
-            task: None,
-            error: None,
-        });
-        return Ok((report, 0));
-    }
     if !request.again
-        && let Some(pending) =
-            snapshots::pending_reading(request.bob_dir, version)
+        && let Some(existing) = existing_reading(request.bob_dir, version)
     {
-        report.reading = Some(ReadingReport {
-            state: match pending {
-                snapshots::PendingReading::Queued => "queued",
-                snapshots::PendingReading::Elsewhere => "elsewhere",
-            },
-            reference: None,
-            task: None,
-            error: None,
-        });
+        report.reading = Some(existing);
         return Ok((report, 0));
     }
 
@@ -500,21 +504,15 @@ fn finish_reading_copy(
         ) {
             Ok(lock) => Some(lock),
             Err(error) => {
-                report.reading = Some(ReadingReport {
-                    state: "busy",
-                    reference: None,
-                    task: None,
-                    error: Some(Refusal {
-                        code: match error {
-                            snapshots::LockError::Busy(_) => "reading_busy",
-                            snapshots::LockError::Failed(_) => {
-                                "reading_lock_failed"
-                            }
-                        }
-                        .to_string(),
-                        message: error.to_string(),
-                    }),
-                });
+                let code = match error {
+                    snapshots::LockError::Busy(_) => "reading_busy",
+                    snapshots::LockError::Failed(_) => "reading_lock_failed",
+                };
+                report.reading = Some(ReadingReport::stopped(
+                    "busy",
+                    code,
+                    error.to_string(),
+                ));
                 return Ok((report, 1));
             }
         }
@@ -522,19 +520,50 @@ fn finish_reading_copy(
         None
     };
 
+    // The look above was before the lock, so another process may have filed a
+    // copy since. Only a look under the lock can rule that out, and only a
+    // fresh one can name this copy. Versions are matched by id, because their
+    // numbers can shift.
+    let mut reading_paths = history.reading_paths();
+    if request.write {
+        let latest = match history.rescan(request.bob_dir) {
+            Ok(latest) => latest,
+            Err(message) => {
+                report.reading = Some(ReadingReport::stopped(
+                    "failed",
+                    "history_unreadable",
+                    message,
+                ));
+                return Ok((report, 1));
+            }
+        };
+        if !request.again
+            && let Some(existing) = latest
+                .rows()
+                .iter()
+                .find(|row| row.id == version.id)
+                .and_then(|row| existing_reading(request.bob_dir, row))
+        {
+            report.reading = Some(existing);
+            return Ok((report, 0));
+        }
+        reading_paths = latest.reading_paths();
+    }
+
     let result =
         crate::native::highlights_ref::create::create_prose_reading_copy(
             request.bob_dir,
             &frozen.path,
             &frozen.bytes,
             request.parent,
+            &reading_paths,
             !request.write,
         );
     let exit_code = match result.state {
         "failed" | "busy" => 1,
         _ => 0,
     };
-    report.warnings.extend(result.warning);
+    report.warnings.extend(result.warnings);
     report.reading = Some(ReadingReport {
         state: result.state,
         reference: result.reference,
@@ -545,6 +574,29 @@ fn finish_reading_copy(
         }),
     });
     Ok((report, exit_code))
+}
+
+/// The reading copy this version already has: filed here, queued here, or
+/// made on another host. `None` means it still has to be printed.
+fn existing_reading(
+    bob_dir: &Path,
+    version: &SnapshotVersion,
+) -> Option<ReadingReport> {
+    if let Some(reading) = version.readings.first() {
+        return Some(ReadingReport {
+            state: "exists",
+            reference: Some(reading.path.clone()),
+            ..ReadingReport::skipped()
+        });
+    }
+    let state = match snapshots::pending_reading(bob_dir, version)? {
+        snapshots::PendingReading::Queued => "queued",
+        snapshots::PendingReading::Elsewhere => "elsewhere",
+    };
+    Some(ReadingReport {
+        state,
+        ..ReadingReport::skipped()
+    })
 }
 
 fn report(

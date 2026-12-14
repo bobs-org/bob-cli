@@ -920,6 +920,316 @@ fn a_queued_reading_copy_counts_as_made_and_is_not_printed_twice() {
     assert_eq!(report(&elsewhere)["reading"]["state"], "elsewhere");
 }
 
+/// A `git` for the front of `PATH` that first does what another process could
+/// do right then: put `files` in the vault. Bob runs git after it reads the
+/// history and before it takes the reading lock.
+fn git_that_first_adds(fixture: &Fixture, files: &Path) -> String {
+    let bin = fixture.temp.path().join("git-bin");
+    fs::create_dir_all(&bin).expect("create git stub directory");
+    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|directory| directory.join("git"))
+        .find(|path| path.is_file())
+        .expect("git on PATH");
+    let once = fixture.temp.path().join("git-was-called");
+    write_executable(
+        &bin.join("git"),
+        &format!(
+            "#!/bin/sh\nif [ ! -e {once} ]; then\n  : > {once}\n  cp -R {files}/. {vault}/\nfi\nexec {real} \"$@\"\n",
+            once = shell_single_quote(path_str(&once)),
+            files = shell_single_quote(path_str(files)),
+            vault = shell_single_quote(path_str(&fixture.vault)),
+            real = shell_single_quote(path_str(&real)),
+        ),
+    );
+    path_with_prefix(&bin)
+}
+
+#[test]
+fn a_copy_filed_just_before_the_lock_is_not_printed_again() {
+    let fixture = reading_fixture(READING_NOTE);
+    let kept = run(&mut reading_snapshot(&fixture, &["-m", "-w"]));
+    assert_success(&kept);
+    let elsewhere = fixture.temp.path().join("other-process");
+    add_reading(
+        &elsewhere,
+        "post_261213",
+        READING_NOTE.as_bytes(),
+        "2026-12-13T20:12:30+0000",
+    );
+    let output = run(reading_snapshot(&fixture, &["-w"])
+        .env("PATH", git_that_first_adds(&fixture, &elsewhere))
+        // A second print would fail here: there is nothing to print with.
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc")
+        .env("BOB_XELATEX_COMMAND", "/missing/bob-test-xelatex"));
+    assert!(
+        fixture.temp.path().join("git-was-called").exists(),
+        "bob must call git between the history and the lock:\n{}",
+        format_output(&output)
+    );
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["reading"]["state"], "exists", "{value}");
+    assert_eq!(
+        value["reading"]["ref"], "ref/notes/post_261213.md",
+        "{value}"
+    );
+    assert_eq!(versions(&fixture.vault).len(), 1);
+
+    // Asking for another copy still tries to print one.
+    let again = run(reading_snapshot(&fixture, &["-a", "-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc")
+        .env("BOB_XELATEX_COMMAND", "/missing/bob-test-xelatex"));
+    assert_eq!(report(&again)["reading"]["state"], "failed");
+}
+
+/// A reading fixture whose vault syncs with a remote, so a copy is filed here
+/// instead of waiting in the intake queue.
+fn synced_reading_fixture(note: &str) -> Fixture {
+    let temp = TempDir::new("bob-cli-prose-snapshot");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write_file(&vault.join("post.md"), note);
+    write_file(
+        &vault.join("sase.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# SASE\n",
+    );
+    write_file(
+        &vault.join(".gitignore"),
+        &format!("/xlib/\n.write.lock\n{IGNORE_RULE}\n"),
+    );
+    write_file(
+        &vault.join(".gitattributes"),
+        &format!("{ATTRIBUTES_RULE}\n"),
+    );
+    git_in(&vault, ["add", "."]);
+    git_in(&vault, ["commit", "-qm", "seed"]);
+    git_in(&vault, ["push", "-q", "origin", "master"]);
+    Fixture { temp, vault }
+}
+
+/// `bob prose snapshot post ARGS -f json` that prints with the stub renderers
+/// and files the copy it makes.
+fn filing_snapshot(fixture: &Fixture, args: &[&str]) -> Command {
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let mut command = reading_snapshot(fixture, args);
+    command
+        .env("BOB_PANDOC_COMMAND", pandoc)
+        .env("BOB_XELATEX_COMMAND", xelatex)
+        .env("FAKE_XELATEX_PDF", pdf)
+        .env(
+            "FAKE_PANDOC_CAPTURE",
+            fixture.temp.path().join("projected.md"),
+        )
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1");
+    command
+}
+
+fn wait_for(path: &Path) {
+    let started = std::time::Instant::now();
+    while !path.exists() {
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(60),
+            "timed out waiting for {}",
+            path.display()
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_second_process_is_busy_until_the_copy_is_filed_then_finds_it() {
+    let fixture = synced_reading_fixture(READING_NOTE);
+    let printing = fixture.temp.path().join("printing");
+    let go = fixture.temp.path().join("go");
+    let mut first = filing_snapshot(&fixture, &["-w"]);
+    let slow = fixture.temp.path().join("slow-pandoc.sh");
+    write_executable(
+        &slow,
+        &format!(
+            "#!/bin/sh\n: > {printing}\nleft=1200\nwhile [ ! -e {go} ] && [ $left -gt 0 ]; do sleep 0.05; left=$((left-1)); done\nexec {pandoc} \"$@\"\n",
+            printing = shell_single_quote(path_str(&printing)),
+            go = shell_single_quote(path_str(&go)),
+            pandoc = shell_single_quote(path_str(
+                &fixture.temp.path().join("fake-snapshot-pandoc.sh")
+            )),
+        ),
+    );
+    let first = first
+        .env("BOB_PANDOC_COMMAND", &slow)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the first snapshot");
+    wait_for(&printing);
+
+    let second = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc"));
+    fs::write(&go, "").expect("let the first snapshot finish");
+    let first = first.wait_with_output().expect("wait for the first");
+    assert_eq!(second.status.code(), Some(1), "{}", format_output(&second));
+    let second = report(&second);
+    assert_eq!(second["reading"]["state"], "busy", "{second}");
+    assert_eq!(second["reading"]["error"]["code"], "reading_busy");
+    assert_eq!(second["written"], false);
+
+    assert_success(&first);
+    let first = report(&first);
+    assert_eq!(first["reading"]["state"], "filed", "{first}");
+
+    let third = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc"));
+    assert_success(&third);
+    let third = report(&third);
+    assert_eq!(third["reading"]["state"], "exists", "{third}");
+    assert_eq!(third["reading"]["ref"], first["reading"]["ref"]);
+    assert_eq!(
+        fs::read_dir(fixture.vault.join("ref/notes"))
+            .unwrap()
+            .count(),
+        1
+    );
+}
+
+#[test]
+#[cfg_attr(not(debug_assertions), ignore)]
+fn the_library_is_never_indexed_for_a_preview_and_at_most_once_for_a_write() {
+    let fixture = synced_reading_fixture(READING_NOTE);
+    let log = fixture.temp.path().join("index-builds");
+    let builds = |command: &mut Command| {
+        let _ = fs::remove_file(&log);
+        let output = run(command.env("BOB_REF_INDEX_TEST_LOG", &log));
+        assert_success(&output);
+        let count = fs::read_to_string(&log)
+            .map(|text| text.lines().count())
+            .unwrap_or_default();
+        (report(&output), count)
+    };
+    // The counter counts: a plain listing indexes the library.
+    fs::create_dir_all(fixture.vault.join("ref")).unwrap();
+    let listed = run(bob_command()
+        .args(["ref", "list", "-f", "json", "-b"])
+        .arg(&fixture.vault)
+        .env("BOB_REF_INDEX_TEST_LOG", &log));
+    assert_success(&listed);
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+
+    let mut names = Vec::new();
+    for text in ["One two three.", "Four five six.", "Seven eight nine."] {
+        write_file(
+            &fixture.vault.join("post.md"),
+            &READING_NOTE.replace("One two three.", text),
+        );
+        let (preview, count) = builds(&mut reading_snapshot(&fixture, &[]));
+        assert_eq!(preview["reading"]["state"], "would_file", "{preview}");
+        assert_eq!(preview["reading"]["task"]["note"], "sase.md");
+        assert_eq!(count, 0, "a preview must not index the library");
+
+        let (written, count) = builds(&mut filing_snapshot(&fixture, &["-w"]));
+        assert_eq!(written["reading"]["state"], "filed", "{written}");
+        assert!(count <= 1, "a write indexed the library {count} times");
+        names.push(written["reading"]["ref"].as_str().unwrap().to_string());
+    }
+    // Same-day copies keep the names `bob ref create -f` gives them.
+    assert_eq!(
+        names,
+        [
+            "ref/notes/post_261213.md",
+            "ref/notes/post_261213__v2.md",
+            "ref/notes/post_261213__v3.md",
+        ]
+    );
+}
+
+#[test]
+fn the_newest_reading_with_a_pdf_decides_where_the_task_goes() {
+    let source = READING_NOTE.replace("[[sase]]", "[[other]]");
+    let fixture = reading_fixture(&source);
+    for home in ["other", "later"] {
+        write_file(
+            &fixture.vault.join(format!("{home}.md")),
+            "---\ntype: \"[[area]]\"\n---\n\n# Home\n",
+        );
+    }
+    let reading = |stem: &str, parent: &str, pdf: &str, captured: &str| {
+        write_file(
+            &fixture.vault.join(format!("ref/notes/{stem}.md")),
+            &format!(
+                "---\ntype: \"[[ref]]\"\nsource_note: \"[[post]]\"\n{pdf}parent: \"[[{parent}]]\"\ncaptured: {captured}\n---\n\n# Draft\n"
+            ),
+        );
+    };
+    let home = || {
+        let output = run(&mut reading_snapshot(&fixture, &[]));
+        assert_success(&output);
+        let value = report(&output);
+        assert!(warnings(&value).is_empty(), "{value}");
+        value["reading"]["task"]["note"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(home(), "other.md");
+    // Names sort one way and capture times the other.
+    reading(
+        "post_b",
+        "sase",
+        "source_pdf: lib/notes/post_b.pdf\n",
+        "2026-12-11T08:00:00+0000",
+    );
+    assert_eq!(home(), "sase.md");
+    reading(
+        "post_a",
+        "later",
+        "source_pdf: lib/notes/post_a.pdf\n",
+        "2026-12-12T08:00:00+0000",
+    );
+    assert_eq!(home(), "later.md");
+    // An old capture with no PDF of its own never held this note's tasks.
+    reading("post_c", "other", "", "2026-12-13T08:00:00+0000");
+    assert_eq!(home(), "later.md");
+}
+
+#[test]
+fn a_preview_still_reports_parents_it_cannot_use() {
+    let fixture = reading_fixture(READING_NOTE);
+    let unknown = run(&mut reading_snapshot(&fixture, &["-P", "nowhere"]));
+    assert_eq!(
+        unknown.status.code(),
+        Some(1),
+        "{}",
+        format_output(&unknown)
+    );
+    let unknown = report(&unknown);
+    assert_eq!(unknown["reading"]["state"], "failed", "{unknown}");
+    assert_eq!(unknown["reading"]["error"]["code"], "invalid_parent");
+
+    write_file(&fixture.vault.join("post.md"), NOTE);
+    let missing = run(&mut reading_snapshot(&fixture, &[]));
+    assert_eq!(
+        missing.status.code(),
+        Some(1),
+        "{}",
+        format_output(&missing)
+    );
+    let missing = report(&missing);
+    assert_eq!(missing["reading"]["state"], "failed", "{missing}");
+    assert_eq!(missing["reading"]["error"]["code"], "missing_parent");
+}
+
+#[test]
+fn a_preview_puts_what_the_pdf_will_miss_in_its_warnings() {
+    let fixture = reading_fixture(&format!("{READING_NOTE}\n![[gone.png]]\n"));
+    // `report` parses all of stdout, so a stray line would fail here.
+    let value = report(&run(&mut reading_snapshot(&fixture, &[])));
+    assert_eq!(value["reading"]["state"], "would_file", "{value}");
+    assert!(
+        warnings(&value)
+            .iter()
+            .any(|warning| warning.contains("gone.png")),
+        "{value}"
+    );
+}
+
 fn recover(fixture: &Fixture, args: &[&str]) -> Command {
     let mut command = prose(fixture, &["snapshot", "post", "-r", "-f", "json"]);
     command.args(args);

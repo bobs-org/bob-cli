@@ -529,6 +529,71 @@ fn added_at_uses_a_matching_created_instant() {
 }
 
 #[test]
+fn rows_for_a_few_notes_match_the_full_index() {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let ref_dir = temp.path().join("ref");
+    let write = |stem: &str, earlier: &[&str]| {
+        let path = ref_dir.join("notes").join(format!("{stem}.md"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let earlier = earlier
+            .iter()
+            .map(|stem| format!("\n  - \"[[ref/notes/{stem}|v1]]\""))
+            .collect::<String>();
+        std::fs::write(
+            path,
+            format!(
+                "---\ntype: \"[[ref]]\"\ntitle: {stem}\nsource_note: \"[[post]]\"\nsource_pdf: lib/notes/{stem}.pdf\ncaptured: 2026-12-13T08:37-0500\nearlier:{earlier}\n---\n\n# {stem}\n"
+            ),
+        )
+        .unwrap();
+    };
+    write("post_261212", &[]);
+    write("post_261213", &[]);
+    write("post_261213__v2", &["post_261213"]);
+    // Its middle reading is gone, so its number comes from its own list.
+    write(
+        "post_261213__v4",
+        &["post_261213__v3", "post_261213__v2", "post_261213"],
+    );
+    write("another", &[]);
+    let config = LibraryConfig::for_ref_dir(temp.path().to_path_buf(), ref_dir);
+
+    let facts = |row: &RefRow| {
+        (
+            row.path.clone(),
+            row.title.clone(),
+            row.ref_type.clone(),
+            row.source_pdf.clone(),
+            row.captured.clone(),
+            row.family.clone(),
+            row.reading,
+            row.earlier.clone(),
+        )
+    };
+    let expected = build_index(&config)
+        .expect("full index")
+        .rows
+        .iter()
+        .filter(|row| row.path.contains("/post_"))
+        .map(facts)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        expected.iter().map(|row| row.6).collect::<Vec<_>>(),
+        [None, Some(1), Some(2), Some(4)]
+    );
+    // Any order, with a repeat and a note that has since gone.
+    let mut paths = expected
+        .iter()
+        .map(|row| row.0.clone())
+        .rev()
+        .collect::<Vec<_>>();
+    paths.push(paths[0].clone());
+    paths.push("ref/notes/post_gone.md".to_string());
+    let rows = rows_for_notes(&config, &paths);
+    assert_eq!(rows.iter().map(facts).collect::<Vec<_>>(), expected);
+}
+
+#[test]
 fn added_uses_captured_date_part_with_stamp_fallback() {
     let fields = |lines: &[&str]| {
         let raw = lines

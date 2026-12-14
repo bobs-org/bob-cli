@@ -314,8 +314,9 @@ pub(crate) struct ProseReadingResult {
     /// until the task exists.
     pub(crate) task: Option<serde_json::Value>,
     pub(crate) error: Option<ProseReadingError>,
-    /// Set when the newest reading's task home can't take another task.
-    pub(crate) warning: Option<String>,
+    /// Why the task isn't going to the newest reading's home, and in a
+    /// preview, what the PDF will be missing.
+    pub(crate) warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -339,11 +340,13 @@ impl CreateOptions {
 /// Print an archived prose version through the existing vault-note renderer
 /// and Highlights intake. The caller owns version selection and the
 /// per-version lock; this seam only accepts immutable archived bytes.
+/// `readings` are the note's reading copies, in capture order.
 pub(crate) fn create_prose_reading_copy(
     bob_dir: &Path,
     note_path: &Path,
     bytes: &[u8],
     parent_input: Option<&str>,
+    readings: &[String],
     dry_run: bool,
 ) -> ProseReadingResult {
     let config = Config::for_vault(bob_dir);
@@ -423,7 +426,7 @@ pub(crate) fn create_prose_reading_copy(
             }
         }
     } else {
-        let latest = latest_prose_reading_parent(&config, &note.identity.route);
+        let latest = latest_prose_reading_parent(&config, readings);
         let sticky = latest.as_ref().and_then(|(path, reason)| {
             crate::native::parent_notes::resolve_parent(&config.bob_dir, path)
                 .ok()
@@ -497,6 +500,32 @@ pub(crate) fn create_prose_reading_copy(
         book_birth: None,
         keep_intake: false,
     };
+    if dry_run {
+        // A preview reports where the task would go and whether the text
+        // prints, never the copy's name, so it stops before naming one.
+        let projected = project_vault_note(
+            &config,
+            &mut store,
+            note,
+            &options,
+            bob_env::current_datetime().date(),
+        )
+        .and_then(|mut snapshot| {
+            note_snapshot::assets::prepare(&mut snapshot)
+                .map_err(CommandError::new)?;
+            Ok(snapshot_warnings(&snapshot, &snapshot.projected_markdown))
+        });
+        let mut result = match projected {
+            Ok(warnings) => ProseReadingResult {
+                task: Some(planned_task),
+                warnings,
+                ..prose_reading_planned()
+            },
+            Err(error) => prose_reading_command_failed(error),
+        };
+        result.warnings.splice(0..0, parent_warning);
+        return result;
+    }
     let mut scratch = match super::ScratchDir::create("prose-reading") {
         Ok(scratch) => scratch,
         Err(error) => {
@@ -511,18 +540,16 @@ pub(crate) fn create_prose_reading_copy(
         &options,
         None,
         &display_path,
+        Some(readings),
     ) {
         Ok(Some(outcome)) => prose_reading_result(&config, outcome),
         Ok(None) => prose_reading_planned(),
-        Err(error) => prose_reading_failed(
-            error.code.unwrap_or("reading_copy_failed"),
-            error.message,
-        ),
+        Err(error) => prose_reading_command_failed(error),
     };
     if result.state == "would_file" {
         result.task = Some(planned_task);
     }
-    result.warning = parent_warning;
+    result.warnings.extend(parent_warning);
     result
 }
 
@@ -532,7 +559,7 @@ fn prose_reading_planned() -> ProseReadingResult {
         reference: None,
         task: None,
         error: None,
-        warning: None,
+        warnings: Vec::new(),
     }
 }
 
@@ -548,8 +575,15 @@ fn prose_reading_failed(
             code: code.into(),
             message: message.into(),
         }),
-        warning: None,
+        warnings: Vec::new(),
     }
+}
+
+fn prose_reading_command_failed(error: CommandError) -> ProseReadingResult {
+    prose_reading_failed(
+        error.code.unwrap_or("reading_copy_failed"),
+        error.message,
+    )
 }
 
 fn prose_reading_result(
@@ -574,7 +608,7 @@ fn prose_reading_result(
                 },
             ),
             error: None,
-            warning: None,
+            warnings: Vec::new(),
         },
         super::intake::IntakeOutcome::Queued { path, .. } => {
             ProseReadingResult {
@@ -582,7 +616,7 @@ fn prose_reading_result(
                 reference: Some(path_in_vault(config, &path)),
                 task: None,
                 error: None,
-                warning: None,
+                warnings: Vec::new(),
             }
         }
         super::intake::IntakeOutcome::Kept { .. } => ProseReadingResult {
@@ -590,7 +624,7 @@ fn prose_reading_result(
             reference: None,
             task: None,
             error: None,
-            warning: None,
+            warnings: Vec::new(),
         },
         super::intake::IntakeOutcome::WouldKeep { .. }
         | super::intake::IntakeOutcome::WouldIngest { .. } => {
@@ -609,27 +643,33 @@ fn path_in_vault(config: &Config, path: &Path) -> String {
         .replace('\\', "/")
 }
 
+/// Where the note's newest reading copy keeps its task, as a path and a
+/// reason. A reference's `parent:` always names the note that holds its
+/// reading task, so this reads one reference, never the whole library.
+///
+/// A reference with its own PDF is never superseded, and bob prints every
+/// reading copy with one, so a note without a PDF is an older capture that
+/// says nothing about where tasks go now.
 fn latest_prose_reading_parent(
     config: &Config,
-    source_note: &str,
+    readings: &[String],
 ) -> Option<(String, String)> {
-    let mut rows = super::recapture::index_rows(config)
-        .into_iter()
-        .filter(|row| row.superseded_by.is_none())
-        .filter_map(|row| {
-            let source = super::birth::candidate_source_note(&row, config)?;
-            if super::birth::normalize_source_note(&source)
-                != super::birth::normalize_source_note(source_note)
-            {
-                return None;
-            }
-            let path = row.task.as_ref()?.path.clone();
-            Some((row.captured.unwrap_or_default(), path))
-        })
-        .collect::<Vec<_>>();
-    rows.sort_by(|left, right| left.0.cmp(&right.0));
-    let (_, path) = rows.pop()?;
-    Some((path.clone(), format!("newest reading's task in {path}")))
+    use crate::native::ref_library::{bare_parent_name, ParsedFrontmatter};
+    readings.iter().rev().find_map(|reading| {
+        let contents = fs::read_to_string(config.bob_dir.join(reading)).ok()?;
+        let (frontmatter, _) =
+            super::frontmatter::split_frontmatter(&contents)?;
+        let front = ParsedFrontmatter::parse(&frontmatter);
+        front
+            .get_str("source_pdf")
+            .filter(|pdf| !pdf.trim().is_empty())?;
+        let parent = front
+            .get_all("parent")
+            .iter()
+            .find_map(|value| bare_parent_name(value))?;
+        let path = format!("{}.md", parent.trim_end_matches(".md"));
+        Some((path.clone(), format!("newest reading's task in {path}")))
+    })
 }
 
 enum PreparedTarget {
@@ -3636,34 +3676,25 @@ fn create_vault_note_route(
         options,
         listen,
         source_display,
+        None,
     )
     .map(|_| ())
 }
 
-fn create_vault_note_route_with_outcome(
+/// Project a vault note into the Markdown its PDF is printed from.
+fn project_vault_note(
     config: &Config,
     store: &mut note_snapshot::SourceStore,
     note: note_snapshot::ClassifiedNote,
-    scratch: &mut super::ScratchDir,
     options: &CreateOptions,
-    listen: Option<&super::listen::ListenCommand>,
-    source_display: &str,
-) -> Result<Option<super::intake::IntakeOutcome>> {
-    // One clock read per capture: the snapshot date and the marker stamp
-    // come from the same `BOB_NOW`-pinned read.
-    let now = bob_env::current_datetime();
-    let snapshot_date = now.date();
-    let clock_stamp =
-        super::super::capture_project_note::format_captured_timestamp(
-            now,
-            bob_env::configured_timezone(),
-        );
+    snapshot_date: chrono::NaiveDate,
+) -> Result<note_snapshot::SnapshotPlan> {
     let settings = note_snapshot::SnapshotSettings::read(&config.bob_dir);
     let parent = options
         .resolved_parent
         .clone()
         .ok_or_else(missing_parent_error)?;
-    let snapshot = note_snapshot::plan_snapshot(
+    note_snapshot::plan_snapshot(
         store,
         note,
         &settings,
@@ -3676,7 +3707,31 @@ fn create_vault_note_route_with_outcome(
         options.parent_default_reason.clone(),
         options.plain,
     )
-    .map_err(CommandError::new)?;
+    .map_err(CommandError::new)
+}
+
+/// `readings` are the note's reading copies when the caller already has them;
+/// `None` finds them in a fresh library index.
+fn create_vault_note_route_with_outcome(
+    config: &Config,
+    store: &mut note_snapshot::SourceStore,
+    note: note_snapshot::ClassifiedNote,
+    scratch: &mut super::ScratchDir,
+    options: &CreateOptions,
+    listen: Option<&super::listen::ListenCommand>,
+    source_display: &str,
+    readings: Option<&[String]>,
+) -> Result<Option<super::intake::IntakeOutcome>> {
+    // One clock read per capture: the snapshot date and the marker stamp
+    // come from the same `BOB_NOW`-pinned read.
+    let now = bob_env::current_datetime();
+    let clock_stamp =
+        super::super::capture_project_note::format_captured_timestamp(
+            now,
+            bob_env::configured_timezone(),
+        );
+    let snapshot =
+        project_vault_note(config, store, note, options, now.date())?;
 
     let stem = match &options.name {
         Some(name) => super::clip_url::validate_name(name)?,
@@ -3686,7 +3741,10 @@ fn create_vault_note_route_with_outcome(
     // Same-day duplicates reread as `<dated-root>__vN`; a new day keeps
     // its ordinary dated create. The dated stem is known only after
     // snapshot planning, so the vault route preflights here.
-    let rows = super::recapture::index_rows(config);
+    let rows = match readings {
+        Some(readings) => super::recapture::reading_rows(config, readings),
+        None => super::recapture::index_rows(config),
+    };
     let capture = super::recapture::preflight_for_stem(
         config,
         &rows,
@@ -4812,24 +4870,39 @@ fn emit_snapshot_warnings(
     projected_markdown: &str,
     render_warnings: &[note_snapshot::profile::NoteWarning],
 ) {
-    for warning in &snapshot.warnings {
-        println!("warning: {}", warning.message);
+    for warning in snapshot_warnings(snapshot, projected_markdown) {
+        println!("warning: {warning}");
     }
+    for warning in render_warnings {
+        println!("warning: {}", warning.message());
+    }
+}
+
+/// What the PDF will be missing, as far as the projected text can tell.
+fn snapshot_warnings(
+    snapshot: &note_snapshot::SnapshotPlan,
+    projected_markdown: &str,
+) -> Vec<String> {
+    let mut warnings = snapshot
+        .warnings
+        .iter()
+        .map(|warning| warning.message.clone())
+        .collect::<Vec<_>>();
     match glyph_coverage(projected_markdown) {
-        Ok(uncovered) if !uncovered.is_empty() => println!(
-            "warning: uncovered glyphs: {}",
+        Ok(uncovered) if !uncovered.is_empty() => warnings.push(format!(
+            "uncovered glyphs: {}",
             uncovered
                 .iter()
                 .map(|ch| format!("U+{:04X} {ch}", u32::from(*ch)))
                 .collect::<Vec<_>>()
                 .join(", ")
-        ),
-        Err(error) => println!("warning: glyph coverage unavailable: {error}"),
+        )),
+        Err(error) => {
+            warnings.push(format!("glyph coverage unavailable: {error}"))
+        }
         _ => {}
     }
-    for warning in render_warnings {
-        println!("warning: {}", warning.message());
-    }
+    warnings
 }
 
 /// Expected `rec-*` ids missing from the rendered PDF destinations.
