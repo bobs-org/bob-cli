@@ -197,7 +197,11 @@ impl ProsePlanResponse {
         }
         Self {
             schema_version: 1,
-            capabilities: vec!["prose_diff_v1", "prose_snapshots_v1"],
+            capabilities: vec![
+                "prose_diff_v1",
+                "prose_snapshots_v1",
+                "prose_snapshot_write_v1",
+            ],
             notes,
             summary,
         }

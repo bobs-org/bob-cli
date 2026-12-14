@@ -412,14 +412,19 @@ shown, compared, or repaired from the live note.
 
 ### Keeping a version
 
-`bob prose snapshot NOTE` keeps the note's exact text. It previews by default and writes
-with `-w`. `-m, --markdown-only` keeps the text alone, with no PDF, reference note, or
-task. Reading copies aren't available yet, so a run without `-m` exits 2.
+`bob prose snapshot NOTE` keeps the note's exact text and prints a Highlights reading
+copy from those archived bytes. It previews both steps by default and writes with `-w`.
+The reading copy uses the normal PDF, reference-note, and reading-task intake. The task
+home defaults to the newest reading's task home, then the prose note's normal parent;
+`-P/--parent` overrides that choice. `-m, --markdown-only` keeps only the text.
 
 ```bash
-bob prose snapshot sase_blog_contents -m                       # preview
-bob prose snapshot sase_blog_contents -m -w                    # keep
-bob prose snapshot sase_blog_contents -m -l "before the cut" -w
+bob prose snapshot sase_blog_contents                           # preview both steps
+bob prose snapshot sase_blog_contents -w                        # keep and print
+bob prose snapshot sase_blog_contents -m -w                     # keep text only
+bob prose snapshot sase_blog_contents -l "before the cut" -w
+bob prose snapshot sase_blog_contents -s v3 -w                  # retry saved text
+bob prose snapshot sase_blog_contents -a -w                     # print another copy
 ```
 
 | Text since the latest kept version | Result |
@@ -434,16 +439,24 @@ old text as new. `-l, --label TEXT` is one line and can't be changed later. A sh
 per-note lock covers checking the latest version and publishing, so two requests at once
 keep one version. A killed process never leaves the lock held.
 
+The renderer and Highlights intake read the archived bytes, even if the live note changes
+or moves while a reading copy is being made. If rendering or filing fails after the
+version is kept, the command exits 1 and leaves the text available for retry with
+`-s/--snapshot VERSION`. VERSION accepts `vN`, `latest`, or the stable version id.
+`-a/--again` prints another reading copy when that text already has one. A reading copy
+already recorded in the archive reports `exists`; one claimed by another host reports
+`elsewhere`. The per-version render lock reports `busy` when another process on this host
+is making that copy.
+
 Once the version has been read back, bob makes one local vault Git commit of its two
 files, unless vault sync is running; the next sync then commits them. When either
 [vault Git rule](vault-git-sync.md#prose-snapshots) is missing, the text is still kept,
 bob names the missing line, and it commits nothing.
 
-A refusal keeps nothing and exits 2:
+A refusal before the text is kept exits 2:
 
 | Code | Condition |
 | --- | --- |
-| `reading-unavailable` | `-m` was not passed. |
 | `label-multiline` | The label has a line break. |
 | `note-not-found` | NOTE doesn't resolve to one vault note. |
 | `conflict-copy` | NOTE is a sync copy under `_conflicts/`. |
@@ -453,6 +466,10 @@ A refusal keeps nothing and exits 2:
 | `store-busy` | Another writer held the note's store for ten seconds. |
 | `history-unreadable` | The snapshot store can't be read. |
 | `not-kept` | The version couldn't be published and read back. |
+
+An archived version whose reading copy fails or is busy exits 1; the verified text stays
+kept. Use `-s` to retry that text without depending on the live note's current contents.
+Markdown-only writes report `reading.state: "skipped"`.
 
 ### Reading the history
 
@@ -480,8 +497,9 @@ The format and outline JSON include `outline.snapshots` only when history exists
 `versions[]` rows carry stable ids, ordinal, capture time, label, word count and delta,
 mode, text state, and reading-copy paths. `live.changed` and `live.words_delta` compare
 the supplied buffer with the newest kept version. The response advertises
-`prose_snapshots_v1` and `prose_diff_v1` so clients can distinguish this contract from
-older Bob builds.
+the capabilities `prose_diff_v1`, `prose_snapshots_v1`, and
+`prose_snapshot_write_v1` so clients can distinguish this contract from older Bob
+builds.
 
 Snapshot manifests are tracked through vault Git and original Markdown is stored with
 `-text` so CRLF bytes keep their digest. The required `.gitignore` and `.gitattributes`
@@ -535,8 +553,10 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
-| `bob prose snapshot NOTE -m` | Preview [keeping the note's text](#keeping-a-version) as a version; `-w` keeps it. |
+| `bob prose snapshot NOTE` | Preview keeping the note and printing a reading copy; `-w` writes both. `-m` keeps only the text. |
 | `bob prose snapshot NOTE -r` | Preview [recovering git bytes](#recovering-old-reading-copies) for reading copies with no saved text; `-w` keeps them. |
+| `bob prose snapshot NOTE -s VERSION -w` | Retry a reading copy from verified saved bytes. |
+| `bob prose snapshot NOTE -a -w` | Print another reading copy for unchanged text. |
 | `bob prose snapshots [NOTE]` | Read version and reading-copy history; `--print VERSION` writes a verified version's exact Markdown. |
 | `bob prose diff NOTE [FROM] [TO]` | [Compare versions](#comparing-versions) by section; default is latest → the live note. |
 | `bob prose extract NOTE -s SECTION` | Preview moving a heading section into a new prose note, leaving a link stub. |
@@ -563,9 +583,10 @@ summary. Preview and `--stdin` never refuse for a missing summary: they carry th
 never edits its summary. Adoption preview includes a diff, `Numbers replaced`,
 findings, and a write hint.
 
-`snapshot` options: `-b`; `-e, --expect SHA256`; `-f, --format human|json`;
-`-l, --label TEXT`; `-m, --markdown-only`; `-r, --recover`; and `-w, --write`.
-`-r` cannot be combined with `-e`, `-l`, or `-m`.
+`snapshot` options: `-a, --again`; `-b`; `-e, --expect SHA256`;
+`-f, --format human|json`; `-l, --label TEXT`; `-m, --markdown-only`;
+`-P, --parent NOTE`; `-r, --recover`; `-s, --snapshot VERSION`; and `-w, --write`.
+`-r` cannot be combined with `-a`, `-e`, `-l`, `-m`, `-P`, or `-s`.
 `diff` options: `-b`; `-f`; and `-s, --stdin`.
 
 `cues` options: `-b`, `-f`, and `-s, --section SECTION` (only that section and its
@@ -598,7 +619,7 @@ Exit codes:
 | `adopt` | Adoption succeeded or the note was already a prose note. | — | Usage error, refusal, or formatting/write error. |
 | `cues` | The plan was printed. | The plan was printed, but a record of the album can't be read. | Usage/resolution error, no album feeds the note, its binding is held, or no section matches. |
 | `list`, `outline` | Success. | — | Usage/resolution error. |
-| `snapshot` | Kept, already kept, recovered, or previewed. | — | Refusal, usage error, or write failure; nothing was kept. |
+| `snapshot` | Kept, reading copy completed or queued, already complete, recovered, or previewed. | Version kept but its reading copy failed or is busy. | Refusal, usage error, or archive failure; nothing was kept. |
 | `snapshots` | History listed or verified text printed. | — | Usage/resolution error, unknown version, or requested text is damaged or unreadable. |
 | `diff` | Comparison printed. | — | Usage/resolution error, or requested text is missing, damaged, or not kept. |
 
@@ -654,14 +675,15 @@ the YAML that binds it.
 ## JSON: ArticlePlan v1
 
 `format -f json` and `adopt -f json` print the complete response, including when a note
-is skipped or errors. The response includes `capabilities: ["prose_diff_v1", "prose_snapshots_v1"]`;
+is skipped or errors. The response includes `capabilities: ["prose_diff_v1",
+"prose_snapshots_v1", "prose_snapshot_write_v1"]`;
 format plans add `outline.snapshots` only when that note has snapshot or reading-copy
 history:
 
 ```json
 {
   "schema_version": 1,
-  "capabilities": ["prose_diff_v1", "prose_snapshots_v1"],
+  "capabilities": ["prose_diff_v1", "prose_snapshots_v1", "prose_snapshot_write_v1"],
   "notes": [{
     "path": "sase_blog_contents.md",
     "status": "changed",
@@ -737,7 +759,7 @@ command prints the same outline object, including this optional field.
       "captured": "2026-12-13T14:55:41-0500"
     }
   },
-  "reading": { "state": "skipped", "ref": null, "task": null, "error": null },
+  "reading": { "state": "filed", "ref": "ref/notes/sase_blog_contents_261213.md", "task": { "note": "sase.md", "block_id": "ref-sase-blog-contents" }, "error": null },
   "sync": "committed",
   "warnings": [],
   "error": null
@@ -748,8 +770,11 @@ command prints the same outline object, including this optional field.
 latest kept version already holds the text, and names it. A preview of new text has
 `id` and `captured` null. `words_delta` and `previous` compare with the kept version
 before this one. `sync` is `committed`, `pending` (the next vault sync commits it),
-`not_git`, or `none` when nothing was published. A refusal has `version` and `reading`
-null and `error: {code, message}`.
+`not_git`, or `none` when nothing was published. `reading.state` is `would_file`,
+`filed`, `queued`, `exists`, `elsewhere`, `failed`, `busy`, or `skipped`; `ref` and
+`task` identify outputs when available. A refusal has `version` and `reading` null and
+`error: {code, message}`. Exit 1 means the text is kept but its reading copy failed or
+is busy; exit 2 means no version was kept.
 
 When a write has verified the text, one JSON line goes to stderr before anything else
 happens, so a caller can report it at once:

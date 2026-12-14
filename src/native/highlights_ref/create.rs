@@ -271,6 +271,9 @@ pub(super) struct CreateOptions {
     pub(super) html: Option<OsString>,
     pub(super) include_id: bool,
     pub(super) json: bool,
+    /// Suppress the route's human progress and summary lines when the
+    /// prose snapshot command needs the typed intake outcome as JSON.
+    pub(super) quiet: bool,
     pub(super) keep_intake_reason: Option<String>,
     pub(super) listen: bool,
     pub(super) name: Option<String>,
@@ -303,6 +306,20 @@ pub(super) struct CreateOptions {
     pub(super) keep_intake: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProseReadingResult {
+    pub(crate) state: &'static str,
+    pub(crate) reference: Option<String>,
+    pub(crate) task: Option<serde_json::Value>,
+    pub(crate) error: Option<ProseReadingError>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProseReadingError {
+    pub(crate) code: String,
+    pub(crate) message: String,
+}
+
 impl CreateOptions {
     pub(super) fn reread(&self) -> Option<&RereadPreflight> {
         self.capture.reread()
@@ -313,6 +330,282 @@ impl CreateOptions {
     ) -> Option<&super::recapture::OverwriteSelection> {
         self.capture.overwrite()
     }
+}
+
+/// Print an archived prose version through the existing vault-note renderer
+/// and Highlights intake. The caller owns version selection and the
+/// per-version lock; this seam only accepts immutable archived bytes.
+pub(crate) fn create_prose_reading_copy(
+    bob_dir: &Path,
+    note_path: &Path,
+    bytes: &[u8],
+    parent_input: Option<&str>,
+    dry_run: bool,
+) -> ProseReadingResult {
+    let config = Config::for_vault(bob_dir);
+    let mut store = match open_snapshot_store(&config) {
+        Ok(store) => store,
+        Err(error) => {
+            return prose_reading_failed("source_unavailable", error.message)
+        }
+    };
+    if note_path.is_absolute()
+        || note_path.components().any(|component| {
+            matches!(
+                component,
+                std::path::Component::ParentDir
+                    | std::path::Component::RootDir
+                    | std::path::Component::Prefix(_)
+            )
+        })
+    {
+        return prose_reading_failed(
+            "invalid_note_path",
+            "archived prose note path must be vault-relative",
+        );
+    }
+    let canonical = match fs::canonicalize(config.bob_dir.join(note_path)) {
+        Ok(path) => path,
+        Err(error) => {
+            return prose_reading_failed(
+                "note_unavailable",
+                format!("resolve prose note {}: {error}", note_path.display()),
+            );
+        }
+    };
+    let Some(identity) =
+        note_snapshot::source_identity(store.vault_root(), &canonical)
+    else {
+        return prose_reading_failed(
+            "note_outside_vault",
+            format!("{} is not a vault note", note_path.display()),
+        );
+    };
+    match std::str::from_utf8(bytes) {
+        Ok(text) if super::super::prose::is_prose_note(note_path, text) => {}
+        Ok(_) => {
+            return prose_reading_failed(
+                "not_prose",
+                format!("{} is not a prose note", note_path.display()),
+            );
+        }
+        Err(error) => {
+            return prose_reading_failed(
+                "archived_text_invalid",
+                format!("archived prose text is not UTF-8: {error}"),
+            );
+        }
+    }
+    let display_path = note_path.to_string_lossy().replace('\\', "/");
+    let note = note_snapshot::ClassifiedNote {
+        display_path: display_path.clone(),
+        canonical_path: canonical.clone(),
+        identity,
+        kind: note_snapshot::NoteKind::Prose,
+    };
+    store.seed_canonical(&canonical, bytes);
+
+    let (resolved_parent, parent_default_reason) = if let Some(input) =
+        parent_input
+    {
+        match crate::native::parent_notes::resolve_parent(
+            &config.bob_dir,
+            input,
+        ) {
+            Ok(parent) => (Some(parent), None),
+            Err(error) => {
+                return prose_reading_failed("invalid_parent", error.message());
+            }
+        }
+    } else {
+        let sticky = latest_prose_reading_parent(&config, &note.identity.route)
+            .and_then(|(path, reason)| {
+                crate::native::parent_notes::resolve_parent(
+                    &config.bob_dir,
+                    &path,
+                )
+                .ok()
+                .map(|parent| (parent, Some(reason)))
+            });
+        if let Some((parent, reason)) = sticky {
+            (Some(parent), reason)
+        } else {
+            match note_snapshot::default_parent(&mut store, &note) {
+                Some(default) => (Some(default.resolved), Some(default.reason)),
+                None => {
+                    return prose_reading_failed(
+                        "missing_parent",
+                        missing_parent_error().message,
+                    );
+                }
+            }
+        }
+    };
+    let parent = resolved_parent
+        .as_ref()
+        .expect("parent resolution returned a parent");
+    let parent_route = parent.route.clone();
+    let keep_intake_reason = match super::intake::ingest_on_create() {
+        Ok((true, _)) => None,
+        Ok((false, reason)) => Some(reason.to_string()),
+        Err(error) => {
+            return prose_reading_failed("intake_config", error.message);
+        }
+    };
+    let options = CreateOptions {
+        audio: None,
+        author: None,
+        closed: false,
+        dry_run,
+        show_hidden: false,
+        force: Some(super::force::ForceMode::Reread),
+        html: None,
+        include_id: false,
+        json: true,
+        quiet: true,
+        keep_intake_reason,
+        listen: false,
+        name: None,
+        no_audio: false,
+        output: None,
+        plain: false,
+        parent: parent_route,
+        parent_default_reason,
+        resolved_parent,
+        published: None,
+        sections: Vec::new(),
+        ref_type: None,
+        status: DEFAULT_STATUS.to_string(),
+        explicit_status: None,
+        title: None,
+        capture: CaptureOutcome::Fresh,
+        book_birth: None,
+        keep_intake: false,
+    };
+    let mut scratch = match super::ScratchDir::create("prose-reading") {
+        Ok(scratch) => scratch,
+        Err(error) => {
+            return prose_reading_failed("scratch_failed", error.message)
+        }
+    };
+    match create_vault_note_route_with_outcome(
+        &config,
+        &mut store,
+        note,
+        &mut scratch,
+        &options,
+        None,
+        &display_path,
+    ) {
+        Ok(Some(outcome)) => prose_reading_result(&config, outcome),
+        Ok(None) => ProseReadingResult {
+            state: "would_file",
+            reference: None,
+            task: None,
+            error: None,
+        },
+        Err(error) => prose_reading_failed(
+            error.code.unwrap_or("reading_copy_failed"),
+            error.message,
+        ),
+    }
+}
+
+fn prose_reading_failed(
+    code: impl Into<String>,
+    message: impl Into<String>,
+) -> ProseReadingResult {
+    ProseReadingResult {
+        state: "failed",
+        reference: None,
+        task: None,
+        error: Some(ProseReadingError {
+            code: code.into(),
+            message: message.into(),
+        }),
+    }
+}
+
+fn prose_reading_result(
+    config: &Config,
+    outcome: super::intake::IntakeOutcome,
+) -> ProseReadingResult {
+    match outcome {
+        super::intake::IntakeOutcome::Ingested {
+            note,
+            task_destination,
+            task_block_id,
+            ..
+        } => ProseReadingResult {
+            state: "filed",
+            reference: Some(path_in_vault(config, &note)),
+            task: task_destination.zip(task_block_id).map(
+                |(note, block_id)| {
+                    serde_json::json!({
+                        "note": path_in_vault(config, &note),
+                        "block_id": block_id,
+                    })
+                },
+            ),
+            error: None,
+        },
+        super::intake::IntakeOutcome::Queued { path, .. } => {
+            ProseReadingResult {
+                state: "queued",
+                reference: Some(path_in_vault(config, &path)),
+                task: None,
+                error: None,
+            }
+        }
+        super::intake::IntakeOutcome::Kept { .. } => ProseReadingResult {
+            state: "queued",
+            reference: None,
+            task: None,
+            error: None,
+        },
+        super::intake::IntakeOutcome::WouldKeep { .. }
+        | super::intake::IntakeOutcome::WouldIngest { .. } => {
+            ProseReadingResult {
+                state: "would_file",
+                reference: None,
+                task: None,
+                error: None,
+            }
+        }
+        super::intake::IntakeOutcome::Incomplete { error } => {
+            prose_reading_failed("intake_incomplete", error)
+        }
+    }
+}
+
+fn path_in_vault(config: &Config, path: &Path) -> String {
+    path.strip_prefix(&config.bob_dir)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn latest_prose_reading_parent(
+    config: &Config,
+    source_note: &str,
+) -> Option<(String, String)> {
+    let mut rows = super::recapture::index_rows(config)
+        .into_iter()
+        .filter(|row| row.superseded_by.is_none())
+        .filter_map(|row| {
+            let source = super::birth::candidate_source_note(&row, config)?;
+            if super::birth::normalize_source_note(&source)
+                != super::birth::normalize_source_note(source_note)
+            {
+                return None;
+            }
+            let path = row.task.as_ref()?.path.clone();
+            Some((row.captured.unwrap_or_default(), path))
+        })
+        .collect::<Vec<_>>();
+    rows.sort_by(|left, right| left.0.cmp(&right.0));
+    let (_, path) = rows.pop()?;
+    Some((path.clone(), format!("newest reading's task in {path}")))
 }
 
 enum PreparedTarget {
@@ -577,6 +870,23 @@ pub(super) fn finish_create_intake(
     expected_source_pointer: Option<&str>,
     book_birth: Option<&crate::native::books::BookBirthRequest>,
 ) -> Result<()> {
+    let outcome = finish_create_intake_outcome(
+        config,
+        plan,
+        keep_reason,
+        expected_source_pointer,
+        book_birth,
+    );
+    super::intake::print_outcome(config, plan, outcome)
+}
+
+fn finish_create_intake_outcome(
+    config: &Config,
+    plan: &TargetPlan,
+    keep_reason: Option<&str>,
+    expected_source_pointer: Option<&str>,
+    book_birth: Option<&crate::native::books::BookBirthRequest>,
+) -> super::intake::IntakeOutcome {
     let unit = match &plan.workflow {
         TargetWorkflow::Intake {
             library_destination,
@@ -589,11 +899,13 @@ pub(super) fn finish_create_intake(
         },
         TargetWorkflow::External => {
             print_next_step(plan);
-            return Ok(());
+            return super::intake::IntakeOutcome::Kept {
+                why: "PDF is outside the Highlights library".to_string(),
+            };
         }
     };
     let progress = |line: &str| eprintln!("{line}");
-    let outcome = super::intake::finish_intake(
+    super::intake::finish_intake(
         config,
         unit,
         super::intake::IntakeRequest {
@@ -606,8 +918,7 @@ pub(super) fn finish_create_intake(
             occurrence_guard: None,
             book_birth: book_birth.cloned(),
         },
-    );
-    super::intake::print_outcome(config, plan, outcome)
+    )
 }
 
 pub(crate) fn command() -> ClapCommand {
@@ -1065,6 +1376,7 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         html: matches.get_one::<OsString>("html").cloned(),
         include_id: matches.get_flag("include-id"),
         json: matches.get_flag("json"),
+        quiet: false,
         keep_intake_reason,
         listen: matches.get_flag("listen"),
         name: matches.get_one::<String>("name").cloned(),
@@ -3292,6 +3604,27 @@ fn create_vault_note_route(
     listen: Option<&super::listen::ListenCommand>,
     source_display: &str,
 ) -> Result<()> {
+    create_vault_note_route_with_outcome(
+        config,
+        store,
+        note,
+        scratch,
+        options,
+        listen,
+        source_display,
+    )
+    .map(|_| ())
+}
+
+fn create_vault_note_route_with_outcome(
+    config: &Config,
+    store: &mut note_snapshot::SourceStore,
+    note: note_snapshot::ClassifiedNote,
+    scratch: &mut super::ScratchDir,
+    options: &CreateOptions,
+    listen: Option<&super::listen::ListenCommand>,
+    source_display: &str,
+) -> Result<Option<super::intake::IntakeOutcome>> {
     // One clock read per capture: the snapshot date and the marker stamp
     // come from the same `BOB_NOW`-pinned read.
     let now = bob_env::current_datetime();
@@ -3368,7 +3701,8 @@ fn create_vault_note_route(
         };
         return overwrite_vault_note(
             config, snapshot, scratch, &owned, listen, &selection,
-        );
+        )
+        .map(|_| None);
     }
     let identity = DefaultTargetIdentity::SourceNote {
         source_note: source_note.clone(),
@@ -3407,6 +3741,46 @@ fn create_vault_note_route(
         ..options.clone()
     };
     let options = &owned;
+    if snapshot.note.kind == note_snapshot::NoteKind::Prose
+        && options.output.is_none()
+        && !options.quiet
+    {
+        let note_path = snapshot
+            .note
+            .canonical_path
+            .strip_prefix(&config.bob_dir)
+            .unwrap_or(&snapshot.note.canonical_path);
+        match crate::native::prose::archive_reference_text(
+            &config.bob_dir,
+            note_path,
+            snapshot.source_markdown.as_bytes(),
+            options.dry_run,
+        ) {
+            Ok(archive) => {
+                let verb = if archive.planned {
+                    "would keep"
+                } else if archive.created {
+                    "kept"
+                } else {
+                    "already kept"
+                };
+                println!(
+                    "snapshot: {verb} v{} ({})",
+                    archive.ordinal,
+                    crate::native::prose::snapshots::shown_directory(
+                        &snapshot.note.identity.vault_relative_path,
+                        &archive.id,
+                    )
+                );
+                for warning in archive.warnings {
+                    eprintln!("warning: {warning}");
+                }
+            }
+            Err(error) => eprintln!(
+                "warning: prose text was not archived before printing: {error}"
+            ),
+        }
+    }
     let author = options.author.clone().filter(|value| !value.is_empty());
     let published = options.published.clone().filter(|value| !value.is_empty());
     let summary = vault_note_summary(&snapshot);
@@ -3457,7 +3831,8 @@ fn create_vault_note_route(
     };
     if options.plain {
         emit_plain_track_fallback_warnings(&snapshot);
-        return create_markdown_plan(config, plan, scratch, options, listen);
+        return create_markdown_plan(config, plan, scratch, options, listen)
+            .map(|_| None);
     }
     create_snapshot_plan(config, plan, snapshot, scratch, options, listen)
 }
@@ -3469,7 +3844,7 @@ fn create_snapshot_plan(
     scratch: &mut super::ScratchDir,
     options: &CreateOptions,
     listen: Option<&super::listen::ListenCommand>,
-) -> Result<()> {
+) -> Result<Option<super::intake::IntakeOutcome>> {
     let asset_preparation = note_snapshot::assets::prepare(&mut snapshot)
         .map_err(CommandError::new)?;
     let stem = plan
@@ -3515,23 +3890,27 @@ fn create_snapshot_plan(
                 )
             );
         }
-        print_snapshot_plan(
-            config,
-            &plan,
-            &snapshot,
-            &asset_preparation,
-            options,
-            &Styler::detect(),
-        )?;
-        print_dry_run_snapshot_store(config, &plan, &snapshot);
-        if let Some(line) =
-            super::diagrams::dry_run_line(&snapshot.projected_markdown)
-        {
-            println!("{line}");
+        if !options.quiet {
+            print_snapshot_plan(
+                config,
+                &plan,
+                &snapshot,
+                &asset_preparation,
+                options,
+                &Styler::detect(),
+            )?;
+            print_dry_run_snapshot_store(config, &plan, &snapshot);
+            if let Some(line) =
+                super::diagrams::dry_run_line(&snapshot.projected_markdown)
+            {
+                println!("{line}");
+            }
         }
         emit_snapshot_warnings(&snapshot, &snapshot.projected_markdown, &[]);
-        println!("writes: none");
-        return Ok(());
+        if !options.quiet {
+            println!("writes: none");
+        }
+        return Ok(None);
     }
 
     if plan.target.parent().is_none() {
@@ -3620,45 +3999,65 @@ fn create_snapshot_plan(
         };
 
     let styler = Styler::detect();
-    println!("{} created note snapshot", styler.success_prefix(false));
-    print_snapshot_plan_source(&plan, &snapshot);
-    print_reread_or_renamed(&plan.target_plan(), options);
-    println!("pdf: {}", plan.target.display());
-    if let Some(audio) = &plan.audio {
-        println!("audio: {} (from {})", audio.dest.display(), audio.origin);
-    } else {
-        println!("audio: none");
+    if !options.quiet {
+        println!("{} created note snapshot", styler.success_prefix(false));
+        print_snapshot_plan_source(&plan, &snapshot);
+        print_reread_or_renamed(&plan.target_plan(), options);
+        println!("pdf: {}", plan.target.display());
+        if let Some(audio) = &plan.audio {
+            println!("audio: {} (from {})", audio.dest.display(), audio.origin);
+        } else {
+            println!("audio: none");
+        }
+        println!("title: {}", plan.title);
+        if let Some(captured) = &plan.captured {
+            println!("captured: {captured}");
+        }
+        println!("status: {}", options.status);
+        println!("parent: {}", options.parent);
+        if let Some(id) = &plan.id {
+            println!("id: {id}");
+        }
+        println!("pages: {page_count}");
     }
-    println!("title: {}", plan.title);
-    if let Some(captured) = &plan.captured {
-        println!("captured: {captured}");
-    }
-    println!("status: {}", options.status);
-    println!("parent: {}", options.parent);
-    if let Some(id) = &plan.id {
-        println!("id: {id}");
-    }
-    println!("pages: {page_count}");
-    let source_pointer =
-        persist_snapshot_store(config, &plan, &snapshot, &outcome.code_catalog);
-    print_snapshot_shown_omitted(&snapshot);
-    emit_snapshot_warnings(
+    let source_pointer = persist_snapshot_store(
+        config,
+        &plan,
         &snapshot,
-        &snapshot.projected_markdown,
-        &outcome.warnings,
+        &outcome.code_catalog,
+        options.quiet,
     );
-    super::return_links::emit_outcome(&link_outcome, &styler);
-    super::table_layout::emit_outcome(&table_outcome, &styler);
-    diagram_pass.emit(&styler);
-    finish_create_intake(
+    if !options.quiet {
+        print_snapshot_shown_omitted(&snapshot);
+    }
+    if !options.quiet {
+        emit_snapshot_warnings(
+            &snapshot,
+            &snapshot.projected_markdown,
+            &outcome.warnings,
+        );
+    }
+    if !options.quiet {
+        super::return_links::emit_outcome(&link_outcome, &styler);
+        super::table_layout::emit_outcome(&table_outcome, &styler);
+        diagram_pass.emit(&styler);
+    }
+    let intake = finish_create_intake_outcome(
         config,
         &plan.target_plan(),
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
-    )?;
-    print_earlier_snapshots(config, &snapshot, &plan.stem, false);
-    Ok(())
+    );
+    if !options.quiet {
+        super::intake::print_outcome(
+            config,
+            &plan.target_plan(),
+            intake.clone(),
+        )?;
+        print_earlier_snapshots(config, &snapshot, &plan.stem, false);
+    }
+    Ok(Some(intake))
 }
 
 fn stage_snapshot_assets(
@@ -4795,10 +5194,13 @@ fn persist_snapshot_store(
     plan: &CreatePlan,
     snapshot: &note_snapshot::SnapshotPlan,
     catalog: &super::code_catalog::CatalogOutcome,
+    quiet: bool,
 ) -> Option<String> {
     use super::stamp::TargetWorkflow;
     if matches!(plan.workflow, TargetWorkflow::External) {
-        println!("source_markdown: none (output outside the library)");
+        if !quiet {
+            println!("source_markdown: none (output outside the library)");
+        }
         return None;
     }
     let source_bytes = snapshot.projected_markdown.as_bytes();
@@ -4818,9 +5220,17 @@ fn persist_snapshot_store(
         None,
     ) {
         Some(outcome) => {
-            println!("source_markdown: {}", outcome.pointer);
-            println!("code: {}", super::source_store::code_summary(catalog));
-            println!("links: {}", super::source_store::link_summary(catalog));
+            if !quiet {
+                println!("source_markdown: {}", outcome.pointer);
+                println!(
+                    "code: {}",
+                    super::source_store::code_summary(catalog)
+                );
+                println!(
+                    "links: {}",
+                    super::source_store::link_summary(catalog)
+                );
+            }
             Some(outcome.pointer)
         }
         None => {
@@ -4835,7 +5245,9 @@ fn persist_snapshot_store(
                     &plan.stem,
                     source_bytes,
                 );
-                println!("source_markdown: {pointer}");
+                if !quiet {
+                    println!("source_markdown: {pointer}");
+                }
             }
             None
         }
@@ -7581,6 +7993,7 @@ mod tests {
             html: None,
             include_id: false,
             json: false,
+            quiet: false,
             keep_intake_reason: None,
             listen: false,
             name: None,

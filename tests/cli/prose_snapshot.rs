@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
 const NOTE: &str = "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nOne two three.\n";
+const READING_NOTE: &str = "---\nparent: [[sase]]\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nOne two three.\n";
 const IGNORE: &str = "*\n!.gitignore\n!.gitattributes\n!*/\n!*.md\n*.tmp\n";
 const IGNORE_RULE: &str = "!/.bob/prose-snapshots/**/*.json";
 const ATTRIBUTES: &str = "* text=auto eol=lf\n";
@@ -26,6 +27,108 @@ fn fixture(note: &str) -> Fixture {
     fs::create_dir_all(&vault).expect("create vault");
     write_file(&vault.join("post.md"), note);
     Fixture { temp, vault }
+}
+
+fn reading_fixture(note: &str) -> Fixture {
+    let fixture = fixture(note);
+    write_file(
+        &fixture.vault.join("sase.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# SASE\n",
+    );
+    fixture
+}
+
+fn reading_snapshot(fixture: &Fixture, args: &[&str]) -> Command {
+    let mut command = prose(fixture, &["snapshot", "post", "-f", "json"]);
+    command
+        .args(args)
+        .env("HOME", fixture.temp.path().join("home"))
+        .env("XDG_STATE_HOME", fixture.temp.path().join("state"))
+        .env("XDG_CACHE_HOME", fixture.temp.path().join("cache"));
+    command
+}
+
+fn write_snapshot_renderer_stubs(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let pandoc = dir.join("fake-snapshot-pandoc.sh");
+    write_executable(
+        &pandoc,
+        r##"#!/bin/sh
+out=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then out="$arg"; fi
+  prev="$arg"
+done
+cp projected.md "$FAKE_PANDOC_CAPTURE"
+if [ -n "$FAKE_NOTE_RENAME_TO" ]; then
+  mv "$FAKE_NOTE_PATH" "$FAKE_NOTE_RENAME_TO"
+fi
+printf '\\documentclass{article}\\begin{document}Hi\\end{document}\n' > "$out"
+"##,
+    );
+    let xelatex = dir.join("fake-snapshot-xelatex.sh");
+    write_executable(
+        &xelatex,
+        r##"#!/bin/sh
+cp "$FAKE_XELATEX_PDF" note.pdf
+printf 'fake log\\n' > note.log
+"##,
+    );
+    let pdf = dir.join("fake.pdf");
+    write_bare_pdf(&pdf);
+    (pandoc, xelatex, pdf)
+}
+
+fn write_bare_pdf(path: &Path) {
+    use lopdf::{dictionary, Document, Object, Stream};
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("create fake PDF parent");
+    }
+    let mut doc = Document::with_version("1.4");
+    let pages_id = doc.new_object_id();
+    let content_id = doc.add_object(Stream::new(dictionary! {}, Vec::new()));
+    let page_id = doc.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "MediaBox" => vec![
+            Object::Integer(0),
+            Object::Integer(0),
+            Object::Integer(612),
+            Object::Integer(792),
+        ],
+        "Contents" => content_id,
+    });
+    doc.set_object(
+        pages_id,
+        dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![Object::Reference(page_id)],
+            "Count" => 1,
+        },
+    );
+    let catalog_id = doc.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    doc.trailer.set("Root", catalog_id);
+    doc.save(path).expect("write fake renderer PDF");
+}
+
+fn seed_filed_reading(fixture: &Fixture, stem: &str) {
+    let pdf = fixture.vault.join(format!("lib/notes/{stem}.pdf"));
+    write_bare_pdf(&pdf);
+    write_file(
+        &fixture.vault.join("sase.md"),
+        &format!(
+            "---\ntype: \"[[area]]\"\n---\n\n# SASE\n\n- [ ] #task #ref [[ref/notes/{stem}]] [created:: 2026-12-13] ^ref-{stem}\n"
+        ),
+    );
+    write_file(
+        &fixture.vault.join(format!("ref/notes/{stem}.md")),
+        &format!(
+            "---\ntype: \"[[ref]]\"\nid: {stem}\ntitle: Draft\nstatus: ready\nsource_note: \"[[post]]\"\nsource_pdf: lib/notes/{stem}.pdf\nparent: \"[[sase]]\"\ncaptured: 2026-12-13T19:00:00-0500\n---\n\n# Draft\n"
+        ),
+    );
 }
 
 /// A committed vault whose Git rules are the ones given.
@@ -283,12 +386,7 @@ fn refusals_write_nothing() {
     );
     write_file(&fixture.vault.join("_conflicts/post.host.md"), NOTE);
     let sha = digest(NOTE.as_bytes());
-    let cases: [(&[&str], &str, &str); 6] = [
-        (
-            &["post", "-w"],
-            "reading-unavailable",
-            "aren't available yet",
-        ),
+    let cases: [(&[&str], &str, &str); 5] = [
         (&["work", "-m", "-w"], "not-prose", "bob prose adopt work"),
         (
             &["post", "-m", "-w", "-e", &"0".repeat(64)],
@@ -460,6 +558,222 @@ fn two_processes_at_once_keep_one_version() {
     }
     assert_eq!(written, 1);
     assert_eq!(versions(&fixture.vault).len(), 1);
+}
+
+#[test]
+fn reading_preview_uses_the_normal_parent_and_writes_nothing() {
+    let fixture = reading_fixture(READING_NOTE);
+    let output = run(&mut reading_snapshot(&fixture, &[]));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["reading"]["state"], "would_file", "{value}");
+    assert_eq!(value["version"]["ordinal"], 1);
+    assert_eq!(value["version"]["id"], Value::Null);
+    assert!(!fixture.vault.join(".bob").exists());
+    assert!(!fixture.vault.join("xlib").exists());
+    assert!(!fixture.vault.join("ref").exists());
+}
+
+#[test]
+fn failed_reading_copy_can_retry_the_archived_bytes_after_the_note_moves() {
+    let fixture = reading_fixture(READING_NOTE);
+    let archived = run(&mut reading_snapshot(&fixture, &["-m", "-w"]));
+    assert_success(&archived);
+    let archived = report(&archived);
+    let id = archived["version"]["id"].as_str().unwrap().to_string();
+    let original = versions(&fixture.vault).pop().unwrap();
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let failed_capture = fixture.temp.path().join("failed-projected.md");
+
+    let failed = run(reading_snapshot(&fixture, &["-s", "v1", "-w"])
+        .env("BOB_PANDOC_COMMAND", &pandoc)
+        .env("BOB_XELATEX_COMMAND", "/missing/bob-test-xelatex")
+        .env("FAKE_PANDOC_CAPTURE", &failed_capture)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert_eq!(failed.status.code(), Some(1), "{}", format_output(&failed));
+    let failed = report(&failed);
+    assert_eq!(failed["version"]["id"], id);
+    assert_eq!(failed["reading"]["state"], "failed", "{failed}");
+    assert_eq!(failed["reading"]["error"]["code"], "reading_copy_failed");
+    assert_eq!(
+        fs::read(original.join("original.md")).unwrap(),
+        READING_NOTE.as_bytes()
+    );
+
+    let captured = fixture.temp.path().join("captured-projected.md");
+    let moved_note = fixture.vault.join("post-renamed.md");
+    let retried = run(reading_snapshot(&fixture, &["-s", "v1", "-w"])
+        .env("BOB_PANDOC_COMMAND", pandoc)
+        .env("BOB_XELATEX_COMMAND", xelatex)
+        .env("FAKE_XELATEX_PDF", pdf)
+        .env("FAKE_PANDOC_CAPTURE", &captured)
+        .env("FAKE_NOTE_PATH", fixture.vault.join("post.md"))
+        .env("FAKE_NOTE_RENAME_TO", &moved_note)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert_success(&retried);
+    let retried = report(&retried);
+    assert_eq!(retried["reading"]["state"], "queued", "{retried}");
+    assert_eq!(fs::read(&moved_note).unwrap(), READING_NOTE.as_bytes());
+    let rendered = fs::read_to_string(captured).unwrap();
+    assert!(
+        rendered.contains("One two three"),
+        "renderer must receive archived bytes:\n{rendered}"
+    );
+    assert_eq!(
+        fs::read(original.join("original.md")).unwrap(),
+        READING_NOTE.as_bytes()
+    );
+}
+
+#[test]
+fn markdown_only_first_does_not_consume_a_same_day_reading_name() {
+    let fixture = reading_fixture(READING_NOTE);
+    seed_filed_reading(&fixture, "post_261213");
+    let markdown = run(&mut reading_snapshot(&fixture, &["-m", "-w"]));
+    assert_success(&markdown);
+    assert_eq!(report(&markdown)["reading"]["state"], "skipped");
+
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let captured = fixture.temp.path().join("captured-projected.md");
+    let render_env = |mut command: Command| {
+        command
+            .env("BOB_PANDOC_COMMAND", &pandoc)
+            .env("BOB_XELATEX_COMMAND", &xelatex)
+            .env("FAKE_XELATEX_PDF", &pdf)
+            .env("FAKE_PANDOC_CAPTURE", &captured)
+            .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0");
+        command
+    };
+
+    write_file(
+        &fixture.vault.join("post.md"),
+        &READING_NOTE.replace("One two three.", "Four five six."),
+    );
+    let first = run(&mut render_env(reading_snapshot(&fixture, &["-w"])));
+    assert_success(&first);
+    assert_eq!(report(&first)["version"]["ordinal"], 3);
+    assert_eq!(report(&first)["reading"]["state"], "queued");
+    assert!(fixture.vault.join("lib/notes/post_261213.pdf").is_file());
+    assert!(fixture
+        .vault
+        .join("xlib/notes/post_261213__v2.pdf")
+        .is_file());
+
+    write_file(
+        &fixture.vault.join("post.md"),
+        &READING_NOTE.replace("One two three.", "Seven eight nine."),
+    );
+    let second = run(&mut reading_snapshot(&fixture, &["-m", "-w"]));
+    assert_success(&second);
+    assert_eq!(report(&second)["version"]["ordinal"], 4);
+    assert_eq!(report(&second)["reading"]["state"], "skipped");
+
+    let versions = versions(&fixture.vault);
+    assert_eq!(versions.len(), 3);
+    let modes = versions
+        .iter()
+        .map(|directory| {
+            let manifest: Value = serde_json::from_slice(
+                &fs::read(directory.join("snapshot.json")).unwrap(),
+            )
+            .unwrap();
+            manifest["mode"].as_str().unwrap().to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(modes, ["markdown_only", "reading", "markdown_only"]);
+}
+
+#[test]
+fn plain_ref_create_archives_prose_before_rendering() {
+    let fixture = reading_fixture(READING_NOTE);
+    let output = run(bob_command()
+        .arg("ref")
+        .arg("create")
+        .arg("[[post]]")
+        .arg("-P")
+        .arg("sase")
+        .arg("-b")
+        .arg(&fixture.vault)
+        .env("BOB_DIR", &fixture.vault)
+        .env("BOB_NOW", NOW)
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc")
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    assert!(
+        stdout(&output).contains("snapshot: kept v1"),
+        "{}",
+        format_output(&output)
+    );
+    let directory = versions(&fixture.vault).pop().expect("archived prose");
+    assert_eq!(
+        fs::read(directory.join("original.md")).unwrap(),
+        READING_NOTE.as_bytes()
+    );
+    let manifest: Value = serde_json::from_slice(
+        &fs::read(directory.join("snapshot.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(manifest["mode"], "reading");
+}
+
+#[test]
+fn new_same_day_version_rereads_stick_to_the_latest_task_home() {
+    let source = READING_NOTE.replace("[[sase]]", "[[other]]");
+    let fixture = reading_fixture(&source);
+    write_file(
+        &fixture.vault.join("other.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Other\n",
+    );
+    seed_filed_reading(&fixture, "post_261213");
+    let indexed = bob_command()
+        .args(["ref", "list", "-f", "json", "-b"])
+        .arg(&fixture.vault)
+        .output()
+        .expect("index the seed reading");
+    assert_success(&indexed);
+    assert!(
+        stdout(&indexed).contains("sase.md"),
+        "seed reading should resolve its task home:\n{}",
+        stdout(&indexed)
+    );
+    write_file(
+        &fixture.vault.join("post.md"),
+        &source.replace("One two three.", "Four five six."),
+    );
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let output = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", pandoc)
+        .env("BOB_XELATEX_COMMAND", xelatex)
+        .env("FAKE_XELATEX_PDF", pdf)
+        .env(
+            "FAKE_PANDOC_CAPTURE",
+            fixture.temp.path().join("projected.md"),
+        )
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["version"]["ordinal"], 2);
+    assert_eq!(value["reading"]["state"], "queued", "{value}");
+    let queued_pdf = fixture.vault.join("xlib/notes/post_261213__v2.pdf");
+    assert!(queued_pdf.is_file(), "{}", format_output(&output));
+
+    let marker = bob_command()
+        .arg("highlights")
+        .arg("marker")
+        .arg(&queued_pdf)
+        .arg("-b")
+        .arg(&fixture.vault)
+        .output()
+        .expect("read the reread marker");
+    assert_success(&marker);
+    assert!(
+        stdout(&marker).contains("- parent: sase\n"),
+        "sticky task home should win over the live note's parent:\n{}",
+        stdout(&marker)
+    );
 }
 
 fn recover(fixture: &Fixture, args: &[&str]) -> Command {
@@ -694,16 +1008,21 @@ fn recover_on_a_shallow_clone_leaves_old_copies_unmatched() {
 }
 
 #[test]
-fn recover_cannot_combine_with_markdown_only() {
+fn recover_cannot_combine_with_snapshot_write_options() {
     let fixture = fixture(NOTE);
-    let output = run(&mut prose(
-        &fixture,
-        &["snapshot", "post", "-r", "-m", "-f", "json"],
-    ));
-    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
-    let err = format!("{}{}", stdout(&output), stderr(&output));
-    assert!(
-        err.contains("cannot be used with") || err.contains("cannot be used"),
-        "{err}"
-    );
+    for args in [
+        &["snapshot", "post", "-r", "-m", "-f", "json"][..],
+        &["snapshot", "post", "-r", "-a", "-f", "json"][..],
+        &["snapshot", "post", "-r", "-P", "sase", "-f", "json"][..],
+        &["snapshot", "post", "-r", "-s", "v1", "-f", "json"][..],
+    ] {
+        let output = run(&mut prose(&fixture, args));
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let err = format!("{}{}", stdout(&output), stderr(&output));
+        assert!(
+            err.contains("cannot be used with")
+                || err.contains("cannot be used"),
+            "{err}"
+        );
+    }
 }

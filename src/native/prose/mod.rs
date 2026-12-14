@@ -25,6 +25,8 @@ mod section_model;
 mod sections;
 mod snapshot_write;
 pub(crate) mod snapshots;
+
+pub(crate) use snapshot_write::archive_reference_text;
 mod summary;
 mod vault;
 mod verify;

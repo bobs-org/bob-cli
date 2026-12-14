@@ -80,6 +80,12 @@ PDF, before the dry-run report. A web article, including `--html`, launches
 the browser and loads the page, then skips image localization and the PDF
 write. For an offline link preview, use `bob capture --dry-run '<URL> @<route>'`.
 
+When the target is a prose note, `bob ref create` archives its exact source
+bytes in `.bob/prose-snapshots/` before rendering. Dry runs say which version
+would be archived. An archive failure is reported as a warning and does not
+stop PDF creation; an output path outside the Highlights library skips the
+archive.
+
 The reading queue is derived from notes under `ref/`. A pending capture job or
 an intake PDF under `xlib/` does not appear in `ref list` until a scan creates
 its note; successful `bob ref create` calls file the note inline by default.

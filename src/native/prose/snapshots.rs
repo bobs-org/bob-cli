@@ -81,6 +81,8 @@ pub(crate) struct SnapshotVersion {
     #[serde(skip)]
     sha256: Option<String>,
     #[serde(skip)]
+    pub(crate) host: Option<String>,
+    #[serde(skip)]
     note: Option<String>,
     #[serde(skip)]
     pub(crate) bytes: Option<Vec<u8>>,
@@ -89,6 +91,10 @@ pub(crate) struct SnapshotVersion {
 }
 
 impl SnapshotVersion {
+    pub(crate) fn sha256(&self) -> Option<&str> {
+        self.sha256.as_deref()
+    }
+
     /// Whether this kept version's text is exactly the text with this digest.
     /// A damaged version matches nothing.
     pub(crate) fn holds(&self, sha256: &str) -> bool {
@@ -239,6 +245,41 @@ pub(crate) fn lock_note(
     note: &str,
 ) -> Result<SnapshotLock, LockError> {
     lock_note_waiting(bob_dir, note, LOCK_WAIT)
+}
+
+/// Keep only one reading-copy render active for a version on this host.
+/// This lock lives in bob-cli's machine-local state, never in the synced
+/// write-once archive.
+pub(crate) fn lock_reading(
+    bob_dir: &Path,
+    note: &str,
+    id: &str,
+) -> Result<SnapshotLock, LockError> {
+    let vault = bob_dir.canonicalize().map_err(|error| {
+        LockError::Failed(format!("resolve vault for reading lock: {error}"))
+    })?;
+    let identity = format!("{}\0{note}\0{id}", vault.display());
+    let digest = hex::encode(Sha256::digest(identity.as_bytes()));
+    let directory =
+        crate::native::env::bob_cli_state_dir().join("prose-snapshot-readings");
+    let file = crate::native::env::create_state_lock_file(
+        &directory,
+        &format!("{digest}.lock"),
+    )
+    .map_err(|error| {
+        LockError::Failed(format!("open reading-copy lock: {error}"))
+    })?;
+    match file.try_lock_exclusive() {
+        Ok(()) => Ok(SnapshotLock { _file: file }),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(LockError::Busy(format!(
+                "reading copy for {id} is already being made on this host"
+            )))
+        }
+        Err(error) => Err(LockError::Failed(format!(
+            "lock reading copy for {id}: {error}"
+        ))),
+    }
 }
 
 fn lock_note_waiting(
@@ -695,6 +736,7 @@ fn stored_from_manifest(
             readings: Vec::new(),
             reference: None,
             sha256: Some(manifest.sha256.clone()),
+            host: Some(manifest.host.clone()),
             note: Some(manifest.note.clone()),
             bytes: Some(bytes.to_vec()),
             is_snapshot: true,
@@ -902,18 +944,28 @@ fn read_version_directory(directory: &Path) -> Option<StoredVersion> {
         .ok()
         .and_then(|raw| serde_json::from_slice::<SnapshotManifest>(&raw).ok());
     let folder_fallback = manifest.is_none();
-    let (captured, label, words, mode, note, note_created, expected) =
+    let (captured, label, words, mode, host, note, note_created, expected) =
         match manifest {
             Some(manifest) => (
                 manifest.captured,
                 manifest.label,
                 Some(manifest.words),
                 Some(manifest.mode),
+                Some(manifest.host),
                 Some(manifest.note),
                 manifest.note_created,
                 Some(manifest.sha256),
             ),
-            None => (captured_from_id(&id), None, None, None, None, None, None),
+            None => (
+                captured_from_id(&id),
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         };
     let sha = bytes.as_deref().map(sha256_hex);
     let expected_path_hash = id.rsplit_once("--").map(|(_, hash)| hash);
@@ -942,6 +994,7 @@ fn read_version_directory(directory: &Path) -> Option<StoredVersion> {
         readings: Vec::new(),
         reference: None,
         sha256: if text == TextState::Kept { sha } else { None },
+        host,
         note: note.or_else(|| Some(note_entry_stem(directory))),
         bytes: if text == TextState::Kept { bytes } else { None },
         is_snapshot: true,
@@ -975,6 +1028,7 @@ fn inferred_damaged_row(note_stem: &str, id: &str) -> SnapshotVersion {
         readings: Vec::new(),
         reference: None,
         sha256: None,
+        host: None,
         note: Some(note_stem.to_string()),
         bytes: None,
         is_snapshot: true,
@@ -1149,6 +1203,7 @@ fn combine_history(
         readings: Vec::new(),
         reference: Some(reading.path.clone()),
         sha256: reading.sha256,
+        host: None,
         note: None,
         bytes: None,
         is_snapshot: false,

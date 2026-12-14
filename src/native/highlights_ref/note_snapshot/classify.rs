@@ -260,6 +260,14 @@ impl<L: SourceLoader> SourceStore<L> {
         &self.loader
     }
 
+    /// Seed the canonical root source with bytes that have already been
+    /// archived. Projection then reads those frozen bytes through the same
+    /// cache as every other source, even if the live note changes mid-render.
+    pub(crate) fn seed_canonical(&mut self, canonical: &Path, bytes: &[u8]) {
+        self.cache
+            .insert(canonical.to_path_buf(), Ok(Arc::<[u8]>::from(bytes)));
+    }
+
     /// Note helpers over this store's vault root.
     pub(crate) fn vault_notes(&self) -> VaultNotes {
         VaultNotes::new(self.vault_root.clone(), self.vault_name.clone())

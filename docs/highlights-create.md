@@ -108,6 +108,11 @@ the masthead with no generated Content heading. Markdown footnotes print as
 real footnotes: named labels, repeated references, a reference with no
 definition, inline `^[…]` notes, and labels that stay literal inside code.
 
+When `bob ref create` prints a prose note, it first archives the exact source
+bytes in `.bob/prose-snapshots/` as a reading-mode version. A dry run reports
+which version it would keep. If archiving fails, create warns and continues
+with the PDF; `-o` outside the Highlights library skips the archive.
+
 By default, closed tasks are summarized as omitted and managed schedule/work
 logs are condensed. `-C/--closed` restores closed tasks in an appendix and full
 logs. Blocked `[?]` tasks with open dependencies, a `#prj_is_blocked` project,

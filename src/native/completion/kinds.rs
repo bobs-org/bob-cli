@@ -253,6 +253,16 @@ const TABLE: &[Entry] = &[
         kind: Kind::ProseNote,
     },
     Entry {
+        path: &["prose", "snapshot"],
+        arg: "parent",
+        kind: Kind::ReparentParent,
+    },
+    Entry {
+        path: &["prose", "snapshot"],
+        arg: "snapshot",
+        kind: Kind::ProseSnapshotVersion,
+    },
+    Entry {
         path: &["prose", "snapshots"],
         arg: "note",
         kind: Kind::ProseNote,

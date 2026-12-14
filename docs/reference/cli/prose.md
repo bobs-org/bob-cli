@@ -11,7 +11,7 @@ Format, inspect, extract, and inline prose notes
 ```text title="bob prose --help"
 Format, inspect, extract, and inline prose notes (frontmatter type: "[[prose]]").
 
-Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. `cues` shows the beats an album feeds a note, in story order. `snapshot` keeps a note's exact text as a version, `snapshots` reads that history, and `diff` compares versions by section. Bare `bob prose` runs the read-only `list` command.
+Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. `cues` shows the beats an album feeds a note, in story order. `snapshot` keeps a note's exact text as a version and prints a Highlights reading copy from those bytes; `snapshots` reads that history, and `diff` compares versions by section. Bare `bob prose` runs the read-only `list` command.
 
 Usage: bob prose [OPTIONS]
        bob prose <COMMAND>
@@ -51,7 +51,10 @@ Examples:
   bob prose inline job_2026_why_i_left_google    Preview inlining it
   bob prose format blog                         Format one prose note
   bob prose outline blog                        Numbered outline with word counts
-  bob prose snapshot blog -m -w                 Keep the note's text as a version
+  bob prose snapshot blog                       Preview keeping and printing a reading copy
+  bob prose snapshot blog -w                    Keep and print the text
+  bob prose snapshot blog -m -w                 Keep the text only
+  bob prose snapshot blog -r                    Preview recovery from vault Git
 
 See docs/prose.md for the rules and JSON contract.
 ```

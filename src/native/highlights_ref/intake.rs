@@ -182,7 +182,7 @@ pub(super) struct IntakeRequest<'a> {
     pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum IntakeOutcome {
     Ingested {
         pdf: PathBuf,

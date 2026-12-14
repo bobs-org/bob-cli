@@ -70,11 +70,12 @@ pub(crate) fn build_cli() -> ClapCommand {
              heading section into a prose note, and `inline` folds it back through its \
              unique link stub. Both preview before writing. `cues` shows the beats an album \
              feeds a note, in story order. `snapshot` keeps a note's exact text as \
-             a version, `snapshots` reads that history, and `diff` compares versions \
-             by section. Bare `bob prose` runs the read-only `list` command.",
+             a version and prints a Highlights reading copy from those bytes; \
+             `snapshots` reads that history, and `diff` compares versions by section. \
+             Bare `bob prose` runs the read-only `list` command.",
         )
         .after_help(
-            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose diff blog                           Compare the latest version to the live note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog -m -w                 Keep the note's text as a version\n\nSee docs/prose.md for the rules and JSON contract.",
+            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose diff blog                           Compare the latest version to the live note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog                       Preview keeping and printing a reading copy\n  bob prose snapshot blog -w                    Keep and print the text\n  bob prose snapshot blog -m -w                 Keep the text only\n  bob prose snapshot blog -r                    Preview recovery from vault Git\n\nSee docs/prose.md for the rules and JSON contract.",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
@@ -283,24 +284,30 @@ fn snapshot_command() -> ClapCommand {
         .long_about(
             "Keep NOTE's exact Markdown bytes as a write-once version under \
              .bob/prose-snapshots. Bob never writes into the note. Previews by \
-             default; pass --write to keep the text. A version counts as kept only \
+             default; pass --write to keep the text. By default Bob also prints \
+             a Highlights reading copy from those archived bytes and files its \
+             reference and reading task. --markdown-only keeps just the text. \
+             A version counts as kept only \
              once it has been read back, and is then committed to vault Git when \
              vault sync isn't running. Text that the latest version already holds \
-             writes nothing and names that version. --markdown-only keeps the text \
-             with no PDF, reference note, or task; it is required until reading \
-             copies are available. --recover walks vault Git for reading copies \
-             whose text was never kept and archives each exact hash match at that \
-             copy's own time.",
+             writes nothing and names that version. Use --again to print another \
+             copy of unchanged text, --snapshot to retry a saved version, and \
+             --parent to choose the reading task's home. --recover walks vault Git \
+             for reading copies whose text was never kept and archives each exact \
+             hash match at that copy's own time.",
         )
         .after_help(
-            "Examples:\n  bob prose snapshot blog -m                         Preview the next version\n  bob prose snapshot blog -m -w                      Keep the text\n  bob prose snapshot blog -m -l \"before the cut\" -w  Keep it with a label\n  bob prose snapshot blog -r                         Preview recovering old reading copies\n  bob prose snapshots blog                           Read the history\n\nExit codes:\n  0 kept, already kept, recovered, or previewed\n  2 nothing was written: a refusal, usage error, or write failure",
+            "Examples:\n  bob prose snapshot blog                            Preview a reading copy\n  bob prose snapshot blog -w                         Keep and print the text\n  bob prose snapshot blog -m -w                      Keep Markdown only\n  bob prose snapshot blog -l \"before the cut\" -w      Label the version\n  bob prose snapshot blog -s v3 -w                   Retry a saved version\n  bob prose snapshot blog -P sase -w                 Choose the task's home\n  bob prose snapshot blog -r                         Preview recovering old reading copies\n  bob prose snapshots blog                           Read the history\n\nExit codes:\n  0 filed, queued, already complete, recovered, or previewed\n  1 the version is kept but its reading copy failed or is busy\n  2 nothing was kept: a refusal, usage error, or archive/write failure",
         )
+        .arg(snapshot_again_arg())
         .arg(bob_dir_arg())
         .arg(snapshot_expect_arg())
         .arg(format_arg())
         .arg(label_arg())
         .arg(markdown_only_arg())
+        .arg(snapshot_parent_arg())
         .arg(recover_arg())
+        .arg(snapshot_version_arg())
         .arg(snapshot_write_arg())
         .arg(note_arg(false))
 }
@@ -426,6 +433,9 @@ fn markdown_only_arg() -> Arg {
         .short('m')
         .long("markdown-only")
         .action(ArgAction::SetTrue)
+        .conflicts_with("again")
+        .conflicts_with("parent")
+        .conflicts_with("snapshot")
         .help("Keep the text only: no PDF, reference note, or task")
         .conflicts_with("recover")
 }
@@ -436,7 +446,14 @@ fn recover_arg() -> Arg {
         .long("recover")
         .action(ArgAction::SetTrue)
         .help("Keep git bytes that match reading copies with no saved text")
-        .conflicts_with_all(["expect", "label", "markdown-only"])
+        .conflicts_with_all([
+            "again",
+            "expect",
+            "label",
+            "markdown-only",
+            "parent",
+            "snapshot",
+        ])
 }
 
 fn diff_stdin_arg() -> Arg {
@@ -445,6 +462,32 @@ fn diff_stdin_arg() -> Arg {
         .long("stdin")
         .action(ArgAction::SetTrue)
         .help("Compare FROM against this buffer instead of the saved note")
+}
+
+fn snapshot_again_arg() -> Arg {
+    Arg::new("again")
+        .short('a')
+        .long("again")
+        .action(ArgAction::SetTrue)
+        .help("Print another reading copy when the text is unchanged")
+}
+
+fn snapshot_parent_arg() -> Arg {
+    Arg::new("parent")
+        .short('P')
+        .long("parent")
+        .value_name("NOTE")
+        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+        .help("Choose the area or project that owns the reading task")
+}
+
+fn snapshot_version_arg() -> Arg {
+    Arg::new("snapshot")
+        .short('s')
+        .long("snapshot")
+        .value_name("VERSION")
+        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+        .help("Print a version already kept; useful for retry")
 }
 
 fn snapshot_write_arg() -> Arg {
@@ -955,6 +998,9 @@ fn run_snapshot(matches: &ArgMatches) -> i32 {
             .expect("snapshot requires NOTE"),
         label: matches.get_one::<String>("label").map(String::as_str),
         markdown_only: matches.get_flag("markdown-only"),
+        again: matches.get_flag("again"),
+        parent: matches.get_one::<String>("parent").map(String::as_str),
+        snapshot: matches.get_one::<String>("snapshot").map(String::as_str),
         expect: matches.get_one::<String>("expect").map(String::as_str),
         write: matches.get_flag("write"),
         json: output_format(matches) == OutputFormat::Json,

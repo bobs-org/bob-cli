@@ -31,9 +31,109 @@ pub(super) struct Request<'a> {
     pub(super) note: &'a str,
     pub(super) label: Option<&'a str>,
     pub(super) markdown_only: bool,
+    pub(super) again: bool,
+    pub(super) parent: Option<&'a str>,
+    pub(super) snapshot: Option<&'a str>,
     pub(super) expect: Option<&'a str>,
     pub(super) write: bool,
     pub(super) json: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReferenceArchive {
+    pub(crate) id: String,
+    pub(crate) ordinal: usize,
+    pub(crate) created: bool,
+    pub(crate) planned: bool,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Keep the exact prose bytes when a plain reference create is about to
+/// print them. This is best-effort for that route: callers may warn and
+/// continue with PDF creation if archiving fails.
+pub(crate) fn archive_reference_text(
+    bob_dir: &Path,
+    note_path: &Path,
+    bytes: &[u8],
+    dry_run: bool,
+) -> Result<ReferenceArchive, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|error| format!("prose source is not UTF-8: {error}"))?;
+    if !super::is_prose_note(note_path, text) {
+        return Err(format!("{} is not a prose note", note_path.display()));
+    }
+    let shown = note_path.to_string_lossy().replace('\\', "/");
+    let lock = if dry_run {
+        None
+    } else {
+        Some(
+            snapshots::lock_note(bob_dir, &shown)
+                .map_err(|error| error.to_string())?,
+        )
+    };
+    let history = snapshots::scan_note(bob_dir, note_path, text)?;
+    let rows = history.rows();
+    let latest = rows.iter().rev().find(|row| row.is_snapshot);
+    if let Some(latest) =
+        latest.filter(|row| row.holds(&hex::encode(Sha256::digest(bytes))))
+    {
+        return Ok(ReferenceArchive {
+            id: latest.id.clone(),
+            ordinal: latest.ordinal,
+            created: false,
+            planned: false,
+            warnings: Vec::new(),
+        });
+    }
+
+    let words = outline::document_words(&scan::classify(text));
+    let manifest = snapshots::new_manifest(
+        note_path,
+        snapshots::note_created(text),
+        snapshots::captured_now(),
+        None,
+        words,
+        snapshots::host_name(),
+        SnapshotMode::Reading,
+        bytes,
+    );
+    let rows = history.rows_with(&manifest, bytes);
+    let ordinal = rows
+        .iter()
+        .find(|row| row.id == manifest.id)
+        .map(|row| row.ordinal)
+        .unwrap_or(0);
+    if dry_run {
+        return Ok(ReferenceArchive {
+            id: manifest.id,
+            ordinal,
+            created: false,
+            planned: true,
+            warnings: Vec::new(),
+        });
+    }
+
+    let published = snapshots::publish(bob_dir, &manifest, bytes)?;
+    drop(lock);
+    let mut warnings = Vec::new();
+    let git = VaultGit::inspect(bob_dir, &mut warnings);
+    let sync = git.commit_version(
+        &published.directory,
+        &commit_message(note_path, ordinal),
+        &mut warnings,
+    );
+    if sync == SyncState::Pending {
+        warnings.push(
+            "the next vault sync will commit this prose snapshot".to_string(),
+        );
+    }
+    Ok(ReferenceArchive {
+        id: manifest.id,
+        ordinal,
+        created: published.created,
+        planned: false,
+        warnings,
+    })
 }
 
 /// The one JSON shape for previews, writes and refusals.
@@ -138,13 +238,13 @@ struct Frozen {
 
 pub(super) fn run(request: &Request<'_>) -> i32 {
     match keep(request) {
-        Ok(report) => {
+        Ok((report, exit_code)) => {
             if request.json {
                 print_json(&report);
             } else {
                 print_human(&report, &Styler::detect());
             }
-            0
+            exit_code
         }
         Err(failure) => {
             if request.json {
@@ -167,22 +267,10 @@ pub(super) fn run(request: &Request<'_>) -> i32 {
     }
 }
 
-fn keep(request: &Request<'_>) -> Result<Report, Failure> {
-    if !request.markdown_only {
-        return Err(refuse(
-            None,
-            "reading-unavailable",
-            "reading copies aren't available yet; pass -m/--markdown-only to \
-             keep the text alone",
-        ));
-    }
+fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
     let label = one_line_label(request.label)?;
     let frozen = freeze(request)?;
-    // Git is looked at only after the text is safe: it never delays "kept".
     let mut warnings = Vec::new();
-
-    // A preview reads the history; a write holds the note's store so that
-    // "is this the latest text?" and publishing are one step.
     let lock = if request.write {
         Some(
             snapshots::lock_note(request.bob_dir, &frozen.shown).map_err(
@@ -206,8 +294,60 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
     .map_err(|message| {
         refuse(Some(&frozen.shown), "history-unreadable", message)
     })?;
-
     let rows = history.rows();
+
+    if let Some(id) = request.snapshot {
+        let version = rows
+            .iter()
+            .filter(|row| row.is_snapshot)
+            .rev()
+            .find(|row| {
+                id == "latest"
+                    || row.id == id
+                    || id == format!("v{}", row.ordinal)
+            })
+            .cloned()
+            .ok_or_else(|| {
+                refuse(
+                    Some(&frozen.shown),
+                    "snapshot-not-found",
+                    format!("no kept prose snapshot {id} for {}", frozen.shown),
+                )
+            })?;
+        if version.text != snapshots::TextState::Kept {
+            return Err(refuse(
+                Some(&frozen.shown),
+                "snapshot-damaged",
+                format!("prose snapshot {id} is damaged and cannot be printed"),
+            ));
+        }
+        let bytes = version.bytes.clone().ok_or_else(|| {
+            refuse(
+                Some(&frozen.shown),
+                "snapshot-damaged",
+                format!("prose snapshot {id} has no verified text"),
+            )
+        })?;
+        let selected = Frozen {
+            path: frozen.path.clone(),
+            shown: frozen.shown.clone(),
+            sha256: version
+                .sha256()
+                .map(str::to_owned)
+                .unwrap_or_else(|| hex::encode(Sha256::digest(&bytes))),
+            words: version.words.unwrap_or(frozen.words),
+            created: snapshots::note_created(
+                std::str::from_utf8(&bytes).unwrap_or_default(),
+            ),
+            bytes,
+        };
+        let summary = version_report(&rows, &version.id, &selected);
+        let report =
+            report(history.note, false, summary, SyncState::None, warnings);
+        drop(lock);
+        return finish_reading_copy(request, report, &version, &selected);
+    }
+
     let latest = rows.iter().rev().find(|row| row.is_snapshot);
     if let Some(latest) = latest.filter(|row| row.holds(&frozen.sha256)) {
         let version = version_report(&rows, &latest.id, &frozen);
@@ -219,7 +359,7 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
             ));
         }
         VaultGit::inspect(request.bob_dir, &mut warnings);
-        return Ok(report(
+        let report = report(
             history.note,
             false,
             VersionReport {
@@ -228,7 +368,13 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
             },
             SyncState::None,
             warnings,
-        ));
+        );
+        let version = latest.clone();
+        drop(lock);
+        if request.markdown_only {
+            return Ok((report, 0));
+        }
+        return finish_reading_copy(request, report, &version, &frozen);
     }
 
     let manifest = snapshots::new_manifest(
@@ -238,14 +384,18 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
         label,
         frozen.words,
         snapshots::host_name(),
-        SnapshotMode::MarkdownOnly,
+        if request.markdown_only {
+            SnapshotMode::MarkdownOnly
+        } else {
+            SnapshotMode::Reading
+        },
         &frozen.bytes,
     );
     if !request.write {
         let rows = history.rows_with(&manifest, &frozen.bytes);
         let version = version_report(&rows, &manifest.id, &frozen);
         VaultGit::inspect(request.bob_dir, &mut warnings);
-        return Ok(report(
+        let report = report(
             history.note,
             false,
             VersionReport {
@@ -255,7 +405,15 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
             },
             SyncState::None,
             warnings,
-        ));
+        );
+        if request.markdown_only {
+            return Ok((report, 0));
+        }
+        let version = rows
+            .iter()
+            .find(|row| row.id == manifest.id)
+            .expect("preview history includes the planned version");
+        return finish_reading_copy(request, report, version, &frozen);
     }
 
     let published =
@@ -281,7 +439,7 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
         &commit_message(&frozen.path, version.ordinal),
         &mut warnings,
     );
-    Ok(report(
+    let report = report(
         history.note,
         published.created,
         VersionReport {
@@ -290,7 +448,100 @@ fn keep(request: &Request<'_>) -> Result<Report, Failure> {
         },
         sync,
         warnings,
-    ))
+    );
+    if request.markdown_only {
+        return Ok((report, 0));
+    }
+    let version = rows
+        .iter()
+        .find(|row| row.id == manifest.id)
+        .expect("published history includes the version");
+    finish_reading_copy(request, report, version, &frozen)
+}
+
+fn finish_reading_copy(
+    request: &Request<'_>,
+    mut report: Report,
+    version: &SnapshotVersion,
+    frozen: &Frozen,
+) -> Result<(Report, i32), Failure> {
+    if !request.again && !version.readings.is_empty() {
+        report.reading = Some(ReadingReport {
+            state: "exists",
+            reference: version
+                .readings
+                .first()
+                .map(|reading| reading.path.clone()),
+            task: None,
+            error: None,
+        });
+        return Ok((report, 0));
+    }
+    if !request.again
+        && version.mode == Some(SnapshotMode::Reading)
+        && version.host.as_deref() != Some(snapshots::host_name().as_str())
+    {
+        report.reading = Some(ReadingReport {
+            state: "elsewhere",
+            reference: None,
+            task: None,
+            error: None,
+        });
+        return Ok((report, 0));
+    }
+
+    let _reading_lock = if request.write {
+        match snapshots::lock_reading(
+            request.bob_dir,
+            &frozen.shown,
+            &version.id,
+        ) {
+            Ok(lock) => Some(lock),
+            Err(error) => {
+                report.reading = Some(ReadingReport {
+                    state: "busy",
+                    reference: None,
+                    task: None,
+                    error: Some(Refusal {
+                        code: match error {
+                            snapshots::LockError::Busy(_) => "reading_busy",
+                            snapshots::LockError::Failed(_) => {
+                                "reading_lock_failed"
+                            }
+                        }
+                        .to_string(),
+                        message: error.to_string(),
+                    }),
+                });
+                return Ok((report, 1));
+            }
+        }
+    } else {
+        None
+    };
+
+    let result =
+        crate::native::highlights_ref::create::create_prose_reading_copy(
+            request.bob_dir,
+            &frozen.path,
+            &frozen.bytes,
+            request.parent,
+            !request.write,
+        );
+    let exit_code = match result.state {
+        "failed" | "busy" => 1,
+        _ => 0,
+    };
+    report.reading = Some(ReadingReport {
+        state: result.state,
+        reference: result.reference,
+        task: result.task,
+        error: result.error.map(|error| Refusal {
+            code: error.code,
+            message: error.message,
+        }),
+    });
+    Ok((report, exit_code))
 }
 
 fn report(
@@ -618,8 +869,43 @@ fn print_human(report: &Report, styler: &Styler) {
             styler.bold(&format!("Would keep {ordinal}"))
         ));
         lines.push(format!("  {facts}"));
-        lines.push("  Text only: no PDF, reference note or task.".to_string());
         lines.push(styler.dim("  Preview. Add -w to keep it."));
+    }
+    if let Some(reading) = &report.reading {
+        match reading.state {
+            "skipped" => lines.push(
+                "  Text only: no PDF, reference note or task.".to_string(),
+            ),
+            "would_file" => lines.push(
+                "  Preview: would print a reading copy from the kept text."
+                    .to_string(),
+            ),
+            "filed" => lines.push(format!(
+                "  Reading copy filed{}.",
+                reading
+                    .reference
+                    .as_deref()
+                    .map(|path| format!(": {path}"))
+                    .unwrap_or_default()
+            )),
+            "queued" => lines.push("  Kept · waiting to file.".to_string()),
+            "exists" => {
+                lines.push("  A reading copy already exists.".to_string())
+            }
+            "elsewhere" => {
+                lines.push("  Not here yet; another host made it.".to_string())
+            }
+            "busy" => {
+                lines.push("  Reading copy is already being made.".to_string())
+            }
+            "failed" => {
+                lines.push("  Reading copy failed; retry with -s.".to_string())
+            }
+            _ => {}
+        }
+        if let Some(error) = &reading.error {
+            lines.push(format!("  {}", error.message));
+        }
     }
     let _ = writeln!(io::stdout(), "{}", lines.join("\n"));
     let warning = Styler::detect_stderr().warning_prefix();
