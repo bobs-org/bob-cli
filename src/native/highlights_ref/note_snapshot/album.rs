@@ -21,8 +21,8 @@ use crate::native::{
         confined_album_route,
         create::render_intro,
         grouping::{
-            group_records_with_outlines, GroupingRecord, RecordGroup,
-            RecordGrouping, MISSING_SUBGROUP,
+            group_album_records, GroupingRecord, RecordGroup, RecordGrouping,
+            MISSING_SUBGROUP,
         },
         index::{tally_text, RecordNouns},
         parse_album_declaration,
@@ -30,6 +30,7 @@ use crate::native::{
             classify_member_fields, featured_field_keys,
             frontmatter_line_count, record_chrome,
         },
+        prose_story::Story,
         registry::{AlbumRegistry, DiscoveryHealth, RouteResolution},
         report::{resolved_plural, resolved_singular},
         tracks::{
@@ -273,12 +274,14 @@ pub(crate) struct AlbumEdition {
 }
 
 /// Source-derived track context retained with the album edition. The same
-/// membership planner and canonical walk order feed `bob albums sync`.
+/// membership planner and member order feed `bob albums sync`.
 #[derive(Debug, Clone)]
 pub(crate) struct AlbumTrackModel {
     pub(crate) declaration: crate::native::albums::AlbumDeclaration,
     pub(crate) record_type: RecordType,
     pub(crate) memberships: Vec<TrackMembership>,
+    /// Story order and nesting on a prose album; `None` on any other.
+    pub(crate) story: Option<Story>,
 }
 
 /// One-record edition: the full album edition plus the selected index.
@@ -557,6 +560,7 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
         &album_text,
         &album_relative,
         &album_bytes,
+        entry.prose_ready(),
         indexed,
         member_texts,
         member_sha,
@@ -686,6 +690,7 @@ fn build_edition(
     album_text: &str,
     album_relative: &Path,
     album_bytes: &[u8],
+    prose_ready: bool,
     indexed: Vec<IndexedRecord>,
     member_texts: BTreeMap<PathBuf, String>,
     member_sha: BTreeMap<PathBuf, String>,
@@ -700,20 +705,12 @@ fn build_edition(
         .iter()
         .map(GroupingRecord::from_indexed)
         .collect::<Vec<_>>();
-    let grouping = group_records_with_outlines(
+    let story = Story::of(declaration, prose_ready, &grouping_records);
+    let grouping = group_album_records(
+        declaration,
         fields,
-        declaration.index_by.as_deref(),
-        declaration.index_group_by.as_deref(),
-        &declaration.index_facets,
         &grouping_records,
-        declaration.effective_outline(
-            crate::native::albums::grouping::group_field(fields)
-                .map_or("", |field| field.key.as_str()),
-        ),
-        declaration
-            .index_group_by
-            .as_deref()
-            .and_then(|field| declaration.effective_outline(field)),
+        story.as_ref(),
     );
     let effective_group_field = declaration
         .index_group_by
@@ -735,7 +732,7 @@ fn build_edition(
         );
     // Featured fields are album-wide: Text, non-list, no suggest, longest
     // value across members at least 80 chars.
-    let featured_keys = featured_field_keys(fields, &indexed);
+    let featured_keys = featured_field_keys(fields, &indexed, story.is_some());
     // Edition order equals the `[!records]` row order.
     let ordered = edition_order(&grouping, &grouping_records);
     let nouns = RecordNouns { singular, plural };
@@ -827,6 +824,7 @@ fn build_edition(
             None,
             snapshot_date,
             stem,
+            story.is_some(),
         );
         let typed = all_typed
             .iter()
@@ -838,7 +836,9 @@ fn build_edition(
         let has_featured = typed.iter().any(|field| {
             matches!(
                 field.display,
-                FieldDisplay::Featured { .. } | FieldDisplay::FeaturedStub
+                FieldDisplay::Featured { .. }
+                    | FieldDisplay::FeaturedStub
+                    | FieldDisplay::Cue { .. }
             )
         });
         let has_body = !chrome.body_text.trim().is_empty();
@@ -941,15 +941,20 @@ fn build_edition(
         .into_iter()
         .filter(|field| !declaration.is_outline_held(&field.key))
         .collect::<Vec<_>>();
-    let track_walk_order = crate::native::albums::walk::album_walk_order(
-        declaration,
-        &grouping_records,
+    let track_order = story.as_ref().map_or_else(
+        || {
+            crate::native::albums::walk::album_walk_order(
+                declaration,
+                &grouping_records,
+            )
+        },
+        Story::paths,
     );
     let track_memberships = project_track_membership(
         declaration,
         &track_fields,
         &grouping_records,
-        &track_walk_order,
+        &track_order,
     );
 
     Ok(AlbumEdition {
@@ -969,6 +974,7 @@ fn build_edition(
             declaration: declaration.clone(),
             record_type: record_type.clone(),
             memberships: track_memberships,
+            story,
         },
         empty_groups,
         groups: edition_groups,

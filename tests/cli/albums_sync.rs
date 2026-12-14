@@ -1299,7 +1299,8 @@ fn index_group_by_heads_the_index_in_walk_order_and_is_idempotent() {
         "{album_text}"
     );
 
-    // With walk_by naming the same field, the index order is the ]n walk.
+    // With walk_by naming the same field, the index order is the ]n walk,
+    // unless a `prose:` block gives the index a story to follow.
     let index_order: Vec<String> = callout
         .iter()
         .filter_map(|line| line.split("[[zettel/").nth(1))

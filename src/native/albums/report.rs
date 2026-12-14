@@ -7,12 +7,11 @@ use serde_json::{json, Value};
 
 use super::{
     catalog::{self, AlbumCatalogRecord},
-    grouping::{
-        group_field, group_records_with_outlines, GroupingRecord, RecordGroup,
-    },
+    grouping::{group_album_records, GroupingRecord, RecordGroup},
     index::{self, IndexState},
     prose_binding::ProseBlock,
     prose_report::{self, ProseProjection},
+    prose_story::Story,
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
     tracks_sync::{self, AlbumTracksReport, TrackPlan},
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
@@ -462,20 +461,12 @@ pub(crate) fn project_album_from_folder(
     let schema_fields: &[RecordField] = record_type
         .map(|record_type| record_type.fields.as_slice())
         .unwrap_or(&[]);
-    let group_outline = group_field(schema_fields)
-        .and_then(|field| declaration.effective_outline(&field.key));
-    let index_outline = declaration
-        .index_group_by
-        .as_deref()
-        .and_then(|key| declaration.effective_outline(key));
-    let grouping = group_records_with_outlines(
+    let story = Story::of(declaration, entry.prose_ready(), &members);
+    let grouping = group_album_records(
+        declaration,
         schema_fields,
-        declaration.index_by.as_deref(),
-        declaration.index_group_by.as_deref(),
-        &declaration.index_facets,
         &members,
-        group_outline,
-        index_outline,
+        story.as_ref(),
     );
     let complete = folder_complete(folder);
     let plural = resolved_plural(declaration);
@@ -538,6 +529,7 @@ pub(crate) fn project_album_from_folder(
         &member_texts,
         vault_root,
         album_invalid || !complete,
+        story.as_ref(),
     );
     io_errors.extend(track_plan.io_errors.iter().cloned());
     let prose = prose_report::project_prose(entry, &members, vault_root);

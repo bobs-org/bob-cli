@@ -349,6 +349,7 @@ pub(crate) fn plan_update(
         &schema_edit.contents,
         folder,
         &[],
+        proposed.prose_ready(),
     );
     if index.state == IndexState::Damaged {
         let reason = index

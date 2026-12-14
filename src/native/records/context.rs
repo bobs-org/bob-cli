@@ -198,12 +198,20 @@ impl RecordContext {
         &self,
         kind: &ResolvedRecordKind,
     ) -> Option<&str> {
+        self.album_entry(kind)?.declaration.summary.as_deref()
+    }
+
+    /// Whether the kind's album is bound to a prose note it can follow.
+    pub(crate) fn prose_ready(&self, kind: &ResolvedRecordKind) -> bool {
+        self.album_entry(kind).is_some_and(AlbumEntry::prose_ready)
+    }
+
+    fn album_entry(&self, kind: &ResolvedRecordKind) -> Option<&AlbumEntry> {
         let RecordTypeSource::Album { path } = &kind.sourced.source;
         self.registry
             .albums
             .iter()
             .find(|entry| entry.declaration.path == *path)
-            .and_then(|entry| entry.declaration.summary.as_deref())
     }
 
     /// Only invalid claims, while preserving their original folders/findings.

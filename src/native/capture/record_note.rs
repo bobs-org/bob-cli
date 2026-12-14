@@ -5,7 +5,10 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 use crate::native::agent_signature::AgentSignature;
-use crate::native::albums::{parse_album_declaration, write as album_write};
+use crate::native::albums::{
+    parse_album_declaration, prose_binding::is_bound_on_disk,
+    write as album_write,
+};
 use crate::native::capture_language::record::RecordNoteIntent;
 use crate::native::capture_language::record_ref::RecordRefLink;
 use crate::native::capture_record::{
@@ -969,8 +972,13 @@ fn stage_album_index(
     let overlays = record_overlays(planner, &request.bob_dir);
     let catalog = record_context.catalog_mut();
     let folder = catalog.folder(dir);
-    let planned =
-        album_write::plan_album_write(&declaration, &before, folder, &overlays);
+    let planned = album_write::plan_album_write(
+        &declaration,
+        &before,
+        folder,
+        &overlays,
+        is_bound_on_disk(&request.bob_dir, &declaration),
+    );
     if planned.state == crate::native::albums::index::IndexState::Damaged {
         let reason = planned
             .findings

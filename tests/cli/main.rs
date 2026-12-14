@@ -3,6 +3,7 @@
 mod albums;
 mod albums_create;
 mod albums_prose;
+mod albums_story;
 mod albums_sync;
 mod albums_tidy;
 mod albums_update;

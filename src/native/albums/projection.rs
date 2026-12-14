@@ -10,6 +10,8 @@ use chrono::NaiveDate;
 
 use crate::native::{
     albums::grouping::GroupingRecord,
+    albums::prose_binding::{ORDER_FIELD, PLACEMENT_FIELD},
+    albums::prose_contract::contract_field,
     albums::{output::split_icon, walk::is_walk_or_nav_line},
     markdown::{closes_fence, fence_marker, MarkdownFence},
     records::{
@@ -45,6 +47,10 @@ pub(crate) enum FieldDisplay {
         text: String,
     },
     FeaturedStub,
+    /// The bound draft's `placement`: how the post uses this record.
+    Cue {
+        text: String,
+    },
     MetaText {
         label: String,
         text: String,
@@ -88,10 +94,12 @@ pub(crate) struct AlbumField {
 }
 
 /// Album-wide featured text fields: Text, non-list, no suggest, longest
-/// value across members at least 80 chars.
+/// value across members at least 80 chars. On a `prose` album the fields
+/// that say where a beat goes are never the record's own text.
 pub(crate) fn featured_field_keys(
     fields: &[crate::native::records::schema::RecordField],
     indexed: &[IndexedRecord],
+    prose: bool,
 ) -> Vec<String> {
     let longest: std::collections::HashMap<String, usize> = indexed
         .iter()
@@ -116,7 +124,7 @@ pub(crate) fn featured_field_keys(
                 values
             },
         );
-    featured_keys(fields, longest)
+    featured_keys(fields, longest, prose)
 }
 
 /// The same album-wide featured rule for records already projected through
@@ -124,6 +132,7 @@ pub(crate) fn featured_field_keys(
 pub(crate) fn featured_grouping_field_keys(
     fields: &[crate::native::records::schema::RecordField],
     records: &[GroupingRecord],
+    prose: bool,
 ) -> Vec<String> {
     let longest: std::collections::HashMap<String, usize> = records
         .iter()
@@ -153,12 +162,13 @@ pub(crate) fn featured_grouping_field_keys(
                 values
             },
         );
-    featured_keys(fields, longest)
+    featured_keys(fields, longest, prose)
 }
 
 fn featured_keys(
     fields: &[crate::native::records::schema::RecordField],
     longest: std::collections::HashMap<String, usize>,
+    prose: bool,
 ) -> Vec<String> {
     fields
         .iter()
@@ -166,6 +176,7 @@ fn featured_keys(
             matches!(field.kind, FieldKind::Text)
                 && !field.list
                 && !field.suggest
+                && !(prose && contract_field(&field.key).is_some())
                 && longest.get(&field.key).copied().unwrap_or_default() >= 80
         })
         .map(|field| field.key.clone())
@@ -185,7 +196,8 @@ pub(crate) fn is_stub_text(text: &str) -> bool {
 
 /// Classify one record's schema fields for display, in schema order.
 /// Skips the grouping field; `created` renders as `Added <date>` even when
-/// it is not a schema field.
+/// it is not a schema field. A `prose` album shows `placement` as its cue
+/// and leaves out `order`, which the page order already says.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn classify_member_fields(
     record: &IndexedRecord,
@@ -194,6 +206,7 @@ pub(crate) fn classify_member_fields(
     group_field: Option<&str>,
     snapshot_date: NaiveDate,
     album_stem: &str,
+    prose: bool,
 ) -> Vec<AlbumField> {
     let values: std::collections::HashMap<String, Option<Vec<String>>> = record
         .fields
@@ -217,6 +230,7 @@ pub(crate) fn classify_member_fields(
         group_field,
         snapshot_date,
         album_stem,
+        prose,
     )
 }
 
@@ -230,6 +244,7 @@ pub(crate) fn classify_grouping_member_fields(
     group_field: Option<&str>,
     snapshot_date: NaiveDate,
     album_stem: &str,
+    prose: bool,
 ) -> Vec<AlbumField> {
     let mut values = std::collections::HashMap::new();
     let mut keys = Vec::with_capacity(record.fields.len());
@@ -251,6 +266,7 @@ pub(crate) fn classify_grouping_member_fields(
         group_field,
         snapshot_date,
         album_stem,
+        prose,
     )
 }
 
@@ -264,10 +280,13 @@ fn classify_member_values(
     group_field: Option<&str>,
     snapshot_date: NaiveDate,
     album_stem: &str,
+    prose: bool,
 ) -> Vec<AlbumField> {
     let mut out = Vec::new();
     for field in fields {
-        if Some(field.key.as_str()) == group_field {
+        if Some(field.key.as_str()) == group_field
+            || (prose && field.key == ORDER_FIELD)
+        {
             continue;
         }
         if !keys.iter().any(|key| key == &field.key) {
@@ -317,6 +336,18 @@ fn classify_member_values(
         }
         match validate_literal_values(field, inputs, snapshot_date) {
             Ok(value) => {
+                if prose
+                    && field.key == PLACEMENT_FIELD
+                    && let RecordValue::Scalar(RecordScalar::Text(text)) =
+                        &value
+                {
+                    out.push(AlbumField {
+                        key: field.key.clone(),
+                        label: field.label.clone(),
+                        display: FieldDisplay::Cue { text: text.clone() },
+                    });
+                    continue;
+                }
                 if featured_keys.contains(&field.key) {
                     match &value {
                         RecordValue::Scalar(RecordScalar::Text(text)) => {

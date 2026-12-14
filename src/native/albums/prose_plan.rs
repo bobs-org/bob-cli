@@ -21,13 +21,14 @@ use super::{
         SectionHeading, HOST_FIELD, ORDER_FIELD, PLACEMENT_FIELD, ROLE_CHOICES,
         ROLE_FIELD, STATUS_CHOICES, STATUS_FIELD,
     },
+    AlbumDeclaration, OutlineStatus,
 };
 use crate::native::{
     projects::wikilink_path_target,
     prose::{heading_words, PostOutline},
     records::{
         choice_outline::ChoiceOutline,
-        schema::{FieldKind, RecordField},
+        schema::{FieldKind, RecordChoice, RecordField},
         IndexedFieldValue,
     },
 };
@@ -343,6 +344,50 @@ struct Facts<'a> {
     lead: Option<String>,
 }
 
+/// Plan one bound album. `None` when its block names no usable section field.
+pub(crate) fn plan_album(
+    declaration: &AlbumDeclaration,
+    records: &[GroupingRecord],
+    post: &PostOutline,
+) -> Option<ProsePlan> {
+    let block = declaration.prose.as_ref()?;
+    let record_type = declaration.record_type.as_ref()?;
+    let outline = section_outline(declaration, &block.section_field)?;
+    Some(build_plan(&PlanInput {
+        fields: &record_type.fields,
+        section_field: &block.section_field,
+        outline: &outline,
+        exceptions: &block.sections,
+        records,
+        post,
+    }))
+}
+
+/// The section field as a tree. A flat or held outline reads flat in
+/// declared order, as it does for walks and the index.
+fn section_outline(
+    declaration: &AlbumDeclaration,
+    key: &str,
+) -> Option<ChoiceOutline> {
+    if let Some(OutlineStatus::Outlined(outline)) =
+        declaration.outlines.get(key)
+    {
+        return Some(outline.clone());
+    }
+    let field = declaration.record_type.as_ref()?.field(key)?;
+    let FieldKind::Choices(choices) = &field.kind else {
+        return None;
+    };
+    let flat = choices
+        .iter()
+        .map(|choice| RecordChoice {
+            parent: None,
+            ..choice.clone()
+        })
+        .collect::<Vec<_>>();
+    ChoiceOutline::build(key, &flat, false).ok()
+}
+
 /// Build the plan. Input order never matters.
 pub(crate) fn build_plan(input: &PlanInput<'_>) -> ProsePlan {
     let facts = read_facts(input);
@@ -508,21 +553,18 @@ fn read_facts<'a>(input: &PlanInput<'a>) -> Vec<Facts<'a>> {
 /// text, the same rule its track pages use, then any other free text. The
 /// cue has its own place, so `placement` never counts.
 fn lead_keys(input: &PlanInput<'_>) -> Vec<String> {
-    let fields = input
-        .fields
-        .iter()
-        .filter(|field| field.key != PLACEMENT_FIELD)
-        .cloned()
-        .collect::<Vec<_>>();
-    let mut keys = featured_grouping_field_keys(&fields, input.records);
+    let mut keys =
+        featured_grouping_field_keys(input.fields, input.records, true);
     if keys.is_empty() {
         keys.extend(
-            fields
+            input
+                .fields
                 .iter()
                 .find(|field| {
                     field.kind == FieldKind::Text
                         && !field.list
                         && !field.suggest
+                        && field.key != PLACEMENT_FIELD
                 })
                 .map(|field| field.key.clone()),
         );

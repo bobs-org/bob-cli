@@ -8,15 +8,14 @@ use sha2::{Digest, Sha256};
 use super::{track_ancestors, track_link, TrackMembership};
 use crate::native::{
     albums::{
-        grouping::{
-            group_field, group_records_with_outlines, GroupingRecord,
-            RecordGrouping,
-        },
+        grouping::{group_album_records, GroupingRecord, RecordGrouping},
         index::{tally_text, RecordNouns},
         projection::{
             classify_grouping_member_fields, featured_grouping_field_keys,
             record_chrome, FieldDisplay,
         },
+        prose_binding::HOST_FIELD,
+        prose_story::{Place, Story},
         report::{resolved_plural, resolved_singular},
         walk::sanitize_walk_label,
         AlbumDeclaration,
@@ -100,11 +99,15 @@ fn render_track(
         member_texts,
         all_tracks_of_field,
         all_records,
+        None,
         &mut cache,
     )
 }
 
-/// Render a track, reusing chrome-stripped bodies from `cache`.
+/// Render a track, reusing chrome-stripped bodies from `cache`. On a prose
+/// album `story` nests each fold under its anchor on section pages;
+/// `membership` already lists its members in story order.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render_track_with_cache(
     declaration: &AlbumDeclaration,
     record_type: &RecordType,
@@ -112,6 +115,7 @@ pub(crate) fn render_track_with_cache(
     member_texts: &HashMap<String, String>,
     all_tracks_of_field: &[TrackMembership],
     all_records: &[GroupingRecord],
+    story: Option<&Story>,
     cache: &mut TrackBodyCache,
 ) -> String {
     let field = record_type
@@ -254,8 +258,11 @@ pub(crate) fn render_track_with_cache(
         inert_text(&plural)
     ));
 
-    let featured_keys =
-        featured_grouping_field_keys(&record_type.fields, all_records);
+    let featured_keys = featured_grouping_field_keys(
+        &record_type.fields,
+        all_records,
+        story.is_some(),
+    );
     let ctx = TrackRenderCtx {
         declaration,
         record_type,
@@ -266,6 +273,7 @@ pub(crate) fn render_track_with_cache(
         featured_keys: &featured_keys,
         outline,
         numbered,
+        story,
     };
     let mut counter = SectionCounter::new();
     ctx.render_own_records(membership, 0, cache, &mut out, &mut counter);
@@ -286,21 +294,7 @@ pub(crate) fn track_membership_grouping(
     fields: &[crate::native::records::schema::RecordField],
     members: &[GroupingRecord],
 ) -> RecordGrouping {
-    let group_outline = group_field(fields)
-        .and_then(|field| declaration.effective_outline(&field.key));
-    let index_outline = declaration
-        .index_group_by
-        .as_deref()
-        .and_then(|key| declaration.effective_outline(key));
-    group_records_with_outlines(
-        fields,
-        declaration.index_by.as_deref(),
-        declaration.index_group_by.as_deref(),
-        &declaration.index_facets,
-        members,
-        group_outline,
-        index_outline,
-    )
+    group_album_records(declaration, fields, members, None)
 }
 
 fn render_track_walk_line(
@@ -542,8 +536,8 @@ fn heading_at(level: usize, title: &str) -> String {
 /// Outline heading on a numbered page: prose-style number plus the N-T8
 /// escape, with the number preceding any emoji.
 ///
-/// `number` is `None` only for past-H6 bold fallbacks, which still escape
-/// their titles. Unnumbered pages never call this helper, so they stay
+/// `number` is `None` for past-H6 bold fallbacks and for records outside the
+/// draft, which still escape their titles. Unnumbered pages never call this helper, so they stay
 /// byte-identical.
 fn outline_heading(level: usize, title: &str, number: Option<&str>) -> String {
     let escaped = escape_leading_section_number(title.trim());
@@ -570,6 +564,7 @@ struct TrackRenderCtx<'a> {
     featured_keys: &'a [String],
     outline: Option<&'a ChoiceOutline>,
     numbered: bool,
+    story: Option<&'a Story>,
 }
 
 impl TrackRenderCtx<'_> {
@@ -581,8 +576,16 @@ impl TrackRenderCtx<'_> {
         out: &mut String,
         counter: &mut SectionCounter,
     ) {
+        let mut draft_ended = false;
         for member in &membership.direct_members {
-            self.render_member(member, depth, cache, out, counter);
+            let place = self.story.map_or(Place::Beat, |story| {
+                story.place_on(&self.field.key, &member.path)
+            });
+            if place == Place::Parked && !draft_ended {
+                out.push_str("\n_Not in this draft_\n");
+                draft_ended = true;
+            }
+            self.render_member(member, depth, place, cache, out, counter);
         }
     }
 
@@ -640,11 +643,14 @@ impl TrackRenderCtx<'_> {
         &self,
         member: &GroupingRecord,
         depth: usize,
+        place: Place,
         cache: &mut TrackBodyCache,
         out: &mut String,
         counter: &mut SectionCounter,
     ) {
-        let typed = classify_grouping_member_fields(
+        let nested = place == Place::Fold;
+        let depth = depth + usize::from(nested);
+        let mut typed = classify_grouping_member_fields(
             member,
             &self.record_type.fields,
             self.featured_keys,
@@ -653,7 +659,12 @@ impl TrackRenderCtx<'_> {
                 NaiveDate::from_ymd_opt(1970, 1, 1).expect("valid epoch")
             }),
             &self.declaration.stem,
+            self.story.is_some(),
         );
+        if nested {
+            // The heading above already names the host.
+            typed.retain(|value| value.key != HOST_FIELD);
+        }
         let raw = self
             .member_texts
             .get(&member.path)
@@ -683,7 +694,7 @@ impl TrackRenderCtx<'_> {
         let level = 2 + depth;
         let raw_title = sanitize_walk_label(&member.title, &member.stem);
         let heading = if self.numbered {
-            if level > 6 {
+            if level > 6 || place == Place::Parked {
                 outline_heading(level, &raw_title, None)
             } else {
                 let number = counter.next(level - 1);
@@ -693,6 +704,12 @@ impl TrackRenderCtx<'_> {
             heading_at(level, &raw_title)
         };
         out.push_str(&format!("\n{heading}\n\n{meta}\n"));
+        if let Some(cue) = typed.iter().find_map(|value| match &value.display {
+            FieldDisplay::Cue { text } => Some(inert_text(text)),
+            _ => None,
+        }) {
+            out.push_str(&format!("\n_Cue — {cue}_\n"));
+        }
         if let Some(featured) = typed
             .iter()
             .find(|value| self.featured_keys.contains(&value.key))
@@ -799,7 +816,9 @@ fn render_member_meta(
         }
         match &typed.display {
             FieldDisplay::Choice { .. } => unreachable!("handled above"),
-            FieldDisplay::Featured { .. } | FieldDisplay::FeaturedStub => {}
+            FieldDisplay::Featured { .. }
+            | FieldDisplay::FeaturedStub
+            | FieldDisplay::Cue { .. } => {}
             FieldDisplay::MetaText { label, text } => parts.push(format!(
                 "{}: {}",
                 inert_text(label),
@@ -2118,8 +2137,10 @@ mod tests {
         assert!(rendered.contains("\n### Agent Control Flow"));
     }
 
+    /// Only for albums without a `prose:` block. A prose album's chapters
+    /// follow its story, while its walk stays put: `tests/cli/albums_story.rs`.
     #[test]
-    fn parent_record_order_matches_walk_subtree() {
+    fn unbound_chapter_order_matches_walk_subtree() {
         let declaration = album(PILOT_ALBUM, "sase_blog_zettel.md");
         let record_type = declaration.record_type.as_ref().unwrap();
         let field = record_type.field("section").unwrap();
@@ -3739,6 +3760,7 @@ mod tests {
             &texts,
             &tracks,
             &records,
+            None,
             &mut cache,
         );
         let leaf = render_track_with_cache(
@@ -3748,6 +3770,7 @@ mod tests {
             &texts,
             &tracks,
             &records,
+            None,
             &mut cache,
         );
         assert!(parent.contains("### 1.1 Agent Control Flow"), "{parent}");

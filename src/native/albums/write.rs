@@ -12,8 +12,9 @@ use std::{
 };
 
 use super::{
-    grouping::{group_field, group_records_with_outlines, GroupingRecord},
+    grouping::{group_album_records, GroupingRecord},
     index::{plan_index, IndexState, RecordNouns},
+    prose_story::Story,
     report::{resolved_plural, resolved_singular},
     walk::{self, AlbumWalkPlan, WalkScope},
     AlbumDeclaration, AlbumFinding,
@@ -117,12 +118,14 @@ pub(crate) fn overlay_folder_members(
 /// Render one album's records index from the overlaid slice and plan its
 /// owned region against the supplied preimage bytes. The schema, folder
 /// slice, and preimage must belong to the same album read; callers bind
-/// them before calling.
+/// them before calling. `prose_ready` says the album's `prose:` binding
+/// works, so every writer leaves the rows in the order sync would.
 pub(crate) fn plan_album_write(
     declaration: &AlbumDeclaration,
     album_before: &str,
     folder: &FolderIndex,
     overlays: &[(PathBuf, String)],
+    prose_ready: bool,
 ) -> AlbumWritePlan {
     let members = overlay_folder_members(folder, overlays);
     let grouping_records: Vec<GroupingRecord> =
@@ -132,20 +135,12 @@ pub(crate) fn plan_album_write(
         .as_ref()
         .map(|record_type| record_type.fields.as_slice())
         .unwrap_or(&[]);
-    let group_outline = group_field(schema_fields)
-        .and_then(|field| declaration.effective_outline(&field.key));
-    let index_outline = declaration
-        .index_group_by
-        .as_deref()
-        .and_then(|key| declaration.effective_outline(key));
-    let grouping = group_records_with_outlines(
+    let story = Story::of(declaration, prose_ready, &grouping_records);
+    let grouping = group_album_records(
+        declaration,
         schema_fields,
-        declaration.index_by.as_deref(),
-        declaration.index_group_by.as_deref(),
-        &declaration.index_facets,
         &grouping_records,
-        group_outline,
-        index_outline,
+        story.as_ref(),
     );
     let plural = resolved_plural(declaration);
     let singular = resolved_singular(declaration);
@@ -309,6 +304,7 @@ mod tests {
             &album_before,
             folder,
             &[],
+            false,
         );
         let edit = planned.edit.expect("missing index plans an edit");
         assert_eq!(edit.before, album_before, "edit binds the preimage");
@@ -339,6 +335,7 @@ mod tests {
             &album_before,
             folder,
             &[(relative("eat/ninja_sushi.md"), record_after.clone())],
+            false,
         );
         let edit = planned.edit.expect("stale index plans an edit");
         // Records-CLI write shape: the record create plus the album edit,
@@ -419,6 +416,7 @@ mod tests {
                 (relative("eat/ninja_sushi.md"), record_after.clone()),
                 (relative("eat/pho_house.md"), neighbor_after.clone()),
             ],
+            false,
         );
         let edit = planned.edit.expect("index plans an edit");
         let staged = vec![
@@ -488,6 +486,7 @@ mod tests {
             &album_before,
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
+            false,
         );
         assert_eq!(damaged.state, IndexState::Damaged);
         assert!(damaged.edit.is_none());
@@ -514,6 +513,7 @@ mod tests {
             &album_before,
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
+            false,
         );
         assert_eq!(unreadable.state, IndexState::Damaged);
         assert!(unreadable.edit.is_none());
@@ -530,6 +530,7 @@ mod tests {
             &album_before,
             folder,
             &[(relative("eat/new.md"), NINJA.to_owned())],
+            false,
         );
         assert_ne!(malformed.state, IndexState::Damaged);
     }

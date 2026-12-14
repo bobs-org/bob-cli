@@ -6,6 +6,10 @@
 
 use chrono::NaiveDate;
 
+use super::{
+    prose_story::{member_order, Story},
+    AlbumDeclaration,
+};
 use crate::native::{
     capture_block_ids::wikilink_phrase,
     highlights_ref::humanize_stem,
@@ -74,7 +78,7 @@ pub(crate) struct RecordGrouping {
     /// than the auto-picked group field; `None` keeps `groups` and `needs`
     /// as the headings.
     pub(crate) index_headings: Option<IndexHeadings>,
-    /// Title-then-path order when the album has no choice groups.
+    /// Member order when the album has no choice groups.
     pub(crate) ungrouped: Vec<GroupingRecord>,
     pub(crate) last_record: Option<String>,
     pub(crate) index_facets: Vec<String>,
@@ -105,7 +109,8 @@ pub(crate) struct RecordGroup {
     pub(crate) peek: Vec<String>,
     /// Nonempty only when this group actually renders `index_by` headings.
     pub(crate) subgroups: Vec<RecordSubgroup>,
-    /// Members in render order: subgroup order, else title then path.
+    /// Members in render order: subgroup order, then story order on a
+    /// prose album, else title then path.
     pub(crate) members: Vec<GroupingRecord>,
     /// Populated child groups in declared sibling order.
     pub(crate) children: Vec<RecordGroup>,
@@ -147,12 +152,38 @@ pub(crate) fn group_records(
         records,
         None,
         None,
+        None,
+    )
+}
+
+/// Group an album's records by its own schema, outlines, and index choices.
+pub(crate) fn group_album_records(
+    declaration: &AlbumDeclaration,
+    fields: &[RecordField],
+    records: &[GroupingRecord],
+    story: Option<&Story>,
+) -> RecordGrouping {
+    group_records_with_outlines(
+        fields,
+        declaration.index_by.as_deref(),
+        declaration.index_group_by.as_deref(),
+        &declaration.index_facets,
+        records,
+        group_field(fields)
+            .and_then(|field| declaration.effective_outline(&field.key)),
+        declaration
+            .index_group_by
+            .as_deref()
+            .and_then(|key| declaration.effective_outline(key)),
+        story,
     )
 }
 
 /// Album-aware grouping. The two optional outlines correspond to the
 /// auto-picked tally field and the independent `index_group_by` field.
 /// Held and flat outlines are passed as `None`, preserving declared order.
+/// `story` orders the members of every group; without one they go by title.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn group_records_with_outlines(
     fields: &[RecordField],
     index_by: Option<&str>,
@@ -161,6 +192,7 @@ pub(crate) fn group_records_with_outlines(
     records: &[GroupingRecord],
     group_outline: Option<&ChoiceOutline>,
     index_outline: Option<&ChoiceOutline>,
+    story: Option<&Story>,
 ) -> RecordGrouping {
     let last_record = records
         .iter()
@@ -170,7 +202,7 @@ pub(crate) fn group_records_with_outlines(
     let explicit = !explicit_facets.is_empty();
     let Some(group_field) = group_field(fields) else {
         let mut ungrouped = records.to_vec();
-        ungrouped.sort_by(title_order);
+        ungrouped.sort_by(|l, r| member_order(story, l, r));
         return RecordGrouping {
             group_field: None,
             groups: Vec::new(),
@@ -193,6 +225,7 @@ pub(crate) fn group_records_with_outlines(
         index_by,
         group_outline,
         NEEDS_STATUS_LABEL,
+        story,
     );
     let needs_status = needs.as_ref().map_or(0, |group| group.count);
 
@@ -203,6 +236,7 @@ pub(crate) fn group_records_with_outlines(
         index_by,
         records,
         index_outline,
+        story,
     );
     let heading_key = index_headings
         .as_ref()
@@ -231,6 +265,7 @@ fn groups_for_field(
     index_by: Option<&str>,
     outline: Option<&ChoiceOutline>,
     needs_label: &str,
+    story: Option<&Story>,
 ) -> (Vec<RecordGroup>, Option<RecordGroup>) {
     if let Some(outline) = outline {
         let (occupied, needs) = bucket_choice_members(field, records);
@@ -257,6 +292,7 @@ fn groups_for_field(
                 node.label.clone(),
                 &members,
                 index_by,
+                story,
             );
             group.depth = node.depth;
             group.inclusive_count = group.count
@@ -281,6 +317,7 @@ fn groups_for_field(
                 needs_label.to_owned(),
                 &needs,
                 index_by,
+                story,
             ))
         };
         (roots, needs)
@@ -294,6 +331,7 @@ fn groups_for_field(
                     bucket.label.clone(),
                     &bucket.members,
                     index_by,
+                    story,
                 )
             })
             .collect();
@@ -305,6 +343,7 @@ fn groups_for_field(
                 needs_label.to_owned(),
                 &needs,
                 index_by,
+                story,
             ))
         };
         (groups, needs)
@@ -321,6 +360,7 @@ fn index_headings(
     index_by: Option<&str>,
     records: &[GroupingRecord],
     outline: Option<&ChoiceOutline>,
+    story: Option<&Story>,
 ) -> Option<IndexHeadings> {
     let key = index_group_by?;
     let field = fields.iter().find(|field| field.key == key)?;
@@ -334,8 +374,14 @@ fn index_headings(
         outline.field() == field.key && outline.has_nesting()
     });
     let needs_label = needs_group_label(field);
-    let (groups, needs) =
-        groups_for_field(field, records, index_by, outline, &needs_label);
+    let (groups, needs) = groups_for_field(
+        field,
+        records,
+        index_by,
+        outline,
+        &needs_label,
+        story,
+    );
     Some(IndexHeadings {
         field: field.key.clone(),
         groups,
@@ -517,9 +563,10 @@ fn finish_group(
     label: String,
     members: &[&GroupingRecord],
     index_by: Option<&str>,
+    story: Option<&Story>,
 ) -> RecordGroup {
     let (subgroups, ordered) = if uses_subgroups(members, index_by) {
-        let subgroups = build_subgroups(members, index_by.unwrap());
+        let subgroups = build_subgroups(members, index_by.unwrap(), story);
         let ordered = subgroups
             .iter()
             .flat_map(|subgroup| subgroup.members.iter().cloned())
@@ -527,7 +574,7 @@ fn finish_group(
         (subgroups, ordered)
     } else {
         let mut ordered = members.iter().copied().cloned().collect::<Vec<_>>();
-        ordered.sort_by(title_order);
+        ordered.sort_by(|l, r| member_order(story, l, r));
         (Vec::new(), ordered)
     };
     let peek = ordered
@@ -558,6 +605,7 @@ fn uses_subgroups(members: &[&GroupingRecord], index_by: Option<&str>) -> bool {
 fn build_subgroups(
     members: &[&GroupingRecord],
     field: &str,
+    story: Option<&Story>,
 ) -> Vec<RecordSubgroup> {
     let mut present: Vec<(String, Vec<GroupingRecord>)> = Vec::new();
     let mut missing = Vec::new();
@@ -584,7 +632,7 @@ fn build_subgroups(
                 .filter_map(|record| field_text(record, field))
                 .collect::<Vec<_>>();
             let display = representative_display(&raws);
-            bucket.sort_by(title_order);
+            bucket.sort_by(|l, r| member_order(story, l, r));
             RecordSubgroup {
                 display,
                 missing: false,
@@ -599,7 +647,7 @@ fn build_subgroups(
             .then_with(|| left.display.cmp(&right.display))
     });
     if !missing.is_empty() {
-        missing.sort_by(title_order);
+        missing.sort_by(|l, r| member_order(story, l, r));
         subgroups.push(RecordSubgroup {
             display: MISSING_SUBGROUP.to_owned(),
             missing: true,

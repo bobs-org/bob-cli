@@ -1455,6 +1455,7 @@ mod tests {
             &records,
             None,
             Some(&outline),
+            None,
         );
         let actual = join(&render_callout(
             "zettel",
@@ -1532,6 +1533,7 @@ mod tests {
             &records,
             None,
             Some(&outline),
+            None,
         );
         let rendered = join(&render_callout(
             "zettel",
@@ -1591,6 +1593,7 @@ mod tests {
             Some("section"),
             &[],
             &records,
+            None,
             None,
             None,
         );

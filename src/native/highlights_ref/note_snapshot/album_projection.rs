@@ -31,10 +31,14 @@ use super::{
     },
 };
 use crate::native::{
-    albums::tracks::{
-        chapter_children, effective_track_fields, track_alias, track_ancestors,
-        track_choice_description, track_key_is_effectively_safe, track_path,
-        track_tally_head, TrackMembership,
+    albums::{
+        prose_story::{Place, Story},
+        tracks::{
+            chapter_children, effective_track_fields, track_alias,
+            track_ancestors, track_choice_description,
+            track_key_is_effectively_safe, track_path, track_tally_head,
+            TrackMembership,
+        },
     },
     markdown::section_number::SectionCounter,
 };
@@ -130,6 +134,10 @@ struct TrackEditionScope {
     numbered: bool,
     section_numbers: TrackSectionNumbers,
 }
+
+/// Number depth of the last stored heading level, H6; deeper titles are bold
+/// text without a number.
+const MAX_NUMBERED_DEPTH: usize = 5;
 
 #[derive(Clone, Debug, Default)]
 struct TrackSectionNumbers {
@@ -1142,7 +1150,13 @@ fn resolve_track_scope(
     );
     let numbered = field.is_numbered();
     let section_numbers = if numbered {
-        assign_track_section_numbers(&direct_members, &groups)
+        TrackNumbering {
+            field: &target.field,
+            story: edition.track_model.story.as_ref(),
+            counter: SectionCounter::new(),
+            numbers: TrackSectionNumbers::default(),
+        }
+        .assign(&direct_members, &groups)
     } else {
         TrackSectionNumbers::default()
     };
@@ -1165,54 +1179,58 @@ fn resolve_track_scope(
     })
 }
 
-fn assign_track_section_numbers(
-    direct_members: &[String],
-    groups: &[AlbumEditionGroup],
-) -> TrackSectionNumbers {
-    let mut counter = SectionCounter::new();
-    let mut numbers = TrackSectionNumbers::default();
-    for route in direct_members {
-        numbers.records.insert(
-            relative_member_route(route).to_lowercase(),
-            counter.next(1),
-        );
-    }
-    assign_group_section_numbers(groups, 0, &mut counter, &mut numbers);
-    numbers
+/// Gives a printed track the numbers its stored page shows.
+struct TrackNumbering<'a> {
+    field: &'a str,
+    story: Option<&'a Story>,
+    counter: SectionCounter,
+    numbers: TrackSectionNumbers,
 }
 
-fn assign_group_section_numbers(
-    groups: &[AlbumEditionGroup],
-    depth: usize,
-    counter: &mut SectionCounter,
-    numbers: &mut TrackSectionNumbers,
-) {
-    const MAX_STORED_HEADING: usize = 6;
-    for group in groups {
-        let section_heading = depth + 2;
-        if section_heading <= MAX_STORED_HEADING {
-            numbers
-                .groups
-                .insert(group.value.clone(), counter.next(depth + 1));
-        }
-        if group.count == 0 {
-            continue;
-        }
-        let record_heading = depth + 3;
-        if record_heading <= MAX_STORED_HEADING {
-            for route in &group.members {
-                numbers.records.insert(
-                    relative_member_route(route).to_lowercase(),
-                    counter.next(depth + 2),
-                );
+impl TrackNumbering<'_> {
+    fn assign(
+        mut self,
+        direct_members: &[String],
+        groups: &[AlbumEditionGroup],
+    ) -> TrackSectionNumbers {
+        self.number_records(direct_members, 1);
+        self.number_groups(groups, 1);
+        self.numbers
+    }
+
+    fn number_records(&mut self, paths: &[String], depth: usize) {
+        for path in paths {
+            let place = self
+                .story
+                .map_or(Place::Beat, |story| story.place_on(self.field, path));
+            let depth = match place {
+                Place::Beat => depth,
+                Place::Fold => depth + 1,
+                Place::Parked => continue,
+            };
+            if depth > MAX_NUMBERED_DEPTH {
+                continue;
             }
+            self.numbers.records.insert(
+                relative_member_route(path).to_lowercase(),
+                self.counter.next(depth),
+            );
         }
-        assign_group_section_numbers(
-            &group.children,
-            depth + 1,
-            counter,
-            numbers,
-        );
+    }
+
+    fn number_groups(&mut self, groups: &[AlbumEditionGroup], depth: usize) {
+        for group in groups {
+            if depth <= MAX_NUMBERED_DEPTH {
+                self.numbers
+                    .groups
+                    .insert(group.value.clone(), self.counter.next(depth));
+            }
+            if group.count == 0 {
+                continue;
+            }
+            self.number_records(&group.members, depth + 1);
+            self.number_groups(&group.children, depth + 1);
+        }
     }
 }
 
@@ -1372,7 +1390,9 @@ fn member_density_for_edition(
         || fields.iter().any(|field| {
             matches!(
                 field.display,
-                FieldDisplay::Featured { .. } | FieldDisplay::FeaturedStub
+                FieldDisplay::Featured { .. }
+                    | FieldDisplay::FeaturedStub
+                    | FieldDisplay::Cue { .. }
             )
         })
     {
@@ -1674,7 +1694,32 @@ fn render_fields<L: SourceLoader>(
     assets: &mut Vec<SnapshotAsset>,
     warnings: &mut Vec<SnapshotWarning>,
 ) -> Result<(Vec<Inline>, Vec<EditionField>), String> {
+    // Project Text-kind values through the same Obsidian inline projection
+    // that record bodies use, with the record as the source identity.
+    // Wikilinks render their alias or phrase, resolved targets become
+    // obsidian:// links keeping any heading or block fragment, same-album
+    // targets later fall to the existing rewrite into internal jumps, and
+    // unresolved targets print their phrase as plain text with the same
+    // warnings bodies get.
+    let mut project_text = |text: &str| -> Result<Vec<Inline>, String> {
+        let projected = project_edition_body(
+            store,
+            attachments,
+            member_identity,
+            member_bytes,
+            text,
+            settings,
+        )?;
+        let inlines = field_text_inlines(&projected.blocks);
+        merge_projection_result(summary, assets, warnings, projected);
+        Ok(if inlines.is_empty() {
+            vec![Inline::Text(text.to_owned())]
+        } else {
+            inlines
+        })
+    };
     let mut meta = Vec::new();
+    let mut cues = Vec::new();
     let mut featured = Vec::new();
     for field in fields {
         match &field.display {
@@ -1701,32 +1746,16 @@ fn render_fields<L: SourceLoader>(
                 ])])],
                 missing: true,
             }),
+            FieldDisplay::Cue { text } => cues.push(EditionField {
+                label: "Cue".to_string(),
+                content: project_text(text)?,
+                missing: false,
+            }),
             FieldDisplay::MetaText { label, text } => {
-                // Project Text-kind values through the same Obsidian inline
-                // projection that record bodies use, with the record as the
-                // source identity. Wikilinks render their alias or phrase,
-                // resolved targets become obsidian:// links keeping any
-                // heading or block fragment, same-album targets later fall
-                // to the existing rewrite into internal jumps, and unresolved
-                // targets print their phrase as plain text with the same
-                // warnings bodies get.
-                let projected = project_edition_body(
-                    store,
-                    attachments,
-                    member_identity,
-                    member_bytes,
-                    text,
-                    settings,
-                )?;
-                let inlines = field_text_inlines(&projected.blocks);
-                merge_projection_result(summary, assets, warnings, projected);
+                let inlines = project_text(text)?;
                 push_separator(&mut meta);
                 meta.push(Inline::Text(format!("{label} ")));
-                if inlines.is_empty() {
-                    meta.push(Inline::Text(text.clone()));
-                } else {
-                    meta.extend(inlines);
-                }
+                meta.extend(inlines);
             }
             FieldDisplay::MetaNumber { label, raw, .. } => {
                 push_separator(&mut meta);
@@ -1787,7 +1816,9 @@ fn render_fields<L: SourceLoader>(
             }
         }
     }
-    Ok((meta, featured))
+    // The cue says how the draft uses the record, so it reads first.
+    cues.extend(featured);
+    Ok((meta, cues))
 }
 
 fn field_text_inlines(blocks: &[Block]) -> Vec<Inline> {
@@ -2530,6 +2561,7 @@ mod tests {
             &member_texts,
             &field_memberships,
             &grouping,
+            None,
             &mut cache,
         )
     }
@@ -4869,5 +4901,143 @@ mod tests {
             !record_output.contains("4\\.1 1\\. Introduction"),
             "{record_output}"
         );
+    }
+
+    /// The story fixture `tests/cli/albums_story.rs` syncs, with or without
+    /// its `prose:` block.
+    fn story_files(bound: bool) -> Vec<(String, String)> {
+        fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
+            for entry in fs::read_dir(dir).expect("fixture folder") {
+                let path = entry.expect("fixture entry").path();
+                if path.is_dir() {
+                    collect(root, &path, out);
+                    continue;
+                }
+                let name = path.strip_prefix(root).unwrap();
+                out.push((
+                    name.to_string_lossy().replace('\\', "/"),
+                    fs::read_to_string(&path).expect("fixture note"),
+                ));
+            }
+        }
+        let root = story_dir().join("vault");
+        let mut files = Vec::new();
+        collect(&root, &root, &mut files);
+        files.sort();
+        if !bound {
+            let album = files
+                .iter_mut()
+                .find(|(path, _)| path == "z.md")
+                .expect("the album");
+            let (head, rest) = album.1.split_once("prose:\n").unwrap();
+            let (_, tail) = rest.split_once("record:\n").unwrap();
+            album.1 = format!("{head}record:\n{tail}");
+        }
+        files
+    }
+
+    fn story_dir() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/albums/story")
+    }
+
+    fn assert_story_golden(name: &str, actual: &str) {
+        let path = story_dir().join(format!("{name}.golden.md"));
+        // `unbound` is what shipped before story order, so it never moves.
+        if !name.starts_with("unbound")
+            && std::env::var_os("UPDATE_STORY_GOLDENS").is_some()
+        {
+            fs::write(&path, actual).expect("write golden");
+        }
+        let expected = fs::read_to_string(&path).expect("golden");
+        assert_eq!(actual, expected, "{name}");
+    }
+
+    #[test]
+    fn an_unbound_album_edition_keeps_its_bytes() {
+        let (markdown, _) = project_fixture(story_files(false), "z.md");
+        assert_story_golden("unbound-edition", &markdown);
+    }
+
+    #[test]
+    fn a_bound_album_edition_follows_the_story() {
+        let (markdown, _) = project_fixture(story_files(true), "z.md");
+        assert_story_golden("bound-edition", &markdown);
+    }
+
+    /// The booklet for one section, as `bob ref create z -S what` prints it.
+    #[test]
+    fn a_bound_section_prints_its_beats_in_order() {
+        let (_, plan) = project_fixture_with_sections(
+            story_files(true),
+            "z.md",
+            &["what".to_owned()],
+        );
+        assert_eq!(
+            edition_record_stems(&plan),
+            [
+                "meta",
+                "retry",
+                "pools",
+                "updates",
+                "cockpit",
+                "jobs",
+                "idea",
+                "eras",
+                "interfaces"
+            ]
+        );
+        let edition = plan.projection.view.edition.as_ref().unwrap();
+        let labels = |stem: &str| {
+            let record = edition
+                .records
+                .iter()
+                .find(|record| record.route == format!("z/{stem}"))
+                .expect(stem);
+            record
+                .fields
+                .iter()
+                .map(|field| field.label.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels("retry"), ["Cue", "Claim"]);
+        assert_eq!(labels("jobs"), ["Claim"]);
+    }
+
+    /// Every printed track agrees with the page `bob albums sync` stored:
+    /// same order, same numbers, nested folds and all. The stored pages come
+    /// from the golden the CLI test pins.
+    #[test]
+    fn bound_track_editions_match_their_stored_pages() {
+        let golden = fs::read_to_string(story_dir().join("bound.golden.md"))
+            .expect("golden");
+        let pages = golden
+            .split("==> ")
+            .filter_map(|part| part.split_once(" <==\n"))
+            .filter(|(path, _)| path.starts_with("z/tracks/"))
+            .map(|(path, text)| {
+                let text = format!("{}\n", text.trim_end_matches('\n'));
+                (path.to_owned(), text)
+            })
+            .collect::<Vec<_>>();
+        assert!(pages.len() > 10, "{}", pages.len());
+        let mut files = story_files(true);
+        files.extend(pages.clone());
+        for (path, stored) in pages {
+            let (_, plan) = project_fixture(files.clone(), &path);
+            assert_eq!(
+                edition_record_stems(&plan),
+                stored_page_record_stems(&stored, "z"),
+                "{path}"
+            );
+            // A title such as "2.5 Updates a Day" reads as a number on the
+            // pages that have none.
+            let tokens = if stored.contains("section_numbers: true") {
+                stored_outline_tokens(&stored)
+            } else {
+                Default::default()
+            };
+            assert_eq!(edition_outline_tokens(&plan), tokens, "{path}");
+        }
     }
 }

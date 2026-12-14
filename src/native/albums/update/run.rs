@@ -524,7 +524,13 @@ fn verify_installed(
     }
     let mut catalog = RecordCatalog::new(vault);
     let folder = catalog.folder(&entry.declaration.stem);
-    let index = plan_album_write(&entry.declaration, &actual, folder, &[]);
+    let index = plan_album_write(
+        &entry.declaration,
+        &actual,
+        folder,
+        &[],
+        entry.prose_ready(),
+    );
     if index.state == IndexState::Damaged {
         return Err(format!(
             "{} index is damaged after the write",

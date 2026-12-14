@@ -11,19 +11,15 @@ use super::{
     grouping::GroupingRecord,
     prose_binding::{ProseBlock, PREAMBLE},
     prose_plan::{
-        build_plan, AnchorBeat, Beat, BeatCounts, Notice, PlanInput,
-        PlanSection, ProsePlan, SectionMatch,
+        plan_album, AnchorBeat, Beat, BeatCounts, Notice, PlanSection,
+        ProsePlan, SectionMatch,
     },
     registry::AlbumEntry,
-    AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, OutlineStatus,
+    AlbumDeclaration, AlbumFinding, AlbumIssueSeverity,
 };
 use crate::native::{
     notebooks::snapshot::display_slash,
     prose::{self, PostOutline},
-    records::{
-        choice_outline::ChoiceOutline,
-        schema::{FieldKind, RecordChoice},
-    },
 };
 
 /// Titles named in a summary finding before it says how many more there are.
@@ -59,12 +55,7 @@ pub(crate) fn project_prose(
         findings: Vec::new(),
         io_errors: Vec::new(),
     };
-    let (true, Some(note), Some(record_type), Some(outline)) = (
-        binding.ready,
-        binding.note.as_deref(),
-        declaration.record_type.as_ref(),
-        section_outline(declaration, &block.section_field),
-    ) else {
+    let (true, Some(note)) = (binding.ready, binding.note.as_deref()) else {
         return Some(projection);
     };
     let text = match fs::read_to_string(vault_root.join(note)) {
@@ -78,43 +69,13 @@ pub(crate) fn project_prose(
         }
     };
     let post = prose::post_outline(&text);
-    let plan = build_plan(&PlanInput {
-        fields: &record_type.fields,
-        section_field: &block.section_field,
-        outline: &outline,
-        exceptions: &block.sections,
-        records: members,
-        post: &post,
-    });
+    let Some(plan) = plan_album(declaration, members, &post) else {
+        return Some(projection);
+    };
     projection.note_title = Some(note_title(&post, note));
     projection.findings = plan_findings(declaration, block, note, &plan);
     projection.plan = Some(plan);
     Some(projection)
-}
-
-/// The section field as a tree. A flat or held outline reads flat in
-/// declared order, as it does for walks and the index.
-fn section_outline(
-    declaration: &AlbumDeclaration,
-    key: &str,
-) -> Option<ChoiceOutline> {
-    if let Some(OutlineStatus::Outlined(outline)) =
-        declaration.outlines.get(key)
-    {
-        return Some(outline.clone());
-    }
-    let field = declaration.record_type.as_ref()?.field(key)?;
-    let FieldKind::Choices(choices) = &field.kind else {
-        return None;
-    };
-    let flat = choices
-        .iter()
-        .map(|choice| RecordChoice {
-            parent: None,
-            ..choice.clone()
-        })
-        .collect::<Vec<_>>();
-    ChoiceOutline::build(key, &flat, false).ok()
 }
 
 fn note_title(post: &PostOutline, note: &Path) -> String {

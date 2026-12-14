@@ -487,6 +487,7 @@ impl Batch<'_> {
         self.album = cli::plan_album_write_for_record(
             self.vault,
             &mut self.catalog,
+            self.context,
             self.kind,
             &overlays,
             None,

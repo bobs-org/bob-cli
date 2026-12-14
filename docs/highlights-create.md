@@ -208,7 +208,10 @@ Ordering equals the index: its effective grouping field, parent-before-children
 choice order (declaration order for flat fields), `index_by` subgroups,
 title order, and the trailing needs group. A parent chapter prints its own
 records before its child chapters; Contents and bookmarks follow that
-hierarchy. Empty subtrees are omitted. Group headings depend on the full album
+hierarchy. Empty subtrees are omitted. A
+[prose album](records.md#story-order-on-generated-pages) prints each group in
+story order with its cue as the first field, so `-S <section>` is that
+section's cue booklet. Group headings depend on the full album
 before `-S` filtering: they are omitted for no grouping field, or one occupied
 group without child groups. Nested choices print as nested chapters: a group
 at depth `d` is heading level `1 + d` (clamped at 4) with a `depth="d"`

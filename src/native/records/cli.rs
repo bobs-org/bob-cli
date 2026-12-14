@@ -667,6 +667,7 @@ fn execute_new(matches: &ArgMatches) -> i32 {
     let album = match plan_album_write_for_record(
         &vault,
         &mut catalog,
+        &context,
         &kind,
         &[(plan.path.clone(), markdown.clone())],
         Some(&plan.path),
@@ -913,6 +914,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     let album = match plan_album_write_for_record(
         &vault,
         &mut catalog,
+        &context,
         &kind,
         &[(plan.path.clone(), planned_markdown.clone())],
         None,
@@ -1294,6 +1296,7 @@ fn execute_update_envelope(
     let album = match plan_album_write_for_record(
         vault,
         &mut catalog,
+        context,
         kind,
         &[(plan.path.clone(), planned_markdown.clone())],
         None,
@@ -2881,6 +2884,7 @@ struct PlannedAlbumEdit {
 pub(super) fn plan_album_write_for_record(
     vault: &Path,
     catalog: &mut RecordCatalog,
+    context: &RecordContext,
     kind: &ResolvedRecordKind,
     overlays: &[(PathBuf, String)],
     created_path: Option<&Path>,
@@ -2913,8 +2917,13 @@ pub(super) fn plan_album_write_for_record(
         ));
     }
     let folder = catalog.folder(&record_type.dir);
-    let planned =
-        album_write::plan_album_write(&declaration, &before, folder, overlays);
+    let planned = album_write::plan_album_write(
+        &declaration,
+        &before,
+        folder,
+        overlays,
+        context.prose_ready(kind),
+    );
     if planned.state == IndexState::Damaged {
         let reason = planned
             .findings

@@ -124,6 +124,13 @@ pub(crate) struct AlbumRegistry {
     claims: BTreeMap<String, Vec<usize>>,
 }
 
+impl AlbumEntry {
+    /// The album is bound and nothing holds the binding.
+    pub(crate) fn prose_ready(&self) -> bool {
+        self.prose.as_ref().is_some_and(|binding| binding.ready)
+    }
+}
+
 impl AlbumRegistry {
     /// Discover album declarations from one prepared snapshot of the
     /// effective vault (`-b` included).

@@ -103,7 +103,9 @@ record:
   `album_index_group_field_unknown`, and a field that is not single-value
   choices `album_index_group_by_not_choices`; each falls back to the
   Grouping field and leaves the index intact. With `walk_by` naming the same
-  field, the index order is exactly the `]n` walk order.
+  field, the index order is exactly the `]n` walk order. A
+  [prose album](#story-order-on-generated-pages) is the exception: each group
+  lists its records in story order.
 - **`index_by`:** a declared field name. Groups larger than 12 with at least
   two distinct normalized values render `index_by` subgroup headings (and
   peeks follow that order). Values fold by case and wikilink display text.
@@ -255,7 +257,8 @@ the definition is what helps fill it. Undescribed choices render
 byte-identical to today. In Obsidian, Bob Ledger Tools frames the page with
 the [Track Card](reference/plugins/track-card.md).
 
-Each matching record appears in album walk order under an H2 with its title.
+Each matching record appears in album walk order under an H2 with its title;
+a [prose album](#story-order-on-generated-pages) uses story order instead.
 The meta line links to the source record, then shows non-featured schema
 values in schema order and an Added date when available. When the record
 hides notes, the meta line appends `· N hidden notes` as plain trailing
@@ -456,7 +459,8 @@ Enable numbering from the Schema Card after every host upgrades:
    card dry-runs the `field.set` op first: review the listed track pages,
    including any pages it reports holding because they were edited by hand,
    then save. Section numbers follow title order unless the field also groups
-   the walk.
+   the walk. On a [prose album](#story-order-on-generated-pages) they follow
+   the story.
 4. As a fallback, add `numbered: true` under `record.fields.section` in the
    `sase_blog_zettel` album note in YAML, then preview with
    `bob albums sync -d`. Expect only the `section` field's pages to change,
@@ -910,7 +914,8 @@ documents `[n` / `]n` and the missing-record guard.
   fallbacks do not damage walk lines.
   Walk grouping is independent of the generated index's grouping and order,
   except that `index_group_by` naming the same field gives the index that
-  group and member order.
+  group and member order. A [prose album](#prose-albums) keeps this walk:
+  its index and tracks follow the story, its walk lines don't.
   Every member appears once. The ring wraps at both ends; `M = 1` has no arms
   and `M = 2` points both arms at the other record.
 - **Bytes.** The canonical line for `M >= 2` is
@@ -985,10 +990,11 @@ prose:
   heading. An unknown choice warns and is ignored.
 
 A block that can't be used is **held**: the album works exactly like an unbound
-one, and a warning names the fix. The block itself changes no generated page and
-never stops a record from being saved. It adds the report and the findings below, and
-it [locks](#what-binding-locks) the fields the plan reads. An album without the key
-keeps its `schema_fingerprint` and its JSON.
+one, and a warning names the fix. Binding never stops a record from being saved. It
+puts the generated pages in [story order](#story-order-on-generated-pages), adds the
+report and the findings below, and [locks](#what-binding-locks) the fields the plan
+reads. An album without the key keeps its `schema_fingerprint`, its JSON, and its
+pages.
 
 ### Binding an album
 
@@ -1037,8 +1043,10 @@ the same write:
 | `placement` Placement | One line saying the job this beat does where it lands. |
 | `order` Order | Story position among its siblings; bob manages it, so move beats instead of typing it. |
 
-New choices get [track pages](#album-tracks) at the next `bob albums sync`, unless the
-album's `tracks:` key leaves their field out. Fields and choices you already have are
+The records index moves to [story order](#story-order-on-generated-pages) in the same
+write; track pages follow at the next `bob albums sync`. New choices get
+[track pages](#album-tracks) then too, unless the album's `tracks:` key leaves their
+field out. Fields and choices you already have are
 never reworded. A field that uses one of
 these names for something else, such as a text `host`, refuses with
 `prose_contract_conflict`.
@@ -1093,6 +1101,41 @@ not its subsections'.
 
 [`bob prose cues NOTE`](prose.md#beats-from-an-album) prints the plan of the
 album bound to a note.
+
+### Story order on generated pages
+
+The [records index](#albums), the [track pages](#album-tracks), and the
+[printed editions](highlights-create.md#album-editions) list records in the plan's
+order, not by title:
+
+- **Within a group**, each anchor comes first, then its folds, then loose beats,
+  then parked records. The index stays flat, so its rows keep their grammar.
+- **On the section field's tracks**, each fold sits one heading level below its
+  anchor. Numbers and the past-H6 rule
+  [stay the same](#numbered-track-sections). Every other track lists its records
+  flat.
+- **The cue** gets its own line, so `placement` never takes the featured quote from
+  the claim. `order` never prints. `host` prints unless the fold sits under it.
+- **Parked records** close their section after a quiet _Not in this draft_ line.
+  They take no number, so parking a beat never leaves a gap.
+
+```markdown
+## 1. SASE Is a Meta-Harness
+
+[[sase_blog_zettel/sase_is_a_meta_harness|↗ Zettel]] · ✍️ To write · ⚓ Anchor
+
+_Cue — open on what a meta-harness is not._
+
+### 1.1 Auto-Retry Agent Failure
+
+[[sase_blog_zettel/auto_retry_agent_failure|↗ Zettel]] · 📌 Placed · 📎 Fold
+
+_Cue — one clause: routing around an exhausted allowance._
+```
+
+Every command that rewrites the index uses this order, so the next sync has nothing
+to undo. The [record walk](#record-walk) keeps its own order: `[n` and `]n` don't
+follow the story.
 
 ### Heading alignment
 

@@ -9,13 +9,14 @@
 
 use std::{
     collections::{BTreeMap, HashMap},
+    fs,
     path::{Path, PathBuf},
 };
 
 use serde_yaml::Value;
 
 use super::{
-    key_section, prose_contract::contract_gaps, AlbumFinding,
+    key_section, prose_contract::contract_gaps, AlbumDeclaration, AlbumFinding,
     AlbumFrontmatterKey, AlbumIssueSeverity,
 };
 use crate::native::{
@@ -24,7 +25,7 @@ use crate::native::{
     projects::{wikilink_path_target, Frontmatter},
     prose,
     records::schema::{FieldKind, RecordField, RecordType},
-    vault_links::{LinkResolution, NoteIndex},
+    vault_links::{LinkResolution, NoteIndex, VaultLinkResolver},
 };
 
 /// `section_field` when the block does not name one.
@@ -386,6 +387,29 @@ pub(super) fn resolve_bindings(
     }
 }
 
+/// [`ProseBinding::ready`] for one album, for a capture that loads no other
+/// album. Only another album naming the same note goes unseen; sync settles
+/// that one. An unbound album reads nothing, a bound one reads its note.
+pub(crate) fn is_bound_on_disk(
+    vault: &Path,
+    declaration: &AlbumDeclaration,
+) -> bool {
+    let Some(target) = declaration
+        .prose
+        .as_ref()
+        .filter(|block| block.valid)
+        .and_then(|block| block.note.as_deref())
+    else {
+        return false;
+    };
+    let resolved = VaultLinkResolver::new(vault)
+        .resolve(Path::new(&declaration.path), target);
+    resolved.path().is_some_and(|note| {
+        fs::read_to_string(vault.join(note))
+            .is_ok_and(|text| prose::is_prose_note(note, &text))
+    })
+}
+
 type NoteProblem = (&'static str, String);
 
 fn resolve_note(
@@ -458,7 +482,7 @@ fn note_finding(
 
 #[cfg(test)]
 mod tests {
-    use super::{ProseBlock, SectionHeading};
+    use super::{is_bound_on_disk, ProseBlock, SectionHeading};
     use crate::native::{
         albums::{
             parse_album_declaration,
@@ -727,7 +751,22 @@ mod tests {
         fs::write(vault.join("blog.md"), "---\ntype: [[area]]\n---\n").unwrap();
         let snapshot = VaultSnapshot::load(vault);
         assert!(snapshot.io_errors.is_empty(), "{:?}", snapshot.io_errors);
-        AlbumRegistry::from_snapshot(vault, &snapshot)
+        let registry = AlbumRegistry::from_snapshot(vault, &snapshot);
+        // A capture reaches the same answer from the note alone, except that
+        // it can't see a second album.
+        for entry in &registry.albums {
+            let shared = entry
+                .findings
+                .iter()
+                .any(|finding| finding.code == "album_prose_note_duplicate");
+            assert_eq!(
+                is_bound_on_disk(vault, &entry.declaration),
+                entry.prose_ready() || shared,
+                "{}",
+                entry.declaration.path
+            );
+        }
+        registry
     }
 
     fn entry<'a>(registry: &'a AlbumRegistry, path: &str) -> &'a AlbumEntry {

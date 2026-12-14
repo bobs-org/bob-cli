@@ -6646,8 +6646,14 @@ fields:
             .iter()
             .map(|(path, contents)| (path.to_string(), contents.to_string()))
             .collect();
-        let plan =
-            plan_tracks(&declaration, &records, &member_texts, vault, false);
+        let plan = plan_tracks(
+            &declaration,
+            &records,
+            &member_texts,
+            vault,
+            false,
+            None,
+        );
         assert!(plan.io_errors.is_empty(), "{:?}", plan.io_errors);
         let slash =
             |path: &std::path::Path| path.to_string_lossy().replace('\\', "/");

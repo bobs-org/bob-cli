@@ -31,7 +31,7 @@ pub(crate) use render::{
     track_tally_head, TrackBodyCache, TrackState,
 };
 
-/// One declared track value plus its member records in canonical walk order.
+/// One declared track value plus its member records in the album's order.
 ///
 /// `members` is inclusive: every record whose validated value is the page's
 /// choice or any descendant (scalar outline fields only; list fields keep
@@ -208,9 +208,9 @@ pub(crate) fn track_key_is_effectively_safe(
 }
 
 /// Project one entry per declared value of every effective field (empty
-/// values included; path-unsafe keys skipped), with members filtered from
-/// the album's canonical walk order (`walk_order` holds member paths in
-/// `walk::project_walk` slot order). A record joins a track when its
+/// values included; path-unsafe keys skipped), with members in
+/// `member_order`, a list of member paths: story order on a prose album,
+/// else the album's walk order. A record joins a track when its
 /// validated value equals the key (scalar) or its validated list contains
 /// it (list, deduplicated); unparseable or undeclared values join nothing,
 /// and a record invalid in an unrelated field still joins through the
@@ -224,9 +224,9 @@ pub(crate) fn project_track_membership(
     declaration: &AlbumDeclaration,
     fields: &[&crate::native::records::schema::RecordField],
     records: &[GroupingRecord],
-    walk_order: &[String],
+    member_order: &[String],
 ) -> Vec<TrackMembership> {
-    let position: HashMap<&str, usize> = walk_order
+    let position: HashMap<&str, usize> = member_order
         .iter()
         .enumerate()
         .map(|(index, path)| (path.as_str(), index))
