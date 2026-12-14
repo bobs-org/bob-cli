@@ -74,11 +74,13 @@ bob --version
 ```
 
 ```text { .no-copy title="Output" }
-bob 0.2.0
+bob 0.8.0+130.g9b60a31
 ```
 
-The exact version changes over time; the check passes when the command
-prints a version and exits 0. For command help, run `bob --help`.
+`just install` stamps the built commit into the version, so the exact string
+changes over time; the check passes when the command prints a version and
+exits 0. [Check your version](../reference/releases.md#check-your-version)
+explains each form. For command help, run `bob --help`.
 `just install` also runs `bob completion install`, which never edits your
 rc files. Inspect the state with `bob completion` (same as
 `bob completion status`). See [shell completion](../completion.md) for the
