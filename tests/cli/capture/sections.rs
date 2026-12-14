@@ -347,14 +347,14 @@ fn capture_drawer_inserts_into_first_middle_and_last_sections() {
                 "- [ ] #task Parent [created::2026-07-01] ^parent\n",
                 "\t- **Requirements**\n",
                 "\t\t- existing req\n",
-                "\t\t- Postgres 17 minimum\n",
+                "\t\t- *2026-07-31 00:00* — Postgres 17 minimum\n",
                 "\t- **Future Work**\n",
                 "\t\t- later\n",
                 "\t- **Notes**\n",
                 "Tail\n",
             ),
             "Requirements",
-            "- Postgres 17 minimum",
+            "- *2026-07-31 00:00* — Postgres 17 minimum",
         ),
         (
             "middle",
@@ -365,12 +365,12 @@ fn capture_drawer_inserts_into_first_middle_and_last_sections() {
                 "\t\t- existing req\n",
                 "\t- **Future Work**\n",
                 "\t\t- later\n",
-                "\t\t- follow up\n",
+                "\t\t- *2026-07-31 00:00* — follow up\n",
                 "\t- **Notes**\n",
                 "Tail\n",
             ),
             "Future Work",
-            "- follow up",
+            "- *2026-07-31 00:00* — follow up",
         ),
         (
             "last-empty",
@@ -382,11 +382,11 @@ fn capture_drawer_inserts_into_first_middle_and_last_sections() {
                 "\t- **Future Work**\n",
                 "\t\t- later\n",
                 "\t- **Notes**\n",
-                "\t\t- jot this\n",
+                "\t\t- *2026-07-31 00:00* — jot this\n",
                 "Tail\n",
             ),
             "Notes",
-            "- jot this",
+            "- *2026-07-31 00:00* — jot this",
         ),
     ];
 
@@ -468,7 +468,7 @@ fn capture_drawer_prefix_vs_whole_slug_and_multiword() {
                 "- [ ] #task Parent ^parent\n",
                 "\t- **Future Workflow**\n",
                 "\t- **Future Work**\n",
-                "\t\t- exact slug\n",
+                "\t\t- *2026-07-31 00:00* — exact slug\n",
             ),
         ),
         (
@@ -478,7 +478,7 @@ fn capture_drawer_prefix_vs_whole_slug_and_multiword() {
             concat!(
                 "- [ ] #task Parent ^parent\n",
                 "\t- **Future Workflow**\n",
-                "\t\t- by slug\n",
+                "\t\t- *2026-07-31 00:00* — by slug\n",
                 "\t- **Future Work**\n",
             ),
         ),
@@ -537,7 +537,7 @@ fn capture_drawer_managed_log_geometry() {
         concat!(
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
-            "\t\t- new note\n",
+            "\t\t- *2026-07-31 00:00* — new note\n",
             "\t\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t\t- *2026-08-01* — scheduled\n",
             "\t- **Future Work**\n",
@@ -571,7 +571,7 @@ fn capture_drawer_managed_log_geometry() {
             "\t- **Requirements**\n",
             "\t\t- existing\n",
             "\t- **Future Work**\n",
-            "\t\t- new note\n",
+            "\t\t- *2026-07-31 00:00* — new note\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — scheduled\n",
         )
@@ -593,7 +593,7 @@ fn capture_drawer_indent_units_crlf_and_dry_run() {
                 "- [ ] #task Parent ^parent\n",
                 "\t- **Requirements**\n",
                 "\t\t- existing\n",
-                "\t\t- new note\n",
+                "\t\t- *2026-07-31 00:00* — new note\n",
                 "\t- **Future Work**\n",
             ),
         ),
@@ -609,7 +609,7 @@ fn capture_drawer_indent_units_crlf_and_dry_run() {
                 "- [ ] #task Parent ^parent\n",
                 "  - **Requirements**\n",
                 "    - existing\n",
-                "    - new note\n",
+                "    - *2026-07-31 00:00* — new note\n",
                 "  - **Future Work**\n",
             ),
         ),
@@ -625,7 +625,7 @@ fn capture_drawer_indent_units_crlf_and_dry_run() {
                 "- [ ] #task Parent ^parent\n",
                 "    - **Requirements**\n",
                 "        - existing\n",
-                "        - new note\n",
+                "        - *2026-07-31 00:00* — new note\n",
                 "    - FUTURE WORK\n",
             ),
         ),
@@ -641,7 +641,7 @@ fn capture_drawer_indent_units_crlf_and_dry_run() {
                 "- [ ] #task Parent ^parent\r\n",
                 "\t- **Requirements**\r\n",
                 "\t\t- existing\r\n",
-                "\t\t- new note\r\n",
+                "\t\t- *2026-07-31 00:00* — new note\r\n",
                 "\t- **Future Work**\r\n",
             ),
         ),
@@ -730,7 +730,7 @@ fn capture_forced_drawer_matches_title_exactly() {
         concat!(
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
-            "\t\t- mention @other literally\n",
+            "\t\t- *2026-07-31 00:00* — mention @other literally\n",
             "\t- **Future Work**\n",
         )
     );
@@ -759,9 +759,9 @@ fn capture_forced_drawer_matches_title_exactly() {
         concat!(
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
-            "\t\t- mention @other literally\n",
+            "\t\t- *2026-07-31 00:00* — mention @other literally\n",
             "\t- **Future Work**\n",
-            "\t\t- cased title\n",
+            "\t\t- *2026-07-31 00:00* — cased title\n",
         )
     );
 
@@ -794,7 +794,7 @@ fn capture_forced_drawer_matches_title_exactly() {
         concat!(
             "- [ ] #task Parent ^parent\n",
             "\t- **Notes**\n",
-            "\t\t- from ref\n",
+            "\t\t- *2026-07-31 00:00* — from ref\n",
         )
     );
 }

@@ -159,6 +159,12 @@ impl ClipFixture {
         plan_capture_batch_from_items(request, line_owned_items(raw))
     }
 
+    fn draft(&self, raw: &str) -> Result<PlannedCaptureBatch, CaptureError> {
+        let mut request = self.request();
+        request.raw_text = raw.to_string();
+        plan_capture_batch(&request, None)
+    }
+
     /// Plan `raw` with line-owned ownership and return the staged bytes of
     /// `note`.
     fn staged(&self, raw: &str, note: &str) -> (PlannedCaptureBatch, String) {
@@ -457,7 +463,7 @@ fn existing_task_notes_and_same_line_requirements_place_child_sites() {
         work.trim_end(),
         block(&[
             "- [ ] #task Parent ^parent",
-            "\t- Called Morgan",
+            "\t- *2026-07-15 10:00* — Called Morgan",
             "\t\t- detail",
             "\t\t\t- pasted",
         ])
@@ -986,8 +992,364 @@ fn clipboard_notes_keep_legacy_clip_and_emit_clips() {
         .map(|file| file.updated_target.clone())
         .expect("cash.md staged");
     assert!(
-        cash.contains("- hello"),
+        cash.contains("- *2026-07-15 10:00* — hello"),
         "clipboard notes file as direct children: {cash}"
+    );
+}
+
+#[test]
+fn capture_stamps_single_existing_task_note_but_keeps_typed_text() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+
+    let (batch, work) = fixture.staged("Call Alice @work+parent", "work.md");
+
+    assert!(
+        work.contains("\t- *2026-07-15 10:00* — Call Alice\n"),
+        "{work}"
+    );
+    assert_eq!(batch.items[0].result.text, "Call Alice");
+    assert_eq!(
+        batch.items[0].result.task_line,
+        "- *2026-07-15 10:00* — Call Alice"
+    );
+}
+
+#[test]
+fn capture_stamps_each_top_level_multi_note_and_leaves_nested_rows_plain() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+
+    let (batch, work) = fixture
+        .staged("@work+parent\n- first\n  - nested\n- second", "work.md");
+
+    assert!(
+        work.contains(
+            "\t- *2026-07-15 10:00* — first\n\t\t- nested\n\t- *2026-07-15 10:00* — second\n"
+        ),
+        "{work}"
+    );
+    let notes = &batch.items[0].result.notes;
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0].text, "first");
+    assert_eq!(notes[0].task_line, "- *2026-07-15 10:00* — first");
+    assert_eq!(notes[0].sub_bullets, ["\t- nested"]);
+    assert_eq!(notes[1].task_line, "- *2026-07-15 10:00* — second");
+    assert_eq!(notes[0].rows[0].role, output::PreviewRowRole::Authored);
+}
+
+#[test]
+fn capture_keeps_requirement_blocks_plain_and_stamps_the_following_note() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+
+    let (_, work) = fixture.staged(
+        "@work+parent\n- [ ] Need a review\n  - Include edge cases\n- context",
+        "work.md",
+    );
+
+    assert!(work.contains("\t- [ ] Need a review\n"), "{work}");
+    assert!(work.contains("\t\t- Include edge cases\n"), "{work}");
+    assert!(work.contains("\t- **Notes**\n"), "{work}");
+    assert!(
+        work.contains("\t\t- *2026-07-15 10:00* — context\n"),
+        "{work}"
+    );
+}
+
+#[test]
+fn capture_preserves_backdated_note_forms_and_stamps_bold_note_text() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+
+    let (_, work) = fixture.staged(
+        "@work+parent\n- 2026-12-01: backdated\n- 2026-12-01 18:30: dinner",
+        "work.md",
+    );
+
+    assert!(
+        work.contains("\t- *2026-12-01 00:00* — backdated\n"),
+        "{work}"
+    );
+    assert!(work.contains("\t- *2026-12-01 18:30* — dinner\n"), "{work}");
+    let (_, bold_work) = fixture.staged("**Bold** @work+parent", "work.md");
+    assert!(
+        bold_work.contains("\t- *2026-07-15 10:00* — **Bold**\n"),
+        "{bold_work}"
+    );
+}
+
+#[test]
+fn capture_leaves_gmail_wires_plain_and_stamps_other_notes_in_the_drawer() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note(
+        "work.md",
+        "- [ ] #task Parent ^parent\n  - **Future Work**\n",
+    );
+    let gmail_url = "https://mail.google.com/mail/u/0/#all/1a0b9eb2cc26ab96";
+
+    let (_, work) = fixture.staged(
+        concat!(
+            "@work+parent\n",
+            "- [[mail/dana|✉️ Dana]]\n",
+            "- https://mail.google.com/mail/u/0/#all/1a0b9eb2cc26ab96\n",
+            "- **Future Work**\n",
+            "  - [[mail/dana|✉️ Dana]]\n",
+            "  - https://mail.google.com/mail/u/0/#all/1a0b9eb2cc26ab96\n",
+            "  - follow up",
+        ),
+        "work.md",
+    );
+
+    assert_eq!(work.matches("- [[mail/dana|✉️ Dana]]").count(), 2, "{work}");
+    assert_eq!(work.matches(gmail_url).count(), 2, "{work}");
+    assert!(
+        work.contains("    - *2026-07-15 10:00* — follow up\n"),
+        "{work}"
+    );
+}
+
+#[test]
+fn multi_target_task_notes_share_one_stamp() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note(
+        "work.md",
+        "- [ ] #task First ^first\n- [ ] #task Second ^second\n",
+    );
+
+    let batch = fixture
+        .draft("@work+first @work+second Shared note")
+        .expect("fan-out task note");
+    let work = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("work.md staged");
+
+    assert_eq!(
+        work.matches("*2026-07-15 10:00* — Shared note").count(),
+        2,
+        "{work}"
+    );
+    assert_eq!(batch.items[0].result.text, "Shared note");
+}
+
+#[test]
+fn task_note_and_work_log_in_one_draft_share_the_write_minute() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+    let day = fixture.vault.join("2026/20260715.md");
+    fs::create_dir_all(day.parent().expect("day directory"))
+        .expect("create day directory");
+    fs::write(
+        &day,
+        "## Pomodoros\n- [ ] (**0900-0930**) Current\n  - [[work#^parent]]\n",
+    )
+    .expect("write day");
+    let _day_env = crate::native::env::TestEnvGuard::set(&[(
+        "BOB_DAY_FILE",
+        Some(day.as_os_str()),
+    )]);
+
+    let batch = fixture
+        .draft("@work+parent\n- first note\n- second note\n\nx * Worked today")
+        .expect("note and close plans");
+    let work = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("work.md staged");
+    let stamp = "*2026-07-15 10:00* — ";
+
+    assert!(work.contains(&format!("{stamp}first note")), "{work}");
+    assert!(work.contains(&format!("{stamp}second note")), "{work}");
+    assert!(work.contains(&format!("{stamp}Worked today")), "{work}");
+}
+
+#[test]
+fn dry_run_and_commit_write_the_same_stamped_task_note_bytes() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+    let raw = "Call Alice @work+parent";
+
+    let mut dry_request = fixture.request();
+    dry_request.raw_text = raw.to_string();
+    let dry = plan_capture_batch(&dry_request, None).expect("dry plan");
+    let dry_bytes = dry
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .expect("dry work.md")
+        .updated_target
+        .clone();
+
+    let mut real_request = fixture.request();
+    real_request.dry_run = false;
+    real_request.raw_text = raw.to_string();
+    let real = plan_capture_batch(&real_request, None).expect("real plan");
+    let real_bytes = real
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .expect("real work.md")
+        .updated_target
+        .clone();
+    assert_eq!(dry_bytes, real_bytes);
+
+    super::super::commit::write_staged_files(&real.text_files)
+        .expect("write real capture");
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("work.md")).unwrap(),
+        dry_bytes
+    );
+}
+
+#[test]
+fn capture_stamps_notes_in_crlf_files_without_changing_their_line_endings() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\r\n");
+
+    let (_, work) = fixture.staged("Call Alice @work+parent", "work.md");
+
+    assert!(
+        work.contains(
+            "- [ ] #task Parent ^parent\r\n\t- *2026-07-15 10:00* — Call Alice\r\n"
+        ),
+        "{work:?}"
+    );
+}
+
+#[test]
+fn task_created_earlier_in_the_draft_keeps_its_note_plain() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "- [ ] #task Container ^container\n");
+
+    let batch = fixture
+        .draft("New thing @work^newt\n\nchild note @work+newt")
+        .expect("create a task and add its note");
+    let work = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("work.md staged");
+
+    assert!(work.contains("- [ ] #task New thing"), "{work}");
+    assert!(work.contains("- child note\n"), "{work}");
+    assert!(!work.contains("*2026-07-15 10:00* — child note"), "{work}");
+}
+
+#[test]
+fn a_task_moved_earlier_in_the_draft_is_still_an_existing_task() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("source.md", "- [ ] #task Moved ^moved\n");
+    fixture.write_note(
+        "work.md",
+        "---\ntype: \"[[area]]\"\n---\n# Work\n\n## Tasks\n",
+    );
+
+    let batch = fixture
+        .draft("@source+moved > @work\n\nFollow up @work+moved")
+        .expect("move existing task, then add a note");
+    let work = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("work.md staged");
+
+    assert!(
+        work.contains("\t- *2026-07-15 10:00* — Follow up\n"),
+        "{work}"
+    );
+}
+
+#[test]
+fn a_project_note_created_earlier_in_the_draft_keeps_its_notes_plain() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note("work.md", "---\ntype: \"[[area]]\"\n---\n# Work\n");
+
+    let batch = fixture
+        .draft("Project @work^project@\n\nFirst note @work_project+prj")
+        .expect("create a project note and add a note");
+    let project = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work_project.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("project note staged");
+
+    assert!(project.contains("- First note\n"), "{project}");
+    assert!(
+        !project.contains("*2026-07-15 10:00* — First note"),
+        "{project}"
+    );
+}
+
+#[test]
+fn a_new_project_notes_own_tasks_stay_plain_while_a_moved_task_is_stamped() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note(
+        "work.md",
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n# Work\n\n## Tasks\n\n",
+            "- [ ] #task Moved [created::2026-07-01] ^moved\n",
+        ),
+    );
+
+    let batch = fixture
+        .draft(concat!(
+            "Project @work^project@\n",
+            "- Kid ^kid\n",
+            "- ^moved\n\n",
+            "born note @work_project+kid\n\n",
+            "later note @work_project+moved",
+        ))
+        .expect("create a project note, then note its tasks");
+    let project = batch
+        .text_files
+        .iter()
+        .find(|file| file.target.ends_with("work_project.md"))
+        .map(|file| file.updated_target.as_str())
+        .expect("project note staged");
+
+    assert!(project.contains("^kid\n\t- born note\n"), "{project}");
+    assert!(
+        project.contains("^moved\n\t- *2026-07-15 10:00* — later note\n"),
+        "{project}"
+    );
+}
+
+#[test]
+fn capture_stamps_notes_in_an_existing_project_note_section() {
+    let fixture = ClipFixture::new("unused", &[]);
+    fixture.write_note(
+        "work_project.md",
+        concat!(
+            "---\n",
+            "parent: \"[[work]]\"\n",
+            "template: \"[[new_project]]\"\n",
+            "type: \"[[project]]\"\n",
+            "status: wip\n",
+            "created: 2026-07-15T10:00:00-0400\n",
+            "---\n\n",
+            "- [ ] #task #prj Project #hide ^prj\n\n",
+            "## Notes\n\n",
+            "## Tasks\n\n",
+            "- [ ] #task Existing task [created::2026-07-15] ^child\n",
+        ),
+    );
+
+    let (_, project) = fixture.staged(
+        "@work_project+prj#notes\n- Existing note",
+        "work_project.md",
+    );
+
+    assert!(
+        project.contains("## Notes\n\n- *2026-07-15 10:00* — Existing note\n"),
+        "{project}"
     );
 }
 

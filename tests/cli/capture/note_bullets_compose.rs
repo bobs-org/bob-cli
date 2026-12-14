@@ -263,8 +263,8 @@ fn complete_label_completes_the_owner_beside_the_notes() {
         concat!(
             "- [x] #task Parent  [completion:: 2026-10-14] ^parent\n",
             "\t- 🪢 **LINKS:** implemented by [[other#^other]]\n",
-            "\t- first\n",
-            "\t- second\n",
+            "\t- *2026-10-14 10:20* — first\n",
+            "\t- *2026-10-14 10:20* — second\n",
         ),
         "owner Done bytes with both notes filed"
     );
@@ -360,8 +360,8 @@ fn complete_label_runs_the_ledger_and_successor_effects() {
     let cash = read(&scene, "cash.md");
     assert!(
         cash.contains("- [x] #task Sell stocks")
-            && cash.contains("\t- first\n")
-            && cash.contains("\t- second\n"),
+            && cash.contains("— first\n")
+            && cash.contains("— second\n"),
         "owner Done with both notes:\n{cash}"
     );
     assert_parent_agrees(&json, &cash, "sell-stocks");
@@ -392,8 +392,8 @@ fn inverse_complete_label_completes_the_picked_source_not_the_owner() {
     let foo = read(&scene, "foo.md");
     assert!(
         foo.starts_with("- [ ] #task Parent ^parent\n")
-            && foo.contains("\t- first\n")
-            && foo.contains("\t- second\n"),
+            && foo.contains("— first\n")
+            && foo.contains("— second\n"),
         "the owner stays open and keeps its notes:\n{foo}"
     );
     assert_eq!(json["parent_status_symbol"], " ", "{json}");
@@ -454,8 +454,8 @@ fn cancel_label_cancels_the_owner_beside_the_notes() {
         concat!(
             "- [-] #task Sell stocks [id:: cash__sell-stocks] [cancelled:: 2026-10-14] ^sell-stocks\n",
             "\t- 🪢 **LINKS:** duplicate of [[dev#^sell-stocks-now]]\n",
-            "\t- first\n",
-            "\t- second\n",
+            "\t- *2026-10-14 10:20* — first\n",
+            "\t- *2026-10-14 10:20* — second\n",
         ),
         "owner cancelled with both notes filed"
     );
@@ -493,7 +493,7 @@ fn inverse_cancel_label_cancels_the_picked_source_not_the_owner() {
     );
     let foo = read(&scene, "foo.md");
     assert_eq!(json["parent_status_symbol"], " ", "{json}");
-    assert!(foo.contains("\t- first\n") && foo.contains("\t- second\n"));
+    assert!(foo.contains("— first\n") && foo.contains("— second\n"));
     assert_parent_agrees(&json, &foo, "parent");
 }
 
@@ -513,8 +513,8 @@ fn unconfigured_labels_keep_the_owner_open_and_only_link() {
         concat!(
             "- [ ] #task Parent ^parent\n",
             "\t- 🪢 **LINKS:** implemented by [[other#^other]]\n",
-            "\t- first\n",
-            "\t- second\n",
+            "\t- *2026-10-14 10:20* — first\n",
+            "\t- *2026-10-14 10:20* — second\n",
         )
     );
     assert_parent_agrees(&json, &foo, "parent");
@@ -595,8 +595,8 @@ fn an_already_closed_owner_links_only_and_still_files_the_notes() {
         concat!(
             "- [x] #task Done deed ^done\n",
             "\t- 🪢 **LINKS:** implemented by [[b#^beta]]\n",
-            "\t- first\n",
-            "\t- second\n",
+            "\t- *2026-10-14 10:20* — first\n",
+            "\t- *2026-10-14 10:20* — second\n",
         )
     );
     assert_parent_agrees(&json, &a, "done");

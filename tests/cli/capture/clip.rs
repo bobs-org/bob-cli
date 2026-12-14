@@ -1415,7 +1415,7 @@ fn capture_sub_bullet_task_ref_recovers_shift_and_nests_clipboard() {
             "shifted line\n",
             "## Tasks\n",
             "- [?] #task Parent without ID\n",
-            "\t- new note\n",
+            "\t- *2026-07-31 00:00* — new note\n",
             "\t\t- first\n",
             "\t\t- second\n",
             "Tail\n",

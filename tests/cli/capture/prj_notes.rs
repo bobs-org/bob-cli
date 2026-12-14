@@ -104,7 +104,7 @@ fn two_note_captures_create_one_title_case_notes_section() {
             "\n",
             "## Notes\n",
             "\n",
-            "- first note\n",
+            "- *2026-06-15 00:00* — first note\n",
         )
     );
 
@@ -124,8 +124,8 @@ fn two_note_captures_create_one_title_case_notes_section() {
             "\n",
             "## Notes\n",
             "\n",
-            "- first note\n",
-            "- second note\n",
+            "- *2026-06-15 00:00* — first note\n",
+            "- *2026-06-15 00:00* — second note\n",
         )
     );
 }

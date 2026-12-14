@@ -168,10 +168,10 @@ fn punctuated_drawer_merges_into_the_existing_drawer() {
     );
     let file = fs::read_to_string(vault.join("foo.md")).expect("foo.md");
     assert_eq!(file.matches("What Is Sase?").count(), 1, "{file}");
-    assert!(file.contains("- fourth note"), "{file}");
+    assert!(file.contains("— fourth note"), "{file}");
     let drawer_pos = file.find("What Is Sase?").expect("drawer");
     let third_pos = file.find("- third").expect("third");
-    let fourth_pos = file.find("- fourth note").expect("fourth");
+    let fourth_pos = file.find("— fourth note").expect("fourth");
     assert!(
         drawer_pos < third_pos && third_pos < fourth_pos,
         "fourth note lands last in the drawer: {file}"
@@ -182,7 +182,10 @@ fn punctuated_drawer_merges_into_the_existing_drawer() {
     let childless = capture_json(&vault, "@foo+bar\n- WHAT IS SASE?");
     assert_eq!(childless["notes"][0]["drawer"], serde_json::Value::Null);
     let file = fs::read_to_string(vault.join("foo.md")).expect("foo.md");
-    assert!(file.contains("\t- WHAT IS SASE?\n"), "{file}");
+    assert!(
+        file.contains("\t- *2026-06-15 00:00* — WHAT IS SASE?\n"),
+        "{file}"
+    );
     assert_eq!(file.matches("WHAT IS SASE?").count(), 1, "{file}");
 }
 

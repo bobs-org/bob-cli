@@ -85,6 +85,10 @@ Classification rules:
 - Google-owned Event Task description bullets (buffer reasons, private-note
   prose, copied description) are `note`.
 
+A note added after its task exists leads with `*YYYY-MM-DD HH:MM* — `. The lead
+is note text: it changes neither the row's `note` role nor its dot. See
+[Task-note stamps](capture.md#task-note-stamps) for which notes get one.
+
 The registry is closed. A row the classifier does not recognize is a note,
 so its dot stays honest. A new managed row needs a registry entry, shared
 vectors, and a mark before any writer emits it.

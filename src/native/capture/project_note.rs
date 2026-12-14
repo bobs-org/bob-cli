@@ -966,6 +966,12 @@ pub(super) fn plan_project_note_item(
     if move_execution.is_none() {
         planner.stage(&new_target, rendered.contents.clone())?;
     }
+    // Identified child tasks are born with the note, so a later item in this
+    // draft that names one is still part of its creation. Moved tasks are
+    // not rendered here and stay existing tasks.
+    for task in &rendered.named_tasks {
+        planner.record_created_task(&new_target, &task.block_id);
+    }
     let need_moved_day = !project_blocked
         && move_execution.as_ref().is_some_and(|execution| {
             execution.moved_tasks.iter().any(|task| {

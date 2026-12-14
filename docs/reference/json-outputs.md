@@ -69,6 +69,9 @@ Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
 `clip` aggregates them. A clipboard read adds `clip_sha256`.
 See [capture output](../capture.md#input-stdin-and-json-output).
 
+`task_line` includes [note stamps](../capture.md#task-note-stamps); `text`
+doesn't.
+
 Only real Gap Note captures add `gap_note`
 (`threshold_minutes`, `offer`, `written`, plus `moved` when non-empty);
 both nullable keys stay. `moved[]` carries `from`, `at`, `text`,
@@ -125,8 +128,7 @@ bob capture -f json --dry-run -- "$(printf '%s\n' 'Went back, still great @eat/n
 {"ok":true,"dry_run":true,"kind":"record_update","placement":"updated","relative_target":"eat/ninja_sushi.md","note_files":[{"path":"eat/ninja_sushi.md","action":"update","record_type":"restaurant","properties":[{"key":"status","label":"Status","value":"liked","display":"💚 Liked","source":"typed","before":"to_try","before_display":"🔖 To try"}],"markdown":"---\n…\n","lines":[{"text":"- *2026-10-20 09:05* — Went back, still great","depth":0,"change":"added"}]}]}
 ```
 
-Lists are arrays; numbers stay numeric; dates, links, URLs are strings.
-Empty optionals omit values. See
+Dates, links, URLs are strings. Empty optionals omit values. See
 [Capture](../capture.md#record-notes).
 
 ```bash

@@ -141,7 +141,7 @@ fn capture_task_blocks_real_run_equals_dry_run_except_dry_run() {
         concat!(
             "- [/] #task Parent ^capture\n",
             "\t- keep\n",
-            "\t- new note\n",
+            "\t- *2026-10-02 00:00* — new note\n",
         )
     );
     // The dry-run vault is untouched.
@@ -202,7 +202,7 @@ fn capture_task_blocks_human_output_is_unchanged() {
     let human = stdout(&output);
     assert!(human.contains("would capture"), "{human}");
     assert!(human.contains("sase.md"), "{human}");
-    assert!(human.contains("- new note"), "{human}");
+    assert!(human.contains("— new note"), "{human}");
     assert!(
         !human.contains("task_blocks"),
         "human output never mentions the JSON key: {human}"

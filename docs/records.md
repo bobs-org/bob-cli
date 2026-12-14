@@ -1137,7 +1137,9 @@ bob itself has no SASE coupling — and with the list absent or empty, every
 run writes exactly today's bytes. The label records who filed the note; it
 does not authenticate them, and direct file edits bypass it. Capture signs
 the same way, once per draft (see [Record notes in
-capture](capture.md#record-notes)).
+capture](capture.md#record-notes)), and it also signs the notes it stamps under
+existing tasks: `- *2026-12-11 11:22 · 🤖 apollo.research.91.grk* — body` (see
+[Task-note stamps](capture.md#task-note-stamps)).
 
 - `agent.name_env` lists environment variable names
   (`[A-Za-z_][A-Za-z0-9_]*`) in order. The first one that is set and
@@ -1153,9 +1155,12 @@ capture](capture.md#record-notes)).
   value, and writes unattributed. A malformed `agent` block warns
   `agent_config_invalid` and writes unattributed. Unknown `agent` sub-keys
   are ignored.
-- Only first-level ordinary notes in `dated_notes: true` albums sign. Nested
-  children, `- #Section` group children, undated albums, task Work Logs, and
-  notebooks keep today's bytes, as does `records tidy`, which never signs.
+- On records, only first-level ordinary notes in `dated_notes: true` albums
+  sign. Nested children, `- #Section` group children, undated albums, task Work
+  Logs, and notebooks keep today's bytes, as does `records tidy`, which never
+  signs.
+- On tasks, a note is signed exactly when capture stamps it. A draft that
+  stamps no note never reads the agent config.
 - A note that already carries a valid italic lead — signed or not — is kept
   verbatim. Agent runs never rewrite an unsigned canonical lead, never sign
   twice, and never backfill history. Any other ` · …` interior inside the

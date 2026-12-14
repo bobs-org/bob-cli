@@ -125,9 +125,9 @@ fn target_run_captures_each_task_in_one_note_and_reports_the_group() {
             "- [ ] #task Parent ^parent\n",
             "  - [ ] #task Child ^child\n",
             "    - existing\n",
-            "    - Shared note\n",
+            "    - *2026-07-31 10:11* — Shared note\n",
             "      - nested note\n",
-            "  - Shared note\n",
+            "  - *2026-07-31 10:11* — Shared note\n",
             "    - nested note\n",
         )
     );
@@ -207,9 +207,9 @@ fn case_distinct_block_ids_are_distinct_fanout_targets() {
         fs::read_to_string(&note).expect("read fanout note"),
         concat!(
             "- [ ] #task Upper ^A\n",
-            "\t- Shared note\n",
+            "\t- *2026-07-31 10:11* — Shared note\n",
             "- [ ] #task Lower ^a\n",
-            "\t- Shared note\n",
+            "\t- *2026-07-31 10:11* — Shared note\n",
         )
     );
 }
@@ -347,12 +347,12 @@ fn note_less_bullets_and_drawers_are_filed_to_each_member() {
             "- [ ] #task Alpha ^a\n",
             "  - **Requirements**\n",
             "    - existing\n",
-            "    - Postgres 17\n",
-            "  - Ping Alice\n",
+            "    - *2026-07-31 10:11* — Postgres 17\n",
+            "  - *2026-07-31 10:11* — Ping Alice\n",
             "- [ ] #task Beta ^b\n",
-            "  - Ping Alice\n",
+            "  - *2026-07-31 10:11* — Ping Alice\n",
             "  - **REQUIREMENTS**\n",
-            "    - Postgres 17\n",
+            "    - *2026-07-31 10:11* — Postgres 17\n",
         )
     );
     assert_eq!(json["captures"][0]["notes"].as_array().unwrap().len(), 2);
@@ -384,9 +384,9 @@ fn a_glued_drawer_suffix_stays_local_to_its_target() {
             "- [ ] #task Alpha ^a\n",
             "  - **Requirements**\n",
             "    - existing\n",
-            "    - Shared note\n",
+            "    - *2026-07-31 10:11* — Shared note\n",
             "- [ ] #task Beta ^b\n",
-            "  - Shared note\n",
+            "  - *2026-07-31 10:11* — Shared note\n",
         )
     );
 }
@@ -620,7 +620,7 @@ fn clipboard_runs_share_each_read_and_reuse_one_snippet_file() {
     assert_eq!(
         written,
         format!(
-            "- [ ] #task Alpha ^a\n\t- Recap\n\t\t- {link}\n\t- {link}\n- [ ] #task Beta ^b\n\t- Recap\n\t\t- {link}\n\t- {link}\n"
+            "- [ ] #task Alpha ^a\n\t- *2026-07-31 10:11* — Recap\n\t\t- {link}\n\t- *2026-07-31 10:11* — {link}\n- [ ] #task Beta ^b\n\t- *2026-07-31 10:11* — Recap\n\t\t- {link}\n\t- *2026-07-31 10:11* — {link}\n"
         )
     );
 }
@@ -678,11 +678,11 @@ fn counted_clipboard_reads_share_live_and_history_values_within_the_run() {
         fs::read_to_string(&note).expect("read note"),
         concat!(
             "- [ ] #task Alpha ^a\n",
-            "\t- live value\n",
-            "\t- older value\n",
+            "\t- *2026-07-31 10:11* — live value\n",
+            "\t- *2026-07-31 10:11* — older value\n",
             "- [ ] #task Beta ^b\n",
-            "\t- live value\n",
-            "\t- older value\n",
+            "\t- *2026-07-31 10:11* — live value\n",
+            "\t- *2026-07-31 10:11* — older value\n",
         )
     );
 }
@@ -736,7 +736,7 @@ fn schedule_and_priority_rolls_are_shared_within_each_target_run() {
     assert_eq!(
         fs::read_to_string(&note).expect("read note"),
         format!(
-            "- [ ] #task Alpha ^a\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n- [ ] #task Beta ^b\n\t- Explicit [scheduled::{date}]\n\t- Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n",
+            "- [ ] #task Alpha ^a\n\t- *2026-07-31 10:11* — Explicit [scheduled::{date}]\n\t- *2026-07-31 10:11* — Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n- [ ] #task Beta ^b\n\t- *2026-07-31 10:11* — Explicit [scheduled::{date}]\n\t- *2026-07-31 10:11* — Rolled [priority::high] [scheduled::{rolled}]\n\t\t- 🗓️ **SCHEDULE LOG**\n\t\t\t- *2026-07-31 10:11 · {rolled}* — 🎲 P0 → P1 · in **3** (2–7) days\n",
             date = captures[0]["scheduled"].as_str().unwrap(),
             rolled = rolled,
         )

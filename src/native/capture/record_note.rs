@@ -245,7 +245,7 @@ fn plan_record_create_item(
 /// The batch's record-note signer. The first record item resolves it —
 /// one agent-config read per capture request, never on drafts without
 /// record items — and reports `agent_*` warnings once.
-fn batch_agent(
+pub(super) fn batch_agent(
     record_context: &mut CaptureRecordContext,
     warnings: &mut Vec<CaptureWarning>,
 ) -> Option<AgentSignature> {

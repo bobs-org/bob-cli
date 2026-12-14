@@ -344,7 +344,10 @@ fn guarded_pomodoro_link_still_files_authored_notes() {
         task.contains("- [?] #task Work #prj_is_blocked ^work"),
         "{task}"
     );
-    assert!(task.contains("\t- follow up"), "{task}");
+    assert!(
+        task.contains("\t- *2026-10-12 09:20* — follow up"),
+        "{task}"
+    );
     assert!(!fs::read_to_string(day_file)
         .expect("read day")
         .contains("[[child#^work]]"));

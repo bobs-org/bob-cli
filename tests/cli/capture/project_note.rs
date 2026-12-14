@@ -2059,7 +2059,7 @@ fn project_moves_and_target_runs_share_staged_task_snapshots() {
     assert!(moved_note.contains("#task Alpha"), "{moved_note}");
     assert!(moved_note.contains("#task Beta"), "{moved_note}");
     assert_eq!(
-        moved_note.matches("- Shared note").count(),
+        moved_note.matches("— Shared note").count(),
         2,
         "{moved_note}"
     );
@@ -2118,7 +2118,7 @@ fn project_moves_and_target_runs_share_staged_task_snapshots() {
     let moved_note = fs::read_to_string(before_vault.join("cash_x.md"))
         .expect("read project note after target-run");
     assert_eq!(
-        moved_note.matches("- Shared note").count(),
+        moved_note.matches("— Shared note").count(),
         2,
         "{moved_note}"
     );

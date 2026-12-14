@@ -506,7 +506,7 @@ fn capture_priority_sub_bullet_nests_schedule_log_under_the_child() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^parent\n",
-            "\t- buy milk [priority::medium] [scheduled::2026-07-21]\n",
+            "\t- *2026-07-10 13:40* — buy milk [priority::medium] [scheduled::2026-07-21]\n",
             "\t\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t\t- *2026-07-10 13:40 · 2026-07-21* — 🎲 P0 → P2 · in **11** (8–30) days\n",
         ),

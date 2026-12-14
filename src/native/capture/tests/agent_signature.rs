@@ -166,6 +166,59 @@ fn non_record_draft_never_loads_the_agent_config() {
 }
 
 #[test]
+fn task_note_capture_resolves_and_reports_the_signer_lazily() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.vault.join("work.md"),
+        "- [ ] #task Parent ^parent\n",
+    )
+    .expect("task note");
+    let _env = env_guard(&fixture, Some("research.91.grk"));
+    let before = test_agent_config_load_count(&fixture.config);
+
+    let batch = plan_in_scope(&fixture.vault, "Call Alice @work+parent", 1);
+
+    assert_eq!(test_agent_config_load_count(&fixture.config) - before, 1);
+    let agent = batch
+        .agent
+        .as_ref()
+        .expect("signed task note reports agent");
+    assert_eq!(agent.name, "apollo-test.research.91.grk");
+    assert_eq!(agent.source, "BOB_TEST_AGENT_NAME");
+    let updated = staged(&batch, &fixture.vault.join("work.md"));
+    assert!(
+        updated.contains(
+            "- *2026-10-07 13:40 · 🤖 apollo-test.research.91.grk* — Call Alice\n"
+        ),
+        "{updated}"
+    );
+}
+
+#[test]
+fn already_stamped_task_note_does_not_load_agent_config() {
+    let fixture = fixture();
+    std::fs::write(
+        fixture.vault.join("work.md"),
+        concat!(
+            "- [ ] #task Parent ^parent\n",
+            "  - *2026-10-07 13:40* — Already stamped\n",
+        ),
+    )
+    .expect("task note");
+    let _env = env_guard(&fixture, Some("research.91.grk"));
+    let before = test_agent_config_load_count(&fixture.config);
+
+    let batch = plan_in_scope(
+        &fixture.vault,
+        "@work+parent\n- *2026-10-07 13:40* — Already stamped",
+        1,
+    );
+
+    assert_eq!(test_agent_config_load_count(&fixture.config), before);
+    assert!(batch.agent.is_none());
+}
+
+#[test]
 fn two_record_batch_and_replans_load_the_agent_config_once() {
     let fixture = fixture();
     let _env = env_guard(&fixture, Some("research.91.grk"));

@@ -23,9 +23,11 @@ project note's `## Notes` section.
 
 **Content.** Any inline Markdown, links, and [[task-link]]s (a [[task-split]] stub left
 in a note's place stays a note bullet), a `[created::]` stamp, a trailing `^id`, and
-nested note bullets. A checkbox or numbered item beneath it is an ordinary checklist or
-list, never a req. [[event-task]] description bullets are note bullets. A note bullet
-never carries `#task`.
+nested note bullets. A note added after its task exists leads with
+`*YYYY-MM-DD HH:MM* — `, and a note written with the task does not. A checkbox or
+numbered item beneath it is an ordinary checklist or list, never a req.
+[[event-task]] description bullets are note bullets. A note bullet never carries
+`#task`.
 
 **Record projections.** A record note bullet whose marker line carries the whole tag
 #hide stays in its source [[record-note]] and is omitted, with its indented subtree,

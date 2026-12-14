@@ -73,7 +73,10 @@ fn capture_prj_drawer_appends_after_section_content() {
     assert_eq!(json["kind"], "sub_bullet");
     assert_eq!(json["drawer"]["title"], "Requirements");
     assert_eq!(json["block_id"], "prj");
-    assert_eq!(json["task_line"], "- Postgres 17 minimum");
+    assert_eq!(
+        json["task_line"],
+        "- *2026-07-31 00:00* — Postgres 17 minimum"
+    );
     assert_eq!(json["placement"], "inserted");
     assert_eq!(
         fs::read_to_string(vault.join("proj.md")).expect("read note"),
@@ -91,7 +94,7 @@ fn capture_prj_drawer_appends_after_section_content() {
             "notes\n",
             "\n",
             "more notes\n",
-            "- Postgres 17 minimum\n",
+            "- *2026-07-31 00:00* — Postgres 17 minimum\n",
             "\n",
             "## Pomodoros\n",
             "\n",
@@ -121,7 +124,9 @@ fn capture_prj_drawer_appends_after_section_content() {
     assert_eq!(json["placement"], "appended");
     assert!(fs::read_to_string(vault.join("proj.md"))
         .expect("read note")
-        .ends_with("## Future Work\n\n- existing\n- follow up\n"));
+        .ends_with(
+            "## Future Work\n\n- existing\n- *2026-07-31 00:00* — follow up\n"
+        ));
 }
 
 #[test]
@@ -151,7 +156,7 @@ fn capture_prj_drawer_creates_missing_h2_in_title_case() {
         .all(|item| item["drawer"]["title"] == "New Area"));
     assert_eq!(
         fs::read_to_string(vault.join("proj.md")).expect("read note"),
-        format!("{PROJECT_NOTE}\n## New Area\n\n- first\n- second\n")
+        format!("{PROJECT_NOTE}\n## New Area\n\n- *2026-07-31 00:00* — first\n- *2026-07-31 00:00* — second\n")
     );
 
     // An explicit `--drawer` title creates a missing section with the
@@ -174,7 +179,7 @@ fn capture_prj_drawer_creates_missing_h2_in_title_case() {
     assert_success(&output);
     assert!(fs::read_to_string(vault.join("proj.md"))
         .expect("read note")
-        .ends_with("## tech debt\n\n- debt entry\n"));
+        .ends_with("## tech debt\n\n- *2026-07-31 00:00* — debt entry\n"));
 }
 
 #[test]
@@ -350,7 +355,7 @@ fn capture_prj_drawer_ambiguous_and_guard_refuse_but_literal_wins() {
         fs::read_to_string(vault.join("dup.md")).expect("read note"),
         original.replace(
             "## Future-Work\n\n- two\n",
-            "## Future-Work\n\n- two\n- jot\n"
+            "## Future-Work\n\n- two\n- *2026-07-31 00:00* — jot\n"
         )
     );
 }
@@ -382,7 +387,7 @@ fn capture_prj_drawer_authored_children_and_clip_nest_under_entry() {
         fs::read_to_string(vault.join("proj.md")).expect("read note"),
         PROJECT_NOTE.replace(
             "more notes\n\n## Pomodoros",
-            "more notes\n- buy milk\n\t- authored child\n\t- clip child\n\n## Pomodoros"
+            "more notes\n- *2026-07-31 00:00* — buy milk\n\t- authored child\n\t- clip child\n\n## Pomodoros"
         )
     );
 }
@@ -416,7 +421,10 @@ fn capture_prj_drawer_separate_type_and_plain_child_still_work() {
     assert_eq!(json["drawer"]["title"], "Requirements");
     assert_eq!(json["task_theme"]["theme"]["name"], "FIX", "{json}");
     let note = fs::read_to_string(vault.join("proj.md")).expect("read note");
-    assert!(note.contains("more notes\n- Postgres 17\n"), "{note}");
+    assert!(
+        note.contains("more notes\n- *2026-07-31 00:00* — Postgres 17\n"),
+        "{note}"
+    );
     assert!(note.contains("[type:: FIX]"), "{note}");
 
     // A plain child with a separate `#type` follows the existing project
@@ -607,7 +615,9 @@ fn capture_prj_drawer_promotion_round_trip() {
     assert_eq!(json["drawer"]["title"], "Requirements");
     assert!(fs::read_to_string(vault.join("proj.md"))
         .expect("read note")
-        .ends_with("## Requirements\n\n- Postgres 17 minimum\n- follow up\n"));
+        .ends_with(
+            "## Requirements\n\n- Postgres 17 minimum\n- *2026-07-31 00:00* — follow up\n"
+        ));
 }
 
 #[test]

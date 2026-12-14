@@ -215,7 +215,7 @@ fn idless_task_ref_retype_plain_and_drawer() {
             "{name}: ID-less parent must not mint an ID: {after}"
         );
         assert!(
-            after.contains("\t- note"),
+            after.contains("— note"),
             "{name}: exact child bytes: {after:?}"
         );
         if expect_drawer {
@@ -225,7 +225,9 @@ fn idless_task_ref_retype_plain_and_drawer() {
             );
             assert_eq!(json["drawer"]["created"], true, "{name}: {json}");
             assert!(
-                after.contains("\t- **REQUIREMENTS**\n\t\t- note"),
+                after.contains(
+                    "\t- **REQUIREMENTS**\n\t\t- *2026-11-01 09:15* — note"
+                ),
                 "{name}: drawer bytes without a blank line: {after:?}"
             );
             assert!(
@@ -337,10 +339,7 @@ fn existing_id_ref_retype_keeps_identity_and_relocates() {
         after.contains("- [ ] #task Upgrade Postgres [type:: FIX] ^bar"),
         "existing ID preserved with new type: {after}"
     );
-    assert!(
-        after.contains("\t- note") || after.contains("  - note"),
-        "child inserted: {after:?}"
-    );
+    assert!(after.contains("— note"), "child inserted: {after:?}");
     let day = fs::read_to_string(&day_file).expect("read day");
     assert!(
         day.contains("[[foo#^bar]]"),

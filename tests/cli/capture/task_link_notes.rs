@@ -94,7 +94,7 @@ fn at_link_files_notes_and_dry_run_does_not_write() {
         "{target_after}"
     );
     assert!(
-        target_after.contains("\t- foo\n\t\t- detail"),
+        target_after.contains("— foo\n\t\t- detail"),
         "{target_after}"
     );
     assert!(fs::read_to_string(&day_file)

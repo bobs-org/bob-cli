@@ -1403,7 +1403,7 @@ bob capture 'Need a parser @work+prep#notes'
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
   under [ ] Prep the intake  ^prep  NOTES
-  - Need a parser
+  - *2026-10-20 12:00* — Need a parser
 ```
 
 Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-existing-tasks).

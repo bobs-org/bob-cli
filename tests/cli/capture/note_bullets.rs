@@ -132,7 +132,7 @@ fn worked_example_files_notes_drawers_json_and_human() {
     let file = fs::read_to_string(vault.join("foo.md")).expect("foo.md");
     assert_eq!(
         file,
-        "- [ ] #task Upgrade Postgres [created::2026-07-31] ^bar\n  - **Requirements**\n    - 2 GB RAM\n    - Postgres 17 minimum\n  - Ping Alice about the cutover\n  - **FUTURE WORK**\n    - Try logical replication\n  - Benchmarks look fine\n    - p99 under 40 ms\n",
+        "- [ ] #task Upgrade Postgres [created::2026-07-31] ^bar\n  - **Requirements**\n    - 2 GB RAM\n    - *2026-06-15 00:00* — Postgres 17 minimum\n  - *2026-06-15 00:00* — Ping Alice about the cutover\n  - **FUTURE WORK**\n    - *2026-06-15 00:00* — Try logical replication\n  - *2026-06-15 00:00* — Benchmarks look fine\n    - p99 under 40 ms\n",
         "file mismatch"
     );
 }
@@ -148,8 +148,8 @@ fn inserts_before_managed_logs_in_draft_order() {
     let json = capture_json(&vault, "@cash+parent\n- first\n- second");
     assert_eq!(json["notes"].as_array().expect("notes").len(), 2, "{json}");
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
-    let first = file.find("- first").expect("first");
-    let second = file.find("- second").expect("second");
+    let first = file.find("— first").expect("first");
+    let second = file.find("— second").expect("second");
     let log = file.find("SCHEDULE LOG").expect("log");
     assert!(first < second && second < log, "{file}");
 }
@@ -171,13 +171,13 @@ fn notes_on_a_req_owning_task_file_into_notes() {
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
     assert_eq!(
         file,
-        "- [ ] #task Parent ^parent\n\t- [ ] first requirement\n\t- **Notes**\n\t\t- first\n\t\t- second\n\t- \u{1f6e0}\u{fe0f} **WORK LOG**\n\t\t- *2026-08-01* \u{2014} worked\n"
+        "- [ ] #task Parent ^parent\n\t- [ ] first requirement\n\t- **Notes**\n\t\t- *2026-06-15 00:00* — first\n\t\t- *2026-06-15 00:00* — second\n\t- 🛠️ **WORK LOG**\n\t\t- *2026-08-01* — worked\n"
     );
     // A task with no requirements keeps its loose note exactly as before.
     write_cash(&vault, "- [ ] #task Parent ^parent\n\t- keep me\n");
     capture_json(&vault, "@cash+parent\n- loose");
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
-    assert_eq!(file, "- [ ] #task Parent ^parent\n\t- keep me\n\t- loose\n");
+    assert_eq!(file, "- [ ] #task Parent ^parent\n\t- keep me\n\t- *2026-06-15 00:00* — loose\n");
 }
 
 #[test]
@@ -225,7 +225,10 @@ fn childless_literal_matching_existing_drawer_is_refused() {
         "{json}"
     );
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
-    assert!(file.contains("\t- REQUIREMENTS\n"), "{file}");
+    assert!(
+        file.contains("\t- *2026-06-15 00:00* — REQUIREMENTS\n"),
+        "{file}"
+    );
 }
 
 #[test]
@@ -253,7 +256,7 @@ fn glued_drawer_files_every_bullet_inside() {
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
     assert!(file.contains("Requirements"), "{file}");
     assert!(
-        file.contains("- first") && file.contains("- second"),
+        file.contains("— first") && file.contains("— second"),
         "{file}"
     );
 }
@@ -326,7 +329,7 @@ fn retype_applies_once_for_all_notes() {
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
     assert!(file.contains("[type:: FIX]"), "{file}");
     assert!(
-        file.contains("- first") && file.contains("- second"),
+        file.contains("— first") && file.contains("— second"),
         "{file}"
     );
 }
@@ -347,7 +350,7 @@ fn amp_owner_keeps_target_as_owner() {
     assert_eq!(json["notes"].as_array().expect("notes").len(), 2, "{json}");
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
     assert!(
-        file.contains("- first") && file.contains("- second"),
+        file.contains("— first") && file.contains("— second"),
         "{file}"
     );
 }

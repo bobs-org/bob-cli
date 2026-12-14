@@ -43,6 +43,7 @@ pub(super) fn plan_sub_bullet_capture(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
     target: &Path,
+    settings: &note_tasks::NoteTaskSettings,
     route: &str,
     sub_bullet_target: &SubBulletTarget,
     section_selector: Option<&DrawerSelector>,
@@ -50,8 +51,7 @@ pub(super) fn plan_sub_bullet_capture(
     warnings: &mut Vec<CaptureWarning>,
 ) -> Result<CaptureWritePlan, CaptureError> {
     let contents = planner.read_existing(target)?;
-    let settings = note_tasks::read_settings(bob_dir);
-    let scan = note_tasks::scan(&contents, &settings);
+    let scan = note_tasks::scan(&contents, settings);
     let parent = resolve_sub_bullet_parent(&scan, route, sub_bullet_target)?;
 
     let (contents, insertion_offset, indentation, drawer) =
@@ -114,7 +114,7 @@ pub(super) fn plan_sub_bullet_capture(
             // The block-layout module owns the slot: a loose note keeps the
             // tail slot before the managed logs, and a task that owns reqs
             // keeps its notes in `NOTES` (`docs/task-requirements.md` §3).
-            match task_block_layout::note_home(&contents, parent, &settings) {
+            match task_block_layout::note_home(&contents, parent, settings) {
                 task_block_layout::NoteHome::Loose(slot) => {
                     (contents, slot.offset, slot.indent, None)
                 }
@@ -213,6 +213,81 @@ pub(super) fn plan_sub_bullet_capture(
         pomodoro_link: None,
         pomodoro_refs: Vec::new(),
     })
+}
+
+/// Whether a rendered note block contains a top-level row that needs its
+/// first canonical datetime lead. Gmail wires and saved-Gmail URLs keep
+/// their identity bytes, and nested rows are part of their parent note.
+pub(super) fn note_block_needs_stamp(
+    rows: &[BlockRow],
+    gmail_folder: &str,
+) -> bool {
+    rows.iter().any(|row| {
+        if matches!(
+            row.role,
+            output::PreviewRowRole::Managed | output::PreviewRowRole::Log
+        ) {
+            return false;
+        }
+        let Some(text) = stampable_note_text(&row.text, gmail_folder) else {
+            return false;
+        };
+        !matches!(
+            crate::native::note_stamp::classify_note_text(text),
+            Some(crate::native::note_stamp::NoteLead::Canonical { .. })
+        )
+    })
+}
+
+/// Return the rendered note block with every zero-indent note row stamped.
+/// Roles and all non-note rows are preserved byte-for-byte.
+pub(super) fn stamp_note_block(
+    rows: &[BlockRow],
+    minute: &str,
+    signer: Option<&str>,
+    gmail_folder: &str,
+) -> Vec<BlockRow> {
+    rows.iter()
+        .map(|row| {
+            if matches!(
+                row.role,
+                output::PreviewRowRole::Managed | output::PreviewRowRole::Log
+            ) {
+                return row.clone();
+            }
+            let Some(text) = stampable_note_text(&row.text, gmail_folder)
+            else {
+                return row.clone();
+            };
+            let stamped = crate::native::note_stamp::stamp_note_text(
+                text, minute, signer,
+            );
+            if stamped == text {
+                return row.clone();
+            }
+            BlockRow::new(format!("- {stamped}"), row.role)
+        })
+        .collect()
+}
+
+fn stampable_note_text<'a>(
+    row: &'a str,
+    gmail_folder: &str,
+) -> Option<&'a str> {
+    let text = row.strip_prefix("- ")?;
+    if text.trim().is_empty()
+        || crate::native::task_children::is_gmail_wire_bullet_in_folder(
+            row,
+            gmail_folder,
+        )
+    {
+        return None;
+    }
+    let urls = crate::native::gmail::ids::find_gmail_urls(text);
+    if urls.len() == 1 && urls[0].start == 0 && urls[0].end == text.len() {
+        return None;
+    }
+    Some(text)
 }
 
 /// Insert requirement blocks under an existing task and report the
@@ -732,4 +807,58 @@ pub(crate) fn leading_whitespace(line: &str) -> &str {
         .find(|character: char| !character.is_whitespace())
         .unwrap_or(line.len());
     &line[..end]
+}
+
+#[cfg(test)]
+mod note_stamp_tests {
+    use super::*;
+    use crate::native::capture::output::PreviewRowRole;
+
+    #[test]
+    fn stamps_only_top_level_non_gmail_note_rows_and_keeps_roles() {
+        let rows = vec![
+            BlockRow::new("- first", PreviewRowRole::Authored),
+            BlockRow::new("\t- nested", PreviewRowRole::Authored),
+            BlockRow::new("- [[mail/dana|✉️ Dana]]", PreviewRowRole::Authored),
+            BlockRow::new(
+                "- https://mail.google.com/mail/u/0/#all/1a0b9eb2cc26ab96",
+                PreviewRowRole::Clip,
+            ),
+            BlockRow::new("- 🗓️ **SCHEDULE LOG**", PreviewRowRole::Log),
+            BlockRow::new(
+                "- 🪢 **LINKS:** [[work#^other]]",
+                PreviewRowRole::Managed,
+            ),
+        ];
+
+        let stamped = stamp_note_block(&rows, "2026-12-13 15:02", None, "mail");
+
+        assert_eq!(
+            stamped
+                .iter()
+                .map(|row| row.text.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "- *2026-12-13 15:02* — first",
+                "\t- nested",
+                "- [[mail/dana|✉️ Dana]]",
+                "- https://mail.google.com/mail/u/0/#all/1a0b9eb2cc26ab96",
+                "- 🗓️ **SCHEDULE LOG**",
+                "- 🪢 **LINKS:** [[work#^other]]",
+            ]
+        );
+        assert_eq!(
+            stamped.iter().map(|row| row.role).collect::<Vec<_>>(),
+            rows.iter().map(|row| row.role).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn canonical_note_rows_do_not_need_agent_resolution() {
+        let rows = [BlockRow::new(
+            "- *2026-12-13 15:02* — already written",
+            PreviewRowRole::Authored,
+        )];
+        assert!(!note_block_needs_stamp(&rows, "mail"));
+    }
 }

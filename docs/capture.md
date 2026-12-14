@@ -68,6 +68,7 @@ workflow guide.
     - [Guided fields](#guided-fields)
   - [Notebook notes](#notebook-notes)
   - [Sub-bullets under existing tasks](#sub-bullets-under-existing-tasks)
+    - [Task-note stamps](#task-note-stamps)
     - [Moving and merging tasks with `>`](#moving-and-merging-tasks-with)
     - [Merging tasks into a new task with `<`](#merging-tasks-into-a-new-task-with)
   - [Task Link toggle](#task-link-toggle)
@@ -241,6 +242,7 @@ apply to each member.
 | Between prose words | The markers stay literal text. |
 
 Each member has the same meaning it would have if its marker stood alone.
+Every task in the run gets the same [task-note stamp](#task-note-stamps).
 Suffixes stay local: `@a+x#notes @b+y note` puts the note in ^x's NOTES
 drawer and as a plain child of ^y; `@a+x! @b+y` toggles ^x and Ensures Next
 for ^y. Note-less child bullets, clipboard notes, `#type`, `%s<N>`/`%p<N>`,
@@ -1460,6 +1462,9 @@ notes from the same draft file into `NOTES`. The same-line `@route+id [ ]
 text` form inserts the item and its authored children as one requirement
 block. Both forms preview the scoop and report the requirements added.
 
+Requirements and their authored children are never stamped; the notes are. See
+[Task-note stamps](#task-note-stamps).
+
 In an editor, typing the space in an eligible dash-bullet start `- [` expands
 it to `- [ ] ` through `bob capture-rewrite`; the shared resolver decides
 eligibility, so notebook checkboxes and other refused positions stay literal.
@@ -1759,6 +1764,9 @@ bodyless `%n %c`; fan-out members; and merge-in. Since grammar 41 a
 child-line `%c` no longer files onto the
 parent — `Fix thing %c` restores the old parent placement with one edit.
 
+Top-level clipboard rows filed under an existing task get a
+[task-note stamp](#task-note-stamps).
+
 The `%` menu's Clip row names that destination before anything is read.
 Where `%c` would be accepted on the caret's line, the row's `detail` is
 `` → <destination> · `%c3` for the last three clips ``, worded like the `%n`
@@ -1922,8 +1930,8 @@ two-line clipboard writes:
 ```markdown
 - [ ] #task Finish Google Exit Packet [created::2026-07-31] ^goog-exit
   - existing note
-  - first line
-  - second line
+  - *2026-07-31 11:22* — first line
+  - *2026-07-31 11:22* — second line
 ```
 
 See [Clipboard notes](#clipboard-notes).
@@ -8174,8 +8182,11 @@ parent task. For example,
 
 ```markdown
 - [*] #task Finish Google Exit Packet! [created::2026-07-31] ^goog-exit
-  - Called Morgan Stanley today.
+  - *2026-07-31 11:22* — Called Morgan Stanley today.
 ```
+
+The note leads with the minute it was added, because the task already existed;
+see [Task-note stamps](#task-note-stamps).
 
 The same child-note placement applies when `@<route>:<block-id>` or
 `^<route>:<block-id>` links that task into today's Pomodoro and is followed by
@@ -8244,9 +8255,48 @@ task:
 - [ ] #task Upgrade Postgres [created::2026-07-31] ^bar
 	- NOTES
 		- existing
-		- Postgres 17 minimum
+		- *2026-07-31 11:22* — Postgres 17 minimum
 	- FUTURE WORK
 ```
+
+#### Task-note stamps {#task-note-stamps}
+
+A note added to a task that already exists leads with the minute it was added,
+as `*YYYY-MM-DD HH:MM* — `. The minute is local time. Every note in one draft
+shares it, across targets and with any task log written by the same run.
+
+| Note | Stamped? |
+| --- | --- |
+| Top-level note filed under an existing task, in one of its drawers, or in a `^prj` note's `## Notes` or other section | Yes |
+| Each top-level clipboard row (`%c`, `--clip`) filed there, including image embeds | Yes |
+| Note opened in Obsidian directly under an existing requirement | Yes |
+| Bullets nested under a note | No; they belong to that note |
+| Requirements and any bullets written under them in the same gesture | No |
+| Drawer headers, managed links, logs, and subtasks | No |
+| Notes written in the same draft that creates their task or project note | No |
+| A note whose whole text is a saved-mail wikilink or one Gmail URL | No; it is a Gmail wire |
+| Notebook notes, Pomodoro notes, Gap Notes, and Google-owned event description bullets | No |
+| Notes moved by a move, merge, tidy, promotion, or first-requirement scoop | Bytes unchanged |
+
+A task that an earlier item in the draft only moved or merged still counts as
+existing. Nothing is backfilled: older notes keep their bytes.
+
+Start a note with a date to backdate it, as on
+[record notes](records.md#the-note-bob-writes). Typed at 15:02 on 2026-12-13:
+
+| Typed | Written |
+| --- | --- |
+| `Ping Alice` | `*2026-12-13 15:02* — Ping Alice` |
+| `2026-12-01: Talked to Bob` | `*2026-12-01 00:00* — Talked to Bob` |
+| `2026-12-01 18:30: Dinner` | `*2026-12-01 18:30* — Dinner` |
+| `*2026-12-01 18:30* — Dinner` | unchanged |
+
+In JSON, `text` stays the typed text; `task_line`, note rows, clip rows, and
+`task_blocks` carry the stamped bytes. A dry run shows exactly what a commit at
+the same minute writes. Agent runs also sign the stamp; see
+[Agent-signed notes](records.md#agent-signed-notes). When a stamped note
+becomes its own task, [Task Split](task-split.md#2-what-it-writes) drops the
+stamp from the title, alias, and ID.
 
 #### Several notes at once
 
@@ -8272,11 +8322,11 @@ writes
 - [ ] #task Upgrade Postgres [created::2026-07-31] ^bar
   - NOTES
     - 2 GB RAM
-    - Postgres 17 minimum
-  - Ping Alice about the cutover
+    - *2026-07-31 11:22* — Postgres 17 minimum
+  - *2026-07-31 11:22* — Ping Alice about the cutover
   - FUTURE WORK
-    - Try logical replication
-  - Benchmarks look fine
+    - *2026-07-31 11:22* — Try logical replication
+  - *2026-07-31 11:22* — Benchmarks look fine
     - p99 under 40 ms
 ```
 
@@ -8338,6 +8388,8 @@ anchor. On a `^prj` target the selector names a `##` section. A separate
 `#type` retypes the target in the same transaction, exactly as it does beside
 a single note. `bob capture --clip '@route+id'` matches `@route+id %c`
 byte for byte.
+
+Each top-level clipboard row gets its own [task-note stamp](#task-note-stamps).
 
 Item-wide `%s<N>` and `%p<N>` are refused on this form with the
 `multi_note_marker` teaching error. `--dry-run` previews exactly the lines
@@ -9057,7 +9109,11 @@ drafts without `%t` it returns the original text. The
 `task_line` holds the rendered line for any kind — for `"project_note"` it is
 the rendered `^prj` line, for `"record_note"` and `"record_update"` it is empty
 (the file lives in `relative_target` and `note_files`), and for `"pomodoro_link"` it is the linked task's
-post-image line. A record create or update also adds batch-level `note_files` (omitted
+post-image line. For a single-note existing-task capture, `text` remains the
+authored body and `task_line` carries the stamped rendering; note-less
+multi-note captures keep their empty `task_line` and put rendered rows in
+`notes[].task_line`. See the [task-note stamp contract](#task-note-stamps).
+A record create or update also adds batch-level `note_files` (omitted
 when empty); see [Record notes](#record-notes). On JSON-mode failures, stdout is still a
 single object with `ok: false` and an `error` string. Template framing and
 refusal errors include their stable `template_*` code. `code` also appears on

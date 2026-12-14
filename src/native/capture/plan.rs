@@ -1115,6 +1115,7 @@ fn plan_capture_batch_inner(
                 today,
                 roll_seed,
                 &mut planner,
+                &task_settings,
                 &mut clip_reservations,
                 &mut clip_snapshot,
                 &mut warnings,
@@ -3214,6 +3215,7 @@ pub(super) fn plan_capture_item(
     today: NaiveDate,
     roll_seed: u64,
     planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
     clip_reservations: &mut capture_clip::ClipReservations,
     clip_snapshot: &mut ClipSnapshot,
     warnings: &mut Vec<CaptureWarning>,
@@ -3319,6 +3321,7 @@ pub(super) fn plan_capture_item(
         today,
         roll_seed,
         planner,
+        task_settings,
         clip_reservations,
         clip_snapshot,
         warnings,
@@ -3359,6 +3362,7 @@ fn plan_capture_item_inner(
     today: NaiveDate,
     roll_seed: u64,
     planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
     clip_reservations: &mut capture_clip::ClipReservations,
     clip_snapshot: &mut ClipSnapshot,
     warnings: &mut Vec<CaptureWarning>,
@@ -4217,7 +4221,9 @@ fn plan_capture_item_inner(
             now,
             today,
             planner,
+            task_settings,
             warnings,
+            record_context,
             dependency_ctx,
             task_theme_context,
             &mut planned,
@@ -4603,6 +4609,41 @@ fn plan_capture_item_inner(
         request.dry_run,
         warnings,
     )?;
+    // The bodyless clipboard-notes form takes a dedicated output path below,
+    // so stamp its parent rows on the clip site before deriving `clip_output`
+    // and the returned ClipPlan. Other task-note captures stamp their
+    // assembled block later, after authored and managed rows are ordered.
+    if is_clip_note
+        && let CaptureKind::SubBullet {
+            target: sub_bullet_target,
+            ..
+        } = &parsed.kind
+        && let Some(route) = parsed.route.as_deref()
+    {
+        let target = request.bob_dir.join(route_label(route));
+        for site in &mut clip_sites {
+            if site.site.owner != ClipSiteOwner::Parent {
+                continue;
+            }
+            let rows = rows_with_role(
+                &site.plan.output.lines,
+                output::PreviewRowRole::Clip,
+            );
+            let rows = stamp_capture_note_block(
+                planner,
+                &target,
+                sub_bullet_target,
+                &rows,
+                true,
+                now,
+                task_settings,
+                record_context,
+                warnings,
+            )?;
+            site.plan.output.lines =
+                rows.into_iter().map(|row| row.text).collect();
+        }
+    }
     attach_clip_site_wires(
         &mut clip_sites,
         &parsed,
@@ -4802,7 +4843,7 @@ fn plan_capture_item_inner(
     };
     // Requirement canonicalization and `preview_rows` read these same rows.
     // Bodyless clips skip the empty parent row entirely.
-    let capture_block_rows = if is_bodyless_clip {
+    let mut capture_block_rows = if is_bodyless_clip {
         let mut rows = Vec::with_capacity(
             block_child_rows.len() + parent_clip_rows.len() + 1,
         );
@@ -4823,6 +4864,30 @@ fn plan_capture_item_inner(
             schedule_log.as_ref().map(|log| log.lines.as_slice()),
         )
     };
+    if let CaptureKind::SubBullet {
+        target: sub_bullet_target,
+        ..
+    } = &parsed.kind
+        && capture_language::req_bullets::ReqHost::from_kind(
+            &parsed.kind,
+            &parsed.body,
+        ) != capture_language::req_bullets::ReqHost::SameLineReq
+        && let Some(route) = parsed.route.as_deref()
+    {
+        let target_path =
+            request.bob_dir.join(PathBuf::from(route_label(route)));
+        capture_block_rows = stamp_capture_note_block(
+            planner,
+            &target_path,
+            sub_bullet_target,
+            &capture_block_rows,
+            is_bodyless_clip,
+            now,
+            task_settings,
+            record_context,
+            warnings,
+        )?;
+    }
     let mut capture_block = block_text(&capture_block_rows);
     let capture_block_roles = capture_block_rows
         .iter()
@@ -5432,7 +5497,9 @@ fn plan_capture_item_inner(
             now,
             today,
             planner,
+            task_settings,
             warnings,
+            record_context,
             dependency_ctx,
             task_theme_context,
             sub_bullet_retype,
@@ -5508,6 +5575,7 @@ fn plan_capture_item_inner(
                     planner,
                     &request.bob_dir,
                     &target,
+                    task_settings,
                     route,
                     effective_target,
                     section.as_ref(),
@@ -6156,6 +6224,21 @@ fn plan_capture_item_inner(
         .as_ref()
         .and(task_block_id.as_deref())
         .map(str::to_string);
+    let output_task_line =
+        if matches!(&parsed.kind, CaptureKind::SubBullet { .. })
+            && !parsed.body.trim().is_empty()
+            && capture_language::req_bullets::ReqHost::from_kind(
+                &parsed.kind,
+                &parsed.body,
+            ) != capture_language::req_bullets::ReqHost::SameLineReq
+        {
+            capture_block_rows
+                .first()
+                .map(|row| row.text.clone())
+                .unwrap_or_else(|| block_first_line.clone())
+        } else {
+            block_first_line.clone()
+        };
     let mut planned = PlannedCaptureItem {
         result: CaptureItemResult {
             snooze: None,
@@ -6175,7 +6258,7 @@ fn plan_capture_item_inner(
             relative_target: relative_target.to_string_lossy().into_owned(),
             target: target.display().to_string(),
             text: parsed.body,
-            task_line: block_first_line,
+            task_line: output_task_line,
             task_theme,
             type_relocation: sub_bullet_type_relocation,
             kind: kind_label,
@@ -6963,6 +7046,97 @@ fn relationship_only_existing_owner(
     }
 }
 
+/// Stamp the rendered note rows for a task that predates this draft. Task
+/// birth identity survives moves and merges in the batch planner; the
+/// original file snapshot distinguishes a newly created project note from
+/// an existing one after earlier items have staged writes.
+#[allow(clippy::too_many_arguments)]
+fn stamp_capture_note_block(
+    planner: &mut CaptureBatchPlanner,
+    target: &Path,
+    sub_bullet_target: &SubBulletTarget,
+    rows: &[BlockRow],
+    bodyless_clip: bool,
+    now: chrono::NaiveDateTime,
+    task_settings: &note_tasks::NoteTaskSettings,
+    record_context: &mut super::super::capture_record::CaptureRecordContext,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<Vec<BlockRow>, CaptureError> {
+    if planner.loaded_texts(target).is_none() {
+        let _ = planner.current_contents(target)?;
+    }
+    let Some((original, current)) = planner.loaded_texts(target) else {
+        return Ok(rows.to_vec());
+    };
+    // Only a note this draft already wrote can hold a task it created, so
+    // the common capture never scans the original text.
+    if let SubBulletTarget::BlockId(block_id) = sub_bullet_target
+        && original != current
+        && (planner.task_was_created(target, block_id) || block_id == "prj")
+        && !matches!(
+            note_tasks::scan(&original, task_settings).by_block_id(block_id),
+            note_tasks::BlockIdLookup::Found(_)
+        )
+    {
+        return Ok(rows.to_vec());
+    }
+    let gmail_folder = &task_settings.gmail_folder;
+    let clip_indent = bodyless_clip
+        .then(|| {
+            rows.iter()
+                .filter(|row| row.role == output::PreviewRowRole::Clip)
+                .filter_map(|row| {
+                    let indent = sub_bullet::leading_whitespace(&row.text);
+                    row.text[indent.len()..].starts_with("- ").then_some(indent)
+                })
+                .min_by_key(|indent| indent.len())
+        })
+        .flatten();
+    let stamp_rows = if let Some(indent) = clip_indent {
+        rows.iter()
+            .map(|row| {
+                if row.role == output::PreviewRowRole::Clip
+                    && row.text.starts_with(indent)
+                {
+                    let relative = &row.text[indent.len()..];
+                    if relative.starts_with("- ") {
+                        return BlockRow::new(relative, row.role);
+                    }
+                }
+                row.clone()
+            })
+            .collect::<Vec<_>>()
+    } else {
+        rows.to_vec()
+    };
+    if !sub_bullet::note_block_needs_stamp(&stamp_rows, gmail_folder) {
+        return Ok(rows.to_vec());
+    }
+
+    let agent = super::record_note::batch_agent(record_context, warnings);
+    if let Some(agent) = agent.as_ref() {
+        record_context.note_signed(agent);
+    }
+    let mut stamped = sub_bullet::stamp_note_block(
+        &stamp_rows,
+        &task_log_stamp(now),
+        agent.as_ref().map(|agent| agent.name.as_str()),
+        gmail_folder,
+    );
+    if let Some(indent) = clip_indent {
+        for (original, stamped_row) in rows.iter().zip(&mut stamped) {
+            if original.role == output::PreviewRowRole::Clip
+                && original.text.starts_with(indent)
+                && original.text[indent.len()..].starts_with("- ")
+                && stamped_row.text.starts_with("- ")
+            {
+                stamped_row.text = format!("{indent}{}", stamped_row.text);
+            }
+        }
+    }
+    Ok(stamped)
+}
+
 /// File the child bullets carried by a non-close existing-task link through
 /// the same multi-note planner used by `@route+id`. Planning this after the
 /// link means note placement sees the staged post-link task, while the batch
@@ -6976,7 +7150,9 @@ fn plan_link_note_bullets(
     now: chrono::NaiveDateTime,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
     warnings: &mut Vec<CaptureWarning>,
+    record_context: &mut super::super::capture_record::CaptureRecordContext,
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
     link_plan: &mut PlannedCaptureItem,
@@ -7015,7 +7191,9 @@ fn plan_link_note_bullets(
         now,
         today,
         planner,
+        task_settings,
         warnings,
+        record_context,
         dependency_ctx,
         task_theme_context,
         None,
@@ -7301,7 +7479,9 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     now: chrono::NaiveDateTime,
     today: NaiveDate,
     planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
     warnings: &mut Vec<CaptureWarning>,
+    record_context: &mut super::super::capture_record::CaptureRecordContext,
     dependency_ctx: &mut DependencyContext,
     task_theme_context: &mut CaptureTaskThemeContext,
     sub_bullet_retype: Option<(
@@ -7404,11 +7584,11 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     // Plan notes in draft order against staged content, so one refusal
     // rolls the whole draft back. Each note block carries its own lines'
     // clip rows; a slot files its clip rows in its own place.
-    let file_block = |planner: &mut CaptureBatchPlanner,
-                      warnings: &mut Vec<CaptureWarning>,
-                      filed: &mut MultiNoteFiling,
-                      selector: Option<&DrawerSelector>,
-                      block: MultiNoteBlock|
+    let mut file_block = |planner: &mut CaptureBatchPlanner,
+                          warnings: &mut Vec<CaptureWarning>,
+                          filed: &mut MultiNoteFiling,
+                          selector: Option<&DrawerSelector>,
+                          mut block: MultiNoteBlock|
      -> Result<(), CaptureError> {
         if block.rows.is_empty() {
             // A `--dry-run --no-clip` slot or header writes nothing; the
@@ -7422,11 +7602,23 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             )?;
             return Ok(());
         }
+        block.rows = stamp_capture_note_block(
+            planner,
+            &target,
+            &effective_target,
+            &block.rows,
+            block.clip_only,
+            now,
+            task_settings,
+            record_context,
+            warnings,
+        )?;
         let capture_block = block_text(&block.rows);
         let plan = plan_sub_bullet_capture(
             planner,
             &request.bob_dir,
             &target,
+            task_settings,
             &route,
             &effective_target,
             selector,

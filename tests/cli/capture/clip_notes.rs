@@ -35,8 +35,8 @@ fn clip_notes_are_direct_children_in_order_before_managed_logs() {
         concat!(
             "- [ ] #task Parent ^goog-exit\n",
             "\t- existing note\n",
-            "\t- hello\n",
-            "\t- hello\n",
+            "\t- *2026-07-31 00:00* — hello\n",
+            "\t- *2026-07-31 00:00* — hello\n",
         )
     );
 
@@ -67,8 +67,8 @@ fn clip_notes_are_direct_children_in_order_before_managed_logs() {
         concat!(
             "- [ ] #task Parent ^goog-exit\n",
             "\t- keep me\n",
-            "\t- first\n",
-            "\t- second\n",
+            "\t- *2026-07-31 00:00* — first\n",
+            "\t- *2026-07-31 00:00* — second\n",
             "\t- \u{1F5D3}\u{FE0F} **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — keep\n",
         )
@@ -96,7 +96,7 @@ fn clip_notes_are_direct_children_in_order_before_managed_logs() {
         concat!(
             "- [ ] #task Parent ^goog-exit\n",
             "  - existing\n",
-            "  - spaced\n",
+            "  - *2026-07-31 00:00* — spaced\n",
         )
     );
 }
@@ -137,11 +137,18 @@ fn clip_notes_flatten_history_in_order() {
     assert_eq!(json["clip"]["mode"], "history");
     assert_eq!(
         json["clip"]["lines"],
-        serde_json::json!(["- live", "- older"])
+        serde_json::json!([
+            "- *2026-07-31 00:00* — live",
+            "- *2026-07-31 00:00* — older"
+        ])
     );
     assert_eq!(
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
-        concat!("- [ ] #task Parent ^id\n", "\t- live\n", "\t- older\n",)
+        concat!(
+            "- [ ] #task Parent ^id\n",
+            "\t- *2026-07-31 00:00* — live\n",
+            "\t- *2026-07-31 00:00* — older\n",
+        )
     );
 }
 
@@ -178,7 +185,10 @@ fn clip_notes_attachments_and_snippets_are_direct_children() {
     assert_eq!(json["clip"]["mode"], "attachments");
     assert_eq!(
         fs::read_to_string(vault.join("cash.md")).expect("read attach"),
-        concat!("- [ ] #task Parent ^id\n", "\t- [[file/doc.txt]]\n",)
+        concat!(
+            "- [ ] #task Parent ^id\n",
+            "\t- *2026-07-31 13:14* — [[file/doc.txt]]\n",
+        )
     );
 
     // Snippet fallback creates file/clip-*.md and links it directly.
@@ -206,7 +216,7 @@ fn clip_notes_attachments_and_snippets_are_direct_children() {
     let reference = snippet.strip_suffix(".md").unwrap_or(snippet);
     assert!(fs::read_to_string(vault.join("cash.md"))
         .expect("read snippet note")
-        .contains(&format!("\t- [[{reference}]]")));
+        .contains(&format!("\t- *2026-07-31 13:14* — [[{reference}]]")));
     assert!(vault.join(snippet).exists());
 }
 
@@ -242,8 +252,8 @@ fn clip_notes_drawers_and_prj_sections() {
             "- [ ] #task Parent ^id\n",
             "\t- **Requirements**\n",
             "\t\t- existing\n",
-            "\t\t- note one\n",
-            "\t\t- note two\n",
+            "\t\t- *2026-07-31 00:00* — note one\n",
+            "\t\t- *2026-07-31 00:00* — note two\n",
         )
     );
 
@@ -271,8 +281,8 @@ fn clip_notes_drawers_and_prj_sections() {
         concat!(
             "- [ ] #task Parent ^id\n",
             "\t- **Requirements**\n",
-            "\t\t- note one\n",
-            "\t\t- note two\n",
+            "\t\t- *2026-07-31 00:00* — note one\n",
+            "\t\t- *2026-07-31 00:00* — note two\n",
         )
     );
 
@@ -306,7 +316,7 @@ fn clip_notes_drawers_and_prj_sections() {
     assert_success(&output);
     let after = fs::read_to_string(vault3.join("proj.md")).expect("read prj");
     assert!(
-        after.contains("- note one") && after.contains("- note two"),
+        after.contains("— note one") && after.contains("— note two"),
         "{after}"
     );
     assert!(after.contains("## Requirements"), "{after}");
@@ -343,7 +353,10 @@ fn clip_notes_retype_forced_clip_json_and_human() {
     assert_eq!(json["kind"], "sub_bullet");
     assert_eq!(json["text"], "");
     assert_eq!(json["task_line"], "");
-    assert_eq!(json["clip"]["lines"], serde_json::json!(["- clip note"]));
+    assert_eq!(
+        json["clip"]["lines"],
+        serde_json::json!(["- *2026-07-31 00:00* — clip note"])
+    );
     assert!(fs::read_to_string(vault.join("cash.md"))
         .expect("read retyped")
         .contains("[type:: FIX]"));
@@ -414,7 +427,10 @@ fn clip_notes_retype_forced_clip_json_and_human() {
     assert_success(&output);
     let human = String::from_utf8_lossy(&output.stdout).to_string();
     assert!(human.contains("under [ ] Parent"), "{human}");
-    assert!(human.contains("- clip note"), "{human}");
+    assert!(
+        human.contains("- *2026-07-31 00:00* — clip note"),
+        "{human}"
+    );
 }
 
 #[test]
@@ -560,7 +576,9 @@ fn clip_notes_land_beside_a_relationship() {
     let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
     assert!(file.contains("[dependsOn:: cash__other]"), "{file}");
     assert!(
-        file.contains("\t- ⛓️ **DEPENDS ON:** [[#^other]]\n\t- hello\n"),
+        file.contains(
+            "\t- ⛓️ **DEPENDS ON:** [[#^other]]\n\t- *2026-07-31 00:00* — hello\n"
+        ),
         "{file}"
     );
 }

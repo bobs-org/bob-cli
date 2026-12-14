@@ -23,7 +23,7 @@ fn capture_sub_bullet_inserts_with_parent_indentation_and_reports_json() {
                 "- [*] #task Parent [created::2026-07-01] ^parent\n",
                 "\t- first child\n",
                 "\t\t- grandchild\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "Tail\n",
             ),
         ),
@@ -39,7 +39,7 @@ fn capture_sub_bullet_inserts_with_parent_indentation_and_reports_json() {
                 "## Tasks\n",
                 "- [/] #task Parent ^parent\n",
                 "  - first child\n",
-                "  - new note\n",
+                "  - *2026-07-31 00:00* — new note\n",
                 "Tail\n",
             ),
         ),
@@ -55,7 +55,7 @@ fn capture_sub_bullet_inserts_with_parent_indentation_and_reports_json() {
                 "- [ ] #task Root\n",
                 "  - [ ] #task Nested ^parent\n",
                 "    - existing\n",
-                "    - new note\n",
+                "    - *2026-07-31 00:00* — new note\n",
                 "Tail\n",
             ),
         ),
@@ -101,7 +101,7 @@ fn capture_sub_bullet_inserts_with_parent_indentation_and_reports_json() {
             "{name}: plain sub-bullet must report drawer null: {json}"
         );
         assert_eq!(json["created"], "2026-07-31");
-        assert_eq!(json["task_line"], "- new note");
+        assert_eq!(json["task_line"], "- *2026-07-31 00:00* — new note");
     }
 }
 
@@ -145,7 +145,7 @@ fn capture_sub_bullet_uses_dominant_indent_preserves_crlf_and_dry_run() {
         concat!(
             "## Tasks\r\n",
             "- [ ] #task Parent ^parent\r\n",
-            "\t- new note\r\n",
+            "\t- *2026-07-31 00:00* — new note\r\n",
             "- ordinary\r\n",
             "\t- tabbed elsewhere\r\n",
         )
@@ -176,7 +176,7 @@ fn capture_sub_bullet_task_option_keeps_at_tokens_literal() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^parent\n",
-            "\t- mention @other literally\n",
+            "\t- *2026-07-31 00:00* — mention @other literally\n",
         )
     );
 }
@@ -195,7 +195,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             concat!(
                 "- [ ] #task Parent ^parent\n",
                 "\t- keep me\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t- 🗓️ **SCHEDULE LOG**\n",
                 "\t\t- *2026-08-01* — keep this entry\n",
             ),
@@ -211,7 +211,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             concat!(
                 "- [ ] #task Parent ^parent\n",
                 "\t- keep me\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t- 🛠️ **WORK LOG**\n",
                 "\t\t- *2026-08-15* — keep this work\n",
             ),
@@ -227,7 +227,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t- 🛠️ **WORK LOG**\n",
                 "\t\t- *2026-08-15* — keep this work\n",
                 "\t- 🗓️ **SCHEDULE LOG**\n",
@@ -245,7 +245,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t- 🗓️ **SCHEDULE LOG**\n",
                 "\t\t- *2026-08-01* — keep this entry\n",
                 "\t- 🛠️ **WORK LOG**\n",
@@ -263,7 +263,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t* **SCHEDULE LOG:**\n",
                 "\t\t- *2026-08-01* — keep this entry\n",
                 "\t+ **Work log:**\n",
@@ -279,7 +279,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t1. 🗓️ **SCHEDULE LOG**\n",
                 "\t\t- *2026-08-01* — keep this entry\n",
             ),
@@ -297,7 +297,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
                 "\t- **SCHEDULE LOG** trailing notes\n",
                 "\t- **schedule log**\n",
                 "\t- **Work Log:**\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
             ),
         ),
         (
@@ -315,7 +315,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
                 "\t\t- 🗓️ **SCHEDULE LOG**\n",
                 "\t\t\t- *2026-08-01* — nested\n",
                 "\t- other\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
             ),
         ),
         (
@@ -324,7 +324,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             concat!(
                 "- [ ] #task Parent ^parent\n",
                 "\t- existing\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
             ),
         ),
         (
@@ -337,7 +337,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "  - new note\n",
+                "  - *2026-07-31 00:00* — new note\n",
                 "  - 🗓️ **SCHEDULE LOG**
 ",
                 "    - *2026-08-01* — keep this entry\n",
@@ -354,7 +354,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             concat!(
                 "- [ ] #task Root\n",
                 "  - [ ] #task Nested ^parent\n",
-                "    - new note\n",
+                "    - *2026-07-31 00:00* — new note\n",
                 "    - 🗓️ **SCHEDULE LOG**\n",
                 "      - *2026-08-01* — keep this entry\n",
             ),
@@ -368,7 +368,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             ),
             concat!(
                 "- [ ] #task Parent ^parent\r\n",
-                "\t- new note\r\n",
+                "\t- *2026-07-31 00:00* — new note\r\n",
                 "\t- 🗓️ **SCHEDULE LOG**\r\n",
                 "\t\t- *2026-08-01* — keep this entry\r\n",
             ),
@@ -378,7 +378,7 @@ fn capture_sub_bullet_lands_before_direct_managed_logs() {
             concat!("- [ ] #task Parent ^parent\n", "\t- 🗓️ **SCHEDULE LOG**",),
             concat!(
                 "- [ ] #task Parent ^parent\n",
-                "\t- new note\n",
+                "\t- *2026-07-31 00:00* — new note\n",
                 "\t- 🗓️ **SCHEDULE LOG**",
             ),
         ),
@@ -416,7 +416,7 @@ fn capture_sub_bullet_selectors_and_batch_keep_order_above_logs() {
     );
     let expected_one = concat!(
         "- [ ] #task Parent ^parent\n",
-        "\t- new note\n",
+        "\t- *2026-07-31 00:00* — new note\n",
         "\t- 🗓️ **SCHEDULE LOG**\n",
         "\t\t- *2026-08-01* — keep this entry\n",
     );
@@ -469,7 +469,7 @@ fn capture_sub_bullet_selectors_and_batch_keep_order_above_logs() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
-        format!("{parent}\n\t- new note\n\t- 🗓️ **SCHEDULE LOG**\n\t\t- *2026-08-01* — keep\n"),
+        format!("{parent}\n\t- *2026-07-31 00:00* — new note\n\t- 🗓️ **SCHEDULE LOG**\n\t\t- *2026-08-01* — keep\n"),
     );
 
     let temp = TempDir::new("bob-cli-sub-bullet-log-batch");
@@ -488,8 +488,8 @@ fn capture_sub_bullet_selectors_and_batch_keep_order_above_logs() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^parent\n",
-            "\t- first note\n",
-            "\t- second note\n",
+            "\t- *2026-07-31 00:00* — first note\n",
+            "\t- *2026-07-31 00:00* — second note\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — keep this entry\n",
         )
@@ -535,7 +535,7 @@ fn capture_sub_bullet_inserts_complete_subtree_before_parent_logs() {
     assert_eq!(json["parent_text"], "Parent");
     assert_eq!(
         json["task_line"],
-        "- buy milk [priority::medium] [scheduled::2026-07-21]"
+        "- *2026-07-10 13:40* — buy milk [priority::medium] [scheduled::2026-07-21]"
     );
     assert_eq!(
         json["sub_bullets"],
@@ -547,7 +547,7 @@ fn capture_sub_bullet_inserts_complete_subtree_before_parent_logs() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^parent\n",
-            "\t- buy milk [priority::medium] [scheduled::2026-07-21]\n",
+            "\t- *2026-07-10 13:40* — buy milk [priority::medium] [scheduled::2026-07-21]\n",
             "\t\t- authored child\n",
             "\t\t- clip child\n",
             "\t\t- 🗓️ **SCHEDULE LOG**\n",

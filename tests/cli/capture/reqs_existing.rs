@@ -145,9 +145,9 @@ fn first_req_scoops_only_preexisting_notes_before_planning_new_notes() {
             "\t- **Notes**\n",
             "\t\t- old note one\n",
             "\t\t- old note two\n",
-            "\t\t- opening note\n",
-            "\t\t- note between requirements\n",
-            "\t\t- follow-up note\n",
+            "\t\t- *2026-06-15 00:00* — opening note\n",
+            "\t\t- *2026-06-15 00:00* — note between requirements\n",
+            "\t\t- *2026-06-15 00:00* — follow-up note\n",
         )
     );
 }
@@ -191,7 +191,7 @@ fn req_only_capture_keeps_notes_drawer_nonempty_and_existing_reqs_append() {
             "\t- [ ] Added req\n",
             "\t- **Notes**\n",
             "\t\t- Existing context\n",
-            "\t\t- note to file\n",
+            "\t\t- *2026-06-15 00:00* — note to file\n",
         )
     );
 }
@@ -337,7 +337,7 @@ fn implicit_notes_on_a_req_owner_reports_the_drawer() {
             "- [ ] #task Existing [created::2026-01-01] ^ex\n",
             "\t- [ ] a req\n",
             "\t- **Notes**\n",
-            "\t\t- first note\n",
+            "\t\t- *2026-06-15 00:00* — first note\n",
         )
     );
 }

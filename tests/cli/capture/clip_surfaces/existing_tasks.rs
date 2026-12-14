@@ -122,14 +122,14 @@ fn header_clip_with_bullets_files_clip_notes_after_the_authored_notes() {
     assert_eq!(surfaces.menu_details, vec![lands("notes on ^gap-time")]);
     assert_eq!(
         surfaces.block_clip_rows,
-        vec![task_row("\t- hello from clipboard", 0)]
+        vec![task_row("\t- *2026-07-15 12:00* — hello from clipboard", 0)]
     );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
-            "\t- a\n",
-            "\t- b\n",
-            "\t- hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — a\n",
+            "\t- *2026-07-15 12:00* — b\n",
+            "\t- *2026-07-15 12:00* — hello from clipboard\n",
         )),
         "{}",
         bob_note(&surfaces)
@@ -165,18 +165,18 @@ fn note_nested_and_slot_sites_land_in_draft_order() {
         surfaces.block_clip_rows,
         vec![
             task_row("\t\t\t- hello from clipboard", 2),
-            task_row("\t- hello from clipboard", 3),
+            task_row("\t- *2026-07-15 12:00* — hello from clipboard", 3),
             task_row("\t\t- hello from clipboard", 4),
         ]
     );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
-            "\t- a\n",
+            "\t- *2026-07-15 12:00* — a\n",
             "\t\t- detail\n",
             "\t\t\t- hello from clipboard\n",
-            "\t- hello from clipboard\n",
-            "\t- b\n",
+            "\t- *2026-07-15 12:00* — hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — b\n",
             "\t\t- hello from clipboard\n",
         )),
         "{}",
@@ -207,16 +207,16 @@ fn drawer_bullets_take_their_title_and_note_clips() {
         surfaces.block_clip_rows,
         vec![
             task_row("\t\t\t- hello from clipboard", 2),
-            task_row("\t\t- hello from clipboard", 1),
+            task_row("\t\t- *2026-07-15 12:00* — hello from clipboard", 1),
         ]
     );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
             "\t- **Future Work**\n",
-            "\t\t- idea\n",
+            "\t\t- *2026-07-15 12:00* — idea\n",
             "\t\t\t- hello from clipboard\n",
-            "\t\t- hello from clipboard\n",
+            "\t\t- *2026-07-15 12:00* — hello from clipboard\n",
         )),
         "{}",
         bob_note(&surfaces)
@@ -233,7 +233,7 @@ fn a_drawer_holding_only_a_clip_is_not_empty() {
     assert!(
         bob_note(&surfaces).contains(concat!(
             "\t- **Future Work**\n",
-            "\t\t- hello from clipboard\n",
+            "\t\t- *2026-07-15 12:00* — hello from clipboard\n",
         )),
         "{}",
         bob_note(&surfaces)
@@ -263,15 +263,15 @@ fn glued_drawer_files_every_clip_inside_the_drawer() {
         surfaces.block_clip_rows,
         vec![
             task_row("\t\t\t- hello from clipboard", 1),
-            task_row("\t\t- hello from clipboard", 0),
+            task_row("\t\t- *2026-07-15 12:00* — hello from clipboard", 0),
         ]
     );
     assert!(
         bob_note(&surfaces).contains(concat!(
             "\t- **Future Work**\n",
-            "\t\t- a\n",
+            "\t\t- *2026-07-15 12:00* — a\n",
             "\t\t\t- hello from clipboard\n",
-            "\t\t- hello from clipboard\n",
+            "\t\t- *2026-07-15 12:00* — hello from clipboard\n",
         )),
         "{}",
         bob_note(&surfaces)
@@ -285,15 +285,15 @@ fn at_and_caret_links_file_clip_notes_on_the_linked_task() {
             "existing-link-header",
             "@bob:gap-time %c",
             vec![anchor(1, "existing_task", "")],
-            "\t- hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — hello from clipboard\n",
             "notes on ^gap-time",
-            task_row("\t- hello from clipboard", 0),
+            task_row("\t- *2026-07-15 12:00* — hello from clipboard", 0),
         ),
         (
             "existing-link-caret-note",
             "^bob:gap-time\n- note %c",
             vec![anchor(2, "note", "note")],
-            "\t- note\n\t\t- hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — note\n\t\t- hello from clipboard\n",
             "under “note” · note",
             task_row("\t\t- hello from clipboard", 1),
         ),
@@ -301,9 +301,9 @@ fn at_and_caret_links_file_clip_notes_on_the_linked_task() {
             "existing-link-start",
             "^bob:gap-time= %c",
             vec![anchor(1, "existing_task", "")],
-            "\t- hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — hello from clipboard\n",
             "notes on ^gap-time",
-            task_row("\t- hello from clipboard", 0),
+            task_row("\t- *2026-07-15 12:00* — hello from clipboard", 0),
         ),
     ] {
         let surfaces =
@@ -344,7 +344,7 @@ fn prerequisite_and_clip_both_land_on_the_existing_owner() {
     assert!(
         note.contains(concat!(
             "\t- ⛓️ **DEPENDS ON:** [[work#^dep]]\n",
-            "\t- hello from clipboard\n",
+            "\t- *2026-07-15 12:00* — hello from clipboard\n",
         )),
         "no wrapper bullet: {note}"
     );
@@ -358,7 +358,9 @@ fn prerequisite_and_clip_both_land_on_the_existing_owner() {
     let note = bob_note(&surfaces);
     assert!(note.contains("[dependsOn:: work__dep]"), "{note}");
     assert!(
-        note.contains("\t- note\n\t\t- hello from clipboard\n"),
+        note.contains(
+            "\t- *2026-07-15 12:00* — note\n\t\t- hello from clipboard\n"
+        ),
         "{note}"
     );
 }
@@ -412,7 +414,7 @@ fn multi_target_bullets_place_identical_clip_bytes_on_every_target() {
         );
     }
     let note = &commit.files["bob.md"];
-    let block = "\t- note\n\t\t- hello from clipboard\n";
+    let block = "\t- *2026-07-15 12:00* — note\n\t\t- hello from clipboard\n";
     assert_eq!(note.matches(block).count(), 2, "{note}");
     assert!(
         note.contains(&format!("- [ ] #task gap-time ^gap-time\n{block}"))
@@ -639,7 +641,9 @@ fn forced_clip_on_a_multi_note_item_is_a_header_clip() {
     );
     assert_eq!(flag.files["bob.md"], typed.files["bob.md"]);
     assert!(
-        flag.files["bob.md"].contains("\t- a\n\t- hello from clipboard\n"),
+        flag.files["bob.md"].contains(
+            "\t- *2026-07-15 12:00* — a\n\t- *2026-07-15 12:00* — hello from clipboard\n"
+        ),
         "{}",
         flag.files["bob.md"]
     );

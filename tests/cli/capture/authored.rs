@@ -450,7 +450,7 @@ fn capture_authored_bullets_sub_bullet_nests_children_two_levels() {
         concat!(
             "## Tasks\n",
             "- [*] #task Parent [created::2026-07-01] ^parent\n",
-            "\t- new note\n",
+            "\t- *2026-07-31 00:00* — new note\n",
             "\t\t- nested detail\n",
             "Tail\n",
         )
@@ -617,7 +617,7 @@ fn capture_drawer_authored_children_and_composition() {
     assert_eq!(json["drawer"]["title"], "Requirements");
     assert_eq!(
         json["task_line"],
-        "- buy milk [priority::medium] [scheduled::2026-07-21]"
+        "- *2026-07-10 13:40* — buy milk [priority::medium] [scheduled::2026-07-21]"
     );
     assert_eq!(
         json["sub_bullets"],
@@ -629,7 +629,7 @@ fn capture_drawer_authored_children_and_composition() {
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
             "\t\t- existing\n",
-            "\t\t- buy milk [priority::medium] [scheduled::2026-07-21]\n",
+            "\t\t- *2026-07-10 13:40* — buy milk [priority::medium] [scheduled::2026-07-21]\n",
             "\t\t\t- authored child\n",
             "\t\t\t- clip child\n",
             "\t\t\t- 🗓️ **SCHEDULE LOG**\n",
@@ -659,7 +659,7 @@ fn capture_drawer_authored_children_and_composition() {
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
             "\t\t- existing\n",
-            "\t\t- ship it [scheduled::2026-07-12]\n",
+            "\t\t- *2026-07-10 00:00* — ship it [scheduled::2026-07-12]\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — keep this entry\n",
         )
@@ -688,7 +688,7 @@ fn capture_drawer_authored_children_and_composition() {
             "- [ ] #task Parent ^parent\n",
             "\t- **Requirements**\n",
             "\t\t- existing\n",
-            "\t\t- from clip\n",
+            "\t\t- *2026-07-31 00:00* — from clip\n",
             "\t\t\t- forced clip\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-08-01* — keep this entry\n",

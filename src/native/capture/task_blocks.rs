@@ -1345,7 +1345,18 @@ mod tests {
         }
     }
 
+    /// Pin the write minute and hide the host's Bob config, whose agent
+    /// settings would sign notes, so captured notes carry exact stamp bytes.
+    fn fixed_env(vault: &Path) -> crate::native::env::TestEnvGuard {
+        let config = vault.join("no-config.yml");
+        crate::native::env::TestEnvGuard::set(&[
+            ("BOB_NOW", Some(std::ffi::OsStr::new("2026-10-02T09:15:00"))),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ])
+    }
+
     fn plan(vault: &Path, raw_text: &str) -> PlannedCaptureBatch {
+        let _env = fixed_env(vault);
         plan_capture_batch(&dry_request(vault, raw_text, None, None), None)
             .expect("plan capture batch")
     }
@@ -1355,6 +1366,7 @@ mod tests {
         raw_text: &str,
         config_path: &Path,
     ) -> PlannedCaptureBatch {
+        let _env = fixed_env(vault);
         plan_capture_batch_with_config_path(
             &dry_request(vault, raw_text, None, None),
             None,
@@ -1427,7 +1439,7 @@ mod tests {
                 ("\t- REQUIREMENTS", 1, BlockLineChange::Unchanged),
                 ("\t\t- existing", 2, BlockLineChange::Unchanged),
                 (
-                    "\t- Should reuse as much of PIW sase-core code as possible!",
+                    "\t- *2026-10-02 09:15* — Should reuse as much of PIW sase-core code as possible!",
                     1,
                     BlockLineChange::Added
                 ),
@@ -1471,7 +1483,7 @@ mod tests {
                 ("\t- REQUIREMENTS", 1, BlockLineChange::Unchanged),
                 ("\t\t- existing", 2, BlockLineChange::Unchanged),
                 (
-                    "\t- Should reuse as much of PIW sase-core code as possible!",
+                    "\t- *2026-10-02 09:15* — Should reuse as much of PIW sase-core code as possible!",
                     1,
                     BlockLineChange::Added
                 ),
@@ -1515,7 +1527,11 @@ mod tests {
                 ),
                 ("\t- **Requirements**", 1, BlockLineChange::Unchanged),
                 ("\t\t- existing", 2, BlockLineChange::Unchanged),
-                ("\t\t- Postgres 17 minimum", 2, BlockLineChange::Added),
+                (
+                    "\t\t- *2026-10-02 09:15* — Postgres 17 minimum",
+                    2,
+                    BlockLineChange::Added
+                ),
                 ("\t- **Future Work**", 1, BlockLineChange::Unchanged),
             ]
         );
@@ -1587,8 +1603,16 @@ mod tests {
             vec![
                 ("- [/] #task Parent ^capture", 0, BlockLineChange::Unchanged),
                 ("\t- keep", 1, BlockLineChange::Unchanged),
-                ("\t- first note", 1, BlockLineChange::Added),
-                ("\t- second note", 1, BlockLineChange::Added),
+                (
+                    "\t- *2026-10-02 09:15* — first note",
+                    1,
+                    BlockLineChange::Added
+                ),
+                (
+                    "\t- *2026-10-02 09:15* — second note",
+                    1,
+                    BlockLineChange::Added
+                ),
             ]
         );
     }
@@ -1624,7 +1648,11 @@ mod tests {
             vec![
                 ("- [ ] #task Second ^bbb", 0, BlockLineChange::Unchanged),
                 ("\t- keep b", 1, BlockLineChange::Unchanged),
-                ("\t- note under bbb", 1, BlockLineChange::Added),
+                (
+                    "\t- *2026-10-02 09:15* — note under bbb",
+                    1,
+                    BlockLineChange::Added
+                ),
             ]
         );
         assert_eq!(
@@ -1632,7 +1660,11 @@ mod tests {
             vec![
                 ("- [ ] #task First ^aaa", 0, BlockLineChange::Unchanged),
                 ("\t- keep a", 1, BlockLineChange::Unchanged),
-                ("\t- note under aaa", 1, BlockLineChange::Added),
+                (
+                    "\t- *2026-10-02 09:15* — note under aaa",
+                    1,
+                    BlockLineChange::Added
+                ),
             ]
         );
     }
@@ -1744,6 +1776,7 @@ mod tests {
                 digest: task_ref.digest,
             }),
         );
+        let _env = fixed_env(&vault);
         let batch = plan_capture_batch(&request, None).expect("plan");
         assert_eq!(batch.task_blocks.len(), 1);
         let block = &batch.task_blocks[0];
@@ -1754,7 +1787,7 @@ mod tests {
             vec![
                 ("- [ ] #task No ID parent", 0, BlockLineChange::Unchanged),
                 ("\t- keep", 1, BlockLineChange::Unchanged),
-                ("\t- hello", 1, BlockLineChange::Added),
+                ("\t- *2026-10-02 09:15* — hello", 1, BlockLineChange::Added),
             ]
         );
         let value = serde_json::to_value(block).expect("serialize task block");
@@ -1787,7 +1820,11 @@ mod tests {
                     BlockLineChange::Unchanged
                 ),
                 ("    - existing", 1, BlockLineChange::Unchanged),
-                ("    - new note", 1, BlockLineChange::Added),
+                (
+                    "    - *2026-10-02 09:15* — new note",
+                    1,
+                    BlockLineChange::Added
+                ),
             ]
         );
     }
@@ -1807,7 +1844,7 @@ mod tests {
             vec![
                 ("- [ ] #task Parent ^capture", 0, BlockLineChange::Unchanged),
                 ("\t- keep", 1, BlockLineChange::Unchanged),
-                ("\t- note", 1, BlockLineChange::Added),
+                ("\t- *2026-10-02 09:15* — note", 1, BlockLineChange::Added),
             ]
         );
         assert!(
@@ -1918,7 +1955,7 @@ mod tests {
                 ("\t- first", 1, BlockLineChange::Unchanged),
                 ("", 0, BlockLineChange::Unchanged),
                 ("\t- second", 1, BlockLineChange::Unchanged),
-                ("\t- new", 1, BlockLineChange::Added),
+                ("\t- *2026-10-02 09:15* — new", 1, BlockLineChange::Added),
             ]
         );
     }

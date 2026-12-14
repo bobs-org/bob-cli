@@ -177,6 +177,9 @@ transition dates inside the italic lead: `*STAMP · FROM → TO*`,
 `*STAMP · TO*`, or `*STAMP*`; legacy `*FROM → TO*` and `*TO*` stay valid.
 Field dates such as `[cancelled::]` stay dates.
 
+Notes captured onto an existing task lead with `*STAMP* — `
+([contract](../capture.md#task-note-stamps)).
+
 Rotten bodies keep their rung grammar: a counted keep is
 `*STAMP* — <reason> · kept N× in <Rung>` (or `at <Level>` for P-levels);
 blanks log `🤷 no reason given`. Stay, step, P4 re-roll, and drop use
@@ -193,12 +196,10 @@ date. One clock read covers every target and log kind, and
 previews render the commit bytes. Pull-forward Schedule entries
 keep `_` emphasis. Reopen's card alias keeps the arrival minute; dedup stays
 keyed on the card id. bob-cli uses its resolved `now`; plugins use host
-time. Logs are immutable: no backfill, and moves, splits, merges, promotions,
-and reversals carry entries byte for byte. Displays append ` HH:MM` when
-present. Obsidian shows stamps as shorthands
-([contract](../date-marks.md#stamps)).
-DST can repeat wall-clock minutes; newest-first order is
-authoritative.
+time. Logs never backfill; moves, splits, merges, promotions, and reversals
+carry bytes unchanged. Displays append ` HH:MM`; Obsidian shows
+[shorthands](../date-marks.md#stamps). Newest-first order resolves repeated
+DST minutes.
 
 ## Lane, freshness, and Today
 

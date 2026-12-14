@@ -54,7 +54,7 @@ fn clipboard_notes_form_files_directly_under_the_task() {
         "notes on ^gap-time",
         &[BlockClipRow::new(
             "task_blocks",
-            "\t- hello from clipboard",
+            "\t- *2026-07-15 12:00* — hello from clipboard",
             0,
             0,
         )],
