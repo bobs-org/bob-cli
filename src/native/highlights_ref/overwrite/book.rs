@@ -43,6 +43,7 @@ use crate::native::collect_done::{
 use crate::native::config as bob_config;
 use crate::native::env as bob_env;
 use crate::native::markdown;
+use crate::native::note_stamp::strip_note_stamp;
 use crate::native::note_tasks;
 use crate::native::parent_notes::{self, ParentError};
 use crate::native::projects::edits::task_metadata_insertion_offset;
@@ -3171,6 +3172,8 @@ fn promote_req_or_subtask(
     }
 }
 
+/// Rewrite one requirement or subtask line as a `#task` row. A requirement's
+/// note stamp is dropped so it never enters the new task's title.
 fn promote_task_line(
     line: &str,
     created_date: &str,
@@ -3200,7 +3203,7 @@ fn promote_task_line(
     } else if rest.is_empty() {
         "#task".to_string()
     } else {
-        format!("#task {rest}")
+        format!("#task {}", strip_note_stamp(rest))
     };
     let mut rebuilt = format!("{indent}- [{mark}] {task_body}");
     if !created_date.is_empty()
@@ -5253,6 +5256,57 @@ mod tests {
             archive.mode,
             BookOverwriteMode::ReconcileUntouched,
             "frozen overwrite archives are not live chapter consumers"
+        );
+    }
+
+    #[test]
+    fn classic_promotion_drops_note_stamps_from_new_titles_only() {
+        let (_temp, config) = temp_vault("stamped-reqs");
+        let parent = gtd_parent(
+            "\t- [ ] *2026-12-13 15:02* — Ping Alice ^ping\n\
+             \t\t- *2026-12-13 15:03* — note on requirement\n\
+             \t\t- [ ] *2026-12-13 15:04* — child req\n\
+             \t- [-] *2026-12-13 15:05 · 🤖 x.y.z* — signed and dropped\n\
+             \t- [ ] *2026-12-13 15:06* — own subtask #task ^sub\n\
+             \t- *2026-12-13 15:07* — loose note\n",
+            "",
+        );
+        seed_classic(&config, &parent);
+        let overlay = plan_for(&config, authored())
+            .expect("plan")
+            .expect("classic overlay");
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("dest postimage");
+        let row = |needle: &str| {
+            dest.lines()
+                .find(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("missing {needle:?}: {dest}"))
+        };
+        let ping = row("Ping Alice");
+        assert!(
+            ping.starts_with("- [ ] #task Ping Alice [created::")
+                && ping.ends_with("] ^ping"),
+            "stamped requirement gets a clean title: {ping}"
+        );
+        assert!(
+            row("signed and dropped")
+                .starts_with("- [-] #task signed and dropped [created::"),
+            "signed stamp is dropped too: {dest}"
+        );
+        assert!(
+            row("own subtask")
+                .starts_with("- [ ] *2026-12-13 15:06* — own subtask #task"),
+            "a body that already has #task keeps its bytes: {dest}"
+        );
+        assert!(
+            row("note on requirement")
+                .ends_with("- *2026-12-13 15:03* — note on requirement")
+                && row("child req")
+                    .ends_with("- [ ] *2026-12-13 15:04* — child req")
+                && row("loose note") == "- *2026-12-13 15:07* — loose note",
+            "nested rows and loose notes keep their stamps: {dest}"
         );
     }
 

@@ -540,6 +540,8 @@ requirements stay requirements and its direct notes follow the Notes rule
 row owns child requirements, kept loose otherwise). A dropped requirement
 becomes a `[-]` row keeping its Cancel Log, a legacy `[x]` requirement becomes
 an `[x]` row, and a carried `[>]` stub becomes a `## Notes` line verbatim.
+A requirement's [task-note stamp](capture.md#task-note-stamps) is dropped from
+its new title.
 Loose notes and the Notes drawer merge into one `## Notes` section, even on
 requirement-less tasks. A bold drawer becomes a `##` section that keeps its
 authored title byte for byte (`API Design`, `C++ Notes`, `Q1: Goals`, `Café`),

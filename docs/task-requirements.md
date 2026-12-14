@@ -721,7 +721,8 @@ children: outer Pending reqs become `## Tasks` rows (their descendant reqs
 stay reqs), dropped roots become `[-]` rows, legacy `[x]` rows keep their
 mark, `[>]` stubs become `## Notes` lines verbatim, and loose notes plus
 `NOTES` merge into one `## Notes` section — even on tasks with no reqs.
-(Shipped in the `promotion` phase.)
+A req's [task-note stamp](capture.md#task-note-stamps) is dropped from the new
+row's title. (Shipped in the `promotion` phase.)
 
 ## 9. Vault migration
 

@@ -8264,6 +8264,8 @@ task:
 A note added to a task that already exists leads with the minute it was added,
 as `*YYYY-MM-DD HH:MM* — `. The minute is local time. Every note in one draft
 shares it, across targets and with any task log written by the same run.
+Obsidian shows the stamp as a [shorthand](date-marks.md#stamps); the stored
+bytes do not change.
 
 | Note | Stamped? |
 | --- | --- |
@@ -8291,12 +8293,18 @@ Start a note with a date to backdate it, as on
 | `2026-12-01 18:30: Dinner` | `*2026-12-01 18:30* — Dinner` |
 | `*2026-12-01 18:30* — Dinner` | unchanged |
 
+In a one-line capture, type that last lead as `\*2026-12-01 18:30* — Dinner`,
+because a leading `*` opens the blocked-task picker. As its own bullet under
+`@route+id` it needs no escape.
+
 In JSON, `text` stays the typed text; `task_line`, note rows, clip rows, and
 `task_blocks` carry the stamped bytes. A dry run shows exactly what a commit at
 the same minute writes. Agent runs also sign the stamp; see
 [Agent-signed notes](records.md#agent-signed-notes). When a stamped note
 becomes its own task, [Task Split](task-split.md#2-what-it-writes) drops the
-stamp from the title, alias, and ID.
+stamp from the title, alias, and ID. A stamped requirement that becomes a task
+through [project](projects.md) or [book](books.md) promotion loses the stamp
+from its title too.
 
 #### Several notes at once
 
