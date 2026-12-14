@@ -19,16 +19,20 @@ desktop Live Preview and Reading view.
   findings lint chip. Parts without a snapshot are omitted, never zeroed;
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
+- **Beats.** When a [[prose-album]] feeds the note, the measures row gains a
+  `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
+  default, lists the album's beats in story order above Outline. Their actions
+  write the album's records, never the note.
 - **Fold and title.** The outline is folded by default; without child prose
   notes, `--` or a `to write` chip opens the outline, which lists every section
   in place with no inner scroll; its rows jump to their sections, then findings.
   Outline rows show each section's summary under its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
   Properties; numbered keys toggle cabinets above it; `--` closes open
   Properties first, then takes one step through the cabinet stack, following
-  its remembered up/down heading when the stack is mixed. With no child prose
-  cabinets, the details fold is the one rung. Bare `_` is Vim's first-non-blank
-  motion. It owns only the
-  inline title, because every body heading is a section and stays visible.
+  its remembered up/down heading when the stack is mixed. Outline is rung `1`;
+  Beats and any other cabinets take the rungs above it. Bare `_` is Vim's
+  first-non-blank motion. It owns only the inline title, because every body
+  heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
   gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
   Properties.
