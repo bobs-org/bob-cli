@@ -581,12 +581,13 @@ first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
   "album_choice_descriptions_v1", "album_field_descriptions_v1",
-  "album_track_numbers_v1", "record_batch_v1"]`. Clients use
+  "album_track_numbers_v1", "record_batch_v1", "prose_albums_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
   `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
-  warnings, `album_track_numbers_v1` for numbered track sections, and
-  `record_batch_v1` to update [several records at once](#updating-several-records-at-once);
+  warnings, `album_track_numbers_v1` for numbered track sections,
+  `record_batch_v1` to update [several records at once](#updating-several-records-at-once), and
+  `prose_albums_v1` for the [`prose` object](#the-prose-object);
   readers decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
@@ -599,9 +600,9 @@ and omit `description` when the choice is undescribed. `dated_notes`, `legacy`, 
 otherwise `legacy` preserves order and the fingerprint is `sha256:` plus 64
 lowercase hexadecimal digits. The fingerprint hashes the parsed schema's
 semantic content: noun, label, resolved plural, dated-note flag, ordered legacy
-patterns, ordered fields and choices with every attribute, and the effective
-`walk_by` key. YAML formatting and source lines do not affect it. An unset
-`walk_by` retains the original fingerprint. `bob records show -f json` uses
+patterns, ordered fields and choices with every attribute, the effective
+`walk_by` key, and the `prose:` block. YAML formatting and source lines do not
+affect it. An unset `walk_by` or `prose` retains the original fingerprint. `bob records show -f json` uses
 the same field shape, with `line: null` when an album schema is unavailable.
 
 ### Creating an album
@@ -944,6 +945,117 @@ capability, with warnings
 tags walk changes with `kind: "walk"` and counts
 `walk_lines`. Human sync output summarizes walk repairs as one line per
 album (`eat — 104 walk lines`).
+
+## Prose albums
+
+An album can feed one piece of writing. A top-level `prose:` block names the
+[prose note](prose.md), and the album becomes a **prose album**: its records are
+the note's **beats**, and Bob works out their story order. The records stay
+ordinary record notes, and Bob never writes to the bound note.
+
+```yaml
+prose:
+  note: "[[why_i_built_it]]"
+  section_field: section # optional; this is the default
+  sections: # optional; only for choices whose heading can't be matched
+    intro: preamble # the opening, before the first heading
+```
+
+- **`note`** is one quoted link that resolves to exactly one `[[prose]]` (or
+  legacy `[[article]]`) note. A note has one album: two albums that name the
+  same note are both held.
+- **`section_field`** names a declared `Choices` field with `list: false`. Its
+  [outline](#choice-outlines) is the story's outline. `status` and `role` can't
+  be the section field.
+- **`sections`** maps a section choice to `preamble` or to the words of one
+  heading. An unknown choice warns and is ignored.
+
+A block that can't be used is **held**: the album works exactly like an unbound
+one, and a warning names the fix. Binding changes no generated page and refuses
+no write; it adds the report and the findings below. An album without the key
+keeps its `schema_fingerprint` and its JSON.
+
+### Beat fields
+
+| Field | Kind | Meaning |
+| --- | --- | --- |
+| `status` | Choices | `seed`, `to_write`, `placed`, `later`, or `cut`. `to_write` and `placed` are **active**, meaning in this draft. Any other declared choice is parked. |
+| `role` | Choices | `anchor` earns its own beat; `fold` is a sentence or three inside a host's beat. Every active beat needs one. |
+| `host` | Link | The anchor a fold lives in, from the same album and section. Compared by link target, so an old alias is harmless. |
+| `placement` | Text | The cue: one line, at most 140 characters, saying what job the beat does there. |
+| `order` | Number | Story position among siblings: anchors in one section, folds under one host, or hostless folds in one section. Unset sorts last, then by title. |
+
+A fold without a host is valid only in a section with no active anchor, such as
+an unheaded opening.
+
+### The beat plan
+
+The plan lists every record exactly once:
+
+1. **Sections**, in outline pre-order. Each holds its active anchors with their
+   folds, then `loose` beats that have no anchor to sit under.
+2. **`unsectioned`**: active records with no usable section.
+3. **`parked`**: `seed`, `later`, `cut`, and `other`, each by section, then title.
+
+A record with a problem is never dropped. It falls to `loose`, `unsectioned`, or
+`parked.other`, and `attention` says what is wrong and how to fix it. Counts are
+`placed` out of `active`, per section and overall; a section counts its own beats,
+not its subsections'.
+
+### Heading alignment
+
+Bob compares each section choice's label with the note's headings by words only:
+section numbers, inline markup, emoji, punctuation, and case don't count. So
+`🔁 Turn, Session, Clan` matches `### 3.3 Turn < Session < Clan`. Each section is
+`matched`, `preamble`, or `missing`. When several headings match one choice, Bob
+uses the first. Extra headings are never reported.
+
+### Prose findings
+
+`bob albums check` and `bob records check` report the same codes. None is an
+error, so exit codes don't change.
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `album_prose_invalid` | Warning, held | The block or one of its values has the wrong shape. |
+| `album_prose_note_missing` / `_ambiguous` / `_not_prose` / `_unreadable` | Warning, held | The link doesn't resolve to one readable prose note. |
+| `album_prose_note_duplicate` | Warning, held | Another album names the same note; each finding names the other. |
+| `album_prose_section_field_unknown` / `_not_choices` | Warning, held | The section field is undeclared or can't hold sections. |
+| `album_prose_key_unknown` / `album_prose_section_unknown` | Warning | The block has an unknown key, or an exception for an undeclared choice. |
+| `album_prose_contract_incomplete` | Warning | The schema lacks a beat field or one of its choices; one finding lists them all. |
+| `album_prose_status_unknown` | Warning | The status is missing, undeclared, or a role name such as `anchor`. |
+| `album_prose_section_missing` / `album_prose_role_required` | Warning | An active beat has no usable section or role. |
+| `album_prose_host_invalid` | Warning | The host isn't a record of this album, is the fold itself, or isn't an anchor. |
+| `album_prose_host_parked` / `album_prose_host_section` | Warning | The host isn't in this draft, or is in another section. |
+| `album_prose_host_required` / `album_prose_host_on_non_fold` | Warning | A fold needs a host, or a record that isn't a fold has one. |
+| `album_prose_placement_long` | Warning | A cue has more than 140 characters. |
+| `album_prose_heading_missing` / `album_prose_heading_duplicate` | Info | A section has no heading in the note, or more than one. |
+| `album_prose_placement_missing` | Info | One per album, naming active beats with no cue. |
+
+A parked record keeps its role, host, cue, and order. Only a host that could never
+be right is reported on it, so bringing it back restores its place.
+
+### The `prose` object
+
+`bob albums list -f json` adds `albums[].prose` to bound albums only, covered by
+the `prose_albums_v1` capability:
+
+- `note` (vault-relative path, or `null`), `note_title`, `section_field`, and
+  `state` (`ready` or `held`). A held binding has only these four keys.
+- `counts: {placed, active}`.
+- `sections[]`: `value`, `label`, `depth`, `heading: {state, text, line}`,
+  `placed`, `active`, `anchors[]` (each a row with `folds[]`), and `loose[]`.
+  `text` is the heading as it reads in the note, and `line` is 1-based.
+- `unsectioned[]`, `parked: {seed, later, cut, other}`, and `attention[]` with
+  `code`, `stem`, `field`, `message`, and `fix`. These codes are the finding codes
+  without `album_`.
+
+A beat row has `stem`, `path`, `title`, `status`, `role`, `order`, `cue` (the
+placement), `lead`, and `fingerprint`. `lead` is the album's featured text: its
+first long text field other than `placement`, or its first text field when none is
+long. `fingerprint` is the value a [guarded update](#updating-with-an-envelope)
+expects. Rows in `loose`, `unsectioned`, and `parked` also carry `section` and
+`host`, because their position doesn't say either.
 
 ## Schema
 
@@ -1337,7 +1449,7 @@ the noun or folder stem, such as `restaurant` or `eat`. It is separate from
 
 | Command | Purpose |
 | --- | --- |
-| `bob records check [TYPE]` | Lint record folders, album membership, typed records filed outside their folder, and walk lines (`record_walk_damaged` per damaged record, `record_walk_stale` per album; warnings only, exit 1 on errors). |
+| `bob records check [TYPE]` | Lint record folders, album membership, typed records filed outside their folder, walk lines (`record_walk_damaged` per damaged record, `record_walk_stale` per album; warnings only, exit 1 on errors), and a [prose album](#prose-albums)'s beats. Info findings never count as errors or warnings. |
 | `bob records init TYPE` | Retired hidden command; always refuses and points to `bob albums create`. |
 | `bob records list` | Show kinds, albums, folders, note counts, and required fields. |
 | `bob records new TYPE TITLE` | Create one record through the same planner used by capture. |

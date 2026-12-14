@@ -1,5 +1,10 @@
 //! Sections, levels, numbering, the ownership token, and identity.
 
+use std::sync::LazyLock;
+
+use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
+
 use super::findings::Finding;
 use super::plan::{ChangeCounts, ReplacedToken};
 use super::scan::{setext_span, ClassifiedLine, Region};
@@ -22,6 +27,48 @@ pub(crate) fn normalize_identity(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
         .to_lowercase()
+}
+
+static LINK_OR_FOOTNOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\^[^\]]*\]|\[([^\[\]]*)\]\([^)]*\)")
+        .expect("inline link or footnote")
+});
+
+static TRAILING_BLOCK_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[ \t]\^[A-Za-z0-9-]+[ \t]*$").expect("trailing block id")
+});
+
+/// The words of a heading or a label, and nothing else: no section number,
+/// inline markup, emoji, punctuation, or case. Two titles name the same
+/// section exactly when their words match. Empty when there are no words.
+pub(crate) fn heading_words(title: &str) -> String {
+    let title = strip_section_number(title.trim()).rest;
+    let title = TRAILING_BLOCK_ID.replace(title, "");
+    let title = LINK_OR_FOOTNOTE.replace_all(&title, "$1");
+    let plain = strip_inline_markup(&title);
+    let mut words = String::with_capacity(plain.len());
+    let mut chars = plain.nfc().peekable();
+    while let Some(character) = chars.next() {
+        // A variation selector or keycap mark makes the character before it
+        // an emoji, even when that character is a digit or a letter.
+        let emoji = chars
+            .peek()
+            .is_some_and(|next| matches!(next, '\u{fe0f}' | '\u{20e3}'));
+        if !emoji && is_apostrophe(character) {
+            continue;
+        }
+        if emoji || !character.is_alphanumeric() {
+            words.push(' ');
+        } else {
+            words.extend(character.to_lowercase());
+        }
+    }
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Apostrophes join a word ("what's") instead of splitting it.
+fn is_apostrophe(character: char) -> bool {
+    matches!(character, '\'' | '\u{2018}' | '\u{2019}' | '\u{02bc}')
 }
 
 fn strip_inline_markup(text: &str) -> String {
@@ -307,5 +354,41 @@ fn rewrite_heading(level: usize, number: Option<&str>, title: &str) -> String {
         (Some(number), true) => format!("{hashes} {number}"),
         (None, false) => format!("{hashes} {title}"),
         (None, true) => hashes,
+    }
+}
+
+#[cfg(test)]
+mod heading_words_tests {
+    use super::heading_words;
+
+    #[test]
+    fn words_ignore_number_markup_emoji_punctuation_and_case() {
+        for (title, words) in [
+            ("3.2 Memory", "memory"),
+            ("🧠 Memory", "memory"),
+            ("### not markdown here", "not markdown here"),
+            (
+                "3.3 Turn < Session < Clan < Tribe",
+                "turn session clan tribe",
+            ),
+            ("🔁 Turn, Session, Clan, Tribe", "turn session clan tribe"),
+            ("6. What's left?", "whats left"),
+            ("👷 What\u{2019}s left?", "whats left"),
+            ("**Bold** _and_ `code`", "bold and code"),
+            ("See [[a_note|The Note]]", "see the note"),
+            (
+                "See [the docs](https://example.com/a_b)[^1]",
+                "see the docs",
+            ),
+            ("Ends with an id ^my-id", "ends with an id"),
+            ("1\u{fe0f}\u{20e3} First", "first"),
+            ("\u{2139}\u{fe0f} About", "about"),
+            ("Cafe\u{301}", "caf\u{e9}"),
+            ("C++ & Rust", "c rust"),
+            ("🎉", ""),
+            ("", ""),
+        ] {
+            assert_eq!(heading_words(title), words, "{title:?}");
+        }
     }
 }

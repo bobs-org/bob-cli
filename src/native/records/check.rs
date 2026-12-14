@@ -285,6 +285,7 @@ impl TypeReport {
         message: impl Into<String>,
     ) {
         match severity {
+            "info" => {}
             "warning" => self.warnings += 1,
             _ => self.errors += 1,
         }

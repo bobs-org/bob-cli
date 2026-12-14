@@ -467,6 +467,14 @@ fn collect_headings(document: &Document<'_>) -> Vec<Heading> {
     headings
 }
 
+/// Every heading's 1-based line and raw title, in document order.
+pub(super) fn heading_lines(document: &Document<'_>) -> Vec<(usize, String)> {
+    collect_headings(document)
+        .into_iter()
+        .map(|heading| (heading.line + 1, heading.raw_title))
+        .collect()
+}
+
 fn new_heading(
     line: usize,
     body_start: usize,

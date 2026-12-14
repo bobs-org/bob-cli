@@ -183,6 +183,7 @@ pub(crate) fn plan_update(
         entry.declaration.plural.as_deref(),
         entry.declaration.walk_by.as_deref(),
         &entry.declaration.tracks,
+        entry.declaration.prose.as_ref(),
     );
     if envelope.expect != before_fingerprint {
         return Err(plan_error(
@@ -320,6 +321,7 @@ pub(crate) fn plan_update(
         proposed.declaration.plural.as_deref(),
         proposed.declaration.walk_by.as_deref(),
         &proposed.declaration.tracks,
+        proposed.declaration.prose.as_ref(),
     );
     let index = plan_album_write(
         &proposed.declaration,
@@ -662,6 +664,7 @@ mod tests {
             registry.albums[0].declaration.plural.as_deref(),
             registry.albums[0].declaration.walk_by.as_deref(),
             &registry.albums[0].declaration.tracks,
+            None,
         );
         let request = format!(
             r#"{{"schema_version":1,"expect":"{expect}","ops":[{ops_json}]}}"#
@@ -722,6 +725,7 @@ mod tests {
             registry.albums[0].declaration.plural.as_deref(),
             registry.albums[0].declaration.walk_by.as_deref(),
             &registry.albums[0].declaration.tracks,
+            None,
         );
         let request = format!(
             r#"{{"schema_version":1,"expect":"{expect}","ops":[{{"op":"choice.set","field":"status","value":"ready","set":{{"label":"Available"}}}}]}}"#
@@ -761,6 +765,7 @@ mod tests {
             registry.albums[0].declaration.plural.as_deref(),
             registry.albums[0].declaration.walk_by.as_deref(),
             &registry.albums[0].declaration.tracks,
+            None,
         );
         let request =
             format!(r#"{{"schema_version":1,"expect":"{expect}","ops":[]}}"#);
@@ -793,6 +798,7 @@ mod tests {
             None,
             None,
             &crate::native::albums::TrackSelection::Default,
+            None,
         );
         let request =
             format!(r#"{{"schema_version":1,"expect":"{expect}","ops":[]}}"#);

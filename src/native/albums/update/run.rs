@@ -510,6 +510,7 @@ fn verify_installed(
         entry.declaration.plural.as_deref(),
         entry.declaration.walk_by.as_deref(),
         &entry.declaration.tracks,
+        entry.declaration.prose.as_ref(),
     );
     if fingerprint != *expected_fingerprint {
         return Err(format!(

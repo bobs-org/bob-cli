@@ -36,7 +36,9 @@ Only `type: "[[prose]]"` or the legacy `type: "[[article]]"` enables formatting.
 the Prose Card uses it as the display title before aliases or the file stem.
 `summary` is a required one-line dek (at most 140 characters) shown by the Prose
 Card, `bob prose list`, and `bob prose outline`. The formatter does not write
-either property. See [Summaries](#summaries) and the
+either property. An album can name the note it feeds
+([prose albums](records.md#prose-albums)); nothing in the note points back. See
+[Summaries](#summaries) and the
 [Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
 `section_numbers` accepts lowercase `true` or `false`; any other value produces a
 `bad-option` finding on that line and leaves numbering on. The plugin's `.bob-article`

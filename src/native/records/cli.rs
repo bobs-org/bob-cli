@@ -34,6 +34,7 @@ use crate::native::{
         grouping::{group_value, GroupingRecord},
         index::IndexState,
         parse_album_declaration,
+        prose_report::project_prose,
         registry::{AlbumEntry, DiscoveryHealth, RecordTypeSource},
         walk as album_walk,
         walk::WalkWarning,
@@ -182,7 +183,7 @@ pub(crate) fn build_cli_check() -> ClapCommand {
     ClapCommand::new("bob records check")
         .about("Check Record Notes against their album schemas")
         .long_about(
-            "Lint each record folder from the effective vault's album notes. Checks the type link, parent membership, required and typed fields, legacy keys, checkboxes, and records filed outside their folder. TYPE accepts a noun or album stem.",
+            "Lint each record folder from the effective vault's album notes. Checks the type link, parent membership, required and typed fields, legacy keys, checkboxes, records filed outside their folder, and a prose album's beats. TYPE accepts a noun or album stem.",
         )
         .after_help(
             "Examples:\n  bob records check\n  bob records check restaurant\n  bob records check eat\n  bob records check -f json\n\nSee docs/records.md for the schema and lint rules.",
@@ -2616,10 +2617,10 @@ fn print_check(payload: &Value, format: OutputFormat) {
                 previous_file = file.to_owned();
             }
             let severity = finding["severity"].as_str().unwrap_or("error");
-            let tag = if severity == "warning" {
-                styler.yellow("WARN")
-            } else {
-                styler.red("ERROR")
+            let tag = match severity {
+                "info" => styler.dim("INFO"),
+                "warning" => styler.yellow("WARN"),
+                _ => styler.red("ERROR"),
             };
             let field = finding["field"]
                 .as_str()
@@ -3451,13 +3452,18 @@ fn check_collection(
                     format!("required album note is missing: {path}"),
                 );
             }
-            let declaration = context
+            let entry = context
                 .album_claims()
                 .iter()
-                .find(|entry| entry.declaration.path == *path)
-                .map(|entry| entry.declaration.clone());
-            if let Some(declaration) = declaration {
-                push_walk_findings(vault, &declaration, folder, &mut report);
+                .find(|entry| entry.declaration.path == *path);
+            if let Some(entry) = entry {
+                push_walk_findings(
+                    vault,
+                    &entry.declaration,
+                    folder,
+                    &mut report,
+                );
+                push_prose_findings(vault, entry, folder, &mut report);
             }
             report
         }
@@ -3591,6 +3597,54 @@ fn push_walk_findings(
                 "{stale} record(s) need walk lines in {}; run `bob albums sync`",
                 declaration.stem,
             ),
+        );
+    }
+}
+
+/// Read-only story health for `records check` on an album with a `prose:`
+/// block: what holds the binding, what breaks a beat's place, and where the
+/// draft has drifted from the plan. Warnings and info only, so the exit code
+/// is unchanged. Each message says how to fix it.
+fn push_prose_findings(
+    vault: &Path,
+    entry: &AlbumEntry,
+    folder: &super::catalog::FolderIndex,
+    report: &mut super::check::TypeReport,
+) {
+    if entry.declaration.prose.is_none() {
+        return;
+    }
+    let members = folder
+        .notes()
+        .iter()
+        .map(GroupingRecord::from_indexed)
+        .collect::<Vec<_>>();
+    let projection = project_prose(entry, &members, vault);
+    let binding = entry
+        .findings
+        .iter()
+        .filter(|finding| finding.code.starts_with("album_prose_"));
+    let plan = projection.iter().flat_map(|prose| &prose.findings);
+    for finding in binding.chain(plan) {
+        report.push(
+            match finding.severity {
+                AlbumIssueSeverity::Error => "error",
+                AlbumIssueSeverity::Warning => "warning",
+                AlbumIssueSeverity::Info => "info",
+            },
+            finding.code,
+            Some(&finding.path),
+            finding.key_path.as_deref(),
+            finding.message.clone(),
+        );
+    }
+    for message in projection.iter().flat_map(|prose| &prose.io_errors) {
+        report.push(
+            "warning",
+            "album_prose_note_unreadable",
+            Some(&entry.declaration.path),
+            Some("prose.note"),
+            message.clone(),
         );
     }
 }

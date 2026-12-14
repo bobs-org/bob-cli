@@ -726,6 +726,7 @@ fn album_schema_fingerprint(
         plural,
         walk_by,
         tracks.unwrap_or(&default_tracks),
+        entry.and_then(|entry| entry.declaration.prose.as_ref()),
     )
 }
 

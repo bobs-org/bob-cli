@@ -8,6 +8,9 @@ pub(crate) mod grouping;
 pub(crate) mod index;
 pub(crate) mod output;
 pub(crate) mod projection;
+pub(crate) mod prose_binding;
+pub(crate) mod prose_plan;
+pub(crate) mod prose_report;
 pub(crate) mod registry;
 pub(crate) mod report;
 pub(crate) mod sync;
@@ -23,6 +26,8 @@ pub(crate) use cli::{
     build_cli_update,
 };
 pub(crate) use tidy::build_cli_tidy;
+
+use prose_binding::ProseBlock;
 
 use std::{collections::HashMap, path::Path};
 
@@ -82,6 +87,7 @@ define_album_frontmatter_keys! {
     Record => "record",
     IndexFacets => "index_facets",
     Tracks => "tracks",
+    Prose => "prose",
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -171,6 +177,10 @@ pub(crate) struct AlbumDeclaration {
     /// Whether a top-level `tracks:` key is present, including invalid
     /// authored values whose effective selection holds tracks.
     pub(crate) tracks_authored: bool,
+    /// The optional top-level `prose:` block, usable or not. `None` means
+    /// the album is not bound and behaves exactly as if the key didn't
+    /// exist.
+    pub(crate) prose: Option<ProseBlock>,
     /// Physical 1-based line of the `record:` key, when present.
     pub(crate) record_line: Option<usize>,
     /// Physical 1-based lines for schema field keys, keyed by field name.
@@ -296,7 +306,7 @@ pub(crate) fn parse_album_declaration(
                 .map(|field| (field.to_owned(), *line))
         })
         .collect();
-    let record_section = record_section(&frontmatter);
+    let record_section = key_section(&frontmatter, AlbumFrontmatterKey::Record);
     let record_section_line =
         record_section.as_ref().map(|section| section.line_number);
     let record_line = record_section_line.unwrap_or(2);
@@ -487,6 +497,14 @@ pub(crate) fn parse_album_declaration(
         &mut findings,
     );
 
+    let prose = prose_binding::parse_prose_block(
+        &frontmatter,
+        &path,
+        &line_by_path,
+        parsed_schema.record_type.as_ref(),
+        &mut findings,
+    );
+
     let outlines = build_outlines(parsed_schema.record_type.as_ref());
     let mut outline_findings_list = outline_invalid_findings(
         &path,
@@ -511,6 +529,7 @@ pub(crate) fn parse_album_declaration(
         index_facets,
         tracks,
         tracks_authored,
+        prose,
         record_line: record_section_line,
         schema_field_lines,
         noun_claim: parsed_schema.noun_claim,
@@ -1398,13 +1417,17 @@ fn parse_top_level_list(
     Ok(Some(values))
 }
 
-struct RecordSection {
+/// One top-level key's own YAML, with the 1-based line where it starts.
+struct KeySection {
     yaml: String,
     line_number: usize,
 }
 
-fn record_section(frontmatter: &Frontmatter<'_>) -> Option<RecordSection> {
-    let key = AlbumFrontmatterKey::Record.as_str();
+fn key_section(
+    frontmatter: &Frontmatter<'_>,
+    key: AlbumFrontmatterKey,
+) -> Option<KeySection> {
+    let key = key.as_str();
     let start = frontmatter.lines.iter().position(|line| {
         !line.starts_with([' ', '\t'])
             && line
@@ -1422,7 +1445,7 @@ fn record_section(frontmatter: &Frontmatter<'_>) -> Option<RecordSection> {
         }
         end += 1;
     }
-    Some(RecordSection {
+    Some(KeySection {
         yaml: frontmatter.lines[start..end].join("\n"),
         line_number: start + 2,
     })
@@ -2238,12 +2261,14 @@ mod tests {
             plural,
             absent.walk_by.as_deref(),
             &TrackSelection::Default,
+            None,
         );
         let authored = schema_fingerprint(
             record_type,
             plural,
             absent.walk_by.as_deref(),
             &explicit.tracks,
+            None,
         );
         assert_eq!(base, authored);
     }
@@ -2316,7 +2341,7 @@ mod tests {
         let record_type = baseline.record_type.as_ref().unwrap();
         let plural = baseline.plural.as_deref();
         let fingerprint = |tracks: &TrackSelection| {
-            schema_fingerprint(record_type, plural, None, tracks)
+            schema_fingerprint(record_type, plural, None, tracks, None)
         };
 
         let off = tracks_album("tracks: false\n");

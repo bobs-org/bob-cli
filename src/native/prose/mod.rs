@@ -12,6 +12,7 @@ mod links;
 mod marker;
 mod outline;
 mod plan;
+mod post_outline;
 #[allow(dead_code)] // The extract and inline planners consume link relocation.
 mod relocate;
 mod render;
@@ -30,10 +31,13 @@ use findings::Finding;
 use plan::{line_edits, sha256_hex, ProsePlan, ProsePlanResponse, ProseStatus};
 
 pub(crate) use plan::ProseContext;
+pub(crate) use post_outline::{is_prose_note, post_outline, PostOutline};
 pub(crate) use scan::split_physical_lines;
 #[cfg(test)]
 pub(crate) use sections::strip_section_number;
-pub(crate) use sections::{heading_identity, heading_plain_identity};
+pub(crate) use sections::{
+    heading_identity, heading_plain_identity, heading_words,
+};
 
 pub(crate) fn run(args: Vec<std::ffi::OsString>) -> i32 {
     cli::run(args)

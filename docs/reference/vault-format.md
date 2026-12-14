@@ -442,9 +442,9 @@ Contract: [Notebooks](../notebooks.md).
 ### Prose notes
 
 Frontmatter `type: "[[prose]]"` marks authored prose; legacy `[[article]]`
-remains accepted. Optional `title:` supplies the Prose Card's display title
+works. Optional `title:` supplies the Prose Card's display title
 before aliases or the file stem; a required one-line `summary:` (at most 140
-characters) supplies its dek. The formatter leaves both properties untouched.
+characters) supplies its dek. The formatter changes neither.
 See [Prose notes](../prose.md) and the
 [Prose Card](https://bobs-org.github.io/reference/plugins/prose-card/).
 
@@ -457,8 +457,9 @@ into a hand-written stub. See [Prose sections](../prose.md#prose-sections-extrac
 Albums are vault-root `type: "[[album]]"` notes; the stem names the folder
 and route. `record.noun` names the kind; `record.fields` is optional.
 Choices accept `label`, `parent`, and `description`; records store keys, not paths.
-`walk_by` selects walk grouping, `index_group_by` selects index headings,
-and `index_by` / `index_facets` control subgroups and facets.
+`walk_by` groups walks, `index_group_by` groups the index,
+`index_by` / `index_facets` control subgroups and facets, and
+`prose` names [its note](../records.md#prose-albums).
 
 `bob albums sync` repairs `[!records]` indexes, owner `[!albums]` catalogs,
 and record walks in one guarded commit.

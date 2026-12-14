@@ -41,8 +41,9 @@ pub(crate) fn frontmatter_head_read_count() -> usize {
 
 use crate::native::{
     albums::{
-        confined_album_route, parse_album_declaration, AlbumDeclaration,
-        AlbumFinding, AlbumIssueSeverity,
+        confined_album_route, parse_album_declaration,
+        prose_binding::{resolve_bindings, ProseBinding},
+        AlbumDeclaration, AlbumFinding, AlbumIssueSeverity,
     },
     notebooks::{
         rules,
@@ -85,6 +86,9 @@ pub(crate) struct AlbumEntry {
     pub(crate) breadcrumb: Vec<String>,
     pub(crate) findings: Vec<AlbumFinding>,
     pub(crate) usable_type: Option<SourcedRecordType>,
+    /// What the vault says about the album's `prose:` block; `None` when the
+    /// album has no block.
+    pub(crate) prose: Option<ProseBinding>,
     /// Original album bytes from discovery, used to plan the records region.
     pub(crate) contents: Option<String>,
 }
@@ -220,6 +224,7 @@ impl AlbumRegistry {
                 breadcrumb,
                 findings,
                 usable_type: None,
+                prose: None,
                 contents: file.and_then(|file| file.contents.clone()),
             });
         }
@@ -228,6 +233,7 @@ impl AlbumRegistry {
         let claims = build_claims(&albums);
         add_claim_conflicts(&mut albums, &claims);
         add_property_conflicts(&mut albums);
+        resolve_bindings(&mut albums, files, &index);
         let health = if snapshot.io_errors.is_empty() {
             DiscoveryHealth::Complete
         } else {

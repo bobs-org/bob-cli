@@ -45,7 +45,7 @@ Run 'bob records <command> --help' for more information on a command.
 Check Record Notes against their album schemas
 
 ```text title="bob records check --help"
-Lint each record folder from the effective vault's album notes. Checks the type link, parent membership, required and typed fields, legacy keys, checkboxes, and records filed outside their folder. TYPE accepts a noun or album stem.
+Lint each record folder from the effective vault's album notes. Checks the type link, parent membership, required and typed fields, legacy keys, checkboxes, records filed outside their folder, and a prose album's beats. TYPE accepts a noun or album stem.
 
 Usage: bob records check [OPTIONS] [TYPE]
 

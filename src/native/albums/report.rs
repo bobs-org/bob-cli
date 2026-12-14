@@ -11,6 +11,8 @@ use super::{
         group_field, group_records_with_outlines, GroupingRecord, RecordGroup,
     },
     index::{self, IndexState},
+    prose_binding::ProseBlock,
+    prose_report,
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
     tracks_sync::{self, AlbumTracksReport, TrackPlan},
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
@@ -18,6 +20,9 @@ use super::{
     AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
 };
 use crate::native::records::{
+    fingerprint::{
+        empty_record_fingerprint, parse_frontmatter_mapping, record_fingerprint,
+    },
     schema::{
         album_label, album_schema_fingerprint, album_singular,
         RecordDiagnosticCode, RecordField, RecordType,
@@ -130,6 +135,8 @@ pub(crate) struct AlbumReportEntry {
     pub(crate) index: IndexState,
     pub(crate) walk: AlbumWalkReport,
     pub(crate) tracks: AlbumTracksReport,
+    /// The `prose` object, present only on an album with a `prose:` block.
+    pub(crate) prose: Option<Value>,
     pub(crate) issues: Vec<AlbumIssue>,
 }
 
@@ -182,7 +189,7 @@ fn walk_group_json(group: &WalkGroup) -> Value {
 
 impl AlbumReportEntry {
     pub(crate) fn to_json(&self) -> Value {
-        json!({
+        let mut entry = json!({
             "stem": self.stem,
             "path": self.path,
             "title": self.title,
@@ -219,7 +226,11 @@ impl AlbumReportEntry {
             "walk": self.walk.to_json(),
             "tracks": self.tracks.to_json(),
             "issues": self.issues.iter().map(AlbumIssue::to_json).collect::<Vec<_>>(),
-        })
+        });
+        if let Some(prose) = &self.prose {
+            entry["prose"] = prose.clone();
+        }
+        entry
     }
 }
 
@@ -311,6 +322,7 @@ impl AlbumReport {
                 "album_field_descriptions_v1",
                 "album_track_numbers_v1",
                 "record_batch_v1",
+                "prose_albums_v1",
             ],
             "albums": self.albums.iter().map(AlbumReportEntry::to_json).collect::<Vec<_>>(),
             "catalogs": self.catalogs.iter().map(AlbumCatalogRecord::to_json).collect::<Vec<_>>(),
@@ -522,6 +534,10 @@ pub(crate) fn project_album_from_folder(
         album_invalid || !complete,
     );
     io_errors.extend(track_plan.io_errors.iter().cloned());
+    let prose = prose_report::project_prose(entry, &members, vault_root);
+    let prose_findings: &[AlbumFinding] =
+        prose.as_ref().map_or(&[], |prose| &prose.findings);
+    io_errors.extend(prose.iter().flat_map(|prose| prose.io_errors.clone()));
     let mut walk_counts = AlbumWalkCounts {
         current: 0,
         missing: 0,
@@ -596,6 +612,7 @@ pub(crate) fn project_album_from_folder(
         .chain(plan.findings.iter())
         .chain(walk_findings.iter())
         .chain(track_plan.findings.iter())
+        .chain(prose_findings)
         .map(AlbumIssue::from_finding)
         .collect();
     issues.sort_by(|left, right| {
@@ -611,7 +628,20 @@ pub(crate) fn project_album_from_folder(
             declaration.plural.as_deref(),
             declaration.walk_by.as_deref(),
             &declaration.tracks,
+            declaration.prose.as_ref(),
         )
+    });
+    let prose = prose.map(|prose| {
+        prose.to_json(&|path| {
+            let schema_fingerprint = schema_fingerprint.as_deref()?;
+            let text = member_texts.get(path)?;
+            Some(match parse_frontmatter_mapping(text) {
+                Some(mapping) => {
+                    record_fingerprint(&mapping, schema_fingerprint)
+                }
+                None => empty_record_fingerprint(schema_fingerprint),
+            })
+        })
     });
     let singular = declaration
         .plural
@@ -649,6 +679,7 @@ pub(crate) fn project_album_from_folder(
             index: plan.state,
             walk: walk_report,
             tracks: track_plan.report.clone(),
+            prose,
             issues,
         },
         index_plan: plan,
@@ -666,12 +697,14 @@ pub(crate) fn project_album_from_folder(
 /// unambiguous, domain-separated encoding. The `tracks:` selection binds
 /// the same way: an unset or default selection keeps the walk hash
 /// byte-identical (YAML formatting and source lines never affect it), while
-/// an explicit list, `false`, or invalid value derives an opaque hash.
+/// an explicit list, `false`, or invalid value derives an opaque hash. So
+/// does the `prose:` block: an album without one keeps its hash exactly.
 pub(crate) fn schema_fingerprint(
     record_type: &RecordType,
     plural: Option<&str>,
     walk_by: Option<&str>,
     tracks: &TrackSelection,
+    prose: Option<&ProseBlock>,
 ) -> String {
     let base = album_schema_fingerprint(
         &record_type.id,
@@ -691,7 +724,7 @@ pub(crate) fn schema_fingerprint(
             format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
         }
     };
-    match tracks {
+    let tracked = match tracks {
         TrackSelection::Default => walked,
         TrackSelection::Off | TrackSelection::Invalid => {
             let tag = match tracks {
@@ -718,7 +751,26 @@ pub(crate) fn schema_fingerprint(
             .expect("tracks fingerprint model is serializable");
             format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
         }
-    }
+    };
+    let Some(block) = prose else {
+        return tracked;
+    };
+    // `sections` is a mapping, so its authored order means nothing.
+    let sections = block
+        .sections
+        .iter()
+        .map(|(choice, heading)| (choice.as_str(), heading.as_str()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let bytes = serde_json::to_vec(&json!([
+        "bob-album-prose-v1",
+        tracked,
+        block.valid,
+        block.note,
+        block.section_field,
+        sections,
+    ]))
+    .expect("prose fingerprint model is serializable");
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
 }
 
 pub(crate) fn resolved_plural(declaration: &AlbumDeclaration) -> String {

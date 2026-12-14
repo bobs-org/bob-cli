@@ -170,7 +170,7 @@ fn section_body_start(heading: &PlannedHeading, end: usize) -> usize {
     }
 }
 
-fn first_body_line(lines: &[ClassifiedLine<'_>]) -> usize {
+pub(super) fn first_body_line(lines: &[ClassifiedLine<'_>]) -> usize {
     lines
         .iter()
         .find(|line| {

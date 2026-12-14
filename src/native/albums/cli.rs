@@ -110,7 +110,7 @@ pub(crate) fn build_cli_check() -> ClapCommand {
     ClapCommand::new("bob albums check")
         .about("Check albums against the contract")
         .long_about(
-            "Findings grouped by album and by owner catalog, plus an album/record/error/warning summary. Catalog warnings and damaged-region errors appear after album findings. Exits 1 on any error, 0 otherwise. This command is read-only.",
+            "Findings grouped by album and by owner catalog, plus an album/record/error/warning summary. A prose album also reports beats that need attention and sections with no heading in its note. Catalog warnings and damaged-region errors appear after album findings. Exits 1 on any error, 0 otherwise. This command is read-only.",
         )
         .after_help(
             "Examples:\n  bob albums check\n  bob albums check -f json\n\nSee docs/records.md for the album contract.",
