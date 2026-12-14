@@ -2,6 +2,114 @@
 
 All notable changes to Bob are documented here.
 
+## [0.9.0](https://github.com/bobs-org/bob-cli/compare/v0.8.0...v0.9.0) - 2026-12-14
+
+### Added
+
+- *(cli)* name the built commit in bob --version
+- *(split)* drop the note stamp when a note becomes a task
+- *(capture)* order and date closed rows in the Link to Task list
+- *(records)* qualify agent-signed record notes with the host label
+- *(capture)* sign record notes with the configured agent name
+- *(records)* sign dated record notes with the configured agent name
+- *(ref)* walk parent_chain from the frontmatter parent
+- *(ref)* emit parent ancestry on library rows
+- *(capture)* expand task-home route scopes and overtype segment matches
+- *(capture)* add leaf, root, project, and area route scopes
+- *(capture)* auto-apply unique route-scope matches
+- *(highlights)* map classic book promotion anatomy and finish overwrite landing
+- *(capture)* add configured type accelerators
+- *(capture)* offer scoped album, notebook, and prose route menus
+- *(highlights)* complete book overwrite support
+- *(highlights-ref)* reconcile untouched vs protected book overwrite
+- *(highlights)* implement book promotion transaction
+- *(ref)* reparent and rename book project branches
+- *(overwrite)* plan classic book promotion overlay
+- *(capture)* fix record_ref completion contract
+- *(ref)* maintain book chapter catalogs
+- *(ref)* add chapters and whole-book birth to ref create
+- *(ref)* execute shared guarded book project birth
+- *(capture)* claim record_ref for + on record note text
+- *(books)* add settled book birth plan and reference catalog
+- *(capture)* admit +stem record refs in record note text
+- *(books)* add durable book birth inputs
+- *(ref)* add book outline model and create dry-run chapter outline
+- *(capture)* expose inbox facts and rank reference routes
+- *(props)* guard authored editor coverage
+- *(albums)* hide #hide note subtrees on album track sync
+- *(hide)* stamp hidden_notes on vault-note markers
+- *(hide)* hide tagged notes in bob ref create editions
+- *(highlights)* add bob audible search for catalog book links
+- *(hide)* add shared #hide note predicate and subtree pass
+- *(highlights)* report bob-omitted independently of bob-stats
+- *(capture)* accept #hide on record note lines
+- *(highlights)* add Audible book metadata ladder, chapters, and cover
+- *(highlights)* add Audible identity layer
+- *(capture)* add -y/--copy-text and capture.copy_template
+- *(web-clip)* render audiobook book dossiers
+- *(gkeep)* add keep.indicator to status JSON
+
+### Breaking
+
+- *(ref)* [**breaking**] chapter-derived reading state, book JSON, and today chapter targeting
+- *(books)* [**breaking**] settle book births under authored-confidence honor branch
+- *(capture)* [**breaking**] refuse queued references without a named parent
+- *(capture)* [**breaking**] route record section bullets to record H2s
+- *(capture)* [**breaking**] add configured route-scope parsing
+- *(capture)* [**breaking**] refuse task items on prose routes
+- *(capture)* [**breaking**] freshen new tasks from colon links
+- *(capture)* [**breaking**] stop last-entry closes from leaving empty Pomodoro stubs
+- *(ref)* [**breaking**] file Audible books from capture and Keep
+- *(ref)* [**breaking**] add Audible book create route
+
+### Fixed
+
+- *(gmail)* stop list after consecutive timeouts
+- *(bank)* suggest match text that survives payment codes
+- *(ref)* save the Markdown a snapshot overwrite rendered
+- *(logs)* follow Bob's clock and cache rules in Log Recall
+- *(gmail)* keep healthy rows when one thread cannot be read
+- *(capture)* open pickers on child lines under task-list items
+- *(capture)* ask for the note on a lone notebook header
+- *(periods)* read only the Rotten Log for kept tasks in briefs
+- *(reconcile)* keep notes under a canceled task's Pomodoro link
+- *(ref)* keep code blocks inside the page in ref create PDFs
+- *(books)* land chaptered-book repairs from wa audit
+- *(books)* settle promoted books and recognize their path-linked ^prj
+- *(capture)* restore record note wikilinks
+- *(highlights)* harden book overwrite reconciliation and previews
+- *(capture)* load the record policy for record-note comma rewrites
+- *(ref)* keep overwrite book promotion retryable
+- *(highlights)* reuse annotated freeze and heal book catalogs
+- *(highlights)* align book overwrite verification and recovery
+- *(ref)* use extensionless chapter project links
+- *(ref)* link chapter catalog to book project
+- align overwrite ownership proofs with planned output
+- preserve renamed book pointers and route template references
+- *(capture)* sync grammar 48 fixtures and docs
+- *(books)* preserve chapter catalog scan stability
+- *(capture)* repair ref-parent landing is_inbox parity and reference predicate
+- *(books)* repair catalog maintenance call sites
+- *(capture)* restore record directive completion
+- *(capture)* restore route-scope compilation
+- *(capture)* collapse nested prose task guards
+- *(capture)* import EditorMode for route scopes
+- *(capture)* preserve record directive completion
+- *(capture-complete)* satisfy clippy in record test
+- *(capture)* complete item-start record routes
+- *(ref)* keep Audible outages retryable and read the audiobook contract natively
+- *(hide)* keep task-block notes visible and repair #hide capture tests
+- *(ref)* accept live Audible article_json in the book renderer
+- *(capture)* treat missing path diagnostics as text
+- *(albums)* number a numbered parent track's own records
+
+### Performance
+
+- *(capture)* buffer album frontmatter reads
+- *(capture)* skip album presentation reads for rewrite policy
+- *(capture)* skip redundant route-scope parsing
+- *(capture)* skip copy-text work for ordinary previews
+
 ## [0.8.0](https://github.com/bobs-org/bob-cli/compare/v0.7.0...v0.8.0) - 2026-12-07
 
 ### Added
