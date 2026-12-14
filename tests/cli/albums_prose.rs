@@ -528,7 +528,7 @@ fn cues_says_how_to_bind_a_note_that_has_no_usable_album() {
         assert_eq!(code, 2, "{args:?}");
         (page, errors)
     };
-    let bind = "bob prose: no album feeds drafts/other.md; to bind one, add this to the album note's frontmatter:\n\nprose:\n  note: \"[[drafts/other]]\"\n";
+    let bind = "bob prose: no album feeds drafts/other.md; to bind one, press `b` in the album's card editor in Obsidian, or send this op with `bob albums update ALBUM`:\n\n{\"op\":\"prose.set\",\"note\":\"[[drafts/other]]\"}\n\nEither way bob also adds the beat fields the album lacks. By hand, add this to the album note's frontmatter:\n\nprose:\n  note: \"[[drafts/other]]\"\n";
     for format in ["human", "json"] {
         assert_eq!(
             refused(&["other", "-f", format]),

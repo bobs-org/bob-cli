@@ -670,7 +670,7 @@ matches, bob names the near sections.
 `-f json` prints the [`prose` object](records.md#the-prose-object) from
 `bob albums list -f json`, narrowed the same way by `-s`. A held binding prints its four
 keys, and the reasons go to stderr. A note no album feeds prints no JSON; stderr shows
-the YAML that binds it.
+how to bind it.
 
 ## JSON: ArticlePlan v1
 

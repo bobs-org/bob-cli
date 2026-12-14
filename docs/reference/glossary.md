@@ -306,13 +306,15 @@ that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Outline and Tracks on a [Track Card](#track-card); Prose on a prose
-card; Outline on a prose card; Branches on the [Root Card](#root-card); Areas on the
+[Area Card](#area-card) or [Project Card](#project-card); Outline and Tracks on a [Track Card](#track-card); Prose, Beats,
+and Outline on a [Prose Card](#prose-card); Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
+The Beats cabinet lists the beats a [Prose Album](#prose-album) feeds the note, in story order with
+placed counts; it stands in for no callout and hides nothing.
 The Root Card's Branches cabinet lists every direct child of `root.md` that
 LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
@@ -1261,6 +1263,31 @@ mode on owned notes; the File Properties sidebar stays native. See
 `docs/develop/plugins/architecture.md`, and
 `docs/reference/plugins/property-editor.md`.
 
+### Prose Album {#prose-album}
+
+*Aliases: zettel album, zettel record, beat.*
+
+An [Album Note](#album-note) whose `prose:` block names the one [Prose Note](#prose-note) it feeds. Its
+records are that piece's **beats**, and bob works out their story order. Bob never
+writes the bound note. A zettel record is an ordinary [Record Note](#record-note) in such an album
+whose record noun is `zettel`.
+
+- **Anchor** (`role: anchor`): a beat that earns its own passage in the piece.
+- **Fold** (`role: fold`): a beat worth a sentence or three inside an anchor's passage.
+- **Host** (`host`): the anchor, in the same album and section, that a fold lives in.
+- **Cue** (`placement`): one line, at most 140 characters, saying what job the beat does
+  where it lands.
+- **Story order**: sections in outline order, then anchors by `order`, each followed by
+  its folds by `order`. Indexes, tracks, and printed editions follow it; the record walk
+  does not.
+
+`status` says where a beat stands: `seed`, `to_write`, `placed`, `later`, or `cut`. The
+other facts survive every status change, and placed means Bryan said the piece covers
+it; bob never infers that. Work beats from the Beats sheet (`gb`), the Beats cabinet on
+the [Prose Card](#prose-card), or `bob prose cues NOTE`. Not a Zettelkasten, a new note type, or a
+generated manuscript. See [Prose Albums Bind One Authored Note](../develop/decisions.md#prose-albums-bind-one-authored-note),
+[Placement Facts Live On The Record](../develop/decisions.md#placement-facts-live-on-the-record), and `docs/records.md` "Prose albums".
+
 ### Prose Card {#prose-card}
 
 *Aliases: prose title card.*
@@ -1280,16 +1307,20 @@ desktop Live Preview and Reading view.
   findings lint chip. Parts without a snapshot are omitted, never zeroed;
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
+- **Beats.** When a [Prose Album](#prose-album) feeds the note, the measures row gains a
+  `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
+  default, lists the album's beats in story order above Outline. Their actions
+  write the album's records, never the note.
 - **Fold and title.** The outline is folded by default; without child prose
   notes, `--` or a `to write` chip opens the outline, which lists every section
   in place with no inner scroll; its rows jump to their sections, then findings.
   Outline rows show each section's summary under its title. In Live Preview Vim normal mode, `-` always arms the pick. `-0` toggles
   Properties; numbered keys toggle cabinets above it; `--` closes open
   Properties first, then takes one step through the cabinet stack, following
-  its remembered up/down heading when the stack is mixed. With no child prose
-  cabinets, the details fold is the one rung. Bare `_` is Vim's first-non-blank
-  motion. It owns only the
-  inline title, because every body heading is a section and stays visible.
+  its remembered up/down heading when the stack is mixed. Outline is rung `1`;
+  Beats and any other cabinets take the rungs above it. Bare `_` is Vim's
+  first-non-blank motion. It owns only the inline title, because every body
+  heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
   gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
   Properties.

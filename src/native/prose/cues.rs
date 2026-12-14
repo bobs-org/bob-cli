@@ -138,9 +138,10 @@ fn unbound_message(
             target(&note)
         );
     }
+    // Both snippets quote the link the same way: a JSON string is valid YAML.
+    let link = serde_json::Value::from(format!("[[{}]]", target(&note)));
     let mut message = format!(
-        "no album feeds {note}; to bind one, add this to the album note's frontmatter:\n\nprose:\n  note: \"[[{}]]\"\n",
-        target(&note)
+        "no album feeds {note}; to bind one, press `b` in the album's card editor in Obsidian, or send this op with `bob albums update ALBUM`:\n\n{{\"op\":\"prose.set\",\"note\":{link}}}\n\nEither way bob also adds the beat fields the album lacks. By hand, add this to the album note's frontmatter:\n\nprose:\n  note: {link}\n"
     );
     // A block whose link doesn't resolve may be the one meant for this note.
     let unresolved = registry.albums.iter().filter(|album| {

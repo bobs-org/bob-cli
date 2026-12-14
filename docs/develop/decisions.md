@@ -3309,6 +3309,54 @@ Evidence: `plan:202611/gcal_past_day_close.md`; `docs/gcal.md` § Sync;
 
 [Event Task](../reference/glossary.md#event-task)
 
+## Placement Facts Live On The Record {#placement-facts-live-on-the-record}
+
+**Status:** Accepted
+
+A beat's role, host, cue, and order are record fields that survive every status change, and generated lists follow them; the post keeps no second copy.
+
+# Placement Facts Live On The Record
+
+*Accepted · project*
+
+**Applies to.** Records of a bound [Prose Album](../reference/glossary.md#prose-album): their fields, typed writes,
+`bob records reorder`, the index, tracks, and printed editions, and the Beats cabinet
+and sheet.
+
+**Claim.** `role`, `host`, `placement` (the cue), and `order` each have one home, on the
+record. `status` says only where a beat stands, so placing, parking, or cutting a beat
+keeps the other four, and bringing it back restores its place. `order` positions a beat
+among its siblings and is Bob-managed in steps of 10: beats are moved, not numbered by
+hand. A write that moves a beat to a new section or host without placing it clears the
+stale `order`. One pure plan computes story order from these fields, and the index,
+tracks, editions, and plugin all read that plan. The record walk is unchanged.
+
+**Why.** The plan for the blog post lived in three hand-kept places that drifted.
+`status` held `anchor` or `fold`, so marking a beat placed erased which it was; dated
+notes held hosts; and 71 arrow lines in the post held the order and leaked into proof
+PDFs. This replaces the ruling in the November drafting report that the article is the
+only authority for order and records have no order field. That fit before the album had
+a section outline mirroring the post; the arrow lines it relied on are now retired. The
+post is still the only authority for transitions and final prose. Rejected: anchor and
+fold as statuses, order kept in the post, and a `placed:` date, because dated notes and
+git already say when.
+
+**Cost.** A bound album carries four extra fields, and their schema keys stay locked
+while it is bound. Structural edits that would strand a fold are refused or must move
+its folds in the same write. A hand edit can still break a host; checks warn and name
+the fix.
+
+**Reopens when.** "When was this placed?" becomes a real query, one record must feed two
+pieces, or Bryan wants the record walk to follow the story.
+
+Evidence: `plan:202612/prose_albums.md` (decisions `retire_arrow_lines` and
+`sections_six_seven`); `research:202612/zettel_albums/zettel_albums__final.md`
+("Resolved disagreements" 2 and 3, question 7);
+`research:202611/sase_blog_drafting_in_records/sase_blog_drafting_in_records__final.md`
+(the replaced ruling); epic `bob-cli-xs` commits `788b4d69` (write rules and reorder)
+and `54552f2d` (story order); vault commits `95a85e5bf` (migration) and `83e291eb2`
+(arrow lines removed); `docs/records.md` "Beat fields" and "Writing beats".
+
 ## Pomodoro Names Are Configured Types {#pomodoro-names-are-configured-types}
 
 **Status:** Accepted
@@ -3618,6 +3666,54 @@ cascade or re-linking on unblock; a projects-by-date Properties/Bases
 view is needed.
 
 Superseded in part: residence-only blocking remains for each project’s own residents; sub-project descendants now inherit blocked ancestor reasons — see [Sub-projects Inherit Project Blocking](#subprojects-inherit-project-blocking). Capture link gestures on a task blocked only by its own prerequisites now drop them and link ([Capture Links A Dependency-Blocked Task By Dropping Its Prerequisites](#capture-link-drops-blocking-deps)).
+
+## Prose Albums Bind One Authored Note {#prose-albums-bind-one-authored-note}
+
+**Status:** Accepted
+
+An album's prose block binds it one way to one author-owned prose note; bob reads that note for alignment and writes nothing into it.
+
+# Prose Albums Bind One Authored Note
+
+*Accepted · project*
+
+**Applies to.** bob-cli album declarations, `prose.set`, checks, reports, and `bob prose
+cues`; the bob-plugins Prose Card, Beats cabinet, and Beats sheet; Bob vault
+[Prose Album](../reference/glossary.md#prose-album)s.
+
+**Claim.** A long piece stays one authored file, and the album that feeds it points at
+it. A top-level `prose:` block on an ordinary album names exactly one prose note. The
+binding is one way: the note gets no back-pointer, and reports derive the reverse link.
+Two albums naming one note are both held. Bob reads the note only to match section
+choices with its headings, and writes zero bytes into it: no headings, cues, managed
+regions, or section files. A block that can't be used holds only the prose behavior; the
+album keeps working as an unbound one.
+
+**Why.** It extends [Prose Notes Are Owned Prose](#prose-notes-are-owned-prose) to the album side. Painting
+beats at render time gives the same view with no bytes in the post, so Source mode,
+mobile, and print show clean Markdown. Rejected:
+
+- *Headings generated from section choices*: the post's headings had already outgrown
+  the labels, so bob reports drift instead.
+- *Section files assembled into a generated post*: cross-file footnotes, link rebasing,
+  and write-back of edits are the costly, risky half of such tools, and
+  `bob prose extract` already covers focused work on one section.
+- *A managed block inside the post*: it brings stale and damaged regions into the one
+  note species that is entirely the author's.
+- *A new album species or a `zettel` key*: albums compose capabilities such as
+  `tracks:` and `walk_by:`, and a piece's beats are not a Zettelkasten.
+
+**Cost.** Coverage is never inferred, so Bryan marks each beat placed. Heading drift is
+reported, not fixed. One album feeds one note, and one record can't feed two.
+
+**Reopens when.** A piece passes about 20,000 words and its extracted sections outgrow
+one file. Then consider a separate read-only compiled projection, never a generated note
+typed `[[prose]]`.
+
+Evidence: `plan:202612/prose_albums.md` (decision `capability_name`);
+`research:202612/zettel_albums/zettel_albums__final.md` ("Resolved disagreements" 1 and
+4, "Naming"); epic `bob-cli-xs` commits `27a9925c` (binding and plan) and `f36036e4`
+(`prose.set`); `docs/records.md` "Prose albums".
 
 ## Prose Notes Are Owned Prose {#prose-notes-are-owned-prose}
 
