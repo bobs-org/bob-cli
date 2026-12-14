@@ -304,9 +304,11 @@ fn version_text(version: &SnapshotVersion) -> Result<String, Failure> {
 }
 
 fn read_note(bob_dir: &Path, path: &Path) -> Result<String, Failure> {
-    std::fs::read_to_string(bob_dir.join(path)).map_err(|error| {
-        refuse("unreadable", format!("read {}: {error}", path.display()))
-    })
+    crate::native::saved_note::read_to_string(&bob_dir.join(path)).map_err(
+        |error| {
+            refuse("unreadable", format!("read {}: {error}", path.display()))
+        },
+    )
 }
 
 fn diff_documents(from: &str, to: &str) -> Vec<SectionDiff> {

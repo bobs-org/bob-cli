@@ -6,7 +6,6 @@
 //! effort, since the next vault sync picks it up either way.
 
 use std::{
-    fs,
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -90,7 +89,7 @@ pub(crate) fn archive_reference_text(
     let manifest = snapshots::new_manifest(
         note_path,
         snapshots::note_created(text),
-        snapshots::captured_now(),
+        snapshots::captured_after(&rows),
         None,
         words,
         snapshots::host_name(),
@@ -380,7 +379,7 @@ fn keep(request: &Request<'_>) -> Result<(Report, i32), Failure> {
     let manifest = snapshots::new_manifest(
         &frozen.path,
         frozen.created.clone(),
-        snapshots::captured_now(),
+        snapshots::captured_after(&rows),
         label,
         frozen.words,
         snapshots::host_name(),
@@ -478,11 +477,14 @@ fn finish_reading_copy(
         return Ok((report, 0));
     }
     if !request.again
-        && version.mode == Some(SnapshotMode::Reading)
-        && version.host.as_deref() != Some(snapshots::host_name().as_str())
+        && let Some(pending) =
+            snapshots::pending_reading(request.bob_dir, version)
     {
         report.reading = Some(ReadingReport {
-            state: "elsewhere",
+            state: match pending {
+                snapshots::PendingReading::Queued => "queued",
+                snapshots::PendingReading::Elsewhere => "elsewhere",
+            },
             reference: None,
             task: None,
             error: None,
@@ -532,6 +534,7 @@ fn finish_reading_copy(
         "failed" | "busy" => 1,
         _ => 0,
     };
+    report.warnings.extend(result.warning);
     report.reading = Some(ReadingReport {
         state: result.state,
         reference: result.reference,
@@ -598,7 +601,8 @@ fn freeze(request: &Request<'_>) -> Result<Frozen, Failure> {
             ),
         ));
     }
-    let bytes = fs::read(request.bob_dir.join(&path)).map_err(|error| {
+    let bytes = crate::native::saved_note::read(&request.bob_dir.join(&path))
+        .map_err(|error| {
         refuse(Some(&shown), "unreadable", format!("read {shown}: {error}"))
     })?;
     let text = std::str::from_utf8(&bytes).map_err(|error| {
@@ -876,10 +880,19 @@ fn print_human(report: &Report, styler: &Styler) {
             "skipped" => lines.push(
                 "  Text only: no PDF, reference note or task.".to_string(),
             ),
-            "would_file" => lines.push(
-                "  Preview: would print a reading copy from the kept text."
-                    .to_string(),
-            ),
+            "would_file" => {
+                lines.push(
+                    "  Preview: would print a reading copy from the kept text."
+                        .to_string(),
+                );
+                lines.extend(
+                    reading
+                        .task
+                        .as_ref()
+                        .and_then(|task| task["note"].as_str())
+                        .map(|note| format!("  Reading task goes to {note}.")),
+                );
+            }
             "filed" => lines.push(format!(
                 "  Reading copy filed{}.",
                 reading

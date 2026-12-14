@@ -133,6 +133,7 @@ pub(crate) mod ref_residence;
 pub(crate) mod ref_tasks;
 mod relation_labels;
 mod request_scope;
+mod saved_note;
 // Row-model contracts for bob-cli-q5.1.1 (row-model phase). Production
 // wiring (mutation planners, CLI, readers) lands in later phases of the
 // same child epic; tests are the only caller until then.

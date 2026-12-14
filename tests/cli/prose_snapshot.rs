@@ -378,6 +378,34 @@ fn each_change_is_a_new_version_and_old_ones_never_change() {
 }
 
 #[test]
+fn versions_kept_within_one_second_stay_in_the_order_they_were_kept() {
+    let fixture = fixture(NOTE);
+    let mut texts = Vec::new();
+    for ordinal in 1..=4 {
+        let text = format!("{NOTE}\n{}\n", "More words. ".repeat(ordinal));
+        write_file(&fixture.vault.join("post.md"), &text);
+        // Every write sees the same clock.
+        let output = run(&mut snapshot(&fixture, &["-w"]));
+        assert_success(&output);
+        let kept = report(&output);
+        assert_eq!(kept["version"]["ordinal"], ordinal, "{kept}");
+        texts.push(digest(text.as_bytes())[..12].to_string());
+    }
+    let output =
+        run(&mut prose(&fixture, &["snapshots", "post", "-f", "json"]));
+    assert_success(&output);
+    let history = report(&output);
+    let mut versions =
+        history["notes"][0]["versions"].as_array().unwrap().clone();
+    versions.sort_by_key(|version| version["ordinal"].as_u64());
+    let kept: Vec<_> = versions
+        .iter()
+        .map(|version| version["id"].as_str().unwrap()[17..].to_string())
+        .collect();
+    assert_eq!(kept, texts, "{history}");
+}
+
+#[test]
 fn refusals_write_nothing() {
     let fixture = fixture(NOTE);
     write_file(
@@ -567,6 +595,8 @@ fn reading_preview_uses_the_normal_parent_and_writes_nothing() {
     assert_success(&output);
     let value = report(&output);
     assert_eq!(value["reading"]["state"], "would_file", "{value}");
+    assert_eq!(value["reading"]["task"]["note"], "sase.md", "{value}");
+    assert_eq!(value["reading"]["task"]["block_id"], Value::Null);
     assert_eq!(value["version"]["ordinal"], 1);
     assert_eq!(value["version"]["id"], Value::Null);
     assert!(!fixture.vault.join(".bob").exists());
@@ -774,6 +804,95 @@ fn new_same_day_version_rereads_stick_to_the_latest_task_home() {
         "sticky task home should win over the live note's parent:\n{}",
         stdout(&marker)
     );
+}
+
+#[test]
+fn a_closed_task_home_falls_back_to_the_normal_parent_and_says_so() {
+    let source = READING_NOTE.replace("[[sase]]", "[[other]]");
+    let fixture = reading_fixture(&source);
+    write_file(
+        &fixture.vault.join("other.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Other\n",
+    );
+    seed_filed_reading(&fixture, "post_261213");
+    let open = run(&mut reading_snapshot(&fixture, &[]));
+    assert_success(&open);
+    let open = report(&open);
+    assert_eq!(open["reading"]["task"]["note"], "sase.md", "{open}");
+    assert!(warnings(&open).is_empty(), "{open}");
+
+    let home = fixture.vault.join("sase.md");
+    let closed = fs::read_to_string(&home).unwrap().replace(
+        "type: \"[[area]]\"",
+        "type: \"[[project]]\"\nparent: \"[[other]]\"\nstatus: done",
+    );
+    write_file(&home, &closed);
+    let output = run(&mut reading_snapshot(&fixture, &[]));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["reading"]["state"], "would_file", "{value}");
+    assert_eq!(value["reading"]["task"]["note"], "other.md", "{value}");
+    assert!(
+        warnings(&value).iter().any(|warning| {
+            warning.contains("sase.md") && warning.contains("other.md")
+        }),
+        "{value}"
+    );
+}
+
+#[test]
+fn a_queued_reading_copy_counts_as_made_and_is_not_printed_twice() {
+    let fixture = reading_fixture(READING_NOTE);
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let output = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", pandoc)
+        .env("BOB_XELATEX_COMMAND", xelatex)
+        .env("FAKE_XELATEX_PDF", pdf)
+        .env(
+            "FAKE_PANDOC_CAPTURE",
+            fixture.temp.path().join("projected.md"),
+        )
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert_success(&output);
+    assert_eq!(report(&output)["reading"]["state"], "queued");
+    let queued = fixture.vault.join("xlib/notes/post_261213.pdf");
+    let printed = fs::read(&queued).expect("queued reading copy");
+    let pending = |fixture: &Fixture| {
+        let history =
+            run(&mut prose(fixture, &["snapshots", "post", "-f", "json"]));
+        assert_success(&history);
+        report(&history)["notes"][0]["versions"][0]["pending"].clone()
+    };
+    assert_eq!(pending(&fixture), "queued");
+
+    // A second render would fail here: the renderers are gone.
+    let again = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc"));
+    assert_success(&again);
+    assert_eq!(report(&again)["reading"]["state"], "queued");
+    assert_eq!(fs::read(&queued).unwrap(), printed);
+
+    // Dropped from the queue, the text has no reading copy and can retry.
+    fs::remove_file(&queued).unwrap();
+    assert_eq!(pending(&fixture), Value::Null);
+    let retry = run(&mut reading_snapshot(&fixture, &[]));
+    assert_eq!(report(&retry)["reading"]["state"], "would_file");
+
+    // The same version made on another host is not printed again here.
+    let manifest_path = versions(&fixture.vault)
+        .pop()
+        .expect("kept version")
+        .join("snapshot.json");
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(&manifest_path).unwrap()).unwrap();
+    manifest["host"] = "another-host".into();
+    write_file(&manifest_path, &manifest.to_string());
+    assert_eq!(pending(&fixture), "elsewhere");
+    let elsewhere = run(reading_snapshot(&fixture, &["-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc"));
+    assert_success(&elsewhere);
+    assert_eq!(report(&elsewhere)["reading"]["state"], "elsewhere");
 }
 
 fn recover(fixture: &Fixture, args: &[&str]) -> Command {

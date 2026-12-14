@@ -123,11 +123,15 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
     let path = vault::resolve_note(request.bob_dir, request.note)
         .map_err(|message| refuse(None, "note-not-found", message))?;
     let shown = path.to_string_lossy().replace('\\', "/");
-    let text = std::fs::read_to_string(request.bob_dir.join(&path)).map_err(
-        |error| {
-            refuse(Some(&shown), "unreadable", format!("read {shown}: {error}"))
-        },
-    )?;
+    let text =
+        crate::native::saved_note::read_to_string(&request.bob_dir.join(&path))
+            .map_err(|error| {
+                refuse(
+                    Some(&shown),
+                    "unreadable",
+                    format!("read {shown}: {error}"),
+                )
+            })?;
     if !super::is_prose_note(&path, &text) {
         let stem = path
             .file_stem()

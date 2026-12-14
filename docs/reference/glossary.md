@@ -307,7 +307,7 @@ and a keycap) over a body that opens in place. Cabinets stack in one fixed
 order, with the **Properties** cabinet always last and numbered `0`. Above it
 come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
 [Area Card](#area-card) or [Project Card](#project-card); Outline and Tracks on a [Track Card](#track-card); Prose, Beats,
-and Outline on a [Prose Card](#prose-card); Branches on the [Root Card](#root-card); Areas on the
+Snapshots, and Outline on a [Prose Card](#prose-card); Branches on the [Root Card](#root-card); Areas on the
 Root Card when `root.md` stores the `[!areas]` catalog), then configuration
 cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
@@ -315,6 +315,8 @@ summary shown and a `＋ Add summary` ghost when it is missing; when any child l
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
 The Beats cabinet lists the beats a [Prose Album](#prose-album) feeds the note, in story order with
 placed counts; it stands in for no callout and hides nothing.
+The Snapshots cabinet lists the note's [Prose Snapshot](#prose-snapshot)s newest first, with each one's
+word change and reading copy; it too stands in for no callout and hides nothing.
 The Root Card's Branches cabinet lists every direct child of `root.md` that
 LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in
@@ -1311,6 +1313,9 @@ desktop Live Preview and Reading view.
   `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
   default, lists the album's beats in story order above Outline. Their actions
   write the album's records, never the note.
+- **Snapshots.** Once the note has a [Prose Snapshot](#prose-snapshot), a Snapshots cabinet, closed
+  by default, lists its versions newest first between Beats and Outline. `gs` opens
+  the sheet that keeps a new one.
 - **Fold and title.** The outline is folded by default; without child prose
   notes, `--` or a `to write` chip opens the outline, which lists every section
   in place with no inner scroll; its rows jump to their sections, then findings.
@@ -1318,11 +1323,12 @@ desktop Live Preview and Reading view.
   Properties; numbered keys toggle cabinets above it; `--` closes open
   Properties first, then takes one step through the cabinet stack, following
   its remembered up/down heading when the stack is mixed. Outline is rung `1`;
-  Beats and any other cabinets take the rungs above it. Bare `_` is Vim's
+  Snapshots, Beats, and any other cabinets take the rungs above it. Bare `_` is Vim's
   first-non-blank motion. It owns only the inline title, because every body
   heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
-  gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
+  gate. `=` opens the Prose editor on its rows: title, summary, parent, section
+  numbers, and Snapshot. `+` opens the generic Property Editor, and `-0` opens
   Properties.
 - **Passive.** Painting never computes counts, numbers, or stubs, and never
   writes, formats, or spawns bob.
@@ -1355,6 +1361,24 @@ notes, and `bob articles` remains a permanent CLI alias. See `docs/prose.md`.
 Not a [Notebook](#notebook), a [Record Note](#record-note), a [Reference Note](#reference-note), a [Task Drawer](#task-drawer), or an
 [Annotation Section](#annotation-section). A [Project Note](#project-note) or [Area Note](#area-note) with prose sections stays
 one.
+
+### Prose Snapshot {#prose-snapshot}
+
+*Aliases: prose version, reading copy.*
+
+A chosen, write-once copy of a [Prose Note](#prose-note)'s exact text, kept under
+`.bob/prose-snapshots/` by `bob prose snapshot NOTE -w` or `gs` on the [Prose Card](#prose-card). It
+may also have a **reading copy**: a PDF [Reference Note](#reference-note) with a reading task, printed
+from the kept text. **Markdown only** keeps the text with no PDF, reference, or task.
+
+`vN` is the version's place in the note's history, worked out on each read and never
+stored; the folder name is its stable id. A reading copy printed before the text was kept
+still takes a place, marked `text not kept`, until `bob prose snapshot NOTE -r` finds its
+exact bytes in git. Keeping a version never changes the note.
+
+Not a git commit, not the reference note a reading copy files, and not the `source.md`
+saved beside one. See [Prose Snapshots Are Archive-First](../develop/decisions.md#prose-snapshots-are-archive-first) and `docs/prose.md`
+"Snapshots".
 
 ### Record Card {#record-card}
 

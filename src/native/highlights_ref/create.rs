@@ -310,8 +310,12 @@ pub(super) struct CreateOptions {
 pub(crate) struct ProseReadingResult {
     pub(crate) state: &'static str,
     pub(crate) reference: Option<String>,
+    /// Where the reading task is, or would go: its `block_id` is null
+    /// until the task exists.
     pub(crate) task: Option<serde_json::Value>,
     pub(crate) error: Option<ProseReadingError>,
+    /// Set when the newest reading's task home can't take another task.
+    pub(crate) warning: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -405,6 +409,7 @@ pub(crate) fn create_prose_reading_copy(
     };
     store.seed_canonical(&canonical, bytes);
 
+    let mut parent_warning = None;
     let (resolved_parent, parent_default_reason) = if let Some(input) =
         parent_input
     {
@@ -418,20 +423,26 @@ pub(crate) fn create_prose_reading_copy(
             }
         }
     } else {
-        let sticky = latest_prose_reading_parent(&config, &note.identity.route)
-            .and_then(|(path, reason)| {
-                crate::native::parent_notes::resolve_parent(
-                    &config.bob_dir,
-                    &path,
-                )
+        let latest = latest_prose_reading_parent(&config, &note.identity.route);
+        let sticky = latest.as_ref().and_then(|(path, reason)| {
+            crate::native::parent_notes::resolve_parent(&config.bob_dir, path)
                 .ok()
-                .map(|parent| (parent, Some(reason)))
-            });
+                .map(|parent| (parent, Some(reason.clone())))
+        });
         if let Some((parent, reason)) = sticky {
             (Some(parent), reason)
         } else {
             match note_snapshot::default_parent(&mut store, &note) {
-                Some(default) => (Some(default.resolved), Some(default.reason)),
+                Some(default) => {
+                    parent_warning = latest.map(|(path, _)| {
+                        format!(
+                            "{path} held the last reading task but can't take \
+                             another; this one goes to {}.md",
+                            default.resolved.route
+                        )
+                    });
+                    (Some(default.resolved), Some(default.reason))
+                }
                 None => {
                     return prose_reading_failed(
                         "missing_parent",
@@ -445,6 +456,10 @@ pub(crate) fn create_prose_reading_copy(
         .as_ref()
         .expect("parent resolution returned a parent");
     let parent_route = parent.route.clone();
+    let planned_task = serde_json::json!({
+        "note": format!("{parent_route}.md"),
+        "block_id": null,
+    });
     let keep_intake_reason = match super::intake::ingest_on_create() {
         Ok((true, _)) => None,
         Ok((false, reason)) => Some(reason.to_string()),
@@ -488,7 +503,7 @@ pub(crate) fn create_prose_reading_copy(
             return prose_reading_failed("scratch_failed", error.message)
         }
     };
-    match create_vault_note_route_with_outcome(
+    let mut result = match create_vault_note_route_with_outcome(
         &config,
         &mut store,
         note,
@@ -498,16 +513,26 @@ pub(crate) fn create_prose_reading_copy(
         &display_path,
     ) {
         Ok(Some(outcome)) => prose_reading_result(&config, outcome),
-        Ok(None) => ProseReadingResult {
-            state: "would_file",
-            reference: None,
-            task: None,
-            error: None,
-        },
+        Ok(None) => prose_reading_planned(),
         Err(error) => prose_reading_failed(
             error.code.unwrap_or("reading_copy_failed"),
             error.message,
         ),
+    };
+    if result.state == "would_file" {
+        result.task = Some(planned_task);
+    }
+    result.warning = parent_warning;
+    result
+}
+
+fn prose_reading_planned() -> ProseReadingResult {
+    ProseReadingResult {
+        state: "would_file",
+        reference: None,
+        task: None,
+        error: None,
+        warning: None,
     }
 }
 
@@ -523,6 +548,7 @@ fn prose_reading_failed(
             code: code.into(),
             message: message.into(),
         }),
+        warning: None,
     }
 }
 
@@ -548,6 +574,7 @@ fn prose_reading_result(
                 },
             ),
             error: None,
+            warning: None,
         },
         super::intake::IntakeOutcome::Queued { path, .. } => {
             ProseReadingResult {
@@ -555,6 +582,7 @@ fn prose_reading_result(
                 reference: Some(path_in_vault(config, &path)),
                 task: None,
                 error: None,
+                warning: None,
             }
         }
         super::intake::IntakeOutcome::Kept { .. } => ProseReadingResult {
@@ -562,15 +590,11 @@ fn prose_reading_result(
             reference: None,
             task: None,
             error: None,
+            warning: None,
         },
         super::intake::IntakeOutcome::WouldKeep { .. }
         | super::intake::IntakeOutcome::WouldIngest { .. } => {
-            ProseReadingResult {
-                state: "would_file",
-                reference: None,
-                task: None,
-                error: None,
-            }
+            prose_reading_planned()
         }
         super::intake::IntakeOutcome::Incomplete { error } => {
             prose_reading_failed("intake_incomplete", error)

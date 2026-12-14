@@ -529,7 +529,7 @@ fn execute_show(matches: &ArgMatches) -> i32 {
         Ok(target) => target,
         Err(error) => return report_show_error(COMMAND_SHOW, format, &error),
     };
-    let contents = match fs::read_to_string(&absolute) {
+    let contents = match crate::native::saved_note::read_to_string(&absolute) {
         Ok(contents) => contents,
         Err(error) => {
             return report_show_error(

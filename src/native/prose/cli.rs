@@ -17,7 +17,7 @@ use super::{
     adopt, cues, format, format_with_section_numbers, inbound, render, vault,
     ProseContext, ProseStatus,
 };
-use crate::native::{env as bob_env, style::Styler};
+use crate::native::{env as bob_env, saved_note, style::Styler};
 
 const COMMAND_NAME: &str = "bob prose";
 
@@ -786,7 +786,7 @@ fn run_format(matches: &ArgMatches) -> i32 {
                 }
                 text
             } else {
-                match fs::read_to_string(bob_dir.join(&path)) {
+                match saved_note::read_to_string(&bob_dir.join(&path)) {
                     Ok(text) => text,
                     Err(error) => {
                         eprintln!(
@@ -905,7 +905,7 @@ fn run_outline(matches: &ArgMatches) -> i32 {
             return 2;
         }
     };
-    let source = match fs::read_to_string(bob_dir.join(&path)) {
+    let source = match saved_note::read_to_string(&bob_dir.join(&path)) {
         Ok(source) => source,
         Err(error) => {
             eprintln!("{COMMAND_NAME}: read {}: {error}", path.display());
@@ -1025,7 +1025,7 @@ fn run_snapshots(matches: &ArgMatches) -> i32 {
                 return 2;
             }
         };
-        let text = match fs::read_to_string(bob_dir.join(&path)) {
+        let text = match saved_note::read_to_string(&bob_dir.join(&path)) {
             Ok(text) => text,
             Err(error) => {
                 eprintln!("{COMMAND_NAME}: read {}: {error}", path.display());
@@ -1142,6 +1142,15 @@ fn run_snapshots(matches: &ArgMatches) -> i32 {
                     }
                     for reading in version.readings {
                         println!("    reading: {}", reading.path);
+                    }
+                    match version.pending {
+                        Some(super::snapshots::PendingReading::Queued) => {
+                            println!("    reading: waiting to file on this host");
+                        }
+                        Some(super::snapshots::PendingReading::Elsewhere) => {
+                            println!("    reading: made on another host, not here yet");
+                        }
+                        None => {}
                     }
                 }
             }

@@ -23,6 +23,9 @@ desktop Live Preview and Reading view.
   `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
   default, lists the album's beats in story order above Outline. Their actions
   write the album's records, never the note.
+- **Snapshots.** Once the note has a [[prose-snapshot]], a Snapshots cabinet, closed
+  by default, lists its versions newest first between Beats and Outline. `gs` opens
+  the sheet that keeps a new one.
 - **Fold and title.** The outline is folded by default; without child prose
   notes, `--` or a `to write` chip opens the outline, which lists every section
   in place with no inner scroll; its rows jump to their sections, then findings.
@@ -30,11 +33,12 @@ desktop Live Preview and Reading view.
   Properties; numbered keys toggle cabinets above it; `--` closes open
   Properties first, then takes one step through the cabinet stack, following
   its remembered up/down heading when the stack is mixed. Outline is rung `1`;
-  Beats and any other cabinets take the rungs above it. Bare `_` is Vim's
+  Snapshots, Beats, and any other cabinets take the rungs above it. Bare `_` is Vim's
   first-non-blank motion. It owns only the inline title, because every body
   heading is a section and stays visible.
 - **Takeover and keys.** It replaces native Properties only under the family
-  gate. `=` focuses `title`, `+` opens the Property Editor, and `-0` opens
+  gate. `=` opens the Prose editor on its rows: title, summary, parent, section
+  numbers, and Snapshot. `+` opens the generic Property Editor, and `-0` opens
   Properties.
 - **Passive.** Painting never computes counts, numbers, or stubs, and never
   writes, formats, or spawns bob.

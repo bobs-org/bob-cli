@@ -444,9 +444,10 @@ or moves while a reading copy is being made. If rendering or filing fails after 
 version is kept, the command exits 1 and leaves the text available for retry with
 `-s/--snapshot VERSION`. VERSION accepts `vN`, `latest`, or the stable version id.
 `-a/--again` prints another reading copy when that text already has one. A reading copy
-already recorded in the archive reports `exists`; one claimed by another host reports
-`elsewhere`. The per-version render lock reports `busy` when another process on this host
-is making that copy.
+already recorded in the archive reports `exists`, one still waiting in this host's intake
+queue reports `queued`, and one claimed by another host reports `elsewhere`. The
+per-version render lock reports `busy` when another process on this host is making that
+copy.
 
 Once the version has been read back, bob makes one local vault Git commit of its two
 files, unless vault sync is running; the next sync then commits them. When either
@@ -772,7 +773,9 @@ latest kept version already holds the text, and names it. A preview of new text 
 before this one. `sync` is `committed`, `pending` (the next vault sync commits it),
 `not_git`, or `none` when nothing was published. `reading.state` is `would_file`,
 `filed`, `queued`, `exists`, `elsewhere`, `failed`, `busy`, or `skipped`; `ref` and
-`task` identify outputs when available. A refusal has `version` and `reading` null and
+`task` identify outputs when available. A `would_file` preview names the note the task
+would go to in `task.note`, with `task.block_id` null. When the newest reading's task
+home can't take another task, `warnings` says which note takes this one. A refusal has `version` and `reading` null and
 `error: {code, message}`. Exit 1 means the text is kept but its reading copy failed or
 is busy; exit 2 means no version was kept.
 
@@ -807,7 +810,12 @@ happens, so a caller can report it at once:
 }
 ```
 
-Rows sort by `captured`, then `id`. `ordinal` is a display position and can change as
+A kept row with no reading copy here may carry `pending`: `queued` when its PDF waits
+in this host's intake queue, or `elsewhere` when another host printed it and its
+reference hasn't synced here yet.
+
+Rows sort by `captured`, then `id`. A new version is always stamped later than the
+newest kept one, if only by a second. `ordinal` is a display position and can change as
 hosts sync; `id` remains stable. `--print VERSION` is a raw byte stream rather than
 JSON and succeeds only for verified kept text.
 

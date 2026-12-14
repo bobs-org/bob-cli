@@ -140,7 +140,7 @@ records the reason, ask Bryan rather than infer one. A record is immutable once
 accepted: if course changes, write a new record and mark the old one with
 `metadata.status` plus `superseded_by` and a `[[...]]` back-link, never edited in place.
 
-**Roster on demand.** This web's 124 decisions are not listed here. You MUST read the
+**Roster on demand.** This web's 125 decisions are not listed here. You MUST read the
 DECISIONS roster with `sase memory read roster:decisions -r "<why>"`:
 
 - before writing or revising a SASE plan (any agent using `/sase_plan`); cite each
@@ -183,19 +183,20 @@ session, untracked pomodoro, untracked session); Period Note (weekly note, quart
 note, yearly note, all\_time); Pomodoro; Project Card; Project Note (prj note); Project
 Note Capture (project capture, project-note capture); Project Task (prj task); Property
 Card (card family); Prose Album (zettel album, zettel record, beat); Prose Card (prose
-title card); Prose Note (prose note, article note); Record Card (record sheet); Record
-Link; Record Note; Ref Card (reference card, ref title card); Ref Panel (Bob Refs, refs
-panel); Reference Note (ref note); Reference Task (ref task); Root Card (vault root
-card); Root Note; Root Parent; Rotten Log (keep log); Route Scope (capture type filter,
-digit scope, scope digit); Schedule Log; Snoozed Task (snooze, snoozed row, later-today
-task); Stats Dash (dash\_stats); Stats Strip (period strip, week strip, quarter strip,
-year strip); Successor Offer; Task Decay (decay, decay ladder, decay card, step down);
-Task Dependency Link (task dep link, dep link); Task Drawer (drawer); Task Freshness
-(freshness); Task Link (task block link); Task Mention (mention, text mention); Task
-Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task Requirement (req,
-task req); Task Split; Task Successor (successor); Task Type (type, theme, pomodoro
-theme, pomodoro-theme); Top-Level Project (top project); Track Card (track title card);
-Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
+title card); Prose Note (prose note, article note); Prose Snapshot (prose version,
+reading copy); Record Card (record sheet); Record Link; Record Note; Ref Card (reference
+card, ref title card); Ref Panel (Bob Refs, refs panel); Reference Note (ref note);
+Reference Task (ref task); Root Card (vault root card); Root Note; Root Parent; Rotten
+Log (keep log); Route Scope (capture type filter, digit scope, scope digit); Schedule
+Log; Snoozed Task (snooze, snoozed row, later-today task); Stats Dash (dash\_stats);
+Stats Strip (period strip, week strip, quarter strip, year strip); Successor Offer; Task
+Decay (decay, decay ladder, decay card, step down); Task Dependency Link (task dep link,
+dep link); Task Drawer (drawer); Task Freshness (freshness); Task Link (task block
+link); Task Mention (mention, text mention); Task Merge; Task Relation (relation, LINKS
+line, LINKED FROM line); Task Requirement (req, task req); Task Split; Task Successor
+(successor); Task Type (type, theme, pomodoro theme, pomodoro-theme); Top-Level Project
+(top project); Track Card (track title card); Walker Footer (walk footer, lane footer,
+links footer, bank footer); Work Log
 
 ### 3.3 Task Bead Types (task_types)
 
