@@ -11,7 +11,7 @@
 //! `!message pass --route first` (or `pass --task first`) instead of
 //! guessing.
 
-use std::{ffi::OsStr, fs, path::Path, time::Duration};
+use std::{collections::BTreeMap, ffi::OsStr, fs, path::Path, time::Duration};
 
 use super::{context::Context, kinds::Kind, protocol};
 use crate::native::records::schema::effective_description;
@@ -50,6 +50,9 @@ pub(crate) fn vault_lines(
         Kind::RecordSet => Some(record_sets(context)),
         Kind::VaultNote => Some(vault_notes(context)),
         Kind::ProseNote => Some(prose_notes(context)),
+        Kind::ProseSnapshotVersion => {
+            Some(prose_snapshot_versions(&context.bob_dir))
+        }
         Kind::NotebookRoot => Some(notebook_roots(&context.bob_dir)),
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
@@ -765,6 +768,39 @@ fn prose_notes(context: &Context) -> Vec<String> {
                 OsStr::new(path),
                 description,
                 "prose",
+                false,
+            )
+        })
+        .collect()
+}
+
+/// Snapshot ids and ordinal aliases from the read-only prose history.
+fn prose_snapshot_versions(bob_dir: &Path) -> Vec<String> {
+    let Ok(histories) = crate::native::prose::snapshots::histories(bob_dir)
+    else {
+        return Vec::new();
+    };
+    let mut candidates = BTreeMap::new();
+    candidates.insert("latest".to_string(), "latest version".to_string());
+    for history in histories {
+        for version in history.versions {
+            candidates.insert(
+                version.id.clone(),
+                format!("{} · v{}", history.note, version.ordinal),
+            );
+            let ordinal = format!("v{}", version.ordinal);
+            candidates
+                .entry(ordinal)
+                .or_insert_with(|| format!("version {}", version.ordinal));
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(value, help)| {
+            protocol::candidate_line(
+                OsStr::new(&value),
+                &help,
+                "snapshot versions",
                 false,
             )
         })

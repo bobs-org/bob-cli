@@ -17,14 +17,15 @@ Usage: bob prose [OPTIONS]
        bob prose <COMMAND>
 
 Commands:
-  adopt    Mark a note as a prose note; preview unless --write
-  cues     Show the beats an album feeds a prose note, in story order
-  extract  Move a section into a new prose note, leaving a link stub
-  format   Number sections and tidy layout in prose notes
-  inline   Fold a prose note back into its parent section
-  list     List prose notes with sections, TODO stubs, and findings
-  outline  Print a prose note's numbered section outline
-  help     Print this message or the help of the given subcommand(s)
+  adopt      Mark a note as a prose note; preview unless --write
+  cues       Show the beats an album feeds a prose note, in story order
+  extract    Move a section into a new prose note, leaving a link stub
+  format     Number sections and tidy layout in prose notes
+  inline     Fold a prose note back into its parent section
+  list       List prose notes with sections, TODO stubs, and findings
+  outline    Print a prose note's numbered section outline
+  snapshots  Read prose snapshot history
+  help       Print this message or the help of the given subcommand(s)
 
 Options:
   -b, --bob-dir <PATH>

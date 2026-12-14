@@ -163,6 +163,7 @@ pub(crate) struct InboundLink {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ProsePlanResponse {
     pub(crate) schema_version: u8,
+    pub(crate) capabilities: Vec<&'static str>,
     pub(crate) notes: Vec<ProsePlan>,
     pub(crate) summary: PlanSummary,
 }
@@ -196,6 +197,7 @@ impl ProsePlanResponse {
         }
         Self {
             schema_version: 1,
+            capabilities: vec!["prose_snapshots_v1"],
             notes,
             summary,
         }

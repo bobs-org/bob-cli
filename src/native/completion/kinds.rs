@@ -55,6 +55,8 @@ pub(crate) enum Kind {
     VaultNote,
     /// A prose note, completed with its current section count.
     ProseNote,
+    /// A prose snapshot id or version ordinal from the read-only history.
+    ProseSnapshotVersion,
     /// A phrase from the read-only Log Recall Gap catalog.
     GapPhrase,
     /// A configured Record Note schema id.
@@ -219,6 +221,16 @@ const TABLE: &[Entry] = &[
         path: &["prose", "outline"],
         arg: "note",
         kind: Kind::ProseNote,
+    },
+    Entry {
+        path: &["prose", "snapshots"],
+        arg: "note",
+        kind: Kind::ProseNote,
+    },
+    Entry {
+        path: &["prose", "snapshots"],
+        arg: "print",
+        kind: Kind::ProseSnapshotVersion,
     },
     Entry {
         path: &["notebooks"],

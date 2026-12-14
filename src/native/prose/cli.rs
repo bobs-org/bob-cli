@@ -3,7 +3,7 @@
 use std::{
     ffi::OsString,
     fs,
-    io::{self, Read},
+    io::{self, Read, Write},
     iter,
     path::PathBuf,
 };
@@ -48,6 +48,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         }
         Some(("list", sub_matches)) => run_list(sub_matches),
         Some(("outline", sub_matches)) => run_outline(sub_matches),
+        Some(("snapshots", sub_matches)) => run_snapshots(sub_matches),
         Some((name, _)) => {
             eprintln!("{COMMAND_NAME}: unknown subcommand: {name}");
             2
@@ -83,6 +84,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .subcommand(inline_command())
         .subcommand(list_command())
         .subcommand(outline_command())
+        .subcommand(snapshots_command())
 }
 
 fn adopt_command() -> ClapCommand {
@@ -235,6 +237,35 @@ fn outline_command() -> ClapCommand {
         .arg(bob_dir_arg())
         .arg(format_arg())
         .arg(note_arg(false))
+}
+
+fn snapshots_command() -> ClapCommand {
+    ClapCommand::new("snapshots")
+        .about("Read prose snapshot history")
+        .long_about(
+            "List kept prose versions and the reading copies printed from them. \
+             Pass NOTE to show one prose note, or omit it to list all notes. \
+             --print writes a kept version's exact Markdown bytes to stdout.",
+        )
+        .after_help(
+            "Examples:\n  bob prose snapshots\n  bob prose snapshots sase_blog_contents\n  bob prose snapshots sase_blog_contents --print v2 > draft.md\n  bob prose snapshots sase_blog_contents -f json\n\nExit codes:\n  0 history listed or text printed\n  2 unknown note/version, damaged text, or usage error",
+        )
+        .arg(bob_dir_arg())
+        .arg(format_arg())
+        .arg(
+            Arg::new("print")
+                .short('p')
+                .long("print")
+                .value_name("VERSION")
+                .help("Write one kept version's exact Markdown bytes"),
+        )
+        .arg(
+            Arg::new("note")
+                .value_name("NOTE")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .value_hint(clap::ValueHint::Other)
+                .help("Vault-relative prose-note path or unique note stem"),
+        )
 }
 
 fn all_arg() -> Arg {
@@ -626,6 +657,10 @@ fn run_format(matches: &ArgMatches) -> i32 {
             }
         })
         .collect::<Vec<_>>();
+    if let Err(message) = attach_snapshot_data(&bob_dir, &mut plans, &sources) {
+        eprintln!("{COMMAND_NAME}: {message}");
+        return 2;
+    }
     let index = match inbound::attach(&bob_dir, &mut plans, all || from_stdin) {
         Ok(index) => index,
         Err(error) => return print_vault_error(error),
@@ -718,7 +753,22 @@ fn run_outline(matches: &ArgMatches) -> i32 {
             return 2;
         }
     };
-    let plan = format(&source, &ProseContext::new(&path));
+    let mut plan = format(&source, &ProseContext::new(&path));
+    if !matches!(plan.status, ProseStatus::Skipped | ProseStatus::Error) {
+        match super::snapshots::data_for_plan(
+            &bob_dir,
+            &path,
+            &source,
+            &plan.sha256,
+            plan.outline.words,
+        ) {
+            Ok(data) => plan.outline.snapshots = data,
+            Err(message) => {
+                eprintln!("{COMMAND_NAME}: {message}");
+                return 2;
+            }
+        }
+    }
     if matches!(plan.status, ProseStatus::Skipped | ProseStatus::Error) {
         if output_format(matches) == OutputFormat::Json {
             render::outline_json(&plan);
@@ -736,6 +786,176 @@ fn run_outline(matches: &ArgMatches) -> i32 {
         OutputFormat::Json => render::outline_json(&plan),
     }
     0
+}
+
+fn attach_snapshot_data(
+    bob_dir: &std::path::Path,
+    plans: &mut [super::plan::ProsePlan],
+    sources: &[String],
+) -> Result<(), String> {
+    for (plan, source) in plans.iter_mut().zip(sources) {
+        if matches!(plan.status, ProseStatus::Skipped | ProseStatus::Error) {
+            continue;
+        }
+        plan.outline.snapshots = super::snapshots::data_for_plan(
+            bob_dir,
+            &plan.path,
+            source,
+            &plan.sha256,
+            plan.outline.words,
+        )?;
+    }
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct SnapshotsJson {
+    schema_version: u8,
+    command: &'static str,
+    notes: Vec<super::snapshots::SnapshotHistory>,
+}
+
+fn run_snapshots(matches: &ArgMatches) -> i32 {
+    let bob_dir = bob_dir_from_matches(matches);
+    let requested_note = matches.get_one::<String>("note");
+    let histories = if let Some(note) = requested_note {
+        let path = match vault::resolve_note(&bob_dir, note) {
+            Ok(path) => path,
+            Err(message) => {
+                eprintln!("{COMMAND_NAME}: {message}");
+                return 2;
+            }
+        };
+        let text = match fs::read_to_string(bob_dir.join(&path)) {
+            Ok(text) => text,
+            Err(error) => {
+                eprintln!("{COMMAND_NAME}: read {}: {error}", path.display());
+                return 2;
+            }
+        };
+        match super::snapshots::history_for_note(&bob_dir, &path, &text) {
+            Ok(history) => vec![history],
+            Err(message) => {
+                eprintln!("{COMMAND_NAME}: {message}");
+                return 2;
+            }
+        }
+    } else {
+        match super::snapshots::histories(&bob_dir) {
+            Ok(histories) => histories
+                .into_iter()
+                .filter(|history| !history.versions.is_empty())
+                .collect(),
+            Err(message) => {
+                eprintln!("{COMMAND_NAME}: {message}");
+                return 2;
+            }
+        }
+    };
+
+    if let Some(selector) = matches.get_one::<String>("print") {
+        let mut hits = histories
+            .iter()
+            .flat_map(|history| {
+                if selector == "latest" {
+                    history
+                        .versions
+                        .iter()
+                        .rev()
+                        .find(|version| version.is_snapshot)
+                        .into_iter()
+                        .map(move |version| (history.note.as_str(), version))
+                        .collect::<Vec<_>>()
+                } else {
+                    history
+                        .versions
+                        .iter()
+                        .filter(move |version| {
+                            selector_matches(selector, version)
+                        })
+                        .map(move |version| (history.note.as_str(), version))
+                        .collect::<Vec<_>>()
+                }
+            })
+            .collect::<Vec<_>>();
+        if selector == "latest" && requested_note.is_none() && hits.len() > 1 {
+            eprintln!("{COMMAND_NAME}: latest is ambiguous without NOTE");
+            return 2;
+        }
+        if hits.len() != 1 {
+            eprintln!("{COMMAND_NAME}: {selector:?} does not select exactly one history row");
+            return 2;
+        }
+        let (_, version) = hits.pop().expect("one matching snapshot");
+        if version.text != super::snapshots::TextState::Kept {
+            eprintln!(
+                "{COMMAND_NAME}: {} has no verified saved text ({})",
+                version.id,
+                match version.text {
+                    super::snapshots::TextState::Damaged => "damaged",
+                    super::snapshots::TextState::NotKept => "text not kept",
+                    super::snapshots::TextState::Kept => "text kept",
+                }
+            );
+            return 2;
+        }
+        let Some(bytes) = &version.bytes else {
+            eprintln!(
+                "{COMMAND_NAME}: {} has no readable saved text",
+                version.id
+            );
+            return 2;
+        };
+        return match io::stdout().write_all(bytes) {
+            Ok(()) => 0,
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => 0,
+            Err(error) => {
+                eprintln!("{COMMAND_NAME}: write snapshot text: {error}");
+                2
+            }
+        };
+    }
+
+    match output_format(matches) {
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string(&SnapshotsJson {
+                schema_version: 1,
+                command: "prose.snapshots",
+                notes: histories,
+            })
+            .unwrap_or_else(|_| "{\"schema_version\":1,\"command\":\"prose.snapshots\",\"notes\":[]}".to_string())
+        ),
+        OutputFormat::Human => {
+            for history in histories {
+                println!("{}", history.note);
+                for version in history.versions {
+                    let words = version.words.map(|words| format!(" · {words} words")).unwrap_or_default();
+                    let label = version.label.as_deref().map(|label| format!(" · {label}")).unwrap_or_default();
+                    let state = match version.text {
+                        super::snapshots::TextState::Kept => "text kept",
+                        super::snapshots::TextState::Damaged => "damaged",
+                        super::snapshots::TextState::NotKept => "text not kept",
+                    };
+                    println!("  v{} · {}{}{} · {state}", version.ordinal, version.captured, label, words);
+                    if let Some(reference) = version.reference {
+                        println!("    {reference}");
+                    }
+                    for reading in version.readings {
+                        println!("    reading: {}", reading.path);
+                    }
+                }
+            }
+        }
+    }
+    0
+}
+
+fn selector_matches(
+    selector: &str,
+    version: &super::snapshots::SnapshotVersion,
+) -> bool {
+    selector == version.id || selector == format!("v{}", version.ordinal)
 }
 
 fn output_format(matches: &ArgMatches) -> OutputFormat {

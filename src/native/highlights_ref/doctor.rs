@@ -356,6 +356,10 @@ pub(super) fn doctor_vault(config: &Config, no_hooks: bool) -> Result<()> {
     append_url_routing_doctor_row(&mut warnings);
     crate::native::ref_jobs::append_ref_jobs_doctor_row(&mut warnings);
     append_library_doctor_rows(config, &mut warnings);
+    crate::native::prose::snapshots::append_doctor_rows(
+        &config.bob_dir,
+        &mut warnings,
+    );
 
     if !warnings.is_empty() {
         println!("warnings:");

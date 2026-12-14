@@ -1492,3 +1492,117 @@ fn dry_run_shows_inbound_diffs_without_writing() {
         "See [[draft#9. First]].\n"
     );
 }
+
+#[test]
+fn snapshots_lists_prints_exact_bytes_and_adds_outline_history() {
+    use sha2::Digest;
+
+    let fixture = fixture();
+    let note_text = "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nWords stay exact.\n";
+    write_file(&fixture.vault.join("post.md"), note_text);
+    let original = b"---\r\ntype: \"[[prose]]\"\r\n---\r\n\r\n# Draft\r\n\r\nWords stay exact.\r\n";
+    let digest = hex::encode(sha2::Sha256::digest(original));
+    let id = format!("post_2026-12-13_2012--{}", &digest[..12]);
+    let snapshot_dir =
+        fixture.vault.join(".bob/prose-snapshots/post").join(&id);
+    fs::create_dir_all(&snapshot_dir).expect("create fixture snapshot store");
+    fs::write(snapshot_dir.join("original.md"), original)
+        .expect("write fixture snapshot text");
+    write_file(
+        &snapshot_dir.join("snapshot.json"),
+        &serde_json::json!({
+            "schema_version": 1,
+            "id": id,
+            "note": "post.md",
+            "note_created": "2026-10-01",
+            "captured": "2026-12-13T20:12-0400",
+            "label": "before edits",
+            "words": 5,
+            "sha256": digest,
+            "host": "test-host",
+            "mode": "markdown_only"
+        })
+        .to_string(),
+    );
+
+    let listed = prose_command(&fixture)
+        .args(["snapshots", "post", "-f", "json"])
+        .output()
+        .expect("list snapshot history");
+    assert_success(&listed);
+    let value = json(&listed);
+    assert_eq!(value["command"], "prose.snapshots");
+    assert_eq!(value["notes"][0]["note"], "post.md");
+    assert_eq!(value["notes"][0]["versions"][0]["ordinal"], 1);
+    assert_eq!(value["notes"][0]["versions"][0]["text"], "kept");
+    assert_eq!(value["notes"][0]["versions"][0]["label"], "before edits");
+
+    let printed = prose_command(&fixture)
+        .args(["snapshots", "post", "--print", "v1"])
+        .output()
+        .expect("print saved snapshot");
+    assert_success(&printed);
+    assert_eq!(printed.stdout, original);
+
+    let outline = prose_command(&fixture)
+        .args(["outline", "post", "-f", "json"])
+        .output()
+        .expect("read outline snapshot data");
+    assert_success(&outline);
+    let value = json(&outline);
+    assert_eq!(value["snapshots"]["versions"][0]["id"], id);
+    assert_eq!(value["snapshots"]["live"]["changed"], true);
+    assert_eq!(value["snapshots"]["live"]["words_delta"].as_i64(), Some(0));
+}
+
+#[test]
+fn snapshots_show_a_reading_copy_without_kept_text() {
+    use sha2::Digest;
+
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("post.md"),
+        "---\ntype: \"[[prose]]\"\n---\n\n# Draft\n",
+    );
+    let original = b"---\ntype: \"[[prose]]\"\n---\n\n# Draft\n";
+    let source_hash = hex::encode(sha2::Sha256::digest(original));
+    let pointer = ".bob/ref-sources/notes/read--111111111111/source.md";
+    write_file(
+        &fixture.vault.join("ref/notes/read.md"),
+        &format!(
+            "---\nsource_note: \"[[post]]\"\nsource_markdown: \"{pointer}\"\ncreated: 2026-12-13T20:12:00-0400\n---\n\n# Reading\n"
+        ),
+    );
+    write_file(
+        &fixture
+            .vault
+            .join(".bob/ref-sources/notes/read--111111111111/code.json"),
+        &serde_json::json!({
+            "version": 1,
+            "captured_at": "2026-12-13T20:12:00-04:00",
+            "route": "plain_note",
+            "source": {
+                "sha256": source_hash,
+                "bytes": original.len(),
+                "origin": "post.md",
+                "source_note": "post",
+                "source_note_sha256": hex::encode(sha2::Sha256::digest(original))
+            },
+            "pdf": { "path": "lib/read.pdf", "sha256": "pdf" },
+            "renderer": { "bob": "test", "pandoc": "test" },
+            "blocks": [],
+            "links": []
+        })
+        .to_string(),
+    );
+
+    let output = prose_command(&fixture)
+        .args(["snapshots", "post", "-f", "json"])
+        .output()
+        .expect("list text-not-kept reading copy");
+    assert_success(&output);
+    let value = json(&output);
+    let row = &value["notes"][0]["versions"][0];
+    assert_eq!(row["text"], "not_kept");
+    assert_eq!(row["reference"], "ref/notes/read.md");
+}

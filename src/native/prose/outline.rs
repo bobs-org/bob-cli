@@ -14,6 +14,8 @@ pub(crate) struct ProseOutline {
     pub(crate) summary: Option<String>,
     pub(crate) numbering: bool,
     pub(crate) words: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) snapshots: Option<super::snapshots::SnapshotData>,
     pub(crate) preamble: ProsePreamble,
     pub(crate) sections: Vec<OutlineSection>,
 }
@@ -138,6 +140,7 @@ pub(crate) fn build(
             .map(ToOwned::to_owned),
         numbering,
         words,
+        snapshots: None,
         preamble,
         sections,
     }
@@ -153,6 +156,7 @@ pub(crate) fn empty_outline(path: &Path, numbering: bool) -> ProseOutline {
         summary: None,
         numbering,
         words: 0,
+        snapshots: None,
         preamble: ProsePreamble { line: 1, words: 0 },
         sections: Vec::new(),
     }

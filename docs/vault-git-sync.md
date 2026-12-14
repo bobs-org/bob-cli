@@ -518,6 +518,33 @@ trackable. When `code.json` is ignored on a host, `bob ref create` still
 files the reference and prints `warning: code catalogs are ignored...`.
 See `docs/highlights-create.md#saved-markdown`.
 
+## Prose snapshots
+
+`.bob/prose-snapshots/<note-stem>/<version-id>/` keeps each prose note version's exact
+Markdown in `original.md` plus its `snapshot.json` manifest. The manifest is the tracked
+history; the text file must bypass Git's newline conversion so the stored SHA-256 remains
+valid on every host. The vault root needs these rules:
+
+```gitignore
+!/.bob/prose-snapshots/**/*.json
+```
+
+```gitattributes
+.bob/prose-snapshots/**/original.md -text
+```
+
+Check both rules on each host after they arrive through vault Git:
+
+```bash
+git -C ~/bob check-ignore -v .bob/prose-snapshots/post/probe/snapshot.json
+git -C ~/bob check-attr text -- .bob/prose-snapshots/post/probe/original.md
+```
+
+The JSON manifest should be trackable. `original.md` should report `text: unset` because
+the path has the `-text` attribute. `bob ref doctor` warns when either line is missing.
+Staging directories end in `.tmp`, remain invisible to readers, and are reported by the
+doctor until cleaned up.
+
 ## Stats review journal
 
 `.bob/stats/review/*.jsonl` is the per-host review-walk journal. Each

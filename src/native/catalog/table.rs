@@ -21,6 +21,7 @@ pub(crate) const KNOWN_SLOTS: &[&str] = &[
     "ref-target",
     "record-type",
     "relation-label",
+    "snapshot-version",
     "snooze-when",
     "task",
     "text",
@@ -761,6 +762,17 @@ pub(crate) const ENTRIES: &[Row] = &[
             &["prose", "outline"],
             "Prose note outline",
             &["prose", "articles", "outline", "sections"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        slots: &[("NOTE", "article-note"), ("print", "snapshot-version")],
+        ..reads(
+            "prose-snapshots",
+            &["prose", "snapshots"],
+            "Prose snapshot history",
+            &["prose", "snapshots", "history", "versions", "reading copies"],
             Presentation::Report,
             60,
         )

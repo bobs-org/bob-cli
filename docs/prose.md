@@ -393,6 +393,48 @@ links from earlier runs. The scan prefilters notes by case-insensitive prose-not
 substring, then resolves links against the vault. `--dry-run` shows inbound diffs;
 `--stdin` returns rewrites in the plan without writing.
 
+## Snapshots
+
+A prose snapshot is a deliberate, write-once copy of a note's exact Markdown bytes.
+Bob stores it under `.bob/prose-snapshots/<note-stem>/<version-id>/` as
+`original.md` and `snapshot.json`. The manifest records the note path and creation stamp,
+capture time, optional label, word count, SHA-256, host, and whether a reading copy was
+requested. Snapshot folders are immutable; formatting and editing the live prose note
+never changes an earlier version.
+
+Publishing writes into a sibling `.tmp` directory, syncs both files, reads them back,
+checks the digest and manifest, then renames the directory into place. `bob ref doctor`
+reports damaged text, snapshots that cannot be attached to one current prose note,
+leftover staging directories, and missing vault Git rules. A damaged snapshot is never
+shown, compared, or repaired from the live note.
+
+`bob prose snapshots [NOTE]` reads history without writing. With no NOTE it lists every
+current prose note with snapshot or reading-copy history. A reading copy joins a kept
+version by its recorded source-note digest; a PDF without a matching kept version still
+appears as `text not kept`. Rows sort by capture time and id. `v1` through `vN` are
+positions in that history and can change when another host syncs an older version;
+programs should keep the stable version id.
+
+```bash
+bob prose snapshots sase_blog_contents
+bob prose snapshots sase_blog_contents -f json
+bob prose snapshots sase_blog_contents --print v2 > draft.md
+```
+
+`--print VERSION` writes only verified saved bytes to stdout. VERSION accepts `vN`,
+`latest`, or a stable id. It exits 2 for missing or damaged text and never prints a
+reading copy's reconstructed Markdown.
+
+The format and outline JSON include `outline.snapshots` only when history exists. Its
+`versions[]` rows carry stable ids, ordinal, capture time, label, word count and delta,
+mode, text state, and reading-copy paths. `live.changed` and `live.words_delta` compare
+the supplied buffer with the newest kept version. The response advertises
+`prose_snapshots_v1` so clients can distinguish this contract from older Bob builds.
+
+Snapshot manifests are tracked through vault Git and original Markdown is stored with
+`-text` so CRLF bytes keep their digest. The required `.gitignore` and `.gitattributes`
+lines are listed in [Vault Git sync](vault-git-sync.md#prose-snapshots).
+
 ## CLI
 
 A bare `bob prose` runs the read-only `list` command.
@@ -406,6 +448,7 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
+| `bob prose snapshots [NOTE]` | Read version and reading-copy history; `--print VERSION` writes a verified version's exact Markdown. |
 | `bob prose extract NOTE -s SECTION` | Preview moving a heading section into a new prose note, leaving a link stub. |
 | `bob prose extract -w NOTE -s SECTION` | Write the extraction through one verified commit. |
 | `bob prose inline NOTE` | Preview folding a prose note back into the parent section that links to it. |
@@ -460,6 +503,7 @@ Exit codes:
 | `adopt` | Adoption succeeded or the note was already a prose note. | — | Usage error, refusal, or formatting/write error. |
 | `cues` | The plan was printed. | The plan was printed, but a record of the album can't be read. | Usage/resolution error, no album feeds the note, its binding is held, or no section matches. |
 | `list`, `outline` | Success. | — | Usage/resolution error. |
+| `snapshots` | History listed or verified text printed. | — | Usage/resolution error, unknown version, or requested text is damaged or unreadable. |
 
 Human format output is silent when no work is needed, except a section-number toggle
 reports `unchanged` when its requested value is already set. Changed notes get a summary line;
@@ -513,11 +557,14 @@ the YAML that binds it.
 ## JSON: ArticlePlan v1
 
 `format -f json` and `adopt -f json` print the complete response, including when a note
-is skipped or errors:
+is skipped or errors. The response includes `capabilities: ["prose_snapshots_v1"]`;
+format plans add `outline.snapshots` only when that note has snapshot or reading-copy
+history:
 
 ```json
 {
   "schema_version": 1,
+  "capabilities": ["prose_snapshots_v1"],
   "notes": [{
     "path": "sase_blog_contents.md",
     "status": "changed",
@@ -559,6 +606,41 @@ line, trimmed, or `null` when it is missing or blank. `empty_outline` sets `null
 where `N` is the 1-based input line, or `null`. `replaced` lists every owned number
 removed or replaced. In `format --stdin`, `inbound` entries contain
 `{path, line, sha256, before, after}` for the linking note.
+
+`outline.snapshots` has `versions[]` with `id`, `ordinal`, `captured`, optional `label`,
+`words`, `words_delta`, `mode`, `text` (`kept`, `damaged`, or `not_kept`), and
+`readings[]` paths. A row with `text: "not_kept"` also carries its `reference` path and
+has no source text. `live.changed` compares the supplied input bytes with the newest
+kept version; `live.words_delta` compares their word counts. The standalone outline
+command prints the same outline object, including this optional field.
+
+## JSON: ProseSnapshots v1
+
+`bob prose snapshots -f json` reports ordered histories without printing source text:
+
+```json
+{
+  "schema_version": 1,
+  "command": "prose.snapshots",
+  "notes": [{
+    "note": "post.md",
+    "versions": [{
+      "id": "post_2026-12-13_2012--7b3b486abb87",
+      "ordinal": 2,
+      "captured": "2026-12-13T20:12-0400",
+      "words": 1435,
+      "words_delta": -1,
+      "mode": "markdown_only",
+      "text": "kept",
+      "readings": [{ "path": "ref/notes/post_261213.md" }]
+    }]
+  }]
+}
+```
+
+Rows sort by `captured`, then `id`. `ordinal` is a display position and can change as
+hosts sync; `id` remains stable. `--print VERSION` is a raw byte stream rather than
+JSON and succeeds only for verified kept text.
 
 ## JSON: ProseConversion v1
 
