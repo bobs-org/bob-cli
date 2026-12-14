@@ -14,6 +14,7 @@ use serde_json::Value as JsonValue;
 pub(crate) const ALBUM_UPDATE_OP_NAMES: &[&str] = &[
     "album.set",
     "walk_by.set",
+    "prose.set",
     "field.add",
     "field.set",
     "field.move",
@@ -120,19 +121,22 @@ pub(crate) struct RestoreSpan {
     /// Neighbor above the restored top-level slot. `None` omits the
     /// locator (legacy insert-at-close). `Some(None)` is JSON `null`
     /// (start of frontmatter). `Some(Some(key))` names that neighbor.
-    /// Only valid for `walk_by`.
+    /// Only valid for a top-level key.
     pub(crate) after: Option<Option<String>>,
     /// Neighbor below the restored top-level slot. `None` omits the
     /// locator. `Some(None)` is JSON `null` (frontmatter close).
-    /// `Some(Some(key))` names that neighbor. Only valid for `walk_by`.
+    /// `Some(Some(key))` names that neighbor. Only valid for a top-level key.
     pub(crate) before: Option<Option<String>>,
 }
 
-/// The ten v1 operations. Positions are zero-based; `None` means append
+/// Top-level album keys an operation edits beside `record:`.
+pub(super) const TOP_LEVEL_KEYS: &[&str] = &["walk_by", "prose"];
+
+/// The v1 operations. Positions are zero-based; `None` means append
 /// for adds. `restore_key` / `restore_value` / `restore_values` are Undo-only
 /// restoration metadata: they create absent keys, never rename existing keys.
 /// `walk_by.set` carries `field: string|null`; `None` unsets the top-level
-/// `walk_by` key.
+/// `walk_by` key, and `prose.set` unbinds the same way with a null `note`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
     AlbumSet {
@@ -141,6 +145,19 @@ pub(crate) enum Op {
     },
     WalkBySet {
         field: Option<String>,
+    },
+    ProseSet {
+        /// The note's link, or `None` to unbind.
+        note: Option<String>,
+        /// `None` keeps the current section field; `Some(None)` goes back
+        /// to the default one.
+        section_field: Option<Option<String>>,
+        /// Section choice to heading. `None` keeps the current exceptions;
+        /// empty clears them.
+        sections: Option<Vec<(String, String)>>,
+        /// Undo-only: contract entries (`role`, `status.to_write`) this op
+        /// must leave absent. Unused ones are removed, and bob adds nothing.
+        restore_absent: Option<Vec<String>>,
     },
     FieldAdd {
         label: String,
@@ -200,6 +217,7 @@ impl Op {
         match self {
             Self::AlbumSet { .. } => "album.set",
             Self::WalkBySet { .. } => "walk_by.set",
+            Self::ProseSet { .. } => "prose.set",
             Self::FieldAdd { .. } => "field.add",
             Self::FieldSet { .. } => "field.set",
             Self::FieldMove { .. } => "field.move",
@@ -399,7 +417,7 @@ fn parse_restoration(
                 "envelope_wrong_type",
                 index,
                 format!("unsupported restore key_path {key_path:?}"),
-                "restore paths must name walk_by or an album schema entry under record",
+                "restore paths must name walk_by, prose, or an album schema entry under record",
             ));
         }
         if !paths.insert(key_path.clone()) {
@@ -420,12 +438,14 @@ fn parse_restoration(
         }
         let after = parse_optional_locator(fields, "after", index)?;
         let before = parse_optional_locator(fields, "before", index)?;
-        if (after.is_some() || before.is_some()) && key_path != "walk_by" {
+        if (after.is_some() || before.is_some())
+            && !TOP_LEVEL_KEYS.contains(&key_path.as_str())
+        {
             return Err(ProtocolError::op_hint(
                 "envelope_wrong_type",
                 index,
-                "restore locators are only valid for walk_by",
-                "after and before name the original top-level slot of walk_by",
+                "restore locators are only valid for walk_by and prose",
+                "after and before name the original slot of a top-level key",
             ));
         }
         spans.push(RestoreSpan {
@@ -488,13 +508,14 @@ fn parse_optional_raw_span(
 }
 
 fn valid_restore_key_path(path: &str) -> bool {
-    if path == "walk_by" {
+    if TOP_LEVEL_KEYS.contains(&path) {
         return true;
     }
     let parts = path.split('.').collect::<Vec<_>>();
     match parts.as_slice() {
+        ["record"] => true,
         ["record", key] => {
-            ["label", "plural", "dated_notes", "legacy"].contains(key)
+            ["label", "plural", "dated_notes", "legacy", "fields"].contains(key)
         }
         ["record", "fields", field] => valid_schema_key(field),
         ["record", "fields", field, property] => {
@@ -550,12 +571,13 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
             "envelope_unknown_op",
             index,
             format!("unknown op {op_name:?}"),
-            "expected one of album.set, walk_by.set, field.add, field.set, field.move, field.remove, choice.add, choice.set, choice.move, choice.remove",
+            "expected one of album.set, walk_by.set, prose.set, field.add, field.set, field.move, field.remove, choice.add, choice.set, choice.move, choice.remove",
         ));
     }
     match op_name {
         "album.set" => parse_album_set(mapping, index),
         "walk_by.set" => parse_walk_by_set(mapping, index),
+        "prose.set" => parse_prose_set(mapping, index),
         "field.add" => parse_field_add(mapping, index),
         "field.set" => parse_field_set(mapping, index),
         "field.move" => parse_field_move(mapping, index),
@@ -794,6 +816,75 @@ fn parse_walk_by_set(
             "field must be a string or null",
         )),
     }
+}
+
+fn parse_prose_set(
+    mapping: &serde_json::Map<String, JsonValue>,
+    index: usize,
+) -> Result<Op, ProtocolError> {
+    let wrong_type = |message: &str| {
+        ProtocolError::op("envelope_wrong_type", index, message)
+    };
+    reject_unknown_op_keys(
+        mapping,
+        &["op", "note", "section_field", "sections", "restore_absent"],
+        index,
+    )?;
+    let note = match mapping.get("note") {
+        None => {
+            return Err(ProtocolError::op(
+                "envelope_missing_key",
+                index,
+                "prose.set requires note (a link like \"[[your_post]]\", or null to unbind)",
+            ));
+        }
+        Some(JsonValue::Null) => None,
+        Some(JsonValue::String(text)) => Some(text.clone()),
+        Some(_) => return Err(wrong_type("note must be a link or null")),
+    };
+    let section_field = match mapping.get("section_field") {
+        None => None,
+        Some(JsonValue::Null) => Some(None),
+        Some(JsonValue::String(text)) => Some(Some(text.clone())),
+        Some(_) => {
+            return Err(wrong_type("section_field must be a string or null"));
+        }
+    };
+    let sections = match mapping.get("sections") {
+        None => None,
+        Some(JsonValue::Null) => Some(Vec::new()),
+        Some(JsonValue::Object(entries)) => Some(
+            entries
+                .iter()
+                .map(|(choice, heading)| {
+                    heading
+                        .as_str()
+                        .map(|heading| (choice.clone(), heading.to_owned()))
+                        .ok_or_else(|| {
+                            wrong_type(
+                                "each sections value must be `preamble` or the words of one heading",
+                            )
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?,
+        ),
+        Some(_) => return Err(wrong_type("sections must be an object or null")),
+    };
+    if note.is_none() && (section_field.is_some() || sections.is_some()) {
+        return Err(wrong_type(
+            "section_field and sections need a note; send only note: null to unbind",
+        ));
+    }
+    let restore_absent = mapping
+        .contains_key("restore_absent")
+        .then(|| parse_unset_vec(mapping, "restore_absent", index))
+        .transpose()?;
+    Ok(Op::ProseSet {
+        note,
+        section_field,
+        sections,
+        restore_absent,
+    })
 }
 
 fn parse_field_add(
@@ -1415,6 +1506,61 @@ mod tests {
             numbered.restorations[0].as_ref().unwrap().spans[0].key_path,
             "record.fields.section.numbered"
         );
+    }
+
+    #[test]
+    fn prose_set_keeps_omitted_apart_from_null() {
+        let parse = |op: &str| {
+            parse_envelope(&format!(
+                r#"{{"schema_version":1,"expect":"sha256:a","ops":[{op}]}}"#
+            ))
+        };
+        let op = |text: &str| parse(text).expect(text).ops.remove(0);
+        assert_eq!(
+            op(r#"{"op":"prose.set","note":"[[post]]"}"#),
+            Op::ProseSet {
+                note: Some("[[post]]".to_owned()),
+                section_field: None,
+                sections: None,
+                restore_absent: None,
+            }
+        );
+        let cleared = Op::ProseSet {
+            note: Some("[[post]]".to_owned()),
+            section_field: Some(None),
+            sections: Some(Vec::new()),
+            restore_absent: None,
+        };
+        for sections in ["null", "{}"] {
+            assert_eq!(
+                op(&format!(
+                    r#"{{"op":"prose.set","note":"[[post]]","section_field":null,"sections":{sections}}}"#
+                )),
+                cleared
+            );
+        }
+        for (bad, code) in [
+            (r#"{"op":"prose.set"}"#, "envelope_missing_key"),
+            (r#"{"op":"prose.set","note":7}"#, "envelope_wrong_type"),
+            (
+                r#"{"op":"prose.set","note":"[[p]]","sections":["intro"]}"#,
+                "envelope_wrong_type",
+            ),
+            (
+                r#"{"op":"prose.set","note":"[[p]]","sections":{"intro":null}}"#,
+                "envelope_wrong_type",
+            ),
+            (
+                r#"{"op":"prose.set","note":null,"section_field":"section"}"#,
+                "envelope_wrong_type",
+            ),
+            (
+                r#"{"op":"prose.set","note":"[[p]]","heading":"x"}"#,
+                "envelope_unknown_key",
+            ),
+        ] {
+            assert_eq!(parse(bad).expect_err(bad).code, code, "{bad}");
+        }
     }
 
     #[test]

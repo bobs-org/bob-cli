@@ -27,7 +27,6 @@ const FOLLOW_UPS: &[&str] = &[
     "album-index-group-by-op",
     "album-tracks-op",
     "album-index-by-facets-ops",
-    "album-prose-op",
     "record-title-op",
     "prose-notebook-contracts",
     "bank-account-edits",
@@ -98,9 +97,7 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
         Coverage::Deferred("album-index-by-facets-ops"),
     ),
     ("album", "tracks", Coverage::Deferred("album-tracks-op")),
-    // Bead bob-cli-xs.4 adds the `prose.set` op and turns this into
-    // `Coverage::Op("prose.set")`.
-    ("album", "prose", Coverage::Deferred("album-prose-op")),
+    ("album", "prose", Coverage::Op("prose.set")),
     ("props.area", "summary", Coverage::Op("setting.set")),
     ("props.area", "parent", Coverage::Op("setting.set")),
     ("props.area", "color", Coverage::Op("setting.set")),

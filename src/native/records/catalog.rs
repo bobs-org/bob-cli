@@ -1091,7 +1091,7 @@ fn trim_line_ending(line: &str) -> &str {
 /// first `---` line and its closing delimiter, or `None` when the note has
 /// no frontmatter block. Only bytes through the closing delimiter are
 /// ever parsed, exactly as on disk.
-fn frontmatter_from_markdown(markdown: &str) -> Option<String> {
+pub(crate) fn frontmatter_from_markdown(markdown: &str) -> Option<String> {
     let mut lines = markdown.split_inclusive('\n');
     let first = lines.next()?;
     if trim_line_ending(first) != "---" {

@@ -2420,3 +2420,131 @@ fn field_remove_refuses_the_index_group_by_field_and_changes_no_bytes() {
         "a refused removal changes no bytes"
     );
 }
+
+// ---------------------------------------------------------------------------
+// prose.set: bind an album to the note it feeds
+// ---------------------------------------------------------------------------
+
+#[test]
+fn prose_set_previews_its_scaffold_then_commits_and_undoes_exactly() {
+    let temp = TempDir::new("album-update-prose");
+    let vault = fixture(&temp);
+    write(
+        &vault,
+        "post.md",
+        "---\ntype: \"[[prose]]\"\nparent: \"[[body]]\"\n---\n\nIt began.\n\n## 1. Starters\n",
+    );
+    commit_all(&vault, "a post");
+    let body = envelope(
+        &fingerprint(&vault, &temp),
+        r#"{"op":"field.add","label":"Section","kind":"choices","description":"Where it goes.","choices":[{"label":"Opening","description":"First."},{"label":"Starters","description":"Second."}]}"#,
+    );
+    let output = run_stdin(&vault, &temp, &["update", "eat"], &body);
+    assert_eq!(output.status.code(), Some(0), "{}", format_output(&output));
+
+    let original = fs::read(vault.join("eat.md")).unwrap();
+    let post = fs::read(vault.join("post.md")).unwrap();
+    let before_head = head(&vault);
+    let body = envelope(
+        &fingerprint(&vault, &temp),
+        r#"{"op":"prose.set","note":"[[post]]","sections":{"opening":"preamble"}}"#,
+    );
+    let preview =
+        run_stdin(&vault, &temp, &["update", "eat", "-d", "-f", "json"], &body);
+    assert_eq!(
+        preview.status.code(),
+        Some(0),
+        "{}",
+        format_output(&preview)
+    );
+    let preview = json(&preview);
+    let scaffolded = &preview["per_op"][0]["scaffolded"];
+    assert_eq!(
+        scaffolded[0],
+        serde_json::json!({
+            "field": "status", "choice": "seed", "label": "🌱 Seed"
+        })
+    );
+    assert_eq!(
+        scaffolded
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|added| added["field"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "status",
+            "status",
+            "status",
+            "status",
+            "status",
+            "role",
+            "host",
+            "placement",
+            "order"
+        ]
+    );
+    let diff = preview["changes"][0]["diff"].as_str().unwrap();
+    assert!(diff.contains("+    placement:\n"), "{diff}");
+    assert!(diff.contains("+  note: \"[[post]]\"\n"), "{diff}");
+    assert_eq!(fs::read(vault.join("eat.md")).unwrap(), original);
+    assert_eq!(head(&vault), before_head);
+
+    let applied =
+        run_stdin(&vault, &temp, &["update", "eat", "-f", "json"], &body);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        format_output(&applied)
+    );
+    let applied = json(&applied);
+    assert_eq!(
+        subject(&vault),
+        "albums: update eat.md (prose.set [[post]])"
+    );
+    assert_eq!(
+        stdout(&git_in(
+            &vault,
+            ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"]
+        ))
+        .trim(),
+        "eat.md"
+    );
+    let album = &list_json(&vault, &temp)["albums"][0];
+    assert_eq!(album["prose"]["state"], "ready");
+    assert_eq!(
+        album["prose"]["sections"][0]["heading"]["state"],
+        "preamble"
+    );
+    assert_eq!(album["prose"]["sections"][1]["heading"]["state"], "matched");
+
+    let locked = envelope(
+        applied["after_fingerprint"].as_str().unwrap(),
+        r#"{"op":"field.remove","field":"role"}"#,
+    );
+    let refused =
+        run_stdin(&vault, &temp, &["update", "eat", "-f", "json"], &locked);
+    assert_eq!(
+        refused.status.code(),
+        Some(2),
+        "{}",
+        format_output(&refused)
+    );
+    let refused = json(&refused);
+    assert_eq!(refused["error"]["code"], "prose_contract_locked");
+    assert_eq!(refused["error"]["key_path"], "record.fields.role");
+
+    let undo = serde_json::json!({
+        "schema_version": 1,
+        "expect": applied["after_fingerprint"],
+        "ops": applied["inverse_ops"],
+    });
+    let undone =
+        run_stdin(&vault, &temp, &["update", "eat"], &undo.to_string());
+    assert_eq!(undone.status.code(), Some(0), "{}", format_output(&undone));
+    assert_eq!(fs::read(vault.join("eat.md")).unwrap(), original);
+    assert_eq!(subject(&vault), "albums: update eat.md (prose.set unset)");
+    // Bob never writes the bound note.
+    assert_eq!(fs::read(vault.join("post.md")).unwrap(), post);
+}

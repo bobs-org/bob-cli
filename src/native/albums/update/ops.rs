@@ -14,7 +14,10 @@ use chrono::NaiveDate;
 use serde_json::Value as JsonValue;
 use serde_yaml::{Mapping, Value as YamlValue};
 
-use super::protocol::{ChoiceDraft, Op};
+use super::{
+    prose_op::{self, ProseState, Scaffolded},
+    protocol::{ChoiceDraft, Op},
+};
 #[cfg(test)]
 use crate::native::records::schema::album_schema_fingerprint;
 use crate::native::{
@@ -52,7 +55,7 @@ pub(crate) struct OpError {
 }
 
 impl OpError {
-    fn invalid(
+    pub(super) fn invalid(
         code: &'static str,
         op_index: usize,
         message: impl Into<String>,
@@ -69,7 +72,7 @@ impl OpError {
         }
     }
 
-    fn refusal(
+    pub(super) fn refusal(
         code: &'static str,
         op_index: usize,
         message: impl Into<String>,
@@ -117,6 +120,8 @@ pub(crate) struct IndexRefs {
     /// Whether a top-level `walk_by` key is present, including invalid
     /// authored values whose effective selection is `None`.
     pub(crate) walk_by_authored: bool,
+    /// The `prose:` binding, held or not.
+    pub(crate) prose: ProseState,
 }
 
 /// Another album's storage shape for cross-album clash checks.
@@ -154,6 +159,8 @@ pub(crate) struct OpResult {
     pub(crate) filled: Option<usize>,
     pub(crate) count: Option<usize>,
     pub(crate) newly_invalid: usize,
+    /// Contract entries a `prose.set` added.
+    pub(crate) scaffolded: Vec<Scaffolded>,
     pub(crate) inverse: Vec<Op>,
 }
 
@@ -174,6 +181,7 @@ pub(crate) struct OpOutcome {
     /// Authored presence after the batch, distinct from the effective
     /// selection so an explicit unset can remove an invalid key.
     pub(crate) walk_authored_after: bool,
+    pub(crate) prose_after: ProseState,
     /// Dry-run track-page consequence for outline-changing envelopes.
     pub(crate) tracks: Vec<TracksConsequence>,
 }
@@ -221,6 +229,7 @@ pub(crate) fn apply_ops(
         Vec::with_capacity(envelope_ops.len());
     let mut walk_current = inputs.index_refs.walk_by.clone();
     let mut walk_authored = inputs.index_refs.walk_by_authored;
+    let mut prose = inputs.index_refs.prose.clone();
 
     for (index, op) in envelope_ops.iter().enumerate() {
         let result = apply_one(
@@ -230,6 +239,7 @@ pub(crate) fn apply_ops(
             inputs,
             &mut walk_current,
             &mut walk_authored,
+            &mut prose,
         )?;
         derived_keys.push(result.derived_key.clone());
         per_op.push(result);
@@ -279,6 +289,7 @@ pub(crate) fn apply_ops(
         walk_before,
         walk_after: walk_current,
         walk_authored_after: walk_authored,
+        prose_after: prose,
         tracks,
     })
 }
@@ -287,7 +298,8 @@ pub(crate) fn apply_ops(
 /// The command planner uses this only while composing byte spans; the
 /// envelope is still validated atomically by [`apply_ops`] afterwards.
 /// `walk_current` tracks the evolving top-level `walk_by` selection across
-/// the batch; `WalkBySet` validates against the current `raw`.
+/// the batch; `WalkBySet` validates against the current `raw`. `prose`
+/// tracks the binding the same way, so its locks hold from the op that binds.
 pub(crate) fn apply_one(
     op: &Op,
     index: usize,
@@ -295,6 +307,7 @@ pub(crate) fn apply_one(
     inputs: &ApplyInputs<'_>,
     walk_current: &mut Option<String>,
     walk_authored: &mut bool,
+    prose: &mut ProseState,
 ) -> Result<OpResult, OpError> {
     match op {
         Op::AlbumSet { set, unset } => {
@@ -306,6 +319,14 @@ pub(crate) fn apply_one(
             raw,
             walk_current,
             walk_authored,
+        ),
+        Op::ProseSet { .. } => prose_op::apply_prose_set(
+            op,
+            index,
+            raw,
+            inputs,
+            walk_current.as_deref(),
+            prose,
         ),
         Op::FieldAdd {
             label,
@@ -338,6 +359,7 @@ pub(crate) fn apply_one(
             apply_field_move(field, *position, index, raw)
         }
         Op::FieldRemove { field } => {
+            prose_op::refuse_locked(field, None, index, raw, prose)?;
             apply_field_remove(field, index, raw, inputs, walk_current)
         }
         Op::ChoiceAdd {
@@ -369,7 +391,11 @@ pub(crate) fn apply_one(
             position,
         } => apply_choice_move(field, value, *position, index, raw),
         Op::ChoiceRemove { field, value } => {
-            apply_choice_remove(field, value, index, raw, inputs)
+            prose_op::refuse_locked(field, Some(value), index, raw, prose)?;
+            let mut result =
+                apply_choice_remove(field, value, index, raw, inputs)?;
+            prose_op::drop_exception(field, value, prose, &mut result);
+            Ok(result)
         }
     }
 }
@@ -542,6 +568,7 @@ fn apply_album_set(
         filled: None,
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -595,6 +622,7 @@ fn apply_walk_by_set(
                 filled: None,
                 count: None,
                 newly_invalid: 0,
+                scaffolded: Vec::new(),
                 inverse,
             })
         }
@@ -620,6 +648,7 @@ fn apply_walk_by_set(
                 filled: None,
                 count: None,
                 newly_invalid: 0,
+                scaffolded: Vec::new(),
                 inverse,
             })
         }
@@ -1001,6 +1030,7 @@ fn apply_field_add(
         filled: Some(0),
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -1317,6 +1347,7 @@ fn apply_field_set(
         filled: Some(filled),
         count: None,
         newly_invalid,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -1374,6 +1405,7 @@ fn apply_field_move(
             filled: None,
             count: None,
             newly_invalid: 0,
+            scaffolded: Vec::new(),
             inverse,
         });
     }
@@ -1419,6 +1451,7 @@ fn apply_field_move(
         filled: None,
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -1636,6 +1669,7 @@ fn apply_field_remove(
         filled: Some(filled),
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -1778,6 +1812,7 @@ fn apply_choice_add(
         filled: None,
         count: Some(count),
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -2020,6 +2055,7 @@ fn apply_choice_set(
         filled: None,
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -2085,6 +2121,7 @@ fn apply_choice_move(
             filled: None,
             count: None,
             newly_invalid: 0,
+            scaffolded: Vec::new(),
             inverse,
         });
     }
@@ -2105,6 +2142,7 @@ fn apply_choice_move(
         filled: None,
         count: None,
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -2226,6 +2264,7 @@ fn apply_choice_remove(
         filled: None,
         count: Some(count),
         newly_invalid: 0,
+        scaffolded: Vec::new(),
         inverse,
     })
 }
@@ -2348,7 +2387,7 @@ fn mapping_string(map: &Mapping, key: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn mapping_bool(map: &Mapping, key: &str) -> Option<bool> {
+pub(super) fn mapping_bool(map: &Mapping, key: &str) -> Option<bool> {
     map.get(YamlValue::String(key.to_owned()))
         .and_then(YamlValue::as_bool)
 }
@@ -2358,7 +2397,7 @@ fn mapping_number(map: &Mapping, key: &str) -> Option<f64> {
         .and_then(YamlValue::as_f64)
 }
 
-fn field_order(raw: &Mapping) -> Vec<String> {
+pub(super) fn field_order(raw: &Mapping) -> Vec<String> {
     raw.get(YamlValue::String("fields".to_owned()))
         .and_then(YamlValue::as_mapping)
         .map(|fields| {
@@ -2371,7 +2410,7 @@ fn field_order(raw: &Mapping) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn field_mapping(raw: &Mapping, key: &str) -> Option<Mapping> {
+pub(super) fn field_mapping(raw: &Mapping, key: &str) -> Option<Mapping> {
     raw.get(YamlValue::String("fields".to_owned()))
         .and_then(YamlValue::as_mapping)
         .and_then(|fields| fields.get(YamlValue::String(key.to_owned())))
@@ -2379,7 +2418,7 @@ fn field_mapping(raw: &Mapping, key: &str) -> Option<Mapping> {
         .cloned()
 }
 
-fn insert_field_mapping(raw: &mut Mapping, key: &str, map: Mapping) {
+pub(super) fn insert_field_mapping(raw: &mut Mapping, key: &str, map: Mapping) {
     let entry = raw
         .entry(YamlValue::String("fields".to_owned()))
         .or_insert_with(|| YamlValue::Mapping(Mapping::new()));
@@ -2389,7 +2428,7 @@ fn insert_field_mapping(raw: &mut Mapping, key: &str, map: Mapping) {
     }
 }
 
-fn write_field_order(
+pub(super) fn write_field_order(
     raw: &mut Mapping,
     ordered: &[(String, Mapping)],
     _inputs: &ApplyInputs<'_>,
@@ -2407,7 +2446,7 @@ fn write_field_order(
     );
 }
 
-fn remove_field(raw: &mut Mapping, key: &str) {
+pub(super) fn remove_field(raw: &mut Mapping, key: &str) {
     let Some(fields) = raw
         .get(YamlValue::String("fields".to_owned()))
         .and_then(YamlValue::as_mapping)
@@ -2430,7 +2469,7 @@ fn remove_field(raw: &mut Mapping, key: &str) {
     );
 }
 
-fn field_kind_name(field_map: &Mapping) -> &'static str {
+pub(super) fn field_kind_name(field_map: &Mapping) -> &'static str {
     match field_map.get(YamlValue::String("values".to_owned())) {
         None => "text",
         Some(YamlValue::String(kind)) => match kind.as_str() {
@@ -2445,7 +2484,7 @@ fn field_kind_name(field_map: &Mapping) -> &'static str {
     }
 }
 
-fn choice_order(field_map: &Mapping) -> Vec<String> {
+pub(super) fn choice_order(field_map: &Mapping) -> Vec<String> {
     field_map
         .get(YamlValue::String("values".to_owned()))
         .and_then(YamlValue::as_mapping)
@@ -2465,7 +2504,7 @@ fn choice_exists(raw: &Mapping, field: &str, value: &str) -> bool {
         .is_some_and(|map| choice_exists_in_map(map, value))
 }
 
-fn choice_exists_in_map(field_map: &Mapping, value: &str) -> bool {
+pub(super) fn choice_exists_in_map(field_map: &Mapping, value: &str) -> bool {
     field_map
         .get(YamlValue::String("values".to_owned()))
         .and_then(YamlValue::as_mapping)
@@ -2514,7 +2553,10 @@ fn choice_parent_in_map(field_map: &Mapping, value: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn choice_children_in_map(field_map: &Mapping, value: &str) -> Vec<String> {
+pub(super) fn choice_children_in_map(
+    field_map: &Mapping,
+    value: &str,
+) -> Vec<String> {
     choice_order(field_map)
         .into_iter()
         .filter(|key| {
@@ -2523,7 +2565,7 @@ fn choice_children_in_map(field_map: &Mapping, value: &str) -> Vec<String> {
         .collect()
 }
 
-fn choice_yaml(
+pub(super) fn choice_yaml(
     label: &str,
     parent: Option<&str>,
     description: Option<&str>,
@@ -2565,7 +2607,7 @@ fn write_choice_values(
     );
 }
 
-fn insert_choice(
+pub(super) fn insert_choice(
     field_map: &mut Mapping,
     value: &str,
     entry: &YamlValue,
@@ -2759,7 +2801,7 @@ fn move_choice(field_map: &mut Mapping, from: usize, to: usize) {
     write_choice_values(field_map, ordered);
 }
 
-fn remove_choice(field_map: &mut Mapping, value: &str) {
+pub(super) fn remove_choice(field_map: &mut Mapping, value: &str) {
     let Some(values) = field_map
         .get(YamlValue::String("values".to_owned()))
         .and_then(YamlValue::as_mapping)
@@ -3541,11 +3583,15 @@ fn group_field_key(record_type: &RecordType) -> Option<String> {
 // Usage and validation consequences (shared counting rules)
 // ---------------------------------------------------------------------------
 
-fn filled_for(folder: &FolderIndex, field: &str) -> usize {
+pub(super) fn filled_for(folder: &FolderIndex, field: &str) -> usize {
     folder.field_usage(field, &[]).0
 }
 
-fn count_for(folder: &FolderIndex, field: &str, choice: &str) -> usize {
+pub(super) fn count_for(
+    folder: &FolderIndex,
+    field: &str,
+    choice: &str,
+) -> usize {
     // field_usage counts each record once per choice, including list
     // values and values from readable invalid records.
     let ordered = choice_values_for(folder, field, choice);
@@ -3587,7 +3633,7 @@ fn is_valid_for_counting(
     }
 }
 
-fn count_newly_invalid(
+pub(super) fn count_newly_invalid(
     folder: &FolderIndex,
     before: &crate::native::records::schema::RecordField,
     after: &crate::native::records::schema::RecordField,
@@ -3627,7 +3673,7 @@ fn count_newly_invalid(
     newly
 }
 
-fn field_from_raw(
+pub(super) fn field_from_raw(
     key: &str,
     map: &Mapping,
 ) -> Option<crate::native::records::schema::RecordField> {
@@ -4040,6 +4086,11 @@ fields:
         index_facets: Vec::new(),
         walk_by: None,
         walk_by_authored: false,
+        prose: ProseState {
+            block: None,
+            bound: false,
+            authored: false,
+        },
     };
 
     fn empty_folder() -> (TempVault, RecordCatalog) {
@@ -4758,6 +4809,7 @@ fields:
             index_facets: vec!["location".to_owned()],
             walk_by: None,
             walk_by_authored: false,
+            prose: ProseState::default(),
         };
         let inputs = ApplyInputs {
             before_raw: &raw,
@@ -4814,6 +4866,7 @@ fields:
             index_facets: Vec::new(),
             walk_by: None,
             walk_by_authored: false,
+            prose: ProseState::default(),
         };
         let unused_inputs = ApplyInputs {
             before_raw: &unused_raw,

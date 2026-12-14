@@ -15,7 +15,8 @@ use std::{
 use serde_yaml::Value;
 
 use super::{
-    key_section, AlbumFinding, AlbumFrontmatterKey, AlbumIssueSeverity,
+    key_section, prose_contract::contract_gaps, AlbumFinding,
+    AlbumFrontmatterKey, AlbumIssueSeverity,
 };
 use crate::native::{
     albums::registry::AlbumEntry,
@@ -185,7 +186,8 @@ pub(super) fn parse_prose_block(
     }
     let choices = match record_type {
         Some(record_type) => {
-            match section_choices(record_type, &block.section_field) {
+            let name = &block.section_field;
+            match section_choices(name, record_type.field(name)) {
                 Ok(choices) => Some(choices),
                 Err((code, message)) => {
                     warn(code, Some("section_field"), message);
@@ -252,7 +254,7 @@ pub(super) fn parse_prose_block(
                 "album_prose_contract_incomplete",
                 None,
                 format!(
-                    "a prose album also needs {}; add what is missing under record.fields",
+                    "a prose album also needs {}; send `prose.set` again to add what is missing, or add it under record.fields",
                     gaps.join(", ")
                 ),
             );
@@ -262,11 +264,12 @@ pub(super) fn parse_prose_block(
 }
 
 /// The section field's choice keys, or why it can't be the section field.
-fn section_choices<'a>(
-    record_type: &'a RecordType,
+/// `field` is what the schema declares under `key`.
+pub(super) fn section_choices<'a>(
     key: &str,
+    field: Option<&'a RecordField>,
 ) -> Result<Vec<&'a str>, (&'static str, String)> {
-    let Some(field) = record_type.field(key) else {
+    let Some(field) = field else {
         return Err((
             "album_prose_section_field_unknown",
             format!(
@@ -295,7 +298,7 @@ fn section_choices<'a>(
     }
 }
 
-fn section_heading(value: &Value) -> Option<SectionHeading> {
+pub(super) fn section_heading(value: &Value) -> Option<SectionHeading> {
     let text = scalar_text(value)?;
     let text = text.trim();
     if text == PREAMBLE {
@@ -305,55 +308,13 @@ fn section_heading(value: &Value) -> Option<SectionHeading> {
         .then(|| SectionHeading::Words(text.to_owned()))
 }
 
-fn scalar_text(value: &Value) -> Option<String> {
+pub(super) fn scalar_text(value: &Value) -> Option<String> {
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(number) => Some(number.to_string()),
         Value::Bool(flag) => Some(flag.to_string()),
         _ => None,
     }
-}
-
-/// Contract fields and choices the schema does not declare as needed.
-fn contract_gaps(record_type: &RecordType) -> Vec<String> {
-    let mut gaps = Vec::new();
-    let mut choices = |key: &str, required: &[&str]| match record_type
-        .field(key)
-    {
-        Some(RecordField {
-            kind: FieldKind::Choices(declared),
-            list: false,
-            ..
-        }) => gaps.extend(
-            required
-                .iter()
-                .filter(|value| {
-                    !declared.iter().any(|choice| choice.value == **value)
-                })
-                .map(|value| format!("the `{key}` choice `{value}`")),
-        ),
-        _ => gaps.push(format!("`{key}` as choices ({})", required.join(", "))),
-    };
-    choices(STATUS_FIELD, STATUS_CHOICES);
-    choices(ROLE_FIELD, ROLE_CHOICES);
-    for (key, kind) in [
-        (HOST_FIELD, FieldKind::Link),
-        (PLACEMENT_FIELD, FieldKind::Text),
-        (ORDER_FIELD, FieldKind::Number),
-    ] {
-        let usable = record_type
-            .field(key)
-            .is_some_and(|field| field.kind == kind && !field.list);
-        if !usable {
-            let noun = match kind {
-                FieldKind::Link => "a link",
-                FieldKind::Number => "a number",
-                _ => "text",
-            };
-            gaps.push(format!("`{key}` as {noun}"));
-        }
-    }
-    gaps
 }
 
 /// Resolve every bound album against the vault: one prose note each, and one

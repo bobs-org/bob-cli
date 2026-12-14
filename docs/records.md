@@ -701,6 +701,10 @@ pre-order replans only walk lines that differ; an outline-neutral declared
 move (a tidy) replans nothing. The preview lists these file changes and
 the returned inverse restores the previous choice and top-level YAML span.
 
+To bind a [prose album](#binding-an-album), use
+`{ "op": "prose.set", "note": "[[why_i_built_it]]" }`, and unbind it with
+`{ "op": "prose.set", "note": null }`.
+
 Positions are zero-based. For moves, the selected entry is removed before
 indexing the remaining list; 0 prepends and the length appends. Adds default
 to append. Out-of-range positions refuse. Stable keys identify targets
@@ -723,6 +727,7 @@ convention, preserving unchanged combined labels.
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
 | `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
+| `prose.set` | Required `note`: a quoted link to one prose note, or `null` to unbind. Optional `section_field` (a field key) and `sections` (choice to `preamble` or heading words): omitted keeps the current value, and `null` goes back to the default. Neither is allowed with `note: null`. [Binding](#binding-an-album) also adds missing beat fields and choices in the same write; the inverse removes the ones still unused. |
 | `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
 | `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, and numbered, with optional `unset` property-name array (including `description` and `numbered`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
@@ -747,8 +752,11 @@ merge, noun change, and used removal. Typed errors carry `field`/`choice`,
 `choice_has_children` (child count in `affected`, children named in the
 message), `choice_parent_invalid` (unknown parent, self, a descendant that
 would form a cycle, a list field, or depth greater than 16), and
-`choice_parent_list_field`. Description edits trim surrounding and repeated
-whitespace; blank text refuses with `choice_description_blank`, and any
+`choice_parent_list_field`. `prose.set` refuses with the matching
+[finding code](#prose-findings), or with `prose_contract_conflict` when the album
+already uses a beat field's name for another kind. Removing what a bound album
+needs refuses with `prose_contract_locked`. Description edits trim surrounding and
+repeated whitespace; blank text refuses with `choice_description_blank`, and any
 newline refuses with `choice_description_multiline`. Descriptions over 140
 characters still write and surface as album-report warnings. A removed field named by
 `index_by`, `index_group_by`, or `index_facets` refuses rather than changing
@@ -804,7 +812,9 @@ no page. Paths use the nested `<stem>/tracks/<field>/<ancestors…>/<key>.md`
 shape. This preview is the Schema Card's confirmation text. Track pages
 themselves stay Bob-owned projections written only by `bob albums sync`.
 Per-op entries carry `index`, `op`, `summary`, `derived_key`, `filled`/`count`,
-and `newly_invalid`. Error codes stay stable and carry `op_index`, `field` /
+and `newly_invalid`. A `prose.set` entry also carries `scaffolded[]`: one
+`{field, choice, label}` per addition, in the order added, with `choice: null` for
+a whole field. Error codes stay stable and carry `op_index`, `field` /
 `choice`, `path` / `line` / `key_path`, `affected`, and a source-mode hint
 where applicable. Exit 0 for success and no-op (including saved-local sync
 warnings), 2 for invalid requests or semantic refusals, 1 for runtime, lock,
@@ -825,9 +835,13 @@ scoped `restore.spans` entries preserve original quoting, comments, or absent
 keys with exact current (`expected`) and prior bytes (or null for an absent
 key) under schema key paths below `record`. Restoration of an absent entry is
 checked against its server-resolved path, indentation, and expected absence.
-Walk-by restorations may also name the original top-level slot with optional
-`after`/`before` neighbor keys (a string or null); omitted locators insert at
-the frontmatter close, matching earlier envelopes.
+`walk_by` and `prose` restorations may also name the original top-level slot with
+optional `after`/`before` neighbor keys (a string or null); omitted locators insert
+at the frontmatter close, matching earlier envelopes. A `prose.set` restoration may
+also cover `record` or `record.fields` whole, when scaffolding had to rewrite inline
+YAML as a block. Its `restore_absent` names the additions to take back, such as
+`["status.to_write", "role"]`. It is for Undo only: it adds nothing, and it keeps
+any named entry that is in use by then and says why in `summary`.
 The final restored model agrees with the independently validated semantic
 inverse, including meaningful order. Paths resolve on the server; no offsets
 are trusted. Tampered or stale restoration cannot change noun, kind,
@@ -971,9 +985,84 @@ prose:
   heading. An unknown choice warns and is ignored.
 
 A block that can't be used is **held**: the album works exactly like an unbound
-one, and a warning names the fix. Binding changes no generated page and refuses
-no write; it adds the report and the findings below. An album without the key
+one, and a warning names the fix. The block itself changes no generated page and
+never stops a record from being saved. It adds the report and the findings below, and
+it [locks](#what-binding-locks) the fields the plan reads. An album without the key
 keeps its `schema_fingerprint` and its JSON.
+
+### Binding an album
+
+Bind with the `prose.set` op of
+[`bob albums update`](#updating-an-album-schema). Run it with `-d` first: the
+preview shows every line Bob would add.
+
+```json
+{
+  "schema_version": 1,
+  "expect": "sha256:…",
+  "ops": [
+    { "op": "prose.set", "note": "[[why_i_built_it]]", "sections": { "intro": "preamble" } }
+  ]
+}
+```
+
+The note must already be a prose note, and no other album may name it. The album
+needs a section field before you bind it. To add both at once, put a `field.add`
+for the section field ahead of `prose.set` in one envelope.
+
+Binding adds whatever [beat fields](#beat-fields) and choices the album lacks, in
+the same write:
+
+- A missing `status` goes first and is required, because every beat needs one.
+  Existing records then need a value, and the preview counts them. The
+  `[!records]` index prefers `status` groups, so it regroups unless
+  `index_group_by` names another field.
+- The other missing fields follow the section field, in the order `role`, `host`,
+  `placement`, `order`.
+- A missing `status` or `role` choice goes after the nearest required choice before
+  it, so your own choices keep their places.
+
+| Added | Description Bob writes |
+| --- | --- |
+| `status` Status | Where this stands: triage each seed once, then mark it Placed when the piece covers it. |
+| `status.seed` 🌱 Seed | Not yet triaged for this piece. |
+| `status.to_write` ✍️ To write | Triaged and wanted; its prose isn't in the piece yet. |
+| `status.placed` 📌 Placed | Covered by prose in the piece, not just linked; edit the piece from now on. |
+| `status.later` ⏭️ Later | Kept for a future piece, not this one. |
+| `status.cut` ✂️ Cut | Dropped from this piece, but kept on record. |
+| `role` Role | Whether this earns its own beat or lives inside another; choose Fold when torn. |
+| `role.anchor` ⚓ Anchor | Earns its own 100–300 word beat because the piece or its folds lean on it. |
+| `role.fold` 📎 Fold | Earns 1–3 sentences inside its host anchor's beat. |
+| `host` Host | The anchor, in the same section, whose beat this fold lives in. |
+| `placement` Placement | One line saying the job this beat does where it lands. |
+| `order` Order | Story position among its siblings; bob manages it, so move beats instead of typing it. |
+
+New choices get [track pages](#album-tracks) at the next `bob albums sync`, unless the
+album's `tracks:` key leaves their field out. Fields and choices you already have are
+never reworded. A field that uses one of
+these names for something else, such as a text `host`, refuses with
+`prose_contract_conflict`.
+
+- **Rebind** by sending another `note`. The section field and exceptions stay unless
+  you send new ones. Changing only `section_field` drops the exceptions, because they
+  name the old field's choices.
+- **Fill gaps** by sending the same `note` again.
+- **Unbind** with `note: null`. It removes the `prose:` block and nothing else: every
+  field, choice, and record value stays.
+- **Undo** a bind with its `inverse_ops`. That also removes what the bind added,
+  except anything in use by then.
+
+### What binding locks
+
+While an album is bound, these removals refuse with `prose_contract_locked` and name
+the note:
+
+- a beat field, or the section field
+- one of the `status` or `role` choices in the table above
+
+Renaming a label, editing a description, reordering, and adding your own choices all
+still work. Removing a section choice that has an exception removes the exception
+too. A held block locks nothing.
 
 ### Beat fields
 
@@ -1022,7 +1111,7 @@ error, so exit codes don't change.
 | `album_prose_note_duplicate` | Warning, held | Another album names the same note; each finding names the other. |
 | `album_prose_section_field_unknown` / `_not_choices` | Warning, held | The section field is undeclared or can't hold sections. |
 | `album_prose_key_unknown` / `album_prose_section_unknown` | Warning | The block has an unknown key, or an exception for an undeclared choice. |
-| `album_prose_contract_incomplete` | Warning | The schema lacks a beat field or one of its choices; one finding lists them all. |
+| `album_prose_contract_incomplete` | Warning | The schema lacks a beat field or one of its choices; one finding lists them all. Send `prose.set` again to add them. |
 | `album_prose_status_unknown` | Warning | The status is missing, undeclared, or a role name such as `anchor`. |
 | `album_prose_section_missing` / `album_prose_role_required` | Warning | An active beat has no usable section or role. |
 | `album_prose_host_invalid` | Warning | The host isn't a record of this album, is the fold itself, or isn't an anchor. |

@@ -14,14 +14,17 @@ use chrono::NaiveDate;
 
 use super::{
     ops::{self, ApplyInputs, IndexRefs, OpError, OpOutcome, OtherAlbumField},
-    protocol::Envelope,
+    prose_op::ProseState,
+    protocol::{Envelope, Op},
     spans::{self, SchemaSpanEdit, SpanError},
 };
 use crate::native::{
     albums::{
         catalog::catalog_read_dependencies,
         index::IndexState,
-        registry::{confine_vault_file, AlbumRegistry, DiscoveryHealth},
+        registry::{
+            confine_vault_file, AlbumEntry, AlbumRegistry, DiscoveryHealth,
+        },
         report::{self, schema_fingerprint},
         walk::{self, WalkScope},
         write::{folder_complete, plan_album_write},
@@ -29,7 +32,7 @@ use crate::native::{
     },
     host_catalog::{FileEdit, ReadDependencies},
     notebooks::snapshot::VaultSnapshot,
-    records::catalog::{FolderIndex, RecordCatalog},
+    records::catalog::{frontmatter_from_markdown, FolderIndex, RecordCatalog},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,6 +208,10 @@ pub(crate) fn plan_update(
         index_facets: entry.declaration.index_facets.clone(),
         walk_by: entry.declaration.walk_by.clone(),
         walk_by_authored: entry.declaration.walk_by_authored,
+        prose: ProseState::new(
+            entry.declaration.prose.as_ref(),
+            entry.prose.as_ref().is_some_and(|binding| binding.ready),
+        ),
     };
     let other_fields =
         registry
@@ -252,7 +259,12 @@ pub(crate) fn plan_update(
     let mut deps = read_dependencies(
         vault, snapshot, registry, folder, &relative, &before,
     )?;
+    let prose_op = envelope
+        .ops
+        .iter()
+        .rposition(|op| matches!(op, Op::ProseSet { .. }));
     if !schema_edit.changed {
+        check_prose_binding(prose_op, &op_outcome, entry, registry)?;
         // Semantic no-ops return before inspecting or repairing the current
         // index. In particular, an empty op list cannot become a sync path.
         // Walk lines are part of semantic identity, so an unchanged schema
@@ -307,6 +319,15 @@ pub(crate) fn plan_update(
         .find(|finding| finding.severity == AlbumIssueSeverity::Error)
     {
         return Err(finding_error(finding));
+    }
+    check_prose_binding(prose_op, &op_outcome, proposed, &overlay_registry)?;
+    // Binding rests on the note's own type, so the write does too.
+    if prose_op.is_some()
+        && let Some(note) =
+            proposed.prose.as_ref().and_then(|prose| prose.note.clone())
+        && let Some(file) = snapshot.files.get(&note)
+    {
+        deps.insert_frontmatter(note, frontmatter_from_markdown(&file.header));
     }
     let after_type =
         proposed.declaration.record_type.as_ref().ok_or_else(|| {
@@ -398,6 +419,77 @@ pub(crate) fn plan_update(
         deps,
         index_state: index.state.as_str(),
     })
+}
+
+/// Refuse a binding the vault doesn't accept: the note must exist, be prose,
+/// and have no other album. `entry` is the album as the batch leaves it.
+#[allow(clippy::result_large_err)] // Structured refusals retain actionable fields.
+fn check_prose_binding(
+    prose_op: Option<usize>,
+    outcome: &OpOutcome,
+    entry: &AlbumEntry,
+    registry: &AlbumRegistry,
+) -> Result<(), UpdatePlanError> {
+    let ready = entry.prose.as_ref().is_some_and(|binding| binding.ready);
+    if prose_op.is_none() || ready == outcome.prose_after.bound {
+        return Ok(());
+    }
+    let mut error = if ready {
+        plan_error(
+            "schema_restore_stale",
+            "the prose block this undo puts back was unusable before, but works now",
+            Some("refresh the album, then bind it with prose.set".to_owned()),
+        )
+    } else {
+        refused_note(entry, registry)
+    };
+    error.op_index = prose_op;
+    error.key_path = Some("prose.note".to_owned());
+    Err(error)
+}
+
+/// Why the vault holds this album's binding, worded for a refused write.
+fn refused_note(
+    entry: &AlbumEntry,
+    registry: &AlbumRegistry,
+) -> UpdatePlanError {
+    let note = entry.prose.as_ref().and_then(|prose| prose.note.as_ref());
+    let owners = registry
+        .albums
+        .iter()
+        .filter(|other| {
+            other.declaration.path != entry.declaration.path
+                && note.is_some()
+                && other.prose.as_ref().and_then(|prose| prose.note.as_ref())
+                    == note
+        })
+        .map(|other| other.declaration.path.as_str())
+        .collect::<Vec<_>>();
+    if let (Some(note), false) = (note, owners.is_empty()) {
+        let owners = owners.join(", ");
+        return plan_error(
+            "album_prose_note_duplicate",
+            format!(
+                "{} already gets its beats from {owners}; a prose note has one album",
+                note.display()
+            ),
+            Some(format!(
+                "unbind {owners} first (prose.set with \"note\": null), or name another note"
+            )),
+        );
+    }
+    let finding = entry
+        .findings
+        .iter()
+        .find(|finding| finding.code.starts_with("album_prose_note_"));
+    match finding {
+        Some(finding) => plan_error(finding.code, &finding.message, None),
+        None => plan_error(
+            "album_prose_invalid",
+            "the edited prose block is not usable",
+            Some("repair the block in YAML (`y`), then bind again".to_owned()),
+        ),
+    }
 }
 
 /// Whether the album walk must be replanned with full scope: the effective

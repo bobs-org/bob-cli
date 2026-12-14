@@ -15,12 +15,19 @@ use serde_yaml::{Mapping, Value as YamlValue};
 
 use super::{
     ops::{self, ApplyInputs, OpError, OpOutcome},
-    protocol::{Op, Restoration, RestoreSpan},
+    prose_op::{ProseSelection, ProseState},
+    protocol::{Op, Restoration, RestoreSpan, TOP_LEVEL_KEYS},
 };
-use crate::native::yaml_spans::{
-    self, blank_or_comment, first_content_indent, gap_after_colon,
-    has_yaml_feature, indentation, join_lines, parse_key, render_scalar,
-    split_comment, split_lines, whitespace_before_comment, yaml_text, Line,
+use crate::native::{
+    albums::prose_binding::{
+        scalar_text, section_heading, DEFAULT_SECTION_FIELD,
+    },
+    projects::wikilink_path_target,
+    yaml_spans::{
+        self, blank_or_comment, first_content_indent, gap_after_colon,
+        has_yaml_feature, indentation, join_lines, parse_key, render_scalar,
+        split_comment, split_lines, whitespace_before_comment, yaml_text, Line,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +88,7 @@ struct Step {
 /// operation planner validates the batch atomically first; this function
 /// repeats its pure per-op state transitions only to preserve source bytes.
 /// Top-level `walk_by` edits never touch the nested `record:` mapping and
-/// never rewrite unrelated YAML.
+/// never rewrite unrelated YAML. `prose.set` edits both.
 pub(crate) fn apply_schema_ops(
     markdown: &str,
     ops_to_apply: &[Op],
@@ -126,6 +133,7 @@ pub(crate) fn apply_schema_ops(
     if mappings_equal_ordered(&initial_raw, &outcome.after_raw)
         && inputs.index_refs.walk_by == outcome.walk_after
         && inputs.index_refs.walk_by_authored == outcome.walk_authored_after
+        && inputs.index_refs.prose.same(&outcome.prose_after)
         && restorations.iter().all(Option::is_none)
     {
         return Ok(SchemaSpanEdit {
@@ -139,11 +147,13 @@ pub(crate) fn apply_schema_ops(
     let mut current_raw = initial_raw;
     let mut walk_current = inputs.index_refs.walk_by.clone();
     let mut walk_authored = inputs.index_refs.walk_by_authored;
+    let mut prose = inputs.index_refs.prose.clone();
     let mut steps = Vec::with_capacity(ops_to_apply.len());
     for (index, op) in ops_to_apply.iter().enumerate() {
         let before_text = current_text.clone();
         let mut next_raw = current_raw.clone();
         let mut next_walk = walk_current.clone();
+        let mut next_prose = prose.clone();
         let result = ops::apply_one(
             op,
             index,
@@ -151,6 +161,7 @@ pub(crate) fn apply_schema_ops(
             inputs,
             &mut next_walk,
             &mut walk_authored,
+            &mut next_prose,
         )
         .map_err(op_error)?;
         if matches!(op, Op::WalkBySet { .. }) {
@@ -169,6 +180,16 @@ pub(crate) fn apply_schema_ops(
                     Some("walk_by".to_owned()),
                 ));
             }
+        } else if matches!(op, Op::ProseSet { .. }) {
+            current_text = patch_prose_set(
+                &current_text,
+                &current_raw,
+                &next_raw,
+                &next_prose,
+                op,
+                restorations[index].as_ref(),
+                inputs.stem,
+            )?;
         } else {
             current_text = patch_record_mapping(
                 &current_text,
@@ -177,10 +198,16 @@ pub(crate) fn apply_schema_ops(
                 op,
                 restorations[index].as_ref(),
             )?;
+            if next_prose != prose {
+                current_text =
+                    patch_prose_block(&current_text, next_prose.binding())?;
+                check_emitted_prose(&current_text, inputs.stem, &next_prose)?;
+            }
         }
         let (_, parsed_raw) = parse_record_mapping(&current_text)?;
         current_raw = parsed_raw;
         walk_current = next_walk;
+        prose = next_prose;
         steps.push(Step {
             before_text,
             after_text: current_text.clone(),
@@ -552,11 +579,11 @@ fn patch_walk_by(
         validate_restoration_for_op(op, restoration)?;
         for span in &restoration.spans {
             if (span.after.is_some() || span.before.is_some())
-                && span.key_path != "walk_by"
+                && !TOP_LEVEL_KEYS.contains(&span.key_path.as_str())
             {
                 return Err(error(
                     "schema_restore_invalid",
-                    "restore locators are only valid for walk_by",
+                    "restore locators are only valid for walk_by and prose",
                     None,
                     Some(span.key_path.clone()),
                 ));
@@ -592,7 +619,7 @@ fn patch_walk_by(
             .iter()
             .find(|span| span.key_path == "walk_by" && span.prior.is_some())
     }) {
-        return apply_walk_by_prior(markdown, span);
+        return apply_top_level_prior(markdown, span);
     }
     // When the restoration explicitly expects absence (`expected: null`)
     // with no prior, the caller already validated the current span is
@@ -676,16 +703,18 @@ fn parse_top_level_scalar(lines: &[Line], entry: &Entry) -> Option<String> {
     }
 }
 
-fn apply_walk_by_prior(
+/// Put back one top-level entry's exact prior bytes, in its prior slot.
+fn apply_top_level_prior(
     markdown: &str,
     span: &RestoreSpan,
 ) -> Result<String, SpanError> {
+    let key = span.key_path.as_str();
     let prior = span.prior.as_deref().ok_or_else(|| {
         error(
             "schema_restore_invalid",
             "restore entry is empty",
             None,
-            Some("walk_by".to_owned()),
+            Some(key.to_owned()),
         )
     })?;
     if prior.trim().is_empty() {
@@ -693,7 +722,7 @@ fn apply_walk_by_prior(
             "schema_restore_invalid",
             "restore entry is empty",
             None,
-            Some("walk_by".to_owned()),
+            Some(key.to_owned()),
         ));
     }
     if has_yaml_feature(&split_lines(prior)) {
@@ -701,7 +730,7 @@ fn apply_walk_by_prior(
             "schema_restore_invalid",
             "restore span contains an anchor, alias, or tag",
             None,
-            Some("walk_by".to_owned()),
+            Some(key.to_owned()),
         ));
     }
     let fragment = split_lines(prior);
@@ -713,25 +742,25 @@ fn apply_walk_by_prior(
                 "schema_restore_invalid",
                 "restore entry is empty",
                 None,
-                Some("walk_by".to_owned()),
+                Some(key.to_owned()),
             )
         })?;
     let indent = indentation(&fragment[first].text);
-    let (key, _) =
+    let (parsed, _) =
         parse_key(&fragment[first].text, indent).ok_or_else(|| {
             error(
                 "schema_restore_invalid",
                 "restore bytes do not begin with a YAML key",
                 None,
-                Some("walk_by".to_owned()),
+                Some(key.to_owned()),
             )
         })?;
-    if key != "walk_by" || indent != 0 {
+    if parsed != key || indent != 0 {
         return Err(error(
             "schema_restore_invalid",
             "restore bytes do not match the resolved schema key and indentation",
             None,
-            Some("walk_by".to_owned()),
+            Some(key.to_owned()),
         ));
     }
     let top = block_entries(&fragment, first, fragment.len(), indent)?;
@@ -740,23 +769,22 @@ fn apply_walk_by_prior(
             "schema_restore_invalid",
             "restore bytes must contain exactly one schema entry",
             None,
-            Some("walk_by".to_owned()),
+            Some(key.to_owned()),
         ));
     }
     // Validate through the generic fragment checker for consistent errors.
     let doc = document(markdown)?;
     let entries = block_entries(&doc.lines, 1, doc.close, 0)?;
-    let existing = entries.iter().find(|entry| entry.key == "walk_by");
+    let existing = entries.iter().find(|entry| entry.key == key);
     match existing {
         Some(entry) => {
-            let patched = validate_restore_fragment(prior, entry, "walk_by")?;
+            let patched = validate_restore_fragment(prior, entry, key)?;
             let mut lines = doc.lines.clone();
             lines.splice(entry.start..=entry.end, patched);
             Ok(join_lines(&lines))
         }
         None => {
-            let rendered =
-                validate_absent_restore(prior, "walk_by", 0, "walk_by")?;
+            let rendered = validate_absent_restore(prior, key, 0, key)?;
             let mut lines = doc.lines.clone();
             let insert_at = insertion_index(&entries, doc.close, span)?;
             lines.splice(insert_at..insert_at, rendered);
@@ -782,7 +810,7 @@ fn emitted_walk_selection(
     .and_then(|declaration| declaration.walk_by))
 }
 
-/// Line index at which to insert a restored absent `walk_by` entry.
+/// Line index at which to insert a restored absent top-level entry.
 /// Omitted locators keep the legacy insert-at-close behavior.
 fn insertion_index(
     entries: &[Entry],
@@ -806,7 +834,7 @@ fn insertion_index(
                             "restore after neighbor {key:?} is not a current top-level key"
                         ),
                         None,
-                        Some("walk_by".to_owned()),
+                        Some(span.key_path.clone()),
                     )
                 })? as isize,
         ),
@@ -825,7 +853,7 @@ fn insertion_index(
                             "restore before neighbor {key:?} is not a current top-level key"
                         ),
                         None,
-                        Some("walk_by".to_owned()),
+                        Some(span.key_path.clone()),
                     )
                 })? as isize,
         ),
@@ -837,7 +865,7 @@ fn insertion_index(
                     "schema_restore_stale",
                     "restore locators are not adjacent top-level neighbors",
                     None,
-                    Some("walk_by".to_owned()),
+                    Some(span.key_path.clone()),
                 ));
             }
             after + 1
@@ -862,17 +890,38 @@ fn patch_record_mapping(
     op: &Op,
     restoration: Option<&Restoration>,
 ) -> Result<String, SpanError> {
-    let (mut doc, parsed_before) = parse_record_mapping(markdown)?;
-    if &parsed_before != before {
-        return Err(error(
-            "schema_span_stale",
-            "current record bytes do not match the operation's raw schema preimage",
-            None,
-            Some("record".to_owned()),
-        ));
-    }
-    let mut overrides = HashMap::<String, String>::new();
+    let overrides = match restoration {
+        Some(restoration) => checked_priors(markdown, op, restoration)?,
+        None => HashMap::new(),
+    };
+    let postimage = patch_record_entries(markdown, before, after, &overrides)?;
     if let Some(restoration) = restoration {
+        for span in &restoration.spans {
+            if exact_span(&postimage, &span.key_path)? != span.prior {
+                return Err(error(
+                    "schema_restore_invalid",
+                    format!("restore bytes do not match the requested prior span {}", span.key_path),
+                    None,
+                    Some(span.key_path.clone()),
+                ));
+            }
+        }
+    }
+    // A restoration can temporarily reintroduce attributes that a later
+    // inverse op in the same envelope restores semantically. The caller
+    // checks the complete envelope against `OpOutcome::after_raw`.
+    Ok(postimage)
+}
+
+/// Check every restore span against the current bytes and collect the prior
+/// entries to put back, by key path.
+fn checked_priors(
+    markdown: &str,
+    op: &Op,
+    restoration: &Restoration,
+) -> Result<HashMap<String, String>, SpanError> {
+    let mut overrides = HashMap::<String, String>::new();
+    {
         validate_restoration_for_op(op, restoration)?;
         for span in &restoration.spans {
             let actual = exact_span(markdown, &span.key_path)?;
@@ -900,6 +949,44 @@ fn patch_record_mapping(
             }
         }
     }
+    Ok(overrides)
+}
+
+/// Patch the `record:` mapping from `before` to `after`, taking the exact
+/// bytes in `overrides` for the entries they name.
+fn patch_record_entries(
+    markdown: &str,
+    before: &Mapping,
+    after: &Mapping,
+    overrides: &HashMap<String, String>,
+) -> Result<String, SpanError> {
+    let (_, parsed_before) = parse_record_mapping(markdown)?;
+    if &parsed_before != before {
+        return Err(error(
+            "schema_span_stale",
+            "current record bytes do not match the operation's raw schema preimage",
+            None,
+            Some("record".to_owned()),
+        ));
+    }
+    let postimage = patch_root(markdown, overrides, |root| {
+        root.insert(
+            YamlValue::String("record".to_owned()),
+            YamlValue::Mapping(after.clone()),
+        );
+    })?;
+    parse_record_mapping(&postimage)?;
+    Ok(postimage)
+}
+
+/// Rewrite the frontmatter after `edit` changes its parsed mapping. Entries
+/// the edit leaves alone keep their bytes.
+fn patch_root(
+    markdown: &str,
+    overrides: &HashMap<String, String>,
+    edit: impl FnOnce(&mut Mapping),
+) -> Result<String, SpanError> {
+    let mut doc = document(markdown)?;
     let yaml_root = yaml_text(&doc.lines[1..doc.close]);
     let root: YamlValue =
         serde_yaml::from_str(&yaml_root).map_err(|yaml_error| {
@@ -915,10 +1002,7 @@ fn patch_record_mapping(
         .expect("validated frontmatter mapping")
         .clone();
     let mut new_root = old_root.clone();
-    new_root.insert(
-        YamlValue::String("record".to_owned()),
-        YamlValue::Mapping(after.clone()),
-    );
+    edit(&mut new_root);
     let patched = patch_mapping(
         &doc.lines,
         1,
@@ -928,39 +1012,195 @@ fn patch_record_mapping(
         &new_root,
         "",
         &doc.newline,
-        &overrides,
+        overrides,
     )?;
     doc.lines.splice(1..doc.close, patched);
-    // Locate the closing delimiter again because schema lines may have been
-    // inserted or removed. Its line identity is outside the edited span.
-    doc.close = doc
-        .lines
+    Ok(join_lines(&doc.lines))
+}
+
+/// Apply one `prose.set`: the top-level block, then whatever the op added to
+/// or took from the schema.
+///
+/// Binding can turn an inline mapping into a block. Undo carries the inline
+/// bytes, and they apply only when they mean exactly the validated schema.
+/// After a partial undo, which keeps entries in use, they don't.
+fn patch_prose_set(
+    markdown: &str,
+    before: &Mapping,
+    after: &Mapping,
+    desired: &ProseState,
+    op: &Op,
+    restoration: Option<&Restoration>,
+    stem: &str,
+) -> Result<String, SpanError> {
+    let mut priors = match restoration {
+        Some(restoration) => checked_priors(markdown, op, restoration)?,
+        None => HashMap::new(),
+    };
+    let restored_block = priors.remove("prose").is_some();
+    let block = restoration
         .iter()
-        .enumerate()
-        .skip(1)
-        .find_map(|(index, line)| (line.text == "---").then_some(index))
-        .ok_or_else(|| {
-            error("span_internal", "closing delimiter disappeared", None, None)
-        })?;
-    let postimage = join_lines(&doc.lines);
-    let (_, actual_after) = parse_record_mapping(&postimage)?;
-    if let Some(restoration) = restoration {
-        for span in &restoration.spans {
-            if exact_span(&postimage, &span.key_path)? != span.prior {
-                return Err(error(
-                    "schema_restore_invalid",
-                    format!("restore bytes do not match the requested prior span {}", span.key_path),
-                    None,
-                    Some(span.key_path.clone()),
-                ));
-            }
+        .flat_map(|restoration| &restoration.spans)
+        .find(|span| restored_block && span.key_path == "prose");
+    let patched = match block {
+        Some(span) => apply_top_level_prior(markdown, span)?,
+        None => patch_prose_block(markdown, desired.binding())?,
+    };
+    // A held block comes back under an unbind. Only the vault can tell that
+    // it is still held, so the planner checks that.
+    if desired.bound || !restored_block {
+        check_emitted_prose(&patched, stem, desired)?;
+    }
+    if mappings_equal_ordered(before, after) {
+        return Ok(patched);
+    }
+    if !priors.is_empty()
+        && let Ok(exact) =
+            patch_record_entries(&patched, before, after, &priors)
+        && mappings_equal_ordered(&parse_record_mapping(&exact)?.1, after)
+    {
+        return Ok(exact);
+    }
+    patch_record_entries(&patched, before, after, &HashMap::new())
+}
+
+/// Make the top-level `prose:` block say `desired`, keeping the bytes of
+/// every part that already does. A new block goes at the frontmatter close.
+fn patch_prose_block(
+    markdown: &str,
+    desired: Option<&ProseSelection>,
+) -> Result<String, SpanError> {
+    let doc = document(markdown)?;
+    let entries = block_entries(&doc.lines, 1, doc.close, 0)?;
+    if let Some(entry) = entries.iter().find(|entry| entry.key == "prose")
+        && has_yaml_feature(&doc.lines[entry.start..=entry.end])
+    {
+        return Err(error(
+            "unsupported_yaml",
+            "anchors, aliases, and tags inside prose are not safe to edit",
+            Some(entry.key_line + 1),
+            Some("prose".to_owned()),
+        ));
+    }
+    let key = YamlValue::String("prose".to_owned());
+    patch_root(markdown, &HashMap::new(), |root| match desired {
+        Some(desired) => {
+            let block = prose_mapping(
+                root.get(&key).and_then(YamlValue::as_mapping),
+                desired,
+            );
+            root.insert(key, YamlValue::Mapping(block));
+        }
+        None => {
+            *root = std::mem::take(root)
+                .into_iter()
+                .filter(|(name, _)| *name != key)
+                .collect();
+        }
+    })
+}
+
+/// `old` with only the parts that mean something else replaced.
+fn prose_mapping(old: Option<&Mapping>, desired: &ProseSelection) -> Mapping {
+    let key = |key: &str| YamlValue::String(key.to_owned());
+    let mut block = old.cloned().unwrap_or_default();
+    let target = block
+        .get(key("note"))
+        .and_then(YamlValue::as_str)
+        .and_then(wikilink_path_target);
+    if target.as_ref() != Some(&desired.target) {
+        block.insert(key("note"), YamlValue::String(desired.link.clone()));
+    }
+    let section_field = block
+        .get(key("section_field"))
+        .map_or(Some(DEFAULT_SECTION_FIELD), |value| {
+            value.as_str().map(str::trim)
+        });
+    if section_field != Some(desired.section_field.as_str()) {
+        if desired.section_field == DEFAULT_SECTION_FIELD {
+            block = without(block, "section_field");
+        } else {
+            block.insert(
+                key("section_field"),
+                YamlValue::String(desired.section_field.clone()),
+            );
         }
     }
-    // A restoration can temporarily reintroduce attributes that a later
-    // inverse op in the same envelope restores semantically. The caller
-    // checks the complete envelope against `OpOutcome::after_raw`.
-    let _ = actual_after;
-    Ok(postimage)
+    let old_sections = block
+        .get(key("sections"))
+        .and_then(YamlValue::as_mapping)
+        .cloned()
+        .unwrap_or_default();
+    let heading_of = |choice: &str| {
+        desired
+            .sections
+            .iter()
+            .find(|(section, _)| section == choice)
+            .map(|(_, heading)| heading)
+    };
+    let mut sections = Mapping::new();
+    for (name, value) in old_sections {
+        let Some(heading) =
+            scalar_text(&name).and_then(|choice| heading_of(&choice).cloned())
+        else {
+            continue;
+        };
+        let value = if section_heading(&value).as_ref() == Some(&heading) {
+            value
+        } else {
+            YamlValue::String(heading.as_str().to_owned())
+        };
+        sections.insert(name, value);
+    }
+    for (choice, heading) in &desired.sections {
+        if !sections.contains_key(key(choice)) {
+            sections.insert(
+                key(choice),
+                YamlValue::String(heading.as_str().to_owned()),
+            );
+        }
+    }
+    if sections.is_empty() {
+        return without(block, "sections");
+    }
+    block.insert(key("sections"), YamlValue::Mapping(sections));
+    block
+}
+
+/// `Mapping::remove` may reorder its neighbours, so rebuild instead.
+fn without(map: Mapping, key: &str) -> Mapping {
+    map.into_iter()
+        .filter(|(name, _)| name.as_str() != Some(key))
+        .collect()
+}
+
+/// Independent parse of the emitted `prose:` block against the binding the
+/// operation validated.
+fn check_emitted_prose(
+    markdown: &str,
+    stem: &str,
+    desired: &ProseState,
+) -> Result<(), SpanError> {
+    let relative = format!("{stem}.md");
+    let emitted = crate::native::albums::parse_album_declaration(
+        Path::new(&relative),
+        markdown.trim_start_matches('\u{feff}'),
+    )
+    .and_then(|declaration| declaration.prose);
+    let matches = match (desired.binding(), &emitted) {
+        (None, None) => true,
+        (Some(desired), Some(block)) => ProseSelection::from_block(block)
+            .is_some_and(|emitted| emitted.same_binding(desired)),
+        _ => false,
+    };
+    matches.then_some(()).ok_or_else(|| {
+        error(
+            "span_semantic_mismatch",
+            "edited YAML does not preserve the validated prose binding",
+            None,
+            Some("prose".to_owned()),
+        )
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1391,6 +1631,16 @@ fn exact_span(
     key_path: &str,
 ) -> Result<Option<String>, SpanError> {
     let doc = document(markdown)?;
+    Ok(find_entry(&doc, key_path)?
+        .map(|entry| join_lines(&doc.lines[entry.start..=entry.end])))
+}
+
+/// The source entry at a schema key path, or `None` when it is absent or
+/// written inside an inline mapping.
+fn find_entry(
+    doc: &Document,
+    key_path: &str,
+) -> Result<Option<Entry>, SpanError> {
     let parts = key_path.split('.').collect::<Vec<_>>();
     let root_entries = block_entries(&doc.lines, 1, doc.close, 0)?;
     let mut entry = root_entries
@@ -1419,8 +1669,15 @@ fn exact_span(
         )?;
         entry = children.into_iter().find(|child| child.key == *part);
     }
-    Ok(entry.map(|entry| join_lines(&doc.lines[entry.start..=entry.end])))
+    Ok(entry)
 }
+
+/// Mappings that `prose.set` may add entries to.
+const PROSE_CONTAINERS: &[&str] = &[
+    "record.fields",
+    "record.fields.status.values",
+    "record.fields.role.values",
+];
 
 fn validate_restoration_for_op(
     op: &Op,
@@ -1431,6 +1688,15 @@ fn validate_restoration_for_op(
             .spans
             .iter()
             .all(|span| span.key_path == "walk_by"),
+        Op::ProseSet { .. } => restoration.spans.iter().all(|span| {
+            let path = span.key_path.as_str();
+            path == "prose"
+                || PROSE_CONTAINERS.iter().any(|container| {
+                    container.strip_prefix(path).is_some_and(|rest| {
+                        rest.is_empty() || rest.starts_with('.')
+                    })
+                })
+        }),
         Op::AlbumSet { set, unset } => {
             let keys = set
                 .keys()
@@ -1503,7 +1769,14 @@ fn build_inverse_ops(steps: &[Step]) -> Vec<RestoredOp> {
     let mut result = Vec::new();
     for step in steps.iter().rev() {
         for (index, op) in step.inverse.iter().enumerate() {
-            let paths = inverse_paths(op, &step.inverse[..index]);
+            let mut paths = inverse_paths(op, &step.inverse[..index]);
+            if let Op::ProseSet {
+                restore_absent: Some(added),
+                ..
+            } = op
+            {
+                paths.extend(reshaped_containers(&step.before_text, added));
+            }
             let spans = paths
                 .into_iter()
                 .filter_map(|key_path| {
@@ -1512,11 +1785,12 @@ fn build_inverse_ops(steps: &[Step]) -> Vec<RestoredOp> {
                     let prior =
                         exact_span(&step.before_text, &key_path).ok().flatten();
                     (expected != prior).then_some({
-                        let (after, before) = if key_path == "walk_by"
+                        let (after, before) = if TOP_LEVEL_KEYS
+                            .contains(&key_path.as_str())
                             && prior.is_some()
                             && expected.is_none()
                         {
-                            walk_by_neighbors(&step.before_text)
+                            top_level_neighbors(&step.before_text, &key_path)
                         } else {
                             (None, None)
                         };
@@ -1539,8 +1813,43 @@ fn build_inverse_ops(steps: &[Step]) -> Vec<RestoredOp> {
     result
 }
 
-fn walk_by_neighbors(
+/// Key paths whose bytes `prose.set` had to reshape to add an entry. Taking
+/// an entry out of a block mapping is already exact; an inline mapping became
+/// a block, so its nearest block ancestor has to come back whole.
+fn reshaped_containers(before: &str, added: &[String]) -> Vec<String> {
+    let Ok(doc) = document(before) else {
+        return Vec::new();
+    };
+    let mut paths = Vec::new();
+    for name in added {
+        let container = match name.split_once('.') {
+            Some((field, _)) => format!("record.fields.{field}.values"),
+            None => "record.fields".to_owned(),
+        };
+        let mut path = container.as_str();
+        loop {
+            if let Ok(Some(entry)) = find_entry(&doc, path) {
+                let inline = line_value(&doc.lines, &entry)
+                    .is_ok_and(|(value, _)| !value.is_empty());
+                if (inline || path != container)
+                    && !paths.iter().any(|known| known == path)
+                {
+                    paths.push(path.to_owned());
+                }
+                break;
+            }
+            let Some((parent, _)) = path.rsplit_once('.') else {
+                break;
+            };
+            path = parent;
+        }
+    }
+    paths
+}
+
+fn top_level_neighbors(
     markdown: &str,
+    key: &str,
 ) -> (Option<Option<String>>, Option<Option<String>>) {
     let Ok(doc) = document(markdown) else {
         return (None, None);
@@ -1548,8 +1857,7 @@ fn walk_by_neighbors(
     let Ok(entries) = block_entries(&doc.lines, 1, doc.close, 0) else {
         return (None, None);
     };
-    let Some(index) = entries.iter().position(|entry| entry.key == "walk_by")
-    else {
+    let Some(index) = entries.iter().position(|entry| entry.key == key) else {
         return (None, None);
     };
     let after = if index == 0 {
@@ -1568,6 +1876,7 @@ fn walk_by_neighbors(
 fn inverse_paths(op: &Op, earlier: &[Op]) -> Vec<String> {
     match op {
         Op::WalkBySet { .. } => vec!["walk_by".to_owned()],
+        Op::ProseSet { .. } => vec!["prose".to_owned()],
         Op::AlbumSet { set, unset } => {
             let mut keys =
                 set.keys().chain(unset.iter()).cloned().collect::<Vec<_>>();
@@ -1775,6 +2084,11 @@ mod tests {
             index_facets: declaration.index_facets,
             walk_by: declaration.walk_by,
             walk_by_authored: declaration.walk_by_authored,
+            // No vault here, so a well-formed block counts as bound.
+            prose: ProseState::new(
+                declaration.prose.as_ref(),
+                declaration.prose.as_ref().is_some_and(|block| block.valid),
+            ),
         })
         .unwrap_or_default()
     }

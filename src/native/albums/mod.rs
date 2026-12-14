@@ -9,6 +9,7 @@ pub(crate) mod index;
 pub(crate) mod output;
 pub(crate) mod projection;
 pub(crate) mod prose_binding;
+pub(crate) mod prose_contract;
 pub(crate) mod prose_plan;
 pub(crate) mod prose_report;
 pub(crate) mod registry;

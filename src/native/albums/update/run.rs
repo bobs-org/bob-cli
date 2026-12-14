@@ -418,6 +418,10 @@ fn short_op(op: &Op, result: Option<&OpResult>) -> String {
             Some(value) => format!("walk_by.set {value}"),
             None => "walk_by.set unset".to_owned(),
         },
+        Op::ProseSet { note, .. } => match note {
+            Some(link) => format!("prose.set {}", link.trim()),
+            None => "prose.set unset".to_owned(),
+        },
         Op::FieldAdd { label, .. } => format!("field.add {label}"),
         Op::FieldSet { field, .. } => format!("field.set {field}"),
         Op::FieldMove { field, .. } => format!("field.move {field}"),
@@ -822,6 +826,28 @@ fn op_to_json(op: &Op) -> Value {
             Some(value) => json!({"op": name, "field": value}),
             None => json!({"op": name, "field": Value::Null}),
         },
+        Op::ProseSet {
+            note,
+            section_field,
+            sections,
+            restore_absent,
+        } => {
+            let mut payload = json!({"op": name, "note": note});
+            if let Some(section_field) = section_field {
+                payload["section_field"] = json!(section_field);
+            }
+            if let Some(sections) = sections {
+                payload["sections"] = sections
+                    .iter()
+                    .map(|(choice, heading)| (choice.clone(), json!(heading)))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into();
+            }
+            if let Some(names) = restore_absent {
+                payload["restore_absent"] = json!(names);
+            }
+            payload
+        }
         Op::AlbumSet { set, unset } => {
             let mut payload = json!({"op": name});
             if !set.is_empty() {
@@ -987,7 +1013,7 @@ fn op_to_json(op: &Op) -> Value {
     }
 }
 
-fn restored_op_to_json(op: &RestoredOp) -> Value {
+pub(super) fn restored_op_to_json(op: &RestoredOp) -> Value {
     let mut payload = op_to_json(&op.op);
     if let Some(restoration) = &op.restore {
         payload["restore"] = restoration_to_json(restoration);
@@ -1063,7 +1089,7 @@ impl UpdateReport {
             "group_after": self.group_after.clone().map(Value::String).unwrap_or(Value::Null),
             "derived_keys": self.derived_keys.iter().map(|key| key.clone().map(Value::String).unwrap_or(Value::Null)).collect::<Vec<_>>(),
             "per_op": self.per_op.iter().map(|result| {
-                json!({
+                let mut entry = json!({
                     "index": result.op_index,
                     "op": result.op_name,
                     "summary": result.summary,
@@ -1071,7 +1097,17 @@ impl UpdateReport {
                     "filled": result.filled.map(|count| Value::from(count as u64)).unwrap_or(Value::Null),
                     "count": result.count.map(|count| Value::from(count as u64)).unwrap_or(Value::Null),
                     "newly_invalid": result.newly_invalid,
-                })
+                });
+                if result.op_name == "prose.set" {
+                    entry["scaffolded"] = result.scaffolded.iter().map(|added| {
+                        json!({
+                            "field": added.field,
+                            "choice": added.choice,
+                            "label": added.label,
+                        })
+                    }).collect();
+                }
+                entry
             }).collect::<Vec<_>>(),
             "changes": self.changes.iter().map(|change| {
                 let mut entry = json!({"path": change.path, "action": "update"});
