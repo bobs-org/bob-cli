@@ -126,7 +126,7 @@ fn seed_filed_reading(fixture: &Fixture, stem: &str) {
     write_file(
         &fixture.vault.join(format!("ref/notes/{stem}.md")),
         &format!(
-            "---\ntype: \"[[ref]]\"\nid: {stem}\ntitle: Draft\nstatus: ready\nsource_note: \"[[post]]\"\nsource_pdf: lib/notes/{stem}.pdf\nparent: \"[[sase]]\"\ncaptured: 2026-12-13T19:00:00-0500\n---\n\n# Draft\n"
+            "---\ntype: \"[[ref]]\"\nid: {stem}\ntitle: Draft\nstatus: ready\nsource_note: \"[[post]]\"\nsource_pdf: lib/notes/{stem}.pdf\nparent: \"[[sase]]\"\ncaptured: 2026-12-13T19:00:00+0000\n---\n\n# Draft\n"
         ),
     );
 }
@@ -168,6 +168,7 @@ fn prose(fixture: &Fixture, args: &[&str]) -> Command {
         .args(args)
         .env("BOB_DIR", &fixture.vault)
         .env("BOB_NOW", NOW)
+        .env("TZ", "UTC")
         .env("NO_COLOR", "1");
     command
 }
@@ -746,6 +747,30 @@ fn plain_ref_create_archives_prose_before_rendering() {
     )
     .unwrap();
     assert_eq!(manifest["mode"], "reading");
+}
+
+#[test]
+fn plain_ref_create_archives_prose_in_a_symlinked_vault() {
+    let fixture = reading_fixture(READING_NOTE);
+    let link = fixture.temp.path().join("linked-vault");
+    std::os::unix::fs::symlink(&fixture.vault, &link).expect("link the vault");
+    let output = run(bob_command()
+        .args(["ref", "create", "[[post]]", "-P", "sase", "-b"])
+        .arg(&link)
+        .env("BOB_DIR", &link)
+        .env("BOB_NOW", NOW)
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc")
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"));
+    assert!(
+        stdout(&output).contains("snapshot: kept v1"),
+        "{}",
+        format_output(&output)
+    );
+    let directory = versions(&fixture.vault).pop().expect("archived prose");
+    assert_eq!(
+        fs::read(directory.join("original.md")).unwrap(),
+        READING_NOTE.as_bytes()
+    );
 }
 
 #[test]

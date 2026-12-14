@@ -3769,14 +3769,11 @@ fn create_vault_note_route_with_outcome(
         && options.output.is_none()
         && !options.quiet
     {
-        let note_path = snapshot
-            .note
-            .canonical_path
-            .strip_prefix(&config.bob_dir)
-            .unwrap_or(&snapshot.note.canonical_path);
+        // The resolved identity, not a prefix strip: a vault reached through a
+        // symlink has a canonical note path that never starts with `bob_dir`.
         match crate::native::prose::archive_reference_text(
             &config.bob_dir,
-            note_path,
+            Path::new(&snapshot.note.identity.vault_relative_path),
             snapshot.source_markdown.as_bytes(),
             options.dry_run,
         ) {
