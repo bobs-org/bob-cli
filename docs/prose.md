@@ -397,7 +397,9 @@ substring, then resolves links against the vault. `--dry-run` shows inbound diff
 
 A prose snapshot is a deliberate, write-once copy of a note's exact Markdown bytes.
 Bob stores it under `.bob/prose-snapshots/<note-stem>/<version-id>/` as
-`original.md` and `snapshot.json`. The manifest records the note path and creation stamp,
+`original.md` and `snapshot.json`. A version id is the local capture time to the minute,
+then the first 12 digits of the text's SHA-256, such as
+`2026-12-13_2012--7b3b486abb87`. The manifest records the note path and creation stamp,
 capture time, optional label, word count, SHA-256, host, and whether a reading copy was
 requested. Snapshot folders are immutable; formatting and editing the live prose note
 never changes an earlier version.
@@ -407,6 +409,55 @@ checks the digest and manifest, then renames the directory into place. `bob ref 
 reports damaged text, snapshots that cannot be attached to one current prose note,
 leftover staging directories, and missing vault Git rules. A damaged snapshot is never
 shown, compared, or repaired from the live note.
+
+### Keeping a version
+
+`bob prose snapshot NOTE` keeps the note's exact text. It previews by default and writes
+with `-w`. `-m, --markdown-only` keeps the text alone, with no PDF, reference note, or
+task. Reading copies aren't available yet, so a run without `-m` exits 2.
+
+```bash
+bob prose snapshot sase_blog_contents -m                       # preview
+bob prose snapshot sase_blog_contents -m -w                    # keep
+bob prose snapshot sase_blog_contents -m -l "before the cut" -w
+```
+
+| Text since the latest kept version | Result |
+| --- | --- |
+| Changed, or no version yet | Keeps a new version. Going back to older text counts as a change. |
+| Unchanged | Writes nothing and names that version. A label given now isn't applied. |
+
+The note is read once, and the digest, word count, and archive all come from that read.
+The word count is the Prose Card's. Bob never writes the note. `-e, --expect SHA256`
+refuses when the file on disk isn't that text, so a caller whose save failed can't keep
+old text as new. `-l, --label TEXT` is one line and can't be changed later. A short
+per-note lock covers checking the latest version and publishing, so two requests at once
+keep one version. A killed process never leaves the lock held.
+
+Once the version has been read back, bob makes one local vault Git commit of its two
+files, unless vault sync is running; the next sync then commits them. When either
+[vault Git rule](vault-git-sync.md#prose-snapshots) is missing, the text is still kept,
+bob names the missing line, and it commits nothing.
+
+A refusal keeps nothing and exits 2:
+
+| Code | Condition |
+| --- | --- |
+| `reading-unavailable` | `-m` was not passed. |
+| `label-multiline` | The label has a line break. |
+| `note-not-found` | NOTE doesn't resolve to one vault note. |
+| `conflict-copy` | NOTE is a sync copy under `_conflicts/`. |
+| `unreadable` | The note can't be read as UTF-8 text. |
+| `not-prose` | The note isn't a prose note; run `bob prose adopt`. |
+| `stale-text` | The note on disk doesn't match `--expect`. |
+| `store-busy` | Another writer held the note's store for ten seconds. |
+| `history-unreadable` | The snapshot store can't be read. |
+| `not-kept` | The version couldn't be published and read back. |
+
+### Reading the history
+
+A renamed or moved note keeps its history through its `created:` stamp. A copy of a note
+shares that stamp but never takes over the original's history while the original exists.
 
 `bob prose snapshots [NOTE]` reads history without writing. With no NOTE it lists every
 current prose note with snapshot or reading-copy history. A reading copy joins a kept
@@ -448,6 +499,7 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
+| `bob prose snapshot NOTE -m` | Preview [keeping the note's text](#keeping-a-version) as a version; `-w` keeps it. |
 | `bob prose snapshots [NOTE]` | Read version and reading-copy history; `--print VERSION` writes a verified version's exact Markdown. |
 | `bob prose extract NOTE -s SECTION` | Preview moving a heading section into a new prose note, leaving a link stub. |
 | `bob prose extract -w NOTE -s SECTION` | Write the extraction through one verified commit. |
@@ -472,6 +524,9 @@ summary. Preview and `--stdin` never refuse for a missing summary: they carry th
 `summary-missing` finding. An already-adopted prose note is a successful no-op and
 never edits its summary. Adoption preview includes a diff, `Numbers replaced`,
 findings, and a write hint.
+
+`snapshot` options: `-b`; `-e, --expect SHA256`; `-f, --format human|json`;
+`-l, --label TEXT`; `-m, --markdown-only`; and `-w, --write`.
 
 `cues` options: `-b`, `-f`, and `-s, --section SECTION` (only that section and its
 subsections).
@@ -503,6 +558,7 @@ Exit codes:
 | `adopt` | Adoption succeeded or the note was already a prose note. | — | Usage error, refusal, or formatting/write error. |
 | `cues` | The plan was printed. | The plan was printed, but a record of the album can't be read. | Usage/resolution error, no album feeds the note, its binding is held, or no section matches. |
 | `list`, `outline` | Success. | — | Usage/resolution error. |
+| `snapshot` | Kept, already kept, or previewed. | — | Refusal, usage error, or write failure; nothing was kept. |
 | `snapshots` | History listed or verified text printed. | — | Usage/resolution error, unknown version, or requested text is damaged or unreadable. |
 
 Human format output is silent when no work is needed, except a section-number toggle
@@ -614,6 +670,53 @@ has no source text. `live.changed` compares the supplied input bytes with the ne
 kept version; `live.words_delta` compares their word counts. The standalone outline
 command prints the same outline object, including this optional field.
 
+## JSON: ProseSnapshot v1
+
+`bob prose snapshot -f json` prints one object for previews, writes, and refusals:
+
+```json
+{
+  "schema_version": 1,
+  "command": "prose.snapshot",
+  "written": true,
+  "note": "sase_blog_contents.md",
+  "version": {
+    "id": "2026-12-13_2012--7b3b486abb87",
+    "ordinal": 4,
+    "created": true,
+    "unchanged": false,
+    "captured": "2026-12-13T20:12:05-0500",
+    "sha256": "7b3b486abb87…",
+    "words": 1435,
+    "words_delta": -1,
+    "label": null,
+    "previous": {
+      "id": "2026-12-13_1455--0c1d2e3f4a5b",
+      "ordinal": 3,
+      "captured": "2026-12-13T14:55:41-0500"
+    }
+  },
+  "reading": { "state": "skipped", "ref": null, "task": null, "error": null },
+  "sync": "committed",
+  "warnings": [],
+  "error": null
+}
+```
+
+`written` says whether this run published a version. `version.unchanged` means the
+latest kept version already holds the text, and names it. A preview of new text has
+`id` and `captured` null. `words_delta` and `previous` compare with the kept version
+before this one. `sync` is `committed`, `pending` (the next vault sync commits it),
+`not_git`, or `none` when nothing was published. A refusal has `version` and `reading`
+null and `error: {code, message}`.
+
+When a write has verified the text, one JSON line goes to stderr before anything else
+happens, so a caller can report it at once:
+
+```json
+{"event":"version_kept","id":"2026-12-13_2012--7b3b486abb87","ordinal":4}
+```
+
 ## JSON: ProseSnapshots v1
 
 `bob prose snapshots -f json` reports ordered histories without printing source text:
@@ -625,7 +728,7 @@ command prints the same outline object, including this optional field.
   "notes": [{
     "note": "post.md",
     "versions": [{
-      "id": "post_2026-12-13_2012--7b3b486abb87",
+      "id": "2026-12-13_2012--7b3b486abb87",
       "ordinal": 2,
       "captured": "2026-12-13T20:12-0400",
       "words": 1435,

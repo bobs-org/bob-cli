@@ -545,6 +545,9 @@ the path has the `-text` attribute. `bob ref doctor` warns when either line is m
 Staging directories end in `.tmp`, remain invisible to readers, and are reported by the
 doctor until cleaned up.
 
+[`bob prose snapshot`](prose.md#keeping-a-version) commits a version's two files itself
+when the sync lock is free, and leaves them for the next cycle otherwise.
+
 ## Stats review journal
 
 `.bob/stats/review/*.jsonl` is the per-host review-walk journal. Each

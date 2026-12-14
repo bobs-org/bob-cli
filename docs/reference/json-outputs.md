@@ -521,7 +521,7 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob prose format`, `adopt`, `list` | `-f json` | `prose_snapshots_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose cues` | `-f json` | `albums[].prose` alone; `-s` narrows it | Unversioned | [The `prose` object](../records.md#the-prose-object) |
 | `bob prose outline` | `-f json` | Optional snapshot history | Unversioned | [Prose JSON](../prose.md#json-articleplan-v1) |
-| `bob prose snapshots [NOTE]` | `-f json` | Versions; `--print` emits verified bytes | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
+| `bob prose snapshot`, `snapshots` | `-f json` | Version(s); `--print` emits verified bytes | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
 | `bob prose extract`, `inline` | `-f json` | ProseConversion with optional `summary`; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.

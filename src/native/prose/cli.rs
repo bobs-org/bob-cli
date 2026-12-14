@@ -48,6 +48,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         }
         Some(("list", sub_matches)) => run_list(sub_matches),
         Some(("outline", sub_matches)) => run_outline(sub_matches),
+        Some(("snapshot", sub_matches)) => run_snapshot(sub_matches),
         Some(("snapshots", sub_matches)) => run_snapshots(sub_matches),
         Some((name, _)) => {
             eprintln!("{COMMAND_NAME}: unknown subcommand: {name}");
@@ -67,11 +68,12 @@ pub(crate) fn build_cli() -> ClapCommand {
              and layout; formatting never changes a word. `extract` moves an authored \
              heading section into a prose note, and `inline` folds it back through its \
              unique link stub. Both preview before writing. `cues` shows the beats an album \
-             feeds a note, in story order. Bare `bob prose` runs the \
-             read-only `list` command.",
+             feeds a note, in story order. `snapshot` keeps a note's exact text as \
+             a version, and `snapshots` reads that history. Bare `bob prose` runs \
+             the read-only `list` command.",
         )
         .after_help(
-            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n\nSee docs/prose.md for the rules and JSON contract.",
+            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog -m -w                 Keep the note's text as a version\n\nSee docs/prose.md for the rules and JSON contract.",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
@@ -84,6 +86,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .subcommand(inline_command())
         .subcommand(list_command())
         .subcommand(outline_command())
+        .subcommand(snapshot_command())
         .subcommand(snapshots_command())
 }
 
@@ -239,6 +242,31 @@ fn outline_command() -> ClapCommand {
         .arg(note_arg(false))
 }
 
+fn snapshot_command() -> ClapCommand {
+    ClapCommand::new("snapshot")
+        .about("Keep a prose note's text as a version; preview unless --write")
+        .long_about(
+            "Keep NOTE's exact Markdown bytes as a write-once version under \
+             .bob/prose-snapshots. Bob never writes into the note. Previews by \
+             default; pass --write to keep the text. A version counts as kept only \
+             once it has been read back, and is then committed to vault Git when \
+             vault sync isn't running. Text that the latest version already holds \
+             writes nothing and names that version. --markdown-only keeps the text \
+             with no PDF, reference note, or task; it is required until reading \
+             copies are available.",
+        )
+        .after_help(
+            "Examples:\n  bob prose snapshot blog -m                         Preview the next version\n  bob prose snapshot blog -m -w                      Keep the text\n  bob prose snapshot blog -m -l \"before the cut\" -w  Keep it with a label\n  bob prose snapshots blog                           Read the history\n\nExit codes:\n  0 kept, already kept, or previewed\n  2 nothing was written: a refusal, usage error, or write failure",
+        )
+        .arg(bob_dir_arg())
+        .arg(snapshot_expect_arg())
+        .arg(format_arg())
+        .arg(label_arg())
+        .arg(markdown_only_arg())
+        .arg(snapshot_write_arg())
+        .arg(note_arg(false))
+}
+
 fn snapshots_command() -> ClapCommand {
     ClapCommand::new("snapshots")
         .about("Read prose snapshot history")
@@ -337,6 +365,38 @@ fn expect_arg() -> Arg {
         .long("expect")
         .value_name("FINGERPRINT")
         .help("Refuse with plan-changed when the replanned fingerprint differs; write nothing")
+}
+
+fn snapshot_expect_arg() -> Arg {
+    Arg::new("expect")
+        .short('e')
+        .long("expect")
+        .value_name("SHA256")
+        .help("Refuse unless the note's bytes on disk have this SHA-256; write nothing")
+}
+
+fn label_arg() -> Arg {
+    Arg::new("label")
+        .short('l')
+        .long("label")
+        .value_name("TEXT")
+        .help("One-line label for the version; it can't be changed later")
+}
+
+fn markdown_only_arg() -> Arg {
+    Arg::new("markdown-only")
+        .short('m')
+        .long("markdown-only")
+        .action(ArgAction::SetTrue)
+        .help("Keep the text only: no PDF, reference note, or task")
+}
+
+fn snapshot_write_arg() -> Arg {
+    Arg::new("write")
+        .short('w')
+        .long("write")
+        .action(ArgAction::SetTrue)
+        .help("Keep the version; preview without this flag")
 }
 
 fn line_arg() -> Arg {
@@ -806,6 +866,20 @@ fn attach_snapshot_data(
         )?;
     }
     Ok(())
+}
+
+fn run_snapshot(matches: &ArgMatches) -> i32 {
+    super::snapshot_write::run(&super::snapshot_write::Request {
+        bob_dir: &bob_dir_from_matches(matches),
+        note: matches
+            .get_one::<String>("note")
+            .expect("snapshot requires NOTE"),
+        label: matches.get_one::<String>("label").map(String::as_str),
+        markdown_only: matches.get_flag("markdown-only"),
+        expect: matches.get_one::<String>("expect").map(String::as_str),
+        write: matches.get_flag("write"),
+        json: output_format(matches) == OutputFormat::Json,
+    })
 }
 
 #[derive(serde::Serialize)]

@@ -223,6 +223,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::ProseNote,
     },
     Entry {
+        path: &["prose", "snapshot"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["prose", "snapshot"],
+        arg: "label",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["prose", "snapshot"],
+        arg: "note",
+        kind: Kind::ProseNote,
+    },
+    Entry {
         path: &["prose", "snapshots"],
         arg: "note",
         kind: Kind::ProseNote,

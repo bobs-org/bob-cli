@@ -21,6 +21,7 @@ mod scan;
 #[allow(dead_code)] // The next prose-conversion phase consumes this model.
 mod section_model;
 mod sections;
+mod snapshot_write;
 pub(crate) mod snapshots;
 mod summary;
 mod vault;

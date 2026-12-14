@@ -1,23 +1,26 @@
 //! Write-once prose text snapshots and the derived reading-copy history.
 
-// The publish API is consumed by the following `snapshot_write` phase; this
-// phase exposes and verifies the store before adding the writer command.
-#![allow(dead_code)]
-
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, Write},
     path::{Component, Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const STORE_ROOT: &str = ".bob/prose-snapshots";
 const SCHEMA_VERSION: u8 = 1;
 const SOURCE_STORE_ROOT: &str = ".bob/ref-sources/";
+/// How long a second writer waits for another one to finish publishing.
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+/// The vault Git rules the store needs, so a version syncs byte for byte.
+const IGNORE_RULE: &str = "!/.bob/prose-snapshots/**/*.json";
+const ATTRIBUTES_RULE: &str = ".bob/prose-snapshots/**/original.md -text";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -85,6 +88,14 @@ pub(crate) struct SnapshotVersion {
     pub(crate) is_snapshot: bool,
 }
 
+impl SnapshotVersion {
+    /// Whether this kept version's text is exactly the text with this digest.
+    /// A damaged version matches nothing.
+    pub(crate) fn holds(&self, sha256: &str) -> bool {
+        self.sha256.as_deref() == Some(sha256)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct SnapshotLive {
     pub(crate) changed: bool,
@@ -127,16 +138,13 @@ struct StoredVersion {
     folder_fallback: bool,
 }
 
-/// Return the stable id component described by the archive contract.
-pub(crate) fn version_id(note: &Path, captured: &str, bytes: &[u8]) -> String {
-    let stem = note
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("prose");
+/// The version folder name: local capture time to the minute, then the first
+/// 12 digits of the text's SHA-256. The note's stem is the folder above it.
+pub(crate) fn version_id(captured: &str, bytes: &[u8]) -> String {
     let minute = parse_timestamp(captured)
         .map(|time| time.format("%Y-%m-%d_%H%M").to_string())
         .unwrap_or_else(|| "1970-01-01_0000".to_string());
-    format!("{stem}_{minute}--{}", &sha256_hex(bytes)[..12])
+    format!("{minute}--{}", &sha256_hex(bytes)[..12])
 }
 
 pub(crate) fn new_manifest(
@@ -151,7 +159,7 @@ pub(crate) fn new_manifest(
 ) -> SnapshotManifest {
     SnapshotManifest {
         schema_version: SCHEMA_VERSION,
-        id: version_id(note, &captured, bytes),
+        id: version_id(&captured, bytes),
         note: forward(note),
         note_created,
         captured,
@@ -164,12 +172,14 @@ pub(crate) fn new_manifest(
     }
 }
 
-/// Minute-resolution capture time in the same configured zone as Bob's
-/// authored `created` timestamps. This honors `BOB_NOW` for repeatable writes.
+/// Capture time to the second, in the same configured zone as Bob's authored
+/// `created` timestamps. Seconds keep two versions of one minute in the order
+/// they were kept. This honors `BOB_NOW` for repeatable writes.
 pub(crate) fn captured_now() -> String {
-    crate::native::capture_project_note::format_captured_timestamp(
+    crate::native::capture_project_note::format_timestamp_with_format(
         crate::native::env::current_datetime(),
         crate::native::env::configured_timezone(),
+        "%Y-%m-%dT%H:%M:%S%z",
     )
 }
 
@@ -177,13 +187,102 @@ pub(crate) fn host_name() -> String {
     crate::native::vault_sync::hostname_slug()
 }
 
+/// A published version and whether this call made it. An identical version
+/// that already exists is success, not a second copy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Published {
+    pub(crate) directory: PathBuf,
+    pub(crate) created: bool,
+}
+
+/// A version's folder, relative to the vault, for people to read.
+pub(crate) fn shown_directory(note: &str, id: &str) -> String {
+    let stem = Path::new(note)
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default();
+    format!("{STORE_ROOT}/{stem}/{id}")
+}
+
+/// The one store folder that holds a note's versions, named after its stem.
+fn note_store(bob_dir: &Path, note: &str) -> Result<PathBuf, String> {
+    let note = safe_relative(Path::new(note))?;
+    let stem = note
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .ok_or_else(|| "snapshot note path has no UTF-8 stem".to_string())?;
+    Ok(bob_dir.join(STORE_ROOT).join(stem))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LockError {
+    /// Another writer still holds the note's store after the wait.
+    Busy(String),
+    Failed(String),
+}
+
+impl std::fmt::Display for LockError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Busy(message) | Self::Failed(message) => {
+                formatter.write_str(message)
+            }
+        }
+    }
+}
+
+/// Serialize "check the latest version, then publish" for one note. The lock
+/// is an OS file lock, so a killed process never leaves it held. It is short:
+/// nothing renders while it is taken.
+pub(crate) fn lock_note(
+    bob_dir: &Path,
+    note: &str,
+) -> Result<SnapshotLock, LockError> {
+    lock_note_waiting(bob_dir, note, LOCK_WAIT)
+}
+
+fn lock_note_waiting(
+    bob_dir: &Path,
+    note: &str,
+    wait: Duration,
+) -> Result<SnapshotLock, LockError> {
+    let failed = |error: std::io::Error| {
+        LockError::Failed(format!("lock snapshot store: {error}"))
+    };
+    let parent = note_store(bob_dir, note).map_err(LockError::Failed)?;
+    fs::create_dir_all(&parent).map_err(failed)?;
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(parent.join(".write.lock"))
+        .map_err(failed)?;
+    let started = Instant::now();
+    loop {
+        match file.try_lock_exclusive() {
+            Ok(()) => return Ok(SnapshotLock { _file: file }),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                if started.elapsed() >= wait {
+                    return Err(LockError::Busy(format!(
+                        "snapshot store {} is busy",
+                        parent.display()
+                    )));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(failed(error)),
+        }
+    }
+}
+
 /// Publish one version through a sibling `.tmp` directory, verifying the
 /// bytes before the atomic rename. Published versions are never replaced.
+/// Hold [`lock_note`] across "check the latest version, then publish".
 pub(crate) fn publish(
     bob_dir: &Path,
     manifest: &SnapshotManifest,
     bytes: &[u8],
-) -> Result<PathBuf, String> {
+) -> Result<Published, String> {
     publish_with(bob_dir, manifest, bytes, |_| Ok(()))
 }
 
@@ -192,37 +291,13 @@ fn publish_with(
     manifest: &SnapshotManifest,
     bytes: &[u8],
     mut checkpoint: impl FnMut(PublishStep) -> Result<(), String>,
-) -> Result<PathBuf, String> {
+) -> Result<Published, String> {
     validate_manifest(manifest, bytes)?;
-    let note = safe_relative(Path::new(&manifest.note))?;
-    let stem = note
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| "snapshot note path has no UTF-8 stem".to_string())?;
-    let parent = bob_dir.join(STORE_ROOT).join(stem);
+    let parent = note_store(bob_dir, &manifest.note)?;
     fs::create_dir_all(&parent).map_err(|error| {
         format!("create snapshot store {}: {error}", parent.display())
     })?;
     let final_dir = parent.join(&manifest.id);
-    if final_dir.exists() {
-        return verify_existing(&final_dir, manifest, bytes);
-    }
-
-    let lock_path = parent.join(".write.lock");
-    let _lock = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&lock_path)
-    {
-        Ok(file) => SnapshotLock {
-            path: lock_path,
-            _file: file,
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Err(format!("snapshot store for {stem} is busy"));
-        }
-        Err(error) => return Err(format!("lock snapshot store: {error}")),
-    };
     if final_dir.exists() {
         return verify_existing(&final_dir, manifest, bytes);
     }
@@ -280,7 +355,10 @@ fn publish_with(
             sync_directory(&parent).map_err(|error| {
                 format!("sync snapshot store directory: {error}")
             })?;
-            Ok(final_dir)
+            Ok(Published {
+                directory: final_dir,
+                created: true,
+            })
         }
         Err(_error) if final_dir.exists() => {
             verify_existing(&final_dir, manifest, bytes)
@@ -300,22 +378,17 @@ enum PublishStep {
     Verified,
 }
 
-struct SnapshotLock {
-    path: PathBuf,
+/// Held while one writer checks the latest version and publishes. Closing the
+/// file releases the OS lock.
+pub(crate) struct SnapshotLock {
     _file: File,
-}
-
-impl Drop for SnapshotLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
 }
 
 fn verify_existing(
     directory: &Path,
     manifest: &SnapshotManifest,
     bytes: &[u8],
-) -> Result<PathBuf, String> {
+) -> Result<Published, String> {
     let existing = read_version_directory(directory);
     if existing.as_ref().is_some_and(|version| {
         version.row.sha256.as_deref() == Some(&manifest.sha256)
@@ -323,7 +396,10 @@ fn verify_existing(
             && version.row.id == manifest.id
             && version.row.note.as_deref() == Some(&manifest.note)
     }) {
-        Ok(directory.to_path_buf())
+        Ok(Published {
+            directory: directory.to_path_buf(),
+            created: false,
+        })
     } else {
         Err(format!(
             "snapshot {} already exists with different or damaged content",
@@ -422,10 +498,6 @@ pub(crate) fn histories(
     for (note, mut versions) in by_note {
         versions.sort_by(|left, right| row_order(&left.row, &right.row));
         let aliases = note_aliases(&note, &versions);
-        let hashes = versions
-            .iter()
-            .filter_map(|version| version.row.sha256.clone())
-            .collect::<BTreeSet<_>>();
         let matching_readings = readings
             .iter()
             .filter(|reading| {
@@ -437,17 +509,46 @@ pub(crate) fn histories(
             .collect::<Vec<_>>();
         result.push(SnapshotHistory {
             note: note.clone(),
-            versions: combine_history(versions, matching_readings, &hashes),
+            versions: combine_history(versions, matching_readings),
         });
     }
     Ok(result)
 }
 
-pub(crate) fn history_for_note(
+/// One note's kept versions and reading copies, read once so a writer can see
+/// the history both before and after it publishes without a second scan.
+pub(crate) struct NoteScan {
+    pub(crate) note: String,
+    stored: Vec<StoredVersion>,
+    readings: Vec<ReadingCopy>,
+}
+
+impl NoteScan {
+    /// The history as it reads now.
+    pub(crate) fn rows(&self) -> Vec<SnapshotVersion> {
+        combine_history(self.stored.clone(), self.readings.clone())
+    }
+
+    /// The history as it reads once `manifest` and `bytes` are published. A
+    /// version folder that already exists keeps its own row.
+    pub(crate) fn rows_with(
+        &self,
+        manifest: &SnapshotManifest,
+        bytes: &[u8],
+    ) -> Vec<SnapshotVersion> {
+        let mut stored = self.stored.clone();
+        if !stored.iter().any(|version| version.row.id == manifest.id) {
+            stored.push(stored_from_manifest(manifest, bytes));
+        }
+        combine_history(stored, self.readings.clone())
+    }
+}
+
+pub(crate) fn scan_note(
     bob_dir: &Path,
     note_path: &Path,
     note_text: &str,
-) -> Result<SnapshotHistory, String> {
+) -> Result<NoteScan, String> {
     if !super::post_outline::is_prose_note(note_path, note_text) {
         return Err(format!("{} is not a prose note", note_path.display()));
     }
@@ -455,15 +556,8 @@ pub(crate) fn history_for_note(
         path: forward(note_path),
         created: note_created(note_text),
     };
-    let stored = scan_stored_versions(bob_dir)?
-        .into_iter()
-        .filter(|version| {
-            match resolve_note(version, std::slice::from_ref(&current)) {
-                NoteResolution::Matched(path) => path == current.path,
-                NoteResolution::Ambiguous(_) | NoteResolution::Missing => false,
-            }
-        })
-        .collect::<Vec<_>>();
+    let stored =
+        versions_of_note(bob_dir, &current, scan_stored_versions(bob_dir)?)?;
     let aliases = note_aliases(&current.path, &stored);
     let readings = scan_reading_copies(bob_dir)
         .into_iter()
@@ -473,14 +567,104 @@ pub(crate) fn history_for_note(
                 .any(|alias| reading_matches_note(reading, alias))
         })
         .collect::<Vec<_>>();
-    let hashes = stored
-        .iter()
-        .filter_map(|version| version.row.sha256.clone())
-        .collect::<BTreeSet<_>>();
-    Ok(SnapshotHistory {
+    Ok(NoteScan {
         note: current.path,
-        versions: combine_history(stored, readings, &hashes),
+        stored,
+        readings,
     })
+}
+
+/// The stored versions that belong to `current`. A version recorded at another
+/// path is this note's only when no prose note is there now and this is the
+/// one prose note with its `created:` stamp, so a copy of a note never takes
+/// over the original's history. The vault is walked only for such a move.
+fn versions_of_note(
+    bob_dir: &Path,
+    current: &CurrentNote,
+    stored: Vec<StoredVersion>,
+) -> Result<Vec<StoredVersion>, String> {
+    let mut all_notes: Option<Vec<CurrentNote>> = None;
+    let mut occupied: BTreeMap<String, bool> = BTreeMap::new();
+    let mut mine = Vec::new();
+    for version in stored {
+        if !matches!(
+            resolve_note(&version, std::slice::from_ref(current)),
+            NoteResolution::Matched(_)
+        ) {
+            continue;
+        }
+        let recorded = version.row.note.clone().unwrap_or_default();
+        if recorded != current.path {
+            let taken =
+                *occupied.entry(recorded.clone()).or_insert_with(|| {
+                    fs::read_to_string(bob_dir.join(&recorded)).is_ok_and(
+                        |text| {
+                            super::post_outline::is_prose_note(
+                                Path::new(&recorded),
+                                &text,
+                            )
+                        },
+                    )
+                });
+            if taken {
+                continue;
+            }
+            if all_notes.is_none() {
+                let mut notes = current_prose_notes(bob_dir)?;
+                notes.retain(|note| note.path != current.path);
+                notes.push(current.clone());
+                all_notes = Some(notes);
+            }
+            let notes = all_notes.as_deref().unwrap_or_default();
+            if !matches!(
+                resolve_note(&version, notes),
+                NoteResolution::Matched(path) if path == current.path
+            ) {
+                continue;
+            }
+        }
+        mine.push(version);
+    }
+    Ok(mine)
+}
+
+pub(crate) fn history_for_note(
+    bob_dir: &Path,
+    note_path: &Path,
+    note_text: &str,
+) -> Result<SnapshotHistory, String> {
+    let scan = scan_note(bob_dir, note_path, note_text)?;
+    Ok(SnapshotHistory {
+        versions: scan.rows(),
+        note: scan.note,
+    })
+}
+
+/// The row a freshly published manifest reads back as.
+fn stored_from_manifest(
+    manifest: &SnapshotManifest,
+    bytes: &[u8],
+) -> StoredVersion {
+    StoredVersion {
+        row: SnapshotVersion {
+            id: manifest.id.clone(),
+            ordinal: 0,
+            captured: manifest.captured.clone(),
+            label: manifest.label.clone(),
+            words: Some(manifest.words),
+            words_delta: None,
+            mode: Some(manifest.mode),
+            text: TextState::Kept,
+            readings: Vec::new(),
+            reference: None,
+            sha256: Some(manifest.sha256.clone()),
+            note: Some(manifest.note.clone()),
+            bytes: Some(bytes.to_vec()),
+            is_snapshot: true,
+        },
+        note_created: manifest.note_created.clone(),
+        folder_fallback: false,
+    }
 }
 
 /// Add the optional snapshot view to a formatted prose outline.
@@ -852,7 +1036,6 @@ fn walk_markdown(directory: &Path, paths: &mut Vec<PathBuf>) {
 fn combine_history(
     mut versions: Vec<StoredVersion>,
     readings: Vec<ReadingCopy>,
-    _hashes: &BTreeSet<String>,
 ) -> Vec<SnapshotVersion> {
     versions.sort_by(|left, right| row_order(&left.row, &right.row));
     let mut unattached = Vec::new();
@@ -1186,22 +1369,29 @@ pub(crate) fn append_doctor_rows(bob_dir: &Path, warnings: &mut Vec<String>) {
             health.staging.join(", ")
         ));
     }
-    let ignore = bob_dir.join(".gitignore");
-    let attributes = bob_dir.join(".gitattributes");
-    let ignore_line = "!/.bob/prose-snapshots/**/*.json";
-    let attributes_line = ".bob/prose-snapshots/**/original.md -text";
-    if !fs::read_to_string(&ignore).is_ok_and(|contents| {
-        contents.lines().any(|line| line.trim() == ignore_line)
-    }) {
-        warnings.push(format!(
-            "prose snapshots: missing vault .gitignore line `{ignore_line}`"
-        ));
-    }
-    if !fs::read_to_string(&attributes).is_ok_and(|contents| {
-        contents.lines().any(|line| line.trim() == attributes_line)
-    }) {
-        warnings.push(format!("prose snapshots: missing vault .gitattributes line `{attributes_line}`"));
-    }
+    warnings.extend(
+        missing_git_rules(bob_dir)
+            .into_iter()
+            .map(|warning| format!("prose snapshots: {warning}")),
+    );
+}
+
+/// The vault Git rules that are missing, each naming the exact line to add.
+/// Without them a version stays on this host or its text changes in Git.
+pub(crate) fn missing_git_rules(bob_dir: &Path) -> Vec<String> {
+    let has_line = |file: &str, rule: &str| {
+        fs::read_to_string(bob_dir.join(file)).is_ok_and(|contents| {
+            contents.lines().any(|line| line.trim() == rule)
+        })
+    };
+    [
+        (".gitignore", IGNORE_RULE),
+        (".gitattributes", ATTRIBUTES_RULE),
+    ]
+    .into_iter()
+    .filter(|(file, rule)| !has_line(file, rule))
+    .map(|(file, rule)| format!("missing vault {file} line `{rule}`"))
+    .collect()
 }
 
 #[cfg(test)]
@@ -1232,46 +1422,26 @@ mod tests {
         }
     }
 
-    fn stored(manifest: &SnapshotManifest, bytes: &[u8]) -> StoredVersion {
-        let directory = Path::new("/unused").join(&manifest.id);
-        let row = SnapshotVersion {
-            id: manifest.id.clone(),
-            ordinal: 0,
-            captured: manifest.captured.clone(),
-            label: manifest.label.clone(),
-            words: Some(manifest.words),
-            words_delta: None,
-            mode: Some(manifest.mode),
-            text: TextState::Kept,
-            readings: Vec::new(),
-            reference: None,
-            sha256: Some(sha256_hex(bytes)),
-            note: Some(manifest.note.clone()),
-            bytes: Some(bytes.to_vec()),
-            is_snapshot: true,
-        };
-        let _ = directory;
-        StoredVersion {
-            row,
-            note_created: manifest.note_created.clone(),
-            folder_fallback: false,
-        }
-    }
-
     #[test]
     fn publishes_verifies_reads_and_never_replaces_a_version() {
         let temp = tempfile::tempdir().unwrap();
         let text = b"# One\r\nExact bytes\r\n";
         let manifest = manifest(
             "post.md",
-            &format!("post_2026-12-13_2012--{}", &sha256_hex(text)[..12]),
+            &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
             "2026-12-13T20:12-0400",
             text,
             None,
         );
-        let path = publish(temp.path(), &manifest, text).unwrap();
-        assert_eq!(fs::read(path.join("original.md")).unwrap(), text);
-        assert_eq!(publish(temp.path(), &manifest, text).unwrap(), path);
+        let first = publish(temp.path(), &manifest, text).unwrap();
+        assert!(first.created);
+        assert_eq!(
+            fs::read(first.directory.join("original.md")).unwrap(),
+            text
+        );
+        let again = publish(temp.path(), &manifest, text).unwrap();
+        assert!(!again.created);
+        assert_eq!(again.directory, first.directory);
         assert!(publish(temp.path(), &manifest, b"changed").is_err());
     }
 
@@ -1291,7 +1461,7 @@ mod tests {
             let text = b"# saved";
             let manifest = manifest(
                 "post.md",
-                &format!("post_2026-12-13_2012--{}", &sha256_hex(text)[..12]),
+                &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
                 "2026-12-13T20:12-0400",
                 text,
                 None,
@@ -1321,21 +1491,21 @@ mod tests {
         let b = b"other text";
         let v1 = manifest(
             "post.md",
-            "post_2026-12-13_0800--111111111111",
+            "2026-12-13_0800--111111111111",
             "2026-12-13T08:00-0400",
             a,
             None,
         );
         let v2 = manifest(
             "post.md",
-            "post_2026-12-13_0900--222222222222",
+            "2026-12-13_0900--222222222222",
             "2026-12-13T09:00-0400",
             b,
             None,
         );
         let v3 = manifest(
             "post.md",
-            "post_2026-12-13_1000--333333333333",
+            "2026-12-13_1000--333333333333",
             "2026-12-13T10:00-0400",
             a,
             None,
@@ -1347,14 +1517,20 @@ mod tests {
             captured: "2026-12-13T10:30-0400".to_string(),
         };
         let first = combine_history(
-            vec![stored(&v2, b), stored(&v1, a), stored(&v3, a)],
+            vec![
+                stored_from_manifest(&v2, b),
+                stored_from_manifest(&v1, a),
+                stored_from_manifest(&v3, a),
+            ],
             vec![reading.clone()],
-            &BTreeSet::new(),
         );
         let second = combine_history(
-            vec![stored(&v3, a), stored(&v1, a), stored(&v2, b)],
+            vec![
+                stored_from_manifest(&v3, a),
+                stored_from_manifest(&v1, a),
+                stored_from_manifest(&v2, b),
+            ],
             vec![reading],
-            &BTreeSet::new(),
         );
         assert_eq!(first, second);
         let attached = first.iter().find(|row| row.id == v3.id).unwrap();
@@ -1367,7 +1543,7 @@ mod tests {
         let text = b"future";
         let future = manifest(
             "post.md",
-            "post_2026-12-13_1000--111111111111",
+            "2026-12-13_1000--111111111111",
             "2026-12-13T10:00-0400",
             text,
             None,
@@ -1379,22 +1555,23 @@ mod tests {
             captured: "2026-12-13T09:00-0400".to_string(),
         };
         let attached = combine_history(
-            vec![stored(&future, text)],
+            vec![stored_from_manifest(&future, text)],
             vec![reading.clone()],
-            &BTreeSet::new(),
         );
         assert_eq!(attached[0].readings.len(), 1);
         let intervening = manifest(
             "post.md",
-            "post_2026-12-13_0930--222222222222",
+            "2026-12-13_0930--222222222222",
             "2026-12-13T09:30-0400",
             b"other",
             None,
         );
         let detached = combine_history(
-            vec![stored(&future, text), stored(&intervening, b"other")],
+            vec![
+                stored_from_manifest(&future, text),
+                stored_from_manifest(&intervening, b"other"),
+            ],
             vec![reading.clone()],
-            &BTreeSet::new(),
         );
         assert!(detached.iter().any(|row| row.text == TextState::NotKept));
         let intervening_reading = ReadingCopy {
@@ -1404,9 +1581,8 @@ mod tests {
             captured: "2026-12-13T09:30-0400".to_string(),
         };
         let detached = combine_history(
-            vec![stored(&future, text)],
+            vec![stored_from_manifest(&future, text)],
             vec![reading, intervening_reading],
-            &BTreeSet::new(),
         );
         assert!(detached.iter().any(|row| row.text == TextState::NotKept));
     }
@@ -1417,12 +1593,12 @@ mod tests {
         let bytes = b"text";
         let archive = manifest(
             "old/post.md",
-            "post_2026-12-13_1000--111111111111",
+            "2026-12-13_1000--111111111111",
             "2026-12-13T10:00-0400",
             bytes,
             Some("2026-10-01T09:00-0400"),
         );
-        let version = stored(&archive, bytes);
+        let version = stored_from_manifest(&archive, bytes);
         let notes = [CurrentNote {
             path: "new/post.md".to_string(),
             created: Some("2026-10-01T09:00-0400".to_string()),
@@ -1443,16 +1619,70 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_of_a_note_does_not_take_over_its_history() {
+        let temp = tempfile::tempdir().unwrap();
+        let text =
+            "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\nWords.\n";
+        fs::write(temp.path().join("post.md"), text).unwrap();
+        fs::write(temp.path().join("post_v2.md"), text).unwrap();
+        let captured = "2026-12-13T10:00-0400";
+        let archive = manifest(
+            "post.md",
+            &version_id(captured, text.as_bytes()),
+            captured,
+            text.as_bytes(),
+            Some("2026-10-01"),
+        );
+        publish(temp.path(), &archive, text.as_bytes()).unwrap();
+
+        let rows = |note: &str| {
+            history_for_note(temp.path(), Path::new(note), text)
+                .unwrap()
+                .versions
+                .len()
+        };
+        assert_eq!(rows("post.md"), 1);
+        assert_eq!(rows("post_v2.md"), 0);
+        // With the original gone, two notes still share the stamp.
+        fs::remove_file(temp.path().join("post.md")).unwrap();
+        fs::write(temp.path().join("post_v3.md"), text).unwrap();
+        assert_eq!(rows("post_v2.md"), 0);
+        // The only note left with the stamp is the moved one.
+        fs::remove_file(temp.path().join("post_v3.md")).unwrap();
+        assert_eq!(rows("post_v2.md"), 1);
+    }
+
+    #[test]
+    fn a_held_store_lock_reports_busy_and_a_leftover_file_does_not() {
+        let temp = tempfile::tempdir().unwrap();
+        let held = lock_note(temp.path(), "post.md").unwrap();
+        let busy = lock_note_waiting(
+            temp.path(),
+            "post.md",
+            Duration::from_millis(20),
+        );
+        assert!(matches!(busy, Err(LockError::Busy(_))));
+        drop(held);
+        // The lock file stays behind, as it would after a kill.
+        assert!(temp
+            .path()
+            .join(STORE_ROOT)
+            .join("post/.write.lock")
+            .exists());
+        lock_note(temp.path(), "post.md").unwrap();
+    }
+
+    #[test]
     fn notes_without_created_stay_path_bound() {
         let bytes = b"text";
         let archive = manifest(
             "old/post.md",
-            "post_2026-12-13_1000--111111111111",
+            "2026-12-13_1000--111111111111",
             "2026-12-13T10:00-0400",
             bytes,
             None,
         );
-        let version = stored(&archive, bytes);
+        let version = stored_from_manifest(&archive, bytes);
         let notes = [CurrentNote {
             path: "new/post.md".to_string(),
             created: None,

@@ -63,7 +63,7 @@ pub(crate) fn build(
     let first_heading = headings
         .first()
         .map_or(input.lines.len(), |heading| heading.line);
-    let words = count_range(&input.lines, 0, input.lines.len());
+    let words = document_words(input);
     let preamble_line = first_body_line(&input.lines);
     let preamble = ProsePreamble {
         line: preamble_line,
@@ -144,6 +144,12 @@ pub(crate) fn build(
         preamble,
         sections,
     }
+}
+
+/// The whole note's word count, as the Prose Card shows it. A note the
+/// formatter refuses still has one, so a snapshot can always record it.
+pub(super) fn document_words(document: &Document<'_>) -> usize {
+    count_range(&document.lines, 0, document.lines.len())
 }
 
 pub(crate) fn empty_outline(path: &Path, numbering: bool) -> ProseOutline {

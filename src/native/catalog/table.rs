@@ -2023,6 +2023,10 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
         reason: "Use Bob Prose's extract and inline gesture",
     },
     Excluded {
+        path: &["prose", "snapshot"],
+        reason: "Use Bob Prose's snapshot sheet, which saves the note first",
+    },
+    Excluded {
         path: &["gaps", "note"],
         reason: "Free-text note; write it from the Gap Note card or a terminal",
     },

@@ -43,6 +43,7 @@ mod pomodoro;
 mod projects;
 mod props;
 mod prose;
+mod prose_snapshot;
 mod ready;
 mod records;
 mod records_batch;
