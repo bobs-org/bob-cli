@@ -140,10 +140,11 @@ older Bob, malformed data, a timeout, or a mobile host, the band takes no space
 and the prompt keeps its existing behavior.
 
 Roomy surfaces reserve a stable height for up to five rows. Dense surfaces show
-up to three rows after navigation begins or after two draft characters. The
-header names the kind, shows the current filter or recall position, and provides
-Ctrl+N/P hints when rows are available. Row metadata shows use count and age; task
-titles never appear in the band.
+up to three rows after navigation begins or after two draft characters. The band
+always opens on its own line below the field and never narrows it. The header
+names the kind, shows the current filter or recall position, and provides
+Ctrl+N/P hints when rows are available. Row metadata shows use count and age;
+task titles never appear in the band.
 
 After a successful Obsidian write, a per-session overlay can make the phrase
 available immediately while the vault scan refreshes. An existing catalog phrase
