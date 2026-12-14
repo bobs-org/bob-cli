@@ -41,6 +41,8 @@ The morning walk visits one shared queue in explicit tiers:
 | 8 | ROTTEN | Expired confirmations. |
 | 9 | POST | Closing `#gtd #post` checklist rows, resolved only by completion. Staged rows walk in configured stage order ahead of unstaged rows, so the Morning review stays last. |
 
+Inside every tier except PRE and POST, the walk finishes one note's rows before it moves to the next note, starting with the note that holds the most urgent row.
+
 Pending and Next come due daily under their lane intervals (default one day; turning an interval off walks that lane off). PROJECTS has its own project cadence and is never disabled by a lane switch. Due recurring occurrences walk in RECURRING and complete into their next occurrence instead of taking a stamp. References use ordinary tiers: a reading task is reviewed by the same freshness rules as any other task, with no reference-only group. Review order differs from dashboard grouping on purpose: the walk is a structural review sequence, while the dashboard groups work for doing.
 
 Detailed eligibility, intervals, and comparators live in the freshness contract. The model here is only that due work walks in tier order, a stamp taken today drops the row from the walk, and nothing else about the task moves.

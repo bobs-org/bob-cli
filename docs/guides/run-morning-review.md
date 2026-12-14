@@ -71,7 +71,9 @@ on a queue row (off-`s`, a quiet dot on the selector's `s` marks due review
 commitments).
 
 Confirm the caret is on the same note and line `bob freshness` listed, and
-that a landing toast names the tier.
+that a landing toast names the tier. Obsidian keeps its note order for the
+day, so once you answer rows or tasks change, a fresh `bob freshness` can list
+the notes in a different order.
 
 ## 3. Keep or resolve the landed row
 

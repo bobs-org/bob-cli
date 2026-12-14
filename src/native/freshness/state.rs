@@ -991,9 +991,44 @@ fn compare_created(
     }
 }
 
+/// Keep each note's rows together inside its tier (NR1–NR5).
+///
+/// `entries` arrive in comparator order. A note takes the place of its
+/// first row there, its most urgent one, and its other rows follow in
+/// their existing order. PRE and POST rows keep their own place: stage
+/// order wins over the note. A place is an index into the tier-sorted
+/// list, so no note crosses a tier boundary.
+fn group_by_note(entries: Vec<QueueEntry>) -> Vec<QueueEntry> {
+    let mut first: std::collections::BTreeMap<(Tier, String), usize> =
+        std::collections::BTreeMap::new();
+    let mut placed: Vec<(usize, QueueEntry)> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, entry)| {
+            let place = if entry.tier.is_checklist() {
+                index
+            } else {
+                *first
+                    .entry((entry.tier, entry.path.clone()))
+                    .or_insert(index)
+            };
+            (place, entry)
+        })
+        .collect();
+    // Stable, so rows sharing a place keep their comparator order.
+    placed.sort_by_key(|(place, _)| *place);
+    placed.into_iter().map(|(_, entry)| entry).collect()
+}
+
 /// The review queue in tier order PRE → NEW → PROJECTS → PENDING →
 /// NEXT → RECURRING → TICKLER → ROTTEN → POST, with
-/// each tier's comparator from `docs/freshness.md` §4.
+/// each tier's comparator from `docs/freshness.md` §4. Inside a tier
+/// other than PRE and POST, a note's rows walk together from the place
+/// of its most urgent row.
+///
+/// This side is stateless: places are recomputed on every call.
+/// bob-ledger-tools remembers them for the day, because its walk steps
+/// from a cursor and an answer must not move a note.
 pub(crate) fn queue(
     rows: &[FreshnessRow],
     today: NaiveDate,
@@ -1079,9 +1114,8 @@ pub(crate) fn queue(
                     .then(a.path.cmp(&b.path))
                     .then(a.line.cmp(&b.line))
             }
-            // TICKLER sorts by return date, then path and line, so
-            // one project's residents stay contiguous; `created` is
-            // not a key (UB14).
+            // TICKLER sorts by return date, then path and line;
+            // `created` is not a key (UB14).
             Tier::Tickler => a
                 .due_on
                 .cmp(&b.due_on)
@@ -1096,6 +1130,7 @@ pub(crate) fn queue(
                 .then(a.line.cmp(&b.line)),
         }
     });
+    let mut entries = group_by_note(entries);
 
     // Stage-local positions over the full queue, before any
     // `--limit`: rank/total count the tier-and-stage batch, and stay

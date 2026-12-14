@@ -522,6 +522,20 @@ Order (post)   = stage_index ↑, path ↑, line ↑
 Order (new)    = path ↑, line ↑                      (unchanged: split out of the shared arm)
 ```
 
+**Note grouping.** Inside a tier, a note's rows walk together. The note takes
+the place of its most urgent row, and its other rows follow. So the table below
+gives two orders: the rows inside one note, and the notes by their leading rows.
+PRE and POST do not group; they keep stage order, then file order. A note is
+never carried across a tier boundary, so a less urgent row can walk before a more
+urgent one in another note.
+
+Obsidian keeps each note's place in each tier until the day or the freshness
+config changes, or the plugin reloads. Answering a note's most urgent row
+therefore never moves the note, which would drop other notes behind the `]s`
+cursor. A task that arrives during the walk sorts inside its note without
+moving it. `bob freshness list` has no cursor and recomputes every place on
+each run, so after an answer its note order can differ from Obsidian's.
+
 | Tier | Order within the tier |
 | --- | --- |
 | pre | stage_index ↑ (unstaged last), path ↑, line ↑ |
@@ -564,8 +578,9 @@ a short deferral (for example a P1 roll of 2–7 days) due as soon as
 it returns, without any hooks write. The `fresh ≤ unblocked` tie is
 deliberate: a task blocked by a stamped gesture in the morning and
 unblocked that afternoon still resurfaces. TICKLER rows with the same
-`due_on` sort by path, then line, so one project's residents are
-contiguous. An unblock tickler is bucket `rotten` like any tickler, so
+`due_on` sort by path, then line, and note grouping keeps one project's
+residents contiguous whatever their `due_on`. An unblock tickler is
+bucket `rotten` like any tickler, so
 the `NEW ∪ TICKLER ∪ ROTTEN ∪ READY` partition is unchanged. Tiers
 never feed buckets or chips: `state`/`bucket` and the partition text
 below are unchanged. A due `^prj` whose inline date arrived after its
@@ -1348,6 +1363,21 @@ unless noted. "→ none" means no tier and `state` null.
 Lints are Rust-only (`bob freshness list` LINTS). They apply only to open tasks, not to
 done or cancelled lines in archives.
 
+**Note grouping (NR1–NR8).** Today `2026-10-08`, default config. Rows are written
+`path:line`. NR6–NR8 need the remembered places (§4), so only the bob-ledger-tools
+tests run them.
+
+| Id | Setup | Expected order | Runs in |
+| --- | --- | --- | --- |
+| NR1 | PENDING, all due today: `a.md:9` created 10-01, `b.md:1` 10-02, `a.md:3` 10-03, `c.md:1` 10-03, `b.md:5` 10-04 | a9, a3, b1, b5, c1 | both |
+| NR2 | NR1 plus a due NEXT row `a.md:20` | NR1, then a20 | both |
+| NR3 | ROTTEN: `d.md:1` `[refresh:: 1]`; `c.md:2` and `d.md:5` on 7 days, `c.md:2` due earlier | d1, d5, c2 | both |
+| NR4 | TICKLER: `a.md:1` returned 10-06, `b.md:1` 10-07, `a.md:4` 10-08; and the same dates as RECURRING rows | a1, a4, b1 | both |
+| NR5 | PRE: `b.md:1` and `a.md:1` in stage 2, `b.md:9` in stage 1 | b9, a1, b1 | both |
+| NR6 | NR1, then `a.md:9` is answered, same remembered places | a3, b1, b5, c1 (a fresh build gives b1, b5, a3, c1) | plugin |
+| NR7 | NR6, then an unstamped `[/]` arrives at `c.md:9` | a3, b1, b5, c9, c1 | plugin |
+| NR8 | NR6, then the date or the config changes | same as a fresh build | plugin |
+
 ## 10a. Keep-streak conformance vectors (K1–K13)
 
 D = `2026-10-08`. The machine-readable form of every vector below —
@@ -1840,6 +1870,9 @@ There is no freshness trial: no ritual change, release, or tuning waits on a tri
   continuous walk across stage boundaries.
 - 2026-11-16: Ctrl+Enter on the last PRE chore lands on the next review group with a 1.5 s extra-press guard (nav 2.83.0).
 - 2026-11-21: a successor-card Ctrl+J jump pin lands on the pinned offer after the close and parks the walk; the next ]s resumes at the closed row's neighbour (nav 2.95.0 / successors v5 / reviewWalk v2 / notice v5, cycler 1.52.0 / api v6, Mac Capture Pull-In card).
+- 2026-12-14: the walk finishes a note before it moves on. A note's rows walk
+  together inside each group except PRE and POST, and Obsidian keeps each note's
+  place for the day (bob-ledger-tools 1.187.31; the JSON shape stays schema 16).
 
 ## 14. Keep-streak rollout, rollback, and calibration
 

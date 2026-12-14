@@ -1,4 +1,5 @@
-//! State conformance vectors S1–S15 from `docs/freshness.md`.
+//! State conformance vectors S1–S15 and the note grouping vectors
+//! NR1–NR5 from `docs/freshness.md`.
 //! Today `2026-10-08`, config interval 7 unless noted.
 
 use chrono::NaiveDate;
@@ -2009,6 +2010,156 @@ fn ub14_tickler_tie_orders_by_path_then_line() {
             ("a.md".to_string(), 3),
             ("b.md".to_string(), 2),
         ]
+    );
+}
+
+fn keys(expected: &[(&str, u32)]) -> Vec<(String, u32)> {
+    expected
+        .iter()
+        .map(|(path, line)| (path.to_string(), *line))
+        .collect()
+}
+
+/// The five PENDING rows of NR1, all due today, in scrambled order.
+fn nr1_rows() -> Vec<FreshnessRow> {
+    let pending = |path: &str, line: u32, day: u32| {
+        lane_row(
+            path,
+            line,
+            '/',
+            Some("2026-10-07"),
+            Some(date(2026, 10, day)),
+        )
+    };
+    vec![
+        pending("c.md", 1, 3),
+        pending("b.md", 5, 4),
+        pending("a.md", 3, 3),
+        pending("b.md", 1, 2),
+        pending("a.md", 9, 1),
+    ]
+}
+
+const NR1_ORDER: [(&str, u32); 5] = [
+    ("a.md", 9),
+    ("a.md", 3),
+    ("b.md", 1),
+    ("b.md", 5),
+    ("c.md", 1),
+];
+
+/// NR1: a note takes the place of its most urgent row and its rows
+/// walk together in the tier's order.
+#[test]
+fn nr1_note_rows_walk_together() {
+    let ordered = queue(&nr1_rows(), today(), &default_config());
+    assert_eq!(queue_keys(&ordered), keys(&NR1_ORDER));
+    assert_eq!(queue_tiers(&ordered), vec!["pending"; 5]);
+    let ranks: Vec<u32> = ordered.iter().map(|entry| entry.rank).collect();
+    assert_eq!(ranks, vec![1, 2, 3, 4, 5]);
+}
+
+/// NR2: a note is never carried across a tier boundary.
+#[test]
+fn nr2_note_stays_inside_its_tier() {
+    let mut rows = nr1_rows();
+    rows.insert(
+        0,
+        lane_row("a.md", 20, '*', Some("2026-10-07"), Some(date(2026, 9, 1))),
+    );
+    let ordered = queue(&rows, today(), &default_config());
+    let mut expected = keys(&NR1_ORDER);
+    expected.push(("a.md".to_string(), 20));
+    assert_eq!(queue_keys(&ordered), expected);
+    assert_eq!(
+        queue_tiers(&ordered),
+        vec!["pending", "pending", "pending", "pending", "pending", "next"]
+    );
+}
+
+/// NR3: a short interval pulls its whole note forward in ROTTEN.
+#[test]
+fn nr3_short_interval_pulls_its_note_forward() {
+    let mut d1 = ready_row("d.md", 1, Some("2026-10-07"), None);
+    d1.raw_line =
+        "- [ ] #task Walk [fresh:: 2026-10-07] [refresh:: 1]".to_string();
+    let c2 = ready_row("c.md", 2, Some("2026-09-28"), None);
+    let d5 = ready_row("d.md", 5, Some("2026-09-30"), None);
+    let ordered = queue(&[c2, d5, d1], today(), &default_config());
+    assert_eq!(
+        queue_keys(&ordered),
+        keys(&[("d.md", 1), ("d.md", 5), ("c.md", 2)])
+    );
+    assert_eq!(queue_tiers(&ordered), vec!["rotten"; 3]);
+}
+
+/// NR4: the date-driven tiers group by note too.
+#[test]
+fn nr4_tickler_and_recurring_group_by_note() {
+    let rows = [("a.md", 4, 8), ("b.md", 1, 7), ("a.md", 1, 6)];
+    let expected = keys(&[("a.md", 1), ("a.md", 4), ("b.md", 1)]);
+
+    let ticklers: Vec<FreshnessRow> = rows
+        .iter()
+        .map(|(path, line, day)| {
+            let mut tickler = ready_row(path, *line, Some("2026-10-05"), None);
+            tickler.scheduled = Some(date(2026, 10, *day));
+            tickler
+        })
+        .collect();
+    let ordered = queue(&ticklers, today(), &default_config());
+    assert_eq!(queue_keys(&ordered), expected);
+    assert_eq!(queue_tiers(&ordered), vec!["tickler"; 3]);
+
+    let recurring: Vec<FreshnessRow> = rows
+        .iter()
+        .map(|(path, line, day)| {
+            let occurs = Some(date(2026, 10, *day));
+            recurring_row(path, *line, ' ', occurs, None, None)
+        })
+        .collect();
+    let ordered = queue(&recurring, today(), &default_config());
+    assert_eq!(queue_keys(&ordered), expected);
+    assert_eq!(queue_tiers(&ordered), vec!["recurring"; 3]);
+}
+
+/// NR5: PRE keeps stage order, so a note's chores can split.
+#[test]
+fn nr5_checklist_rows_keep_stage_order() {
+    let mut config = default_config();
+    config.pre_stages = vec!["terminal".to_string(), "browser".to_string()];
+    let chore = |path: &str, line: u32, stage: &str| {
+        let mut chore =
+            cl_pre(&format!("- [ ] #task #gtd #pre #{stage} Chore"));
+        chore.path = path.to_string();
+        chore.line = line;
+        chore.tags = vec![
+            "#task".to_string(),
+            "#gtd".to_string(),
+            "#pre".to_string(),
+            format!("#{stage}"),
+        ];
+        chore
+    };
+    let ordered = queue(
+        &[
+            chore("b.md", 1, "browser"),
+            chore("a.md", 1, "browser"),
+            chore("b.md", 9, "terminal"),
+        ],
+        today(),
+        &config,
+    );
+    assert_eq!(
+        queue_keys(&ordered),
+        keys(&[("b.md", 9), ("a.md", 1), ("b.md", 1)])
+    );
+    assert_eq!(queue_tiers(&ordered), vec!["pre"; 3]);
+    let stages: Vec<Option<&str>> =
+        ordered.iter().map(|entry| entry.stage.as_deref()).collect();
+    assert_eq!(
+        stages,
+        vec![Some("terminal"), Some("browser"), Some("browser")]
     );
 }
 
