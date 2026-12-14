@@ -480,11 +480,47 @@ The format and outline JSON include `outline.snapshots` only when history exists
 `versions[]` rows carry stable ids, ordinal, capture time, label, word count and delta,
 mode, text state, and reading-copy paths. `live.changed` and `live.words_delta` compare
 the supplied buffer with the newest kept version. The response advertises
-`prose_snapshots_v1` so clients can distinguish this contract from older Bob builds.
+`prose_snapshots_v1` and `prose_diff_v1` so clients can distinguish this contract from
+older Bob builds.
 
 Snapshot manifests are tracked through vault Git and original Markdown is stored with
 `-text` so CRLF bytes keep their digest. The required `.gitignore` and `.gitattributes`
 lines are listed in [Vault Git sync](vault-git-sync.md#prose-snapshots).
+
+### Comparing versions
+
+`bob prose diff NOTE [FROM] [TO]` is read-only. Default FROM is the latest kept version;
+default TO is the live note. FROM and TO accept `vN`, `latest`, or a stable id.
+`--stdin` compares FROM against this buffer instead of the saved note, and cannot be
+combined with TO. It exits 2 for a missing, damaged, or not-kept version, and never
+reconstructs Markdown from a PDF.
+
+The comparison uses the prose section model. Section identity is heading words, so bob's
+own numbering is never a change. Sections are named as they read in TO. Unchanged
+sections fold into one line. A moved section is moved, not deleted and added. Word-level
+runs are insert, delete, and equal. Human output is colored, and uses `~~delete~~` and
+`**insert**` so changes remain readable without color.
+
+```bash
+bob prose diff sase_blog_contents
+bob prose diff sase_blog_contents v2
+bob prose diff sase_blog_contents v1 v3
+cat draft.md | bob prose diff sase_blog_contents v2 -s
+```
+
+### Recovering old reading copies
+
+`bob prose snapshot NOTE -r` finds reading copies marked `text not kept`, walks the
+note's vault Git history (following renames), and matches SHA-256 exactly. Each match
+is archived at that reading copy's own time, with the git commit recorded on the
+manifest. There is no nearest guess: an unmatched copy is reported and left alone.
+Preview is the default; `-w` writes. Running it twice is safe. `-r` combines only with
+`-b`, `-f`, and `-w`.
+
+```bash
+bob prose snapshot sase_blog_contents -r
+bob prose snapshot sase_blog_contents -r -w
+```
 
 ## CLI
 
@@ -500,7 +536,9 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
 | `bob prose snapshot NOTE -m` | Preview [keeping the note's text](#keeping-a-version) as a version; `-w` keeps it. |
+| `bob prose snapshot NOTE -r` | Preview [recovering git bytes](#recovering-old-reading-copies) for reading copies with no saved text; `-w` keeps them. |
 | `bob prose snapshots [NOTE]` | Read version and reading-copy history; `--print VERSION` writes a verified version's exact Markdown. |
+| `bob prose diff NOTE [FROM] [TO]` | [Compare versions](#comparing-versions) by section; default is latest → the live note. |
 | `bob prose extract NOTE -s SECTION` | Preview moving a heading section into a new prose note, leaving a link stub. |
 | `bob prose extract -w NOTE -s SECTION` | Write the extraction through one verified commit. |
 | `bob prose inline NOTE` | Preview folding a prose note back into the parent section that links to it. |
@@ -526,7 +564,9 @@ never edits its summary. Adoption preview includes a diff, `Numbers replaced`,
 findings, and a write hint.
 
 `snapshot` options: `-b`; `-e, --expect SHA256`; `-f, --format human|json`;
-`-l, --label TEXT`; `-m, --markdown-only`; and `-w, --write`.
+`-l, --label TEXT`; `-m, --markdown-only`; `-r, --recover`; and `-w, --write`.
+`-r` cannot be combined with `-e`, `-l`, or `-m`.
+`diff` options: `-b`; `-f`; and `-s, --stdin`.
 
 `cues` options: `-b`, `-f`, and `-s, --section SECTION` (only that section and its
 subsections).
@@ -558,8 +598,9 @@ Exit codes:
 | `adopt` | Adoption succeeded or the note was already a prose note. | — | Usage error, refusal, or formatting/write error. |
 | `cues` | The plan was printed. | The plan was printed, but a record of the album can't be read. | Usage/resolution error, no album feeds the note, its binding is held, or no section matches. |
 | `list`, `outline` | Success. | — | Usage/resolution error. |
-| `snapshot` | Kept, already kept, or previewed. | — | Refusal, usage error, or write failure; nothing was kept. |
+| `snapshot` | Kept, already kept, recovered, or previewed. | — | Refusal, usage error, or write failure; nothing was kept. |
 | `snapshots` | History listed or verified text printed. | — | Usage/resolution error, unknown version, or requested text is damaged or unreadable. |
+| `diff` | Comparison printed. | — | Usage/resolution error, or requested text is missing, damaged, or not kept. |
 
 Human format output is silent when no work is needed, except a section-number toggle
 reports `unchanged` when its requested value is already set. Changed notes get a summary line;
@@ -613,14 +654,14 @@ the YAML that binds it.
 ## JSON: ArticlePlan v1
 
 `format -f json` and `adopt -f json` print the complete response, including when a note
-is skipped or errors. The response includes `capabilities: ["prose_snapshots_v1"]`;
+is skipped or errors. The response includes `capabilities: ["prose_diff_v1", "prose_snapshots_v1"]`;
 format plans add `outline.snapshots` only when that note has snapshot or reading-copy
 history:
 
 ```json
 {
   "schema_version": 1,
-  "capabilities": ["prose_snapshots_v1"],
+  "capabilities": ["prose_diff_v1", "prose_snapshots_v1"],
   "notes": [{
     "path": "sase_blog_contents.md",
     "status": "changed",

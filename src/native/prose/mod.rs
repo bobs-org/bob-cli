@@ -6,6 +6,7 @@
 pub(crate) mod cli;
 pub(crate) mod convert;
 mod cues;
+mod diff;
 mod findings;
 mod inbound;
 mod layout;
@@ -14,6 +15,7 @@ mod marker;
 mod outline;
 mod plan;
 mod post_outline;
+mod recover;
 #[allow(dead_code)] // The extract and inline planners consume link relocation.
 mod relocate;
 mod render;

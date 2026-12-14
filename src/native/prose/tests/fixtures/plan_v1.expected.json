@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "capabilities": [
+    "prose_diff_v1",
     "prose_snapshots_v1"
   ],
   "notes": [

@@ -461,3 +461,249 @@ fn two_processes_at_once_keep_one_version() {
     assert_eq!(written, 1);
     assert_eq!(versions(&fixture.vault).len(), 1);
 }
+
+fn recover(fixture: &Fixture, args: &[&str]) -> Command {
+    let mut command = prose(fixture, &["snapshot", "post", "-r", "-f", "json"]);
+    command.args(args);
+    command
+}
+
+fn add_reading(vault: &Path, stem: &str, bytes: &[u8], captured: &str) {
+    let source_hash = digest(bytes);
+    let pointer =
+        format!(".bob/ref-sources/notes/{stem}--111111111111/source.md");
+    write_file(
+        &vault.join(format!("ref/notes/{stem}.md")),
+        &format!(
+            "---\nsource_note: \"[[post]]\"\nsource_markdown: \"{pointer}\"\ncreated: {captured}\n---\n\n# Reading\n"
+        ),
+    );
+    write_file(
+        &vault.join(format!(
+            ".bob/ref-sources/notes/{stem}--111111111111/code.json"
+        )),
+        &serde_json::json!({
+            "version": 1,
+            "captured_at": captured,
+            "route": "plain_note",
+            "source": {
+                "sha256": source_hash,
+                "bytes": bytes.len(),
+                "origin": "post.md",
+                "source_note": "post",
+                "source_note_sha256": source_hash
+            },
+            "pdf": { "path": format!("lib/{stem}.pdf"), "sha256": "pdf" },
+            "renderer": { "bob": "test", "pandoc": "test" },
+            "blocks": [],
+            "links": []
+        })
+        .to_string(),
+    );
+}
+
+const TEXT_A: &str = "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nAlpha words stay.\n";
+const TEXT_B: &str = "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nBeta words replaced them.\n";
+const TEXT_C: &str = "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nGamma is live now.\n";
+
+fn history_with_two_old_blobs() -> Fixture {
+    let fixture = git_fixture(TEXT_A, true, true);
+    write_file(&fixture.vault.join("post.md"), TEXT_B);
+    git_in(&fixture.vault, ["add", "post.md"]);
+    git_in(&fixture.vault, ["commit", "-qm", "second"]);
+    write_file(&fixture.vault.join("post.md"), TEXT_C);
+    git_in(&fixture.vault, ["add", "post.md"]);
+    git_in(&fixture.vault, ["commit", "-qm", "third"]);
+    fixture
+}
+
+#[test]
+fn recover_previews_then_keeps_two_matching_reading_copies() {
+    let fixture = history_with_two_old_blobs();
+    add_reading(
+        &fixture.vault,
+        "read-a",
+        TEXT_A.as_bytes(),
+        "2026-12-10T10:00:00-04:00",
+    );
+    add_reading(
+        &fixture.vault,
+        "read-b",
+        TEXT_B.as_bytes(),
+        "2026-12-11T11:00:00-04:00",
+    );
+
+    let preview = run(&mut recover(&fixture, &[]));
+    assert_success(&preview);
+    let preview = report(&preview);
+    assert_eq!(preview["command"], "prose.snapshot");
+    assert_eq!(preview["written"], false);
+    assert_eq!(preview["recover"]["matched"].as_array().unwrap().len(), 2);
+    assert!(preview["recover"]["unmatched"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(
+        !fixture.vault.join(".bob/prose-snapshots").exists(),
+        "a preview writes no versions"
+    );
+
+    let output = run(&mut recover(&fixture, &["-w"]));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["written"], true, "{value}");
+    assert_eq!(value["sync"], "committed", "{value}");
+    let matched = value["recover"]["matched"].as_array().unwrap();
+    assert_eq!(matched.len(), 2, "{value}");
+    assert!(matched.iter().all(|row| row["created"] == true), "{value}");
+    let ordinals: Vec<u64> = matched
+        .iter()
+        .map(|row| row["ordinal"].as_u64().unwrap())
+        .collect();
+    assert_ne!(ordinals[0], ordinals[1], "{value}");
+
+    let stored = versions(&fixture.vault);
+    assert_eq!(stored.len(), 2);
+    for directory in &stored {
+        let original = fs::read(directory.join("original.md")).unwrap();
+        assert!(original == TEXT_A.as_bytes() || original == TEXT_B.as_bytes());
+        let manifest: Value = serde_json::from_slice(
+            &fs::read(directory.join("snapshot.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["mode"], "reading");
+        let recovered = manifest["recovered"].as_str().unwrap();
+        assert_eq!(recovered.len(), 40, "{manifest}");
+        assert!(recovered.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    }
+
+    let shown = stdout(&git_in(
+        &fixture.vault,
+        ["show", "--format=%s", "--name-only", "HEAD"],
+    ));
+    assert!(
+        shown.lines().next() == Some("prose: recover post (2 versions)"),
+        "{shown}"
+    );
+
+    let again = run(&mut recover(&fixture, &["-w"]));
+    assert_success(&again);
+    let again = report(&again);
+    assert_eq!(again["written"], false, "{again}");
+    assert!(
+        again["recover"]["matched"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|row| row["created"] == false),
+        "{again}"
+    );
+    assert_eq!(versions(&fixture.vault).len(), 2);
+
+    let history =
+        run(&mut prose(&fixture, &["snapshots", "post", "-f", "json"]));
+    assert_success(&history);
+    let history = report(&history);
+    let rows = history["notes"][0]["versions"].as_array().unwrap();
+    let kept: Vec<_> =
+        rows.iter().filter(|row| row["text"] == "kept").collect();
+    assert_eq!(kept.len(), 2, "{history}");
+    assert!(
+        kept.iter().any(|row| {
+            row["readings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|reading| reading["path"] == "ref/notes/read-a.md")
+        }),
+        "{history}"
+    );
+}
+
+#[test]
+fn recover_reports_a_reading_copy_with_no_matching_blob() {
+    let fixture = git_fixture(TEXT_C, true, true);
+    add_reading(
+        &fixture.vault,
+        "missing",
+        TEXT_A.as_bytes(),
+        "2026-12-10T10:00:00-04:00",
+    );
+    let output = run(&mut recover(&fixture, &["-w"]));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["written"], false, "{value}");
+    assert!(value["recover"]["matched"].as_array().unwrap().is_empty());
+    let unmatched = &value["recover"]["unmatched"][0];
+    assert_eq!(unmatched["reference"], "ref/notes/missing.md");
+    assert!(
+        unmatched["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no git blob matches"),
+        "{value}"
+    );
+    assert!(versions(&fixture.vault).is_empty());
+}
+
+#[test]
+fn recover_on_a_shallow_clone_leaves_old_copies_unmatched() {
+    let source = history_with_two_old_blobs();
+    let clone = source.temp.path().join("clone");
+    git([
+        "clone",
+        "-q",
+        "--depth",
+        "1",
+        "--no-local",
+        path_str(&source.vault),
+        path_str(&clone),
+    ]);
+    add_reading(
+        &clone,
+        "read-a",
+        TEXT_A.as_bytes(),
+        "2026-12-10T10:00:00-04:00",
+    );
+    let shallow = Fixture {
+        temp: source.temp,
+        vault: clone,
+    };
+
+    let output = run(&mut recover(&shallow, &["-w"]));
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["written"], false, "{value}");
+    assert!(
+        value["recover"]["matched"].as_array().unwrap().is_empty(),
+        "{value}"
+    );
+    assert!(
+        value["recover"]["unmatched"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("no git blob matches")
+            }),
+        "{value}"
+    );
+}
+
+#[test]
+fn recover_cannot_combine_with_markdown_only() {
+    let fixture = fixture(NOTE);
+    let output = run(&mut prose(
+        &fixture,
+        &["snapshot", "post", "-r", "-m", "-f", "json"],
+    ));
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let err = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(
+        err.contains("cannot be used with") || err.contains("cannot be used"),
+        "{err}"
+    );
+}

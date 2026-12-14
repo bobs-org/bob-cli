@@ -767,6 +767,24 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        slots: &[
+            ("NOTE", "article-note"),
+            ("FROM", "snapshot-version"),
+            ("TO", "snapshot-version"),
+            ("note", "article-note"),
+            ("from", "snapshot-version"),
+            ("to", "snapshot-version"),
+        ],
+        ..reads(
+            "prose-diff",
+            &["prose", "diff"],
+            "Compare prose versions",
+            &["prose", "diff", "versions", "changes", "sections"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
         slots: &[("NOTE", "article-note"), ("print", "snapshot-version")],
         ..reads(
             "prose-snapshots",

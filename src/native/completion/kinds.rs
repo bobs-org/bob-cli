@@ -218,6 +218,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::ProseNote,
     },
     Entry {
+        path: &["prose", "diff"],
+        arg: "from",
+        kind: Kind::ProseSnapshotVersion,
+    },
+    Entry {
+        path: &["prose", "diff"],
+        arg: "note",
+        kind: Kind::ProseNote,
+    },
+    Entry {
+        path: &["prose", "diff"],
+        arg: "to",
+        kind: Kind::ProseSnapshotVersion,
+    },
+    Entry {
         path: &["prose", "outline"],
         arg: "note",
         kind: Kind::ProseNote,

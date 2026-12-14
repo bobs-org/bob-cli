@@ -518,10 +518,9 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob task reroll` (alias `randomize`) | `-f json` | Re-roll plan and per-task outcomes | `schema_version: 1` | [Randomize](../randomize.md) |
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
-| `bob prose format`, `adopt`, `list` | `-f json` | `prose_snapshots_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
+| `bob prose format`, `adopt`, `list`, `outline` | `-f json` | `prose_diff_v1`, `prose_snapshots_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose cues` | `-f json` | `albums[].prose` alone; `-s` narrows it | Unversioned | [The `prose` object](../records.md#the-prose-object) |
-| `bob prose outline` | `-f json` | Optional snapshot history | Unversioned | [Prose JSON](../prose.md#json-articleplan-v1) |
-| `bob prose snapshot`, `snapshots` | `-f json` | Version(s); `--print` emits verified bytes | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
+| `bob prose snapshot`, `snapshots`, `diff` | `-f json` | Versions; `--print` bytes; `--recover` matches; word-level `prose_diff_v1` | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
 | `bob prose extract`, `inline` | `-f json` | ProseConversion with optional `summary`; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.

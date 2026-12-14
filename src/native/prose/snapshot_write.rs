@@ -98,7 +98,7 @@ impl ReadingReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum SyncState {
+pub(super) enum SyncState {
     /// Nothing was published.
     None,
     Committed,
@@ -440,7 +440,7 @@ fn commit_message(note: &Path, ordinal: usize) -> String {
 }
 
 /// The vault's Git state, as far as a version cares.
-struct VaultGit<'a> {
+pub(super) struct VaultGit<'a> {
     bob_dir: &'a Path,
     child_env: ob::ChildEnv,
     worktree: Result<bool, String>,
@@ -449,7 +449,10 @@ struct VaultGit<'a> {
 
 impl<'a> VaultGit<'a> {
     /// Look at the vault, adding a warning that names each missing line.
-    fn inspect(bob_dir: &'a Path, warnings: &mut Vec<String>) -> Self {
+    pub(super) fn inspect(
+        bob_dir: &'a Path,
+        warnings: &mut Vec<String>,
+    ) -> Self {
         let child_env = ob::child_env();
         let worktree = ob::detect_git_worktree(bob_dir, &child_env);
         let mut missing_rules = false;
@@ -507,6 +510,47 @@ impl<'a> VaultGit<'a> {
             directory.join("snapshot.json"),
         ];
         match ob::commit_paths(self.bob_dir, &self.child_env, message, &paths) {
+            Ok(_) => SyncState::Committed,
+            Err(error) => {
+                warnings.push(format!("kept but not committed: {error}"));
+                SyncState::Pending
+            }
+        }
+    }
+
+    /// Commit already-published snapshot files, unless vault sync is running.
+    pub(super) fn commit_paths(
+        &self,
+        message: &str,
+        paths: &[PathBuf],
+        warnings: &mut Vec<String>,
+    ) -> SyncState {
+        match &self.worktree {
+            Ok(false) => return SyncState::NotGit,
+            Err(error) => {
+                warnings.push(format!("kept but not committed: {error}"));
+                return SyncState::Pending;
+            }
+            Ok(true) if self.missing_rules => return SyncState::Pending,
+            Ok(true) => {}
+        }
+        let _lock = match ob::try_acquire_lock() {
+            Ok(lock) => lock,
+            Err(ob::LockAcquireError::Contended { .. }) => {
+                return SyncState::Pending
+            }
+            Err(
+                ob::LockAcquireError::Open { path, error }
+                | ob::LockAcquireError::Acquire { path, error },
+            ) => {
+                warnings.push(format!(
+                    "kept but not committed: vault sync lock {}: {error}",
+                    path.display()
+                ));
+                return SyncState::Pending;
+            }
+        };
+        match ob::commit_paths(self.bob_dir, &self.child_env, message, paths) {
             Ok(_) => SyncState::Committed,
             Err(error) => {
                 warnings.push(format!("kept but not committed: {error}"));

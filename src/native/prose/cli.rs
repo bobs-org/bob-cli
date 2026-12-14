@@ -39,6 +39,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     match matches.subcommand() {
         Some(("adopt", sub_matches)) => run_adopt(sub_matches),
         Some(("cues", sub_matches)) => run_cues(sub_matches),
+        Some(("diff", sub_matches)) => run_diff(sub_matches),
         Some(("extract", sub_matches)) => {
             super::convert::extract::run_extract(sub_matches)
         }
@@ -69,11 +70,11 @@ pub(crate) fn build_cli() -> ClapCommand {
              heading section into a prose note, and `inline` folds it back through its \
              unique link stub. Both preview before writing. `cues` shows the beats an album \
              feeds a note, in story order. `snapshot` keeps a note's exact text as \
-             a version, and `snapshots` reads that history. Bare `bob prose` runs \
-             the read-only `list` command.",
+             a version, `snapshots` reads that history, and `diff` compares versions \
+             by section. Bare `bob prose` runs the read-only `list` command.",
         )
         .after_help(
-            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog -m -w                 Keep the note's text as a version\n\nSee docs/prose.md for the rules and JSON contract.",
+            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose diff blog                           Compare the latest version to the live note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog -m -w                 Keep the note's text as a version\n\nSee docs/prose.md for the rules and JSON contract.",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
@@ -81,6 +82,7 @@ pub(crate) fn build_cli() -> ClapCommand {
         .subcommand_required(false)
         .subcommand(adopt_command())
         .subcommand(cues_command())
+        .subcommand(diff_command())
         .subcommand(extract_command())
         .subcommand(format_command())
         .subcommand(inline_command())
@@ -242,6 +244,39 @@ fn outline_command() -> ClapCommand {
         .arg(note_arg(false))
 }
 
+fn diff_command() -> ClapCommand {
+    ClapCommand::new("diff")
+        .about("Compare prose versions, grouped by section")
+        .long_about(
+            "Compare two texts of NOTE, grouped by section, at word level. \
+             Default is the latest kept version against the live note. FROM and TO \
+             accept vN, latest, or a stable version id. --stdin compares FROM \
+             against this buffer instead of the saved note. Section identity uses \
+             heading words, so bob's own numbering is never a change. A moved \
+             section is moved, not deleted and added. This command is read-only.",
+        )
+        .after_help(
+            "Examples:\n  bob prose diff blog\n  bob prose diff blog v2\n  bob prose diff blog v1 v3\n  cat draft.md | bob prose diff blog v2 -s -f json\n\nExit codes:\n  0 comparison printed\n  2 unknown note/version, damaged or missing text, or usage error",
+        )
+        .arg(bob_dir_arg())
+        .arg(format_arg())
+        .arg(diff_stdin_arg())
+        .arg(note_arg(false))
+        .arg(
+            Arg::new("from")
+                .value_name("FROM")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .help("Version to compare from (vN, latest, or id); default latest"),
+        )
+        .arg(
+            Arg::new("to")
+                .value_name("TO")
+                .value_parser(clap::builder::NonEmptyStringValueParser::new())
+                .help("Version to compare to; default the live note")
+                .conflicts_with("stdin"),
+        )
+}
+
 fn snapshot_command() -> ClapCommand {
     ClapCommand::new("snapshot")
         .about("Keep a prose note's text as a version; preview unless --write")
@@ -253,16 +288,19 @@ fn snapshot_command() -> ClapCommand {
              vault sync isn't running. Text that the latest version already holds \
              writes nothing and names that version. --markdown-only keeps the text \
              with no PDF, reference note, or task; it is required until reading \
-             copies are available.",
+             copies are available. --recover walks vault Git for reading copies \
+             whose text was never kept and archives each exact hash match at that \
+             copy's own time.",
         )
         .after_help(
-            "Examples:\n  bob prose snapshot blog -m                         Preview the next version\n  bob prose snapshot blog -m -w                      Keep the text\n  bob prose snapshot blog -m -l \"before the cut\" -w  Keep it with a label\n  bob prose snapshots blog                           Read the history\n\nExit codes:\n  0 kept, already kept, or previewed\n  2 nothing was written: a refusal, usage error, or write failure",
+            "Examples:\n  bob prose snapshot blog -m                         Preview the next version\n  bob prose snapshot blog -m -w                      Keep the text\n  bob prose snapshot blog -m -l \"before the cut\" -w  Keep it with a label\n  bob prose snapshot blog -r                         Preview recovering old reading copies\n  bob prose snapshots blog                           Read the history\n\nExit codes:\n  0 kept, already kept, recovered, or previewed\n  2 nothing was written: a refusal, usage error, or write failure",
         )
         .arg(bob_dir_arg())
         .arg(snapshot_expect_arg())
         .arg(format_arg())
         .arg(label_arg())
         .arg(markdown_only_arg())
+        .arg(recover_arg())
         .arg(snapshot_write_arg())
         .arg(note_arg(false))
 }
@@ -389,6 +427,24 @@ fn markdown_only_arg() -> Arg {
         .long("markdown-only")
         .action(ArgAction::SetTrue)
         .help("Keep the text only: no PDF, reference note, or task")
+        .conflicts_with("recover")
+}
+
+fn recover_arg() -> Arg {
+    Arg::new("recover")
+        .short('r')
+        .long("recover")
+        .action(ArgAction::SetTrue)
+        .help("Keep git bytes that match reading copies with no saved text")
+        .conflicts_with_all(["expect", "label", "markdown-only"])
+}
+
+fn diff_stdin_arg() -> Arg {
+    Arg::new("stdin")
+        .short('s')
+        .long("stdin")
+        .action(ArgAction::SetTrue)
+        .help("Compare FROM against this buffer instead of the saved note")
 }
 
 fn snapshot_write_arg() -> Arg {
@@ -868,7 +924,30 @@ fn attach_snapshot_data(
     Ok(())
 }
 
+fn run_diff(matches: &ArgMatches) -> i32 {
+    super::diff::run(&super::diff::Request {
+        bob_dir: &bob_dir_from_matches(matches),
+        note: matches
+            .get_one::<String>("note")
+            .expect("diff requires NOTE"),
+        from: matches.get_one::<String>("from").map(String::as_str),
+        to: matches.get_one::<String>("to").map(String::as_str),
+        stdin: matches.get_flag("stdin"),
+        json: output_format(matches) == OutputFormat::Json,
+    })
+}
+
 fn run_snapshot(matches: &ArgMatches) -> i32 {
+    if matches.get_flag("recover") {
+        return super::recover::run(&super::recover::Request {
+            bob_dir: &bob_dir_from_matches(matches),
+            note: matches
+                .get_one::<String>("note")
+                .expect("snapshot requires NOTE"),
+            write: matches.get_flag("write"),
+            json: output_format(matches) == OutputFormat::Json,
+        });
+    }
     super::snapshot_write::run(&super::snapshot_write::Request {
         bob_dir: &bob_dir_from_matches(matches),
         note: matches

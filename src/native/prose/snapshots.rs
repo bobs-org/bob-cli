@@ -523,10 +523,37 @@ pub(crate) struct NoteScan {
     readings: Vec<ReadingCopy>,
 }
 
+/// A reading copy whose text was never kept, so recover can match git bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RecoverableCopy {
+    pub(crate) path: String,
+    pub(crate) sha256: Option<String>,
+    pub(crate) captured: String,
+}
+
 impl NoteScan {
     /// The history as it reads now.
     pub(crate) fn rows(&self) -> Vec<SnapshotVersion> {
         combine_history(self.stored.clone(), self.readings.clone())
+    }
+
+    /// Reading copies that still have no kept text, in capture order.
+    pub(crate) fn recoverable(&self) -> Vec<RecoverableCopy> {
+        let not_kept: std::collections::BTreeSet<String> = self
+            .rows()
+            .into_iter()
+            .filter(|row| row.text == TextState::NotKept)
+            .filter_map(|row| row.reference)
+            .collect();
+        self.readings
+            .iter()
+            .filter(|reading| not_kept.contains(&reading.path))
+            .map(|reading| RecoverableCopy {
+                path: reading.path.clone(),
+                sha256: reading.sha256.clone(),
+                captured: reading.captured.clone(),
+            })
+            .collect()
     }
 
     /// The history as it reads once `manifest` and `bytes` are published. A
@@ -536,9 +563,19 @@ impl NoteScan {
         manifest: &SnapshotManifest,
         bytes: &[u8],
     ) -> Vec<SnapshotVersion> {
+        self.rows_with_many(&[(manifest, bytes)])
+    }
+
+    /// The history as it reads once every extra version is published.
+    pub(crate) fn rows_with_many(
+        &self,
+        extras: &[(&SnapshotManifest, &[u8])],
+    ) -> Vec<SnapshotVersion> {
         let mut stored = self.stored.clone();
-        if !stored.iter().any(|version| version.row.id == manifest.id) {
-            stored.push(stored_from_manifest(manifest, bytes));
+        for (manifest, bytes) in extras {
+            if !stored.iter().any(|version| version.row.id == manifest.id) {
+                stored.push(stored_from_manifest(manifest, bytes));
+            }
         }
         combine_history(stored, self.readings.clone())
     }
@@ -1110,8 +1147,8 @@ fn combine_history(
         mode: None,
         text: TextState::NotKept,
         readings: Vec::new(),
-        reference: Some(reading.path),
-        sha256: None,
+        reference: Some(reading.path.clone()),
+        sha256: reading.sha256,
         note: None,
         bytes: None,
         is_snapshot: false,
@@ -1279,7 +1316,7 @@ fn forward(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
