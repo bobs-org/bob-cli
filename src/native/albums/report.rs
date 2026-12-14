@@ -310,6 +310,7 @@ impl AlbumReport {
                 "album_choice_descriptions_v1",
                 "album_field_descriptions_v1",
                 "album_track_numbers_v1",
+                "record_batch_v1",
             ],
             "albums": self.albums.iter().map(AlbumReportEntry::to_json).collect::<Vec<_>>(),
             "catalogs": self.catalogs.iter().map(AlbumCatalogRecord::to_json).collect::<Vec<_>>(),

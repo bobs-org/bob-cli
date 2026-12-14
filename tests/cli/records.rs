@@ -3823,7 +3823,8 @@ fn update_envelope_capability_in_album_reports() {
                 "album_subtracks_v1",
                 "album_choice_descriptions_v1",
                 "album_field_descriptions_v1",
-                "album_track_numbers_v1"
+                "album_track_numbers_v1",
+                "record_batch_v1"
             ]),
             "{command} carries the capability flag"
         );

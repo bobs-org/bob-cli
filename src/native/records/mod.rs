@@ -18,6 +18,7 @@ pub(crate) mod schema;
 pub(crate) mod show;
 pub(crate) mod stem;
 pub(crate) mod tidy;
+mod update_batch;
 
 #[allow(unused_imports)]
 pub(crate) use catalog::{

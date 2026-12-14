@@ -581,11 +581,12 @@ first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
   "album_choice_descriptions_v1", "album_field_descriptions_v1",
-  "album_track_numbers_v1"]`. Clients use
+  "album_track_numbers_v1", "record_batch_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
   `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
-  warnings, and `album_track_numbers_v1` for numbered track sections;
+  warnings, `album_track_numbers_v1` for numbered track sections, and
+  `record_batch_v1` to update [several records at once](#updating-several-records-at-once);
   readers decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
@@ -1337,7 +1338,7 @@ the noun or folder stem, such as `restaurant` or `eat`. It is separate from
 | `bob records new TYPE TITLE` | Create one record through the same planner used by capture. |
 | `bob records show TYPE [STEM]` | Show the schema, choice labels, defaults, and common suggested values; with STEM, read one record. |
 | `bob records tidy [TYPE]` | Restamp date-colon notes in dated albums, remove empty `## Notes` sections, and remove redundant H1s from record bodies in one guarded commit. |
-| `bob records update TYPE STEM` | Edit one existing record in place through the shared update planner, or apply a guarded JSON envelope with `-i FILE`. |
+| `bob records update TYPE STEM` | Edit one existing record in place through the shared update planner, or apply a guarded JSON envelope with `-i FILE`. An envelope can also update several records of one album, and then `STEM` is optional. |
 
 Every command accepts `-f json`. The human output is intended for a terminal;
 JSON output is stable for scripts. `-b/--bob-dir` selects a vault root, defaulting
@@ -1463,6 +1464,81 @@ Undo replays the returned `inverse_ops` with the returned
 ```json
 { "schema_version": 1, "expect": "<fingerprint_after>", "ops": "<inverse_ops>" }
 ```
+
+### Updating several records at once
+
+An envelope guarded by `expect_records` instead of `expect` updates several
+records of one album in one all-or-nothing write. Each op names its record with
+`stem`:
+
+```sh
+bob records update zettel -i cut.json -d
+```
+
+```json
+{
+  "schema_version": 1,
+  "expect_records": {
+    "sase_is_a_meta_harness": "sha256:…",
+    "auto_retry_agent_failure": "sha256:…"
+  },
+  "ops": [
+    { "op": "field.set", "stem": "sase_is_a_meta_harness", "field": "status", "value": "cut" },
+    { "op": "field.set", "stem": "auto_retry_agent_failure", "field": "status", "value": "cut" }
+  ]
+}
+```
+
+- **Targets.** An op without a `stem` targets the command's `STEM`. Leave `STEM`
+  out when every op has a `stem`. `--open` still needs it.
+- **Fingerprints.** Every edited record needs its fingerprint in
+  `expect_records`. A record that is listed but not edited still guards the
+  write.
+- **Fields.** Each field may appear at most once per record.
+- **One write.** bob plans every record together, rebuilds the album index and
+  walk once, and installs all the files in one guarded transaction. If any
+  record is stale, invalid, or fails to install, no file changes.
+
+The response keeps the single-record keys for the command's `STEM`; without
+`STEM` they are null or empty. It adds:
+
+| Key | Value |
+| --- | ----- |
+| `records[]` | One entry per edited record, in envelope order, with the same per-record keys: `stem`, `path`, `changed`, `markdown`, `properties`, `changes`, both fingerprints, `inverse_ops`, both groups, `consequence`, and `warnings`. |
+| `inverse` | One envelope that undoes the whole write. |
+| `consequence` | One sentence for the whole envelope. |
+
+`album_index`, `walk_files`, and walk warnings appear once, at the top level.
+Albums reports list the `record_batch_v1` capability when bob accepts this form.
+
+A refusal adds `error.stem`, the record that caused it, with `records: []` and
+`inverse: null`. A `stale_record` refusal carries the current state of every
+stale record in `stale_records[]`, and the first of them as `record`. These codes
+belong to this form:
+
+| Code | Refuses when |
+| ---- | ------------ |
+| `envelope_missing_stem` | An op names no `stem` and the command has no `STEM`. Also when an `expect` envelope comes without `STEM`. |
+| `envelope_missing_expect` | An edited record has no fingerprint in `expect_records`. |
+| `envelope_duplicate_record` | Two spellings in `expect_records` or `restore` name one record. |
+| `envelope_conflicting_expect` | The envelope has both `expect` and `expect_records`. |
+| `envelope_restore_invalid` | A `restore` entry disagrees with the ops. |
+
+To undo, send `inverse` back unchanged and without `STEM`:
+
+```sh
+bob records update zettel -i cut.json -f json | jq .inverse > undo.json
+bob records update zettel -i undo.json
+```
+
+Undo returns each record's frontmatter to its exact earlier bytes, including
+comments, quoting, and key order. When plain ops can't do that, `inverse` also
+carries `restore`, which maps a stem to the `expected` and `prior` frontmatter.
+bob writes this block, and clients only pass it along. It applies while the note
+still reads `expected`. If the note was reformatted since, the ops apply on their
+own and the newer formatting stays. A `restore` entry can't change a field that
+no op names. The index and walk lines are rebuilt, not restored, so one that was
+stale before the write can come back current.
 
 ### Reading one record
 

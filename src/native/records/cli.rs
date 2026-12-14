@@ -24,6 +24,7 @@ use super::{
         ResolvedRecordKind,
     },
     plan::{plan_create_with_identity, RecordCreateRequest},
+    protocol::{ops_to_inputs, Request},
     render::RecordNoteInput,
     schema::{FieldInputState, FieldKind, RecordFieldInput, RecordsConfig},
 };
@@ -267,19 +268,19 @@ pub(crate) fn build_cli_update() -> ClapCommand {
     ClapCommand::new("bob records update")
         .about("Update one existing Record Note in place")
         .long_about(
-            "Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. --dry-run prints the exact Markdown without writing.",
+            "Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write; STEM is optional when every op names its own stem. --dry-run prints the exact Markdown without writing.",
         )
         .after_help(
-            "Examples:\n  bob records update restaurant ninja_sushi -s status=liked -n 'Went back, still great'\n  bob records update eat ninja_sushi -s status=liked\n  bob records update restaurant ninja_sushi -s location= -d\n  bob records update podcast talk_python -n 'Listened to the async episode' -d -f json\n  bob records update eat ninja_sushi -i envelope.json -f json\n\nSee docs/records.md for update semantics, the guarded envelope, optional clearing, and failure behavior.",
+            "Examples:\n  bob records update restaurant ninja_sushi -s status=liked -n 'Went back, still great'\n  bob records update eat ninja_sushi -s status=liked\n  bob records update restaurant ninja_sushi -s location= -d\n  bob records update podcast talk_python -n 'Listened to the async episode' -d -f json\n  bob records update eat ninja_sushi -i envelope.json -f json\n  bob records update eat -i several.json -d\n\nSee docs/records.md for update semantics, the guarded envelope, optional clearing, and failure behavior.",
         )
         .disable_help_flag(true)
         .arg(record_type_arg(true))
         .arg(
             Arg::new("stem")
                 .value_name("STEM")
-                .required(true)
+                .required_unless_present("input")
                 .value_hint(ValueHint::Other)
-                .help("Existing filename stem of the record note"),
+                .help("Existing filename stem of the record note; optional with -i when every op names a stem"),
         )
         .arg(bob_dir_arg())
         .arg(dry_run_arg())
@@ -309,6 +310,7 @@ pub(crate) fn build_cli_update() -> ClapCommand {
                 .long("open")
                 .action(ArgAction::SetTrue)
                 .conflicts_with("dry-run")
+                .requires("stem")
                 .help("Open the updated note in Obsidian"),
         )
         .arg(
@@ -667,7 +669,7 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         &kind,
         &[(plan.path.clone(), markdown.clone())],
         Some(&plan.path),
-        None,
+        &[],
     ) {
         Ok(album) => album,
         Err(message) => {
@@ -725,30 +727,9 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         original_target: String::new(),
         updated_target: markdown.clone(),
     }];
-    if let Some(album) = album.as_ref()
-        && let Some(edit) = &album.edit
-    {
-        staged.push(StagedTextFile {
-            target: vault.join(&album.relative),
-            target_existed: true,
-            original_target: edit.before.clone(),
-            updated_target: edit.after.clone(),
-        });
-    }
-    if let Some(album) = album.as_ref() {
-        staged.extend(
-            album
-                .walk_edits
-                .iter()
-                .filter(|edit| edit.path != plan.path)
-                .map(|edit| StagedTextFile {
-                    target: vault.join(&edit.path),
-                    target_existed: true,
-                    original_target: edit.before.clone(),
-                    updated_target: edit.after.clone(),
-                }),
-        );
-    }
+    staged.extend(staged_album_files(&vault, album.as_ref(), |path| {
+        path == plan.path
+    }));
     let deps = album_read_dependencies(album.as_ref(), &[]);
     if let Err(error) =
         write_staged_files_guarded(&staged, || deps.validate(&vault))
@@ -814,7 +795,6 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     let output_format = format_from(matches);
     let vault = vault_from(matches);
     let type_id = matches.get_one::<String>("type").expect("required by clap");
-    let stem = matches.get_one::<String>("stem").expect("required by clap");
     let context = load_context(&vault);
     if let Some(code) =
         report_discovery_errors("bob records update", output_format, &context)
@@ -846,6 +826,9 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             &kind,
         );
     }
+    let stem = matches
+        .get_one::<String>("stem")
+        .expect("required without -i by clap");
     let config = config_from_kind(&kind);
     let fields = match parse_field_inputs(matches) {
         Ok(fields) => fields,
@@ -932,7 +915,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         &kind,
         &[(plan.path.clone(), planned_markdown.clone())],
         None,
-        Some(&original),
+        &[(plan.path.clone(), original.clone())],
     ) {
         Ok(album) => album,
         Err(message) => {
@@ -991,30 +974,9 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             updated_target: markdown.clone(),
         });
     }
-    if let Some(album) = album.as_ref()
-        && let Some(edit) = &album.edit
-    {
-        staged.push(StagedTextFile {
-            target: vault.join(&album.relative),
-            target_existed: true,
-            original_target: edit.before.clone(),
-            updated_target: edit.after.clone(),
-        });
-    }
-    if let Some(album) = album.as_ref() {
-        staged.extend(
-            album
-                .walk_edits
-                .iter()
-                .filter(|edit| edit.path != plan.path)
-                .map(|edit| StagedTextFile {
-                    target: vault.join(&edit.path),
-                    target_existed: true,
-                    original_target: edit.before.clone(),
-                    updated_target: edit.after.clone(),
-                }),
-        );
-    }
+    staged.extend(staged_album_files(&vault, album.as_ref(), |path| {
+        path == plan.path
+    }));
     // Guard the album on every write, and the untouched record on an
     // album-only repair, so a concurrent edit refuses instead of
     // publishing a stale index.
@@ -1054,16 +1016,19 @@ fn execute_update(matches: &ArgMatches) -> i32 {
 
 /// Typed envelope-path failure: semantic refusals exit 2, runtime and guard
 /// failures exit 1.
-struct EnvelopeError {
-    code: String,
-    message: String,
-    field: Option<String>,
-    hint: Option<String>,
-    exit: i32,
+pub(super) struct EnvelopeError {
+    pub(super) code: String,
+    pub(super) message: String,
+    pub(super) field: Option<String>,
+    pub(super) hint: Option<String>,
+    pub(super) exit: i32,
 }
 
 impl EnvelopeError {
-    fn refusal(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(super) fn refusal(
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -1073,7 +1038,10 @@ impl EnvelopeError {
         }
     }
 
-    fn runtime(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(super) fn runtime(
+        code: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             code: code.into(),
             message: message.into(),
@@ -1083,12 +1051,12 @@ impl EnvelopeError {
         }
     }
 
-    fn with_field(mut self, field: impl Into<String>) -> Self {
+    pub(super) fn with_field(mut self, field: impl Into<String>) -> Self {
         self.field = Some(field.into());
         self
     }
 
-    fn with_hint(mut self, hint: impl Into<String>) -> Self {
+    pub(super) fn with_hint(mut self, hint: impl Into<String>) -> Self {
         self.hint = Some(hint.into());
         self
     }
@@ -1110,7 +1078,8 @@ impl From<super::protocol::ProtocolError> for EnvelopeError {
 /// Guarded `bob records update -i FILE` writer: a typed JSON envelope of
 /// `field.set`/`field.unset` ops applied against an `expect` fingerprint,
 /// with inverse ops, group consequence, and typed refusals. Without `-i`
-/// the classic `--set`/`--note` path above runs byte-identical.
+/// the classic `--set`/`--note` path above runs byte-identical. An envelope
+/// guarded by `expect_records` continues in [`super::update_batch`].
 fn execute_update_envelope(
     matches: &ArgMatches,
     format: OutputFormat,
@@ -1120,7 +1089,7 @@ fn execute_update_envelope(
 ) -> i32 {
     let dry_run = matches.get_flag("dry-run");
     let type_id = matches.get_one::<String>("type").expect("required by clap");
-    let stem = matches.get_one::<String>("stem").expect("required by clap");
+    let stem = matches.get_one::<String>("stem").map(String::as_str);
     let config = config_from_kind(kind);
     let record_type = kind.record_type();
     let failed = |error: EnvelopeError, fingerprints: (&str, &str)| -> i32 {
@@ -1145,8 +1114,25 @@ fn execute_update_envelope(
         Err(error) => return failed(error, ("", "")),
     };
     let envelope = match super::protocol::parse_envelope(&text) {
-        Ok(envelope) => envelope,
+        Ok(Request::Single(envelope)) => envelope,
+        Ok(Request::Batch(envelope)) => {
+            return super::update_batch::execute(
+                matches, format, vault, context, kind, &envelope,
+            );
+        }
         Err(error) => return failed(error.into(), ("", "")),
+    };
+    let Some(command_stem) = stem else {
+        return failed(
+            EnvelopeError::refusal(
+                "envelope_missing_stem",
+                "expect guards one record, so the command needs its STEM",
+            )
+            .with_hint(
+                "pass STEM, or guard several records with expect_records",
+            ),
+            ("", ""),
+        );
     };
 
     let now = bob_env::current_datetime();
@@ -1156,7 +1142,7 @@ fn execute_update_envelope(
         &config,
         &mut catalog,
         &kind.record_type().id,
-        stem,
+        command_stem,
     ) {
         Ok(target) => target,
         Err(error) => {
@@ -1270,7 +1256,7 @@ fn execute_update_envelope(
         )
     };
     let inputs =
-        match super::protocol::ops_to_inputs(record_type, &envelope.ops) {
+        match ops_to_inputs(record_type, envelope.ops.iter().enumerate()) {
             Ok(inputs) => inputs,
             Err(error) => {
                 return failed_at_target(
@@ -1298,64 +1284,9 @@ fn execute_update_envelope(
                 .into();
             }
         };
-    if !plan.missing.is_empty() {
-        let first = plan.missing.first().cloned().unwrap_or_default();
-        let message = if plan.missing.len() == 1 {
-            format!("field `{first}` is required")
-        } else {
-            format!(
-                "{} required fields are empty: {}",
-                plan.missing.len(),
-                plan.missing
-                    .iter()
-                    .map(|key| format!("`{key}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        };
-        return refuse_with_plan(
-            EnvelopeError::refusal("record_required_empty", message)
-                .with_field(first),
-            &plan,
-        )
-        .into();
-    }
-    if !plan.invalid.is_empty() {
-        let diagnostic = &plan.invalid[0];
-        let hint = if diagnostic.suggestions.is_empty() {
-            None
-        } else {
-            Some(format!(
-                "did you mean {}?",
-                diagnostic
-                    .suggestions
-                    .iter()
-                    .map(|value| format!("`{value}`"))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ))
-        };
-        let mut error = EnvelopeError::refusal(
-            diagnostic.diagnostic_code(),
-            diagnostic.message.clone(),
-        );
-        if let Some(field) = &diagnostic.field {
-            error = error.with_field(field.clone());
-        }
-        if let Some(hint) = hint {
-            error = error.with_hint(hint);
-        }
-        return refuse_with_plan(error, &plan).into();
-    }
-    let Some(planned_markdown) = plan.markdown.clone() else {
-        return failed_at_target(
-            EnvelopeError::runtime(
-                "write_failed",
-                "the planned update produced no Markdown; nothing was written",
-            ),
-            (&fingerprint_before, &fingerprint_before),
-        )
-        .into();
+    let planned_markdown = match envelope_plan_markdown(&plan) {
+        Ok(markdown) => markdown,
+        Err(error) => return refuse_with_plan(error, &plan).into(),
     };
     // Plan the album before the no-op early return so a no-op record update
     // still repairs a stale index. Index planning never writes.
@@ -1365,7 +1296,7 @@ fn execute_update_envelope(
         kind,
         &[(plan.path.clone(), planned_markdown.clone())],
         None,
-        Some(&original),
+        &[(plan.path.clone(), original.clone())],
     ) {
         Ok(album) => album,
         Err(message) => {
@@ -1418,30 +1349,9 @@ fn execute_update_envelope(
             updated_target: markdown.clone(),
         });
     }
-    if let Some(album) = album.as_ref()
-        && let Some(edit) = &album.edit
-    {
-        staged.push(StagedTextFile {
-            target: vault.join(&album.relative),
-            target_existed: true,
-            original_target: edit.before.clone(),
-            updated_target: edit.after.clone(),
-        });
-    }
-    if let Some(album) = album.as_ref() {
-        staged.extend(
-            album
-                .walk_edits
-                .iter()
-                .filter(|edit| edit.path != plan.path)
-                .map(|edit| StagedTextFile {
-                    target: vault.join(&edit.path),
-                    target_existed: true,
-                    original_target: edit.before.clone(),
-                    updated_target: edit.after.clone(),
-                }),
-        );
-    }
+    staged.extend(staged_album_files(vault, album.as_ref(), |path| {
+        path == plan.path
+    }));
     // Guard the album on every write, and the untouched record on an
     // album-only repair, so a concurrent edit refuses instead of
     // publishing a stale index.
@@ -1472,15 +1382,68 @@ fn execute_update_envelope(
     )
 }
 
-/// `properties[]` in today's shape for a refused envelope plan.
-fn envelope_plan_properties(
+/// The planned Markdown, or the typed refusal for the first field the plan
+/// could not accept.
+pub(super) fn envelope_plan_markdown(
+    plan: &super::plan::RecordUpdatePlan,
+) -> Result<String, EnvelopeError> {
+    if let Some(first) = plan.missing.first() {
+        let message = if plan.missing.len() == 1 {
+            format!("field `{first}` is required")
+        } else {
+            format!(
+                "{} required fields are empty: {}",
+                plan.missing.len(),
+                plan.missing
+                    .iter()
+                    .map(|key| format!("`{key}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        };
+        return Err(EnvelopeError::refusal("record_required_empty", message)
+            .with_field(first.clone()));
+    }
+    if let Some(diagnostic) = plan.invalid.first() {
+        let mut error = EnvelopeError::refusal(
+            diagnostic.diagnostic_code(),
+            diagnostic.message.clone(),
+        );
+        if let Some(field) = &diagnostic.field {
+            error = error.with_field(field.clone());
+        }
+        if !diagnostic.suggestions.is_empty() {
+            error = error.with_hint(format!(
+                "did you mean {}?",
+                diagnostic
+                    .suggestions
+                    .iter()
+                    .map(|value| format!("`{value}`"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+        return Err(error);
+    }
+    plan.markdown.clone().ok_or_else(|| {
+        EnvelopeError::runtime(
+            "write_failed",
+            "the planned update produced no Markdown; nothing was written",
+        )
+    })
+}
+
+/// `properties[]` for one envelope plan.
+pub(super) fn envelope_plan_properties(
     plan: &super::plan::RecordUpdatePlan,
 ) -> Vec<Value> {
     plan.properties.iter().map(update_property_json).collect()
 }
 
-/// `warnings[]` for a refused envelope plan.
-fn envelope_plan_warnings(plan: &super::plan::RecordUpdatePlan) -> Vec<Value> {
+/// `warnings[]` for one envelope plan.
+pub(super) fn envelope_plan_warnings(
+    plan: &super::plan::RecordUpdatePlan,
+) -> Vec<Value> {
     plan.warnings
         .iter()
         .map(|warning| {
@@ -1499,7 +1462,7 @@ fn emit_envelope_refusal(
     format: OutputFormat,
     dry_run: bool,
     type_id: &str,
-    stem: &str,
+    stem: Option<&str>,
     path: &str,
     fingerprints: (&str, &str),
     error: EnvelopeError,
@@ -1508,9 +1471,6 @@ fn emit_envelope_refusal(
     groups: (Value, Value),
     record: Option<Value>,
 ) -> EnvelopeRefusal {
-    let exit = error.exit;
-    let message = error.message.clone();
-    let hint = error.hint.clone();
     let mut payload = json!({
         "schema_version": SCHEMA_VERSION,
         "ok": false,
@@ -1529,12 +1489,7 @@ fn emit_envelope_refusal(
         "group_after": groups.1,
         "consequence": "",
         "warnings": warnings,
-        "error": {
-            "code": error.code,
-            "message": error.message,
-            "field": error.field,
-            "hint": error.hint,
-        },
+        "error": envelope_error_json(&error),
     });
     // The stale refusal embeds the current record object so the Record
     // Card repaints in one call.
@@ -1543,15 +1498,42 @@ fn emit_envelope_refusal(
     {
         object.insert("record".to_owned(), record);
     }
+    print_envelope_refusal(format, &payload, &error, None);
+    EnvelopeRefusal {
+        payload,
+        exit: error.exit,
+    }
+}
+
+pub(super) fn envelope_error_json(error: &EnvelopeError) -> Value {
+    json!({
+        "code": error.code,
+        "message": error.message,
+        "field": error.field,
+        "hint": error.hint,
+    })
+}
+
+/// Print one refused envelope. `stem` names the refused record when the
+/// envelope holds several and the message alone would not say which.
+pub(super) fn print_envelope_refusal(
+    format: OutputFormat,
+    payload: &Value,
+    error: &EnvelopeError,
+    stem: Option<&str>,
+) {
     if format == OutputFormat::Json {
         println!("{payload}");
-    } else {
-        eprintln!("bob records update: {message}");
-        if let Some(hint) = &hint {
-            eprintln!("  hint: {hint}");
-        }
+        return;
     }
-    EnvelopeRefusal { payload, exit }
+    let record = stem
+        .filter(|stem| !error.message.contains(stem))
+        .map(|stem| format!("{stem}: "))
+        .unwrap_or_default();
+    eprintln!("bob records update: {record}{}", error.message);
+    if let Some(hint) = &error.hint {
+        eprintln!("  hint: {hint}");
+    }
 }
 
 /// Refusal outcome; the stale refusal also carries the current record
@@ -1610,7 +1592,7 @@ fn read_envelope_text(
 }
 
 /// Map a span-writer apply failure to the envelope's typed error.
-fn apply_envelope_error(
+pub(super) fn apply_envelope_error(
     error: &super::render::RecordUpdateError,
 ) -> EnvelopeError {
     use super::render::RecordUpdateErrorCode as Code;
@@ -1654,7 +1636,7 @@ fn apply_envelope_error(
 
 /// Group identity (`{field, value, label}` or null) from the plan's current
 /// values (`after == false`) or effective post-update values.
-fn envelope_group_json(
+pub(super) fn envelope_group_json(
     record_type: &super::schema::RecordType,
     properties: &[super::plan::PlannedUpdateProperty],
     after: bool,
@@ -1731,7 +1713,7 @@ fn envelope_changes(plan: &super::plan::RecordUpdatePlan) -> Vec<Value> {
 /// replays with `expect` = `fingerprint_after` and `ops` = `inverse_ops`.
 /// Typed priors come from the snapshot currents; absent priors unset.
 fn envelope_inverse_ops(
-    ops: &[super::protocol::Op],
+    ops: &[&super::protocol::Op],
     plan: &super::plan::RecordUpdatePlan,
 ) -> Vec<Value> {
     ops.iter()
@@ -1854,47 +1836,14 @@ fn emit_envelope_success(
         }
         return 0;
     }
-    let changes = envelope_changes(plan);
-    let record_type = kind.record_type();
-    let today = bob_env::current_datetime().date();
-    let group_before =
-        envelope_group_json(record_type, &plan.properties, false, today);
-    let group_after =
-        envelope_group_json(record_type, &plan.properties, true, today);
-    let mut consequence = envelope_consequence(
-        envelope.ops.is_empty(),
-        &changes,
-        &group_before,
-        &group_after,
+    let mut payload = envelope_record_json(
+        kind,
+        plan,
+        &envelope.ops.iter().collect::<Vec<_>>(),
+        (fingerprint_before, fingerprint_after),
+        dry_run,
     );
-    if dry_run {
-        consequence = format!("would apply: {consequence}");
-    }
-    let mut payload = json!({
-        "schema_version": SCHEMA_VERSION,
-        "ok": true,
-        "command": "update",
-        "dry_run": dry_run,
-        "type": plan.record_type,
-        "stem": plan.stem,
-        "path": plan.path.display().to_string(),
-        "changed": plan.changed,
-        "markdown": plan.markdown,
-        "properties": plan.properties.iter().map(update_property_json).collect::<Vec<_>>(),
-        "changes": changes,
-        "fingerprint_before": fingerprint_before,
-        "fingerprint_after": fingerprint_after,
-        "inverse_ops": envelope_inverse_ops(&envelope.ops, plan),
-        "group_before": group_before,
-        "group_after": group_after,
-        "consequence": consequence,
-        "warnings": plan.warnings.iter().map(|warning| json!({
-            "field": warning.field,
-            "code": warning.diagnostic_code(),
-            "message": warning.message,
-        })).collect::<Vec<_>>(),
-        "error": Value::Null,
-    });
+    merge_envelope_result(&mut payload, &plan.record_type, dry_run);
     if let Some(album) = album {
         merge_album_index(&mut payload, album);
         merge_walk_output(&mut payload, album);
@@ -1907,6 +1856,62 @@ fn emit_envelope_success(
         eprintln!("bob records update: warning: {message}");
     }
     0
+}
+
+/// The keys of an update response that describe one record. The single
+/// form puts them at the top level; a batch repeats them per record.
+pub(super) fn envelope_record_json(
+    kind: &ResolvedRecordKind,
+    plan: &super::plan::RecordUpdatePlan,
+    ops: &[&super::protocol::Op],
+    fingerprints: (&str, &str),
+    dry_run: bool,
+) -> Value {
+    let record_type = kind.record_type();
+    let today = bob_env::current_datetime().date();
+    let changes = envelope_changes(plan);
+    let group_before =
+        envelope_group_json(record_type, &plan.properties, false, today);
+    let group_after =
+        envelope_group_json(record_type, &plan.properties, true, today);
+    let mut consequence = envelope_consequence(
+        ops.is_empty(),
+        &changes,
+        &group_before,
+        &group_after,
+    );
+    if dry_run {
+        consequence = format!("would apply: {consequence}");
+    }
+    json!({
+        "stem": plan.stem,
+        "path": plan.path.display().to_string(),
+        "changed": plan.changed,
+        "markdown": plan.markdown,
+        "properties": envelope_plan_properties(plan),
+        "changes": changes,
+        "fingerprint_before": fingerprints.0,
+        "fingerprint_after": fingerprints.1,
+        "inverse_ops": envelope_inverse_ops(ops, plan),
+        "group_before": group_before,
+        "group_after": group_after,
+        "consequence": consequence,
+        "warnings": envelope_plan_warnings(plan),
+    })
+}
+
+/// Add the keys every successful envelope response carries.
+pub(super) fn merge_envelope_result(
+    payload: &mut Value,
+    type_id: &str,
+    dry_run: bool,
+) {
+    payload["schema_version"] = json!(SCHEMA_VERSION);
+    payload["ok"] = json!(true);
+    payload["command"] = json!("update");
+    payload["dry_run"] = json!(dry_run);
+    payload["type"] = json!(type_id);
+    payload["error"] = Value::Null;
 }
 
 fn parse_field_inputs(
@@ -2234,18 +2239,34 @@ fn print_update_dry_run(
         return;
     }
     print!("{markdown}");
-    if let Some(album) = album
-        && let Some(edit) = &album.edit
-    {
-        print_album_dry_run(album, &edit.after);
-    }
     if let Some(album) = album {
-        print_walk_files_human(album);
-        print_walk_warnings_human(album);
+        print_album_planned(album);
     }
 }
 
-fn print_update_success(
+/// Human account of the album files a dry run would change.
+pub(super) fn print_album_planned(album: &PlannedAlbumWrite) {
+    if let Some(edit) = &album.edit {
+        print_album_dry_run(album, &edit.after);
+    }
+    print_walk_files_human(album);
+    print_walk_warnings_human(album);
+}
+
+/// Human account of the album files an update changed.
+pub(super) fn print_album_written(album: &PlannedAlbumWrite) {
+    if album.edit.is_some() {
+        println!(
+            "  {}  {}",
+            Styler::detect().dim("index"),
+            album.relative.display(),
+        );
+    }
+    print_walk_files_human(album);
+    print_walk_warnings_human(album);
+}
+
+pub(super) fn print_update_success(
     config: &RecordsConfig,
     plan: &super::plan::RecordUpdatePlan,
     notes: &[RecordNoteInput],
@@ -2339,18 +2360,8 @@ fn print_update_success(
                 Styler::detect().dim(&format!("{} {word}", notes.len()))
             );
         }
-        if let Some(album) = album
-            && let Some(_) = &album.edit
-        {
-            println!(
-                "  {}  {}",
-                Styler::detect().dim("index"),
-                album.relative.display(),
-            );
-        }
         if let Some(album) = album {
-            print_walk_files_human(album);
-            print_walk_warnings_human(album);
+            print_album_written(album);
         }
     }
     for warning in &plan.warnings {
@@ -2757,6 +2768,10 @@ fn print_album_dry_run(album: &PlannedAlbumWrite, after: &str) {
         .as_ref()
         .map(|edit| edit.before.as_str())
         .unwrap_or(&album.before);
+    print_unified_diff(&path, before, after);
+}
+
+pub(super) fn print_unified_diff(path: &str, before: &str, after: &str) {
     print!(
         "{}",
         similar::TextDiff::from_lines(before, after)
@@ -2830,7 +2845,7 @@ pub(crate) fn config_from_kind(kind: &ResolvedRecordKind) -> RecordsConfig {
 /// One album's planned records-index write for a record command. `edit`
 /// is `Some` only when the index must change; the `before` preimage
 /// always guards the write, even for a current index.
-struct PlannedAlbumWrite {
+pub(super) struct PlannedAlbumWrite {
     relative: PathBuf,
     before: String,
     edit: Option<PlannedAlbumEdit>,
@@ -2859,14 +2874,16 @@ struct PlannedAlbumEdit {
 /// Plan the album's records index from the same preimage the record
 /// schema was bound to. Usable record kinds all come from albums.
 /// Returns a stale-note message when the album changed after kind
-/// resolution; callers write nothing in that case.
-fn plan_album_write_for_record(
+/// resolution; callers write nothing in that case. `preimages` holds the
+/// disk bytes of every updated record in `overlays`, and is empty for a
+/// create.
+pub(super) fn plan_album_write_for_record(
     vault: &Path,
     catalog: &mut RecordCatalog,
     kind: &ResolvedRecordKind,
     overlays: &[(PathBuf, String)],
     created_path: Option<&Path>,
-    target_preimage: Option<&str>,
+    preimages: &[(PathBuf, String)],
 ) -> Result<Option<PlannedAlbumWrite>, String> {
     let RecordTypeSource::Album { path } = &kind.sourced.source;
     let record_type = kind.record_type();
@@ -2912,7 +2929,7 @@ fn plan_album_write_for_record(
         .into_iter()
         .collect();
     let update_moves_group = created_path.is_none()
-        && target_preimage.is_some()
+        && !preimages.is_empty()
         && walk_membership_changed(&declaration, folder, overlays);
     let walk = (created_path.is_some() || update_moves_group).then(|| {
         album_write::plan_album_walk_radius(
@@ -2922,11 +2939,6 @@ fn plan_album_write_for_record(
             created.clone(),
             |relative| fs::read_to_string(vault.join(relative)).ok(),
         )
-    });
-    let update_target = target_preimage.and_then(|_| {
-        overlays
-            .first()
-            .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
     });
     let (walk_edits, walk_files, walk_warnings) = match walk {
         Some(walk) => {
@@ -2940,14 +2952,11 @@ fn plan_album_write_for_record(
                 })
                 .map(|edit| {
                     let path = edit.path.to_string_lossy().replace('\\', "/");
-                    let before =
-                        if update_target.as_deref() == Some(path.as_str()) {
-                            target_preimage
-                                .expect("update target has its disk preimage")
-                                .to_owned()
-                        } else {
-                            edit.before.clone()
-                        };
+                    let before = preimages
+                        .iter()
+                        .find(|(updated, _)| *updated == edit.path)
+                        .map_or(&edit.before, |(_, preimage)| preimage)
+                        .clone();
                     PlannedWalkFile {
                         path,
                         before,
@@ -2987,7 +2996,7 @@ fn plan_album_write_for_record(
     }))
 }
 
-/// Compare the target's indexed preimage with its staged postimage using
+/// Compare each target's indexed preimage with its staged postimage using
 /// the same choice validation that assigns walk groups. Invalid values all
 /// share the trailing needs group, so edits between two invalid spellings
 /// do not trigger line repairs.
@@ -2999,28 +3008,23 @@ fn walk_membership_changed(
     let Some(field) = album_walk::walk_field(declaration) else {
         return false;
     };
-    let Some((target_path, _)) = overlays.first() else {
-        return false;
-    };
-    let Some(before) = folder
-        .notes()
-        .iter()
-        .find(|note| &note.relative_path == target_path)
-    else {
-        return false;
-    };
     let after_members = album_write::overlay_folder_members(folder, overlays);
-    let Some(after) = after_members
-        .iter()
-        .find(|note| &note.relative_path == target_path)
-    else {
-        return false;
-    };
-    group_value(field, &GroupingRecord::from_indexed(before))
-        != group_value(field, &GroupingRecord::from_indexed(after))
+    overlays.iter().any(|(target, _)| {
+        let indexed = folder
+            .notes()
+            .iter()
+            .find(|note| &note.relative_path == target);
+        let staged = after_members
+            .iter()
+            .find(|note| &note.relative_path == target);
+        indexed.zip(staged).is_some_and(|(before, after)| {
+            group_value(field, &GroupingRecord::from_indexed(before))
+                != group_value(field, &GroupingRecord::from_indexed(after))
+        })
+    })
 }
 
-fn final_record_postimage(
+pub(super) fn final_record_postimage(
     target: &Path,
     markdown: &str,
     album: Option<&PlannedAlbumWrite>,
@@ -3033,7 +3037,7 @@ fn final_record_postimage(
         .unwrap_or_else(|| markdown.to_owned())
 }
 
-fn set_update_plan_markdown(
+pub(super) fn set_update_plan_markdown(
     plan: &mut super::plan::RecordUpdatePlan,
     markdown: String,
 ) {
@@ -3055,10 +3059,38 @@ fn planned_album_has_writes(
     })
 }
 
+/// Stage the album's index edit and the walk edits of every note the caller
+/// does not stage itself.
+pub(super) fn staged_album_files(
+    vault: &Path,
+    album: Option<&PlannedAlbumWrite>,
+    staged_by_caller: impl Fn(&Path) -> bool,
+) -> Vec<StagedTextFile> {
+    let Some(album) = album else {
+        return Vec::new();
+    };
+    let staged = |path: &Path, before: &str, after: &str| StagedTextFile {
+        target: vault.join(path),
+        target_existed: true,
+        original_target: before.to_owned(),
+        updated_target: after.to_owned(),
+    };
+    let index = album
+        .edit
+        .iter()
+        .map(|edit| staged(&album.relative, &edit.before, &edit.after));
+    let walk = album
+        .walk_edits
+        .iter()
+        .filter(|edit| !staged_by_caller(&edit.path))
+        .map(|edit| staged(&edit.path, &edit.before, &edit.after));
+    index.chain(walk).collect()
+}
+
 /// Guard every read input the album plan consumed. The guarded writer
 /// validates these at both commit points, so an album edit that landed
 /// after planning refuses instead of publishing a stale index.
-fn album_read_dependencies(
+pub(super) fn album_read_dependencies(
     album: Option<&PlannedAlbumWrite>,
     extra: &[(PathBuf, String)],
 ) -> ReadDependencies {
@@ -3109,7 +3141,10 @@ pub(crate) fn merge_kind_metadata(
 /// Add the planned album index change to a record payload. Present only
 /// when the index actually changes, with the path and exact before/after
 /// bytes; the record's own keys are untouched.
-fn merge_album_index(payload: &mut Value, album: &PlannedAlbumWrite) {
+pub(super) fn merge_album_index(
+    payload: &mut Value,
+    album: &PlannedAlbumWrite,
+) {
     if album.edit.is_some()
         && let Some(object) = payload.as_object_mut()
     {
@@ -3119,7 +3154,10 @@ fn merge_album_index(payload: &mut Value, album: &PlannedAlbumWrite) {
 
 /// Add the record-walk portion of an update result without replacing its
 /// existing field-validation warnings.
-fn merge_walk_output(payload: &mut Value, album: &PlannedAlbumWrite) {
+pub(super) fn merge_walk_output(
+    payload: &mut Value,
+    album: &PlannedAlbumWrite,
+) {
     // Keep the legacy update payload for flat albums. Grouped albums expose
     // the additive walk result even when a valid edit leaves every line alone.
     if !album.walk_enabled {
@@ -3655,7 +3693,7 @@ pub(crate) fn open_in_obsidian(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OutputFormat {
+pub(super) enum OutputFormat {
     Human,
     Json,
 }

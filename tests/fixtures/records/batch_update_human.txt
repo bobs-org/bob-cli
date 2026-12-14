@@ -1,0 +1,88 @@
+$ bob records update beat -i - -d
+--- a/beats/alpha.md
++++ b/beats/alpha.md
+@@ -2,13 +2,13 @@
+ parent: "[[beats]]"
+ type: "[[record]]"
+ title: "Alpha"
+-status: to_write
++status: cut
+ claim: Alpha matters.
+ role: anchor
+ order: 10
+ ---
+ 
+-[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
++[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+ 
+ ## Notes
+ 
+--- a/beats/charlie.md
++++ b/beats/charlie.md
+@@ -2,14 +2,14 @@
+ parent: "[[beats]]"
+ type: "[[record]]"
+ title: "Charlie"
+-status: to_write
++status: cut
+ claim: Charlie matters.
+ role: fold
+ host: "[[beats/alpha|Alpha]]"
+ order: 20
+ ---
+ 
+-[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
++[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+ 
+ ## Notes
+ 
+=  unchanged  beats/delta.md
+
+index  beats.md (stale)
+--- a/beats.md
++++ b/beats.md
+@@ -30,12 +30,13 @@
+ 
+ ## Records
+ 
+-> [!records] 5 beats · 4 to write · 1 placed
++> [!records] 5 beats · 2 to write · 1 placed · 2 cut
+ >
+-> - **To write** · 4
+->   - [[beats/alpha|Alpha]] — Anchor
++> - **To write** · 2
+ >   - [[beats/bravo|Bravo]] — Fold
+->   - [[beats/charlie|Charlie]] — Fold
+ >   - [[beats/messy|Messy]] — Fold
+ > - **Placed** · 1
+ >   - [[beats/delta|Delta]] — Anchor
++> - **Cut** · 2
++>   - [[beats/alpha|Alpha]] — Anchor
++>   - [[beats/charlie|Charlie]] — Fold
+  walk  beats/alpha.md
+    [[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+  walk  beats/bravo.md
+    [[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+  walk  beats/charlie.md
+    [[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+  walk  beats/messy.md
+    [[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]
+would apply: 2 of 3 records updated (Alpha, Charlie)
+
+$ bob records update beat -i -
+✓  📇 updated beat  beats/alpha.md
+  Status  To write → Cut
+✓  📇 updated beat  beats/charlie.md
+  Status  To write → Cut
+=  unchanged  beats/delta.md
+  index  beats.md
+  walk  beats/alpha.md
+    [[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+  walk  beats/bravo.md
+    [[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+  walk  beats/charlie.md
+    [[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+  walk  beats/messy.md
+    [[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]
+2 of 3 records updated (Alpha, Charlie)
+

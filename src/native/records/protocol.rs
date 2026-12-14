@@ -5,8 +5,12 @@
 //! unknown keys, versions, operations, fields, and wrong types are typed
 //! refusals. It performs no vault I/O and never plans or writes. An empty
 //! operation list is a valid no-op.
+//!
+//! Version 1 has two forms. `expect` guards the command's one record.
+//! `expect_records` guards several records of one album by stem, and each
+//! op may then name the record it edits.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
@@ -27,7 +31,10 @@ pub(crate) struct ProtocolError {
 }
 
 impl ProtocolError {
-    fn envelope(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn envelope(
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             code,
             message: message.into(),
@@ -37,7 +44,7 @@ impl ProtocolError {
         }
     }
 
-    fn op(
+    pub(crate) fn op(
         code: &'static str,
         index: usize,
         message: impl Into<String>,
@@ -51,7 +58,7 @@ impl ProtocolError {
         }
     }
 
-    fn op_hint(
+    pub(crate) fn op_hint(
         code: &'static str,
         index: usize,
         message: impl Into<String>,
@@ -100,11 +107,45 @@ impl std::fmt::Display for ProtocolError {
 
 impl std::error::Error for ProtocolError {}
 
+/// One parsed envelope, in the form its guard key selects.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Request {
+    Single(Envelope),
+    Batch(BatchEnvelope),
+}
+
 /// Parsed envelope: the semantic fingerprint expectation plus ordered ops.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Envelope {
     pub(crate) expect: String,
     pub(crate) ops: Vec<Op>,
+}
+
+/// Parsed batch envelope. Stems are the caller's spelling; resolving them,
+/// and refusing one field edited twice on one record, belongs to the
+/// executor because two spellings can name the same note.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct BatchEnvelope {
+    pub(crate) expect_records: BTreeMap<String, String>,
+    pub(crate) ops: Vec<RecordOp>,
+    pub(crate) restore: BTreeMap<String, Restoration>,
+}
+
+/// One batch op. `stem: None` targets the command's `STEM`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct RecordOp {
+    pub(crate) stem: Option<String>,
+    pub(crate) op: Op,
+}
+
+/// Byte-exact undo for one record, written only by bob. When the note's
+/// frontmatter still reads `expected`, the ops land as `prior`, which keeps
+/// comments, quoting, and key order. It can never change a value the ops
+/// do not name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Restoration {
+    pub(crate) expected: String,
+    pub(crate) prior: String,
 }
 
 /// The two v1 operations. `field.set` carries the raw JSON value so the
@@ -132,7 +173,7 @@ impl Op {
 }
 
 /// Parse and strictly validate the JSON envelope.
-pub(crate) fn parse_envelope(text: &str) -> Result<Envelope, ProtocolError> {
+pub(crate) fn parse_envelope(text: &str) -> Result<Request, ProtocolError> {
     // The shared duplicate-key scanner reports album-protocol codes; the
     // record envelope keeps its own `envelope_*` code family.
     if let Err(error) = check_duplicates(text) {
@@ -153,7 +194,13 @@ pub(crate) fn parse_envelope(text: &str) -> Result<Envelope, ProtocolError> {
             "envelope must be a JSON object",
         )
     })?;
-    const ALLOWED_TOP: &[&str] = &["schema_version", "expect", "ops"];
+    const ALLOWED_TOP: &[&str] = &[
+        "schema_version",
+        "expect",
+        "expect_records",
+        "ops",
+        "restore",
+    ];
     for key in mapping.keys() {
         if !ALLOWED_TOP.contains(&key.as_str()) {
             return Err(ProtocolError::envelope(
@@ -185,59 +232,215 @@ pub(crate) fn parse_envelope(text: &str) -> Result<Envelope, ProtocolError> {
             ),
         ));
     }
+    if let Some(expect_records) = mapping.get("expect_records") {
+        return parse_batch(mapping, expect_records).map(Request::Batch);
+    }
+    if mapping.contains_key("restore") {
+        return Err(ProtocolError::envelope(
+            "envelope_unknown_key",
+            "restore is only valid beside expect_records",
+        ));
+    }
     let expect_value = mapping.get("expect").ok_or_else(|| {
         ProtocolError::envelope(
             "envelope_missing_key",
             "envelope requires expect",
         )
     })?;
-    let expect = expect_value.as_str().ok_or_else(|| {
-        ProtocolError::envelope(
-            "envelope_wrong_type",
-            "expect must be a string semantic fingerprint",
-        )
-    })?;
-    if expect.trim().is_empty() {
-        return Err(ProtocolError::envelope(
-            "envelope_wrong_type",
-            "expect must be a non-empty fingerprint string",
-        ));
-    }
-    if !expect.starts_with("sha256:") {
-        return Err(ProtocolError::envelope(
-            "envelope_wrong_type",
-            "expect must look like sha256:…",
-        ));
-    }
-    let ops_value = mapping.get("ops").ok_or_else(|| {
-        ProtocolError::envelope("envelope_missing_key", "envelope requires ops")
-    })?;
-    let ops_array = ops_value.as_array().ok_or_else(|| {
-        ProtocolError::envelope("envelope_wrong_type", "ops must be an array")
-    })?;
+    let expect = parse_fingerprint(expect_value, "expect")?;
+    let ops_array = ops_array(mapping)?;
     let mut ops = Vec::with_capacity(ops_array.len());
     let mut seen_fields = HashSet::new();
     for (index, raw) in ops_array.iter().enumerate() {
-        let op = parse_op(raw, index)?;
+        let op = parse_op(raw, index, SINGLE_OP_KEYS)?;
         if !seen_fields.insert(op.field().to_owned()) {
-            return Err(ProtocolError::op(
-                "envelope_duplicate_field",
-                index,
-                format!(
-                    "field {:?} appears in more than one op; each field may appear at most once",
-                    op.field(),
-                ),
-            ));
+            return Err(duplicate_field(index, op.field(), None));
         }
         ops.push(op);
     }
-    Ok(Envelope {
-        expect: expect.to_owned(),
+    Ok(Request::Single(Envelope { expect, ops }))
+}
+
+/// Parse the form that names its records: one fingerprint per stem, and an
+/// optional `stem` on every op.
+fn parse_batch(
+    mapping: &serde_json::Map<String, JsonValue>,
+    expect_records: &JsonValue,
+) -> Result<BatchEnvelope, ProtocolError> {
+    if mapping.contains_key("expect") {
+        return Err(ProtocolError::envelope(
+            "envelope_conflicting_expect",
+            "envelope carries both expect and expect_records; use expect for one record or expect_records for several",
+        ));
+    }
+    let records = expect_records.as_object().ok_or_else(|| {
+        ProtocolError::envelope(
+            "envelope_wrong_type",
+            "expect_records must map each stem to its fingerprint",
+        )
+    })?;
+    let mut fingerprints = BTreeMap::new();
+    for (stem, value) in records {
+        let key = format!("expect_records.{stem}");
+        fingerprints.insert(stem.clone(), parse_fingerprint(value, &key)?);
+    }
+    let ops = ops_array(mapping)?
+        .iter()
+        .enumerate()
+        .map(|(index, raw)| {
+            Ok(RecordOp {
+                stem: optional_stem(raw, index)?,
+                op: parse_op(raw, index, BATCH_OP_KEYS)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProtocolError>>()?;
+    let restore = match mapping.get("restore") {
+        Some(value) => parse_restore(value)?,
+        None => BTreeMap::new(),
+    };
+    Ok(BatchEnvelope {
+        expect_records: fingerprints,
         ops,
+        restore,
     })
 }
 
-fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
+fn parse_restore(
+    value: &JsonValue,
+) -> Result<BTreeMap<String, Restoration>, ProtocolError> {
+    let records = value.as_object().ok_or_else(|| {
+        ProtocolError::envelope(
+            "envelope_wrong_type",
+            "restore must map each stem to its expected and prior frontmatter",
+        )
+    })?;
+    records
+        .iter()
+        .map(|(stem, value)| {
+            let wrong_shape = || {
+                ProtocolError::envelope(
+                    "envelope_wrong_type",
+                    format!(
+                        "restore.{stem} needs exactly the strings expected and prior"
+                    ),
+                )
+            };
+            let entry = value.as_object().ok_or_else(wrong_shape)?;
+            match (entry.len(), entry.get("expected"), entry.get("prior")) {
+                (
+                    2,
+                    Some(JsonValue::String(expected)),
+                    Some(JsonValue::String(prior)),
+                ) => Ok((
+                    stem.clone(),
+                    Restoration {
+                        expected: expected.clone(),
+                        prior: prior.clone(),
+                    },
+                )),
+                _ => Err(wrong_shape()),
+            }
+        })
+        .collect()
+}
+
+fn parse_fingerprint(
+    value: &JsonValue,
+    key: &str,
+) -> Result<String, ProtocolError> {
+    let text = value.as_str().ok_or_else(|| {
+        ProtocolError::envelope(
+            "envelope_wrong_type",
+            format!("{key} must be a string semantic fingerprint"),
+        )
+    })?;
+    if text.trim().is_empty() {
+        return Err(ProtocolError::envelope(
+            "envelope_wrong_type",
+            format!("{key} must be a non-empty fingerprint string"),
+        ));
+    }
+    if !text.starts_with("sha256:") {
+        return Err(ProtocolError::envelope(
+            "envelope_wrong_type",
+            format!("{key} must look like sha256:…"),
+        ));
+    }
+    Ok(text.to_owned())
+}
+
+fn ops_array(
+    mapping: &serde_json::Map<String, JsonValue>,
+) -> Result<&Vec<JsonValue>, ProtocolError> {
+    mapping
+        .get("ops")
+        .ok_or_else(|| {
+            ProtocolError::envelope(
+                "envelope_missing_key",
+                "envelope requires ops",
+            )
+        })?
+        .as_array()
+        .ok_or_else(|| {
+            ProtocolError::envelope(
+                "envelope_wrong_type",
+                "ops must be an array",
+            )
+        })
+}
+
+/// The at-most-once refusal. `stem` names the record in a batch.
+pub(crate) fn duplicate_field(
+    index: usize,
+    field: &str,
+    stem: Option<&str>,
+) -> ProtocolError {
+    let record = stem
+        .map(|stem| format!(" for record `{stem}`"))
+        .unwrap_or_default();
+    ProtocolError::op(
+        "envelope_duplicate_field",
+        index,
+        format!(
+            "field {field:?} appears in more than one op{record}; each field may appear at most once"
+        ),
+    )
+}
+
+/// Keys every op shares in each form; an op adds its own after these.
+const SINGLE_OP_KEYS: &[&str] = &["op"];
+const BATCH_OP_KEYS: &[&str] = &["op", "stem"];
+
+fn optional_stem(
+    raw: &JsonValue,
+    index: usize,
+) -> Result<Option<String>, ProtocolError> {
+    match raw.get("stem") {
+        None => Ok(None),
+        Some(JsonValue::String(stem)) if !stem.trim().is_empty() => {
+            Ok(Some(stem.clone()))
+        }
+        Some(_) => Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "stem must be a non-empty string",
+        )),
+    }
+}
+
+/// Parse one op of the single form, as `inverse_ops` carries them.
+pub(crate) fn parse_single_op(
+    raw: &JsonValue,
+    index: usize,
+) -> Result<Op, ProtocolError> {
+    parse_op(raw, index, SINGLE_OP_KEYS)
+}
+
+fn parse_op(
+    raw: &JsonValue,
+    index: usize,
+    shared_keys: &[&str],
+) -> Result<Op, ProtocolError> {
     let mapping = raw.as_object().ok_or_else(|| {
         ProtocolError::op(
             "envelope_wrong_type",
@@ -256,8 +459,8 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
         ProtocolError::op("envelope_wrong_type", index, "op must be a string")
     })?;
     match op_name {
-        "field.set" => parse_field_set(mapping, index),
-        "field.unset" => parse_field_unset(mapping, index),
+        "field.set" => parse_field_set(mapping, index, shared_keys),
+        "field.unset" => parse_field_unset(mapping, index, shared_keys),
         _ => Err(ProtocolError::op_hint(
             "envelope_unknown_op",
             index,
@@ -269,19 +472,28 @@ fn parse_op(raw: &JsonValue, index: usize) -> Result<Op, ProtocolError> {
 
 fn reject_unknown_op_keys(
     mapping: &serde_json::Map<String, JsonValue>,
-    allowed: &[&str],
+    shared: &[&str],
+    own: &[&str],
     index: usize,
 ) -> Result<(), ProtocolError> {
+    let allowed = [shared, own].concat();
     for key in mapping.keys() {
         if !allowed.contains(&key.as_str()) {
-            return Err(ProtocolError::op(
+            let mut error = ProtocolError::op(
                 "envelope_unknown_key",
                 index,
                 format!(
                     "unknown key {key:?} for op {:?}; expected one of {allowed:?}",
                     mapping.get("op"),
                 ),
-            ));
+            );
+            if key == "stem" {
+                error.hint = Some(
+                    "an op names its record only in an envelope guarded by expect_records"
+                        .to_owned(),
+                );
+            }
+            return Err(error);
         }
     }
     Ok(())
@@ -318,8 +530,9 @@ fn required_field(
 fn parse_field_set(
     mapping: &serde_json::Map<String, JsonValue>,
     index: usize,
+    shared_keys: &[&str],
 ) -> Result<Op, ProtocolError> {
-    reject_unknown_op_keys(mapping, &["op", "field", "value"], index)?;
+    reject_unknown_op_keys(mapping, shared_keys, &["field", "value"], index)?;
     let field = required_field(mapping, index)?;
     let value = mapping.get("value").ok_or_else(|| {
         ProtocolError::op(
@@ -352,8 +565,9 @@ fn parse_field_set(
 fn parse_field_unset(
     mapping: &serde_json::Map<String, JsonValue>,
     index: usize,
+    shared_keys: &[&str],
 ) -> Result<Op, ProtocolError> {
-    reject_unknown_op_keys(mapping, &["op", "field"], index)?;
+    reject_unknown_op_keys(mapping, shared_keys, &["field"], index)?;
     let field = required_field(mapping, index)?;
     Ok(Op::FieldUnset { field })
 }
@@ -364,12 +578,14 @@ fn parse_field_unset(
 /// fields (numbers allowed inside for number lists). List members stay
 /// literal and are never comma-split. Unknown fields become plain inputs so
 /// planning refuses `record_unknown_field`; empty strings never reach here.
-pub(crate) fn ops_to_inputs(
+///
+/// Each op arrives with its envelope index, so a batch that splits its ops
+/// by record still reports the position the caller wrote.
+pub(crate) fn ops_to_inputs<'a>(
     record_type: &super::schema::RecordType,
-    ops: &[Op],
+    ops: impl IntoIterator<Item = (usize, &'a Op)>,
 ) -> Result<Vec<super::schema::RecordFieldInput>, ProtocolError> {
-    ops.iter()
-        .enumerate()
+    ops.into_iter()
         .map(|(index, op)| match op {
             Op::FieldUnset { field } => Ok(super::schema::RecordFieldInput {
                 key: field.clone(),
@@ -469,7 +685,7 @@ fn expected_json_shape(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_envelope;
+    use super::{parse_envelope, BatchEnvelope, Envelope, Request};
 
     fn envelope(ops: &str) -> String {
         format!(
@@ -477,10 +693,107 @@ mod tests {
         )
     }
 
+    fn single(text: &str) -> Envelope {
+        match parse_envelope(text).expect("single envelope") {
+            Request::Single(envelope) => envelope,
+            Request::Batch(batch) => panic!("expected single: {batch:?}"),
+        }
+    }
+
+    fn batch(text: &str) -> BatchEnvelope {
+        match parse_envelope(text).expect("batch envelope") {
+            Request::Batch(batch) => batch,
+            Request::Single(envelope) => {
+                panic!("expected batch: {envelope:?}")
+            }
+        }
+    }
+
+    fn refusal(text: &str) -> &'static str {
+        parse_envelope(text).expect_err("refused envelope").code
+    }
+
     #[test]
     fn empty_ops_is_a_valid_noop() {
-        let parsed = parse_envelope(&envelope("")).expect("empty ops");
-        assert!(parsed.ops.is_empty());
+        assert!(single(&envelope("")).ops.is_empty());
+        let empty =
+            batch(r#"{"schema_version":1,"expect_records":{},"ops":[]}"#);
+        assert_eq!(empty, BatchEnvelope::default());
+    }
+
+    #[test]
+    fn expect_records_selects_the_batch_form() {
+        let parsed = batch(
+            r#"{"schema_version":1,
+                "expect_records":{"a":"sha256:1","b":"sha256:2"},
+                "ops":[{"op":"field.set","stem":"a","field":"status","value":"cut"},
+                       {"op":"field.unset","field":"status"}],
+                "restore":{"a":{"expected":"x\n","prior":"y\n"}}}"#,
+        );
+        assert_eq!(parsed.expect_records["b"], "sha256:2");
+        assert_eq!(parsed.ops[0].stem.as_deref(), Some("a"));
+        assert_eq!(parsed.ops[1].stem, None);
+        assert_eq!(parsed.restore["a"].prior, "y\n");
+    }
+
+    #[test]
+    fn batch_shape_mistakes_refuse() {
+        let with = |records: &str, rest: &str| {
+            format!(
+                "{{\"schema_version\":1,\"expect_records\":{records},{rest}}}"
+            )
+        };
+        for (text, code) in [
+            (with("[]", r#""ops":[]"#), "envelope_wrong_type"),
+            (with(r#"{"a":7}"#, r#""ops":[]"#), "envelope_wrong_type"),
+            (with(r#"{"a":"abc"}"#, r#""ops":[]"#), "envelope_wrong_type"),
+            (
+                with("{}", r#""expect":"sha256:1","ops":[]"#),
+                "envelope_conflicting_expect",
+            ),
+            (with("{}", r#""restore":{}"#), "envelope_missing_key"),
+            (
+                with("{}", r#""ops":[],"restore":[]"#),
+                "envelope_wrong_type",
+            ),
+            (
+                with("{}", r#""ops":[],"restore":{"a":{"prior":"x"}}"#),
+                "envelope_wrong_type",
+            ),
+            (
+                with(
+                    "{}",
+                    r#""ops":[{"op":"field.unset","stem":"","field":"x"}]"#,
+                ),
+                "envelope_wrong_type",
+            ),
+            (
+                with(
+                    "{}",
+                    r#""ops":[{"op":"field.unset","stem":3,"field":"x"}]"#,
+                ),
+                "envelope_wrong_type",
+            ),
+            (
+                with(
+                    "{}",
+                    r#""ops":[{"op":"field.unset","field":"x","value":1}]"#,
+                ),
+                "envelope_unknown_key",
+            ),
+        ] {
+            assert_eq!(refusal(&text), code, "{text}");
+        }
+        // The single form refuses both batch-only keys.
+        let restore =
+            r#"{"schema_version":1,"expect":"sha256:1","ops":[],"restore":{}}"#;
+        assert_eq!(refusal(restore), "envelope_unknown_key");
+        let error = parse_envelope(&envelope(
+            r#"{"op":"field.unset","stem":"a","field":"x"}"#,
+        ))
+        .expect_err("stem without expect_records");
+        assert_eq!(error.code, "envelope_unknown_key");
+        assert!(error.hint.unwrap_or_default().contains("expect_records"));
     }
 
     #[test]

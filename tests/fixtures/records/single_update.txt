@@ -1,0 +1,412 @@
+$ bob records update beat bravo -s status=cut -d -f json
+exit 0
+--- stdout
+{"agent":null,"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"album_index":{"after":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 3 to write · 1 placed · 1 cut\n>\n> - **To write** · 3\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n> - **Cut** · 1\n>   - [[beats/bravo|Bravo]] — Fold\n","before":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 4 to write · 1 placed\n>\n> - **To write** · 4\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n","path":"beats.md","state":"stale"},"body":"\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","changed":["status"],"markdown":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: cut\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/bravo.md","properties":[{"before":"to_write","before_display":"To write","display":"Cut","key":"status","label":"Status","source":"typed","state":"set","value":"cut"},{"before":"Bravo matters.","before_display":"Bravo matters.","display":"Bravo matters.","key":"claim","label":"Claim","source":null,"state":"set","value":"Bravo matters."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":10.0,"before_display":"10","display":"10","key":"order","label":"Order","source":null,"state":"set","value":10.0},{"before":null,"before_display":null,"display":null,"key":"tags","label":"Tags","source":null,"state":"none","value":null}],"schema_version":1,"source":"album","status":"planned","stem":"bravo","title":"Bravo","type":"beat","walk_files":[{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/alpha.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: cut\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 10\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/bravo.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/charlie.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/delta.md"}],"warnings":[]}
+--- stderr
+
+$ bob records update beat bravo -s status=cut -d
+exit 0
+--- stdout
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Bravo"
+status: cut
+claim: Bravo matters.
+role: fold
+host: "[[beats/alpha|Alpha]]"
+order: 10
+---
+
+[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+
+index  beats.md (stale)
+--- a/beats.md
++++ b/beats.md
+@@ -30,12 +30,13 @@
+ 
+ ## Records
+ 
+-> [!records] 5 beats · 4 to write · 1 placed
++> [!records] 5 beats · 3 to write · 1 placed · 1 cut
+ >
+-> - **To write** · 4
++> - **To write** · 3
+ >   - [[beats/alpha|Alpha]] — Anchor
+->   - [[beats/bravo|Bravo]] — Fold
+ >   - [[beats/charlie|Charlie]] — Fold
+ >   - [[beats/messy|Messy]] — Fold
+ > - **Placed** · 1
+ >   - [[beats/delta|Delta]] — Anchor
++> - **Cut** · 1
++>   - [[beats/bravo|Bravo]] — Fold
+  walk  beats/alpha.md
+    [[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+  walk  beats/bravo.md
+    [[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+  walk  beats/charlie.md
+    [[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+  walk  beats/delta.md
+    [[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+--- stderr
+
+$ bob records update beats bravo -s order=15 -n Moved.
+exit 0
+--- stdout
+✓  📇 updated beat  beats/bravo.md
+  Order  10 → 15
+  1 note
+--- stderr
+
+$ bob records update beat bravo -s claim=
+exit 2
+--- stdout
+--- stderr
+bob records update: a Beat note needs 1 more required field
+  @beats/bravo
+- claim:: …
+
+$ bob records update beat charlie -i - -d -f json
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"cut"},{"op":"field.unset","field":"host"},{"op":"field.set","field":"tags","value":["a, b","c"]}]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"album_index":{"after":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 3 to write · 1 placed · 1 cut\n>\n> - **To write** · 3\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n> - **Cut** · 1\n>   - [[beats/charlie|Charlie]] — Fold\n","before":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 4 to write · 1 placed\n>\n> - **To write** · 4\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n","path":"beats.md","state":"stale"},"changed":["status","host","tags"],"changes":[{"after_display":"Cut","before_display":"To write","key":"status","label":"Status"},{"after_display":null,"before_display":"Alpha","key":"host","label":"Host"},{"after_display":"a, b, c","before_display":null,"key":"tags","label":"Tags"}],"command":"update","consequence":"would apply: 3 fields updated (Status, Host, Tags); moves to the Cut group","dry_run":true,"error":null,"fingerprint_after":"sha256:fe405f89d24776b7e06d4fb73d49c3f8dd8b3675648a83d1c814d33c49a2afd6","fingerprint_before":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","group_after":{"field":"status","label":"Cut","value":"cut"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[{"field":"tags","op":"field.unset"},{"field":"host","op":"field.set","value":"[[beats/alpha|Alpha]]"},{"field":"status","op":"field.set","value":"to_write"}],"markdown":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: cut\nclaim: Charlie matters.\nrole: fold\norder: 20\ntags:\n  - \"a, b\"\n  - \"c\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/charlie.md","properties":[{"before":"to_write","before_display":"To write","display":"Cut","key":"status","label":"Status","source":"typed","state":"set","value":"cut"},{"before":"Charlie matters.","before_display":"Charlie matters.","display":"Charlie matters.","key":"claim","label":"Claim","source":null,"state":"set","value":"Charlie matters."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":null,"key":"host","label":"Host","source":null,"state":"none","value":null},{"before":20.0,"before_display":"20","display":"20","key":"order","label":"Order","source":null,"state":"set","value":20.0},{"before":null,"before_display":null,"display":"a, b, c","key":"tags","label":"Tags","source":"typed","state":"set","value":["a, b","c"]}],"schema_version":1,"source":"album","stem":"charlie","type":"beat","walk_files":[{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/alpha.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","path":"beats/bravo.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: cut\nclaim: Charlie matters.\nrole: fold\norder: 20\ntags:\n  - \"a, b\"\n  - \"c\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/charlie.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/delta.md"},{"after":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/messy.md"}],"warnings":[]}
+--- stderr
+
+$ bob records update beat charlie -i - -d
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"cut"},{"op":"field.unset","field":"host"},{"op":"field.set","field":"tags","value":["a, b","c"]}]}
+exit 0
+--- stdout
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Charlie"
+status: cut
+claim: Charlie matters.
+role: fold
+order: 20
+tags:
+  - "a, b"
+  - "c"
+---
+
+[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+
+index  beats.md (stale)
+--- a/beats.md
++++ b/beats.md
+@@ -30,12 +30,13 @@
+ 
+ ## Records
+ 
+-> [!records] 5 beats · 4 to write · 1 placed
++> [!records] 5 beats · 3 to write · 1 placed · 1 cut
+ >
+-> - **To write** · 4
++> - **To write** · 3
+ >   - [[beats/alpha|Alpha]] — Anchor
+ >   - [[beats/bravo|Bravo]] — Fold
+->   - [[beats/charlie|Charlie]] — Fold
+ >   - [[beats/messy|Messy]] — Fold
+ > - **Placed** · 1
+ >   - [[beats/delta|Delta]] — Anchor
++> - **Cut** · 1
++>   - [[beats/charlie|Charlie]] — Fold
+  walk  beats/alpha.md
+    [[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+  walk  beats/bravo.md
+    [[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+  walk  beats/charlie.md
+    [[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+  walk  beats/delta.md
+    [[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+  walk  beats/messy.md
+    [[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]
+--- stderr
+
+$ bob records update beat charlie -i - -f json
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"cut"},{"op":"field.unset","field":"host"},{"op":"field.set","field":"tags","value":["a, b","c"]}]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"album_index":{"after":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 3 to write · 1 placed · 1 cut\n>\n> - **To write** · 3\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n> - **Cut** · 1\n>   - [[beats/charlie|Charlie]] — Fold\n","before":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 4 to write · 1 placed\n>\n> - **To write** · 4\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n","path":"beats.md","state":"stale"},"changed":["status","host","tags"],"changes":[{"after_display":"Cut","before_display":"To write","key":"status","label":"Status"},{"after_display":null,"before_display":"Alpha","key":"host","label":"Host"},{"after_display":"a, b, c","before_display":null,"key":"tags","label":"Tags"}],"command":"update","consequence":"3 fields updated (Status, Host, Tags); moves to the Cut group","dry_run":false,"error":null,"fingerprint_after":"sha256:fe405f89d24776b7e06d4fb73d49c3f8dd8b3675648a83d1c814d33c49a2afd6","fingerprint_before":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","group_after":{"field":"status","label":"Cut","value":"cut"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[{"field":"tags","op":"field.unset"},{"field":"host","op":"field.set","value":"[[beats/alpha|Alpha]]"},{"field":"status","op":"field.set","value":"to_write"}],"markdown":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: cut\nclaim: Charlie matters.\nrole: fold\norder: 20\ntags:\n  - \"a, b\"\n  - \"c\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/charlie.md","properties":[{"before":"to_write","before_display":"To write","display":"Cut","key":"status","label":"Status","source":"typed","state":"set","value":"cut"},{"before":"Charlie matters.","before_display":"Charlie matters.","display":"Charlie matters.","key":"claim","label":"Claim","source":null,"state":"set","value":"Charlie matters."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":null,"key":"host","label":"Host","source":null,"state":"none","value":null},{"before":20.0,"before_display":"20","display":"20","key":"order","label":"Order","source":null,"state":"set","value":20.0},{"before":null,"before_display":null,"display":"a, b, c","key":"tags","label":"Tags","source":"typed","state":"set","value":["a, b","c"]}],"schema_version":1,"source":"album","stem":"charlie","type":"beat","walk_files":[{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/alpha.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","path":"beats/bravo.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: cut\nclaim: Charlie matters.\nrole: fold\norder: 20\ntags:\n  - \"a, b\"\n  - \"c\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/charlie.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/delta.md"},{"after":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/messy.md"}],"warnings":[]}
+--- stderr
+
+$ bob records update beat charlie -i - -f json
+< {"schema_version":1,"expect":"sha256:fe405f89d24776b7e06d4fb73d49c3f8dd8b3675648a83d1c814d33c49a2afd6","ops":[{"field":"tags","op":"field.unset"},{"field":"host","op":"field.set","value":"[[beats/alpha|Alpha]]"},{"field":"status","op":"field.set","value":"to_write"}]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"album_index":{"after":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 4 to write · 1 placed\n>\n> - **To write** · 4\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n","before":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 3 to write · 1 placed · 1 cut\n>\n> - **To write** · 3\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 1\n>   - [[beats/delta|Delta]] — Anchor\n> - **Cut** · 1\n>   - [[beats/charlie|Charlie]] — Fold\n","path":"beats.md","state":"stale"},"changed":["status","host","tags"],"changes":[{"after_display":"To write","before_display":"Cut","key":"status","label":"Status"},{"after_display":"Alpha","before_display":null,"key":"host","label":"Host"},{"after_display":null,"before_display":"a, b, c","key":"tags","label":"Tags"}],"command":"update","consequence":"3 fields updated (Status, Host, Tags); moves to the To write group","dry_run":false,"error":null,"fingerprint_after":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","fingerprint_before":"sha256:fe405f89d24776b7e06d4fb73d49c3f8dd8b3675648a83d1c814d33c49a2afd6","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"Cut","value":"cut"},"inverse_ops":[{"field":"status","op":"field.set","value":"cut"},{"field":"host","op":"field.unset"},{"field":"tags","op":"field.set","value":["a, b","c"]}],"markdown":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/charlie.md","properties":[{"before":"cut","before_display":"Cut","display":"To write","key":"status","label":"Status","source":"typed","state":"set","value":"to_write"},{"before":"Charlie matters.","before_display":"Charlie matters.","display":"Charlie matters.","key":"claim","label":"Claim","source":null,"state":"set","value":"Charlie matters."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":null,"before_display":null,"display":"Alpha","key":"host","label":"Host","source":"typed","state":"set","value":"[[beats/alpha|Alpha]]"},{"before":20.0,"before_display":"20","display":"20","key":"order","label":"Order","source":null,"state":"set","value":20.0},{"before":["a, b","c"],"before_display":"a, b, c","display":null,"key":"tags","label":"Tags","source":null,"state":"none","value":null}],"schema_version":1,"source":"album","stem":"charlie","type":"beat","walk_files":[{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/alpha.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","path":"beats/bravo.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: to_write\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: cut\nclaim: Charlie matters.\nrole: fold\norder: 20\ntags:\n  - \"a, b\"\n  - \"c\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/charlie.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/delta.md"},{"after":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/messy.md"}],"warnings":[]}
+--- stderr
+
+$ bob records update beat charlie -i -
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"placed"}]}
+exit 0
+--- stdout
+✓  📇 updated beat  beats/charlie.md
+  Status  To write → Placed
+  index  beats.md
+  walk  beats/bravo.md
+    [[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+  walk  beats/charlie.md
+    [[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]
+  walk  beats/delta.md
+    [[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+  walk  beats/messy.md
+    [[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+--- stderr
+
+$ bob records update beat charlie -i - -f json
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"placed"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"stale_record","field":null,"hint":"re-read with `bob records show TYPE STEM -f json` and retry with the new fingerprint","message":"record beats/charlie.md changed on disk after the envelope was read; nothing was written"},"fingerprint_after":"sha256:2924b9cea2038fe3d8bed90cc828fcac13786d14d6d878addab9f2633def49cb","fingerprint_before":"sha256:2924b9cea2038fe3d8bed90cc828fcac13786d14d6d878addab9f2633def49cb","group_after":{"field":"status","label":"Placed","value":"placed"},"group_before":{"field":"status","label":"Placed","value":"placed"},"inverse_ops":[],"ok":false,"path":"beats/charlie.md","properties":[],"record":{"created":null,"findings":[],"fingerprint":"sha256:2924b9cea2038fe3d8bed90cc828fcac13786d14d6d878addab9f2633def49cb","frontmatter_end_line":10,"group":{"field":"status","label":"Placed","value":"placed"},"heading":null,"identity":[{"key":"parent","line":2,"value":"[[beats]]"},{"key":"type","line":3,"value":"[[record]]"},{"key":"title","line":4,"value":"Charlie"}],"other":[],"path":"beats/charlie.md","properties":[{"display":"Placed","key":"status","kind":"choices","label":"Status","line":5,"list":false,"raw":"placed","required":true,"state":"set","value":"placed"},{"display":"Charlie matters.","key":"claim","kind":"text","label":"Claim","line":6,"list":false,"raw":"Charlie matters.","required":true,"state":"set","value":"Charlie matters."},{"display":"Fold","key":"role","kind":"choices","label":"Role","line":7,"list":false,"raw":"fold","required":false,"state":"set","value":"fold"},{"display":"Alpha","key":"host","kind":"link","label":"Host","line":8,"list":false,"raw":"[[beats/alpha|Alpha]]","required":false,"state":"set","value":"[[beats/alpha|Alpha]]"},{"display":"20","key":"order","kind":"number","label":"Order","line":9,"list":false,"raw":20,"required":false,"state":"set","value":20.0},{"display":null,"key":"tags","kind":"text","label":"Tags","line":null,"list":true,"raw":null,"required":false,"state":"none","value":null}],"schema_fingerprint":"sha256:bf7763b4c3113635bdc34da55cb2d9ad975ca23875ca9f8ad7b8d5a783ab36d7","stem":"charlie","title":"Charlie","walk":{"group":{"count":2,"field":"status","index":2,"label":"Placed","position":1,"size":2,"value":"placed"},"next":{"path":"beats/delta.md","stem":"delta","title":"Delta"},"next_group":{"head":{"path":"beats/alpha.md","stem":"alpha","title":"Alpha"},"label":"To write","value":"to_write","wraps":true},"position":4,"prev":{"path":"beats/messy.md","stem":"messy","title":"Messy"},"prev_group":{"head":{"path":"beats/alpha.md","stem":"alpha","title":"Alpha"},"label":"To write","value":"to_write","wraps":false},"reason":null,"state":"current","total":5}},"schema_version":1,"stem":"charlie","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat charlie -i -
+< {"schema_version":1,"expect":"sha256:726c15f994eefa9b657d359b01e08237f78ba9f03f035df67bd828afb1f31afe","ops":[{"op":"field.set","field":"status","value":"placed"}]}
+exit 2
+--- stdout
+--- stderr
+bob records update: record beats/charlie.md changed on disk after the envelope was read; nothing was written
+  hint: re-read with `bob records show TYPE STEM -f json` and retry with the new fingerprint
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"changed":[],"changes":[],"command":"update","consequence":"no-op: the envelope carries no operations","dry_run":false,"error":null,"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"markdown":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"To write","key":"status","label":"Status","source":null,"state":"set","value":"to_write"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"source":"album","stem":"messy","type":"beat","walk_files":[],"warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"status","value":"to_write"}]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"changed":[],"changes":[],"command":"update","consequence":"no changes: the record already matches","dry_run":false,"error":null,"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"markdown":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"To write","key":"status","label":"Status","source":null,"state":"set","value":"to_write"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"source":"album","stem":"messy","type":"beat","walk_files":[],"warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"status","value":"someday"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"record_invalid_value","field":"status","hint":null,"message":"expected one of to_write, placed, cut"},"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"ok":false,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":null,"key":"status","label":"Status","source":null,"state":"invalid","value":null},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"statsu","value":"cut"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"record_unknown_field","field":"statsu","hint":"did you mean `status`?","message":"`statsu` is not a Beat field; fields: status, claim, role, host, order, tags"},"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"ok":false,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"To write","key":"status","label":"Status","source":null,"state":"set","value":"to_write"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"order","value":"soon"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"record_invalid_value","field":"order","hint":null,"message":"expected a finite integer or decimal number"},"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"ok":false,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"To write","key":"status","label":"Status","source":null,"state":"set","value":"to_write"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":null,"key":"order","label":"Order","source":null,"state":"invalid","value":null},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"tags","value":"one"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_wrong_type","field":null,"hint":null,"message":"op 0 [envelope_wrong_type]: list field \"tags\" needs a string array"},"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"beats/messy.md","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"host","value":""}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_empty_value","field":"host","hint":"replace with {\"op\":\"field.unset\",\"field\":\"host\"}","message":"op 0 [envelope_empty_value]: field \"host\" has an empty string value; use field.unset to clear it"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.unset","field":"claim"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"record_required_empty","field":"claim","hint":null,"message":"field `claim` is required"},"fingerprint_after":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"To write","value":"to_write"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[],"ok":false,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"To write","key":"status","label":"Status","source":null,"state":"set","value":"to_write"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":null,"key":"claim","label":"Claim","source":null,"state":"missing","value":null},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.unset","field":"host"},{"op":"field.set","field":"host","value":"[[x]]"}]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_duplicate_field","field":null,"hint":null,"message":"op 1 [envelope_duplicate_field]: field \"host\" appears in more than one op; each field may appear at most once"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[{"op":"field.set","field":"status","value":"cut"}]}
+exit 0
+--- stdout
+{"album":{"breadcrumb":["body","Beats"],"owner":"body","stem":"beats","title":"Beats"},"album_index":{"after":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 2 to write · 2 placed · 1 cut\n>\n> - **To write** · 2\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n> - **Placed** · 2\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/delta|Delta]] — Anchor\n> - **Cut** · 1\n>   - [[beats/messy|Messy]] — Fold\n","before":"---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Beats of one long post.\nemoji: \"📇\"\nwalk_by: status\nrecord:\n  noun: beat\n  label: Beat\n  dated_notes: true\n  fields:\n    status:\n      required: true\n      values:\n        to_write: \"To write\"\n        placed: \"Placed\"\n        cut: \"Cut\"\n    claim:\n      required: true\n    role:\n      values:\n        anchor: \"Anchor\"\n        fold: \"Fold\"\n    host: {values: link}\n    order: {values: number}\n    tags: {list: true}\n---\n\n# Beats\n\n## Records\n\n> [!records] 5 beats · 3 to write · 2 placed\n>\n> - **To write** · 3\n>   - [[beats/alpha|Alpha]] — Anchor\n>   - [[beats/bravo|Bravo]] — Fold\n>   - [[beats/messy|Messy]] — Fold\n> - **Placed** · 2\n>   - [[beats/charlie|Charlie]] — Fold\n>   - [[beats/delta|Delta]] — Anchor\n","path":"beats.md","state":"stale"},"changed":["status"],"changes":[{"after_display":"Cut","before_display":"To write","key":"status","label":"Status"}],"command":"update","consequence":"Status: To write → Cut; moves to the Cut group","dry_run":false,"error":null,"fingerprint_after":"sha256:2ca3be7eeae7f8c22c5f757c6d30a50a5fdeae919a1881a26e1ee535563f072c","fingerprint_before":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","group_after":{"field":"status","label":"Cut","value":"cut"},"group_before":{"field":"status","label":"To write","value":"to_write"},"inverse_ops":[{"field":"status","op":"field.set","value":"to_write"}],"markdown":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: cut # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","ok":true,"path":"beats/messy.md","properties":[{"before":"to_write","before_display":"To write","display":"Cut","key":"status","label":"Status","source":"typed","state":"set","value":"cut"},{"before":"Messy — still exact.","before_display":"Messy — still exact.","display":"Messy — still exact.","key":"claim","label":"Claim","source":null,"state":"set","value":"Messy — still exact."},{"before":"fold","before_display":"Fold","display":"Fold","key":"role","label":"Role","source":null,"state":"set","value":"fold"},{"before":"[[beats/alpha|Alpha]]","before_display":"Alpha","display":"Alpha","key":"host","label":"Host","source":null,"state":"set","value":"[[beats/alpha|Alpha]]"},{"before":30.0,"before_display":"30","display":"30","key":"order","label":"Order","source":null,"state":"set","value":30.0},{"before":["one, two","three"],"before_display":"one, two, three","display":"one, two, three","key":"tags","label":"Tags","source":null,"state":"set","value":["one, two","three"]}],"schema_version":1,"source":"album","stem":"messy","type":"beat","walk_files":[{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Alpha\"\nstatus: to_write\nclaim: Alpha matters.\nrole: anchor\norder: 10\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/alpha.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Bravo\"\nstatus: to_write\nclaim: Bravo matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 15\n---\n\n[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n- *2026-10-07 13:40* — Moved.\n","path":"beats/bravo.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: placed\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Charlie\"\nstatus: placed\nclaim: Charlie matters.\nrole: fold\nhost: \"[[beats/alpha|Alpha]]\"\norder: 20\n---\n\n[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/charlie.md"},{"after":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: \"Delta\"\nstatus: placed\nclaim: Delta matters.\nrole: anchor\norder: 20\n---\n\n[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/delta.md"},{"after":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: cut # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","before":"---\n# kept by hand\norder:   30.0   # third\n\ntags:\n  - 'one, two'\n  # why three\n  - three\nhost: '[[beats/alpha|Alpha]]' # the anchor\n# between\nparent: \"[[beats]]\"\ntype: \"[[record]]\"\ntitle: Messy\nstatus: \"to_write\" # triaged\nrole: 'fold'\nclaim: \"Messy \\u2014 still exact.\"\n---\n\n[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]\n\n## Notes\n\n- *2026-10-01 09:00* — Seeded.\n","path":"beats/messy.md"}],"warnings":[]}
+--- stderr
+
+$ bob records update beat mesy -i - -f json
+< {"schema_version":1,"expect":"sha256:7f7536491a76181e87ff2d8f1cb5470023306051be9a44c71dbcf4e08c09de58","ops":[]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"record_not_found","field":null,"hint":null,"message":"record `mesy` does not exist in beats; did you mean `@beats/messy`?"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"mesy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":1,"ops":[]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_missing_key","field":null,"hint":null,"message":"[envelope_missing_key]: envelope requires expect"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {"schema_version":2,"ops":[]}
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_unknown_version","field":null,"hint":null,"message":"[envelope_unknown_version]: unsupported schema_version 2; expected 1"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+$ bob records update beat messy -i - -f json
+< {
+exit 2
+--- stdout
+{"changed":[],"changes":[],"command":"update","consequence":"","dry_run":false,"error":{"code":"envelope_malformed","field":null,"hint":null,"message":"[envelope_malformed]: malformed JSON envelope: EOF while parsing an object at line 1 column 1"},"fingerprint_after":"","fingerprint_before":"","group_after":null,"group_before":null,"inverse_ops":[],"ok":false,"path":"","properties":[],"schema_version":1,"stem":"messy","type":"beat","warnings":[]}
+--- stderr
+
+=== beats.md
+---
+type: [[album]]
+parent: "[[body]]"
+summary: Beats of one long post.
+emoji: "📇"
+walk_by: status
+record:
+  noun: beat
+  label: Beat
+  dated_notes: true
+  fields:
+    status:
+      required: true
+      values:
+        to_write: "To write"
+        placed: "Placed"
+        cut: "Cut"
+    claim:
+      required: true
+    role:
+      values:
+        anchor: "Anchor"
+        fold: "Fold"
+    host: {values: link}
+    order: {values: number}
+    tags: {list: true}
+---
+
+# Beats
+
+## Records
+
+> [!records] 5 beats · 2 to write · 2 placed · 1 cut
+>
+> - **To write** · 2
+>   - [[beats/alpha|Alpha]] — Anchor
+>   - [[beats/bravo|Bravo]] — Fold
+> - **Placed** · 2
+>   - [[beats/charlie|Charlie]] — Fold
+>   - [[beats/delta|Delta]] — Anchor
+> - **Cut** · 1
+>   - [[beats/messy|Messy]] — Fold
+=== beats/alpha.md
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Alpha"
+status: to_write
+claim: Alpha matters.
+role: anchor
+order: 10
+---
+
+[[beats/messy|‹ Messy]] · [[beats|↑ Beats]] · [[beats/bravo|Bravo ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+=== beats/bravo.md
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Bravo"
+status: to_write
+claim: Bravo matters.
+role: fold
+host: "[[beats/alpha|Alpha]]"
+order: 15
+---
+
+[[beats/alpha|‹ Alpha]] · [[beats|↑ Beats]] · [[beats/charlie|Charlie ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+- *2026-10-07 13:40* — Moved.
+=== beats/charlie.md
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Charlie"
+status: placed
+claim: Charlie matters.
+role: fold
+host: "[[beats/alpha|Alpha]]"
+order: 20
+---
+
+[[beats/bravo|‹ Bravo]] · [[beats|↑ Beats]] · [[beats/delta|Delta ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+=== beats/delta.md
+---
+parent: "[[beats]]"
+type: "[[record]]"
+title: "Delta"
+status: placed
+claim: Delta matters.
+role: anchor
+order: 20
+---
+
+[[beats/charlie|‹ Charlie]] · [[beats|↑ Beats]] · [[beats/messy|Messy ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.
+=== beats/messy.md
+---
+# kept by hand
+order:   30.0   # third
+
+tags:
+  - 'one, two'
+  # why three
+  - three
+host: '[[beats/alpha|Alpha]]' # the anchor
+# between
+parent: "[[beats]]"
+type: "[[record]]"
+title: Messy
+status: cut # triaged
+role: 'fold'
+claim: "Messy \u2014 still exact."
+---
+
+[[beats/delta|‹ Delta]] · [[beats|↑ Beats]] · [[beats/alpha|Alpha ›]]
+
+## Notes
+
+- *2026-10-01 09:00* — Seeded.

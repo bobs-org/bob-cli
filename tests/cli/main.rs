@@ -43,6 +43,7 @@ mod props;
 mod prose;
 mod ready;
 mod records;
+mod records_batch;
 mod ref_library;
 mod relations;
 mod relations_rename;

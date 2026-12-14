@@ -212,6 +212,7 @@ impl SyncReport {
                 "album_choice_descriptions_v1",
                 "album_field_descriptions_v1",
                 "album_track_numbers_v1",
+                "record_batch_v1",
             ],
             "changed": self.changes.iter().map(|change| change.path.clone()).collect::<Vec<_>>(),
             "changes": self.changes.iter().map(|change| {

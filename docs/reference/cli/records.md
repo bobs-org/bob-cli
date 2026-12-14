@@ -241,16 +241,16 @@ See docs/records.md for the Notes rule and lifecycle.
 Update one existing Record Note in place
 
 ```text title="bob records update --help"
-Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. --dry-run prints the exact Markdown without writing.
+Resolve an existing record by TYPE and STEM, then edit only the supplied YAML value spans and append notes with repeated --note arguments. TYPE accepts a noun or album stem. Field-only and note-only updates work without repeating required creation fields. With -i FILE, apply a guarded JSON envelope of field.set/field.unset ops against an expect fingerprint instead of --set and --note. An envelope guarded by expect_records updates several records of one album in a single all-or-nothing write; STEM is optional when every op names its own stem. --dry-run prints the exact Markdown without writing.
 
-Usage: bob records update [OPTIONS] <TYPE> <STEM>
+Usage: bob records update [OPTIONS] <TYPE> [STEM]
 
 Arguments:
   <TYPE>
           Record noun or album stem
 
-  <STEM>
-          Existing filename stem of the record note
+  [STEM]
+          Existing filename stem of the record note; optional with -i when every op names a stem
 
 Options:
   -b, --bob-dir <PATH>
@@ -286,6 +286,7 @@ Examples:
   bob records update restaurant ninja_sushi -s location= -d
   bob records update podcast talk_python -n 'Listened to the async episode' -d -f json
   bob records update eat ninja_sushi -i envelope.json -f json
+  bob records update eat -i several.json -d
 
 See docs/records.md for update semantics, the guarded envelope, optional clearing, and failure behavior.
 ```

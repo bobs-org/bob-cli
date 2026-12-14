@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, ops::Range};
 
 use chrono::NaiveDate;
 
@@ -427,6 +427,26 @@ fn split_preserving_ends(text: &str) -> Vec<SplitLine> {
         });
     }
     lines
+}
+
+/// Byte range between a note's two `---` lines, by the same delimiter rule
+/// [`apply_record_update`] edits under. `None` when either is missing.
+pub(crate) fn frontmatter_range(markdown: &str) -> Option<Range<usize>> {
+    let mut lines = markdown.split_inclusive('\n');
+    let content = |line: &str| {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        line.strip_suffix('\r').unwrap_or(line) == "---"
+    };
+    let opening = lines.next().filter(|line| content(line))?;
+    let start = opening.len();
+    let mut end = start;
+    for line in lines {
+        if content(line) {
+            return Some(start..end);
+        }
+        end += line.len();
+    }
+    None
 }
 
 fn detect_newline(original: &str) -> &'static str {

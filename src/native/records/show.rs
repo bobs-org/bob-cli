@@ -737,7 +737,7 @@ fn yaml_string(mapping: &serde_yaml::Mapping, key: &str) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-fn record_outside_folder(
+pub(super) fn record_outside_folder(
     vault: &Path,
     dir: &str,
     stem: &str,

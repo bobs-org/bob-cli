@@ -1332,6 +1332,68 @@ pub(crate) fn plan_update(
     })
 }
 
+/// Plan an undo that puts one record's earlier frontmatter back byte for
+/// byte. `named` lists the fields the caller's ops cover; any other key that
+/// would change refuses, so restored bytes can only change what the ops say.
+///
+/// The returned plan reads like an ordinary update: currents come from
+/// `original`, effective values from the restored note. A value the schema
+/// refuses today may still return, because the note held it before.
+pub(crate) fn plan_restore(
+    target: &ResolvedUpdateTarget,
+    original: &str,
+    prior_frontmatter: &str,
+    named: &[&str],
+    now: NaiveDateTime,
+) -> Result<RecordUpdatePlan, String> {
+    let range = super::render::frontmatter_range(original)
+        .ok_or("the note has no frontmatter to restore")?;
+    let mut restored = original.to_owned();
+    restored.replace_range(range, prior_frontmatter);
+    if super::render::frontmatter_range(&restored)
+        .is_none_or(|range| &restored[range] != prior_frontmatter)
+    {
+        return Err("the prior frontmatter is not one closed block".to_owned());
+    }
+    let read = |markdown: &str| {
+        plan_update(PlanUpdateRequest {
+            target,
+            original: markdown,
+            fields: &[],
+            notes: &[],
+            now,
+            agent: None,
+        })
+        .map_err(|error| error.message)
+    };
+    let before = read(original)?;
+    let mut plan = read(&restored)?;
+    let mapping = |markdown: &str| {
+        parse_update_snapshot(markdown).mapping.unwrap_or_default()
+    };
+    let (old, new) = (mapping(original), mapping(&restored));
+    let differs = |key: &serde_yaml::Value| old.get(key) != new.get(key);
+    if let Some(key) = old.keys().chain(new.keys()).find(|key| {
+        differs(key) && !key.as_str().is_some_and(|key| named.contains(&key))
+    }) {
+        return Err(format!(
+            "the prior frontmatter also changes {}, which no op names",
+            key.as_str().unwrap_or("a key that is not text"),
+        ));
+    }
+    for (property, current) in plan.properties.iter_mut().zip(before.properties)
+    {
+        property.current = current.current;
+        property.current_display = current.current_display;
+        if differs(&serde_yaml::Value::String(property.key.clone())) {
+            property.source = Some(RecordPropertySource::Typed);
+            plan.changed.push(property.key.clone());
+        }
+    }
+    plan.original = original.to_owned();
+    Ok(plan)
+}
+
 #[derive(Debug, Clone, Default)]
 struct UpdateSnapshot {
     mapping: Option<serde_yaml::Mapping>,
