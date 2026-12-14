@@ -402,6 +402,7 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose` or `bob prose list` | List prose-note sections, words, TODO stubs, findings, and state. |
 | `bob prose adopt NOTE` | Preview adding the marker and formatting. |
 | `bob prose adopt -S SUMMARY -w NOTE` | Write adoption with a required one-line summary. |
+| `bob prose cues NOTE` | Show the [beats an album feeds the note](#beats-from-an-album), in story order. |
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
 | `bob prose outline NOTE` | Show the section outline and word counts. |
@@ -429,6 +430,9 @@ summary. Preview and `--stdin` never refuse for a missing summary: they carry th
 never edits its summary. Adoption preview includes a diff, `Numbers replaced`,
 findings, and a write hint.
 
+`cues` options: `-b`, `-f`, and `-s, --section SECTION` (only that section and its
+subsections).
+
 `extract` options: `-b, --bob-dir PATH`; `-e, --expect FINGERPRINT` (refuse with
 `plan-changed` when the replanned fingerprint differs; write nothing);
 `-f, --format human|json`; `-l, --line N` (extract the section containing line N);
@@ -454,6 +458,7 @@ Exit codes:
 | --- | --- | --- | --- |
 | `format` | Success, including no changes. | `--check` found at least one changed prose note. | Usage error, refusal, or formatting/write error. |
 | `adopt` | Adoption succeeded or the note was already a prose note. | — | Usage error, refusal, or formatting/write error. |
+| `cues` | The plan was printed. | The plan was printed, but a record of the album can't be read. | Usage/resolution error, no album feeds the note, its binding is held, or no section matches. |
 | `list`, `outline` | Success. | — | Usage/resolution error. |
 
 Human format output is silent when no work is needed, except a section-number toggle
@@ -462,6 +467,48 @@ warnings and info findings use distinct prefixes. `--check` prints which notes n
 formatting. The list header uses `~` for the home directory, and singular/plural wording
 follows the counts. Nightly runs the report-only `format -a -c` check after task archive;
 it marks the step passed unless bob exits 2 or higher.
+
+### Beats from an album
+
+A [prose album](records.md#prose-albums) names the one note it feeds.
+`bob prose cues NOTE` finds that album and prints its
+[beat plan](records.md#the-beat-plan), from the note's side. It writes nothing.
+
+```text
+Beats · Why I Built It · 2 of 4 placed
+  fed by 📇 Zettel · z.md
+
+✓ 1. What is it?  1/1
+✓   ⚓ What a Harness Is — define it
+
+  2. The Parts
+
+    2.1 Memory  1/3
+      ⚓ Memory Webs — open on an agent guessing at a word
+         A glossary agents can query beats one they must remember.
+         📎 Audited Reads — one clause on why reads are logged
+✓        📎 One File Is Not Enough — the before picture
+
+Parked · 🌱 1 seed · ✂️ 3 cut
+```
+
+- **Sections** show the heading as it reads in the note and `placed/active` for their
+  own beats. A section the note has no heading for yet shows its label and says so.
+- **Beats** show their title and cue. An open anchor (⚓) adds its lead; its folds (📎)
+  sit under it. Cues wrap and are never cut; leads are cut to `$COLUMNS`, or 100.
+- **Ticks** in the left margin mark placed beats and finished sections, which are dim.
+- **Parked** counts records outside this draft. **To fix** lists every problem with its
+  fix, and the first line counts them.
+
+`-s SECTION` takes the section's number in the note (`2.1`), the words of its heading
+or label, its choice key, or `preamble`. It keeps that section, its subsections, the
+records parked there, and their problems, and the counts cover only those. When nothing
+matches, bob names the near sections.
+
+`-f json` prints the [`prose` object](records.md#the-prose-object) from
+`bob albums list -f json`, narrowed the same way by `-s`. A held binding prints its four
+keys, and the reasons go to stderr. A note no album feeds prints no JSON; stderr shows
+the YAML that binds it.
 
 ## JSON: ArticlePlan v1
 

@@ -12,7 +12,7 @@ use super::{
     },
     index::{self, IndexState},
     prose_binding::ProseBlock,
-    prose_report,
+    prose_report::{self, ProseProjection},
     registry::{AlbumEntry, AlbumRegistry, DiscoveryHealth},
     tracks_sync::{self, AlbumTracksReport, TrackPlan},
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
@@ -256,6 +256,12 @@ pub(crate) struct AlbumProjection {
     pub(crate) index_plan: index::IndexPlan,
     pub(crate) walk_edits: Vec<FileEdit>,
     pub(crate) track_plan: TrackPlan,
+    /// What `entry.prose` was built from, for a reader that needs part of
+    /// the plan.
+    pub(crate) prose: Option<ProseProjection>,
+    /// Record path to the fingerprint a guarded update expects. Filled only
+    /// for a bound album.
+    pub(crate) fingerprints: HashMap<String, String>,
     pub(crate) io_errors: Vec<String>,
 }
 
@@ -631,18 +637,24 @@ pub(crate) fn project_album_from_folder(
             declaration.prose.as_ref(),
         )
     });
-    let prose = prose.map(|prose| {
-        prose.to_json(&|path| {
-            let schema_fingerprint = schema_fingerprint.as_deref()?;
-            let text = member_texts.get(path)?;
-            Some(match parse_frontmatter_mapping(text) {
-                Some(mapping) => {
-                    record_fingerprint(&mapping, schema_fingerprint)
-                }
-                None => empty_record_fingerprint(schema_fingerprint),
+    let fingerprints = match (&prose, &schema_fingerprint) {
+        (Some(_), Some(schema_fingerprint)) => member_texts
+            .iter()
+            .map(|(path, text)| {
+                let fingerprint = match parse_frontmatter_mapping(text) {
+                    Some(mapping) => {
+                        record_fingerprint(&mapping, schema_fingerprint)
+                    }
+                    None => empty_record_fingerprint(schema_fingerprint),
+                };
+                (path.clone(), fingerprint)
             })
-        })
-    });
+            .collect(),
+        _ => HashMap::new(),
+    };
+    let prose_json = prose
+        .as_ref()
+        .map(|prose| prose.to_json(&|path| fingerprints.get(path).cloned()));
     let singular = declaration
         .plural
         .as_ref()
@@ -679,12 +691,14 @@ pub(crate) fn project_album_from_folder(
             index: plan.state,
             walk: walk_report,
             tracks: track_plan.report.clone(),
-            prose,
+            prose: prose_json,
             issues,
         },
         index_plan: plan,
         walk_edits: walk_plan.edits,
         track_plan,
+        prose,
+        fingerprints,
         io_errors,
     }
 }

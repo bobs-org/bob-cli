@@ -11,13 +11,14 @@ Format, inspect, extract, and inline prose notes
 ```text title="bob prose --help"
 Format, inspect, extract, and inline prose notes (frontmatter type: "[[prose]]").
 
-Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. Bare `bob prose` runs the read-only `list` command.
+Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. `cues` shows the beats an album feeds a note, in story order. Bare `bob prose` runs the read-only `list` command.
 
 Usage: bob prose [OPTIONS]
        bob prose <COMMAND>
 
 Commands:
   adopt    Mark a note as a prose note; preview unless --write
+  cues     Show the beats an album feeds a prose note, in story order
   extract  Move a section into a new prose note, leaving a link stub
   format   Number sections and tidy layout in prose notes
   inline   Fold a prose note back into its parent section
@@ -41,6 +42,7 @@ Options:
 Examples:
   bob prose                                      List prose notes
   bob prose adopt blog                          Preview adopting a note
+  bob prose cues blog                           Beats its album feeds it, in order
   bob prose extract job_2026 -s "Why I left Google?"  Preview extracting a section
   bob prose inline job_2026_why_i_left_google    Preview inlining it
   bob prose format blog                         Format one prose note

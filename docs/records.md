@@ -1091,6 +1091,9 @@ A record with a problem is never dropped. It falls to `loose`, `unsectioned`, or
 `placed` out of `active`, per section and overall; a section counts its own beats,
 not its subsections'.
 
+[`bob prose cues NOTE`](prose.md#beats-from-an-album) prints the plan of the
+album bound to a note.
+
 ### Heading alignment
 
 Bob compares each section choice's label with the note's headings by words only:
@@ -1138,6 +1141,8 @@ the `prose_albums_v1` capability:
 - `unsectioned[]`, `parked: {seed, later, cut, other}`, and `attention[]` with
   `code`, `stem`, `field`, `message`, and `fix`. These codes are the finding codes
   without `album_`.
+
+`bob prose cues NOTE -f json` prints this object alone.
 
 A beat row has `stem`, `path`, `title`, `status`, `role`, `order`, `cue` (the
 placement), `lead`, and `fingerprint`. `lead` is the album's featured text: its

@@ -14,7 +14,7 @@ use clap::{
 };
 
 use super::{
-    adopt, format, format_with_section_numbers, inbound, render, vault,
+    adopt, cues, format, format_with_section_numbers, inbound, render, vault,
     ProseContext, ProseStatus,
 };
 use crate::native::{env as bob_env, style::Styler};
@@ -38,6 +38,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 
     match matches.subcommand() {
         Some(("adopt", sub_matches)) => run_adopt(sub_matches),
+        Some(("cues", sub_matches)) => run_cues(sub_matches),
         Some(("extract", sub_matches)) => {
             super::convert::extract::run_extract(sub_matches)
         }
@@ -64,17 +65,19 @@ pub(crate) fn build_cli() -> ClapCommand {
              notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) \
              and layout; formatting never changes a word. `extract` moves an authored \
              heading section into a prose note, and `inline` folds it back through its \
-             unique link stub. Both preview before writing. Bare `bob prose` runs the \
+             unique link stub. Both preview before writing. `cues` shows the beats an album \
+             feeds a note, in story order. Bare `bob prose` runs the \
              read-only `list` command.",
         )
         .after_help(
-            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n\nSee docs/prose.md for the rules and JSON contract.",
+            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n\nSee docs/prose.md for the rules and JSON contract.",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
         .args_conflicts_with_subcommands(true)
         .subcommand_required(false)
         .subcommand(adopt_command())
+        .subcommand(cues_command())
         .subcommand(extract_command())
         .subcommand(format_command())
         .subcommand(inline_command())
@@ -103,6 +106,26 @@ fn adopt_command() -> ClapCommand {
             false,
             "Vault-relative Markdown path or unique note stem",
         ))
+}
+
+fn cues_command() -> ClapCommand {
+    ClapCommand::new("cues")
+        .about("Show the beats an album feeds a prose note, in story order")
+        .long_about(
+            "Show the plan of the prose album bound to NOTE: each section as its heading \
+             reads in the note, its anchors (⚓) with their lead, and its folds (📎) with \
+             their cue. Placed beats are ticked and dim. Records outside this draft are \
+             counted on the Parked line, and every problem is listed with its fix. \
+             -s/--section narrows all of it to one section and its subsections. \
+             This command is read-only.",
+        )
+        .after_help(
+            "Examples:\n  bob prose cues blog\n  bob prose cues blog -s 3.2\n  bob prose cues blog -s memory -f json\n\nJSON is the same object as `albums[].prose` in `bob albums list -f json`.\nSee docs/records.md#prose-albums for how an album is bound to a note.\n\nExit codes:\n  0 plan printed\n  1 plan printed, but a record of the album can't be read\n  2 no album feeds NOTE, its binding is held, or no section matches",
+        )
+        .arg(bob_dir_arg())
+        .arg(format_arg())
+        .arg(cues_section_arg())
+        .arg(note_arg(false))
 }
 
 fn extract_command() -> ClapCommand {
@@ -320,6 +343,15 @@ fn section_arg() -> Arg {
         .help("Heading identity or nested Parent#Child path to extract")
 }
 
+fn cues_section_arg() -> Arg {
+    Arg::new("section")
+        .short('s')
+        .long("section")
+        .value_name("SECTION")
+        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+        .help("Only this section and its subsections: its number in the note, heading words, or choice key")
+}
+
 fn summary_arg() -> Arg {
     Arg::new("summary")
         .short('S')
@@ -489,6 +521,17 @@ fn run_adopt(matches: &ArgMatches) -> i32 {
     } else {
         0
     }
+}
+
+fn run_cues(matches: &ArgMatches) -> i32 {
+    cues::run(
+        &bob_dir_from_matches(matches),
+        matches
+            .get_one::<String>("note")
+            .expect("cues requires NOTE"),
+        matches.get_one::<String>("section").map(String::as_str),
+        output_format(matches) == OutputFormat::Json,
+    )
 }
 
 fn run_format(matches: &ArgMatches) -> i32 {

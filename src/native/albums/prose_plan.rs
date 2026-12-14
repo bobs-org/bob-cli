@@ -11,7 +11,7 @@
 
 use std::{
     cmp::Ordering,
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
 };
 
 use super::{
@@ -119,6 +119,12 @@ pub(crate) struct Beat {
     pub(crate) cue: Option<String>,
     /// The album's featured text for this record.
     pub(crate) lead: Option<String>,
+}
+
+impl Beat {
+    pub(crate) fn is_placed(&self) -> bool {
+        Stage::parse(self.status.as_deref()) == Stage::Active { placed: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -268,6 +274,46 @@ impl ProsePlan {
             .chain(&self.parked.later)
             .chain(&self.parked.cut)
             .chain(&self.parked.other)
+    }
+
+    /// The part of the plan under one section: it, its subsections, and the
+    /// records parked there. Counts and notices cover only what is left.
+    pub(crate) fn narrowed(mut self, index: usize) -> Self {
+        let depth = self.sections[index].depth;
+        self.sections.drain(..index);
+        let length = self
+            .sections
+            .iter()
+            .skip(1)
+            .take_while(|section| section.depth > depth)
+            .count();
+        self.sections.truncate(length + 1);
+        self.unsectioned.clear();
+        let sections = &self.sections;
+        let parked = &mut self.parked;
+        for beats in [
+            &mut parked.seed,
+            &mut parked.later,
+            &mut parked.cut,
+            &mut parked.other,
+        ] {
+            beats.retain(|beat| {
+                sections.iter().any(|section| {
+                    beat.section.as_ref() == Some(&section.value)
+                })
+            });
+        }
+        self.counts = BeatCounts {
+            placed: sections.iter().map(|section| section.counts.placed).sum(),
+            active: sections.iter().map(|section| section.counts.active).sum(),
+        };
+        let listed = self
+            .beats()
+            .map(|beat| beat.path.clone())
+            .collect::<HashSet<_>>();
+        self.attention
+            .retain(|notice| listed.contains(&notice.path));
+        self
     }
 }
 
@@ -1107,6 +1153,54 @@ record:
         assert_eq!(cut.role, Some(Role::Fold));
         assert_eq!(cut.host.as_deref(), Some("host"));
         assert_eq!(cut.order, Some(30.0));
+    }
+
+    #[test]
+    fn narrowing_keeps_one_section_with_its_subsections() {
+        let at = |stem, status, role, section| {
+            record(
+                stem,
+                &[("status", status), ("role", role), ("section", section)],
+            )
+        };
+        let whole = plan(&[
+            at("opening", "placed", "fold", "intro"),
+            at("umbrella", "to_write", "anchor", "parts"),
+            at("webs", "placed", "anchor", "memory"),
+            at("roleless", "to_write", "", "memory"),
+            at("elsewhere", "to_write", "", "close"),
+            at("cut_here", "cut", "fold", "memory"),
+            at("cut_there", "cut", "fold", "close"),
+            at("homeless", "to_write", "anchor", ""),
+            at("cut_homeless", "cut", "anchor", ""),
+        ]);
+        let index = |value: &str| {
+            whole
+                .sections
+                .iter()
+                .position(|section| section.value == value)
+                .expect("section")
+        };
+
+        let parts = whole.clone().narrowed(index("parts"));
+        assert_eq!(
+            stems(parts.beats()),
+            ["umbrella", "webs", "roleless", "cut_here"]
+        );
+        assert_eq!(codes(&parts), [("roleless", "prose_role_required")]);
+        assert_eq!(
+            parts.counts,
+            BeatCounts {
+                placed: 1,
+                active: 3
+            }
+        );
+
+        let memory = whole.clone().narrowed(index("memory"));
+        assert_eq!(stems(memory.beats()), ["webs", "roleless", "cut_here"]);
+        let close = whole.clone().narrowed(index("close"));
+        assert_eq!(stems(close.beats()), ["elsewhere", "cut_there"]);
+        assert_eq!(close.sections.len(), 1);
     }
 
     #[test]

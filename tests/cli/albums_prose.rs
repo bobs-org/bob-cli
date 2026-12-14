@@ -366,5 +366,218 @@ fn reporting_never_writes_the_bound_note() {
     vault.check();
     vault.records_check();
     vault.bob(&["albums", "sync", "-d"]);
+    vault.bob(&["prose", "cues", "post"]);
     assert_eq!(read(&post), before);
+}
+
+impl Vault {
+    /// `bob prose cues ARGS` as `(exit code, stdout, stderr)`.
+    fn cues(&self, args: &[&str]) -> (i32, String, String) {
+        let output = self.bob(&[&["prose", "cues"], args].concat());
+        (
+            output.status.code().expect("exit code"),
+            String::from_utf8(output.stdout).expect("stdout"),
+            String::from_utf8(output.stderr).expect("stderr"),
+        )
+    }
+}
+
+#[test]
+fn cues_prints_the_story_with_leads_cues_and_ticks() {
+    let vault = Vault::new("prose-cues-human");
+    vault.record("core", "placed", "anchor", "what", "placement: define it\n");
+    vault.record(
+        "lost",
+        "to_write",
+        "fold",
+        "memory",
+        "host: \"[[elsewhere/webs]]\"\nplacement: one long cue that keeps every one of its words, because it is the line the author writes from\n",
+    );
+    vault.record("seeded", "seed", "", "what", "");
+    let (code, page, errors) = vault.cues(&["post"]);
+    assert_eq!((code, errors.as_str()), (0, ""));
+    assert_eq!(
+        page,
+        "\
+Beats · Why I Built It · 2 of 5 placed · 1 to fix
+  fed by Zettel · z.md
+
+  🪝 Intro · before the first heading  0/1
+    📎 opening
+
+✓ 1. What is it?  1/1
+✓   ⚓ core — define it
+
+  2. The Parts
+
+    2.1 Memory  1/3
+      ⚓ webs
+         About webs.
+✓        📎 audits — one clause on logging
+      📎 lost — one long cue that keeps every one of its words, because it is the line the author
+         writes from
+
+  🏁 Conclusion · no heading yet
+
+Parked · 🌱 1 seed · ✂️ 1 cut
+
+To fix
+  ! “lost” names host [[elsewhere/webs]], which isn't in this album; pick an anchor from its own
+    section
+"
+    );
+
+    let colored = bob_command()
+        .args(["prose", "cues", "post", "-s", "memory"])
+        .env("BOB_DIR", &vault.path)
+        .env_remove("NO_COLOR")
+        .env("CLICOLOR_FORCE", "1")
+        .output()
+        .expect("run bob");
+    let colored = String::from_utf8(colored.stdout).expect("stdout");
+    // Open headings are bright, and a placed beat dims to one line.
+    assert!(
+        colored.contains("\u{1b}[36;1m2.1 Memory\u{1b}[0m"),
+        "{colored}"
+    );
+    assert!(
+        colored.contains(
+            "\u{1b}[32;1m✓\u{1b}[0m\u{1b}[2m      📎 audits — one clause on logging\u{1b}[0m\n"
+        ),
+        "{colored}"
+    );
+}
+
+#[test]
+fn cues_json_is_the_list_object_and_sections_narrow_it() {
+    let vault = Vault::new("prose-cues-json");
+    vault.record("homeless", "to_write", "anchor", "", "");
+    vault.record("core", "placed", "anchor", "what", "");
+    vault.record("cut_core", "cut", "anchor", "what", "");
+    let whole = vault.album()["prose"].clone();
+    assert_eq!(vault.json(&["prose", "cues", "post", "-f", "json"]), whole);
+
+    let narrow = |section: &str| {
+        vault.json(&["prose", "cues", "post", "-f", "json", "-s", section])
+    };
+    // A parent brings its subsections; nothing outside it is listed.
+    let parts = narrow("2");
+    assert_eq!(
+        parts["sections"],
+        json!([whole["sections"][2], whole["sections"][3]])
+    );
+    assert_eq!(parts["counts"], json!({"placed": 1, "active": 2}));
+    assert_eq!(parts["unsectioned"], json!([]));
+    assert_eq!(parts["attention"], json!([]));
+    assert_eq!(parts["parked"]["cut"].as_array().unwrap().len(), 1);
+    assert_eq!(parts["parked"]["cut"][0]["stem"], "dropped");
+    assert_eq!(parts["note_title"], whole["note_title"]);
+
+    // A section answers to its key, its number, and its words.
+    let memory = narrow("memory");
+    assert_eq!(memory["sections"], json!([whole["sections"][3]]));
+    for name in ["2.1", "§2.1", "2.1 Memory", "🧠 MEMORY"] {
+        assert_eq!(narrow(name), memory, "{name}");
+    }
+    assert_eq!(narrow("preamble"), narrow("intro"));
+    assert_eq!(narrow("Conclusion"), narrow("close"));
+    let (_, page, _) = vault.cues(&["post", "-s", "2.1"]);
+    assert!(
+        page.starts_with(
+            "Beats · Why I Built It · 1 of 2 placed in 2.1 Memory\n"
+        ),
+        "{page}"
+    );
+}
+
+#[test]
+fn cues_names_near_sections_when_none_matches() {
+    let vault = Vault::new("prose-cues-sections");
+    let miss = |section: &str| {
+        let (code, page, errors) = vault.cues(&["post", "-s", section]);
+        assert_eq!((code, page.as_str()), (2, ""), "{section}");
+        errors
+    };
+    assert_eq!(
+        miss("memroy"),
+        "bob prose: post.md: no section \"memroy\"; near matches: memory (2.1 Memory)\n"
+    );
+    // Nothing is near, so every section is offered.
+    assert_eq!(
+        miss("9.9"),
+        "bob prose: post.md: no section \"9.9\"; choose from intro (🪝 Intro), what (1. What is it?), parts (2. The Parts), memory (2.1 Memory), close (🏁 Conclusion)\n"
+    );
+    // Two choices with one label need their keys.
+    vault.write(
+        "z.md",
+        &ALBUM.replace("close: 🏁 Conclusion", "close: 🏁 The Parts"),
+    );
+    assert_eq!(
+        miss("the parts"),
+        "bob prose: post.md: \"the parts\" names several sections; use one key: parts (2. The Parts), close (2. The Parts)\n"
+    );
+    assert_eq!(vault.cues(&["post", "-s", "parts"]).0, 0);
+}
+
+#[test]
+fn cues_says_how_to_bind_a_note_that_has_no_usable_album() {
+    let vault = Vault::new("prose-cues-unbound");
+    vault.write("drafts/other.md", POST);
+    let refused = |args: &[&str]| {
+        let (code, page, errors) = vault.cues(args);
+        assert_eq!(code, 2, "{args:?}");
+        (page, errors)
+    };
+    let bind = "bob prose: no album feeds drafts/other.md; to bind one, add this to the album note's frontmatter:\n\nprose:\n  note: \"[[drafts/other]]\"\n";
+    for format in ["human", "json"] {
+        assert_eq!(
+            refused(&["other", "-f", format]),
+            (String::new(), bind.to_owned())
+        );
+    }
+    assert_eq!(
+        refused(&["z"]).1,
+        "bob prose: z.md is an album, and it feeds post.md; run `bob prose cues post`\n"
+    );
+    assert!(refused(&["blog"]).1.contains("blog.md is not a prose note"));
+
+    // A mistyped link reads as unbound, so the album's own problem shows.
+    vault.write("z.md", &ALBUM.replace("[[post]]", "[[psot]]"));
+    let (_, errors) = refused(&["post"]);
+    assert!(errors.contains("no album feeds post.md"), "{errors}");
+    assert!(
+        errors.contains("z.md: prose.note [[psot]] doesn't exist"),
+        "{errors}"
+    );
+
+    // A held binding says why, and its JSON is still the list's object.
+    vault.write("z.md", ALBUM);
+    vault.write("y.md", &ALBUM.replace("noun: zettel", "noun: scrap"));
+    let (page, errors) = refused(&["post"]);
+    assert_eq!(page, "");
+    assert!(errors.contains("bob prose: y.md: post.md is also named by z.md"));
+    assert!(errors.contains("bob prose: z.md: post.md is also named by y.md"));
+    let (page, _) = refused(&["post", "-f", "json"]);
+    assert_eq!(
+        serde_json::from_str::<Value>(&page).expect("held JSON"),
+        vault.album()["prose"]
+    );
+}
+
+#[test]
+fn cues_reports_files_it_cannot_read() {
+    let vault = Vault::new("prose-cues-unreadable");
+    let garble = |name: &str| {
+        fs::write(vault.path.join(name), b"---\ntitle: \xff\n---\n")
+            .expect("write bad bytes");
+    };
+    garble("z/dropped.md");
+    let (code, page, errors) = vault.cues(&["post"]);
+    assert_eq!(code, 1);
+    assert!(page.contains("📎 audits"), "{page}");
+    assert!(errors.contains("z/dropped.md"), "{errors}");
+    garble("post.md");
+    let (code, page, errors) = vault.cues(&["post"]);
+    assert_eq!((code, page.as_str()), (2, ""));
+    assert!(errors.contains("post.md can't be read"), "{errors}");
 }

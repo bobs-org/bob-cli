@@ -746,6 +746,17 @@ pub(crate) const ENTRIES: &[Row] = &[
     Row {
         slots: &[("NOTE", "article-note"), ("note", "article-note")],
         ..reads(
+            "prose-cues",
+            &["prose", "cues"],
+            "Beats for a prose note",
+            &["prose", "cues", "beats", "album", "sections"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        slots: &[("NOTE", "article-note"), ("note", "article-note")],
+        ..reads(
             "articles-outline",
             &["prose", "outline"],
             "Prose note outline",

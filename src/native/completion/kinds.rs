@@ -167,6 +167,17 @@ const TABLE: &[Entry] = &[
         arg: "summary",
         kind: Kind::FreeText,
     },
+    // `bob prose cues -s` takes a number, heading words, or a choice key.
+    Entry {
+        path: &["prose", "cues"],
+        arg: "note",
+        kind: Kind::ProseNote,
+    },
+    Entry {
+        path: &["prose", "cues"],
+        arg: "section",
+        kind: Kind::FreeText,
+    },
     // `bob prose extract` / `inline`: a fingerprint from a preview and a
     // 1-based line number have no live provider.
     Entry {

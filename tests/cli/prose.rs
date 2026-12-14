@@ -444,7 +444,13 @@ fn article_help_exposes_the_cli_contract() {
     assert!(help.contains("docs/prose.md"), "{help}");
     assert_text_order(
         &help,
-        &["\n  adopt", "\n  format", "\n  list", "\n  outline"],
+        &[
+            "\n  adopt",
+            "\n  cues",
+            "\n  format",
+            "\n  list",
+            "\n  outline",
+        ],
     );
     assert_stdout_has_no_ansi(&output);
 }
