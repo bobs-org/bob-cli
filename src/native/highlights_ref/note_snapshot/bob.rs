@@ -302,6 +302,9 @@ fn apply_to_block(block: &mut Block, context: &BobTaskContext) {
             apply_to_inlines(title, context);
             apply_to_blocks(blocks, context);
         }
+        Block::FootnoteDef { content, .. } => {
+            apply_to_inlines(content, context);
+        }
         Block::Code { .. } | Block::Image { .. } => {}
     }
 }
@@ -1563,7 +1566,13 @@ mod tests {
                 | Inline::Muted(label) => out.push_str(&flat(label)),
                 Inline::Span { content, .. } => out.push_str(&flat(content)),
                 Inline::Chip(chip) => out.push_str(&flat(&chip.content)),
-                Inline::Anchor(_) | Inline::Image { .. } | Inline::Break => {}
+                Inline::FootnoteInline { content } => {
+                    out.push_str(&flat(content))
+                }
+                Inline::FootnoteRef { .. }
+                | Inline::Anchor(_)
+                | Inline::Image { .. }
+                | Inline::Break => {}
                 Inline::EmbeddedBlock(_) => {}
             }
         }

@@ -365,6 +365,9 @@ fn render_block(view: &SnapshotView, block: &Block, indent: usize) -> String {
         Block::EmptyState(content) => {
             format!("[{}]{{.muted}}", render_inlines(view, content))
         }
+        Block::FootnoteDef { label, content } => {
+            format!("[^{label}]: {}", render_inlines(view, content))
+        }
     };
     indent_lines(&rendered, indent)
 }
@@ -1050,6 +1053,14 @@ fn render_inlines(view: &SnapshotView, inlines: &[Inline]) -> String {
                 output.push_str(&render_inlines(view, content));
                 output.push_str("]{.muted}");
             }
+            Inline::FootnoteRef { label } => {
+                output.push_str(&format!("[^{label}]"));
+            }
+            Inline::FootnoteInline { content } => {
+                output.push_str("^[");
+                output.push_str(&render_inlines(view, content));
+                output.push(']');
+            }
             Inline::Break => {
                 output.push('\\');
                 output.push('\n');
@@ -1434,6 +1445,8 @@ fn plain_inlines(inlines: &[Inline]) -> String {
             Inline::Chip(chip) => plain_inlines(&chip.content),
             Inline::Image { alt, .. } => alt.clone(),
             Inline::EmbeddedBlock(block) => plain_block_label(block),
+            Inline::FootnoteRef { label } => format!("[^{label}]"),
+            Inline::FootnoteInline { content } => plain_inlines(content),
             Inline::Break => " ".to_string(),
         })
         .collect::<String>()

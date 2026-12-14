@@ -989,6 +989,13 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                 index += 1;
                 continue;
             }
+            if match_footnote_definition_line(&line.text).is_some() {
+                let (block, next) =
+                    self.parse_footnote_definition(lines, index, min_indent);
+                blocks.push(block);
+                index = next;
+                continue;
+            }
             let (block, next) = self.parse_paragraph(lines, index, min_indent);
             if next <= index {
                 // Every dispatch path must consume input. An unhandled single-line
@@ -1433,6 +1440,7 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                 || parse_task_marker(&line.text).is_some()
                 || parse_list_marker(&line.text).is_some()
                 || is_thematic_break(&line.text)
+                || match_footnote_definition_line(&line.text).is_some()
             {
                 break;
             }
@@ -1457,6 +1465,63 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
             cursor += 1;
         }
         (Block::Paragraph(inlines), cursor)
+    }
+
+    /// A `[^label]:` line plus indented continuation lines becomes one
+    /// footnote definition. Consecutive definitions stay separate blocks.
+    fn parse_footnote_definition(
+        &mut self,
+        lines: &[WorkLine],
+        index: usize,
+        min_indent: usize,
+    ) -> (Block, usize) {
+        let line = &lines[index];
+        let Some((label, first)) = match_footnote_definition_line(&line.text)
+        else {
+            return (
+                Block::Paragraph(
+                    self.parse_inlines(&line.text, Some(line.line_no)),
+                ),
+                index + 1,
+            );
+        };
+        let def_indent = line.indent_width();
+        let mut inlines = self.parse_inlines(first, Some(line.line_no));
+        let mut cursor = index + 1;
+        while cursor < lines.len() {
+            let next = &lines[cursor];
+            if next.dropped || next.is_blank() {
+                break;
+            }
+            if next.fenced
+                || next.indent_width() <= def_indent
+                || next.indent_width() < min_indent
+                || atx_heading(&next.text).is_some()
+                || is_callout_line(&next.text)
+                || parse_task_marker(&next.text).is_some()
+                || parse_list_marker(&next.text).is_some()
+                || is_thematic_break(&next.text)
+                || match_footnote_definition_line(&next.text).is_some()
+            {
+                break;
+            }
+            if !inlines.is_empty() {
+                inlines.push(Inline::Text(" ".to_string()));
+            }
+            let (visible, _) = strip_trailing_block_id(&next.text);
+            inlines.extend(
+                self.parse_inlines(visible.trim_start(), Some(next.line_no)),
+            );
+            cursor += 1;
+        }
+        merge_text_runs(&mut inlines);
+        (
+            Block::FootnoteDef {
+                label,
+                content: inlines,
+            },
+            cursor,
+        )
     }
 }
 
@@ -1556,6 +1621,10 @@ fn flatten_inlines(inlines: &[Inline]) -> String {
             Inline::Span { content, .. } => {
                 plain.push_str(&flatten_inlines(content));
             }
+            Inline::FootnoteInline { content } => {
+                plain.push_str(&flatten_inlines(content));
+            }
+            Inline::FootnoteRef { .. } => {}
             Inline::Chip(chip) => {
                 plain.push_str(&flatten_inlines(&chip.content))
             }
@@ -1877,6 +1946,9 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
             {
                 return Some(link);
             }
+            if let Some((label, len)) = match_footnote_ref(rest) {
+                return Some((vec![Inline::FootnoteRef { label }], len));
+            }
             if let Some((key, value, len)) = match_bracket_field(rest) {
                 if BOOKKEEPING_FIELDS.contains(&key.as_str()) {
                     return Some((Vec::new(), len));
@@ -1951,6 +2023,12 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
                 }],
                 len,
             ));
+        }
+        if rest.starts_with("^[")
+            && let Some((inner, consumed)) = match_inline_footnote(rest)
+        {
+            let content = self.parse_inlines(&inner, line_no);
+            return Some((vec![Inline::FootnoteInline { content }], consumed));
         }
         if rest.starts_with('^')
             && is_word_boundary(prev)
@@ -2113,6 +2191,43 @@ fn match_caret_residue_label(rest: &str) -> Option<(String, usize)> {
         return None;
     }
     Some((tail[..len].to_string(), 1 + len))
+}
+
+/// A Markdown footnote reference `[^label]` with no whitespace in the
+/// label. Empty labels and labels with spaces fall through as ordinary
+/// text so `[^ ]` stays literal.
+fn match_footnote_ref(rest: &str) -> Option<(String, usize)> {
+    let inner = rest.strip_prefix("[^")?;
+    let end = inner.find(']')?;
+    let label = &inner[..end];
+    if label.is_empty() || label.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some((label.to_string(), 2 + end + 1))
+}
+
+/// An inline Markdown footnote `^[…]`. Nested brackets are balanced.
+fn match_inline_footnote(rest: &str) -> Option<(String, usize)> {
+    let after_caret = rest.strip_prefix('^')?;
+    if !after_caret.starts_with('[') {
+        return None;
+    }
+    let (inner, tail) = split_balanced(after_caret, '[', ']')?;
+    let consumed = rest.len() - tail.len();
+    Some((inner, consumed))
+}
+
+/// A whole-line footnote definition `[^label]: …`, optionally indented.
+fn match_footnote_definition_line(text: &str) -> Option<(String, &str)> {
+    let trimmed = text.trim_start();
+    let inner = trimmed.strip_prefix("[^")?;
+    let end = inner.find(']')?;
+    let label = &inner[..end];
+    if label.is_empty() || label.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let after = inner[end + 1..].strip_prefix(':')?;
+    Some((label.to_string(), after.strip_prefix(' ').unwrap_or(after)))
 }
 
 /// True when `prev` ends a word: start of text, whitespace, or an opening
@@ -3594,6 +3709,9 @@ mod tests {
             Block::EmptyState(content) => {
                 format!("empty:{}", flatten_inlines(content))
             }
+            Block::FootnoteDef { label, content } => {
+                format!("FN:{label}:{}", flatten_inlines(content))
+            }
         }
     }
 
@@ -3709,6 +3827,63 @@ mod tests {
             })
             .expect("fenced code");
         assert_eq!(code, "%%\n<!--\n");
+    }
+
+    #[test]
+    fn footnotes_parse_named_repeated_missing_inline_and_code() {
+        let (directory, projection) = host_only(concat!(
+            "See named[^named], again[^named], missing[^gone], and inline^[an aside].\n",
+            "A code label `[^code]` stays literal.\n\n",
+            "[^named]: Named definition.\n",
+            "[^other]: Second definition\n",
+            "    continues here.\n",
+        ));
+        assert_eq!(
+            shapes(&projection.blocks),
+            vec![
+                "P:See named, again, missing, and inlinean aside. A code label [^code] stays literal.",
+                "FN:named:Named definition.",
+                "FN:other:Second definition continues here.",
+            ]
+        );
+        let Block::Paragraph(inlines) = &projection.blocks[0] else {
+            panic!("paragraph: {:?}", projection.blocks);
+        };
+        let refs: Vec<&str> = inlines
+            .iter()
+            .filter_map(|inline| match inline {
+                Inline::FootnoteRef { label } => Some(label.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(refs, ["named", "named", "gone"]);
+        assert!(inlines.iter().any(|inline| matches!(
+            inline,
+            Inline::FootnoteInline { content }
+                if flatten_inlines(content) == "an aside"
+        )));
+        assert!(inlines.iter().any(|inline| matches!(
+            inline,
+            Inline::Code(code) if code == "[^code]"
+        )));
+        let view = syntax_test_view(&projection.parsed.identity, &projection);
+        let actual =
+            serialize_projected_markdown(&view).expect("serialize footnotes");
+        assert!(actual.contains("[^named]"), "{actual}");
+        assert!(actual.contains("[^gone]"), "{actual}");
+        assert!(actual.contains("^[an aside]"), "{actual}");
+        assert!(actual.contains("[^named]: Named definition"), "{actual}");
+        assert!(
+            actual.contains("[^other]: Second definition continues here"),
+            "{actual}"
+        );
+        assert!(!actual.contains(r"\["), "{actual}");
+        let vault_name = directory
+            .path()
+            .file_name()
+            .expect("temp name")
+            .to_string_lossy();
+        assert_syntax_golden("footnotes", &actual, &vault_name);
     }
 
     #[test]

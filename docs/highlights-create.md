@@ -102,6 +102,12 @@ selected H1 is removed from the projected body only when it supplied the title.
 Without `-T`, the snapshot date is appended to the identity title. `-T` is the
 exact identity title.
 
+Prose notes (`type: [[prose]]`, plus the legacy `[[article]]` alias) print with
+a `PROSE` kicker and the note's `summary:` as the dek. The opening runs from
+the masthead with no generated Content heading. Markdown footnotes print as
+real footnotes: named labels, repeated references, a reference with no
+definition, inline `^[…]` notes, and labels that stay literal inside code.
+
 By default, closed tasks are summarized as omitted and managed schedule/work
 logs are condensed. `-C/--closed` restores closed tasks in an appendix and full
 logs. Blocked `[?]` tasks with open dependencies, a `#prj_is_blocked` project,

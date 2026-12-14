@@ -294,6 +294,7 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
     warnings.extend(fallback_warnings);
     let source_kind = match note.kind {
         NoteKind::Ordinary => "note",
+        NoteKind::Prose => "prose",
         NoteKind::Area => "area",
         NoteKind::Project | NoteKind::TerminalProject => "project",
         NoteKind::Album => "album",
@@ -452,11 +453,21 @@ fn note_masthead(
             YamlValue::String(value) => !value.eq_ignore_ascii_case("false"),
             _ => true,
         });
+    let (kicker, dek) = match note.kind {
+        NoteKind::Prose => {
+            let dek = metadata
+                .and_then(|metadata| metadata.get("summary"))
+                .and_then(yaml_scalar_text)
+                .map(|summary| vec![Inline::Text(summary)]);
+            (vec![Inline::Text("PROSE".to_string())], dek)
+        }
+        _ => (vec![Inline::Text("NOTE".to_string())], None),
+    };
     SnapshotMasthead {
         title: identity_title.to_string(),
-        kicker: vec![Inline::Text("NOTE".to_string())],
+        kicker,
         display_title: vec![Inline::Text(display_title.to_string())],
-        dek: None,
+        dek,
         meta: Vec::new(),
         stats: Vec::new(),
         omitted: None,
@@ -578,5 +589,72 @@ mod tests {
         assert_eq!(override_plan.identity_title, "Exact Identity");
         assert_eq!(override_plan.title_source, SnapshotTitleSource::Override);
         assert!(override_plan.consumed_title_heading.is_none());
+    }
+
+    #[test]
+    fn prose_plan_uses_prose_kicker_summary_dek_and_no_content_heading() {
+        let (plan, _) = plan_for_source(
+            "---\ntype: [[prose]]\nsummary: A short dek.\nparent: [[Area]]\n---\n# Harbor Cranes\n\nOpening runs from the masthead.\n\n## Later\n\nSection body.\n",
+            None,
+        );
+        assert_eq!(plan.source_kind, "prose");
+        assert_eq!(
+            plan.projection.view.masthead.kicker,
+            vec![Inline::Text("PROSE".to_string())]
+        );
+        assert_eq!(
+            plan.projection.view.masthead.dek,
+            Some(vec![Inline::Text("A short dek.".to_string())])
+        );
+        assert!(!plan.projected_markdown.contains("# Content"));
+        assert!(!plan.projected_markdown.contains("snapshot-content"));
+        assert!(
+            plan.projected_markdown
+                .contains("Opening runs from the masthead"),
+            "{}",
+            plan.projected_markdown
+        );
+        assert!(
+            plan.projected_markdown.contains("Later"),
+            "{}",
+            plan.projected_markdown
+        );
+        assert!(
+            !plan.projection.view.preamble.is_empty(),
+            "prose opening should live in the preamble"
+        );
+
+        let (article, _) = plan_for_source(
+            "---\ntype: [[article]]\nsummary: Legacy dek.\nparent: [[Area]]\n---\n# Harbor Cranes\n\nLegacy opening.\n",
+            None,
+        );
+        assert_eq!(article.source_kind, "prose");
+        assert_eq!(
+            article.projection.view.masthead.kicker,
+            vec![Inline::Text("PROSE".to_string())]
+        );
+        assert_eq!(
+            article.projection.view.masthead.dek,
+            Some(vec![Inline::Text("Legacy dek.".to_string())])
+        );
+
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/note_snapshot/prose-profile.projected.md");
+        if std::env::var_os("BOB_UPDATE_GOLDENS").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            fs::write(&path, &plan.projected_markdown)
+                .expect("update prose-profile golden");
+            return;
+        }
+        let expected = fs::read_to_string(&path).unwrap_or_else(|error| {
+            panic!("read prose-profile golden {}: {error}", path.display())
+        });
+        assert_eq!(
+            plan.projected_markdown,
+            expected,
+            "prose-profile golden: {}",
+            path.display()
+        );
     }
 }

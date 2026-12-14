@@ -267,7 +267,11 @@ pub(crate) fn project_snapshot_from_syntax<L: SourceLoader>(
         };
         let (sections, synthetic_anchor) =
             sectionize_root(&note.identity, blocks, &expander.used_anchor_ids);
-        (Vec::new(), sections, synthetic_anchor)
+        if note.kind == NoteKind::Prose {
+            peel_prose_content_heading(sections, synthetic_anchor)
+        } else {
+            (Vec::new(), sections, synthetic_anchor)
+        }
     };
     // Bob content policy follows the root's area/project kind, including
     // terminal projects; ordinary notes keep the plain Obsidian projection.
@@ -712,10 +716,19 @@ impl<'a, L: SourceLoader> Expander<'a, L> {
                     request_index,
                     may_expand,
                 ),
+                Inline::FootnoteInline { content } => self
+                    .expand_inline_embeds(
+                        content,
+                        requests,
+                        current_source,
+                        request_index,
+                        may_expand,
+                    ),
                 Inline::Text(_)
                 | Inline::Anchor(_)
                 | Inline::Code(_)
                 | Inline::Image { .. }
+                | Inline::FootnoteRef { .. }
                 | Inline::Break => {}
             }
         }
@@ -1792,6 +1805,14 @@ fn plain_inline_text(inlines: &[Inline]) -> String {
                 output.push_str(&plain_inline_text(&chip.content))
             }
             Inline::Break => output.push(' '),
+            Inline::FootnoteInline { content } => {
+                output.push_str(&plain_inline_text(content))
+            }
+            Inline::FootnoteRef { label } => {
+                output.push_str("[^");
+                output.push_str(label);
+                output.push(']');
+            }
             Inline::Anchor(_)
             | Inline::Image { .. }
             | Inline::EmbeddedBlock(_) => {}
@@ -1834,6 +1855,10 @@ fn block_has_visible_content(block: &Block) -> bool {
         | Block::Callout { blocks, .. }
         | Block::Quote { blocks } => {
             blocks.iter().any(block_has_visible_content)
+        }
+        Block::FootnoteDef { content, .. } => {
+            !plain_inline_text(content).is_empty()
+                || inline_has_visible_content(content)
         }
     }
 }
@@ -2041,6 +2066,24 @@ fn count_log_inlines(inlines: &[Inline], counts: &mut (u64, u64, u64)) {
     }
 }
 
+/// Prose notes keep prelude blocks as a preamble so the body follows the
+/// masthead with no synthetic Content heading.
+fn peel_prose_content_heading(
+    mut sections: Vec<SnapshotSection>,
+    synthetic_anchor: Option<SnapshotAnchor>,
+) -> (Vec<Block>, Vec<SnapshotSection>, Option<SnapshotAnchor>) {
+    match sections.first() {
+        Some(section)
+            if section.heading.anchor.identity.fragment
+                == "__snapshot_content" =>
+        {
+            let heading = sections.remove(0);
+            (heading.blocks, sections, None)
+        }
+        _ => (Vec::new(), sections, synthetic_anchor),
+    }
+}
+
 fn content_heading(
     source: &SourceIdentity,
     reserved_anchor_ids: &BTreeSet<String>,
@@ -2135,6 +2178,9 @@ fn collect_block_anchors(blocks: &[Block], anchors: &mut Vec<SnapshotAnchor>) {
                 collect_inline_anchors(title, anchors);
                 collect_block_anchors(blocks, anchors);
             }
+            Block::FootnoteDef { content, .. } => {
+                collect_inline_anchors(content, anchors)
+            }
             Block::Code { .. } | Block::Image { .. } => {}
         }
     }
@@ -2162,9 +2208,13 @@ fn collect_inline_anchors(
                 std::slice::from_ref(block.as_ref()),
                 anchors,
             ),
+            Inline::FootnoteInline { content } => {
+                collect_inline_anchors(content, anchors)
+            }
             Inline::Text(_)
             | Inline::Code(_)
             | Inline::Image { .. }
+            | Inline::FootnoteRef { .. }
             | Inline::Break => {}
         }
     }
@@ -2341,6 +2391,9 @@ fn remap_block_anchors(
                 remap_inline_anchors(title, mapping);
                 remap_block_anchors(blocks, mapping);
             }
+            Block::FootnoteDef { content, .. } => {
+                remap_inline_anchors(content, mapping)
+            }
             Block::Code { .. } | Block::Image { .. } => {}
         }
     }
@@ -2374,9 +2427,13 @@ fn remap_inline_anchors(
                 std::slice::from_mut(block.as_mut()),
                 mapping,
             ),
+            Inline::FootnoteInline { content } => {
+                remap_inline_anchors(content, mapping)
+            }
             Inline::Text(_)
             | Inline::Code(_)
             | Inline::Image { .. }
+            | Inline::FootnoteRef { .. }
             | Inline::Break => {}
         }
     }
@@ -2534,6 +2591,13 @@ fn rewrite_local_links(
                 full_index,
                 vault_name,
             ),
+            Block::FootnoteDef { content, .. } => rewrite_inlines(
+                content,
+                source,
+                local_anchors,
+                full_index,
+                vault_name,
+            ),
             Block::Code { .. } | Block::Image { .. } => {}
         }
     }
@@ -2606,10 +2670,18 @@ fn rewrite_inlines(
                 full_index,
                 vault_name,
             ),
+            Inline::FootnoteInline { content } => rewrite_inlines(
+                content,
+                source,
+                local_anchors,
+                full_index,
+                vault_name,
+            ),
             Inline::Text(_)
             | Inline::Anchor(_)
             | Inline::Code(_)
             | Inline::Image { .. }
+            | Inline::FootnoteRef { .. }
             | Inline::Break => {}
         }
     }
@@ -3603,6 +3675,10 @@ parent: \"[[area]]\"\n\
                 Block::MissingImage { label } => output.push(flatten(label)),
                 Block::Code { text, .. } => output.push(text.clone()),
                 Block::Image { alt, .. } => output.push(alt.clone()),
+                Block::FootnoteDef { content, .. } => {
+                    output.push(flatten(content));
+                    view_inlines(content, output);
+                }
             }
         }
     }
@@ -3650,6 +3726,10 @@ parent: \"[[area]]\"\n\
                     }
                     _ => {}
                 },
+                Inline::FootnoteInline { content } => {
+                    output.push_str(&flatten(content))
+                }
+                Inline::FootnoteRef { .. } => {}
                 Inline::Break => output.push(' '),
             }
         }
@@ -4315,6 +4395,39 @@ parent: \"[[area]]\"\n\
             }
         }
         result
+    }
+
+    #[test]
+    fn prose_note_peels_synthetic_content_heading_into_preamble() {
+        let directory = vault(&[(
+            "Post.md",
+            "---\ntype: [[prose]]\nsummary: A dek.\n---\n\nOpening from the masthead.\n\n## Later\n\nSection body.\n",
+        )]);
+        let projection = project(&directory, "Post.md");
+        let output = markdown(&projection);
+        assert!(
+            !output.contains("# Content"),
+            "prose must not print a Content heading: {output}"
+        );
+        assert!(
+            !output.contains("snapshot-content"),
+            "prose must not keep the synthetic content anchor: {output}"
+        );
+        assert!(output.contains("Opening from the masthead"), "{output}");
+        assert!(
+            output.contains("Later {#later}"),
+            "later heading should remain after the peel: {output}"
+        );
+        assert!(
+            !projection.view.preamble.is_empty(),
+            "opening should move into the preamble"
+        );
+        assert!(
+            projection.view.sections.iter().all(|section| {
+                section.heading.anchor.identity.fragment != "__snapshot_content"
+            }),
+            "synthetic Content section should be peeled"
+        );
     }
 
     fn assert_transclusion_golden(actual: &str, name: &str) {

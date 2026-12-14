@@ -1159,6 +1159,10 @@ fn inline_has_visible_content(inline: &Inline) -> bool {
         Inline::Chip(chip) => {
             chip.content.iter().any(inline_has_visible_content)
         }
+        Inline::FootnoteRef { .. } => true,
+        Inline::FootnoteInline { content } => {
+            content.iter().any(inline_has_visible_content)
+        }
     }
 }
 
@@ -1209,6 +1213,9 @@ fn block_has_visible_content(block: &Block) -> bool {
         Block::Callout { title, blocks, .. } => {
             title.iter().any(inline_has_visible_content)
                 || blocks.iter().any(block_has_visible_content)
+        }
+        Block::FootnoteDef { content, .. } => {
+            content.iter().any(inline_has_visible_content)
         }
     }
 }
@@ -1494,9 +1501,13 @@ fn flatten_text(inlines: &[Inline]) -> String {
                 out.push_str(&flatten_text(content))
             }
             Inline::Chip(chip) => out.push_str(&flatten_text(&chip.content)),
+            Inline::FootnoteInline { content } => {
+                out.push_str(&flatten_text(content))
+            }
             Inline::Anchor(_)
             | Inline::Image { .. }
             | Inline::Break
+            | Inline::FootnoteRef { .. }
             | Inline::EmbeddedBlock(_) => {}
         }
     }
@@ -1560,6 +1571,9 @@ fn collect_block_anchor_ids(blocks: &[Block], used: &mut BTreeSet<String>) {
             }
             Block::MissingImage { label } => {
                 collect_inline_anchor_ids(label, used);
+            }
+            Block::FootnoteDef { content, .. } => {
+                collect_inline_anchor_ids(content, used);
             }
             Block::Code { .. } | Block::Image { .. } => {}
         }

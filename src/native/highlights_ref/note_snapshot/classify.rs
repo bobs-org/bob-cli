@@ -31,7 +31,7 @@ use crate::native::{
     is_always_excluded_note_directory_name,
     projects::{
         frontmatter_has_type, frontmatter_is_album, frontmatter_is_area,
-        frontmatter_is_project, frontmatter_is_record,
+        frontmatter_is_project, frontmatter_is_prose, frontmatter_is_record,
         frontmatter_top_level_value, frontmatter_value, parse_frontmatter,
         trim_yaml_scalar, ProjectStatus,
     },
@@ -40,8 +40,10 @@ use crate::native::{
 /// How a snapshot input was classified.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NoteKind {
-    /// A vault note without area/project frontmatter.
+    /// A vault note without area/project/prose frontmatter.
     Ordinary,
+    /// Frontmatter `type` is `[[prose]]` or the legacy `[[article]]`.
+    Prose,
     /// Frontmatter `type` is `[[area]]`.
     Area,
     /// Frontmatter `type` is `[[project]]` with a non-terminal status.
@@ -63,6 +65,7 @@ impl NoteKind {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
             Self::Ordinary => "note",
+            Self::Prose => "prose",
             Self::Area => "area",
             Self::Project => "project",
             Self::TerminalProject => "terminal-project",
@@ -447,6 +450,9 @@ pub(crate) fn classify_note_kind(source_text: &str) -> NoteKind {
         }
         return NoteKind::Project;
     }
+    if frontmatter_is_prose(&frontmatter) {
+        return NoteKind::Prose;
+    }
     NoteKind::Ordinary
 }
 
@@ -817,6 +823,8 @@ mod tests {
         "---\nparent: [[eat]]\ntype: [[track]]\nalbum: [[eat]]\n---\n# Track\n";
     const RECORD: &str =
         "---\ntype: [[record]]\nparent: [[Album]]\n---\n# Record\n";
+    const PROSE: &str = "---\ntype: [[prose]]\n---\n# Post\n";
+    const ARTICLE: &str = "---\ntype: [[article]]\n---\n# Post\n";
 
     #[test]
     fn kind_comes_from_cached_frontmatter_not_paths() {
@@ -829,6 +837,8 @@ mod tests {
             ("zk/subfolder/Sub Idea.md", NoteKind::Project),
             ("Album.md", NoteKind::Album),
             ("Album/Record.md", NoteKind::Record),
+            ("prose.md", NoteKind::Prose),
+            ("legacy_article.md", NoteKind::Prose),
         ] {
             let vault = SyntheticVault::new(&[(
                 relative,
@@ -846,6 +856,13 @@ mod tests {
                     NoteKind::Album => ALBUM,
                     NoteKind::Track => TRACK,
                     NoteKind::Record => RECORD,
+                    NoteKind::Prose => {
+                        if relative.contains("legacy") {
+                            ARTICLE
+                        } else {
+                            PROSE
+                        }
+                    }
                 },
             )]);
             let mut store = vault.counting_store();

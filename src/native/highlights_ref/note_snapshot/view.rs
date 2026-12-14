@@ -226,6 +226,15 @@ pub(crate) enum Inline {
         class: SpanClass,
         content: Vec<Inline>,
     },
+    /// A Markdown footnote reference (`[^label]`). Serializes unescaped so
+    /// pandoc emits a real footnote marker.
+    FootnoteRef {
+        label: String,
+    },
+    /// An inline Markdown footnote (`^[…]`).
+    FootnoteInline {
+        content: Vec<Inline>,
+    },
     Break,
 }
 
@@ -364,6 +373,13 @@ pub(crate) enum Block {
         blocks: Vec<Block>,
     },
     EmptyState(Vec<Inline>),
+    /// A Markdown footnote definition (`[^label]: …`). Consecutive
+    /// definitions stay separate blocks so they do not merge into one
+    /// run-on paragraph.
+    FootnoteDef {
+        label: String,
+        content: Vec<Inline>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
