@@ -837,3 +837,7 @@ Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates toolti
 - [ ] Reading view of a note with a captured task shows `+ HH:MM` and hides the companion; copying the row still gives the companion's bytes
 - [ ] Tabbing to a minute mark in reading view or `dash.md`, or tapping one on iOS, shows its tooltip, and a click on a Tasks-host mark still opens Tasks' date editor
 - [ ] `+ 19:15` relabels to `+ yesterday` after midnight without a reload
+- [ ] `O` at 19:15 writes a task that shows `+ 19:15`
+- [ ] `Ctrl+Enter` at 19:42 closes a task that shows `✓ 19:42`
+- [ ] Closing a recurring task with `Ctrl+Enter` gives only the closed occurrence a minute, and the next occurrence carries none
+- [ ] Reopening a task closed with `Ctrl+Enter` drops the minute, and its line no longer carries `closed_at`

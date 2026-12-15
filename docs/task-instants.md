@@ -316,6 +316,21 @@ Writers that emit companions:
   (`taskCloseClear`) strips `closed_at`. Without bob-ledger-tools, on
   another day, or on a recurring line the close is date-only, byte for
   byte as before.
+- bob-plugins Tasks-command closes (`closed_at`): the Bob gestures that
+  hand the status write to an Obsidian Tasks set-status command
+  (`Ctrl+Enter`, `Alt+]` / `Alt+[` cycling, `completeTaskAtCursor`,
+  Pomodoro reopen, and the `^prj` lifecycle fallback). The cycler samples
+  one clock just before the command; right after it, one follow-up edit
+  places `[closed_at:: M]` through the resolver's `place` on the one row
+  Tasks left closed in the requested state, so it lands beside Tasks'
+  `completion` or `cancelled` only when the dates agree. That row may be
+  recurring, since the next occurrence has already spawned; the spawned
+  occurrence never gets a minute and loses any `closed_at` Tasks cloned
+  into it. A refused placement keeps no earlier minute. A Tasks reopen
+  strips `closed_at`. No date written, a midnight crossing, an
+  `onCompletion` delete, or a missing bob-ledger-tools leaves Tasks' bytes.
+  A raw checkbox click or the Tasks edit modal runs no Bob code, so it
+  still writes no minute and the mark shows the plain day.
 
 Readers in place:
 
