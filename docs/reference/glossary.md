@@ -314,7 +314,10 @@ direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with 
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
 The Beats cabinet lists the beats a [Prose Album](#prose-album) feeds the note, in story order with
-placed counts; it stands in for no callout and hides nothing.
+placed counts, only on a bob without `prose_align_v1`; otherwise Outline carries the
+beats under their headings, Beats does not mount, and a `cabinets:` beats rule applies
+to Outline when Outline has no rule of its own. It stands in for no callout and hides
+nothing.
 The Snapshots cabinet lists the note's [Prose Snapshot](#prose-snapshot)s newest first, with each one's
 word change and reading copy; it too stands in for no callout and hides nothing.
 The Root Card's Branches cabinet lists every direct child of `root.md` that
@@ -1285,8 +1288,9 @@ whose record noun is `zettel`.
 
 `status` says where a beat stands: `seed`, `to_write`, `placed`, `later`, or `cut`. The
 other facts survive every status change, and placed means Bryan said the piece covers
-it; bob never infers that. Work beats from the Beats sheet (`gb`), the Beats cabinet on
-the [Prose Card](#prose-card), or `bob prose cues NOTE`. Not a Zettelkasten, a new note type, or a
+it; bob never infers that. Work beats from the Beats sheet (`gb`), the [Prose Card](#prose-card)'s
+Outline (its Beats cabinet on a bob without `prose_align_v1`), or `bob prose cues NOTE`;
+`bob prose align NOTE` lines the album's sections up with the note's headings. Not a Zettelkasten, a new note type, or a
 generated manuscript. See [Prose Albums Bind One Authored Note](../develop/decisions.md#prose-albums-bind-one-authored-note),
 [Placement Facts Live On The Record](../develop/decisions.md#placement-facts-live-on-the-record), and `docs/records.md` "Prose albums".
 
@@ -1310,9 +1314,13 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Beats.** When a [Prose Album](#prose-album) feeds the note, the measures row gains a
-  `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
-  default, lists the album's beats in story order above Outline. Their actions
-  write the album's records, never the note.
+  `📇 N/M placed` pill that opens the Beats sheet (`gb`). On a bob with
+  `prose_align_v1`, Outline merges in the album: one row per heading or section in
+  document order, each with its placed count and beat rows that open in place, and
+  `not in album`, `no heading yet`, or `⚠ needs matching` badges where headings and
+  sections disagree (`bob prose align` reconciles them). An older bob keeps a
+  separate Beats cabinet above Outline. Beat actions write the album's records,
+  never the note.
 - **Snapshots.** Once the note has a [Prose Snapshot](#prose-snapshot), a Snapshots cabinet, closed
   by default, lists its versions newest first between Beats and Outline. `gs` opens
   the sheet that keeps a new one.
