@@ -806,7 +806,7 @@ pub(super) fn plan_explicit_merge(
     let context = MergeContext {
         today: ctx.today,
         stamp: ctx.stamp.clone(),
-        close_minute: None,
+        close_minute: Some(ctx.now),
         daily_read: snapshot
             .notes
             .get(&daily_path)

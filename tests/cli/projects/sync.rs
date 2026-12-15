@@ -658,8 +658,10 @@ fn projects_sync_cascade_hand_edited_prj_cancels_open_work() {
     let parent = fs::read_to_string(vault.join("Parent.md")).unwrap();
     assert!(parent.contains("status: canceled"), "{parent}");
     assert!(
-        parent
-            .contains("- [-] #task Draft copy [cancelled:: 2026-07-10] ^draft"),
+        parent.contains(
+            "- [-] #task Draft copy [closed_at:: 2026-07-10T12:00] \
+             [cancelled:: 2026-07-10] ^draft\n"
+        ),
         "{parent}"
     );
     assert!(
@@ -683,6 +685,66 @@ fn projects_sync_cascade_hand_edited_prj_cancels_open_work() {
         "human must report the cascade:\n{}",
         format_output(&applied)
     );
+}
+
+/// A `^prj` cancelled in Obsidian at 09:05 cascades when a later sync
+/// runs: that run is the moment its members are cancelled, so every
+/// cascaded row carries the sync's minute, the same as its Cancel Log
+/// stamp, while the `^prj` keeps the minute its own close wrote.
+#[test]
+fn projects_sync_cascade_stamps_the_sync_minute() {
+    let temp = TempDir::new("bob-cli-projects-cascade-minute");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Parent.md"),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n\
+         - [-] #task Parent project [closed_at:: 2026-07-10T09:05] \
+         [cancelled:: 2026-07-10] ^prj\n\
+         - [ ] #task Draft copy ^draft\n\
+         - [*] #task Next work ^next\n",
+    );
+    write_file(
+        &vault.join("Child.md"),
+        &project_note(
+            "wip",
+            Some("Parent"),
+            "- [ ] #task Child project ^prj\n- [ ] #task Child work ^child\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+    commit_all(&vault, "cascade fixture");
+
+    let applied = run_sync(&vault, &temp, &[], NOW);
+    assert_success(&applied);
+    let cancelled = "[closed_at:: 2026-07-10T12:00] [cancelled:: 2026-07-10]";
+    assert_eq!(
+        fs::read_to_string(vault.join("Parent.md")).unwrap(),
+        format!(
+            "---\ntype: [[project]]\nstatus: canceled\n---\n\n\
+             - [-] #task Parent project [closed_at:: 2026-07-10T09:05] \
+             [cancelled:: 2026-07-10] ^prj\n\
+             - [-] #task Draft copy {cancelled} ^draft\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-07-10 12:00* — 📁 project canceled · [[Parent#^prj|Parent]]\n\
+             - [-] #task Next work {cancelled} ^next\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-07-10 12:00* — 📁 project canceled · [[Parent#^prj|Parent]] · was Next\n\
+             \n## Projects\n\n> [!projects]\n>\n> - **Closed**\n>   - ❌ **[[Child]]** — Child project\n"
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Child.md")).unwrap(),
+        format!(
+            "---\ntype: [[project]]\nstatus: canceled\nparent: \"[[Parent]]\"\n---\n\n\
+             - [-] #task Child project {cancelled} ^prj\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-07-10 12:00* — 📁 parent project canceled · [[Parent#^prj|Parent]]\n\
+             - [-] #task Child work {cancelled} ^child\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-07-10 12:00* — 📁 project canceled · [[Child#^prj|Child]]\n\n"
+        )
+    );
+    assert_eq!(task_instant_lints(&vault, NOW), Vec::<Value>::new());
 }
 
 #[test]

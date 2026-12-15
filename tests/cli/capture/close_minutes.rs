@@ -25,6 +25,8 @@ const LABELS: &str = concat!(
     "    - duplicate of\n",
     "  complete_labels:\n",
     "    - implemented by\n",
+    "  merge_labels:\n",
+    "    - merged into\n",
 );
 
 struct Fixture {
@@ -507,4 +509,62 @@ fn past_recording_leaves_its_tasks_date_only() {
     );
     assert!(f.read_day().contains("— FIX"), "{}", f.read_day());
     f.assert_companions_resolve();
+}
+
+#[test]
+fn capture_merges_stamp_the_retired_source() {
+    // A merge label: the source retires with the draft's minute.
+    let f = Fixture::today("bob-cli-close-minutes-merge-label");
+    f.write("a.md", "- [ ] #task Alpha ^alpha\n\t- alpha note\n");
+    f.write("b.md", "- [ ] #task Beta ^beta\n");
+    f.capture(&[], "@a+alpha ~b:beta|\"merged into\"");
+    assert_eq!(
+        f.read("a.md"),
+        format!(
+            "- [-] #task Alpha {CANCELLED} ^alpha\n\
+             \t- 🪢 **LINKS:** merged into [[b#^beta]]\n\
+             \t- alpha note\n"
+        )
+    );
+    f.assert_companions_resolve();
+
+    // An explicit `>` merge into a task, and a `<` merge-in to a new task
+    // (born in the same minute): one engine, one draft clock.
+    for (name, draft, target) in [
+        (
+            "bob-cli-close-minutes-merge-explicit",
+            "@a+alpha > @b+beta",
+            "beta",
+        ),
+        (
+            "bob-cli-close-minutes-merge-in",
+            "Umbrella @b < @a+alpha",
+            "umbrella",
+        ),
+    ] {
+        let f = Fixture::today(name);
+        f.write("a.md", "- [ ] #task Alpha ^alpha\n\t- alpha note\n");
+        f.write("b.md", "- [ ] #task Beta ^beta\n");
+        f.capture(&[], draft);
+        assert_eq!(
+            f.read("a.md"),
+            format!(
+                "- [-] #task Alpha {CANCELLED} ^alpha\n\
+                 \t- 🪢 **LINKS:** merged into [[b#^{target}]]\n\
+                 \t- alpha note\n"
+            ),
+            "{draft}"
+        );
+        if target == "umbrella" {
+            assert!(
+                f.read("b.md").contains(
+                    "- [ ] #task Umbrella [created_at:: 2026-12-14T19:42] \
+                     [created::2026-12-14] ^umbrella\n"
+                ),
+                "{}",
+                f.read("b.md")
+            );
+        }
+        f.assert_companions_resolve();
+    }
 }

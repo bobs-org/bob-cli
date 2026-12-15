@@ -817,8 +817,11 @@ fn pure_plan_over(
             roots: vec![root.clone()],
             today,
             stamp: stamp.clone(),
-            // Not stamped yet: the project-cancel phase threads `now`.
-            close_minute: None,
+            // The run's one clock, the `now` behind `stamp`: every row the
+            // cascade takes (sub-project `^prj` lines included) and every
+            // Cancel Log entry share this minute, as does a gesture's own
+            // `^prj` pre-edit.
+            close_minute: Some(now),
             tasks_settings: &tasks_settings,
             note_settings: &note_settings,
             daily_path: daily_path.clone(),

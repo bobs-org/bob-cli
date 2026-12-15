@@ -874,12 +874,13 @@ fn cancel_prj_source_settles_its_residents() {
     );
     assert!(
         note.contains(
-            "- [-] #task Resident one [cancelled:: 2026-10-14] ^res-one\n"
+            "- [-] #task Resident one [closed_at:: 2026-10-14T10:20] \
+             [cancelled:: 2026-10-14] ^res-one\n"
         ),
         "project resident cascades to canceled:\n{note}"
     );
     assert!(
-        note.contains("- [-] #task Resident blocked [fresh:: 2026-10-14] [dependsOn:: s__prj] [cancelled:: 2026-10-14] ^res-blocked\n"),
+        note.contains("- [-] #task Resident blocked [fresh:: 2026-10-14] [closed_at:: 2026-10-14T10:20] [dependsOn:: s__prj] [cancelled:: 2026-10-14] ^res-blocked\n"),
         "blocked project resident cascades without an unblocked stamp:\n{note}"
     );
 }

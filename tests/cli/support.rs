@@ -868,6 +868,38 @@ pub(crate) fn set_mode_nofollow(path: &Path, mode: u32) -> io::Result<()> {
     }
 }
 
+/// Every `task_time_*` / `closed_at_on_open_task` lint `bob freshness list`
+/// reports for `vault` at `now`: a written instant companion that does not
+/// resolve. The vault needs Dataview Tasks settings
+/// ([`write_blocked_tasks_settings`]).
+pub(crate) fn task_instant_lints(
+    vault: &Path,
+    now: &str,
+) -> Vec<serde_json::Value> {
+    let output = bob_command()
+        .args(["freshness", "list", "-f", "json"])
+        .env("BOB_DIR", vault)
+        .env("BOB_NOW", now)
+        .env("TZ", "UTC")
+        .output()
+        .expect("run bob freshness list");
+    assert_success(&output);
+    let value: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .expect("freshness list JSON");
+    value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .filter(|warning| {
+            warning["code"].as_str().is_some_and(|code| {
+                code.starts_with("task_time")
+                    || code == "closed_at_on_open_task"
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 pub(crate) fn assert_success(output: &Output) {
     assert!(
         output.status.success(),

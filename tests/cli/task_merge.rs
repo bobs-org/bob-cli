@@ -848,3 +848,112 @@ fn merge_into_bare_id_destination_is_reconcile_noop() {
     );
     assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }
+
+/// One merge run samples one clock: the retired source gains
+/// `[closed_at::]` beside its `[cancelled::]`, the same minute as a Cancel
+/// Log provenance entry. Recurring and closed sources are refused and
+/// write nothing, as before.
+#[test]
+fn merge_stamps_the_retired_source_with_the_run_minute() {
+    const NOW: &str = "2026-12-14 19:42:10";
+    let merge_at = |temp: &TempDir, vault: &Path, args: &[&str]| {
+        let mut full = vec!["merge"];
+        full.extend_from_slice(args);
+        configured(temp, vault, &full, None)
+            .env("BOB_NOW", NOW)
+            .output()
+            .expect("run bob task merge")
+    };
+    let fixture = |name: &str| {
+        let temp = TempDir::new(name);
+        let vault = merge_vault(&temp);
+        write_file(
+            &vault.join("inbox.md"),
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n- [ ] #task Bench task ^bench\n\t- Try pgbench at 10k TPS\n- [ ] #task Weekly sync [repeat:: every week] ^weekly\n- [-] #task Closed source [cancelled:: 2026-12-01] ^closed\n",
+        );
+        write_blocked_tasks_settings(&vault);
+        (temp, vault)
+    };
+    let tail = "- [ ] #task Weekly sync [repeat:: every week] ^weekly\n\n\
+                ### Done & Canceled\n\n";
+
+    // Into a task: the LINKS provenance carries no stamp; the line does.
+    let (temp, vault) = fixture("bob-task-merge-minute-task");
+    let dry = merge_at(
+        &temp,
+        &vault,
+        &["-o", "-d", "-f", "json", "-i", "db:upgrade", "inbox:bench"],
+    );
+    assert_exit(&dry, 0);
+    let real = merge_at(
+        &temp,
+        &vault,
+        &["-o", "-f", "json", "-i", "db:upgrade", "inbox:bench"],
+    );
+    assert_exit(&real, 0);
+    assert_eq!(parse_json(&dry)["merges"], parse_json(&real)["merges"]);
+    let inbox = fs::read_to_string(vault.join("inbox.md")).expect("inbox");
+    let body = inbox.split_once("## Tasks\n").expect("tasks section").1;
+    assert_eq!(
+        body.split_once('\n').expect("stats strip").1,
+        format!(
+            "\n{tail}\
+             - [-] #task Bench task [closed_at:: 2026-12-14T19:42] \
+             [cancelled:: 2026-12-14] ^bench\n\
+             \t- 🪢 **LINKS:** merged into [[db#^upgrade]]\n\
+             \t- Try pgbench at 10k TPS\n\
+             - [-] #task Closed source [cancelled:: 2026-12-01] ^closed\n"
+        )
+    );
+    assert_eq!(
+        task_instant_lints(&vault, NOW),
+        Vec::<serde_json::Value>::new()
+    );
+
+    // Into a section: the Cancel Log entry and the line share the minute.
+    let (temp, vault) = fixture("bob-task-merge-minute-section");
+    let output = merge_at(
+        &temp,
+        &vault,
+        &["-o", "-i", "dev", "-s", "Future Work", "inbox:bench"],
+    );
+    assert_exit(&output, 0);
+    let inbox = fs::read_to_string(vault.join("inbox.md")).expect("inbox");
+    let body = inbox.split_once("## Tasks\n").expect("tasks section").1;
+    assert_eq!(
+        body.split_once('\n').expect("stats strip").1,
+        format!(
+            "\n{tail}\
+             - [-] #task Bench task [closed_at:: 2026-12-14T19:42] \
+             [cancelled:: 2026-12-14] ^bench\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-14 19:42* — 📥 merged into [[dev#Future Work]]\n\
+             \t- Try pgbench at 10k TPS\n\
+             - [-] #task Closed source [cancelled:: 2026-12-01] ^closed\n"
+        )
+    );
+    assert_eq!(
+        task_instant_lints(&vault, NOW),
+        Vec::<serde_json::Value>::new()
+    );
+
+    // Recurring and closed sources stay refused.
+    let (temp, vault) = fixture("bob-task-merge-minute-refusals");
+    let before = fs::read_to_string(vault.join("inbox.md")).expect("inbox");
+    for (source, code) in [
+        ("inbox:weekly", "merge_source_recurring"),
+        ("inbox:closed", "merge_source_closed"),
+    ] {
+        let output = merge_at(
+            &temp,
+            &vault,
+            &["-f", "json", "-i", "db:upgrade", source],
+        );
+        assert_exit(&output, 1);
+        assert_eq!(parse_json(&output)["error"]["code"], code, "{source}");
+    }
+    assert_eq!(
+        fs::read_to_string(vault.join("inbox.md")).expect("inbox"),
+        before
+    );
+}

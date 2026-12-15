@@ -82,8 +82,9 @@ hint then reads `the vault remote is unreachable; the next run retries`).
 Per-file errors are reported without stopping healthy hosts, and the command
 exits 1 on scan errors, damaged catalogs, or transaction failures.
 
-`cancel` edits the project's `^prj` line (`[-]` with `[cancelled::]` from the
-run stamp, plus the `-r` reason in the `^prj`'s own Cancel Log when given),
+`cancel` edits the project's `^prj` line (`[-]` with `[cancelled::]` and its
+`[closed_at::]` minute from the run stamp, plus the `-r` reason in the
+`^prj`'s own Cancel Log when given),
 then runs the same pipeline — cascade, restore invariant, lifecycle flips,
 generated catalogs — as one guarded transaction with one scoped commit
 `projects: cancel P with N tasks` (`-f json` reports `command: "cancel"`,
@@ -92,7 +93,7 @@ next, subprojects[], notes, rows[]}`, `pomodoro_links_removed`,
 `dependents_unblocked`, `refusal`, `write_images` in `bob task relate`'s
 `{path, before_sha256, after_sha256}` shape, `commit`, and `warnings`).
 `reopen` opens the `^prj` line (stripping `[cancelled::]` / `[completion::]`
-and deriving its Blocked state) and commits
+with their `[closed_at::]` minute and deriving its Blocked state) and commits
 `projects: reopen P, restoring N tasks` with a `restore {tasks,
 still_blocked, rows[]}` report. `PROJECT` is a vault-relative path or a
 unique note stem; anything else (unknown, ambiguous, non-project, missing or
@@ -1352,29 +1353,31 @@ are allowed; `bob projects sync` already maps `[-]` to `status: canceled`.
 Each cancelled task is rewritten as `[-]` with `[cancelled:: YYYY-MM-DD]`
 upserted before any trailing `^block-id` (replacing an existing `cancelled`
 field), matching what Obsidian Tasks itself writes so Tasks queries, `done`
-filters, and `### Done & Canceled` grouping treat it the same. Nothing else
-on the line changes: `scheduled`, `dependsOn`, `id`, `priority`, `created`,
-and `#hide` are untouched (a cancelled task drops out of every lane view by
+filters, and `### Done & Canceled` grouping treat it the same. A cancel
+dated today also gets its `[closed_at::]` minute
+([Task instants](task-instants.md#witness-rule)). Nothing else on the line
+changes: `scheduled`, `dependsOn`, `id`, `priority`, `created`, and `#hide`
+are untouched (a cancelled task drops out of every lane view by
 itself since Cancelled counts as done).
 
 A [cancel-label commit](task-relations.md#17-cancel-labels) on a `^prj`
 cancels that lifecycle task the same way Task Card `x` does: `[-]` and
-`[cancelled:: today]`, then `bob projects sync` maps it to frontmatter
-`status: canceled` and cascades to its open work in the locked lifecycle
-settle; see
+`[cancelled:: today]` with the draft's `[closed_at::]` minute, then
+`bob projects sync` maps it to frontmatter `status: canceled` and cascades
+to its open work in the locked lifecycle settle; see
 [Cancelling a project](#cancelling-a-project). This is a `!` break: open
 residents no longer stay open on cancel. Outside dependents still recover
 through the ordinary recovery path with no successor offers.
 
 A [complete-label commit](task-relations.md#18-complete-labels) on a
 `^prj` closes that lifecycle task the same way `!` or Ctrl+Enter does:
-`[x]` and `  [completion:: today]`. Open residents stay open; recovery
-unblocks residents that were blocked only by the project, and the
-close offers successors like any other managed Done.
+`[x]` and `[completion:: today]` with the draft's `[closed_at::]` minute.
+Open residents stay open; recovery unblocks residents that were blocked only
+by the project, and the close offers successors like any other managed Done.
 
 ```markdown
-- [-] #task Add new `Agents` sub-tab to `Artifacts` tab! [priority:: high] [created::
-  2026-08-14] [cancelled:: 2026-09-30] ^agents-tab
+- [-] #task Add new `Agents` sub-tab to `Artifacts` tab! [closed_at:: 2026-09-30T14:32]
+  [priority:: high] [created:: 2026-08-14] [cancelled:: 2026-09-30] ^agents-tab
   - ❌ **CANCEL LOG**
     - _2026-09-30 14:32_ — Superseded by [[sase_art_links_panel#^agents-sub-tab]]
 ```
@@ -1446,7 +1449,7 @@ notes, and child projects already Done or Canceled with their subtrees.
 Cascade entries are ordinary Cancel Log rows:
 
 ```markdown
-- [-] #task Draft the launch post [cancelled:: 2026-12-06] ^launch
+- [-] #task Draft the launch post [closed_at:: 2026-12-06T07:30] [cancelled:: 2026-12-06] ^launch
   - ❌ **CANCEL LOG**
     - _2026-12-06 07:30_ — 📁 project canceled ·
       [[sase_blog_drafts#^prj|sase_blog_drafts]] · was Next
@@ -1458,8 +1461,12 @@ The grammar is `- *YYYY-MM-DD HH:MM* — 📁 project canceled ·
 or ` · was In Progress` only for `[*]` and `[/]`. The link uses the shortest
 unambiguous target: the basename when unique, otherwise the vault-relative path
 without `.md`. One gesture or one sync run shares one stamp; the stamp's own
-date is the `[cancelled::]` date. The write also strips `#prj_is_blocked`,
-prunes today's open Pomodoro links the same way a single cancel does (a
+date is the `[cancelled::]` date, and its minute is the `[closed_at::]`
+companion on the `^prj` a gesture cancels and on every row it takes (a
+recurring row stays date-only). A run that cascades a `^prj` cancelled
+elsewhere (in Obsidian, or by a cancel label) stamps the rows it takes with
+its own minute, the moment they cancel. The write also strips
+`#prj_is_blocked`, prunes today's open Pomodoro links the same way a single cancel does (a
 dedicated link bullet goes with any notes beneath it; the Pomodoro entry and its
 recorded time stay; nothing is rebuilt on restore), and recovers outside
 dependents through the ordinary recovery planner. Project residents are handled
@@ -1480,15 +1487,16 @@ The restore invariant runs on every sync over every live note, never `done/`:
 | open (rescued, Gmail, Alt+]) | any | clear the residue |
 | `[x]` | any | leave it |
 
-Restore removes the entry (and an emptied header), removes `[cancelled::]`,
-returns the lane from the tail (`*`, `/`, else `[ ]`), and re-derives Blocked
-with reconcile's own predicates; it never writes `[unblocked::]`. A reopened
+Restore removes the entry (and an emptied header), removes `[cancelled::]`
+with its `[closed_at::]` minute, returns the lane from the tail (`*`, `/`,
+else `[ ]`), and re-derives Blocked with reconcile's own predicates; it never
+writes `[unblocked::]`. A reopened
 project counts as live for that derivation even though its `status:` flips back
 to `wip` later in the same pass, so its residents and sub-projects regain
 `[?]` and `#prj_is_blocked` from its prerequisites or schedule at once. Clearing
-removes the pristine entry and a stale `[cancelled::]` that matches the stamp
-date. Trees restore top-down in one pass; restore is exact per task block and
-idempotent.
+removes the pristine entry and a stale `[cancelled::]` (with its minute) that
+matches the stamp date. Trees restore top-down in one pass; restore is exact
+per task block and idempotent.
 
 Edge and fire-once: frontmatter `status` is Bob's memory of the last lifecycle
 state, so a `[-]` `^prj` with non-`canceled` status is the pending edge and the

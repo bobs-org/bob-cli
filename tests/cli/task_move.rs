@@ -1081,3 +1081,65 @@ fn move_json_reports_landing_line_section_and_status() {
     assert!(movement["status_name"].is_string(), "{movement}");
     assert_eq!(movement["title"], "Move this task");
 }
+
+/// `bob task restore -r` strips a stamped close's `[closed_at::]` minute
+/// with the close date it removes, end to end; a plain restore brings the
+/// task back closed with both.
+#[test]
+fn restore_reopen_strips_the_close_minute_end_to_end() {
+    let temp = TempDir::new("bob-task-restore-closed-at");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("work.md"),
+        "---\ntype: [[area]]\ndone_tasks: \"[[done/work_done]]\"\n---\n## Tasks\n",
+    );
+    write_file(
+        &vault.join("done/work_done.md"),
+        concat!(
+            "---\nparent: \"[[work]]\"\ntype: \"[[done]]\"\n---\n\n",
+            "- [x] #task Done thing [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^a\n",
+            "- [-] #task Dropped [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^d\n",
+            "- [x] #task Kept closed [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^k\n",
+        ),
+    );
+    write_blocked_tasks_settings(&vault);
+    let restore = |args: &[&str]| {
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).expect("create isolated home");
+        bob_command()
+            .args(["task", "restore", "-f", "json", "done/work_done"])
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("HOME", home)
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("BOB_NOW", "2026-12-15 08:00:00")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run bob task restore")
+    };
+    assert_success(&restore(&["-r", "-b", "a", "-b", "d"]));
+    assert_success(&restore(&["-b", "k"]));
+    let work = fs::read_to_string(vault.join("work.md")).expect("read work");
+    let tasks = work.split_once("## Tasks\n").expect("tasks heading").1;
+    assert_eq!(
+        tasks.split_once('\n').expect("stats strip").1,
+        "\n- [ ] #task Done thing ^a\n\
+         - [ ] #task Dropped ^d\n\n\
+         ### Done & Canceled\n\n\
+         - [x] #task Kept closed [closed_at:: 2026-12-14T19:42] \
+         [completion:: 2026-12-14] ^k\n",
+        "{work}"
+    );
+    assert_eq!(
+        task_instant_lints(&vault, "2026-12-15 08:00:00"),
+        Vec::<serde_json::Value>::new()
+    );
+}

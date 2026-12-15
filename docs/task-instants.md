@@ -279,7 +279,7 @@ newest minute first, with rows that carry no minute after the timed ones.
 | --- | --- | --- |
 | Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (child bullets and req seeds), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
-| Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), mail close, `bob task complete` / cancel | — | yes, iff the close date equals the wall-clock date |
+| Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), task merge retirement, mail close, `bob task complete` / cancel | — | yes, iff the close date equals the wall-clock date |
 | `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
 | Reconstructions: gmail/gcal sync, born-done and past-day event closes, the tasks a past Pomodoro recording completes (it closes an earlier session), reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
 | Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, a gcal sync reopening a moved meeting, JS cycler un-toggle) | — | stripped by the same pair helper |
@@ -394,6 +394,24 @@ Writers that emit companions:
   (a session closed on yesterday's ledger after midnight), a recurring
   `CloseLink` descendant, and the tasks a past recording (`x=N`) completes
   stay date-only. See [Capture](capture.md#bob-capture).
+  `bob projects cancel` stamps the `^prj`, every open resident, and every
+  open sub-project `^prj` with the gesture's one minute, the minute of each
+  Cancel Log entry it writes. A cascade a later run settles (`bob projects
+  sync`, the vault maintenance run, or the lifecycle settle after a capture
+  or `bob task relate` cancel of a `^prj`) stamps the rows it takes with
+  that run's minute, the moment they cancel. A recurring row cancels in
+  place date-only. Task merges (`bob task merge` and capture's
+  merge labels, `>` merges, and `<` merge-ins) stamp the retired source
+  with the run's minute. Every Rust reopen strips the minute with the date
+  it removes: `bob projects reopen` and the project-cancel restore,
+  `bob task restore -r`, the Gmail reopen, and a gcal sync reopening a
+  moved meeting. The Rust closes that stay date-only are reconstructions:
+  gcal sync closes, reconcile's settle of ended off-clock Event Tasks,
+  Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync`
+  reading-task checkbox sync, born-closed reference lines, and the tasks a
+  past recording completes. See
+  [Cancelling a project](projects.md#cancelling-a-project) and
+  [Task merge](task-merge.md#2-the-fate-of-everything-a-merge-touches).
 
 The note-stamp gate reads the owning task's `created_at`: a plain note
 filed on an existing task in exactly that minute gets no stamp lead, in

@@ -101,8 +101,9 @@ fn cancel_command() -> ClapCommand {
             "Cancel a project's ^prj task and every open task in its note \
 and its open sub-projects in the same gesture, each logging a pristine \
 `📁 project canceled` Cancel Log entry. The command edits the ^prj line \
-(`[-]` with `[cancelled::]` from the run stamp, plus the `-r` reason in \
-the ^prj's own Cancel Log when given), then runs the projects sync \
+(`[-]` with `[cancelled::]` and its `[closed_at::]` minute from the run \
+stamp, which every cascaded row shares, plus the `-r` reason in the \
+^prj's own Cancel Log when given), then runs the projects sync \
 pipeline — cascade, restore invariant, lifecycle flips, generated \
 catalogs — as one guarded transaction with one scoped commit \
 `projects: cancel P with N tasks`. A refusal (a malformed or duplicate \
@@ -131,7 +132,8 @@ fn reopen_command() -> ClapCommand {
             "Reopen a project's ^prj task and restore the tasks its cancel \
 took with it, with no Bob log left behind unless a task has since been \
 given its own reason. The command opens the ^prj line (stripping \
-`[cancelled::]` / `[completion::]` and deriving its Blocked state), then \
+`[cancelled::]` / `[completion::]` with their `[closed_at::]` minute and \
+deriving its Blocked state), then \
 runs the projects sync pipeline — restore invariant, lifecycle flips, \
 generated catalogs — as one guarded transaction with one scoped commit \
 `projects: reopen P, restoring N tasks`. An already-open ^prj is a no-op \

@@ -157,7 +157,10 @@ fn cancel_dry_run_matches_real_run_plan() {
     let alpha = fs::read_to_string(vault.join("Alpha.md")).unwrap();
     assert!(alpha.contains("status: canceled"), "{alpha}");
     assert!(
-        alpha.contains("- [-] #task Ship alpha [cancelled:: 2026-12-06] ^prj"),
+        alpha.contains(
+            "- [-] #task Ship alpha [closed_at:: 2026-12-06T12:00] \
+             [cancelled:: 2026-12-06] ^prj\n"
+        ),
         "{alpha}"
     );
 }
@@ -176,7 +179,10 @@ fn cancel_then_reopen_round_trip_restores_lanes() {
 
     let alpha = fs::read_to_string(vault.join("Alpha.md")).unwrap();
     assert!(
-        alpha.contains("- [-] #task Review draft [cancelled:: 2026-12-06] ^d2"),
+        alpha.contains(
+            "- [-] #task Review draft [closed_at:: 2026-12-06T12:00] \
+             [cancelled:: 2026-12-06] ^d2\n"
+        ),
         "{alpha}"
     );
     assert!(
@@ -231,55 +237,141 @@ fn cancel_then_reopen_round_trip_restores_lanes() {
     );
 }
 
-/// A cancel that stamped `[closed_at::]` (written here by hand, as the
-/// cascade's minute) loses it on reopen: the `^prj` through its reopen
-/// edit and every restored row with the `[cancelled::]` it removes.
+fn run_gesture_at(
+    vault: &Path,
+    temp: &TempDir,
+    action: &str,
+    args: &[&str],
+    now: &str,
+) -> std::process::Output {
+    gesture_cmd(vault, temp, action, args)
+        .env("BOB_NOW", now)
+        .output()
+        .expect("run bob projects gesture")
+}
+
+/// The cascade's one minute beside every `[cancelled::]` it writes.
+const CANCELLED: &str =
+    "[closed_at:: 2026-12-06T12:00] [cancelled:: 2026-12-06]";
+
+/// `bob projects cancel` stamps the `^prj`, every cascaded resident, and
+/// the open sub-project `^prj` with the gesture's one minute, the same
+/// minute as every Cancel Log entry; a recurring resident cancels in place
+/// date-only. `bob projects reopen` strips the minute with the
+/// `[cancelled::]` it removes; a row closed before the cancel, or
+/// re-closed on its own after it, keeps its own minute.
 #[test]
-fn reopen_strips_the_close_minute_with_its_date() {
-    let temp = TempDir::new("bob-cli-projects-reopen-closed-at");
-    let vault = tree_vault(&temp);
+fn cancel_stamps_one_minute_that_reopen_strips() {
+    let temp = TempDir::new("bob-cli-projects-cancel-closed-at");
+    let vault = online_vault(&temp);
+    write_file(
+        &vault.join("Alpha.md"),
+        concat!(
+            "---\ntype: [[project]]\nstatus: wip\n---\n\n",
+            "- [ ] #task Ship alpha ^prj\n\n",
+            "- [ ] #task Write draft ^d1\n",
+            "- [*] #task Review draft ^d2\n",
+            "- [/] #task Polish draft ^d3\n",
+            "- [x] #task Old task [closed_at:: 2026-12-05T09:15] \
+             [completion:: 2026-12-05] ^d4\n",
+            "- [ ] #task Weekly review [repeat:: every week] ^d5\n",
+        ),
+    );
+    write_file(
+        &vault.join("Kid.md"),
+        "---\ntype: [[project]]\nstatus: wip\nparent: \"[[Alpha]]\"\n---\n\n- [ ] #task Kid work ^prj\n\n- [ ] #task Kid task ^k1\n",
+    );
+    write_blocked_tasks_settings(&vault);
+    commit_all(&vault, "minute fixture");
 
-    let cancel = run_gesture(&vault, &temp, "cancel", &["Alpha", "-o"]);
+    let (_, dry) =
+        cancel_payload(&vault, &temp, &["Alpha", "-o", "-d", "-f", "json"]);
+    let (cancel, real) =
+        cancel_payload(&vault, &temp, &["Alpha", "-o", "-f", "json"]);
     assert_success(&cancel);
-    let mut stamped_rows = 0;
-    for note in ["Alpha.md", "Kid.md"] {
-        let path = vault.join(note);
-        let text = fs::read_to_string(&path).unwrap();
-        stamped_rows += text.matches(" [cancelled:: 2026-12-06]").count();
-        write_file(
-            &path,
-            &text.replace(
-                " [cancelled:: 2026-12-06]",
-                " [closed_at:: 2026-12-06T12:00] [cancelled:: 2026-12-06]",
-            ),
-        );
-    }
-    assert_eq!(stamped_rows, 6, "the ^prj pair and every cascaded row");
-    commit_all(&vault, "stamp the cascade minute");
+    assert_eq!(real["stamp"], json!("2026-12-06 12:00"));
+    assert_eq!(dry["write_images"], real["write_images"]);
+    assert_eq!(
+        fs::read_to_string(vault.join("Alpha.md")).unwrap(),
+        format!(
+            "---\ntype: [[project]]\nstatus: canceled\n---\n\n\
+             - [-] #task Ship alpha {CANCELLED} ^prj\n\n\
+             - [-] #task Write draft {CANCELLED} ^d1\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Alpha#^prj|Alpha]]\n\
+             - [-] #task Review draft {CANCELLED} ^d2\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Alpha#^prj|Alpha]] · was Next\n\
+             - [-] #task Polish draft {CANCELLED} ^d3\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Alpha#^prj|Alpha]] · was In Progress\n\
+             - [x] #task Old task [closed_at:: 2026-12-05T09:15] [completion:: 2026-12-05] ^d4\n\
+             - [-] #task Weekly review [repeat:: every week] [cancelled:: 2026-12-06] ^d5\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Alpha#^prj|Alpha]]\n\
+             \n## Projects\n\n> [!projects]\n>\n> - **Closed**\n>   - ❌ **[[Kid]]** — Kid work\n"
+        )
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Kid.md")).unwrap(),
+        format!(
+            "---\ntype: [[project]]\nstatus: canceled\nparent: \"[[Alpha]]\"\n---\n\n\
+             - [-] #task Kid work {CANCELLED} ^prj\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 parent project canceled · [[Alpha#^prj|Alpha]]\n\n\
+             - [-] #task Kid task {CANCELLED} ^k1\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Kid#^prj|Kid]]\n"
+        )
+    );
+    assert_eq!(task_instant_lints(&vault, NOW), Vec::<Value>::new());
 
-    let reopen = run_gesture(&vault, &temp, "reopen", &["Alpha", "-o"]);
-    assert_success(&reopen);
+    // `^d1` is completed on its own after the cancel, with its own minute.
     let alpha = fs::read_to_string(vault.join("Alpha.md")).unwrap();
-    for line in [
-        "- [ ] #task Ship alpha #hide ^prj\n",
-        "- [ ] #task Write draft ^d1\n",
-        "- [*] #task Review draft ^d2\n",
-        "- [/] #task Polish draft ^d3\n",
-        "- [x] #task Old task ^d4\n",
-    ] {
-        assert!(alpha.contains(line), "{line:?} in:\n{alpha}");
-    }
-    let kid = fs::read_to_string(vault.join("Kid.md")).unwrap();
-    for line in [
-        "- [ ] #task Kid work #hide ^prj\n",
-        "- [ ] #task Kid task ^k1\n",
-    ] {
-        assert!(kid.contains(line), "{line:?} in:\n{kid}");
-    }
-    for text in [&alpha, &kid] {
-        assert!(!text.contains("[closed_at::"), "{text}");
-        assert!(!text.contains("[cancelled::"), "{text}");
-    }
+    write_file(
+        &vault.join("Alpha.md"),
+        &alpha.replace(
+            &format!("- [-] #task Write draft {CANCELLED} ^d1"),
+            "- [x] #task Write draft [closed_at:: 2026-12-06T13:05] \
+             [completion:: 2026-12-06] ^d1",
+        ),
+    );
+    commit_all(&vault, "complete d1 on its own");
+
+    let reopen = run_gesture_at(
+        &vault,
+        &temp,
+        "reopen",
+        &["Alpha", "-o"],
+        "2026-12-06 14:30:00",
+    );
+    assert_success(&reopen);
+    let out = stdout(&reopen);
+    assert!(out.contains("[*] Review draft\n"), "{out}");
+    assert!(
+        !out.contains("[closed_at::"),
+        "the report drops the minute:\n{out}"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Alpha.md")).unwrap(),
+        "---\ntype: [[project]]\nstatus: wip\n---\n\n\
+         - [ ] #task Ship alpha #hide ^prj\n\n\
+         - [x] #task Write draft [closed_at:: 2026-12-06T13:05] [completion:: 2026-12-06] ^d1\n\
+         \t- ❌ **CANCEL LOG**\n\
+         \t\t- *2026-12-06 12:00* — 📁 project canceled · [[Alpha#^prj|Alpha]]\n\
+         - [*] #task Review draft ^d2\n\
+         - [/] #task Polish draft ^d3\n\
+         - [x] #task Old task [closed_at:: 2026-12-05T09:15] [completion:: 2026-12-05] ^d4\n\
+         - [ ] #task Weekly review [repeat:: every week] ^d5\n\
+         \n## Projects\n\n> [!projects]\n>\n> - **[[Kid]]** — Kid work\n"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("Kid.md")).unwrap(),
+        "---\ntype: [[project]]\nstatus: wip\nparent: \"[[Alpha]]\"\n---\n\n\
+         - [ ] #task Kid work #hide ^prj\n\n\
+         - [ ] #task Kid task ^k1\n"
+    );
+    assert_eq!(task_instant_lints(&vault, NOW), Vec::<Value>::new());
 }
 
 #[test]

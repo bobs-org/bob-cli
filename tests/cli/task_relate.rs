@@ -661,7 +661,8 @@ fn cancel_label_on_project_settles_lifecycle_after_relation_commit() {
     assert!(source.contains("status: canceled"), "{source}");
     assert!(
         source.contains(
-            "- [-] #task Resident [cancelled:: 2026-11-02] ^resident"
+            "- [-] #task Resident [closed_at:: 2026-11-02T10:20] \
+             [cancelled:: 2026-11-02] ^resident\n"
         ),
         "the resident is canceled by lifecycle settle:\n{source}"
     );

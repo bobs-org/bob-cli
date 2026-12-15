@@ -31,6 +31,7 @@ use crate::native::{
     project_cancel::{plan_membership, CascadeRow, RestoreRow},
     task_cancel::line::edit_source_create_log,
     task_close_fields::clear_close_fields,
+    task_instants::{remove_instant, InstantKey},
     task_log_stamp,
     task_status_hooks::{logical_lines, parse_tasks, read_tasks_settings},
     vault_links::{LinkResolution, NoteIndex},
@@ -216,13 +217,14 @@ fn prepare(
     let stamp = task_log_stamp::task_log_stamp(now);
     let pre_edit = match action {
         GestureAction::Cancel => {
-            // Not stamped yet: the project-cancel phase threads `now`.
+            // The `now` that makes `stamp`: the `^prj` and the cascade
+            // planned from this pre-edit share one minute.
             cancel_pre_edit(
                 &resolved.contents,
                 vault,
                 today,
                 &stamp,
-                None,
+                Some(now),
                 reason,
             )
         }
@@ -1117,17 +1119,19 @@ fn print_restore_rows(
     }
 }
 
-/// Human display drops the `[cancelled:: date]` the restore just removed;
-/// the JSON `text` keeps the row as found.
+/// Human display drops the `[cancelled:: date]` the restore just removed,
+/// with the cascade's `[closed_at::]` minute it stripped alongside; the
+/// JSON `text` keeps the row as found.
 fn display_restored_text(text: &str) -> String {
+    let text = remove_instant(text, InstantKey::ClosedAt);
     let Some(start) = text.find("[cancelled::") else {
-        return text.to_string();
+        return text;
     };
     let Some(relative_end) = text[start..].find(']') else {
-        return text.to_string();
+        return text;
     };
     let end = start + relative_end + 1;
-    let mut output = text.to_string();
+    let mut output = text;
     // Also remove one preceding space so no double gap remains.
     let trim_start = output[..start]
         .strip_suffix(' ')
