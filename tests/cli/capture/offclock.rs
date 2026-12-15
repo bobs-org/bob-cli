@@ -269,11 +269,12 @@ fn offclock_parity_pomodoro_link_and_template() {
     let json = dry_json(&vault, &["@work\n- first %o\n- second"]);
     let captures = json["captures"].as_array().expect("captures");
     assert_eq!(captures.len(), 2);
-    assert!(
-        captures[0]["task_line"]
-            .as_str()
-            .unwrap()
-            .contains("first #off"),
+    // A trailing tag opens the Tasks suffix, so the birth companion lands
+    // left of `#off` (docs/freshness.md §3).
+    assert_eq!(
+        captures[0]["task_line"],
+        "- [ ] #task first [created_at:: 2026-11-30T10:00] #off \
+         [created::2026-11-30]",
         "{json}"
     );
     assert!(

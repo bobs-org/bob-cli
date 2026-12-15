@@ -57,9 +57,9 @@ fn capture_batch_json_is_ordered_and_keeps_legacy_top_level() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task first task [created::2026-06-15]\n",
+            "- [ ] #task first task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- child detail\n",
-            "- [ ] #task third task [created::2026-06-15]\n",
+            "- [ ] #task third task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
         )
     );
     assert_eq!(
@@ -190,13 +190,13 @@ fn capture_global_destination_routes_unmarked_items_and_keeps_overrides() {
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("foo"),
         concat!(
-            "- [ ] #task First task [created::2026-06-15]\n",
-            "- [ ] #task Third task [created::2026-06-15]\n",
+            "- [ ] #task First task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
+            "- [ ] #task Third task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
         )
     );
     assert_eq!(
         fs::read_to_string(vault.join("bar.md")).expect("bar"),
-        "- [ ] #task Second task [created::2026-06-15]\n"
+        "- [ ] #task Second task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n"
     );
 }
 
@@ -229,8 +229,8 @@ fn capture_global_destination_can_be_declared_at_the_end_of_any_item() {
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("foo"),
         concat!(
-            "- [ ] #task First task [created::2026-06-15]\n",
-            "- [?] #task Second task [created::2026-06-15] [scheduled::2026-06-17]\n",
+            "- [ ] #task First task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
+            "- [?] #task Second task [created_at:: 2026-06-15T00:00] [created::2026-06-15] [scheduled::2026-06-17]\n",
         )
     );
 }
@@ -267,9 +267,9 @@ fn capture_global_destination_on_authored_child_line_applies_draft_wide() {
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("foo"),
         concat!(
-            "- [ ] #task Parent [created::2026-06-15]\n",
+            "- [ ] #task Parent [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- child\n",
-            "- [ ] #task Other [created::2026-06-15]\n",
+            "- [ ] #task Other [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
         )
     );
 }

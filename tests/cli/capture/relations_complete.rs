@@ -401,7 +401,7 @@ fn complete_reverse_completes_old_task() {
     let inbox = read(&vault, "mac_inbox.md");
     assert!(
         inbox.contains(&format!(
-            "- [ ] #task Write v2 intro [created::2026-10-14] ^{minted}\n"
+            "- [ ] #task Write v2 intro [created_at:: 2026-10-14T10:20] [created::2026-10-14] ^{minted}\n"
         )),
         "the new task survives:\n{inbox}"
     );

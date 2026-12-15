@@ -191,7 +191,7 @@ anything is written, and any failure rolls the whole batch back.
 | `@route:block-id@` | Create the same project note, then **offer** its open task rows as successors of the new `^prj`; explicit ` :<id>` bullets still link, and nothing else links until you pick it with `-p/--pull-in` |
 | `@route:block-id@#pomodoro` | Same; explicit links and picked offers go under the named Pomodoro, which is created only when something lands there |
 | `- <task> :<task-id>` (project-note bullet) | Name the task, make it Next (`[*]`, or `[?]` when scheduled), and link `[[<stem>#^<task-id>]]` into the Pomodoro the task's type places, or the `#pomodoro` one |
-| `- <task> ^<task-id>` (project-note bullet) | Name the task only: `- [ ] #task <task> [created::DATE] ^<task-id>` |
+| `- <task> ^<task-id>` (project-note bullet) | Name the task only: `- [ ] #task <task> [created_at:: MINUTE] [created::DATE] ^<task-id>` |
 | `@route+block-id` | Ordinary child bullet under an existing task |
 | `@route+block-id#drawer <text>` | Child bullet inside the named task drawer |
 | `@route+block-id` + bullets, no note text | File each first-level bullet as its own note, drawer bullets into that task's drawers |
@@ -483,10 +483,20 @@ background capture as described in [Saving links](#saving-links-to-your-reading-
 parent, and whitespace within each line is
 normalized, but line breaks are meaningful -- see "Authored sub-bullets"
 below for the bounded hierarchy later lines accept. Task mode writes
-`- [ ] #task <text> [created::YYYY-MM-DD]` when unscheduled, or `[?]` when a
-scheduled property is resolved, and routes to `mac_inbox.md` by default; bullet
-mode writes into a selected non-`Tasks` section as described below. The created
-date uses the local date from `BOB_NOW`, `DATE`, or the system clock.
+`- [ ] #task <text> [created_at:: YYYY-MM-DDTHH:MM] [created::YYYY-MM-DD]` when
+unscheduled, or `[?]` when a scheduled property is resolved, and routes to
+`mac_inbox.md` by default; bullet mode writes into a selected non-`Tasks`
+section as described below. The created date uses the local date from
+`BOB_NOW`, `DATE`, or the system clock.
+
+Every new task line also records its birth minute. The `created_at`
+companion comes from the same clock sample as `created`, one per draft, and
+sits directly left of the line's Tasks suffix: before `[created::]`,
+`[priority::]`, `[scheduled::]`, and `^id`, and before a trailing tag such
+as `#off` or `#agent`. A `%f` birth reads `[fresh::] [created_at::]
+[created::]`. A body with `[repeat::]` or its own `[created::]` gets the
+date alone, and bullets, sub-bullets, drawers, requirements, and notes never
+get a companion ([witness rule](task-instants.md#witness-rule)).
 
 ### Settle: every changed note leaves grouped
 
@@ -665,7 +675,7 @@ entry recording why, byte-for-byte matching what the Obsidian
 `Ctrl+Shift+P` picker writes for the same level with no reason prompt:
 
 ```markdown
-- [?] #task someday idea [created::2026-08-07] [priority::lowest] [scheduled::2026-11-06]
+- [?] #task someday idea [created_at:: 2026-08-07T09:05] [created::2026-08-07] [priority::lowest] [scheduled::2026-11-06]
 	- 🗓️ **SCHEDULE LOG**
 		- *2026-08-07 09:05 · 2026-11-06* — 🎲 P0 → P4 · in **91** (91–365) days
 ```
@@ -1353,7 +1363,7 @@ the target note's dominant tab-or-two-space child indentation, with a tab for
 a fresh note:
 
 ```markdown
-- [ ] #task Prepare the launch review [created::2026-08-14] [priority::high]
+- [ ] #task Prepare the launch review [created_at:: 2026-08-14T09:30] [created::2026-08-14] [priority::high]
 	- Confirm the rollout owner
 		- Send the owner the final date
 	- Attach the final checklist
@@ -1540,10 +1550,10 @@ writes `dev.md`:
 ## Tasks
 
 - [ ] #task Existing thing [created::2026-10-01] ^existing
-- [*] #task Fix flaky gkeep test [created::2026-11-02] ^fix-flaky-gkeep
+- [*] #task Fix flaky gkeep test [created_at:: 2026-11-02T10:00] [created::2026-11-02] ^fix-flaky-gkeep
 	- repro on CI first
-- [?] #task Write release notes [created::2026-11-02] [scheduled::2026-11-04] ^release-notes
-- [ ] #task Ping Alice about the cutover [created::2026-11-02]
+- [?] #task Write release notes [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-04] ^release-notes
+- [ ] #task Ping Alice about the cutover [created_at:: 2026-11-02T10:00] [created::2026-11-02]
 ```
 
 and, in the same atomic batch, links `[[dev#^fix-flaky-gkeep]]` under the
@@ -1563,7 +1573,7 @@ byte-for-byte what the equivalent blank-line batch writes.
 
 | Draft | Writes (and why) |
 | --- | --- |
-| `- Call the bank` | `- [ ] #task Call the bank [created::D]` at the ordinary `@dev` insertion point |
+| `- Call the bank` | `- [ ] #task Call the bank [created_at:: M] [created::D]` at the ordinary `@dev` insertion point |
 | `- Call the bank ^call-bank` | Ordinary task with that block ID (`@dev^call-bank`); `[?]` when scheduled |
 | `- Call the bank :call-bank` | Next `[*]` task plus `[[dev#^call-bank]]` under the Pomodoro the task's type places in today's daily note |
 | `- Call the bank %s2 #fix :call-bank` | Trailing markers configure **this** task. A future `%s<N>` gives `[?]`, unlinked; a blocked destination project gives `[?]` + `#prj_is_blocked`, unlinked |
@@ -2114,7 +2124,7 @@ Pomodoro task link. For example,
 `bob capture '@dev^foobar' 'Some ordinary task.'` writes:
 
 ```markdown
-- [ ] #task Some ordinary task. [created::2026-07-10] ^foobar
+- [ ] #task Some ordinary task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar
 ```
 
 The route is lower-cased, and the destination may be an existing note or a
@@ -2160,7 +2170,7 @@ Pomodoro-linked next task. For example,
 `bob capture '@dev:foobar' 'Some foobar task.'` writes:
 
 ```markdown
-- [*] #task Some foobar task. [created::2026-07-10] ^foobar
+- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar
 ```
 
 It also adds `[[dev#^foobar]]` as a child bullet of an eligible open Pomodoro
@@ -3315,7 +3325,7 @@ omitted because its limits come from local configuration.
 
 ```text
 ✓ captured  mac_inbox.md
-  - [*] #task Ask Kelly for references! [created::2026-10-14] [id:: mac_inbox__ask-kelly-references] ^ask-kelly-references
+  - [*] #task Ask Kelly for references! [created_at:: 2026-10-14T10:20] [created::2026-10-14] [id:: mac_inbox__ask-kelly-references] ^ask-kelly-references
   🧱 blocks "Do cleanup tasks!"  job.md ^cleanup  [/] → [?] Blocked
   − removed its Task Link from JOB 10:10–10:35 (running) · deleted the empty Pomodoro
 ```
@@ -3347,7 +3357,7 @@ below; the absolute `target` path and unrelated fields are omitted. The
   "text": "Ask Kelly for references!",
   "relative_target": "mac_inbox.md",
   "block_id": "ask-kelly-references",
-  "task_line": "- [*] #task Ask Kelly for references! [created::2026-10-14] [id:: mac_inbox__ask-kelly-references] ^ask-kelly-references",
+  "task_line": "- [*] #task Ask Kelly for references! [created_at:: 2026-10-14T10:20] [created::2026-10-14] [id:: mac_inbox__ask-kelly-references] ^ask-kelly-references",
   "dependency_update": {
     "role": "blocked_task",
     "dependent_note": "job.md",
@@ -3939,7 +3949,7 @@ dependency style, for example:
 
 ```text
 ✓ captured  mac_inbox.md
-  - [ ] #task Fix flaky capture retries [created::2026-10-14]
+  - [ ] #task Fix flaky capture retries [created_at:: 2026-10-14T10:20] [created::2026-10-14]
   🪢 links to "Capture * blocks existing tasks" · follow-up of   done/bob_done.md ^capture-star · archived
 ```
 
@@ -7076,10 +7086,10 @@ created: 2026-09-29T14:31:07-0400
 
 ## Tasks
 
-- [*] #task Draft the resignation memo [type:: ADMIN] [created::2026-09-29] ^draft-memo
+- [*] #task Draft the resignation memo [type:: ADMIN] [created_at:: 2026-09-29T14:31] [created::2026-09-29] ^draft-memo
 	- keep it short
-- [*] #task Call Morgan Stanley about the 401k [type:: ADMIN] [created::2026-09-29] ^call-ms
-- [ ] #task Collect the equity paperwork [created::2026-09-29] ^equity-docs
+- [*] #task Call Morgan Stanley about the 401k [type:: ADMIN] [created_at:: 2026-09-29T14:31] [created::2026-09-29] ^call-ms
+- [ ] #task Collect the equity paperwork [created_at:: 2026-09-29T14:31] [created::2026-09-29] ^equity-docs
 
 ## Future Work
 
@@ -7144,13 +7154,16 @@ casefolded) merge into one in source order. Plain uppercase container bullets re
 task ID always takes the task branch instead — naming it states the intent,
 so a bold container with a ` :<id>` / ` ^<id>` still renders as a task. Every
 other first-level authored bullet becomes a
-`- [ ] #task <body> [created::YYYY-MM-DD]` line inside `## Tasks`, with its
+`- [ ] #task <body> [created_at:: YYYY-MM-DDTHH:MM] [created::YYYY-MM-DD]`
+line inside `## Tasks` (a body that brings its own `[created::]` keeps it and
+gets no `created_at`), with its
 nested authored bullets rendered one indentation unit beneath it; an authored
 checkbox status is preserved, and a plain uppercase bullet stays ordinary task content. An authored `TASKS` section merges into the generated
 `## Tasks` section instead of adding a duplicate header. With no authored
 task children, the note keeps the template's placeholder line
 `- [ ] #task (REPLACE WITH TASK DESCRIPTION) [created::YYYY-MM-DD]` under
-`## Tasks`.
+`## Tasks`, date-only. The `^prj` line carries no `created`, so it gets no
+`created_at` either.
 
 A task ID token is one whitespace-free token with a `:` or `^` sigil
 followed by at least one character, where the first character after the sigil
@@ -7653,7 +7666,7 @@ A dry run reports each offer unselected (excerpt):
     "basename": "cash_goog_exit.md",
     "form": "offer",
     "task_links": [
-      { "block_id": "call-bank", "block_link": "[[cash_goog_exit#^call-bank]]", "text": "Call the bank", "task_line": "- [*] #task Call the bank [created::2026-09-20] ^call-bank" }
+      { "block_id": "call-bank", "block_link": "[[cash_goog_exit#^call-bank]]", "text": "Call the bank", "task_line": "- [*] #task Call the bank [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-bank" }
     ],
     "successors": [
       {

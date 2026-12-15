@@ -1088,7 +1088,7 @@ fn capture_pomodoro_close_links_batches_and_files() {
             "\t\t- *2026-09-28 09:37* — Wrote the plan\n",
             "- [*] #task Add capture support for web URLs! [created::2026-09-21] ^web-capture\n",
             "- [ ] #task Plain ready task [created::2026-09-20] ^ready\n",
-            "- [/] #task Draft docs [fresh:: 2026-09-28] [created::2026-09-28] ^draft-docs\n",
+            "- [/] #task Draft docs [fresh:: 2026-09-28] [created_at:: 2026-09-28T09:37] [created::2026-09-28] ^draft-docs\n",
         )
     );
 

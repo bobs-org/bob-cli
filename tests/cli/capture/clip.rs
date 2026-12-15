@@ -50,7 +50,7 @@ fn capture_clip_marker_composes_with_schedule_routes_bullets_and_pomodoro() {
             "# Work\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [?] #task do thing [created::2026-07-15] [scheduled::2026-07-16]\n",
+            "- [?] #task do thing [created_at:: 2026-07-15T13:14] [created::2026-07-15] [scheduled::2026-07-16]\n",
             "\t- hello from clipboard\n",
         )
     );
@@ -97,7 +97,7 @@ fn capture_clip_marker_composes_with_schedule_routes_bullets_and_pomodoro() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task ship it [created::2026-07-15] ^ship-id\n",
+            "- [*] #task ship it [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^ship-id\n",
             "\t- hello from clipboard\n",
         )
     );
@@ -221,7 +221,7 @@ fn capture_headerless_clip_marker_renders_under_tasks_and_pomodoros() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [ ] #task task parent [created::2026-07-15]\n",
+            "- [ ] #task task parent [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "\t- clipboard child\n",
         )
     );
@@ -246,7 +246,7 @@ fn capture_headerless_clip_marker_renders_under_tasks_and_pomodoros() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task Pomodoro parent [created::2026-07-15] ^clip-id\n",
+            "- [*] #task Pomodoro parent [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^clip-id\n",
             "\t- clipboard child\n",
         )
     );
@@ -284,7 +284,7 @@ fn capture_clip_uses_each_target_notes_indent_and_tabs_for_a_fresh_note() {
     assert!(fs::read_to_string(vault.join("tabbed.md"))
         .expect("read tab-indented note")
         .contains(concat!(
-            "- [ ] #task tab parent [created::2026-07-15]\n",
+            "- [ ] #task tab parent [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "\t- shared clipboard\n",
         )));
 
@@ -301,7 +301,7 @@ fn capture_clip_uses_each_target_notes_indent_and_tabs_for_a_fresh_note() {
     assert!(fs::read_to_string(vault.join("spaced.md"))
         .expect("read two-space-indented note")
         .contains(concat!(
-            "- [ ] #task space parent [created::2026-07-15]\n",
+            "- [ ] #task space parent [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "  - shared clipboard\n",
         )));
 
@@ -319,7 +319,7 @@ fn capture_clip_uses_each_target_notes_indent_and_tabs_for_a_fresh_note() {
         fs::read_to_string(vault.join("mac_inbox.md"))
             .expect("read fresh inbox note"),
         concat!(
-            "- [ ] #task fresh parent [created::2026-07-15]\n",
+            "- [ ] #task fresh parent [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "\t- shared clipboard\n",
         )
     );
@@ -368,12 +368,12 @@ fn capture_flat_clipboard_list_routes_normalized_children() {
     );
     assert_eq!(
         json["task_line"],
-        "- [ ] #task foo bar baz [created::2026-07-17]"
+        "- [ ] #task foo bar baz [created_at:: 2026-07-17T00:00] [created::2026-07-17]"
     );
     assert_eq!(
         fs::read_to_string(vault.join("foo.md")).expect("read routed note"),
         concat!(
-            "- [ ] #task foo bar baz [created::2026-07-17]\n",
+            "- [ ] #task foo bar baz [created_at:: 2026-07-17T00:00] [created::2026-07-17]\n",
             "\t- Use `@` symbol instead of `#` for tribe prefix.\n",
             "\t- Support expansion of families within clan.\n",
             "\t- Family members must be launched sequentially.\n",
@@ -412,7 +412,7 @@ fn capture_percent_c1_is_an_exact_single_clip_alias() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [ ] #task single [created::2026-07-15]\n",
+            "- [ ] #task single [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "\t- live value\n",
         )
     );
@@ -485,7 +485,7 @@ fn capture_history_is_headerless_structured_and_composes_with_routes() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [?] #task research links [created::2026-07-15] [scheduled::2026-07-16]\n",
+            "- [?] #task research links [created_at:: 2026-07-15T00:00] [created::2026-07-15] [scheduled::2026-07-16]\n",
             "\t- live value\n",
             "\t- older one\n",
             "\t- older two\n",
@@ -550,7 +550,7 @@ fn capture_history_is_headerless_structured_and_composes_with_routes() {
             "# Dev\n",
             "## Tasks\n",
             "\n",
-            "- [*] #task history pomodoro [created::2026-07-15] ^history-id\n",
+            "- [*] #task history pomodoro [created_at:: 2026-07-15T00:00] [created::2026-07-15] ^history-id\n",
             "\t- live value\n",
             "\t- older one\n",
             "\t- older two\n",
@@ -955,7 +955,7 @@ fn capture_clip_options_force_read_or_never_read() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [ ] #task keep 50% [created::2026-07-15]\n",
+            "- [ ] #task keep 50% [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
             "\t- forced text\n",
         )
     );
@@ -988,7 +988,7 @@ fn capture_clip_options_force_read_or_never_read() {
     let inbox =
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox");
     assert!(inbox.contains(concat!(
-        "- [ ] #task headerless body [created::2026-07-15]\n",
+        "- [ ] #task headerless body [created_at:: 2026-07-15T00:00] [created::2026-07-15]\n",
         "\t- forced text\n",
     )));
     assert!(!inbox.contains("**CLIP:**"));

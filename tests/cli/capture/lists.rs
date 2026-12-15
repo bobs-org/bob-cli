@@ -198,10 +198,10 @@ fn capture_list_worked_example_writes_both_files_byte_for_byte() {
             "## Tasks\n",
             "\n",
             "- [ ] #task Existing thing [created::2026-10-01] ^existing\n",
-            "- [*] #task Fix flaky gkeep test [created::2026-11-02] ^fix-flaky-gkeep\n",
+            "- [*] #task Fix flaky gkeep test [created_at:: 2026-11-02T10:00] [created::2026-11-02] ^fix-flaky-gkeep\n",
             "\t- repro on CI first\n",
-            "- [?] #task Write release notes [created::2026-11-02] [scheduled::2026-11-04] ^release-notes\n",
-            "- [ ] #task Ping Alice about the cutover [created::2026-11-02]\n",
+            "- [?] #task Write release notes [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-04] ^release-notes\n",
+            "- [ ] #task Ping Alice about the cutover [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n",
         )
     );
     let day_after = fs::read_to_string(&day).expect("read day");
@@ -301,12 +301,12 @@ fn capture_list_matches_equivalent_batch_byte_for_byte() {
         "list and batch must link identically"
     );
     let dev = fs::read_to_string(list_vault.join("dev.md")).expect("read dev");
-    assert!(dev.contains("- [ ] #task Plain task [created::2026-11-02]\n"));
+    assert!(dev.contains("- [ ] #task Plain task [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n"));
     assert!(dev.contains(
-        "- [?] #task Scheduled task [created::2026-11-02] [scheduled::2026-11-05]\n"
+        "- [?] #task Scheduled task [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-05]\n"
     ));
     assert!(dev.contains(
-        "- [?] #task Parent task [created::2026-11-02] [scheduled::2026-11-03]\n\t- nested child\n"
+        "- [?] #task Parent task [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-03]\n\t- nested child\n"
     ));
 }
 
@@ -405,7 +405,7 @@ fn capture_list_colon_link_guards() {
     assert_eq!(future["block_id"], "future-thing");
     let dev = fs::read_to_string(vault.join("dev.md")).expect("read dev");
     assert!(dev.contains(
-        "- [?] #task Future thing [created::2026-11-02] [scheduled::2026-11-07] ^future-thing\n"
+        "- [?] #task Future thing [created_at:: 2026-11-02T10:00] [created::2026-11-02] [scheduled::2026-11-07] ^future-thing\n"
     ));
     let day_after_future = fs::read_to_string(&day).expect("read day");
     assert!(
@@ -421,7 +421,7 @@ fn capture_list_colon_link_guards() {
     assert_eq!(blocked["block_id"], "new-thing");
     let proj = fs::read_to_string(vault.join("proj.md")).expect("read proj");
     assert!(proj.contains(
-        "- [?] #task New thing [created::2026-11-02] #prj_is_blocked ^new-thing\n"
+        "- [?] #task New thing [created_at:: 2026-11-02T10:00] [created::2026-11-02] #prj_is_blocked ^new-thing\n"
     ));
     let day_after_blocked = fs::read_to_string(&day).expect("read day");
     assert!(
@@ -743,7 +743,9 @@ fn capture_list_whole_item_forms_stay_text() {
     assert_eq!(json["text"], "x");
     assert!(fs::read_to_string(vault.join("dev.md"))
         .expect("read dev")
-        .contains("- [ ] #task x [created::2026-11-02]\n"));
+        .contains(
+        "- [ ] #task x [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n"
+    ));
 }
 
 #[test]
@@ -1040,10 +1042,10 @@ fn capture_list_header_starts_item_without_blank_line() {
     assert_eq!(captures[1]["list"]["header_line"], 3);
     assert!(fs::read_to_string(vault.join("dev.md"))
         .expect("read dev")
-        .contains("- [ ] #task A task [created::2026-11-02]\n"));
+        .contains("- [ ] #task A task [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n"));
     assert!(fs::read_to_string(vault.join("cash.md"))
         .expect("read cash")
-        .contains("- [ ] #task B task [created::2026-11-02]\n"));
+        .contains("- [ ] #task B task [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n"));
 }
 
 #[test]
@@ -1194,7 +1196,7 @@ fn capture_list_unchanged_forms_keep_old_behavior() {
     assert!(fs::read_to_string(vault.join("dev.md"))
         .expect("read dev")
         .contains(
-            "- [ ] #task Plan trip [created::2026-11-02]\n\t- pack bags\n"
+            "- [ ] #task Plan trip [created_at:: 2026-11-02T10:00] [created::2026-11-02]\n\t- pack bags\n"
         ));
 }
 

@@ -24,6 +24,9 @@ const TASKS_SETTINGS: &str = r##"{
 }"##;
 
 const CREATED: &str = "[created::2026-07-15]";
+/// A captured task's birth: the companion from the test clock, then
+/// `created` (docs/task-instants.md §Witness rule).
+const BORN: &str = "[created_at:: 2026-07-15T10:00] [created::2026-07-15]";
 
 /// A temp vault plus scripted live/history clipboard commands that log
 /// every invocation, so tests can prove how often each provider ran.
@@ -218,7 +221,7 @@ fn child_site_nests_under_its_note_and_preview_rows_match() {
     let (batch, inbox) =
         fixture.staged("Fix thing\n- child note %c\n- sibling", INBOX_FILE);
     let expected = block(&[
-        &format!("- [ ] #task Fix thing {CREATED}"),
+        &format!("- [ ] #task Fix thing {BORN}"),
         "\t- child note",
         "\t\t- pasted",
         "\t- sibling",
@@ -241,7 +244,7 @@ fn moving_the_site_to_the_child_nests_it_under_the_note() {
     let (_, parent_bytes) =
         fixture.staged("Fix thing %c\n- child note", INBOX_FILE);
     let expected_parent = block(&[
-        &format!("- [ ] #task Fix thing {CREATED}"),
+        &format!("- [ ] #task Fix thing {BORN}"),
         "\t- child note",
         "\t- pasted",
     ]);
@@ -251,7 +254,7 @@ fn moving_the_site_to_the_child_nests_it_under_the_note() {
     let public = plan_capture_batch(&request, None).expect("public plan");
     let public_inbox = public.text_files[0].updated_target.clone();
     let expected_child = block(&[
-        &format!("- [ ] #task Fix thing {CREATED}"),
+        &format!("- [ ] #task Fix thing {BORN}"),
         "\t- child note",
         "\t\t- pasted",
     ]);
@@ -266,7 +269,7 @@ fn site_follows_its_anchors_complete_subtree() {
         INBOX_FILE,
     );
     let expected = block(&[
-        &format!("- [ ] #task Plan trip {CREATED}"),
+        &format!("- [ ] #task Plan trip {BORN}"),
         "\t- book flights",
         "\t\t- window seat",
         "\t\t- aisle backup",
@@ -295,7 +298,7 @@ fn nested_sites_close_deepest_first() {
     assert_eq!(
         inbox.trim_end(),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- outer",
             "\t\t- inner",
             "\t\t\t- pasted",
@@ -313,7 +316,7 @@ fn slots_splice_in_place_at_their_own_depth() {
         INBOX_FILE,
     );
     let expected = block(&[
-        &format!("- [ ] #task Plan trip {CREATED}"),
+        &format!("- [ ] #task Plan trip {BORN}"),
         "\t- first",
         "\t- one",
         "\t- two",
@@ -346,7 +349,7 @@ fn new_anchors_escape_checkboxes_while_the_parent_keeps_its_bytes() {
     assert_eq!(
         inbox.trim_end(),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- context",
             "\t\t- \\[ ] looks like a req",
             "\t\t- __Future Work__",
@@ -371,7 +374,7 @@ fn requirement_sites_stay_below_their_requirement_and_parent_files_into_notes()
         INBOX_FILE,
     );
     let expected = block(&[
-        &format!("- [ ] #task Ship exporter {CREATED}"),
+        &format!("- [ ] #task Ship exporter {BORN}"),
         "\t- [ ] Handles CRLF",
         "\t\t- same words",
         "\t\t- same words",
@@ -402,7 +405,7 @@ fn drawer_sites_become_drawer_entries() {
         INBOX_FILE,
     );
     let expected = block(&[
-        &format!("- [ ] #task Plan trip {CREATED}"),
+        &format!("- [ ] #task Plan trip {BORN}"),
         "\t- **Future Work**",
         "\t\t- later",
         "\t\t- pasted",
@@ -426,7 +429,7 @@ fn drawer_sites_become_drawer_entries() {
     assert_eq!(
         inbox.trim_end(),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- **Future Work**",
             "\t\t- pasted",
         ])
@@ -443,7 +446,7 @@ fn a_repeated_drawer_headers_site_follows_the_merged_entries() {
     assert_eq!(
         inbox.trim_end(),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- **Future Work**",
             "\t\t- a",
             "\t\t- b",
@@ -501,7 +504,7 @@ fn sites_share_one_live_read_and_one_largest_history_read() {
     assert_eq!(
         preview_text(first),
         block(&[
-            &format!("- [ ] #task First {CREATED}"),
+            &format!("- [ ] #task First {BORN}"),
             "\t- note",
             "\t\t- newest",
             "\t- newest",
@@ -511,7 +514,7 @@ fn sites_share_one_live_read_and_one_largest_history_read() {
     assert_eq!(
         preview_text(second),
         block(&[
-            &format!("- [ ] #task Second {CREATED}"),
+            &format!("- [ ] #task Second {BORN}"),
             "\t- detail",
             "\t\t- newest",
             "\t\t- older",
@@ -543,7 +546,7 @@ fn no_clip_reports_every_site_not_read_and_refuses_a_real_capture() {
         .all(|plan| plan.output.status == capture_clip::ClipStatus::NotRead));
     assert_eq!(
         preview_text(&batch.items[0]),
-        block(&[&format!("- [ ] #task Plan trip {CREATED}"), "\t- note"])
+        block(&[&format!("- [ ] #task Plan trip {BORN}"), "\t- note"])
     );
 
     request.dry_run = false;
@@ -567,7 +570,7 @@ fn forced_clip_adds_no_parent_site_when_a_child_has_one() {
     assert_eq!(
         preview_text(&batch.items[0]),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- note",
             "\t\t- pasted",
         ])
@@ -578,7 +581,7 @@ fn forced_clip_adds_no_parent_site_when_a_child_has_one() {
     assert_eq!(
         preview_text(&batch.items[0]),
         block(&[
-            &format!("- [ ] #task Plan trip {CREATED}"),
+            &format!("- [ ] #task Plan trip {BORN}"),
             "\t- note",
             "\t- pasted",
         ])
@@ -704,7 +707,7 @@ fn pomodoro_notes_and_linked_tasks_place_child_sites() {
     let (batch, dev) =
         fixture.staged("Linked work @dev:linked-id\n- step %c", "dev.md");
     let expected = block(&[
-        &format!("- [*] #task Linked work {CREATED} ^linked-id"),
+        &format!("- [*] #task Linked work {BORN} ^linked-id"),
         "\t- step",
         "\t\t- pasted",
     ]);

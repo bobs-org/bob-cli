@@ -164,7 +164,7 @@ fn a_new_task_files_notes_into_notes_and_reports_the_write() {
     let note = read_work(&vault);
     assert!(
         note.contains(concat!(
-            "- [ ] #task Fix export [created::2026-06-15]\n",
+            "- [ ] #task Fix export [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] Handles CRLF\n",
             "\t\t- [ ] Windows\n",
             "\t\t\t- [ ] Mixed files\n",
@@ -212,7 +212,7 @@ fn a_named_new_task_and_a_linked_pomodoro_task_write_the_same_layout() {
     let note = read_work(&vault);
     assert!(
         note.contains(concat!(
-            "- [ ] #task Fix named [created::2026-06-15] ^export\n",
+            "- [ ] #task Fix named [created_at:: 2026-06-15T00:00] [created::2026-06-15] ^export\n",
             "\t- [ ] Handles CRLF\n",
             "\t- **Notes**\n",
             "\t\t- see the ticket\n",
@@ -250,7 +250,7 @@ fn a_task_list_canonicalizes_each_owner_and_leaves_zero_req_rows() {
     let note = read_work(&vault);
     assert!(
         note.contains(concat!(
-            "- [ ] #task Ship the parser [created::2026-06-15]\n",
+            "- [ ] #task Ship the parser [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] Handles CRLF\n",
             "\t- **Notes**\n",
             "\t\t- see the ticket\n",
@@ -259,7 +259,7 @@ fn a_task_list_canonicalizes_each_owner_and_leaves_zero_req_rows() {
     );
     assert!(
         note.contains(concat!(
-            "- [ ] #task Just a note task [created::2026-06-15]\n",
+            "- [ ] #task Just a note task [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- leftover\n",
         )),
         "{note}"
@@ -308,13 +308,13 @@ fn a_project_note_row_files_its_loose_note_into_notes() {
         fs::read_to_string(vault.join("cash_ship.md")).expect("project note");
     assert!(
         note.contains(concat!(
-            "- [ ] #task Row one [created::2026-09-20]\n",
+            "- [ ] #task Row one [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n",
             "\t- [ ] req\n",
             "\t\t- [ ] deeper\n",
             "\t\t\t- why\n",
             "\t- **Notes**\n",
             "\t\t- Ask about fees\n",
-            "- [ ] #task Book the flight [created::2026-09-20]\n",
+            "- [ ] #task Book the flight [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n",
         )),
         "{note}"
     );
@@ -347,7 +347,7 @@ fn clip_notes_with_reqs_file_into_notes() {
     let note = fs::read_to_string(vault.join("work.md")).expect("work note");
     assert!(
         note.contains(concat!(
-            "- [ ] #task Fix export [created::2026-06-15]\n",
+            "- [ ] #task Fix export [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] Handles CRLF\n",
             "\t- **Notes**\n",
         )),
@@ -369,7 +369,7 @@ fn an_authored_notes_drawer_merges_scooped_notes() {
     let note = read_work(&vault);
     assert!(
         note.contains(concat!(
-            "- [ ] #task Fix export [created::2026-06-15]\n",
+            "- [ ] #task Fix export [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] Handles CRLF\n",
             // A bold draft title is written verbatim in the drawer header.
             "\t- **NOTES**\n",
@@ -392,7 +392,7 @@ fn interleaved_notes_reqs_and_drawers_canonicalize() {
     let note = read_work(&vault);
     assert!(
         note.contains(concat!(
-            "- [ ] #task Fix export [created::2026-06-15]\n",
+            "- [ ] #task Fix export [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] Handles CRLF\n",
             "\t- **Notes**\n",
             "\t\t- see the ticket\n",
@@ -412,7 +412,7 @@ fn a_zero_req_new_task_stays_byte_identical_and_omits_requirements() {
     let note = read_work(&vault);
     assert!(
         note.contains(
-            "- [ ] #task Fix nothing [created::2026-06-15]\n\t- just a note\n"
+            "- [ ] #task Fix nothing [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n\t- just a note\n"
         ),
         "{note}"
     );

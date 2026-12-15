@@ -25,7 +25,7 @@ fn capture_authored_bullets_render_task_with_children_in_order() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task Prepare the launch review [created::2026-06-15]\n",
+            "- [ ] #task Prepare the launch review [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- Confirm the rollout owner\n",
             "\t- Attach the final checklist\n",
         )
@@ -42,7 +42,7 @@ fn capture_authored_bullets_render_task_with_children_in_order() {
     );
     assert_eq!(
         json["task_line"],
-        "- [ ] #task Prepare the launch review [created::2026-06-15]"
+        "- [ ] #task Prepare the launch review [created_at:: 2026-06-15T00:00] [created::2026-06-15]"
     );
 
     let human = bob_command()
@@ -82,7 +82,7 @@ fn capture_authored_nested_bullets_render_under_their_owners() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task Prepare the launch review [created::2026-06-15]\n",
+            "- [ ] #task Prepare the launch review [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- Confirm the rollout owner\n",
             "\t\t- Send the owner the final date\n",
             "\t- Attach the final checklist\n",
@@ -122,7 +122,7 @@ fn capture_authored_bullets_accept_dash_star_and_plus_markers() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task parent line [created::2026-06-15]\n",
+            "- [ ] #task parent line [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- dash child\n",
             "\t- star child\n",
             "\t- plus child\n",
@@ -149,7 +149,7 @@ fn capture_authored_bullets_preserve_inline_markdown_and_checkbox_text() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task parent [created::2026-06-15]\n",
+            "- [ ] #task parent [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- [ ] looks like a checkbox\n",
             "\t- **Notes**\n",
             "\t\t- **bold** and `code`\n",
@@ -176,7 +176,7 @@ fn capture_authored_bullets_skip_placeholder_lines() {
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
         concat!(
-            "- [ ] #task parent [created::2026-06-15]\n",
+            "- [ ] #task parent [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
             "\t- real child\n",
         )
     );
@@ -283,7 +283,7 @@ fn capture_authored_bullet_marker_on_child_line_configures_whole_capture() {
         fs::read_to_string(vault.join("work.md")).expect("read work route");
     assert!(
         content.starts_with(
-            "- [?] #task Prepare the launch review [created::2026-06-15] [scheduled::2026-06-18]"
+            "- [?] #task Prepare the launch review [created_at:: 2026-06-15T00:00] [created::2026-06-15] [scheduled::2026-06-18]"
         ),
         "unexpected content:\n{content}"
     );
@@ -419,7 +419,7 @@ fn capture_authored_bullets_pomodoro_linked_capture_includes_children() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [*] #task Some foobar task. [created::2026-07-10] ^foobar\n",
+            "- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar\n",
             "\t- first detail\n",
             "\t- second detail\n",
         )
@@ -480,7 +480,7 @@ fn capture_authored_bullets_use_two_space_target_indentation() {
         fs::read_to_string(vault.join("spaced.md"))
             .expect("read spaced note")
             .contains(concat!(
-                "- [ ] #task parent [created::2026-06-15]\n",
+                "- [ ] #task parent [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n",
                 "  - child one\n",
                 "    - detail\n",
             )),
@@ -509,7 +509,7 @@ fn capture_authored_bullets_preserve_crlf_line_endings() {
         concat!(
             "# Dev\r\n",
             "- existing\r\n",
-            "- [ ] #task parent line [created::2026-06-15]\r\n",
+            "- [ ] #task parent line [created_at:: 2026-06-15T00:00] [created::2026-06-15]\r\n",
             "\t- child line\r\n",
         )
     );

@@ -127,18 +127,33 @@ const A_TYPES: &str = "types:\n  ADMIN: blue\n  BUILD: yellow\n";
 fn family_tags_stay_task_text_at_either_edge() {
     for config in ["", A_TYPES] {
         let fixture = fixture("bob-cli-agent-tags-edges", config);
+        // A trailing tag opens the Tasks suffix, so the birth companion
+        // lands left of it (docs/freshness.md §3).
         for (draft, expected) in [
-            ("Fix the build #agent", "Fix the build #agent"),
-            ("Draft the plan #agent_plan", "Draft the plan #agent_plan"),
+            (
+                "Fix the build #agent",
+                "- [ ] #task Fix the build [created_at:: 2026-11-30T10:00] \
+                 #agent [created::2026-11-30]",
+            ),
+            (
+                "Draft the plan #agent_plan",
+                "- [ ] #task Draft the plan [created_at:: 2026-11-30T10:00] \
+                 #agent_plan [created::2026-11-30]",
+            ),
             (
                 "Survey options #AGENT_RESEARCH.",
-                "Survey options #AGENT_RESEARCH.",
+                "- [ ] #task Survey options #AGENT_RESEARCH. \
+                 [created_at:: 2026-11-30T10:00] [created::2026-11-30]",
             ),
-            ("#agent Fix the build", "#agent Fix the build"),
+            (
+                "#agent Fix the build",
+                "- [ ] #task #agent Fix the build \
+                 [created_at:: 2026-11-30T10:00] [created::2026-11-30]",
+            ),
         ] {
             let json = dry_json(&fixture, draft);
             let line = task_line(&json);
-            assert!(line.contains(expected), "{draft}: {line}");
+            assert_eq!(line, expected, "{draft}");
             assert!(!line.contains("[type::"), "{draft}: {line}");
         }
         // Near misses stay type markers: an unknown type refuses.
@@ -377,7 +392,13 @@ fn agents_cannot_request_agents_through_capture() {
     let target = json["relative_target"].as_str().expect("target");
     let written =
         fs::read_to_string(fixture.vault.join(target)).expect("read target");
-    assert!(written.contains("Fix the build #agent"), "{written}");
+    assert!(
+        written.contains(
+            "- [ ] #task Fix the build [created_at:: 2026-11-30T10:00] \
+             #agent [created::2026-11-30]\n"
+        ),
+        "{written}"
+    );
 }
 
 #[test]

@@ -1,7 +1,9 @@
 //! Batch/item planning and capture formatting helpers.
 use super::keep_moving_net::KeepMovingTrace;
 use super::*;
+use crate::native::task_instants::stamp_birth;
 use crate::native::task_log_stamp::task_log_stamp;
+use chrono::NaiveDateTime;
 use std::collections::HashSet;
 
 pub(super) fn clip_plan_error(
@@ -1076,7 +1078,7 @@ fn plan_capture_batch_inner(
                     )
                     })?;
                 let (mut planned, staged) =
-                    plan_ref_item(request, parsed_item, assignment, today)
+                    plan_ref_item(request, parsed_item, assignment, now)
                         .map_err(|mut error| {
                             error.message =
                                 format!("{error_context}: {}", error.message);
@@ -2879,8 +2881,9 @@ fn plan_ref_item(
     request: &CaptureRequest,
     parsed_item: ParsedCaptureItem,
     assignment: RefAssignment,
-    today: NaiveDate,
+    now: NaiveDateTime,
 ) -> Result<(PlannedCaptureItem, Option<ref_jobs::NewJob>), CaptureError> {
+    let today = now.date();
     let intent = assignment.intent;
     let queued = is_ref_queueable_verdict(assignment.verdict);
     let (relative_target, target) = match assignment.verdict {
@@ -2927,8 +2930,13 @@ fn plan_ref_item(
     // The fallback task line holds only the URL body in the resolved
     // parent note, so the worker's fallback matches it byte for byte.
     let fallback_target = format!("{parent_route}.md");
-    let fallback_task_line =
-        format_task_line(&parsed_item.parsed.body, &created, None, None);
+    let fallback_task_line = format_task_line(
+        &parsed_item.parsed.body,
+        &created,
+        Some(now),
+        None,
+        None,
+    );
     let fallback = queued.then(|| RefFallbackJson {
         relative_target: fallback_target.clone(),
         task_line: fallback_task_line.clone(),
@@ -4403,48 +4411,28 @@ fn plan_capture_item_inner(
             .as_ref()
             .map(|fresh| if fresh.ready { " " } else { "*" });
     let mut capture_line = match &parsed.kind {
-        CaptureKind::Task => {
-            if let Some(base) = fresh_base {
-                let status = capture_task_status(base, scheduled.as_deref());
-                let mut line = format!(
-                    "- [{status}] #task {} [created::{created}]",
-                    parsed.body
-                );
-                append_priority_property(&mut line, priority_field);
-                append_scheduled_property(&mut line, scheduled.as_deref());
-                line
-            } else {
-                format_task_line(
-                    &parsed.body,
-                    &created,
-                    priority_field,
-                    scheduled.as_deref(),
-                )
-            }
-        }
+        CaptureKind::Task => format_task_line_with_status(
+            fresh_base.unwrap_or(" "),
+            &parsed.body,
+            &created,
+            Some(now),
+            priority_field,
+            scheduled.as_deref(),
+            None,
+        ),
         CaptureKind::Transfer { .. } => {
             unreachable!("transfer capture is refused before item planning")
         }
         CaptureKind::TaskWithBlockId { block_id } => {
-            if let Some(base) = fresh_base {
-                let status = capture_task_status(base, scheduled.as_deref());
-                let mut line = format!(
-                    "- [{status}] #task {} [created::{created}]",
-                    parsed.body
-                );
-                append_priority_property(&mut line, priority_field);
-                append_scheduled_property(&mut line, scheduled.as_deref());
-                append_block_id(&mut line, block_id);
-                line
-            } else {
-                format_task_with_block_id_line(
-                    &parsed.body,
-                    &created,
-                    priority_field,
-                    scheduled.as_deref(),
-                    block_id,
-                )
-            }
+            format_task_line_with_status(
+                fresh_base.unwrap_or(" "),
+                &parsed.body,
+                &created,
+                Some(now),
+                priority_field,
+                scheduled.as_deref(),
+                Some(block_id),
+            )
         }
         CaptureKind::Bullet { block_id, .. } => {
             let mut line = format_bullet_line(
@@ -4466,6 +4454,7 @@ fn plan_capture_item_inner(
         CaptureKind::Pomodoro { block_id, .. } => format_pomodoro_task_line(
             &parsed.body,
             &created,
+            Some(now),
             priority_field,
             scheduled.as_deref(),
             block_id,
@@ -7301,29 +7290,18 @@ pub(crate) fn route_label(route: &str) -> String {
     format!("{route}.md")
 }
 
+/// A newly captured task line, stamped with its birth minute through
+/// [`stamp_birth`] after every field is in place.
 pub(crate) fn format_task_line(
     body: &str,
     created: &str,
+    birth: Option<NaiveDateTime>,
     priority: Option<(&str, &str)>,
     scheduled: Option<&str>,
 ) -> String {
-    let status = capture_task_status(" ", scheduled);
-    let mut line = format!("- [{status}] #task {body} [created::{created}]");
-    append_priority_property(&mut line, priority);
-    append_scheduled_property(&mut line, scheduled);
-    line
-}
-
-pub(super) fn format_task_with_block_id_line(
-    body: &str,
-    created: &str,
-    priority: Option<(&str, &str)>,
-    scheduled: Option<&str>,
-    block_id: &str,
-) -> String {
-    let mut line = format_task_line(body, created, priority, scheduled);
-    append_block_id(&mut line, block_id);
-    line
+    format_task_line_with_status(
+        " ", body, created, birth, priority, scheduled, None,
+    )
 }
 
 pub(super) fn format_bullet_line(
@@ -7352,16 +7330,42 @@ pub(super) fn format_sub_bullet_line(
 pub(super) fn format_pomodoro_task_line(
     body: &str,
     created: &str,
+    birth: Option<NaiveDateTime>,
     priority: Option<(&str, &str)>,
     scheduled: Option<&str>,
     block_id: &str,
 ) -> String {
-    let status = capture_task_status("*", scheduled);
+    format_task_line_with_status(
+        "*",
+        body,
+        created,
+        birth,
+        priority,
+        scheduled,
+        Some(block_id),
+    )
+}
+
+/// The shared new-task builder: `default_status` unless a schedule makes
+/// it `[?]`, then `created`, priority, schedule, and the block ID, and
+/// last the witness-rule birth companion (docs/task-instants.md).
+pub(super) fn format_task_line_with_status(
+    default_status: &str,
+    body: &str,
+    created: &str,
+    birth: Option<NaiveDateTime>,
+    priority: Option<(&str, &str)>,
+    scheduled: Option<&str>,
+    block_id: Option<&str>,
+) -> String {
+    let status = capture_task_status(default_status, scheduled);
     let mut line = format!("- [{status}] #task {body} [created::{created}]");
     append_priority_property(&mut line, priority);
     append_scheduled_property(&mut line, scheduled);
-    append_block_id(&mut line, block_id);
-    line
+    if let Some(block_id) = block_id {
+        append_block_id(&mut line, block_id);
+    }
+    stamp_birth(&line, birth)
 }
 
 pub(super) fn capture_task_status<'a>(

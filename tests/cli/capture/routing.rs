@@ -30,13 +30,13 @@ fn capture_unrouted_appends_to_mac_inbox() {
     let out = stdout(&output);
     assert!(
         out.contains("captured  mac_inbox.md")
-            && out.contains("- [ ] #task buy milk [created::2026-06-15]"),
+            && out.contains("- [ ] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15]"),
         "unexpected capture output:\n{out}"
     );
     assert_stdout_has_no_ansi(&output);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task buy milk [created::2026-06-15]\n"
+        "- [ ] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 }
 
@@ -59,7 +59,7 @@ fn capture_unrouted_scheduled_offset_appends_property() {
 
     assert_success(&output);
     let expected =
-        "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-16]";
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [scheduled::2026-06-16]";
     assert!(
         stdout(&output).contains(expected),
         "unexpected capture output:\n{}",
@@ -91,7 +91,7 @@ fn capture_scheduled_zero_uses_created_date() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-15]\n"
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [scheduled::2026-06-15]\n"
     );
 }
 
@@ -122,7 +122,7 @@ fn capture_unrouted_prefers_tasks_section_in_existing_inbox() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "# Inbox\n- [ ] #task root\n## Tasks\n- [ ] #task existing\n- [ ] #task buy milk [created::2026-06-15]\nTail\n"
+        "# Inbox\n- [ ] #task root\n## Tasks\n- [ ] #task existing\n- [ ] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15]\nTail\n"
     );
 }
 
@@ -251,7 +251,7 @@ fn capture_routed_prefix_inserts_and_suffix_creates_file() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("groceries.md")).expect("read groceries"),
-        "# Groceries\n- [ ] #task existing\n  detail\n- [ ] #task pick apples [created::2026-06-15]\n\nNext\n"
+        "# Groceries\n- [ ] #task existing\n  detail\n- [ ] #task pick apples [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n\nNext\n"
     );
 
     let output = bob_command()
@@ -273,7 +273,7 @@ fn capture_routed_prefix_inserts_and_suffix_creates_file() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("errands.md")).expect("read errands"),
-        "- [ ] #task call vet [created::2026-06-15]\n"
+        "- [ ] #task call vet [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n"
     );
 }
 
@@ -303,13 +303,13 @@ fn capture_scheduled_offset_routes_in_either_order() {
     assert_eq!(schedule_then_route, route_then_schedule);
     assert_eq!(
         schedule_then_route,
-        "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-17]\n"
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [scheduled::2026-06-17]\n"
     );
 
     let leading_route = render(&["@groceries", "buy", "milk", "%s3"]);
     assert_eq!(
         leading_route,
-        "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-18]\n"
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [scheduled::2026-06-18]\n"
     );
 }
 
@@ -341,7 +341,7 @@ fn capture_routed_prefers_tasks_section_over_root_task() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("groceries.md")).expect("read groceries"),
-        "# Groceries\n- [ ] #task root\n## Tasks\n\n- [ ] #task pick apples [created::2026-06-15]\nNotes\n"
+        "# Groceries\n- [ ] #task root\n## Tasks\n\n- [ ] #task pick apples [created_at:: 2026-06-15T00:00] [created::2026-06-15]\nNotes\n"
     );
 }
 
@@ -365,7 +365,7 @@ fn capture_nonterminal_schedule_token_stays_literal() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task take s:1 pill [created::2026-06-15]\n"
+        "- [ ] #task take s:1 pill [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n"
     );
 }
 
@@ -391,7 +391,7 @@ fn capture_route_override_keeps_at_tokens_literal() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
-        "- [ ] #task buy milk @groceries [created::2026-06-15]\n"
+        "- [ ] #task buy milk @groceries [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n"
     );
     assert!(
         !vault.join("groceries.md").exists(),
@@ -421,7 +421,7 @@ fn capture_dry_run_reports_without_writing() {
     let out = stdout(&output);
     assert!(
         out.contains("[dry-run] ok would capture  groceries.md")
-            && out.contains("- [ ] #task buy milk [created::2026-06-15]"),
+            && out.contains("- [ ] #task buy milk [created_at:: 2026-06-15T00:00] [created::2026-06-15]"),
         "unexpected dry-run output:\n{out}"
     );
     assert!(
@@ -454,7 +454,7 @@ fn capture_scheduled_dry_run_reports_without_writing() {
     let out = stdout(&output);
     assert!(
         out.contains("[dry-run] ok would capture  groceries.md")
-            && out.contains("- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-16]"),
+            && out.contains("- [?] #task buy milk [created_at:: 2026-06-15T00:00] [created::2026-06-15] [scheduled::2026-06-16]"),
         "unexpected dry-run output:\n{out}"
     );
     assert!(
@@ -506,7 +506,7 @@ fn capture_json_output_is_machine_readable() {
     assert_eq!(json["text"], "buy milk");
     assert_eq!(
         json["task_line"],
-        "- [ ] #task buy milk [created::2026-06-15]"
+        "- [ ] #task buy milk [created_at:: 2026-06-15T00:00] [created::2026-06-15]"
     );
     assert_eq!(json["created"], "2026-06-15");
     assert!(json["scheduled"].is_null(), "unexpected json: {json}");
@@ -543,7 +543,7 @@ fn capture_json_output_includes_scheduled_date() {
     assert_eq!(json["scheduled"], "2026-06-16");
     assert_eq!(
         json["task_line"],
-        "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-16]"
+        "- [?] #task buy milk [created_at:: 2026-06-15T00:00] [created::2026-06-15] [scheduled::2026-06-16]"
     );
 }
 
@@ -575,7 +575,7 @@ fn capture_reads_the_complete_piped_stdin_stream_when_text_is_absent() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("work.md")).expect("read work route"),
-        "- [ ] #task ping team [created::2026-06-15]\n\t- follow up tomorrow\n"
+        "- [ ] #task ping team [created_at:: 2026-06-15T00:00] [created::2026-06-15]\n\t- follow up tomorrow\n"
     );
 }
 

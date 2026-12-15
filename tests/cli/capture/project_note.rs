@@ -520,7 +520,7 @@ fn capture_project_note_renders_authored_tasks_sections_and_tasks_merge() {
         .expect("read authored note");
     assert!(
         contents
-            .contains("- [ ] #task Call Morgan Stanley [created::2026-09-20]"),
+            .contains("- [ ] #task Call Morgan Stanley [created_at:: 2026-09-20T14:31] [created::2026-09-20]"),
         "{contents}"
     );
     assert!(contents.contains("## Future Work"), "{contents}");
@@ -969,13 +969,13 @@ fn capture_project_note_task_links_write_the_worked_example() {
                 "block_id": "draft-memo",
                 "block_link": "[[cash_goog_exit#^draft-memo]]",
                 "text": "Draft the resignation memo",
-                "task_line": "- [*] #task Draft the resignation memo [created::2026-09-20] ^draft-memo",
+                "task_line": "- [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo",
             },
             {
                 "block_id": "call-ms",
                 "block_link": "[[cash_goog_exit#^call-ms]]",
                 "text": "Call Morgan Stanley about the 401k",
-                "task_line": "- [*] #task Call Morgan Stanley about the 401k [created::2026-09-20] ^call-ms",
+                "task_line": "- [*] #task Call Morgan Stanley about the 401k [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms",
             },
         ]),
         "{json}"
@@ -1002,13 +1002,13 @@ fn capture_project_note_task_links_write_the_worked_example() {
          ## Tasks\n\
          [`⚪ 1 open`](#Tasks) · [`🔵 2 next/wip`](#Tasks#Next%20&%20In%20Progress) · `🔴 0 blocked` · `🟢 0 done/canceled`\n\
          \n\
-         - [ ] #task Collect the equity paperwork [created::2026-09-20] ^equity-docs\n\
+         - [ ] #task Collect the equity paperwork [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^equity-docs\n\
          \n\
          ### Next & In Progress\n\
          \n\
-         - [*] #task Draft the resignation memo [created::2026-09-20] ^draft-memo\n\
+         - [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo\n\
          \t- keep it short\n\
-         - [*] #task Call Morgan Stanley about the 401k [created::2026-09-20] ^call-ms\n\
+         - [*] #task Call Morgan Stanley about the 401k [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms\n\
          \n\
          ## Future Work\n\
          \n\
@@ -1392,24 +1392,24 @@ fn capture_project_note_task_links_need_the_day_file_only_for_links() {
         .expect("read scheduled note");
     assert!(
         contents.contains(
-            "- [?] #task Draft the memo [created::2026-09-20] #prj_is_blocked ^draft-memo"
+            "- [?] #task Draft the memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked ^draft-memo"
         ),
         "{contents}"
     );
     assert!(
         contents.contains(
-            "- [?] #task Review blocker [created::2026-09-20] #prj_is_blocked ^review-blocker"
+            "- [?] #task Review blocker [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked ^review-blocker"
         ),
         "{contents}"
     );
     assert!(
         contents.contains(
-            "- [?] #task Plain follow-up [created::2026-09-20] #prj_is_blocked"
+            "- [?] #task Plain follow-up [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked"
         ),
         "{contents}"
     );
     assert!(
-        contents.contains("- [x] #task Already done [created::2026-09-20]"),
+        contents.contains("- [x] #task Already done [created_at:: 2026-09-20T14:31] [created::2026-09-20]"),
         "closed resident must keep its state: {contents}"
     );
     assert!(

@@ -123,14 +123,14 @@ fn fresh_next_writes_canonical_stamp_byte_exact() {
     assert_eq!(json["kind"], "task");
     assert_eq!(
         json["task_line"],
-        "- [*] #task Fix sink [fresh:: 2026-11-29] [created::2026-11-29]"
+        "- [*] #task Fix sink [fresh:: 2026-11-29] [created_at:: 2026-11-29T10:00] [created::2026-11-29]"
     );
     assert_eq!(json["fresh"], "2026-11-29");
     assert_eq!(json["fresh_lane"], "next");
     let target = json["relative_target"].as_str().unwrap();
     assert_eq!(
         fs::read_to_string(vault.join(target)).expect("read target"),
-        "- [*] #task Fix sink [fresh:: 2026-11-29] [created::2026-11-29]\n"
+        "- [*] #task Fix sink [fresh:: 2026-11-29] [created_at:: 2026-11-29T10:00] [created::2026-11-29]\n"
     );
 }
 
@@ -141,7 +141,7 @@ fn fresh_ready_writes_canonical_stamp_byte_exact() {
     assert_eq!(json["ok"], true);
     assert_eq!(
         json["task_line"],
-        "- [ ] #task Fix sink [fresh:: 2026-11-29] [created::2026-11-29]"
+        "- [ ] #task Fix sink [fresh:: 2026-11-29] [created_at:: 2026-11-29T10:00] [created::2026-11-29]"
     );
     assert_eq!(json["fresh"], "2026-11-29");
     assert_eq!(json["fresh_lane"], "ready");
@@ -215,7 +215,7 @@ fn fresh_list_bullet_colon_link_is_written_as_a_caret_task() {
     assert_eq!(json["fresh_lane"], "next", "{json}");
     assert_eq!(
         json["task_line"],
-        "- [*] #task Fix sink [fresh:: 2026-11-25] [created::2026-11-25] ^new-id"
+        "- [*] #task Fix sink [fresh:: 2026-11-25] [created_at:: 2026-11-25T12:03] [created::2026-11-25] ^new-id"
     );
     assert_eq!(fixture.day(), day);
     assert!(

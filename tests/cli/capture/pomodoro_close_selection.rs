@@ -974,7 +974,7 @@ fn capture_pomodoro_close_selection_link_forms() {
     let bob_after = fs::read_to_string(vault.join("bob.md")).expect("bob");
     // The new task is created Next and deferred, so it is never started.
     assert!(bob_after.contains(
-        "- [*] #task Draft docs [created::2026-09-28] ^draft-docs\n"
+        "- [*] #task Draft docs [created_at:: 2026-09-28T09:37] [created::2026-09-28] ^draft-docs\n"
     ));
     assert!(bob_after.contains(
         "- [*] #task Add support for `x` syntax! [created::2026-09-26] ^capture-stop\n"

@@ -1403,15 +1403,15 @@ fn routed_sealed_offers_and_literal_route_less_forms_are_unchanged() {
     for (draft, task_line) in [
         (
             "Finish packet @:pkt\n",
-            "- [ ] #task Finish packet @:pkt [created::2026-09-20]",
+            "- [ ] #task Finish packet @:pkt [created_at:: 2026-09-20T14:31] [created::2026-09-20]",
         ),
         (
             "Finish packet @:\n",
-            "- [ ] #task Finish packet @: [created::2026-09-20]",
+            "- [ ] #task Finish packet @: [created_at:: 2026-09-20T14:31] [created::2026-09-20]",
         ),
         (
             "Finish @:pkt@ later\n",
-            "- [ ] #task Finish @:pkt@ later [created::2026-09-20]",
+            "- [ ] #task Finish @:pkt@ later [created_at:: 2026-09-20T14:31] [created::2026-09-20]",
         ),
     ] {
         let fixture = inbox_fixture("bob-cli-route-less-offer-literal");

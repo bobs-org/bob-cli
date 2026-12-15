@@ -4744,7 +4744,8 @@ fn task_block(
     created: &str,
     problem: Option<&RouteProblem>,
 ) -> String {
-    let mut block = capture::format_task_line(link, created, None, None);
+    // A gmail-filed task is a reconstruction: date-only, never a minute.
+    let mut block = capture::format_task_line(link, created, None, None, None);
     if let Some(problem) = problem {
         block.push_str("\n\t- ⚠️ **GMAIL ROUTE:** `");
         block.push_str(&problem.label.replace('`', "\\`"));

@@ -61,9 +61,9 @@ fn capture_priority_level_one_rolls_scheduled_date_in_window() {
 
     assert_success(&output);
     let task_line =
-        "- [?] #task buy milk [created::2026-06-15] [priority::high] [scheduled::2026-06-22]";
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [priority::high] [scheduled::2026-06-22]";
     let expected = concat!(
-        "- [?] #task buy milk [created::2026-06-15] [priority::high] [scheduled::2026-06-22]\n",
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [priority::high] [scheduled::2026-06-22]\n",
         "\t- 🗓️ **SCHEDULE LOG**\n",
         "\t\t- *2026-06-15 10:11 · 2026-06-22* — 🎲 P0 → P1 · in **7** (2–7) days\n",
     );
@@ -120,7 +120,7 @@ fn capture_priority_level_four_rolls_scheduled_date_in_window() {
     );
 
     let expected = concat!(
-        "- [?] #task someday idea [created::2026-06-15] [priority::lowest] [scheduled::2027-05-12]\n",
+        "- [?] #task someday idea [created_at:: 2026-06-15T10:11] [created::2026-06-15] [priority::lowest] [scheduled::2027-05-12]\n",
         "\t- 🗓️ **SCHEDULE LOG**\n",
         "\t\t- *2026-06-15 10:11 · 2027-05-12* — 🎲 P0 → P4 · in **331** (91–365) days\n",
     );
@@ -153,7 +153,7 @@ fn capture_priority_with_explicit_schedule_skips_roll() {
 
     assert_success(&output);
     let expected =
-        "- [?] #task buy milk [created::2026-06-15] [priority::medium] [scheduled::2026-06-16]";
+        "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [priority::medium] [scheduled::2026-06-16]";
     assert!(
         stdout(&output).contains(expected),
         "unexpected capture output:\n{}",
@@ -384,7 +384,7 @@ fn capture_priority_renders_before_scheduled_and_before_pomodoro_block_id() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [?] #task Some foobar task. [created::2026-07-10] [priority::medium] [scheduled::2026-07-21] ^foobar\n",
+            "- [?] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] [priority::medium] [scheduled::2026-07-21] ^foobar\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-07-10 13:40 · 2026-07-21* — 🎲 P0 → P2 · in **11** (8–30) days\n",
         )
@@ -423,7 +423,7 @@ fn capture_priority_schedule_log_uses_the_target_notes_indent_unit() {
         fs::read_to_string(vault.join("spaced.md"))
             .expect("read spaced note")
             .contains(concat!(
-                "- [?] #task buy milk [created::2026-07-10] [priority::medium] [scheduled::2026-07-21]\n",
+                "- [?] #task buy milk [created_at:: 2026-07-10T13:40] [created::2026-07-10] [priority::medium] [scheduled::2026-07-21]\n",
                 "  - 🗓️ **SCHEDULE LOG**
 ",
                 "    - *2026-07-10 13:40 · 2026-07-21* — 🎲 P0 → P2 · in **11** (8–30) days\n",
@@ -463,7 +463,7 @@ fn capture_priority_with_clip_orders_clip_children_before_schedule_log() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [?] #task buy milk [created::2026-06-15] [priority::high] [scheduled::2026-06-22]\n",
+            "- [?] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15] [priority::high] [scheduled::2026-06-22]\n",
             "\t- clipped note\n",
             "\t- 🗓️ **SCHEDULE LOG**\n",
             "\t\t- *2026-06-15 10:11 · 2026-06-22* — 🎲 P0 → P1 · in **7** (2–7) days\n",
@@ -575,7 +575,7 @@ fn capture_without_priority_token_tolerates_missing_config_file() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task buy milk [created::2026-06-15]\n"
+        "- [ ] #task buy milk [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 }
 
@@ -649,7 +649,7 @@ fn capture_mid_line_dollar_amount_stays_task_text() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task Pay $3 to Bob [created::2026-06-15]\n"
+        "- [ ] #task Pay $3 to Bob [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 }
 
@@ -731,7 +731,7 @@ fn capture_retired_priority_marker_is_a_usage_error() {
     assert_success(&literal);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task foo p:x [created::2026-06-15]\n"
+        "- [ ] #task foo p:x [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 }
 
@@ -755,7 +755,7 @@ fn capture_escaped_dollar_amount_stays_task_text() {
     assert_success(&escaped);
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task Pay Bob $3 [created::2026-06-15]\n"
+        "- [ ] #task Pay Bob $3 [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 
     let mixed_vault = vault.join("mixed");
@@ -793,7 +793,7 @@ fn capture_escaped_dollar_amount_stays_task_text() {
     assert_success(&mid);
     assert_eq!(
         fs::read_to_string(mid_vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task cost \\$3 today [created::2026-06-15]\n"
+        "- [ ] #task cost \\$3 today [created_at:: 2026-06-15T10:11] [created::2026-06-15]\n"
     );
 }
 

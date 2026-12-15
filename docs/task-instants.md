@@ -165,6 +165,14 @@ and that is not task birth.
 `remove_instant(line, key)` removes every exact-key occurrence with the
 same whitespace collapse. It is a no-op when there are none.
 
+`stamp_birth(line, birth)` is the one entry point for birth writers. It
+takes the gesture's clock as `Some(minute)`, or `None` for a reconstruction
+or an ambiguous writer, and places `created_at` through `place_instant`.
+`None`, every refusal (recurring, `created` missing or on another day, no
+Tasks suffix, not a `#task` line), and a line that already carries a
+`created_at` occurrence return the line unchanged. One trailing `\n` or
+`\r\n` survives. Writers never string-append the companion.
+
 ## Lints
 
 `bob freshness list` and `bob freshness seed` report one warning per issue
@@ -284,6 +292,14 @@ repair a companion.
 
 Writers that emit companions:
 
+- Capture (CLI, Mac Capture, agents) and project-note capture stamp every
+  new `#task` line with the draft's minute: plain tasks, `^id`, `:` and
+  `%z` tasks, `%f` / `%f0` births, the tasks `*`, `~~`, and `&` mint IDs
+  for, and a queued reference's fallback line. A project-note resident is
+  stamped when Bob writes its `created`; the `^prj` line, the placeholder
+  row, and a body that brings its own `created` stay date-only. Gmail-filed
+  tasks are reconstructions and stay date-only. See
+  [Capture](capture.md#bob-capture).
 - bob-plugins birth writers (`created_at`): the `O` open-line task
   (`- [ ] #task  [created_at:: M] [created::D]`, caret after `#task `),
   promote (Ctrl+Shift+] on a bullet, when it adds `created` itself), the

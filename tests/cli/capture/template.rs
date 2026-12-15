@@ -74,9 +74,9 @@ fn template_executes_rows_and_adds_row_metadata() {
     assert_eq!(
         fs::read_to_string(real_vault.join("job.md")).expect("read job note"),
         concat!(
-            "- [ ] #task Apply to Foobar! [created::2026-06-15] ^apply-foo\n",
+            "- [ ] #task Apply to Foobar! [created_at:: 2026-06-15T10:11] [created::2026-06-15] ^apply-foo\n",
             "\t- **URL**: https://foobar.example/job\n",
-            "- [ ] #task Apply to Two Sigma! [created::2026-06-15] ^apply-two-sigma\n",
+            "- [ ] #task Apply to Two Sigma! [created_at:: 2026-06-15T10:11] [created::2026-06-15] ^apply-two-sigma\n",
             "\t- **URL**: https://twosigma.example/job\n",
         )
     );

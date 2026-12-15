@@ -199,7 +199,7 @@ fn lx1_new_task_to_archived_skips_mirror_without_mint() {
     assert_eq!(
         inbox,
         concat!(
-            "- [ ] #task Fix retries [created::2026-10-14]\n",
+            "- [ ] #task Fix retries [created_at:: 2026-10-14T10:20] [created::2026-10-14]\n",
             "\t- 🪢 **LINKS:** follow-up of [[done/bob_done#^capture-star]]\n",
         ),
         "N exact bytes:\n{inbox}"
@@ -265,7 +265,7 @@ fn lx2_from_relation_mints_new_task_and_writes_both_sides() {
     assert_eq!(
         inbox,
         format!(
-            "- [ ] #task Write outline [created::2026-10-14] ^{minted}\n\t- 🪢 **LINKED FROM:** [[sase_blog#^prj]] (next step)\n"
+            "- [ ] #task Write outline [created_at:: 2026-10-14T10:20] [created::2026-10-14] ^{minted}\n\t- 🪢 **LINKED FROM:** [[sase_blog#^prj]] (next step)\n"
         ),
         "N exact bytes:\n{inbox}"
     );

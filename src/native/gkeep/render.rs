@@ -103,7 +103,10 @@ where
         ));
     }
     let created = created_date_in(note, tz);
-    let task_line = capture::format_task_line(&task_text, &created, None, None);
+    // Keep imports pass no birth minute until `split-keep-births` derives
+    // it from Keep's own creation instant.
+    let task_line =
+        capture::format_task_line(&task_text, &created, None, None, None);
 
     let child_prefix = indent.to_string();
     let grandchild_prefix = format!("{indent}{indent}");

@@ -38,8 +38,8 @@ fn capture_url_list_writes_one_task_per_line() {
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
         concat!(
-            "- [ ] #task https://a.example/1 [created::2026-10-07]\n",
-            "- [ ] #task https://b.example/2 [created::2026-10-07]\n",
+            "- [ ] #task https://a.example/1 [created_at:: 2026-10-07T13:40] [created::2026-10-07]\n",
+            "- [ ] #task https://b.example/2 [created_at:: 2026-10-07T13:40] [created::2026-10-07]\n",
         )
     );
 }
@@ -70,10 +70,10 @@ fn capture_lone_bare_url_stays_a_task_while_routing_is_off() {
     assert_eq!(json["text"], "https://example.com/post");
     assert_eq!(
         json["task_line"],
-        "- [ ] #task https://example.com/post [created::2026-10-07]"
+        "- [ ] #task https://example.com/post [created_at:: 2026-10-07T13:40] [created::2026-10-07]"
     );
     assert_eq!(
         fs::read_to_string(vault.join("mac_inbox.md")).expect("read inbox"),
-        "- [ ] #task https://example.com/post [created::2026-10-07]\n"
+        "- [ ] #task https://example.com/post [created_at:: 2026-10-07T13:40] [created::2026-10-07]\n"
     );
 }

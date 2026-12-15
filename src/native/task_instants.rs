@@ -509,6 +509,34 @@ pub(crate) fn place_instant(
     }
 }
 
+/// Witness-rule birth stamp (docs/task-instants.md §Witness rule).
+/// `None` (a reconstruction or an ambiguous writer) and every resolver
+/// refusal (recurring, `created` missing or on another day, no Tasks
+/// suffix, not a `#task` line) return `line` unchanged.
+///
+/// A line that already carries a `created_at` occurrence (an authored
+/// body) also comes back unchanged: a birth writer adds the companion,
+/// it never rewrites one. One trailing `\n` / `\r\n` is preserved.
+pub(crate) fn stamp_birth(line: &str, birth: Option<NaiveDateTime>) -> String {
+    let Some(minute) = birth else {
+        return line.to_string();
+    };
+    let body = line
+        .strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line);
+    if gate_count(&mask_inline_code(body), CREATED_AT_KEY) > 0 {
+        return line.to_string();
+    }
+    let placement = place_instant(body, InstantKey::CreatedAt, minute);
+    if placement.refused.is_some() {
+        return line.to_string();
+    }
+    let mut stamped = placement.line;
+    stamped.push_str(&line[body.len()..]);
+    stamped
+}
+
 /// Remove every exact-key `key` field outside inline code, collapsing
 /// the whitespace each removal leaves to a single space. A field that
 /// overlaps a code span stays, so a removal never re-pairs backticks. A

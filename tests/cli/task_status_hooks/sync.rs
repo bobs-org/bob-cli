@@ -771,7 +771,7 @@ fn task_status_hooks_groups_area_project_tasks_after_final_statuses() {
         &project_after_capture,
         &[
             "[`⚪ 2 open`](#Alpha#Tasks)",
-            "- [ ] #task Captured ready [created::2026-07-10] ^captured",
+            "- [ ] #task Captured ready [created_at:: 2026-07-10T10:11] [created::2026-07-10] ^captured",
             "### Next & In Progress",
         ],
     );
@@ -826,7 +826,7 @@ fn task_status_hooks_groups_area_project_tasks_after_final_statuses() {
         &[
             "[`⚪ 1 open`](#Alpha#Tasks)",
             "### Next & In Progress",
-            "- [*] #task Captured ready [created::2026-07-10] ^captured",
+            "- [*] #task Captured ready [created_at:: 2026-07-10T10:11] [created::2026-07-10] ^captured",
             "- [*] #task Promote from Pomodoro ^promote",
             "- [/] #task Stale work clears ^stale",
         ],

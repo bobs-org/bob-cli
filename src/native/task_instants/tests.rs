@@ -5,8 +5,9 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
 use super::{
-    place_instant, remove_instant, repair_open_instants, task_instants,
-    InstantIssueCode, InstantKey, InstantRepairAction, TaskInstants,
+    place_instant, remove_instant, repair_open_instants, stamp_birth,
+    task_instants, InstantIssueCode, InstantKey, InstantRepairAction,
+    TaskInstants,
 };
 use crate::native::task_fields::{
     format_calendar_date, format_local_minute, parse_strict_local_minute,
@@ -418,4 +419,106 @@ fn repair_settles_and_never_invents_minutes() {
         );
         assert_eq!(after.closed, before.closed, "{id}: closes never change");
     }
+}
+
+fn birth() -> Option<NaiveDateTime> {
+    parse_strict_local_minute("2026-12-14T19:15")
+}
+
+/// `stamp_birth(_, None)` is a reconstruction or an ambiguous writer:
+/// the line never changes.
+#[test]
+fn stamp_birth_none_is_unchanged() {
+    let line = "- [ ] #task buy milk [created::2026-12-14]";
+    assert_eq!(stamp_birth(line, None), line);
+}
+
+/// A canonical capture line gains the companion directly left of
+/// `[created::]`; every Tasks field and the block ID stay after it.
+#[test]
+fn stamp_birth_places_left_of_created() {
+    assert_eq!(
+        stamp_birth("- [ ] #task buy milk [created::2026-12-14]", birth()),
+        "- [ ] #task buy milk [created_at:: 2026-12-14T19:15] \
+         [created::2026-12-14]"
+    );
+    assert_eq!(
+        stamp_birth(
+            "- [?] #task buy milk [created::2026-12-14] [priority::high] \
+             [scheduled::2026-12-16] ^milk",
+            birth()
+        ),
+        "- [?] #task buy milk [created_at:: 2026-12-14T19:15] \
+         [created::2026-12-14] [priority::high] [scheduled::2026-12-16] ^milk"
+    );
+    assert_eq!(
+        stamp_birth("- [*] #task focus [created::2026-12-14] ^focus", birth()),
+        "- [*] #task focus [created_at:: 2026-12-14T19:15] \
+         [created::2026-12-14] ^focus"
+    );
+}
+
+/// A freshness stamp already on the line stays left of the companion.
+#[test]
+fn stamp_birth_keeps_fresh_left_of_the_companion() {
+    assert_eq!(
+        stamp_birth(
+            "- [ ] #task buy milk [fresh::2026-12-14] [created::2026-12-14]",
+            birth()
+        ),
+        "- [ ] #task buy milk [fresh::2026-12-14] \
+         [created_at:: 2026-12-14T19:15] [created::2026-12-14]"
+    );
+}
+
+/// Every resolver refusal returns the input unchanged.
+#[test]
+fn stamp_birth_refusals_are_unchanged() {
+    for line in [
+        // Recurring.
+        "- [ ] #task water plants [repeat:: every day] [created::2026-12-14]",
+        // `created` on another day.
+        "- [ ] #task buy milk [created::2026-12-13]",
+        // No `created`.
+        "- [ ] #task buy milk",
+        "- [ ] #task buy milk [priority::high]",
+        // Two `created` fields.
+        "- [ ] #task buy milk [created::2026-12-14] [created::2026-12-14]",
+        // A plain bullet and a note bullet.
+        "- buy milk [created::2026-12-14]",
+        "\t- a note [created::2026-12-14]",
+        // A requirement: a checkbox without `#task`.
+        "\t- [ ] call the store [created::2026-12-14]",
+    ] {
+        assert_eq!(stamp_birth(line, birth()), line, "{line}");
+    }
+}
+
+/// An authored `created_at` already on the line is never rewritten.
+#[test]
+fn stamp_birth_leaves_an_authored_companion() {
+    for line in [
+        "- [ ] #task a [created_at:: 2026-12-14T08:00] [created::2026-12-14]",
+        "- [ ] #task a [created_at:: nope] [created::2026-12-14]",
+    ] {
+        assert_eq!(stamp_birth(line, birth()), line, "{line}");
+    }
+}
+
+/// One trailing line ending survives, and only the companion is added.
+#[test]
+fn stamp_birth_preserves_the_line_ending() {
+    for ending in ["\n", "\r\n"] {
+        let line =
+            format!("\t- [ ] #task split [created:: 2026-12-14] ^s1{ending}");
+        assert_eq!(
+            stamp_birth(&line, birth()),
+            format!(
+                "\t- [ ] #task split [created_at:: 2026-12-14T19:15] \
+                 [created:: 2026-12-14] ^s1{ending}"
+            )
+        );
+    }
+    let refused = "- [ ] #task split\n";
+    assert_eq!(stamp_birth(refused, birth()), refused);
 }

@@ -5,6 +5,7 @@ mod authored;
 mod bank_hub;
 mod bare;
 mod batch;
+mod birth_minutes;
 mod blocked_tasks;
 mod blocks;
 mod capture_type_marker;

@@ -33,7 +33,7 @@ fn capture_task_block_id_marker_writes_ordinary_task_and_ignores_daily_note() {
     assert_eq!(json["block_id"], "id-only");
     assert_eq!(
         json["task_line"],
-        "- [ ] #task Do work [created::2026-07-10] ^id-only"
+        "- [ ] #task Do work [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^id-only"
     );
     assert!(json.get("day_file").is_none(), "{json}");
     assert!(json.get("block_link").is_none(), "{json}");
@@ -44,7 +44,7 @@ fn capture_task_block_id_marker_writes_ordinary_task_and_ignores_daily_note() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [ ] #task Do work [created::2026-07-10] ^id-only\n",
+            "- [ ] #task Do work [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^id-only\n",
         )
     );
     assert_eq!(
@@ -72,7 +72,7 @@ fn capture_task_block_id_marker_writes_ordinary_task_and_ignores_daily_note() {
     assert_eq!(scheduled_json["block_id"], "scheduled-id");
     assert_eq!(
         scheduled_json["task_line"],
-        "- [?] #task Do later [created::2026-07-10] [scheduled::2026-07-10] ^scheduled-id"
+        "- [?] #task Do later [created_at:: 2026-07-10T13:40] [created::2026-07-10] [scheduled::2026-07-10] ^scheduled-id"
     );
     assert_eq!(
         fs::read_to_string(&target).expect("read routed note"),
@@ -80,8 +80,8 @@ fn capture_task_block_id_marker_writes_ordinary_task_and_ignores_daily_note() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [ ] #task Do work [created::2026-07-10] ^id-only\n",
-            "- [?] #task Do later [created::2026-07-10] [scheduled::2026-07-10] ^scheduled-id\n",
+            "- [ ] #task Do work [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^id-only\n",
+            "- [?] #task Do later [created_at:: 2026-07-10T13:40] [created::2026-07-10] [scheduled::2026-07-10] ^scheduled-id\n",
         )
     );
 }
@@ -106,7 +106,7 @@ fn capture_task_block_id_marker_creates_missing_routed_note() {
     assert_success(&output);
     assert_eq!(
         fs::read_to_string(vault.join("projects.md")).expect("read route"),
-        "- [ ] #task New task [created::2026-07-10] ^launch-id\n"
+        "- [ ] #task New task [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^launch-id\n"
     );
     assert!(
         !missing_day.exists(),

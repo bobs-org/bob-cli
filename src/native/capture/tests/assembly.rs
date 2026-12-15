@@ -336,17 +336,24 @@ fn sub_bullet_insertion_keeps_dependency_lines_first() {
 #[test]
 fn formats_task_line() {
     assert_eq!(
-        format_task_line("buy milk", "2026-06-15", None, None),
+        format_task_line("buy milk", "2026-06-15", None, None, None),
         "- [ ] #task buy milk [created::2026-06-15]"
     );
     assert_eq!(
-        format_task_line("buy milk", "2026-06-15", None, Some("2026-06-16")),
+        format_task_line(
+            "buy milk",
+            "2026-06-15",
+            None,
+            None,
+            Some("2026-06-16"),
+        ),
         "- [?] #task buy milk [created::2026-06-15] [scheduled::2026-06-16]"
     );
     assert_eq!(
         format_task_line(
             "buy milk",
             "2026-06-15",
+            None,
             Some(("priority", "high")),
             None,
         ),
@@ -356,6 +363,7 @@ fn formats_task_line() {
         format_task_line(
             "buy milk",
             "2026-06-15",
+            None,
             Some(("priority", "high")),
             Some("2026-06-16"),
         ),
@@ -366,22 +374,26 @@ fn formats_task_line() {
 #[test]
 fn formats_task_with_block_id_as_ordinary_task_with_final_block_id() {
     assert_eq!(
-        format_task_with_block_id_line(
+        format_task_line_with_status(
+            " ",
             "Some foobar task.",
             "2026-07-10",
             None,
             None,
-            "foobar",
+            None,
+            Some("foobar"),
         ),
         "- [ ] #task Some foobar task. [created::2026-07-10] ^foobar"
     );
     assert_eq!(
-        format_task_with_block_id_line(
+        format_task_line_with_status(
+            " ",
             "Some foobar task.",
             "2026-07-10",
+            None,
             Some(("priority", "lowest")),
             Some("2026-07-12"),
-            "foobar",
+            Some("foobar"),
         ),
         "- [?] #task Some foobar task. [created::2026-07-10] [priority::lowest] [scheduled::2026-07-12] ^foobar"
     );
@@ -395,6 +407,7 @@ fn formats_pomodoro_task_with_block_id_as_final_token() {
             "2026-07-10",
             None,
             None,
+            None,
             "foobar",
         ),
         "- [*] #task Some foobar task. [created::2026-07-10] ^foobar"
@@ -403,6 +416,7 @@ fn formats_pomodoro_task_with_block_id_as_final_token() {
         format_pomodoro_task_line(
             "Some foobar task.",
             "2026-07-10",
+            None,
             None,
             Some("2026-07-12"),
             "foobar",
@@ -413,11 +427,80 @@ fn formats_pomodoro_task_with_block_id_as_final_token() {
         format_pomodoro_task_line(
             "Some foobar task.",
             "2026-07-10",
+            None,
             Some(("priority", "lowest")),
             Some("2026-07-12"),
             "foobar",
         ),
         "- [?] #task Some foobar task. [created::2026-07-10] [priority::lowest] [scheduled::2026-07-12] ^foobar"
+    );
+}
+
+fn birth_minute() -> Option<chrono::NaiveDateTime> {
+    crate::native::task_fields::parse_strict_local_minute("2026-07-10T19:15")
+}
+
+#[test]
+fn task_line_formatters_stamp_the_birth_minute_left_of_created() {
+    assert_eq!(
+        format_task_line("buy milk", "2026-07-10", birth_minute(), None, None),
+        "- [ ] #task buy milk [created_at:: 2026-07-10T19:15] [created::2026-07-10]"
+    );
+    assert_eq!(
+        format_task_line_with_status(
+            " ",
+            "Some foobar task.",
+            "2026-07-10",
+            birth_minute(),
+            Some(("priority", "lowest")),
+            Some("2026-07-12"),
+            Some("foobar"),
+        ),
+        "- [?] #task Some foobar task. [created_at:: 2026-07-10T19:15] [created::2026-07-10] [priority::lowest] [scheduled::2026-07-12] ^foobar"
+    );
+    assert_eq!(
+        format_pomodoro_task_line(
+            "Some foobar task.",
+            "2026-07-10",
+            birth_minute(),
+            None,
+            None,
+            "foobar",
+        ),
+        "- [*] #task Some foobar task. [created_at:: 2026-07-10T19:15] [created::2026-07-10] ^foobar"
+    );
+    // The `%f` builder shares the same stamp.
+    assert_eq!(
+        format_task_line_with_status(
+            "*",
+            "buy milk",
+            "2026-07-10",
+            birth_minute(),
+            None,
+            None,
+            None,
+        ),
+        "- [*] #task buy milk [created_at:: 2026-07-10T19:15] [created::2026-07-10]"
+    );
+}
+
+#[test]
+fn task_line_formatters_stay_date_only_when_the_witness_rule_refuses() {
+    // `created` on another day than the minute.
+    assert_eq!(
+        format_task_line("buy milk", "2026-07-09", birth_minute(), None, None),
+        "- [ ] #task buy milk [created::2026-07-09]"
+    );
+    // A typed recurrence never carries a birth minute.
+    assert_eq!(
+        format_task_line(
+            "water plants [repeat:: every day]",
+            "2026-07-10",
+            birth_minute(),
+            None,
+            None,
+        ),
+        "- [ ] #task water plants [repeat:: every day] [created::2026-07-10]"
     );
 }
 

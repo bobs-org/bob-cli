@@ -154,7 +154,7 @@ fn capture_pomodoro_linked_task_updates_both_notes_and_reports_json() {
     assert_eq!(json["pomodoro_link_placement"], "inserted");
     assert_eq!(
         json["task_line"],
-        "- [*] #task Some foobar task. [created::2026-07-10] ^foobar"
+        "- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar"
     );
     assert_eq!(
         fs::read_to_string(&target).expect("read routed note"),
@@ -162,7 +162,7 @@ fn capture_pomodoro_linked_task_updates_both_notes_and_reports_json() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [*] #task Some foobar task. [created::2026-07-10] ^foobar\n",
+            "- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar\n",
         )
     );
     assert_eq!(
@@ -647,7 +647,7 @@ fn capture_pomodoro_link_uses_default_day_file_and_untimed_fallback() {
     assert!(out.contains("[[dev#^next-work]]"), "{out}");
     assert_eq!(
         fs::read_to_string(vault.join("dev.md")).expect("read new route"),
-        "- [*] #task Plan work [created::2026-07-10] ^next-work\n"
+        "- [*] #task Plan work [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^next-work\n"
     );
     assert_eq!(
         fs::read_to_string(&day_file).expect("read default day"),
@@ -897,7 +897,7 @@ fn capture_named_pomodoro_updates_both_notes_and_skips_current() {
             "# Dev\n",
             "## Tasks\n",
             "- [ ] #task Existing\n",
-            "- [*] #task Some foobar task. [created::2026-07-10] ^foobar\n",
+            "- [*] #task Some foobar task. [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^foobar\n",
         )
     );
     assert_eq!(
@@ -998,7 +998,7 @@ fn capture_named_pomodoro_dry_run_and_failures_leave_notes_untouched() {
             concat!(
                 "## Tasks\n",
                 "- [ ] #task Existing\n",
-                "- [*] #task Do work [created::2026-07-10] ^new-id\n",
+                "- [*] #task Do work [created_at:: 2026-07-10T13:40] [created::2026-07-10] ^new-id\n",
             ),
             "{name}"
         );

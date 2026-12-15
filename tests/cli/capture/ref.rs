@@ -15,8 +15,10 @@ use std::time::Instant;
 const NOW: &str = "2026-10-07 13:40:00";
 const ARTICLE_URL: &str = "https://example.com/post";
 const ARXIV_PDF_URL: &str = "https://arxiv.org/pdf/2609.12039";
-const TASK_LINE: &str =
-    "- [ ] #task https://example.com/post [created::2026-10-07]";
+/// The queued fallback line carries the draft's birth minute: the worker
+/// writes it verbatim, and its `created` is the capture date.
+const TASK_LINE: &str = "- [ ] #task https://example.com/post \
+     [created_at:: 2026-10-07T13:40] [created::2026-10-07]";
 
 fn state_dir(temp: &TempDir) -> std::path::PathBuf {
     temp.path().join("state")

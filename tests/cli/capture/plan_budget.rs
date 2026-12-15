@@ -841,7 +841,10 @@ fn capture_unknown_now_type_refuses_without_writing() {
     let json = parse_json(&output);
     let task_line = json["task_line"].as_str().expect("task line");
     assert!(
-        task_line.starts_with("- [ ] #task Ship the thing [created::"),
+        task_line.starts_with(
+            "- [ ] #task Ship the thing [created_at:: 2026-07-10T13:40] \
+             [created::"
+        ),
         "task line should carry #task and created stamp:\n{task_line}"
     );
 }

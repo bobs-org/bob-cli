@@ -40,6 +40,7 @@ use super::capture_language::{split_leading_checkbox, AuthoredSubBullet};
 use super::note_tasks::{NoteTaskSettings, TaskStatusType};
 use super::projects::edits::normalize_prj_is_blocked_tag;
 use super::task_block_layout::{canonicalize_new_req_block, CanonicalReqBlock};
+use super::task_instants::stamp_birth;
 
 /// Placeholder task kept under `## Tasks` when no authored task children were
 /// rendered. Matches the template's `(REPLACE WITH TASK DESCRIPTION)` line
@@ -314,10 +315,15 @@ fn nested_line(bullet: &AuthoredSubBullet, base_level: u8) -> String {
 /// `[created::DATE]` unless the body already carries one, and finally append
 /// ` ^<block-id>` for a named task. Nested child lines are rendered by the
 /// caller as plain indented bullets.
+///
+/// `birth` is the draft clock. It stamps the line's `created_at` companion
+/// only when Bob appended the `[created::]`: an authored `created` is the
+/// author's claim, not a witnessed birth, so that line stays date-only.
 fn render_authored_task(
     status: char,
     body: &str,
     created_date: &str,
+    birth: Option<NaiveDateTime>,
     task_id: Option<&str>,
 ) -> String {
     let task_body = if body.is_empty() {
@@ -328,13 +334,16 @@ fn render_authored_task(
         format!("#task {body}")
     };
     let mut line = format!("- [{status}] {task_body}");
-    if !task_body.contains("[created::") {
+    let birth = if task_body.contains("[created::") {
+        None
+    } else {
         line.push_str(&format!(" [created::{created_date}]"));
-    }
+        birth
+    };
     if let Some(id) = task_id {
         line.push_str(&format!(" ^{id}"));
     }
-    line
+    stamp_birth(&line, birth)
 }
 
 struct FirstGroup<'a> {
@@ -512,6 +521,7 @@ pub(crate) fn render_project_note_with_clips(
                 task_status,
                 bare,
                 &created_date,
+                Some(input.now),
                 task_id_suffix,
             );
             let task_line = if project_blocked && open {
@@ -702,7 +712,7 @@ mod tests {
     use super::super::capture_language::{AuthoredDepth, ProjectTaskId};
     use super::super::note_tasks;
     use super::*;
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, Timelike};
     use std::path::Path;
     use std::sync::OnceLock;
 
@@ -978,12 +988,75 @@ mod tests {
         ];
         let rendered = render_project_note(&base_input(&sub_bullets));
         assert!(rendered.contents.contains(
-            "- [ ] #task Call Morgan Stanley [created::2026-09-20]\n\
+            "- [ ] #task Call Morgan Stanley [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n\
              \t- Confirm the account number\n\
-             - [ ] #task Book the flight [created::2026-09-20]\n"
+             - [ ] #task Book the flight [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"
         ));
         assert_eq!(rendered.task_count, 2);
         assert!(!rendered.contents.contains(PLACEHOLDER_TASK_BODY));
+    }
+
+    /// Witness rule (docs/task-instants.md): residents Bob stamps with
+    /// `created` carry the draft minute, and it resolves even after the
+    /// project-blocked tag lands; the `^prj` line, the placeholder row,
+    /// and an authored `created` stay date-only.
+    #[test]
+    fn birth_minutes_stamp_residents_only() {
+        use crate::native::task_instants::task_instants;
+        pin_utc();
+        let minute = test_now().with_second(0).expect("valid minute");
+        let sub_bullets = vec![
+            bullet("Call the bank", AuthoredDepth::FIRST),
+            bullet(
+                "Backdated chore [created::2026-09-01]",
+                AuthoredDepth::FIRST,
+            ),
+            named_bullet("Draft the memo", AuthoredDepth::FIRST, "draft", true),
+        ];
+        let rendered = render_project_note(&base_input(&sub_bullets));
+        assert!(rendered.contents.contains(
+            "- [ ] #task Call the bank [created_at:: 2026-09-20T14:31] \
+             [created::2026-09-20]\n"
+        ));
+        assert!(rendered
+            .contents
+            .contains("- [ ] #task Backdated chore [created::2026-09-01]\n"));
+        assert!(!rendered.task_line.contains("created_at"));
+        for line in rendered.contents.lines().filter(|line| {
+            line.contains("Call the bank") || line.contains("Draft the memo")
+        }) {
+            let resolved = task_instants(line);
+            assert_eq!(
+                resolved.created.and_then(|created| created.minute),
+                Some(minute),
+                "{line}"
+            );
+            assert!(resolved.issues.is_empty(), "{line}");
+        }
+
+        let mut blocked = base_input(&sub_bullets);
+        blocked.scheduled = Some("2026-09-22");
+        let rendered = render_project_note(&blocked);
+        let line = rendered
+            .contents
+            .lines()
+            .find(|line| line.contains("Draft the memo"))
+            .expect("blocked resident");
+        assert!(line.contains("#prj_is_blocked"), "{line}");
+        assert_eq!(
+            task_instants(line)
+                .created
+                .and_then(|created| created.minute),
+            Some(minute),
+            "{line}"
+        );
+
+        let empty: Vec<AuthoredSubBullet> = Vec::new();
+        let rendered = render_project_note(&base_input(&empty));
+        assert!(rendered.contents.contains(&format!(
+            "- [ ] #task {PLACEHOLDER_TASK_BODY} [created::2026-09-20]\n"
+        )));
+        assert!(!rendered.contents.contains("created_at"));
     }
 
     fn deep(level: u8) -> AuthoredDepth {
@@ -1002,13 +1075,13 @@ mod tests {
         ];
         let rendered = render_project_note(&base_input(&sub_bullets));
         assert!(rendered.contents.contains(
-            "- [ ] #task Call Morgan Stanley [created::2026-09-20]\n\
+            "- [ ] #task Call Morgan Stanley [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n\
              \t- [ ] Confirm the account number\n\
              \t\t- [ ] Find the statement\n\
              \t\t\t- It is in the blue folder\n\
              \t- **Notes**\n\
              \t\t- Ask about fees\n\
-             - [ ] #task Book the flight [created::2026-09-20]\n"
+             - [ ] #task Book the flight [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"
         ));
         assert_eq!(rendered.task_count, 2);
         assert_eq!(rendered.req_writes.len(), 1);
@@ -1094,7 +1167,7 @@ mod tests {
         assert!(!rendered.contents.contains("## Future Work"));
         assert!(rendered
             .contents
-            .contains("- [ ] #task FUTURE WORK [created::2026-09-20]\n"));
+            .contains("- [ ] #task FUTURE WORK [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"));
         assert_eq!(rendered.task_count, 1);
     }
 
@@ -1122,7 +1195,7 @@ mod tests {
         let rendered = render_project_note(&base_input(&sub_bullets));
         assert_eq!(rendered.contents.matches("## ").count(), 1);
         assert!(rendered.contents.contains(
-            "- [ ] #task 🗓️ **SCHEDULE LOG** [created::2026-09-20]\n"
+            "- [ ] #task 🗓️ **SCHEDULE LOG** [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"
         ));
         assert_eq!(rendered.task_count, 1);
     }
@@ -1168,10 +1241,10 @@ mod tests {
              \n\
              ## Tasks\n\
              \n\
-             - [*] #task Draft the resignation memo [created::2026-09-20] ^draft-memo\n\
+             - [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo\n\
              \t- keep it short\n\
-             - [*] #task Call Morgan Stanley about the 401k [created::2026-09-20] ^call-ms\n\
-             - [ ] #task Collect the equity paperwork [created::2026-09-20] ^equity-docs\n\
+             - [*] #task Call Morgan Stanley about the 401k [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^call-ms\n\
+             - [ ] #task Collect the equity paperwork [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^equity-docs\n\
              \n\
              ## Future Work\n\
              \n\
@@ -1192,7 +1265,7 @@ mod tests {
         );
         assert_eq!(
             rendered.named_tasks[0].task_line,
-            "- [*] #task Draft the resignation memo [created::2026-09-20] ^draft-memo"
+            "- [*] #task Draft the resignation memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft-memo"
         );
         assert_eq!(rendered.named_tasks[0].text, "Draft the resignation memo");
     }
@@ -1207,7 +1280,7 @@ mod tests {
         let rendered = render_project_note(&base_input(&sub_bullets));
         assert!(!rendered.contents.contains("## Future Work"));
         assert!(rendered.contents.contains(
-            "- [*] #task FUTURE WORK [created::2026-09-20] ^future-1\n\
+            "- [*] #task FUTURE WORK [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^future-1\n\
              \t- Revisit the terms\n"
         ));
         assert!(rendered.sections.is_empty());
@@ -1227,10 +1300,10 @@ mod tests {
         // PDG5: a future project date blocks every open task in the
         // note; only the linked task also asks for a Task Link.
         assert!(rendered.contents.contains(
-            "- [?] #task Draft the memo [created::2026-09-20] #prj_is_blocked ^draft\n"
+            "- [?] #task Draft the memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked ^draft\n"
         ));
         assert!(rendered.contents.contains(
-            "- [?] #task File the memo [created::2026-09-20] #prj_is_blocked ^file\n"
+            "- [?] #task File the memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked ^file\n"
         ));
         assert!(rendered.task_line.starts_with("- [?] "));
         assert!(!rendered.task_line.contains("#prj_is_blocked"));
@@ -1248,9 +1321,9 @@ mod tests {
         let rendered = render_project_note(&input);
         assert!(rendered
             .contents
-            .contains("- [>] #task Cancelled work [created::2026-09-20]\n"));
+            .contains("- [>] #task Cancelled work [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"));
         assert!(rendered.contents.contains(
-            "- [?] #task Open work [created::2026-09-20] #prj_is_blocked\n"
+            "- [?] #task Open work [created_at:: 2026-09-20T14:31] [created::2026-09-20] #prj_is_blocked\n"
         ));
     }
 
@@ -1264,7 +1337,7 @@ mod tests {
         let rendered = render_project_note(&input);
         assert!(rendered
             .contents
-            .contains("- [!] #task Unknown status [created::2026-09-20]\n"));
+            .contains("- [!] #task Unknown status [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n"));
         assert!(!rendered.contents.contains("#prj_is_blocked"));
     }
 
@@ -1287,10 +1360,10 @@ mod tests {
         ];
         let rendered = render_project_note(&base_input(&sub_bullets));
         assert!(rendered.contents.contains(
-            "- [/] #task Draft the memo [created::2026-09-20] ^draft\n"
+            "- [/] #task Draft the memo [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^draft\n"
         ));
         assert!(rendered.contents.contains(
-            "- [ ] #task Collect the paperwork [created::2026-09-20] ^paperwork\n"
+            "- [ ] #task Collect the paperwork [created_at:: 2026-09-20T14:31] [created::2026-09-20] ^paperwork\n"
         ));
     }
 
