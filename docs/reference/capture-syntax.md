@@ -850,7 +850,7 @@ bob capture '!work:prep'
 ```
 
 ```bob-task
-- [x] #task Prep the intake [created::2026-10-20]  [completion:: 2026-10-20] ^prep
+- [x] #task Prep the intake [closed_at:: 2026-10-20T12:00] [created::2026-10-20]  [completion:: 2026-10-20] ^prep
 ```
 
 Contract: [Completing tasks with '!'](../capture.md#completing-tasks-with).
@@ -1112,7 +1112,7 @@ bob capture --dry-run 'x!'
 ```
 
 ```bob-task
-- [x] #task Write an outline [created::2026-10-20] [completion:: 2026-10-20] ^outline
+- [x] #task Write an outline [closed_at:: 2026-10-20T12:00] [created::2026-10-20]  [completion:: 2026-10-20] ^outline
 ```
 
 Contract: [Choosing each Task Link's outcome](../capture.md#choosing-each-task-links-outcome).
