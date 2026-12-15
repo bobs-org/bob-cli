@@ -750,7 +750,7 @@ fn commit_message(note: &Path, ordinal: usize) -> String {
 pub(super) struct VaultGit<'a> {
     bob_dir: &'a Path,
     child_env: ob::ChildEnv,
-    worktree: Result<bool, String>,
+    root: Result<ob::VaultGitRoot, String>,
     missing_rules: bool,
 }
 
@@ -761,9 +761,10 @@ impl<'a> VaultGit<'a> {
         warnings: &mut Vec<String>,
     ) -> Self {
         let child_env = ob::child_env();
-        let worktree = ob::detect_git_worktree(bob_dir, &child_env);
+        let root = ob::vault_git_root(bob_dir, &child_env)
+            .map_err(|error| format!("failed to run git rev-parse: {error}"));
         let mut missing_rules = false;
-        if matches!(worktree, Ok(true)) {
+        if matches!(root, Ok(ob::VaultGitRoot::Root)) {
             let missing = snapshots::missing_git_rules(bob_dir);
             missing_rules = !missing.is_empty();
             warnings.extend(missing);
@@ -771,8 +772,35 @@ impl<'a> VaultGit<'a> {
         Self {
             bob_dir,
             child_env,
-            worktree,
+            root,
             missing_rules,
+        }
+    }
+
+    /// The sync state that stops a commit before it starts, if any.
+    ///
+    /// Only a vault that is its own repository's top level commits: a vault
+    /// nested inside another checkout keeps its files and commits nothing,
+    /// so no Git command ever reaches the enclosing repository.
+    fn blocked(&self, warnings: &mut Vec<String>) -> Option<SyncState> {
+        match &self.root {
+            Ok(ob::VaultGitRoot::NotWorktree) => Some(SyncState::NotGit),
+            Ok(ob::VaultGitRoot::Nested { .. }) => {
+                let line = ob::NOT_OWN_REPOSITORY.to_string();
+                if !warnings.contains(&line) {
+                    warnings.push(line);
+                }
+                Some(SyncState::NotGit)
+            }
+            Err(error) => {
+                warnings.push(format!("kept but not committed: {error}"));
+                Some(SyncState::Pending)
+            }
+            // Committing without both rules would fail, or store changed text.
+            Ok(ob::VaultGitRoot::Root) if self.missing_rules => {
+                Some(SyncState::Pending)
+            }
+            Ok(ob::VaultGitRoot::Root) => None,
         }
     }
 
@@ -784,15 +812,8 @@ impl<'a> VaultGit<'a> {
         message: &str,
         warnings: &mut Vec<String>,
     ) -> SyncState {
-        match &self.worktree {
-            Ok(false) => return SyncState::NotGit,
-            Err(error) => {
-                warnings.push(format!("kept but not committed: {error}"));
-                return SyncState::Pending;
-            }
-            // Committing without both rules would fail, or store changed text.
-            Ok(true) if self.missing_rules => return SyncState::Pending,
-            Ok(true) => {}
+        if let Some(state) = self.blocked(warnings) {
+            return state;
         }
         let _lock = match ob::try_acquire_lock() {
             Ok(lock) => lock,
@@ -832,14 +853,8 @@ impl<'a> VaultGit<'a> {
         paths: &[PathBuf],
         warnings: &mut Vec<String>,
     ) -> SyncState {
-        match &self.worktree {
-            Ok(false) => return SyncState::NotGit,
-            Err(error) => {
-                warnings.push(format!("kept but not committed: {error}"));
-                return SyncState::Pending;
-            }
-            Ok(true) if self.missing_rules => return SyncState::Pending,
-            Ok(true) => {}
+        if let Some(state) = self.blocked(warnings) {
+            return state;
         }
         let _lock = match ob::try_acquire_lock() {
             Ok(lock) => lock,

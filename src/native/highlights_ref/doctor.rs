@@ -271,6 +271,14 @@ pub(super) fn doctor_vault(config: &Config, no_hooks: bool) -> Result<()> {
                 config.bob_dir.display()
             ));
         }
+        GitStatus::NotOwnRepository { toplevel } => {
+            println!("git: fail (vault is not its own Git repository)");
+            failures.push(format!(
+                "vault {} is not its own Git repository: it sits inside {}",
+                config.bob_dir.display(),
+                toplevel.display()
+            ));
+        }
         GitStatus::Worktree { entries } if entries.is_empty() => {
             println!("git: ok (clean worktree)");
         }

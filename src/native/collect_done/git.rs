@@ -84,6 +84,8 @@ impl GitReport {
 pub(super) enum GitDetection {
     Worktree,
     NotWorktree,
+    /// The vault sits inside another repository's worktree.
+    NotOwnRepository,
     MissingGit,
 }
 
@@ -111,6 +113,10 @@ pub(super) fn finish_git(
                 "vault is not a git worktree; skipping commit and push"
                     .to_string(),
             );
+            return report;
+        }
+        Ok(GitDetection::NotOwnRepository) => {
+            report.warning = Some(ob::NOT_OWN_REPOSITORY.to_string());
             return report;
         }
         Ok(GitDetection::MissingGit) => {
@@ -165,16 +171,12 @@ pub(super) fn detect_git_worktree(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> Result<GitDetection, GitFailure> {
-    let output = ob::git_command(vault, child_env)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output();
-
-    match output {
-        Ok(output) if output.status.success() => Ok(GitDetection::Worktree),
-        Ok(_) => Ok(GitDetection::NotWorktree),
+    match ob::vault_git_root(vault, child_env) {
+        Ok(ob::VaultGitRoot::Root) => Ok(GitDetection::Worktree),
+        Ok(ob::VaultGitRoot::NotWorktree) => Ok(GitDetection::NotWorktree),
+        Ok(ob::VaultGitRoot::Nested { .. }) => {
+            Ok(GitDetection::NotOwnRepository)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             Ok(GitDetection::MissingGit)
         }

@@ -583,16 +583,14 @@ pub(super) fn git_status(
     paths: &[PathBuf],
 ) -> Result<GitStatus> {
     let child_env = ob::child_env();
-    let rev_parse = ob::git_command(&config.bob_dir, &child_env)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-
-    let rev_parse = match rev_parse {
-        Ok(status) if status.success() => status,
-        Ok(_) => return Ok(GitStatus::NotWorktree),
+    // Only the vault's own repository counts: a vault nested in another
+    // checkout would read (and later commit into) that checkout instead.
+    match ob::vault_git_root(&config.bob_dir, &child_env) {
+        Ok(ob::VaultGitRoot::Root) => {}
+        Ok(ob::VaultGitRoot::NotWorktree) => return Ok(GitStatus::NotWorktree),
+        Ok(ob::VaultGitRoot::Nested { toplevel }) => {
+            return Ok(GitStatus::NotOwnRepository { toplevel });
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(GitStatus::MissingCommand);
         }
@@ -602,8 +600,7 @@ pub(super) fn git_status(
                 config.bob_dir.display()
             )));
         }
-    };
-    let _ = rev_parse;
+    }
 
     let mut command = ob::git_command(&config.bob_dir, &child_env);
     command
@@ -879,6 +876,31 @@ mod tests {
         assert_eq!(
             rename_entry.original_path,
             Some(PathBuf::from("ref/chat/old \"é.md"))
+        );
+    }
+
+    #[test]
+    fn git_status_never_reads_an_enclosing_repository() {
+        let temp = tempfile::tempdir().expect("create parent");
+        let parent = temp.path();
+        let status = process::Command::new("git")
+            .current_dir(parent)
+            .args(["init", "-q"])
+            .status()
+            .expect("run git init");
+        assert!(status.success());
+        let bob_dir = parent.join("tmp/vault");
+        fs::create_dir_all(&bob_dir).expect("create nested vault");
+        fs::write(bob_dir.join("note.md"), "dirty\n").expect("write note");
+
+        let config = Config::for_vault(&bob_dir);
+        let status = git_status(&config, &[bob_dir.join("note.md")])
+            .expect("nested status");
+        assert_eq!(
+            status,
+            GitStatus::NotOwnRepository {
+                toplevel: fs::canonicalize(parent).unwrap()
+            }
         );
     }
 

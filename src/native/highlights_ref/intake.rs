@@ -417,9 +417,20 @@ impl IntakeSession {
             QueueFailure::new(QueueReason::LockBusy, error.to_string())
         })?;
         let child_env = ob::child_env();
-        match ob::detect_git_worktree(&config.bob_dir, &child_env) {
-            Ok(true) => {}
-            Ok(false) | Err(_) => {
+        match ob::vault_git_root(&config.bob_dir, &child_env) {
+            Ok(ob::VaultGitRoot::Root) => {}
+            Ok(ob::VaultGitRoot::Nested { toplevel }) => {
+                return Err(QueueFailure::new(
+                    QueueReason::NotAWorktree,
+                    format!(
+                        "{} sits inside {}: {}",
+                        config.bob_dir.display(),
+                        toplevel.display(),
+                        ob::NOT_OWN_REPOSITORY
+                    ),
+                ));
+            }
+            Ok(ob::VaultGitRoot::NotWorktree) | Err(_) => {
                 return Err(QueueFailure::new(
                     QueueReason::NotAWorktree,
                     format!(

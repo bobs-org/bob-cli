@@ -997,7 +997,14 @@ pub(super) fn collected_parent_reverts<'a>(
 pub(super) enum GitStatus {
     MissingCommand,
     NotWorktree,
-    Worktree { entries: Vec<GitStatusEntry> },
+    /// The vault sits inside another repository's worktree, so Bob treats
+    /// it as local-only.
+    NotOwnRepository {
+        toplevel: PathBuf,
+    },
+    Worktree {
+        entries: Vec<GitStatusEntry>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

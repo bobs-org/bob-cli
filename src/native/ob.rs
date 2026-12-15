@@ -513,6 +513,112 @@ env -0
         .collect()
 }
 
+/// The one line Bob prints when a vault sits inside another repository's
+/// worktree: its writes stay on disk and no Git command touches that
+/// repository.
+pub(crate) const NOT_OWN_REPOSITORY: &str =
+    "vault is not its own Git repository; kept locally, nothing committed";
+
+/// Where a vault directory sits relative to Git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum VaultGitRoot {
+    /// The vault is the top level of its own worktree. Symlinked vault paths
+    /// and linked worktrees count.
+    Root,
+    /// Git finds no worktree at the vault.
+    NotWorktree,
+    /// The vault is a subdirectory of another repository's worktree. Every
+    /// commit, push or sync there would land in that repository, so Bob
+    /// treats the vault as local-only.
+    Nested { toplevel: PathBuf },
+}
+
+impl VaultGitRoot {
+    pub(crate) fn is_root(&self) -> bool {
+        matches!(self, Self::Root)
+    }
+}
+
+/// Decide whether `vault` is its own Git worktree.
+///
+/// Runs `git rev-parse --show-toplevel` in the vault and requires the
+/// canonical vault path to equal the canonical top level (or name the same
+/// directory). `--is-inside-work-tree` alone also succeeds in any directory
+/// nested inside an unrelated repository, which let fixture vaults commit
+/// and push into their enclosing checkout.
+///
+/// Returns `Err` only when `git` cannot be started (`ErrorKind::NotFound`
+/// when it is missing) or a path Git reported cannot be resolved; callers
+/// treat that as "not proven", never as a root.
+pub(crate) fn vault_git_root(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> io::Result<VaultGitRoot> {
+    let output = git_command(vault, child_env)
+        .arg("rev-parse")
+        .arg("--show-toplevel")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .output()?;
+    if !output.status.success() {
+        return Ok(VaultGitRoot::NotWorktree);
+    }
+    let mut raw = output.stdout;
+    while matches!(raw.last(), Some(b'\n' | b'\r')) {
+        raw.pop();
+    }
+    if raw.is_empty() {
+        return Ok(VaultGitRoot::NotWorktree);
+    }
+    let toplevel = path_from_bytes(raw);
+    let resolve = |path: &Path| {
+        fs::canonicalize(path).map_err(|error| {
+            io::Error::other(format!("resolve {}: {error}", path.display()))
+        })
+    };
+    let vault_real = resolve(vault)?;
+    let toplevel_real = resolve(&toplevel)?;
+    if vault_real == toplevel_real
+        || same_directory(&vault_real, &toplevel_real)
+    {
+        Ok(VaultGitRoot::Root)
+    } else {
+        Ok(VaultGitRoot::Nested {
+            toplevel: toplevel_real,
+        })
+    }
+}
+
+#[cfg(unix)]
+fn path_from_bytes(raw: Vec<u8>) -> PathBuf {
+    use std::os::unix::ffi::OsStringExt;
+    PathBuf::from(OsString::from_vec(raw))
+}
+
+#[cfg(not(unix))]
+fn path_from_bytes(raw: Vec<u8>) -> PathBuf {
+    PathBuf::from(String::from_utf8_lossy(&raw).into_owned())
+}
+
+/// Whether two resolved paths name one directory, for filesystems whose
+/// canonical spellings can differ (case-insensitive volumes, bind mounts).
+#[cfg(unix)]
+fn same_directory(left: &Path, right: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(left), fs::metadata(right)) {
+        (Ok(left), Ok(right)) => {
+            left.dev() == right.dev() && left.ino() == right.ino()
+        }
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_directory(_left: &Path, _right: &Path) -> bool {
+    false
+}
+
 pub(crate) fn verify_bob_worktree(
     bob_dir: &Path,
     child_env: &ChildEnv,
@@ -524,21 +630,20 @@ pub(crate) fn verify_bob_worktree(
         ));
     }
 
-    let status = git_command(bob_dir, child_env)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|error| format!("failed to run git rev-parse: {error}"))?;
-
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
+    match vault_git_root(bob_dir, child_env)
+        .map_err(|error| format!("failed to run git rev-parse: {error}"))?
+    {
+        VaultGitRoot::Root => Ok(()),
+        VaultGitRoot::NotWorktree => Err(format!(
             "Bob directory is not a Git worktree: {}",
             bob_dir.display()
-        ))
+        )),
+        VaultGitRoot::Nested { toplevel } => Err(format!(
+            "Bob directory is not its own Git repository: {} sits inside {}; \
+             nothing committed or pushed",
+            bob_dir.display(),
+            toplevel.display()
+        )),
     }
 }
 
@@ -887,21 +992,17 @@ fn poll_lock<T>(
 
 /// Tell "not a Git worktree" apart from "git is missing".
 ///
-/// Returns `Ok(true)` when `vault` is inside a worktree, `Ok(false)` when git
-/// runs but reports it is not, and `Err` only when the git command itself
-/// cannot be started.
+/// Returns `Ok(true)` only when `vault` is the top level of its own worktree
+/// (see [`vault_git_root`]), `Ok(false)` when git runs but the vault is not a
+/// worktree or sits nested inside another repository's worktree, and `Err`
+/// only when the git command itself cannot be started.
 pub(crate) fn detect_git_worktree(
     vault: &Path,
     child_env: &ChildEnv,
 ) -> Result<bool, String> {
-    let status = git_command(vault, child_env)
-        .arg("rev-parse")
-        .arg("--is-inside-work-tree")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map_err(|error| format!("failed to run git rev-parse: {error}"))?;
-    Ok(status.success())
+    vault_git_root(vault, child_env)
+        .map(|root| root.is_root())
+        .map_err(|error| format!("failed to run git rev-parse: {error}"))
 }
 
 /// Commit exactly `paths` with `message`, leaving other dirty or already-staged
@@ -911,6 +1012,9 @@ pub(crate) fn detect_git_worktree(
 /// returns `Ok(None)` when the listed paths hold no staged change. Otherwise
 /// commits with `git commit -F - -- <paths>` (message on stdin) and returns
 /// the new `HEAD` sha.
+///
+/// Refuses before staging anything unless `vault` is its own worktree root,
+/// so a nested vault can never commit into an enclosing repository.
 pub(crate) fn commit_paths(
     vault: &Path,
     child_env: &ChildEnv,
@@ -919,6 +1023,18 @@ pub(crate) fn commit_paths(
 ) -> Result<Option<String>, String> {
     if paths.is_empty() {
         return Ok(None);
+    }
+    match vault_git_root(vault, child_env)
+        .map_err(|error| format!("failed to run git rev-parse: {error}"))?
+    {
+        VaultGitRoot::Root => {}
+        VaultGitRoot::NotWorktree => {
+            return Err(format!(
+                "{} is not a Git worktree; nothing committed",
+                vault.display()
+            ));
+        }
+        VaultGitRoot::Nested { .. } => return Err(NOT_OWN_REPOSITORY.into()),
     }
 
     let add_status = git_command_literal(vault, child_env)
@@ -1653,5 +1769,63 @@ mod tests {
     fn detect_git_worktree_reports_non_worktree() {
         let temp = tempfile::tempdir().expect("tempdir");
         assert!(!detect_git_worktree(temp.path(), &git_env()).expect("check"));
+    }
+
+    #[test]
+    fn vault_git_root_accepts_only_the_worktree_top_level() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        init_repo(&repo);
+        let env = git_env();
+        assert_eq!(vault_git_root(&repo, &env).unwrap(), VaultGitRoot::Root);
+
+        let link = temp.path().join("link");
+        std::os::unix::fs::symlink(&repo, &link).unwrap();
+        assert_eq!(vault_git_root(&link, &env).unwrap(), VaultGitRoot::Root);
+
+        let nested = repo.join("notes/vault");
+        fs::create_dir_all(&nested).unwrap();
+        assert_eq!(
+            vault_git_root(&nested, &env).unwrap(),
+            VaultGitRoot::Nested {
+                toplevel: fs::canonicalize(&repo).unwrap()
+            }
+        );
+        assert!(!detect_git_worktree(&nested, &env).unwrap());
+        let refused = verify_bob_worktree(&nested, &env).unwrap_err();
+        assert!(refused.contains("not its own Git repository"), "{refused}");
+        assert!(verify_bob_worktree(&repo, &env).is_ok());
+
+        let outside = temp.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        assert_eq!(
+            vault_git_root(&outside, &env).unwrap(),
+            VaultGitRoot::NotWorktree
+        );
+    }
+
+    #[test]
+    fn commit_paths_refuses_a_vault_nested_in_another_repository() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        init_repo(&repo);
+        let nested = repo.join("vault");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("note.md"), "note\n").unwrap();
+        let head = git_names(&repo, &["rev-parse", "HEAD"]);
+        let index = fs::read(repo.join(".git/index")).unwrap();
+
+        let error = commit_paths(
+            &nested,
+            &git_env(),
+            "escape",
+            &[PathBuf::from("note.md")],
+        )
+        .unwrap_err();
+        assert_eq!(error, NOT_OWN_REPOSITORY);
+        assert_eq!(git_names(&repo, &["rev-parse", "HEAD"]), head);
+        assert_eq!(fs::read(repo.join(".git/index")).unwrap(), index);
     }
 }

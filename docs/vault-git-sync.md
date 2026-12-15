@@ -79,6 +79,27 @@ git -C ~/bob config maintenance.autoDetach false
 git -C ~/bob config gc.autoDetach false
 ```
 
+## Vault Git root
+
+Bob commits, syncs, and files inline intake only in a vault that is its own Git
+repository: the canonical `BOB_DIR` must be the canonical `git rev-parse --show-toplevel`.
+A symlinked vault path and a linked worktree both pass. A vault directory with no `.git`
+of its own that sits inside another checkout, such as a scratch vault under a project
+repository, is local-only, and no Bob command commits to, stages in, or pushes that
+checkout:
+
+- `bob vault-sync` refuses with
+  `Bob directory is not its own Git repository: <vault> sits inside <repo>; nothing committed or pushed`.
+- `bob prose snapshot` keeps the version, reports `"sync": "not_git"`, and warns
+  `vault is not its own Git repository; kept locally, nothing committed`.
+- Inline intake leaves the printed PDF queued in `xlib/` with reason `not_a_worktree`.
+- Every other write that would commit either refuses, as `bob ref rename` does, or keeps
+  its files on disk and commits nothing.
+- `bob ref doctor` reports `git: fail (vault is not its own Git repository)`.
+
+Check a vault with `git -C ~/bob rev-parse --show-toplevel`; it must print the vault
+itself.
+
 ## Conflict policy
 
 When two hosts insert different lines at the same point of a Markdown note, vault-sync

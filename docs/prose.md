@@ -773,7 +773,9 @@ command prints the same outline object, including this optional field.
 latest kept version already holds the text, and names it. A preview of new text has
 `id` and `captured` null. `words_delta` and `previous` compare with the kept version
 before this one. `sync` is `committed`, `pending` (the next vault sync commits it),
-`not_git`, or `none` when nothing was published. `reading.state` is `would_file`,
+`not_git` (the vault is not a Git worktree, or is not its own repository; see
+[Vault Git root](vault-git-sync.md#vault-git-root)), or `none` when nothing was
+published. `reading.state` is `would_file`,
 `filed`, `queued`, `exists`, `elsewhere`, `failed`, `busy`, or `skipped`; `ref` and
 `task` identify outputs when available. A `would_file` preview names the note the task
 would go to in `task.note`, with `task.block_id` null. When the newest reading's task

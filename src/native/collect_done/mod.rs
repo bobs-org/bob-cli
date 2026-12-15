@@ -3,7 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs, io,
     path::{Component, Path, PathBuf},
-    process::{self, Command, Output, Stdio},
+    process::{self, Command, Output},
 };
 
 use clap::{Arg, ArgAction, Command as ClapCommand};
