@@ -26,6 +26,8 @@ whose record noun is `zettel`.
 other facts survive every status change, and placed means Bryan said the piece covers
 it; bob never infers that. Work beats from the Beats sheet (`gb`), the [[prose-card]]'s
 Outline (its Beats cabinet on a bob without `prose_align_v1`), or `bob prose cues NOTE`;
-`bob prose align NOTE` lines the album's sections up with the note's headings. Not a Zettelkasten, a new note type, or a
+`bob prose align NOTE` lines the album's sections up with the note's headings, and the
+Align sheet (`gB`, or `⇄ Align` on the Outline header and the album card) previews it
+and writes only the album, with Undo. Not a Zettelkasten, a new note type, or a
 generated manuscript. See [[decisions:prose-albums-bind-one-authored-note]],
 [[decisions:placement-facts-live-on-the-record]], and `docs/records.md` "Prose albums".

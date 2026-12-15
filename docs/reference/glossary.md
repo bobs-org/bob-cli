@@ -1290,7 +1290,9 @@ whose record noun is `zettel`.
 other facts survive every status change, and placed means Bryan said the piece covers
 it; bob never infers that. Work beats from the Beats sheet (`gb`), the [Prose Card](#prose-card)'s
 Outline (its Beats cabinet on a bob without `prose_align_v1`), or `bob prose cues NOTE`;
-`bob prose align NOTE` lines the album's sections up with the note's headings. Not a Zettelkasten, a new note type, or a
+`bob prose align NOTE` lines the album's sections up with the note's headings, and the
+Align sheet (`gB`, or `⇄ Align` on the Outline header and the album card) previews it
+and writes only the album, with Undo. Not a Zettelkasten, a new note type, or a
 generated manuscript. See [Prose Albums Bind One Authored Note](../develop/decisions.md#prose-albums-bind-one-authored-note),
 [Placement Facts Live On The Record](../develop/decisions.md#placement-facts-live-on-the-record), and `docs/records.md` "Prose albums".
 
@@ -1318,9 +1320,11 @@ desktop Live Preview and Reading view.
   `prose_align_v1`, Outline merges in the album: one row per heading or section in
   document order, each with its placed count and beat rows that open in place, and
   `not in album`, `no heading yet`, or `⚠ needs matching` badges where headings and
-  sections disagree (`bob prose align` reconciles them). An older bob keeps a
-  separate Beats cabinet above Outline. Beat actions write the album's records,
-  never the note.
+  sections disagree. The Outline header ends with `⇄ Align N` when N album edits
+  would line the sections up with the headings; it, `gB`, and Align outline open
+  the Align sheet, which previews `bob prose align`, writes only the album on
+  Enter, and undoes with `u`. An older bob keeps a separate Beats cabinet above
+  Outline. Beat actions write the album's records, never the note.
 - **Snapshots.** Once the note has a [Prose Snapshot](#prose-snapshot), a Snapshots cabinet, closed
   by default, lists its versions newest first between Beats and Outline. `gs` opens
   the sheet that keeps a new one.

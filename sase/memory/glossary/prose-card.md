@@ -24,9 +24,11 @@ desktop Live Preview and Reading view.
   `prose_align_v1`, Outline merges in the album: one row per heading or section in
   document order, each with its placed count and beat rows that open in place, and
   `not in album`, `no heading yet`, or `⚠ needs matching` badges where headings and
-  sections disagree (`bob prose align` reconciles them). An older bob keeps a
-  separate Beats cabinet above Outline. Beat actions write the album's records,
-  never the note.
+  sections disagree. The Outline header ends with `⇄ Align N` when N album edits
+  would line the sections up with the headings; it, `gB`, and Align outline open
+  the Align sheet, which previews `bob prose align`, writes only the album on
+  Enter, and undoes with `u`. An older bob keeps a separate Beats cabinet above
+  Outline. Beat actions write the album's records, never the note.
 - **Snapshots.** Once the note has a [[prose-snapshot]], a Snapshots cabinet, closed
   by default, lists its versions newest first between Beats and Outline. `gs` opens
   the sheet that keeps a new one.
