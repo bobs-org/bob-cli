@@ -17,6 +17,7 @@ mod classify;
 mod obsidian;
 mod resolve;
 mod serialize;
+pub(crate) mod source_set;
 mod transclusion;
 mod view;
 mod visibility;
@@ -35,10 +36,11 @@ pub(crate) use bob::{apply_bob_task_rows, BobTaskContext};
 pub(crate) use classify::CountingLoader;
 #[allow(unused_imports)]
 pub(crate) use classify::{
-    classify_note_kind, classify_target, default_parent, sha256_hex,
-    source_identity, vault_member_relative, ClassifiedNote, ClassifyError,
-    DefaultParent, FilesystemSourceLoader, NoteKind, SnapshotTarget,
-    SourceLoader, SourceStore,
+    classify_member_note, classify_note_kind, classify_target, default_parent,
+    sha256_hex, source_identity, vault_member_relative, ClassifiedNote,
+    ClassifyError, ContentRole, DefaultParent, FilesystemSourceLoader,
+    NoteKind, SnapshotTarget, SourceFile, SourceLoader, SourceRead,
+    SourceReadError, SourceStore,
 };
 #[allow(unused_imports)]
 pub(crate) use obsidian::{
@@ -59,6 +61,11 @@ pub(crate) use resolve::{
 };
 #[allow(unused_imports)]
 pub(crate) use serialize::serialize_projected_markdown;
+#[allow(unused_imports)]
+pub(crate) use source_set::{
+    capture_source_set, verify_rendered_from, AttachmentDigest,
+    RenderedFromError, SourceSet, SourceSetError,
+};
 #[allow(unused_imports)]
 pub(crate) use transclusion::{
     project_bob_snapshot, project_edition_body, project_snapshot,

@@ -41,7 +41,9 @@ use std::{
 };
 
 use super::super::percent_decode;
-use super::classify::{relative_has_dot_directory, SourceLoader, SourceStore};
+use super::classify::{
+    relative_has_dot_directory, SourceLoader, SourceRead, SourceStore,
+};
 use super::resolve::{
     build_fragment_index, has_non_markdown_extension, is_markdown_relative,
     obsidian_uri, obsidian_uri_with_fragment, parse_attachment_target,
@@ -261,7 +263,25 @@ pub(crate) fn project_obsidian_syntax<L: SourceLoader>(
     host: &SourceIdentity,
     settings: &SnapshotSettings,
 ) -> Result<SyntaxProjection, String> {
-    let bytes = store.read_canonical(&host.canonical_path)?;
+    project_obsidian_syntax_as(
+        store,
+        attachments,
+        host,
+        settings,
+        SourceRead::SUBJECT,
+    )
+}
+
+/// [`project_obsidian_syntax`] for a host read in another role, such as a
+/// parent crumb that only needs the note's title (a lookup).
+pub(crate) fn project_obsidian_syntax_as<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    attachments: &mut AttachmentIndex,
+    host: &SourceIdentity,
+    settings: &SnapshotSettings,
+    read: SourceRead,
+) -> Result<SyntaxProjection, String> {
+    let bytes = store.read_canonical(&host.canonical_path, read)?;
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let projector = Projector::new(store, attachments, host, &text, settings);
     projector.run(&bytes)
@@ -362,7 +382,7 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
             PathBuf::from(host.vault_relative_path.replace('\\', "/"));
         let host_file_uri =
             obsidian_uri(&vault_name, &host.vault_relative_path);
-        let vault = VaultNotes::new(vault_root.clone(), vault_name.clone());
+        let vault = store.vault_notes();
         let host_index = build_fragment_index(host_index_text);
         Self {
             store,
@@ -2899,13 +2919,14 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
         if let Some(cached) = self.fragment_cache.get(canonical) {
             return Ok(cached.clone());
         }
-        let bytes = match self.store.read_canonical(canonical) {
-            Ok(bytes) => bytes,
-            Err(message) => {
-                self.fragment_cache.insert(canonical.to_path_buf(), None);
-                return Err(message);
-            }
-        };
+        let bytes =
+            match self.store.read_canonical(canonical, SourceRead::Lookup) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.fragment_cache.insert(canonical.to_path_buf(), None);
+                    return Err(error.into());
+                }
+            };
         let index = String::from_utf8(bytes.to_vec())
             .ok()
             .map(|text| build_fragment_index(&text));
@@ -2937,14 +2958,19 @@ impl<'a, L: SourceLoader> Projector<'a, L> {
         if !visiting.insert(key.clone()) {
             return None;
         }
-        let bytes = match self.store.read_canonical(canonical) {
-            Ok(bytes) => bytes,
-            Err(message) => {
-                self.warn(SnapshotWarningKind::ReadFailure, line_no, message);
-                visiting.remove(&key);
-                return None;
-            }
-        };
+        let bytes =
+            match self.store.read_canonical(canonical, SourceRead::Lookup) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    self.warn(
+                        SnapshotWarningKind::ReadFailure,
+                        line_no,
+                        error.to_string(),
+                    );
+                    visiting.remove(&key);
+                    return None;
+                }
+            };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let borrowed = text.lines().collect::<Vec<_>>();
         let fenced = fenced_lines(&borrowed, 0..borrowed.len());

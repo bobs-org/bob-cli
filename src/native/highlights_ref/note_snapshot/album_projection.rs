@@ -15,7 +15,8 @@ use super::{
         AlbumEditionGroup, AlbumField, AlbumMember, EmptyGroup, FieldDisplay,
     },
     classify::{
-        source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
+        source_identity, ClassifiedNote, ContentRole, NoteKind, SourceLoader,
+        SourceRead, SourceStore,
     },
     obsidian::SnapshotSettings,
     resolve::{obsidian_uri, AttachmentIndex},
@@ -388,7 +389,10 @@ pub(crate) fn project_album_snapshot<L: SourceLoader>(
             format!("album edition member index {index} is invalid")
         })?;
         let (canonical, bytes) = store
-            .read_vault_relative(&member.relative_path)
+            .read_vault_relative(
+                &member.relative_path,
+                SourceRead::Content(ContentRole::Member),
+            )
             .map_err(|error| {
                 format!("record {} could not be read: {error}", member.route)
             })?;
@@ -1010,7 +1014,7 @@ fn read_track_target<L: SourceLoader>(
     let album = source_identity(store.vault_root(), &resolved.canonical_path)
         .ok_or_else(|| unavailable("the album is outside the vault"))?;
     let album_bytes = store
-        .read_canonical(&resolved.canonical_path)
+        .read_canonical(&resolved.canonical_path, SourceRead::SUBJECT)
         .map_err(|_| unavailable("the album cannot be read"))?;
     if super::classify::classify_note_kind(&String::from_utf8_lossy(
         &album_bytes,

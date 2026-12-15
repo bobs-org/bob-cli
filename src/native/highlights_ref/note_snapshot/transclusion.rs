@@ -15,12 +15,13 @@ use super::{
         take_project_outcome, BobTaskContext, ProjectOutcome,
     },
     classify::{
-        source_identity, ClassifiedNote, NoteKind, SourceLoader, SourceStore,
+        source_identity, ClassifiedNote, ContentRole, NoteKind, SourceLoader,
+        SourceRead, SourceStore,
     },
     obsidian::{
-        project_obsidian_syntax, project_obsidian_syntax_selection,
-        replace_wikilinks_for_excerpt, PendingEmbed, SnapshotSettings,
-        SyntaxProjection, TitleCandidate,
+        project_obsidian_syntax, project_obsidian_syntax_as,
+        project_obsidian_syntax_selection, replace_wikilinks_for_excerpt,
+        PendingEmbed, SnapshotSettings, SyntaxProjection, TitleCandidate,
     },
     resolve::{
         build_fragment_index, obsidian_uri_with_fragment, AttachmentIndex,
@@ -752,7 +753,10 @@ impl<'a, L: SourceLoader> Expander<'a, L> {
             return self.fallback_link(&request);
         }
 
-        let bytes = match self.store.read_canonical(&request.canonical_path) {
+        let bytes = match self.store.read_canonical(
+            &request.canonical_path,
+            SourceRead::Content(ContentRole::Embed),
+        ) {
             Ok(bytes) => bytes,
             Err(error) => {
                 self.warn(
@@ -1548,11 +1552,12 @@ fn parent_label<L: SourceLoader>(
                 source_identity(&vault_root, &resolved.canonical_path)?;
             let mut attachments =
                 AttachmentIndex::new(store.vault_root().to_path_buf());
-            project_obsidian_syntax(
+            project_obsidian_syntax_as(
                 store,
                 &mut attachments,
                 &identity,
                 settings,
+                SourceRead::Lookup,
             )
             .ok()
             .and_then(|projection| projection.title_candidate)
@@ -4291,9 +4296,11 @@ parent: \"[[area]]\"\n\
         let target_path =
             root.join("Target.md").canonicalize().expect("target");
         let original_host = fs::read(&host_path).expect("read host source");
-        store.read_canonical(&host_path).expect("cache root bytes");
         store
-            .read_canonical(&target_path)
+            .read_canonical(&host_path, SourceRead::SUBJECT)
+            .expect("cache root bytes");
+        store
+            .read_canonical(&target_path, SourceRead::Lookup)
             .expect("cache target bytes");
         fs::write(&host_path, "# Changed Host\n\nChanged.\n")
             .expect("mutate host");

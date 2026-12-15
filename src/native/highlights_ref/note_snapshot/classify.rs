@@ -6,6 +6,14 @@
 //! from those exact bytes. Read errors are cached too, and path discovery
 //! never entitles eager reads: bytes are loaded on demand only.
 //!
+//! Every read says why it happens ([`SourceRead`]). A **content** read is a
+//! file whose bytes print (the subject, a one-level embed, an album member, a
+//! bound story note); the store records those as the projection's source set.
+//! A **lookup** read only labels or locates something that prints (link
+//! labels, fragment checks, parent crumbs, catalog child titles) and stays
+//! live by design. A store opened with [`SourceStore::from_kept`] serves only
+//! kept bytes for content and refuses any other content read.
+//!
 //! [`classify_target`] preserves today's filesystem-target precedence: an
 //! existing non-vault `.md` or PDF file keeps its plain route, and an excluded
 //! existing Markdown path remains ordinary Markdown. The default-parent walk
@@ -13,7 +21,7 @@
 //! it is documented at this API rather than left as a misleading stub.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     ffi::OsStr,
     fmt, fs, io,
     path::{Component, Path, PathBuf},
@@ -25,7 +33,7 @@ use std::cell::Cell;
 
 use sha2::{Digest, Sha256};
 
-use super::resolve::{parse_link_target, VaultNotes};
+use super::resolve::{parse_link_target, KeptNotes, VaultNotes};
 use super::view::SourceIdentity;
 use crate::native::{
     is_always_excluded_note_directory_name,
@@ -210,12 +218,134 @@ impl SourceLoader for CountingLoader {
     }
 }
 
+/// Why a projection reads one source file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SourceRead {
+    /// The file's bytes print: it belongs to the projection's source set.
+    Content(ContentRole),
+    /// The file only labels or locates printed text; it is read live.
+    Lookup,
+}
+
+impl SourceRead {
+    /// The root note of a projection.
+    pub(crate) const SUBJECT: Self = Self::Content(ContentRole::Subject);
+}
+
+/// How a content file belongs to a source set. The order is the precedence
+/// when one file is read in two roles: a note that embeds itself is still the
+/// subject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum ContentRole {
+    /// The note being printed.
+    Subject,
+    /// An album record.
+    Member,
+    /// A prose album's bound story note.
+    Story,
+    /// A note the subject embeds (one level deep).
+    Embed,
+}
+
+impl ContentRole {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Subject => "subject",
+            Self::Member => "member",
+            Self::Story => "story",
+            Self::Embed => "embed",
+        }
+    }
+}
+
+/// One file of a source set: the exact bytes a projection printed from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceFile {
+    /// `/`-joined vault-relative path.
+    pub path: String,
+    /// Hex SHA-256 of `bytes`.
+    pub sha256: String,
+    pub role: ContentRole,
+    pub bytes: Arc<[u8]>,
+}
+
+impl SourceFile {
+    /// A source file whose digest is computed from `bytes`.
+    pub(crate) fn new(
+        path: impl Into<String>,
+        role: ContentRole,
+        bytes: impl Into<Arc<[u8]>>,
+    ) -> Self {
+        let bytes = bytes.into();
+        Self {
+            path: path.into(),
+            sha256: sha256_hex(&bytes),
+            role,
+            bytes,
+        }
+    }
+}
+
+/// Why a [`SourceStore`] read failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SourceReadError {
+    /// The file could not be resolved or read.
+    Unreadable(String),
+    /// A kept-universe store refused a content read of a file the version
+    /// never kept.
+    OutsideKeptSet { path: PathBuf },
+}
+
+impl SourceReadError {
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::Unreadable(_) => "unreadable",
+            Self::OutsideKeptSet { .. } => "outside-kept-set",
+        }
+    }
+}
+
+impl fmt::Display for SourceReadError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(message) => formatter.write_str(message),
+            Self::OutsideKeptSet { path } => write!(
+                formatter,
+                "outside-kept-set: {} is not part of the kept text",
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SourceReadError {}
+
+impl From<SourceReadError> for String {
+    fn from(error: SourceReadError) -> Self {
+        error.to_string()
+    }
+}
+
+/// The kept files a kept-universe store prints from.
+struct KeptUniverse {
+    /// Vault-root-joined paths of every kept file.
+    paths: HashSet<PathBuf>,
+    /// The same files for link resolution.
+    notes: Arc<KeptNotes>,
+}
+
 /// Cached, canonical-path-keyed source bytes for one projection operation.
 pub(crate) struct SourceStore<L: SourceLoader = FilesystemSourceLoader> {
     vault_root: PathBuf,
     vault_name: String,
     loader: L,
     cache: HashMap<PathBuf, Result<Arc<[u8]>, String>>,
+    /// Every successful content read and its strongest role.
+    content: HashMap<PathBuf, ContentRole>,
+    /// Present only for stores built by [`SourceStore::from_kept`].
+    kept: Option<KeptUniverse>,
+    /// Content reads a kept-universe store refused.
+    outside_kept: BTreeSet<PathBuf>,
 }
 
 impl<L: SourceLoader> SourceStore<L> {
@@ -245,7 +375,53 @@ impl<L: SourceLoader> SourceStore<L> {
             vault_name,
             loader,
             cache: HashMap::new(),
+            content: HashMap::new(),
+            kept: None,
+            outside_kept: BTreeSet::new(),
         })
+    }
+
+    /// A store that prints from kept bytes. Each file is seeded at
+    /// `vault_root.join(path)` without canonicalizing, so a kept file prints
+    /// even after the live file moved or was deleted, and link resolution
+    /// answers from the kept files first. A content read of any other file
+    /// fails with [`SourceReadError::OutsideKeptSet`] and is remembered for
+    /// [`verify_rendered_from`](super::source_set::verify_rendered_from).
+    /// Lookup reads of files that were not kept still go to `loader`.
+    pub(crate) fn with_kept_loader(
+        vault_root: &Path,
+        loader: L,
+        files: &[SourceFile],
+    ) -> io::Result<Self> {
+        let mut store = Self::with_loader(vault_root, loader)?;
+        let mut paths = HashSet::new();
+        let mut relatives = Vec::new();
+        for file in files {
+            let relative = kept_relative_path(&file.path)?;
+            if sha256_hex(&file.bytes) != file.sha256 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "kept file {} does not match its digest",
+                        file.path
+                    ),
+                ));
+            }
+            let joined = store.vault_root.join(&relative);
+            if !paths.insert(joined.clone()) {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("kept file {} is listed twice", file.path),
+                ));
+            }
+            store.cache.insert(joined, Ok(file.bytes.clone()));
+            relatives.push(relative);
+        }
+        store.kept = Some(KeptUniverse {
+            paths,
+            notes: Arc::new(KeptNotes::new(relatives)),
+        });
+        Ok(store)
     }
 
     pub(crate) fn vault_root(&self) -> &Path {
@@ -268,38 +444,105 @@ impl<L: SourceLoader> SourceStore<L> {
             .insert(canonical.to_path_buf(), Ok(Arc::<[u8]>::from(bytes)));
     }
 
-    /// Note helpers over this store's vault root.
+    /// Note helpers over this store's vault root. A kept-universe store's
+    /// helpers resolve links to kept files first.
     pub(crate) fn vault_notes(&self) -> VaultNotes {
-        VaultNotes::new(self.vault_root.clone(), self.vault_name.clone())
+        let notes =
+            VaultNotes::new(self.vault_root.clone(), self.vault_name.clone());
+        match &self.kept {
+            Some(kept) => notes.with_kept(kept.notes.clone()),
+            None => notes,
+        }
+    }
+
+    /// Classify a kept note of a kept-universe store from its kept bytes,
+    /// whether or not the live file still exists.
+    pub(crate) fn kept_note(
+        &mut self,
+        relative: &str,
+    ) -> Result<ClassifiedNote, ClassifyError> {
+        let missing = || ClassifyError::Missing {
+            display: relative.to_string(),
+            suggestions: Vec::new(),
+        };
+        let joined = kept_relative_path(relative)
+            .map(|relative| self.vault_root.join(relative))
+            .map_err(|_| missing())?;
+        if !self
+            .kept
+            .as_ref()
+            .is_some_and(|kept| kept.paths.contains(&joined))
+        {
+            return Err(missing());
+        }
+        classify_member_note(self, &joined, relative)
     }
 
     /// Read one canonical path, caching bytes and errors alike. Repeated
-    /// reads return the same immutable allocation.
+    /// reads return the same immutable allocation. Content reads join the
+    /// store's source set.
     pub(crate) fn read_canonical(
         &mut self,
         canonical: &Path,
-    ) -> Result<Arc<[u8]>, String> {
-        if let Some(hit) = self.cache.get(canonical) {
-            return hit.clone();
+        read: SourceRead,
+    ) -> Result<Arc<[u8]>, SourceReadError> {
+        if let SourceRead::Content(_) = read
+            && self
+                .kept
+                .as_ref()
+                .is_some_and(|kept| !kept.paths.contains(canonical))
+        {
+            self.outside_kept.insert(canonical.to_path_buf());
+            return Err(SourceReadError::OutsideKeptSet {
+                path: canonical.to_path_buf(),
+            });
         }
-        let result = self
-            .loader
-            .load(canonical)
-            .map(Vec::into_boxed_slice)
-            .map(Arc::from)
-            .map_err(|error| format!("read {}: {error}", canonical.display()));
-        self.cache.insert(canonical.to_path_buf(), result.clone());
-        result
+        let result = match self.cache.get(canonical) {
+            Some(hit) => hit.clone(),
+            None => {
+                let result = self
+                    .loader
+                    .load(canonical)
+                    .map(Vec::into_boxed_slice)
+                    .map(Arc::from)
+                    .map_err(|error| {
+                        format!("read {}: {error}", canonical.display())
+                    });
+                self.cache.insert(canonical.to_path_buf(), result.clone());
+                result
+            }
+        };
+        let bytes = result.map_err(SourceReadError::Unreadable)?;
+        if let SourceRead::Content(role) = read {
+            self.content
+                .entry(canonical.to_path_buf())
+                .and_modify(|current| *current = (*current).min(role))
+                .or_insert(role);
+        }
+        Ok(bytes)
     }
 
     /// Resolve a vault-relative path to its canonical location (rejecting
     /// symlink escapes) and read it through the cache. Canonicalization
-    /// failures are cached under the joined path so retries stay cheap.
+    /// failures are cached under the joined path so retries stay cheap. A
+    /// kept file is read at its joined path without canonicalizing.
     pub(crate) fn read_vault_relative(
         &mut self,
         relative: &Path,
-    ) -> Result<(PathBuf, Arc<[u8]>), String> {
+        read: SourceRead,
+    ) -> Result<(PathBuf, Arc<[u8]>), SourceReadError> {
         let joined = self.vault_root.join(relative);
+        if let Some(kept) = &self.kept {
+            if kept.paths.contains(&joined) {
+                let bytes = self.read_canonical(&joined, read)?;
+                return Ok((joined, bytes));
+            }
+            if let SourceRead::Content(_) = read {
+                return self
+                    .read_canonical(&joined, read)
+                    .map(|bytes| (joined, bytes));
+            }
+        }
         let canonical = match joined.canonicalize() {
             Ok(canonical) => canonical,
             Err(error) => {
@@ -307,7 +550,7 @@ impl<L: SourceLoader> SourceStore<L> {
                 self.cache
                     .entry(joined)
                     .or_insert_with(|| Err(message.clone()));
-                return Err(message);
+                return Err(SourceReadError::Unreadable(message));
             }
         };
         if canonical != self.vault_root
@@ -321,13 +564,38 @@ impl<L: SourceLoader> SourceStore<L> {
             self.cache
                 .entry(joined)
                 .or_insert_with(|| Err(message.clone()));
-            return Err(message);
+            return Err(SourceReadError::Unreadable(message));
         }
-        let bytes = self.read_canonical(&canonical)?;
+        let bytes = self.read_canonical(&canonical, read)?;
         self.cache
             .entry(joined)
             .or_insert_with(|| Ok(bytes.clone()));
         Ok((canonical, bytes))
+    }
+
+    /// Every file this store served for content, with the bytes it served,
+    /// sorted by vault-relative path.
+    pub(crate) fn content_sources(&self) -> Vec<SourceFile> {
+        let mut files = self
+            .content
+            .iter()
+            .filter_map(|(canonical, role)| {
+                let bytes = self.cache.get(canonical)?.as_ref().ok()?;
+                let identity = source_identity(&self.vault_root, canonical)?;
+                Some(SourceFile::new(
+                    identity.vault_relative_path,
+                    *role,
+                    bytes.clone(),
+                ))
+            })
+            .collect::<Vec<_>>();
+        files.sort_by(|left, right| left.path.cmp(&right.path));
+        files
+    }
+
+    /// Content reads a kept-universe store refused, sorted.
+    pub(crate) fn outside_kept_reads(&self) -> Vec<PathBuf> {
+        self.outside_kept.iter().cloned().collect()
     }
 }
 
@@ -336,6 +604,39 @@ impl SourceStore<FilesystemSourceLoader> {
     pub(crate) fn open(vault_root: &Path) -> io::Result<Self> {
         Self::with_loader(vault_root, FilesystemSourceLoader)
     }
+
+    /// A kept-universe store whose lookups read the live vault. See
+    /// [`SourceStore::with_kept_loader`].
+    pub(crate) fn from_kept(
+        vault_root: &Path,
+        files: &[SourceFile],
+    ) -> io::Result<Self> {
+        Self::with_kept_loader(vault_root, FilesystemSourceLoader, files)
+    }
+}
+
+/// A kept file's vault-relative path, refusing absolute paths, `..`, and
+/// empty names so a kept file can never be seeded outside the vault.
+fn kept_relative_path(path: &str) -> io::Result<PathBuf> {
+    let mut relative = PathBuf::new();
+    for component in Path::new(path).components() {
+        match component {
+            Component::Normal(part) => relative.push(part),
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!("kept file path {path:?} is not vault-relative"),
+                ));
+            }
+        }
+    }
+    if relative.as_os_str().is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "kept file path is empty",
+        ));
+    }
+    Ok(relative)
 }
 
 /// Hex SHA-256 of source bytes. Callers hash the exact cached bytes so the
@@ -572,17 +873,34 @@ fn is_explicit_vault_path(
     note_part == relative || note_part == without_suffix
 }
 
+/// Classify the member note at an already resolved `canonical` path.
+/// Directory exclusions are checked by path alone, so a kept note classifies
+/// even after its live file is gone.
+pub(crate) fn classify_member_note<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    canonical: &Path,
+    display_path: &str,
+) -> Result<ClassifiedNote, ClassifyError> {
+    if vault_member_relative(store.vault_root(), canonical).is_none() {
+        return Err(ClassifyError::Missing {
+            display: display_path.to_string(),
+            suggestions: Vec::new(),
+        });
+    }
+    read_member_note(store, display_path, canonical)
+}
+
 fn read_member_note<L: SourceLoader>(
     store: &mut SourceStore<L>,
     display_path: &str,
     canonical: &Path,
 ) -> Result<ClassifiedNote, ClassifyError> {
-    let bytes = store.read_canonical(canonical).map_err(|_| {
-        ClassifyError::Missing {
+    let bytes = store
+        .read_canonical(canonical, SourceRead::Lookup)
+        .map_err(|_| ClassifyError::Missing {
             display: display_path.to_string(),
             suggestions: Vec::new(),
-        }
-    })?;
+        })?;
     let text = String::from_utf8_lossy(&bytes);
     let mut kind = classify_note_kind(&text);
     if kind == NoteKind::Track
@@ -632,7 +950,8 @@ fn track_has_resolvable_album<L: SourceLoader>(
     let Some(album_path) = album_path else {
         return false;
     };
-    let Ok(bytes) = store.read_canonical(&album_path) else {
+    let Ok(bytes) = store.read_canonical(&album_path, SourceRead::Lookup)
+    else {
         return false;
     };
     classify_note_kind(&String::from_utf8_lossy(&bytes)) == NoteKind::Album
@@ -655,7 +974,9 @@ pub(crate) fn default_parent<L: SourceLoader>(
 ) -> Option<DefaultParent> {
     const MAX_ANCESTORS: usize = 8;
 
-    let root_bytes = store.read_canonical(&note.canonical_path).ok()?;
+    let root_bytes = store
+        .read_canonical(&note.canonical_path, SourceRead::Lookup)
+        .ok()?;
     let mut current_identity = note.identity.clone();
     let mut current_text = String::from_utf8_lossy(&root_bytes).into_owned();
     if let Some(resolved) =
@@ -684,7 +1005,9 @@ pub(crate) fn default_parent<L: SourceLoader>(
         if !visited.insert(album.canonical_path.clone()) {
             return None;
         }
-        let bytes = store.read_canonical(&album.canonical_path).ok()?;
+        let bytes = store
+            .read_canonical(&album.canonical_path, SourceRead::Lookup)
+            .ok()?;
         current_text = String::from_utf8_lossy(&bytes).into_owned();
         if classify_note_kind(&current_text) != NoteKind::Album {
             return None;
@@ -704,7 +1027,9 @@ pub(crate) fn default_parent<L: SourceLoader>(
         if !visited.insert(resolved.canonical_path.clone()) {
             return None;
         }
-        let bytes = store.read_canonical(&resolved.canonical_path).ok()?;
+        let bytes = store
+            .read_canonical(&resolved.canonical_path, SourceRead::Lookup)
+            .ok()?;
         current_text = String::from_utf8_lossy(&bytes).into_owned();
         current_identity =
             source_identity(store.vault_root(), &resolved.canonical_path)?;
@@ -1126,8 +1451,12 @@ mod tests {
         assert_eq!(store.loader().reads(), 1);
 
         let canonical = vault.root.join("Note.md");
-        let one = store.read_canonical(&canonical).expect("read");
-        let two = store.read_canonical(&canonical).expect("read");
+        let one = store
+            .read_canonical(&canonical, SourceRead::Lookup)
+            .expect("read");
+        let two = store
+            .read_canonical(&canonical, SourceRead::Lookup)
+            .expect("read");
         assert!(Arc::ptr_eq(&one, &two));
         assert_eq!(store.loader().reads(), 1);
         assert_eq!(
@@ -1141,8 +1470,8 @@ mod tests {
         let vault = SyntheticVault::new(&[]);
         let mut store = vault.counting_store();
         let missing = vault.root.join("Gone.md");
-        assert!(store.read_canonical(&missing).is_err());
-        assert!(store.read_canonical(&missing).is_err());
+        assert!(store.read_canonical(&missing, SourceRead::Lookup).is_err());
+        assert!(store.read_canonical(&missing, SourceRead::Lookup).is_err());
         assert_eq!(store.loader().reads(), 1);
     }
 

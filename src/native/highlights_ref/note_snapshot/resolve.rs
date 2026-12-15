@@ -5,7 +5,10 @@
 //! note, with alias and heading/block fragment retained separately. Snapshot
 //! TARGET classification stays member-only. Content links then fall back to a
 //! unique excluded (non-dot) file so library paths resolve without shadowing
-//! real notes through a bare basename.
+//! real notes through a bare basename. A kept-universe projection adds
+//! [`KeptNotes`]: content links resolve against the kept files first, so a
+//! kept embed prints from the same path it was kept from even after the live
+//! file moved, was deleted, or gained a same-named sibling.
 //!
 //! [`FragmentIndex`] is built lazily over cached source bytes and maps one
 //! note's headings and block IDs to source extents: heading embeds select
@@ -31,11 +34,14 @@ use std::{
     ffi::OsStr,
     fmt, fs,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use super::classify::{relative_has_dot_directory, vault_member_relative};
 use super::view::{AssetMediaKind, SnapshotAsset};
-use crate::native::vault_links::VaultLinkResolver;
+use crate::native::vault_links::{
+    LinkResolution, NoteIndex, VaultLinkResolver,
+};
 
 /// Default `obsidian://` template shared by snapshot links and (unless
 /// overridden) companion audio.
@@ -275,6 +281,36 @@ pub(crate) struct ResolvedNote {
     pub same_note: bool,
 }
 
+/// The files a kept version holds, indexed for link resolution. Paths are
+/// vault-relative and may no longer exist on disk.
+#[derive(Debug)]
+pub(crate) struct KeptNotes {
+    paths: BTreeSet<PathBuf>,
+    index: NoteIndex,
+}
+
+impl KeptNotes {
+    pub(crate) fn new(paths: Vec<PathBuf>) -> Self {
+        Self {
+            paths: paths.iter().cloned().collect(),
+            index: NoteIndex::from_paths(paths),
+        }
+    }
+
+    fn contains(&self, relative: &Path) -> bool {
+        self.paths.contains(relative)
+    }
+
+    /// The kept file a link names, by exact path or unique basename. An
+    /// ambiguous or missing answer defers to live resolution.
+    fn resolve(&self, current: &Path, note: &str) -> Option<PathBuf> {
+        match self.index.resolve_detailed(Some(current), note) {
+            LinkResolution::Found(relative) => Some(relative),
+            LinkResolution::Ambiguous | LinkResolution::Missing => None,
+        }
+    }
+}
+
 /// Vault membership plus Obsidian note resolution over cached directory
 /// state. Construct once per projection operation and share it with every
 /// link the projection resolves.
@@ -282,6 +318,7 @@ pub(crate) struct VaultNotes {
     root: PathBuf,
     vault_name: String,
     resolver: VaultLinkResolver,
+    kept: Option<Arc<KeptNotes>>,
 }
 
 impl VaultNotes {
@@ -291,7 +328,22 @@ impl VaultNotes {
             root,
             vault_name,
             resolver,
+            kept: None,
         }
+    }
+
+    /// Resolve content links against `kept` before the live vault.
+    pub(crate) fn with_kept(mut self, kept: Arc<KeptNotes>) -> Self {
+        self.kept = Some(kept);
+        self
+    }
+
+    /// The kept file `relative` names, at its vault-root-joined path.
+    fn kept_hit(&self, relative: &Path) -> Option<PathBuf> {
+        self.kept
+            .as_ref()
+            .filter(|kept| kept.contains(relative))
+            .map(|_| self.root.join(relative))
     }
 
     pub(crate) fn vault_name(&self) -> &str {
@@ -325,6 +377,13 @@ impl VaultNotes {
         parsed: &ParsedLinkTarget,
     ) -> Result<ResolvedNote, NoteResolveError> {
         if parsed.note.is_empty() {
+            if let Some(path) = self.kept_hit(current_relative) {
+                return Ok(ResolvedNote {
+                    canonical_path: path,
+                    vault_relative_path: current_relative.to_path_buf(),
+                    same_note: true,
+                });
+            }
             let canonical =
                 self.root.join(current_relative).canonicalize().map_err(
                     |_| NoteResolveError::Missing {
@@ -384,7 +443,8 @@ impl VaultNotes {
         }
     }
 
-    /// Content-link resolution: member notes first, then a unique file
+    /// Content-link resolution: kept files first when printing a kept
+    /// version, then member notes, then a unique file
     /// that exists in an excluded (non-dot) directory, then an exact
     /// on-disk vault file (Markdown or not). A member always wins over an
     /// excluded file, so library copies never shadow real notes.
@@ -396,6 +456,18 @@ impl VaultNotes {
         current_relative: &Path,
         parsed: &ParsedLinkTarget,
     ) -> Result<ResolvedNote, NoteResolveError> {
+        if !parsed.note.is_empty()
+            && let Some(relative) = self
+                .kept
+                .as_ref()
+                .and_then(|kept| kept.resolve(current_relative, &parsed.note))
+        {
+            return Ok(ResolvedNote {
+                canonical_path: self.root.join(&relative),
+                vault_relative_path: relative,
+                same_note: false,
+            });
+        }
         match self.resolve_note(current_relative, parsed) {
             Ok(resolved) => Ok(resolved),
             Err(error @ NoteResolveError::Ambiguous { .. }) => Err(error),

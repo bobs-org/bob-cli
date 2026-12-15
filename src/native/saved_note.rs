@@ -14,7 +14,12 @@ const STEP: Duration = Duration::from_millis(5);
 const MAX_STEPS: usize = 30;
 
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
-    read_with(path, || thread::sleep(STEP))
+    read_with(path, pause)
+}
+
+/// One wait step between reads of an empty note.
+pub(crate) fn pause() {
+    thread::sleep(STEP);
 }
 
 pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
@@ -22,7 +27,12 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-fn read_with(path: &Path, mut wait: impl FnMut()) -> io::Result<Vec<u8>> {
+/// [`read`] with the wait between empty reads supplied by the caller, so a
+/// test can finish the save deterministically.
+pub(crate) fn read_with(
+    path: &Path,
+    mut wait: impl FnMut(),
+) -> io::Result<Vec<u8>> {
     let mut bytes = fs::read(path)?;
     for _ in 0..MAX_STEPS {
         if !bytes.is_empty() {

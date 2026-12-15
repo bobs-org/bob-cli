@@ -1,0 +1,866 @@
+//! Source-set capture and the post-render check for kept versions.
+//!
+//! A **source set** is the exact bytes a print reads: the subject plus the
+//! notes it embeds one level deep (an album family adds its members). Capture
+//! runs the projection once, without pandoc, over a recording
+//! [`SourceStore`] and keeps every file the store served for content. Lookup
+//! reads (link labels, fragment checks, parent crumbs) are not part of the
+//! set; they stay live by design. Attachments are recorded by digest, never
+//! copied.
+//!
+//! Every capture read goes through [`saved_note`](crate::native::saved_note),
+//! so Obsidian's transient empty save is never kept. A set of more than one
+//! file is read a second time; when any digest moved, capture starts over, up
+//! to [`STABILITY_RETRIES`] times, then refuses with `text-moving`. A single
+//! file keeps the prose rule: one read, guarded by the caller's `-e`.
+//!
+//! Printing from a kept version uses [`SourceStore::from_kept`].
+//! [`verify_rendered_from`] then proves the renderer read exactly the kept
+//! files and nothing else, which turns "printed from the kept text" from a
+//! promise into an invariant.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt, fs, io,
+    path::{Component, Path, PathBuf},
+};
+
+use super::{
+    classify::{
+        classify_member_note, sha256_hex, ClassifiedNote, SourceFile,
+        SourceLoader, SourceStore,
+    },
+    obsidian::SnapshotSettings,
+    plan::{plan_projection, SnapshotPlan},
+};
+use crate::native::{env as bob_env, saved_note};
+
+/// Fresh captures after the first two-read disagreement.
+const STABILITY_RETRIES: usize = 3;
+
+/// One image or other attachment a print shows, recorded by digest only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AttachmentDigest {
+    /// `/`-joined vault-relative path.
+    pub path: String,
+    pub sha256: String,
+}
+
+/// Everything one print of a note reads, captured at one moment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceSet {
+    /// The subject, classified from the captured bytes.
+    pub note: ClassifiedNote,
+    /// Content files sorted by path; the subject is always present.
+    pub files: Vec<SourceFile>,
+    /// Attachments the print shows, sorted by path.
+    pub attachments: Vec<AttachmentDigest>,
+}
+
+#[allow(dead_code)] // The snapshot keep and reading-copy phases consume this.
+impl SourceSet {
+    /// The subject note's own file.
+    pub(crate) fn subject(&self) -> &SourceFile {
+        self.files
+            .iter()
+            .find(|file| file.path == self.note.identity.vault_relative_path)
+            .expect("capture always keeps the subject")
+    }
+
+    /// The version digest of a single-note subject: the plain SHA-256 of
+    /// the note, as `source_note_sha256` records it for every reading copy.
+    pub(crate) fn digest(&self) -> &str {
+        &self.subject().sha256
+    }
+}
+
+/// Why a source set could not be captured. Nothing is kept on any of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SourceSetError {
+    /// No member vault note lives at the path.
+    NoteNotFound { note: String },
+    /// The vault or the projection failed.
+    Unreadable { message: String },
+    /// The two reads kept disagreeing; these files moved.
+    TextMoving { paths: Vec<String> },
+}
+
+#[allow(dead_code)] // The snapshot keep phase reports these codes.
+impl SourceSetError {
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::NoteNotFound { .. } => "note-not-found",
+            Self::Unreadable { .. } => "unreadable",
+            Self::TextMoving { .. } => "text-moving",
+        }
+    }
+}
+
+impl fmt::Display for SourceSetError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoteNotFound { note } => {
+                write!(formatter, "no vault note at {note}")
+            }
+            Self::Unreadable { message } => formatter.write_str(message),
+            Self::TextMoving { paths } => write!(
+                formatter,
+                "the text kept changing while bob read it ({}); nothing was \
+                 kept, so retry once the edits settle",
+                paths.join(", ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for SourceSetError {}
+
+/// The post-render check failed: the reading copy must not be filed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum RenderedFromError {
+    /// The renderer asked for content the version never kept.
+    OutsideKeptSet { paths: Vec<String> },
+    /// The renderer's content differs from the kept files.
+    SourceMismatch {
+        /// Kept files the renderer never read.
+        unread: Vec<String>,
+        /// Files read with bytes other than the kept ones.
+        changed: Vec<String>,
+        /// Content the renderer read that was never kept.
+        unexpected: Vec<String>,
+    },
+}
+
+#[allow(dead_code)] // The reading-copy phase reports these codes.
+impl RenderedFromError {
+    pub(crate) const fn code(&self) -> &'static str {
+        match self {
+            Self::OutsideKeptSet { .. } => "outside-kept-set",
+            Self::SourceMismatch { .. } => "source-mismatch",
+        }
+    }
+}
+
+impl fmt::Display for RenderedFromError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::OutsideKeptSet { paths } => write!(
+                formatter,
+                "the print read text this version never kept: {}",
+                paths.join(", ")
+            ),
+            Self::SourceMismatch {
+                unread,
+                changed,
+                unexpected,
+            } => {
+                formatter.write_str(
+                    "the print did not read exactly the kept text",
+                )?;
+                for (label, paths) in [
+                    ("unread", unread),
+                    ("changed", changed),
+                    ("not kept", unexpected),
+                ] {
+                    if !paths.is_empty() {
+                        write!(formatter, "; {label}: {}", paths.join(", "))?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+impl std::error::Error for RenderedFromError {}
+
+/// Production capture loader: every read waits out an editor's in-place
+/// save, so an empty file is believed only once it stays empty.
+pub(crate) struct SavedNoteLoader<W = fn()> {
+    wait: W,
+}
+
+impl SavedNoteLoader {
+    pub(crate) fn new() -> Self {
+        Self {
+            wait: saved_note::pause,
+        }
+    }
+}
+
+#[cfg(test)]
+impl<W: Fn()> SavedNoteLoader<W> {
+    fn with_wait(wait: W) -> Self {
+        Self { wait }
+    }
+}
+
+impl<W: Fn()> SourceLoader for SavedNoteLoader<W> {
+    fn load(&self, path: &Path) -> io::Result<Vec<u8>> {
+        saved_note::read_with(path, &self.wait)
+    }
+}
+
+/// Capture the source set of the vault note at `note` (vault-relative):
+/// the subject and every file its print reads for content, with the
+/// attachments it shows by digest.
+#[allow(dead_code)] // The snapshot keep phase is the first production caller.
+pub(crate) fn capture_source_set(
+    bob_dir: &Path,
+    note: &Path,
+) -> Result<SourceSet, SourceSetError> {
+    capture_source_set_with(bob_dir, note, SavedNoteLoader::new)
+}
+
+/// [`capture_source_set`] over loaders from `loader`: one per capture pass
+/// and one per second read, so no read is ever served from a cache.
+fn capture_source_set_with<L: SourceLoader>(
+    bob_dir: &Path,
+    note: &Path,
+    mut loader: impl FnMut() -> L,
+) -> Result<SourceSet, SourceSetError> {
+    let mut moving = BTreeSet::new();
+    for _ in 0..=STABILITY_RETRIES {
+        let (set, vault_root) = capture_once(bob_dir, note, loader())?;
+        if set.files.len() < 2 {
+            return Ok(set);
+        }
+        let reader = loader();
+        let changed = set
+            .files
+            .iter()
+            .filter(|file| {
+                !reader
+                    .load(&vault_root.join(&file.path))
+                    .is_ok_and(|bytes| sha256_hex(&bytes) == file.sha256)
+            })
+            .map(|file| file.path.clone())
+            .collect::<Vec<_>>();
+        if changed.is_empty() {
+            return Ok(set);
+        }
+        moving.extend(changed);
+    }
+    Err(SourceSetError::TextMoving {
+        paths: moving.into_iter().collect(),
+    })
+}
+
+/// One capture pass: classify, project with every option that widens what
+/// prints (closed tasks and `#hide` notes), and keep the content reads.
+fn capture_once<L: SourceLoader>(
+    bob_dir: &Path,
+    note: &Path,
+    loader: L,
+) -> Result<(SourceSet, PathBuf), SourceSetError> {
+    let display = note.to_string_lossy().replace('\\', "/");
+    let not_found = || SourceSetError::NoteNotFound {
+        note: display.clone(),
+    };
+    if note.as_os_str().is_empty()
+        || !note
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(not_found());
+    }
+    let mut store =
+        SourceStore::with_loader(bob_dir, loader).map_err(|error| {
+            SourceSetError::Unreadable {
+                message: format!("open vault {}: {error}", bob_dir.display()),
+            }
+        })?;
+    let canonical = store
+        .vault_root()
+        .join(note)
+        .canonicalize()
+        .map_err(|_| not_found())?;
+    let classified = classify_member_note(&mut store, &canonical, &display)
+        .map_err(|_| not_found())?;
+    let settings = SnapshotSettings::read(store.vault_root());
+    let plan = plan_projection(
+        &mut store,
+        classified.clone(),
+        &settings,
+        bob_env::current_datetime().date(),
+        None,
+        true,
+        true,
+        &[],
+        false,
+    )
+    .map_err(|message| SourceSetError::Unreadable { message })?;
+    let files = store.content_sources();
+    if !files
+        .iter()
+        .any(|file| file.path == classified.identity.vault_relative_path)
+    {
+        return Err(SourceSetError::Unreadable {
+            message: format!("{display} printed without reading its own text"),
+        });
+    }
+    let set = SourceSet {
+        note: classified,
+        files,
+        attachments: attachment_digests(&plan),
+    };
+    Ok((set, store.vault_root().to_path_buf()))
+}
+
+/// Digests of the attachments a plan shows. Missing images print as a
+/// label and have nothing to record.
+fn attachment_digests(plan: &SnapshotPlan) -> Vec<AttachmentDigest> {
+    plan.projection
+        .view
+        .assets
+        .iter()
+        .filter(|asset| asset.missing_label.is_none())
+        .filter_map(|asset| {
+            let bytes = fs::read(&asset.canonical_source_path).ok()?;
+            Some((
+                asset
+                    .vault_relative_path
+                    .to_string_lossy()
+                    .replace('\\', "/"),
+                sha256_hex(&bytes),
+            ))
+        })
+        .collect::<BTreeMap<_, _>>()
+        .into_iter()
+        .map(|(path, sha256)| AttachmentDigest { path, sha256 })
+        .collect()
+}
+
+/// The post-render check: `store` printed from exactly `kept`. Every kept
+/// file was read with its kept bytes, and no other content was read, so any
+/// version digest computed from `kept` is also the digest of what printed.
+#[allow(dead_code)] // The reading-copy phase is the first production caller.
+pub(crate) fn verify_rendered_from<L: SourceLoader>(
+    kept: &[SourceFile],
+    store: &SourceStore<L>,
+) -> Result<(), RenderedFromError> {
+    let outside = store
+        .outside_kept_reads()
+        .into_iter()
+        .map(|path| {
+            path.strip_prefix(store.vault_root())
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/")
+        })
+        .collect::<Vec<_>>();
+    if !outside.is_empty() {
+        return Err(RenderedFromError::OutsideKeptSet { paths: outside });
+    }
+    let rendered = store
+        .content_sources()
+        .into_iter()
+        .map(|file| (file.path, file.sha256))
+        .collect::<BTreeMap<_, _>>();
+    let kept = kept
+        .iter()
+        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .collect::<BTreeMap<_, _>>();
+    let mut unread = Vec::new();
+    let mut changed = Vec::new();
+    for (path, sha256) in &kept {
+        match rendered.get(*path) {
+            None => unread.push((*path).to_string()),
+            Some(read) if read != sha256 => changed.push((*path).to_string()),
+            Some(_) => {}
+        }
+    }
+    let unexpected = rendered
+        .keys()
+        .filter(|path| !kept.contains_key(path.as_str()))
+        .cloned()
+        .collect::<Vec<_>>();
+    if unread.is_empty() && changed.is_empty() && unexpected.is_empty() {
+        Ok(())
+    } else {
+        Err(RenderedFromError::SourceMismatch {
+            unread,
+            changed,
+            unexpected,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{cell::Cell, rc::Rc};
+
+    use chrono::NaiveDate;
+
+    use super::*;
+    use crate::native::highlights_ref::note_snapshot::classify::{
+        ContentRole, FilesystemSourceLoader, SourceRead, SourceReadError,
+    };
+
+    const HOST: &str = "---\nparent: \"[[Area]]\"\n---\n# Host\n\nIntro line.\n\n![[part]]\n\nSee [[other#Heading]] and [[other#^blk]].\n\n![[pic.png]]\n";
+    const PART: &str = "# Part\n\nOriginal embed text.\n";
+    const OTHER: &str = "# Other\n\n## Heading\n\nA labelled line ^blk\n";
+    const AREA: &str = "---\ntype: \"[[area]]\"\n---\n# Area\n";
+    const PROJECT: &str = "---\ntype: \"[[project]]\"\nstatus: wip\nparent: \"[[Area]]\"\n---\n# Project\n\n- [ ] Open task\n\n![[part]]\n";
+
+    struct Vault {
+        _directory: tempfile::TempDir,
+        root: PathBuf,
+    }
+
+    impl Vault {
+        fn new(files: &[(&str, &[u8])]) -> Self {
+            let directory = tempfile::tempdir().expect("temp vault");
+            let root = directory.path().join("vault");
+            for (relative, contents) in files {
+                let path = root.join(relative);
+                fs::create_dir_all(path.parent().expect("parent"))
+                    .expect("create parent");
+                fs::write(&path, contents).expect("write file");
+            }
+            let root = root.canonicalize().expect("canonical vault");
+            Self {
+                _directory: directory,
+                root,
+            }
+        }
+
+        fn standard() -> Self {
+            Self::new(&[
+                ("Area.md", AREA.as_bytes()),
+                ("notes/host.md", HOST.as_bytes()),
+                ("notes/part.md", PART.as_bytes()),
+                ("notes/other.md", OTHER.as_bytes()),
+                ("notes/pic.png", b"not really a png"),
+            ])
+        }
+
+        fn path(&self, relative: &str) -> PathBuf {
+            self.root.join(relative)
+        }
+
+        fn capture(&self, note: &str) -> SourceSet {
+            capture_source_set(&self.root, Path::new(note)).expect("capture")
+        }
+
+        /// Project `note` from the live vault, as a plain `ref create` does.
+        fn render_live(&self, note: &str) -> String {
+            let mut store = SourceStore::open(&self.root).expect("store");
+            let classified =
+                classify_member_note(&mut store, &self.path(note), note)
+                    .expect("classify live note");
+            render(&mut store, classified)
+        }
+    }
+
+    fn render<L: SourceLoader>(
+        store: &mut SourceStore<L>,
+        note: ClassifiedNote,
+    ) -> String {
+        let settings = SnapshotSettings::read(store.vault_root());
+        plan_projection(
+            store,
+            note,
+            &settings,
+            NaiveDate::from_ymd_opt(2026, 12, 15).expect("date"),
+            None,
+            false,
+            false,
+            &[],
+            false,
+        )
+        .expect("project note")
+        .projected_markdown
+    }
+
+    /// Print `set` from a kept-universe store and run the post-render check.
+    fn render_kept(
+        vault: &Vault,
+        kept: &[SourceFile],
+        subject: &str,
+    ) -> (String, Result<(), RenderedFromError>) {
+        let mut store =
+            SourceStore::from_kept(&vault.root, kept).expect("kept store");
+        let note = store.kept_note(subject).expect("kept subject");
+        let markdown = render(&mut store, note);
+        (markdown, verify_rendered_from(kept, &store))
+    }
+
+    fn paths_and_roles(set: &SourceSet) -> Vec<(&str, ContentRole)> {
+        set.files
+            .iter()
+            .map(|file| (file.path.as_str(), file.role))
+            .collect()
+    }
+
+    #[test]
+    fn capture_keeps_the_subject_and_its_embeds_but_never_lookups() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        assert_eq!(
+            paths_and_roles(&set),
+            vec![
+                ("notes/host.md", ContentRole::Subject),
+                ("notes/part.md", ContentRole::Embed),
+            ],
+            "link labels and fragment checks on notes/other.md are lookups"
+        );
+        assert_eq!(set.digest(), sha256_hex(HOST.as_bytes()));
+        assert_eq!(set.subject().bytes.as_ref(), HOST.as_bytes());
+        assert_eq!(
+            set.attachments,
+            vec![AttachmentDigest {
+                path: "notes/pic.png".to_string(),
+                sha256: sha256_hex(b"not really a png"),
+            }]
+        );
+
+        let project_vault = Vault::standard();
+        fs::write(project_vault.path("notes/project.md"), PROJECT)
+            .expect("write project");
+        let project_set = project_vault.capture("notes/project.md");
+        assert_eq!(
+            paths_and_roles(&project_set),
+            vec![
+                ("notes/part.md", ContentRole::Embed),
+                ("notes/project.md", ContentRole::Subject),
+            ],
+            "the parent crumb's Area.md title is a lookup"
+        );
+    }
+
+    #[test]
+    fn kept_rendering_matches_live_rendering_when_nothing_changed() {
+        let vault = Vault::standard();
+        let live = vault.render_live("notes/host.md");
+        let set = vault.capture("notes/host.md");
+        let (kept, verified) = render_kept(&vault, &set.files, "notes/host.md");
+        assert_eq!(kept, live);
+        assert_eq!(verified, Ok(()));
+        assert!(kept.contains("Original embed text"), "{kept}");
+        assert!(kept.contains("A labelled line"), "{kept}");
+    }
+
+    #[test]
+    fn an_embed_edited_between_keep_and_print_prints_the_kept_embed() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        fs::write(
+            vault.path("notes/part.md"),
+            "# Part\n\nEdited embed text.\n",
+        )
+        .expect("edit embed");
+        assert!(vault
+            .render_live("notes/host.md")
+            .contains("Edited embed text"));
+
+        let (kept, verified) = render_kept(&vault, &set.files, "notes/host.md");
+        assert!(kept.contains("Original embed text"), "{kept}");
+        assert!(!kept.contains("Edited embed text"), "{kept}");
+        assert_eq!(verified, Ok(()));
+    }
+
+    #[test]
+    fn kept_files_print_after_the_live_files_are_deleted() {
+        let vault = Vault::standard();
+        let live = vault.render_live("notes/host.md");
+        let set = vault.capture("notes/host.md");
+        fs::remove_file(vault.path("notes/part.md")).expect("delete embed");
+        fs::remove_file(vault.path("notes/host.md")).expect("delete subject");
+
+        let (kept, verified) = render_kept(&vault, &set.files, "notes/host.md");
+        assert_eq!(kept, live);
+        assert_eq!(verified, Ok(()));
+    }
+
+    #[test]
+    fn a_moved_embed_prints_from_its_kept_path() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        fs::create_dir_all(vault.path("archive")).expect("archive dir");
+        fs::rename(vault.path("notes/part.md"), vault.path("archive/part.md"))
+            .expect("move embed");
+        fs::write(vault.path("archive/part.md"), "# Part\n\nMoved text.\n")
+            .expect("edit moved embed");
+        assert!(vault.render_live("notes/host.md").contains("Moved text"));
+
+        let (kept, verified) = render_kept(&vault, &set.files, "notes/host.md");
+        assert!(kept.contains("Original embed text"), "{kept}");
+        assert!(!kept.contains("Moved text"), "{kept}");
+        assert_eq!(verified, Ok(()));
+    }
+
+    #[test]
+    fn an_unseeded_content_read_is_typed_and_trips_the_check() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        let subject_only = vec![set.subject().clone()];
+
+        let mut store =
+            SourceStore::from_kept(&vault.root, &subject_only).expect("store");
+        let embed = vault.path("notes/part.md");
+        assert_eq!(
+            store.read_canonical(
+                &embed,
+                SourceRead::Content(ContentRole::Embed)
+            ),
+            Err(SourceReadError::OutsideKeptSet {
+                path: embed.clone()
+            })
+        );
+        assert_eq!(
+            store
+                .read_canonical(&embed, SourceRead::Lookup)
+                .expect("lookups stay live")
+                .as_ref(),
+            PART.as_bytes()
+        );
+
+        let (_, verified) = render_kept(&vault, &subject_only, "notes/host.md");
+        let error = verified.expect_err("the embed was never kept");
+        assert_eq!(
+            error,
+            RenderedFromError::OutsideKeptSet {
+                paths: vec!["notes/part.md".to_string()]
+            }
+        );
+        assert_eq!(error.code(), "outside-kept-set");
+    }
+
+    #[test]
+    fn a_kept_file_the_print_never_read_fails_the_check() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        let mut kept = set.files.clone();
+        kept.push(SourceFile::new(
+            "notes/stray.md",
+            ContentRole::Embed,
+            b"# Stray\n".to_vec(),
+        ));
+        let (_, verified) = render_kept(&vault, &kept, "notes/host.md");
+        let error = verified.expect_err("stray kept file was never read");
+        assert_eq!(
+            error,
+            RenderedFromError::SourceMismatch {
+                unread: vec!["notes/stray.md".to_string()],
+                changed: Vec::new(),
+                unexpected: Vec::new(),
+            }
+        );
+        assert_eq!(error.code(), "source-mismatch");
+    }
+
+    #[test]
+    fn a_live_render_that_drifted_from_the_kept_set_fails_the_check() {
+        let vault = Vault::standard();
+        let set = vault.capture("notes/host.md");
+        fs::write(vault.path("notes/part.md"), "# Part\n\nEdited.\n")
+            .expect("edit embed");
+        let mut store = SourceStore::open(&vault.root).expect("live store");
+        let note = classify_member_note(
+            &mut store,
+            &vault.path("notes/host.md"),
+            "notes/host.md",
+        )
+        .expect("classify");
+        render(&mut store, note);
+        assert_eq!(
+            verify_rendered_from(&set.files, &store),
+            Err(RenderedFromError::SourceMismatch {
+                unread: Vec::new(),
+                changed: vec!["notes/part.md".to_string()],
+                unexpected: Vec::new(),
+            })
+        );
+    }
+
+    #[test]
+    fn an_empty_then_restored_file_never_captures_empty_bytes() {
+        let vault = Vault::new(&[
+            ("notes/host.md", b"# Host\n\n![[part]]\n"),
+            ("notes/part.md", b""),
+        ]);
+        let part = vault.path("notes/part.md");
+        let restore = {
+            let part = part.clone();
+            move || {
+                if fs::read(&part).is_ok_and(|bytes| bytes.is_empty()) {
+                    fs::write(&part, PART).expect("finish the save");
+                }
+            }
+        };
+
+        // A plain read in the save window would keep the empty file.
+        let racy = capture_source_set_with(
+            &vault.root,
+            Path::new("notes/host.md"),
+            || FilesystemSourceLoader,
+        )
+        .expect("plain capture");
+        assert_eq!(
+            racy.files
+                .iter()
+                .find(|file| file.path == "notes/part.md")
+                .map(|file| file.bytes.len()),
+            Some(0)
+        );
+
+        let set = capture_source_set_with(
+            &vault.root,
+            Path::new("notes/host.md"),
+            || SavedNoteLoader::with_wait(restore.clone()),
+        )
+        .expect("capture");
+        let kept_part = set
+            .files
+            .iter()
+            .find(|file| file.path == "notes/part.md")
+            .expect("embed kept");
+        assert_eq!(kept_part.bytes.as_ref(), PART.as_bytes());
+    }
+
+    /// Serves `moving` with a new version on every read until `settle`
+    /// reads have happened; every other file reads from disk.
+    struct MovingLoader {
+        moving: PathBuf,
+        reads: Rc<Cell<usize>>,
+        settle: usize,
+    }
+
+    impl SourceLoader for MovingLoader {
+        fn load(&self, path: &Path) -> io::Result<Vec<u8>> {
+            if path != self.moving {
+                return fs::read(path);
+            }
+            let read = self.reads.get();
+            self.reads.set(read + 1);
+            let version = read.min(self.settle);
+            Ok(format!("# Part\n\nVersion {version}.\n").into_bytes())
+        }
+    }
+
+    fn capture_moving(
+        vault: &Vault,
+        note: &str,
+        moving: &str,
+        settle: usize,
+    ) -> (Result<SourceSet, SourceSetError>, usize) {
+        let reads = Rc::new(Cell::new(0));
+        let result =
+            capture_source_set_with(&vault.root, Path::new(note), || {
+                MovingLoader {
+                    moving: vault.path(moving),
+                    reads: reads.clone(),
+                    settle,
+                }
+            });
+        (result, reads.get())
+    }
+
+    #[test]
+    fn two_reads_that_keep_disagreeing_refuse_as_text_moving() {
+        let vault = Vault::standard();
+        let (result, reads) = capture_moving(
+            &vault,
+            "notes/host.md",
+            "notes/part.md",
+            usize::MAX,
+        );
+        let error = result.expect_err("the embed never settles");
+        assert_eq!(
+            error,
+            SourceSetError::TextMoving {
+                paths: vec!["notes/part.md".to_string()]
+            }
+        );
+        assert_eq!(error.code(), "text-moving");
+        assert_eq!(reads, 2 * (STABILITY_RETRIES + 1));
+    }
+
+    #[test]
+    fn a_set_that_settles_on_a_retry_is_kept() {
+        let vault = Vault::standard();
+        let (result, reads) =
+            capture_moving(&vault, "notes/host.md", "notes/part.md", 1);
+        let set = result.expect("settles on the second pass");
+        let part = set
+            .files
+            .iter()
+            .find(|file| file.path == "notes/part.md")
+            .expect("embed kept");
+        assert_eq!(part.bytes.as_ref(), b"# Part\n\nVersion 1.\n");
+        assert_eq!(reads, 4, "two passes, each with a second read");
+    }
+
+    #[test]
+    fn a_single_file_set_is_read_once() {
+        let vault = Vault::new(&[("notes/solo.md", b"# Solo\n\nAlone.\n")]);
+        let (result, reads) = capture_moving(
+            &vault,
+            "notes/solo.md",
+            "notes/solo.md",
+            usize::MAX,
+        );
+        let set = result.expect("one file needs no second read");
+        assert_eq!(
+            paths_and_roles(&set),
+            vec![("notes/solo.md", ContentRole::Subject)]
+        );
+        assert_eq!(reads, 1);
+    }
+
+    #[test]
+    fn capture_refuses_paths_that_are_not_vault_notes() {
+        let vault = Vault::standard();
+        for note in ["../outside.md", "/abs.md", "notes/missing.md", ""] {
+            let error = capture_source_set(&vault.root, Path::new(note))
+                .expect_err("not a vault note");
+            assert_eq!(error.code(), "note-not-found", "{note}");
+        }
+        fs::create_dir_all(vault.path(".bob")).expect("dot dir");
+        fs::write(vault.path(".bob/hidden.md"), "# Hidden\n").expect("write");
+        let error =
+            capture_source_set(&vault.root, Path::new(".bob/hidden.md"))
+                .expect_err("dot directories hold no notes");
+        assert_eq!(error.code(), "note-not-found");
+    }
+
+    #[test]
+    fn a_kept_store_refuses_unsafe_or_damaged_files() {
+        let vault = Vault::standard();
+        let escape = SourceFile::new(
+            "../outside.md",
+            ContentRole::Subject,
+            b"x".to_vec(),
+        );
+        assert_eq!(
+            SourceStore::from_kept(&vault.root, &[escape])
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
+        let mut damaged = SourceFile::new(
+            "notes/host.md",
+            ContentRole::Subject,
+            b"x".to_vec(),
+        );
+        damaged.sha256 = sha256_hex(b"y");
+        assert_eq!(
+            SourceStore::from_kept(&vault.root, &[damaged])
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+        let twice = SourceFile::new(
+            "notes/host.md",
+            ContentRole::Subject,
+            b"x".to_vec(),
+        );
+        assert_eq!(
+            SourceStore::from_kept(&vault.root, &[twice.clone(), twice])
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidInput)
+        );
+    }
+}

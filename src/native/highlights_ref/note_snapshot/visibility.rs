@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 use chrono::{Datelike, NaiveDate};
 
 use super::bob::{has_ref_tag, remove_consumed_muted};
-use super::classify::{SourceLoader, SourceStore};
+use super::classify::{SourceLoader, SourceRead, SourceStore};
 use super::resolve::{is_markdown_relative, parse_link_target, VaultNotes};
 use super::view::{
     AnchorIdentity, AnchorKind, Block, Chip, ChipKind, HeadingClass,
@@ -1051,13 +1051,16 @@ impl<'a, L: SourceLoader> VisibilityPass<'a, L> {
         ref_relative: &Path,
         origin: &SourceLocation,
     ) -> Option<PathBuf> {
-        let bytes = match self.store.read_canonical(ref_canonical) {
+        let bytes = match self
+            .store
+            .read_canonical(ref_canonical, SourceRead::Lookup)
+        {
             Ok(bytes) => bytes,
-            Err(message) => {
+            Err(error) => {
                 self.warn(
                     SnapshotWarningKind::ReadFailure,
                     Some(origin.clone()),
-                    message,
+                    error.to_string(),
                 );
                 return None;
             }

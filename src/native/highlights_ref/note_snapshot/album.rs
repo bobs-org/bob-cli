@@ -51,7 +51,7 @@ use crate::native::{
     },
 };
 
-use super::classify::{sha256_hex, SourceStore};
+use super::classify::{sha256_hex, ContentRole, SourceRead, SourceStore};
 
 pub(crate) use crate::native::albums::projection::{
     AlbumDensity, AlbumField, FieldDisplay,
@@ -389,7 +389,7 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
     // One read of the album through the shared store.
     let album_relative = PathBuf::from(entry.declaration.path.clone());
     let (album_canonical, album_bytes) = store
-        .read_vault_relative(&album_relative)
+        .read_vault_relative(&album_relative, SourceRead::SUBJECT)
         .map_err(|message| {
             AlbumEditionError::new(
                 format!("album {stem} could not be read: {message}"),
@@ -474,7 +474,10 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
     let mut warnings: Vec<String> = Vec::new();
     for candidate in &listing.candidates {
         let relative = candidate.relative_path.clone();
-        let read = store.read_vault_relative(&relative);
+        let read = store.read_vault_relative(
+            &relative,
+            SourceRead::Content(ContentRole::Member),
+        );
         let bytes = match read {
             Ok((_, bytes)) => bytes,
             Err(_) => {
@@ -490,7 +493,10 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
                         "album {stem} changed while reading; rerun"
                     )));
                 }
-                match store.read_vault_relative(&relative) {
+                match store.read_vault_relative(
+                    &relative,
+                    SourceRead::Content(ContentRole::Member),
+                ) {
                     Ok((_, bytes)) => bytes,
                     Err(message) => {
                         return Err(AlbumEditionError::new(
@@ -534,7 +540,10 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
     // structural members through the unreadable path.
     for note in listing.unreadable {
         let relative = note.relative_path.clone();
-        let Ok((_, bytes)) = store.read_vault_relative(&relative) else {
+        let Ok((_, bytes)) = store.read_vault_relative(
+            &relative,
+            SourceRead::Content(ContentRole::Member),
+        ) else {
             return Err(AlbumEditionError::new(
                 format!(
                     "album {stem} member {} could not be read",
@@ -615,7 +624,9 @@ fn parent_display_crumb<
         "{}.md",
         stem.trim().trim_matches(|ch| ch == '[' || ch == ']')
     ));
-    let Ok((_, bytes)) = store.read_vault_relative(&relative) else {
+    let Ok((_, bytes)) =
+        store.read_vault_relative(&relative, SourceRead::Lookup)
+    else {
         return humanized_parent_title(&stem);
     };
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -1779,7 +1790,10 @@ pub(crate) fn load_record_edition<L: SourceLoader>(
 ) -> Result<RecordEdition, AlbumEditionError> {
     let record_relative = record_route_to_relative(record_route);
     let (_, record_bytes) = store
-        .read_vault_relative(&record_relative)
+        .read_vault_relative(
+            &record_relative,
+            SourceRead::Content(ContentRole::Member),
+        )
         .map_err(|message| {
             AlbumEditionError::new(
                 format!("record {record_route} could not be read: {message}"),
@@ -2133,8 +2147,9 @@ mod tests {
             .iter()
             .map(|stem| {
                 let relative = PathBuf::from(format!("eat/{stem}.md"));
-                let (_, bytes) =
-                    store.read_vault_relative(&relative).expect("read member");
+                let (_, bytes) = store
+                    .read_vault_relative(&relative, SourceRead::Lookup)
+                    .expect("read member");
                 let text = String::from_utf8_lossy(&bytes).into_owned();
                 staged_record(relative, (*stem).to_owned(), &text)
             })
@@ -2180,7 +2195,7 @@ mod tests {
         store: &mut SourceStore<CountingLoader>,
     ) -> RecordType {
         let (_, bytes) = store
-            .read_vault_relative(Path::new("eat.md"))
+            .read_vault_relative(Path::new("eat.md"), SourceRead::Lookup)
             .expect("read album");
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let declaration = parse_album_declaration(Path::new("eat.md"), &text)

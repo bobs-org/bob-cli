@@ -79,6 +79,37 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
     parent_default_reason: Option<String>,
     plain: bool,
 ) -> Result<SnapshotPlan, String> {
+    let mut plan = plan_projection(
+        store,
+        note,
+        settings,
+        snapshot_date,
+        title_override,
+        include_closed,
+        show_hidden,
+        section_names,
+        plain,
+    )?;
+    plan.parent = Some(parent);
+    plan.parent_default_reason = parent_default_reason;
+    Ok(plan)
+}
+
+/// [`plan_snapshot`] without a reading task: every source read a print
+/// makes, and nothing about where its task goes. Source-set capture runs
+/// this, so the files it keeps are exactly the files a print reads.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_projection<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    note: ClassifiedNote,
+    settings: &SnapshotSettings,
+    snapshot_date: NaiveDate,
+    title_override: Option<&str>,
+    include_closed: bool,
+    show_hidden: bool,
+    section_names: &[String],
+    plain: bool,
+) -> Result<SnapshotPlan, String> {
     let mut attachments =
         AttachmentIndex::new(store.vault_root().to_path_buf());
     let syntax = project_obsidian_syntax(
@@ -153,8 +184,8 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
                     consumed_title_heading: edition.consumed_title_heading,
                     snapshot_date,
                     dated_stem: edition.dated_stem,
-                    parent: Some(parent),
-                    parent_default_reason,
+                    parent: None,
+                    parent_default_reason: None,
                     summary,
                     warnings,
                     album: Some(edition.album),
@@ -317,8 +348,8 @@ pub(crate) fn plan_snapshot<L: SourceLoader>(
         consumed_title_heading,
         snapshot_date,
         dated_stem,
-        parent: Some(parent),
-        parent_default_reason,
+        parent: None,
+        parent_default_reason: None,
         summary,
         warnings,
         album: None,
