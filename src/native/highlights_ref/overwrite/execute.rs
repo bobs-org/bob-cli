@@ -4225,6 +4225,7 @@ mod tests {
             origin: "/tmp/report.md".to_string(),
             source_note: None,
             source_note_sha256: None,
+            source_note_options: None,
             pdf_rel,
             pdf_sha256: hex::encode(Sha256::digest(b"staged-pdf")),
             catalog: &catalog,

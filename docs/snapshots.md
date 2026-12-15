@@ -6,10 +6,11 @@ snapshots since `bob prose snapshot`; this page is the contract for every eligib
 kind. `bob snapshots` reads that history: one list per **subject**, its kept
 **versions**, and the **reading copies** printed from them.
 
-This page grows with the epic. It covers eligibility, history, live drift, and the
-read-only commands `bob snapshots list`, `show`, `diff`, and `check`. Keeping a version
-from the CLI is `bob prose snapshot` for prose notes today; the shared
-`bob snapshots keep` writer comes later.
+This page grows with the epic. It covers eligibility, history, live drift, how a
+reading copy is printed from a kept version, and the read-only commands
+`bob snapshots list`, `show`, `diff`, and `check`. Keeping a version from the CLI is
+`bob prose snapshot` for prose notes today; the shared `bob snapshots keep` writer comes
+later.
 
 ## Subject, version, reading copy
 
@@ -133,6 +134,47 @@ shows, with the same ids, ordinals, capture times, and reading copies.
   records in the target's scope, read from each version's own track model. Editing an
   unrelated record leaves a track `unchanged since` the oldest version from which every
   later version, and the live note, hold the same content.
+
+## Reading copies
+
+A reading copy is printed only from a kept version, through ordinary Highlights intake:
+a PDF, a reference note, and a reading task, named and filed exactly as
+`bob ref create` files a vault note. One version can print several **targets**: an
+album version prints the album, any of its track pages, or any of its records.
+
+- **Printed from the kept text.** A version in the notes store prints from its kept
+  files alone. The album's records come from the version, never from the live album
+  folder, so a record added, edited, or deleted after the keep never reaches the print.
+  A track page is never kept; it is read live only to name the track, and its records
+  still come from the version.
+- **The post-render check.** Before anything is named or filed, the print must have
+  read exactly the kept text: nothing the version never kept (`outside-kept-set`), every
+  file it read with its kept bytes, and a digest equal to the version's
+  (`source-mismatch`). An embed the print leaves out may go unread, since a version
+  keeps the embeds of every passage and a print without `-C` or `-U` omits some. Either
+  failure files nothing.
+- **Prose versions** in the legacy store keep only the note's own text, so a prose
+  reading copy prints that text and reads its embeds live, as it always has.
+- **Options.** `-C/--closed` and `-U/--show-hidden` change what prints. The reference's
+  source catalog records them as `source_note_options`, sorted (`["closed",
+  "show_hidden"]`); an absent field means the defaults, so a default print's catalog is
+  unchanged. A `-M` print records `plain`. History shows them as `readings[].options`.
+- **One copy per (version, target, options).** A new copy is printed only when none
+  exists. One exists when this version has a reading copy of the same target and
+  options (`exists`), when one is waiting in this host's intake queue (`queued`), or
+  when another host kept the version for reading and nothing it printed has synced here
+  (`elsewhere`). A copy made from an earlier version counts too while the target's own
+  content is unchanged since that version: editing an unrelated record makes a new
+  album version, but Close's earlier copy still answers, and the outcome names it and
+  the version it came from. `-a` prints another copy anyway, under the next free name.
+- **One render at a time.** Printing holds a per-(version, target, options) lock on this
+  host; a second request reports `busy` instead of printing twice, and the duplicate
+  look runs again once the lock is held.
+- **Where the task goes.** The default parent is the task home of the newest reading
+  copy of the same target, then `bob ref create`'s default parent rules (a track page
+  walks its album's parent chain). `-P` names another.
+- **`#hide` notes.** Bob does not yet hide `#hide` notes on ordinary, notebook, area, or
+  project prints, so a print of one without `-U` warns how many will print.
 
 ## Commands
 

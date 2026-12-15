@@ -168,7 +168,6 @@ pub(crate) enum RenderedFromError {
     DigestMismatch { expected: String, printed: String },
 }
 
-#[allow(dead_code)] // The reading-copy phase reports these codes.
 impl RenderedFromError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
@@ -407,12 +406,37 @@ fn attachment_digests(plan: &SnapshotPlan) -> Vec<AttachmentDigest> {
 /// The post-render check: `store` printed from exactly `kept`. Every kept
 /// file was read with its kept bytes, and no other content was read, so any
 /// version digest computed from `kept` is also the digest of what printed.
-#[allow(dead_code)] // The reading-copy phase is the first production caller.
 pub(crate) fn verify_rendered_from<L: SourceLoader>(
     kept: &[SourceFile],
     store: &SourceStore<L>,
 ) -> Result<(), RenderedFromError> {
     check_rendered_from(kept, store, |_| true)
+}
+
+/// The post-render check for a single-note version: nothing outside `kept`
+/// was read for content, everything read has its kept bytes, the subject
+/// was read, and its SHA-256 is `digest`. A kept embed may go unread: a
+/// version keeps the embeds of every passage (capture widens with `-C` and
+/// `-U`), and a print without those options never reads the others.
+pub(crate) fn verify_note_rendered_from<L: SourceLoader>(
+    kept: &[SourceFile],
+    digest: &str,
+    store: &SourceStore<L>,
+) -> Result<(), RenderedFromError> {
+    check_rendered_from(kept, store, |file| file.role == ContentRole::Subject)?;
+    let printed = kept
+        .iter()
+        .find(|file| file.role == ContentRole::Subject)
+        .map(|file| file.sha256.clone())
+        .unwrap_or_default();
+    if printed == digest {
+        Ok(())
+    } else {
+        Err(RenderedFromError::DigestMismatch {
+            expected: digest.to_string(),
+            printed,
+        })
+    }
 }
 
 /// The post-render check for an album version. Nothing outside `kept` was
@@ -421,7 +445,6 @@ pub(crate) fn verify_rendered_from<L: SourceLoader>(
 /// recomputed from them is `digest`. A kept embed may go unread: a track or
 /// a record prints only its own records' bodies, and `-C`/`-U` decide which
 /// embedding passages print.
-#[allow(dead_code)] // The reading-copy phase is the first production caller.
 pub(crate) fn verify_album_rendered_from<L: SourceLoader>(
     kept: &[SourceFile],
     digest: &str,

@@ -6,23 +6,24 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 use serde::Serialize;
 
+#[cfg(test)]
+pub(crate) use crate::native::kept_versions::sha256_hex;
 use crate::native::kept_versions::{
     self, parse_timestamp, time_key, KeptVersion, Layout, Unresolved,
 };
 pub(crate) use crate::native::kept_versions::{
-    captured_now, host_name, sha256_hex, LockError,
-    ProseManifest as SnapshotManifest, Published, SnapshotMode,
-    StoreLock as SnapshotLock, TextState,
+    captured_now, host_name, LockError, ProseManifest as SnapshotManifest,
+    Published, SnapshotMode, StoreLock as SnapshotLock, TextState,
 };
 pub(crate) use crate::native::snapshots::readings::note_created;
 use crate::native::snapshots::readings::{
     self as reading_copies, normalize_route as normalize_note_route,
-    read_catalog, JoinVersion, ReadingCopy, SOURCE_STORE_ROOT,
+    JoinVersion, ReadingCopy,
 };
 
 /// Why a kept version that was sent to print has no reading copy here.
@@ -519,49 +520,12 @@ pub(crate) fn pending_reading(
 /// searched instead of the store. A queued PDF that a later print replaced
 /// no longer matches its entry's digest.
 pub(crate) fn is_queued(bob_dir: &Path, source_note_sha256: &str) -> bool {
-    let queue =
-        crate::native::highlights_ref::Config::for_vault(bob_dir).xlib_dir;
-    let directories = |path: &Path| -> Vec<PathBuf> {
-        fs::read_dir(path)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .collect()
-    };
-    directories(&queue).iter().any(|ref_type| {
-        let Some(type_name) = ref_type.file_name() else {
-            return false;
-        };
-        let store = bob_dir.join(SOURCE_STORE_ROOT).join(type_name);
-        directories(ref_type).iter().any(|pdf| {
-            let Some(stem) = pdf
-                .extension()
-                .is_some_and(|extension| extension == "pdf")
-                .then(|| pdf.file_stem()?.to_str())
-                .flatten()
-            else {
-                return false;
-            };
-            let entry_prefix = format!("{stem}--");
-            directories(&store)
-                .iter()
-                .filter(|entry| {
-                    entry
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.starts_with(&entry_prefix))
-                })
-                .filter_map(|entry| read_catalog(&entry.join("code.json")))
-                .any(|catalog| {
-                    catalog.source.source_note_sha256.as_deref()
-                        == Some(source_note_sha256)
-                        && fs::read(pdf).is_ok_and(|bytes| {
-                            sha256_hex(&bytes) == catalog.pdf.sha256
-                        })
-                })
-        })
-    })
+    crate::native::snapshots::readings::queued_copy(
+        bob_dir,
+        source_note_sha256,
+        None,
+    )
+    .is_some()
 }
 
 /// The row a freshly published manifest reads back as.

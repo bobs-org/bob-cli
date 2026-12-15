@@ -85,6 +85,81 @@ pub(crate) fn read_catalog(path: &Path) -> Option<ReadingCatalog> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
+/// The PDF in this host's intake queue printed from the version with
+/// `digest`, when there is one. With `print`, only a copy of that target
+/// route with those sorted options counts. The queue is small and its PDFs
+/// name their source-store entries, so it is searched instead of the store.
+/// A queued PDF that a later print replaced no longer matches its entry's
+/// digest.
+pub(crate) fn queued_copy(
+    bob_dir: &Path,
+    digest: &str,
+    print: Option<(&str, &[String])>,
+) -> Option<PathBuf> {
+    let queue =
+        crate::native::highlights_ref::Config::for_vault(bob_dir).xlib_dir;
+    let directories = |path: &Path| -> Vec<PathBuf> {
+        fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .collect()
+    };
+    let printed = |catalog: &ReadingCatalog| {
+        let Some((target, options)) = print else {
+            return true;
+        };
+        let mut recorded = catalog
+            .source
+            .source_note_options
+            .clone()
+            .unwrap_or_default();
+        recorded.sort();
+        recorded.dedup();
+        catalog
+            .source
+            .source_note
+            .as_deref()
+            .map(normalize_route)
+            .as_deref()
+            == Some(target)
+            && recorded == options
+    };
+    directories(&queue).into_iter().find_map(|ref_type| {
+        let type_name = ref_type.file_name()?.to_owned();
+        let store = bob_dir.join(SOURCE_STORE_ROOT).join(type_name);
+        directories(&ref_type).into_iter().find(|pdf| {
+            let Some(stem) = pdf
+                .extension()
+                .is_some_and(|extension| extension == "pdf")
+                .then(|| pdf.file_stem()?.to_str())
+                .flatten()
+            else {
+                return false;
+            };
+            let entry_prefix = format!("{stem}--");
+            directories(&store)
+                .iter()
+                .filter(|entry| {
+                    entry
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.starts_with(&entry_prefix))
+                })
+                .filter_map(|entry| read_catalog(&entry.join("code.json")))
+                .any(|catalog| {
+                    catalog.source.source_note_sha256.as_deref() == Some(digest)
+                        && printed(&catalog)
+                        && fs::read(pdf).is_ok_and(|bytes| {
+                            crate::native::kept_versions::sha256_hex(&bytes)
+                                == catalog.pdf.sha256
+                        })
+                })
+        })
+    })
+}
+
 /// Fewer reference notes than this are read on the calling thread.
 const PARALLEL_READING_THRESHOLD: usize = 64;
 

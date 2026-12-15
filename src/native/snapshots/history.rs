@@ -128,6 +128,9 @@ pub(crate) struct VersionRow {
     pub(crate) recovered: Option<String>,
     #[serde(skip)]
     pub(crate) digest: Option<String>,
+    /// How `digest` is computed; absent on `text not kept` rows.
+    #[serde(skip)]
+    pub(crate) digest_scheme: Option<DigestScheme>,
     #[serde(skip)]
     pub(crate) host: Option<String>,
     /// The kept files, with verified bytes when the version is kept.
@@ -389,6 +392,7 @@ fn from_prose(
                 pending: row.pending,
                 reference: row.reference,
                 recovered: None,
+                digest_scheme: row.is_snapshot.then_some(DigestScheme::Sha256),
                 digest,
                 host: row.host,
                 files,
@@ -719,6 +723,7 @@ fn rows_from(
         reference: Some(reading.path.clone()),
         recovered: None,
         digest: None,
+        digest_scheme: None,
         host: None,
         files: Vec::new(),
     }));
@@ -750,6 +755,7 @@ fn row_from_kept(version: KeptVersion) -> VersionRow {
         reference: None,
         recovered: version.recovered,
         digest: version.digest,
+        digest_scheme: version.digest_scheme,
         host: version.host,
         files: version.files,
     }

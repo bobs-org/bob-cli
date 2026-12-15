@@ -67,6 +67,12 @@ pub(crate) struct StoredSource {
     pub(crate) source_note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_note_sha256: Option<String>,
+    /// The print options a vault-note print used, sorted (`closed`,
+    /// `plain`, `show_hidden`). Absent means the defaults, so a default
+    /// print's catalog is unchanged; a reading copy's duplicate key is
+    /// (version, target, options).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source_note_options: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +207,9 @@ pub(crate) struct StoreWriteParams<'a> {
     pub(crate) origin: String,
     pub(crate) source_note: Option<String>,
     pub(crate) source_note_sha256: Option<String>,
+    /// Non-default print options of a vault-note print; `None` for the
+    /// defaults and for every other source.
+    pub(crate) source_note_options: Option<Vec<String>>,
     pub(crate) pdf_rel: String,
     pub(crate) pdf_sha256: String,
     pub(crate) catalog: &'a CatalogOutcome,
@@ -427,6 +436,7 @@ fn build_stored_catalog(
             origin: params.origin.clone(),
             source_note: params.source_note.clone(),
             source_note_sha256: params.source_note_sha256.clone(),
+            source_note_options: params.source_note_options.clone(),
         },
         pdf: StoredPdf {
             path: params.pdf_rel.clone(),
@@ -1215,6 +1225,7 @@ pub(super) fn write_for_create(
     origin: String,
     source_note: Option<String>,
     source_note_sha256: Option<String>,
+    source_note_options: Option<Vec<String>>,
     catalog: &CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
 ) -> Option<StoreWriteOutcome> {
@@ -1227,6 +1238,7 @@ pub(super) fn write_for_create(
         origin,
         source_note,
         source_note_sha256,
+        source_note_options,
         catalog,
         audible_snapshot,
         &|line| eprintln!("{line}"),
@@ -1246,6 +1258,7 @@ pub(super) fn write_for_create_reporting(
     origin: String,
     source_note: Option<String>,
     source_note_sha256: Option<String>,
+    source_note_options: Option<Vec<String>>,
     catalog: &CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
     report: &dyn Fn(&str),
@@ -1286,6 +1299,7 @@ pub(super) fn write_for_create_reporting(
         origin,
         source_note,
         source_note_sha256,
+        source_note_options,
         pdf_rel,
         pdf_sha256,
         catalog,
@@ -1505,6 +1519,7 @@ mod tests {
             origin: "/tmp/report.md".to_string(),
             source_note: None,
             source_note_sha256: None,
+            source_note_options: None,
             pdf_rel: "lib/chat/report.pdf".to_string(),
             pdf_sha256: "0123456789abcdef".repeat(4)[..64].to_string(),
             catalog: &catalog,
@@ -1540,6 +1555,7 @@ mod tests {
                 origin: "/tmp/report.md".to_string(),
                 source_note: None,
                 source_note_sha256: None,
+                source_note_options: None,
                 pdf_rel: "lib/chat/report.pdf".to_string(),
                 pdf_sha256: "0123456789abcdef".repeat(4)[..64].to_string(),
                 catalog: &refusal_catalog,
@@ -1552,6 +1568,52 @@ mod tests {
         assert_eq!(
             fs::read(bob_dir.join(&first.pointer)).expect("still corrupted"),
             b"# Corrupted\n"
+        );
+        let _ = fs::remove_dir_all(&bob_dir);
+    }
+
+    /// A vault-note print records its non-default options, sorted, beside
+    /// the version digest; a default print's catalog has no options field,
+    /// exactly as before options were recorded.
+    #[test]
+    fn note_print_options_are_recorded_only_when_not_the_defaults() {
+        let bob_dir = temp_bob_dir("note-options");
+        let catalog = catalog_with_langs(&[]);
+        let write = |stem: &str, options: Option<Vec<String>>| {
+            let bytes = format!("# {stem}\n");
+            let params = StoreWriteParams {
+                ref_type: "notes",
+                stem,
+                source_bytes: bytes.as_bytes(),
+                route: "note_snapshot",
+                origin: "/vault/host.md".to_string(),
+                source_note: Some("notes/host".to_string()),
+                source_note_sha256: Some("ab".repeat(32)),
+                source_note_options: options,
+                pdf_rel: format!("lib/notes/{stem}.pdf"),
+                pdf_sha256: "cd".repeat(32),
+                catalog: &catalog,
+                verified: None,
+                audible_snapshot: None,
+            };
+            let outcome = write_store(&bob_dir, params).expect("write store");
+            let code =
+                bob_dir.join(&outcome.pointer).with_file_name("code.json");
+            let json: serde_json::Value =
+                serde_json::from_slice(&fs::read(code).expect("code.json"))
+                    .expect("catalog JSON");
+            json["source"].clone()
+        };
+        let default = write("plain", None);
+        assert!(default.get("source_note_options").is_none(), "{default}");
+        assert_eq!(default["source_note_sha256"], "ab".repeat(32));
+        let closed = write(
+            "closed",
+            Some(vec!["closed".to_string(), "show_hidden".to_string()]),
+        );
+        assert_eq!(
+            closed["source_note_options"],
+            serde_json::json!(["closed", "show_hidden"])
         );
         let _ = fs::remove_dir_all(&bob_dir);
     }

@@ -1372,6 +1372,7 @@ fn attach_verified(
             origin: candidate.display().to_string(),
             source_note: None,
             source_note_sha256: None,
+            source_note_options: None,
             pdf_rel: pdf_rel.to_string(),
             pdf_sha256: pdf_sha256.to_string(),
             catalog: &catalog,

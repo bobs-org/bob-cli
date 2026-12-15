@@ -314,6 +314,7 @@ pub(super) fn persist_prepared_store(
         origin,
         None,
         None,
+        None,
         &prepared.catalog,
         audible_snapshot,
     ) {
@@ -524,6 +525,7 @@ pub(super) fn persist_article_store_quiet(
         origin,
         None,
         None,
+        None,
         &prepared.catalog,
         None,
         &report,
@@ -584,6 +586,7 @@ pub(super) fn persist_audiobook_store_quiet(
         &prepared.source_bytes,
         AUDIOBOOK_ROUTE,
         origin,
+        None,
         None,
         None,
         &prepared.catalog,

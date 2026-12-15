@@ -143,6 +143,47 @@ pub(crate) fn live(
     })
 }
 
+/// The kept versions older than `version`, newest first, that hold the
+/// same content for `target` (a route) as `version` does, up to the first
+/// that differs. `version` itself need not be in the history yet: a
+/// version about to be kept is newer than every kept one. A single note's
+/// content is its whole source set; an album target's is the album note
+/// plus the records in its scope, from each version's own track model.
+pub(crate) fn unchanged_target_run<'h>(
+    bob_dir: &Path,
+    history: &'h SubjectHistory,
+    version: &VersionRow,
+    target: &str,
+) -> Vec<&'h VersionRow> {
+    let album = history.kind == SubjectKind::Album
+        || version
+            .files
+            .iter()
+            .any(|file| file.role == FileRole::Member);
+    let mut scopes = Scopes::new(bob_dir, route_of(&history.subject), album);
+    let Some(wanted) = scopes.files(&version.files, target) else {
+        return Vec::new();
+    };
+    let older =
+        match history.versions.iter().position(|row| row.id == version.id) {
+            Some(index) => &history.versions[..index],
+            None => &history.versions[..],
+        };
+    let mut run = Vec::new();
+    for (index, row) in older.iter().enumerate().rev() {
+        if !row.is_version() {
+            continue;
+        }
+        if !row.is_kept()
+            || scopes.version(index, row, target).as_ref() != Some(&wanted)
+        {
+            break;
+        }
+        run.push(row);
+    }
+    run
+}
+
 fn target_drift(
     scopes: &mut Scopes<'_>,
     kept: &[&VersionRow],
@@ -197,6 +238,14 @@ impl<'a> Scopes<'a> {
             return Some(live.scope.clone());
         }
         album_scope(live.edition.as_ref()?, target)
+    }
+
+    /// One set of kept files' content for `target`, uncached.
+    fn files(&self, files: &[KeptFile], target: &str) -> Option<Scope> {
+        if !self.album {
+            return Some(scope_of_kept(files));
+        }
+        album_scope(&self.edition(&source_files(files)?)?, target)
     }
 
     fn version(
@@ -308,7 +357,7 @@ fn scope_of_kept(files: &[KeptFile]) -> Scope {
 
 /// A kept version's files as a kept-universe store seeds them. `None`
 /// when any file has no verified bytes.
-pub(super) fn source_files(files: &[KeptFile]) -> Option<Vec<SourceFile>> {
+pub(crate) fn source_files(files: &[KeptFile]) -> Option<Vec<SourceFile>> {
     files
         .iter()
         .map(|file| {

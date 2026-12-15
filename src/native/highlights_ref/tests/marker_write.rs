@@ -169,6 +169,7 @@ fn write_birth_source(config: &Config, pdf: &Path) -> String {
             origin: "fixture.md".to_string(),
             source_note: None,
             source_note_sha256: None,
+            source_note_options: None,
             pdf_rel,
             pdf_sha256: sha256_file(pdf).expect("PDF digest"),
             catalog: &catalog,

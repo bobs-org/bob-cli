@@ -70,9 +70,9 @@ pub(crate) use resolve::{
 pub(crate) use serialize::serialize_projected_markdown;
 #[allow(unused_imports)]
 pub(crate) use source_set::{
-    capture_source_set, verify_album_rendered_from, verify_rendered_from,
-    AttachmentDigest, DigestScheme, RenderedFromError, SourceSet,
-    SourceSetError,
+    capture_source_set, verify_album_rendered_from, verify_note_rendered_from,
+    verify_rendered_from, AttachmentDigest, DigestScheme, RenderedFromError,
+    SourceSet, SourceSetError,
 };
 #[allow(unused_imports)]
 pub(crate) use transclusion::{

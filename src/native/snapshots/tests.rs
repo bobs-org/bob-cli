@@ -164,7 +164,7 @@ impl Vault {
         }
     }
 
-    fn history(&self, note: &str) -> SubjectHistory {
+    pub(super) fn history(&self, note: &str) -> SubjectHistory {
         let eligible = self.eligible(note);
         let mut history = history::for_subject(&self.root, &eligible).unwrap();
         let mut targets = history

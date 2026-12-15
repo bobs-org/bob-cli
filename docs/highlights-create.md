@@ -995,6 +995,13 @@ leave the PDF capture usable without a saved source.
 (`n`, `url`, `text`, `title`, `autolink`, `context`, `section`, `page`,
 `page_source`). A missing `links` array means the catalog predates link
 recording; an empty array means no links. Older bobs ignore the new field.
+A vault-note print (snapshot or `-M`) records its `source` as
+`source_note` (the printed note's route), `source_note_sha256` (the version
+digest it printed), and, when it used non-default print options,
+`source_note_options`: a sorted list of `closed` (`-C`), `plain` (`-M`), and
+`show_hidden` (`-U`). An absent `source_note_options` means the defaults.
+[Note snapshots](snapshots.md#reading-copies) key reading copies on
+(version, target, options).
 
 For plain Markdown and `-M`, hidden content such as HTML comments and
 frontmatter is preserved verbatim. Snapshot sources contain the projected

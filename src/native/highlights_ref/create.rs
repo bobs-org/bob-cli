@@ -48,6 +48,12 @@ pub(super) mod audiobook_route;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod meet_route;
 mod podcast_route;
+mod snapshot_reading;
+
+pub(crate) use snapshot_reading::{
+    create_prose_reading_copy, create_snapshot_reading_copy, KeptPrint,
+    KeptText,
+};
 
 const DEFAULT_MARKDOWN_REF_TYPE: &str = "chat";
 const DEFAULT_NOTE_REF_TYPE: &str = "notes";
@@ -311,23 +317,43 @@ pub(super) struct CreateOptions {
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProseReadingResult {
-    pub(crate) state: &'static str,
-    pub(crate) reference: Option<String>,
-    /// Where the reading task is, or would go: its `block_id` is null
-    /// until the task exists.
-    pub(crate) task: Option<serde_json::Value>,
-    pub(crate) error: Option<ProseReadingError>,
-    /// Why the task isn't going to the newest reading's home, and in a
-    /// preview, what the PDF will be missing.
-    pub(crate) warnings: Vec<String>,
+/// The print options of a vault-note reading copy that change what it
+/// prints: the third part of its duplicate key (version, target, options).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct NotePrintOptions {
+    /// `-C/--closed`: closed tasks and legacy Source sections print.
+    pub(crate) closed: bool,
+    /// `-U/--show-hidden`: `#hide` notes print.
+    pub(crate) show_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ProseReadingError {
-    pub(crate) code: String,
-    pub(crate) message: String,
+impl NotePrintOptions {
+    /// The options as a source catalog records them, sorted; empty means
+    /// the defaults.
+    pub(crate) fn names(self) -> Vec<String> {
+        option_names(self.closed, false, self.show_hidden)
+    }
+}
+
+fn option_names(closed: bool, plain: bool, show_hidden: bool) -> Vec<String> {
+    [
+        (closed, "closed"),
+        (plain, "plain"),
+        (show_hidden, "show_hidden"),
+    ]
+    .into_iter()
+    .filter(|(set, _)| *set)
+    .map(|(_, name)| name.to_string())
+    .collect()
+}
+
+/// The `source_note_options` a vault-note print records: its non-default
+/// print options, sorted, or `None` for the defaults so a default print's
+/// catalog stays byte-identical.
+fn source_note_options(options: &CreateOptions) -> Option<Vec<String>> {
+    let names =
+        option_names(options.closed, options.plain, options.show_hidden);
+    (!names.is_empty()).then_some(names)
 }
 
 impl CreateOptions {
@@ -340,345 +366,6 @@ impl CreateOptions {
     ) -> Option<&super::recapture::OverwriteSelection> {
         self.capture.overwrite()
     }
-}
-
-/// Print an archived prose version through the existing vault-note renderer
-/// and Highlights intake. The caller owns version selection and the
-/// per-version lock; this seam only accepts immutable archived bytes.
-/// `readings` are the note's reading copies, in capture order.
-pub(crate) fn create_prose_reading_copy(
-    bob_dir: &Path,
-    note_path: &Path,
-    bytes: &[u8],
-    parent_input: Option<&str>,
-    readings: &[String],
-    dry_run: bool,
-) -> ProseReadingResult {
-    let config = Config::for_vault(bob_dir);
-    let mut store = match open_snapshot_store(&config) {
-        Ok(store) => store,
-        Err(error) => {
-            return prose_reading_failed("source_unavailable", error.message)
-        }
-    };
-    if note_path.is_absolute()
-        || note_path.components().any(|component| {
-            matches!(
-                component,
-                std::path::Component::ParentDir
-                    | std::path::Component::RootDir
-                    | std::path::Component::Prefix(_)
-            )
-        })
-    {
-        return prose_reading_failed(
-            "invalid_note_path",
-            "archived prose note path must be vault-relative",
-        );
-    }
-    let canonical = match fs::canonicalize(config.bob_dir.join(note_path)) {
-        Ok(path) => path,
-        Err(error) => {
-            return prose_reading_failed(
-                "note_unavailable",
-                format!("resolve prose note {}: {error}", note_path.display()),
-            );
-        }
-    };
-    let Some(identity) =
-        note_snapshot::source_identity(store.vault_root(), &canonical)
-    else {
-        return prose_reading_failed(
-            "note_outside_vault",
-            format!("{} is not a vault note", note_path.display()),
-        );
-    };
-    match std::str::from_utf8(bytes) {
-        Ok(text) if super::super::prose::is_prose_note(note_path, text) => {}
-        Ok(_) => {
-            return prose_reading_failed(
-                "not_prose",
-                format!("{} is not a prose note", note_path.display()),
-            );
-        }
-        Err(error) => {
-            return prose_reading_failed(
-                "archived_text_invalid",
-                format!("archived prose text is not UTF-8: {error}"),
-            );
-        }
-    }
-    let display_path = note_path.to_string_lossy().replace('\\', "/");
-    let note = note_snapshot::ClassifiedNote {
-        display_path: display_path.clone(),
-        canonical_path: canonical.clone(),
-        identity,
-        kind: note_snapshot::NoteKind::Prose,
-    };
-    store.seed_canonical(&canonical, bytes);
-
-    let mut parent_warning = None;
-    let (resolved_parent, parent_default_reason) = if let Some(input) =
-        parent_input
-    {
-        match crate::native::parent_notes::resolve_parent(
-            &config.bob_dir,
-            input,
-        ) {
-            Ok(parent) => (Some(parent), None),
-            Err(error) => {
-                return prose_reading_failed("invalid_parent", error.message());
-            }
-        }
-    } else {
-        let latest = latest_prose_reading_parent(&config, readings);
-        let sticky = latest.as_ref().and_then(|(path, reason)| {
-            crate::native::parent_notes::resolve_parent(&config.bob_dir, path)
-                .ok()
-                .map(|parent| (parent, Some(reason.clone())))
-        });
-        if let Some((parent, reason)) = sticky {
-            (Some(parent), reason)
-        } else {
-            match note_snapshot::default_parent(&mut store, &note) {
-                Some(default) => {
-                    parent_warning = latest.map(|(path, _)| {
-                        format!(
-                            "{path} held the last reading task but can't take \
-                             another; this one goes to {}.md",
-                            default.resolved.route
-                        )
-                    });
-                    (Some(default.resolved), Some(default.reason))
-                }
-                None => {
-                    return prose_reading_failed(
-                        "missing_parent",
-                        missing_parent_error().message,
-                    );
-                }
-            }
-        }
-    };
-    let parent = resolved_parent
-        .as_ref()
-        .expect("parent resolution returned a parent");
-    let parent_route = parent.route.clone();
-    let planned_task = serde_json::json!({
-        "note": format!("{parent_route}.md"),
-        "block_id": null,
-    });
-    let keep_intake_reason = match super::intake::ingest_on_create() {
-        Ok((true, _)) => None,
-        Ok((false, reason)) => Some(reason.to_string()),
-        Err(error) => {
-            return prose_reading_failed("intake_config", error.message);
-        }
-    };
-    let options = CreateOptions {
-        audio: None,
-        author: None,
-        closed: false,
-        dry_run,
-        show_hidden: false,
-        force: Some(super::force::ForceMode::Reread),
-        html: None,
-        include_id: false,
-        json: true,
-        quiet: true,
-        keep_intake_reason,
-        listen: false,
-        name: None,
-        no_audio: false,
-        output: None,
-        plain: false,
-        parent: parent_route,
-        parent_default_reason,
-        resolved_parent,
-        published: None,
-        sections: Vec::new(),
-        ref_type: None,
-        status: DEFAULT_STATUS.to_string(),
-        explicit_status: None,
-        title: None,
-        capture: CaptureOutcome::Fresh,
-        book_birth: None,
-        keep_intake: false,
-        // A prose reading copy files its reading task now, through the
-        // create route: one clock sample per copy.
-        birth_minute: Some(bob_env::current_datetime()),
-    };
-    if dry_run {
-        // A preview reports where the task would go and whether the text
-        // prints, never the copy's name, so it stops before naming one.
-        let projected = project_vault_note(
-            &config,
-            &mut store,
-            note,
-            &options,
-            bob_env::current_datetime().date(),
-        )
-        .and_then(|mut snapshot| {
-            note_snapshot::assets::prepare(&mut snapshot)
-                .map_err(CommandError::new)?;
-            Ok(snapshot_warnings(&snapshot, &snapshot.projected_markdown))
-        });
-        let mut result = match projected {
-            Ok(warnings) => ProseReadingResult {
-                task: Some(planned_task),
-                warnings,
-                ..prose_reading_planned()
-            },
-            Err(error) => prose_reading_command_failed(error),
-        };
-        result.warnings.splice(0..0, parent_warning);
-        return result;
-    }
-    let mut scratch = match super::ScratchDir::create("prose-reading") {
-        Ok(scratch) => scratch,
-        Err(error) => {
-            return prose_reading_failed("scratch_failed", error.message)
-        }
-    };
-    let mut result = match create_vault_note_route_with_outcome(
-        &config,
-        &mut store,
-        note,
-        &mut scratch,
-        &options,
-        None,
-        &display_path,
-        Some(readings),
-        super::queued_names::QueuedNames::Reserve,
-    ) {
-        Ok(Some(outcome)) => prose_reading_result(&config, outcome),
-        Ok(None) => prose_reading_planned(),
-        Err(error) => prose_reading_command_failed(error),
-    };
-    if result.state == "would_file" {
-        result.task = Some(planned_task);
-    }
-    result.warnings.extend(parent_warning);
-    result
-}
-
-fn prose_reading_planned() -> ProseReadingResult {
-    ProseReadingResult {
-        state: "would_file",
-        reference: None,
-        task: None,
-        error: None,
-        warnings: Vec::new(),
-    }
-}
-
-fn prose_reading_failed(
-    code: impl Into<String>,
-    message: impl Into<String>,
-) -> ProseReadingResult {
-    ProseReadingResult {
-        state: "failed",
-        reference: None,
-        task: None,
-        error: Some(ProseReadingError {
-            code: code.into(),
-            message: message.into(),
-        }),
-        warnings: Vec::new(),
-    }
-}
-
-fn prose_reading_command_failed(error: CommandError) -> ProseReadingResult {
-    prose_reading_failed(
-        error.code.unwrap_or("reading_copy_failed"),
-        error.message,
-    )
-}
-
-fn prose_reading_result(
-    config: &Config,
-    outcome: super::intake::IntakeOutcome,
-) -> ProseReadingResult {
-    match outcome {
-        super::intake::IntakeOutcome::Ingested {
-            note,
-            task_destination,
-            task_block_id,
-            ..
-        } => ProseReadingResult {
-            state: "filed",
-            reference: Some(path_in_vault(config, &note)),
-            task: task_destination.zip(task_block_id).map(
-                |(note, block_id)| {
-                    serde_json::json!({
-                        "note": path_in_vault(config, &note),
-                        "block_id": block_id,
-                    })
-                },
-            ),
-            error: None,
-            warnings: Vec::new(),
-        },
-        super::intake::IntakeOutcome::Queued { path, .. } => {
-            ProseReadingResult {
-                state: "queued",
-                reference: Some(path_in_vault(config, &path)),
-                task: None,
-                error: None,
-                warnings: Vec::new(),
-            }
-        }
-        super::intake::IntakeOutcome::Kept { .. } => ProseReadingResult {
-            state: "queued",
-            reference: None,
-            task: None,
-            error: None,
-            warnings: Vec::new(),
-        },
-        super::intake::IntakeOutcome::WouldKeep { .. }
-        | super::intake::IntakeOutcome::WouldIngest { .. } => {
-            prose_reading_planned()
-        }
-        super::intake::IntakeOutcome::Incomplete { error } => {
-            prose_reading_failed("intake_incomplete", error)
-        }
-    }
-}
-
-fn path_in_vault(config: &Config, path: &Path) -> String {
-    path.strip_prefix(&config.bob_dir)
-        .unwrap_or(path)
-        .to_string_lossy()
-        .replace('\\', "/")
-}
-
-/// Where the note's newest reading copy keeps its task, as a path and a
-/// reason. A reference's `parent:` always names the note that holds its
-/// reading task, so this reads one reference, never the whole library.
-///
-/// A reference with its own PDF is never superseded, and bob prints every
-/// reading copy with one, so a note without a PDF is an older capture that
-/// says nothing about where tasks go now.
-fn latest_prose_reading_parent(
-    config: &Config,
-    readings: &[String],
-) -> Option<(String, String)> {
-    use crate::native::ref_library::{bare_parent_name, ParsedFrontmatter};
-    readings.iter().rev().find_map(|reading| {
-        let contents = fs::read_to_string(config.bob_dir.join(reading)).ok()?;
-        let (frontmatter, _) =
-            super::frontmatter::split_frontmatter(&contents)?;
-        let front = ParsedFrontmatter::parse(&frontmatter);
-        front
-            .get_str("source_pdf")
-            .filter(|pdf| !pdf.trim().is_empty())?;
-        let parent = front
-            .get_all("parent")
-            .iter()
-            .find_map(|value| bare_parent_name(value))?;
-        let path = format!("{}.md", parent.trim_end_matches(".md"));
-        Some((path.clone(), format!("newest reading's task in {path}")))
-    })
 }
 
 enum PreparedTarget {
@@ -3121,6 +2808,7 @@ fn overwrite_markdown(
         canonical.display().to_string(),
         None,
         None,
+        None,
         &stamped,
         &reports.code_catalog,
         None,
@@ -3413,6 +3101,7 @@ fn overwrite_vault_note(
         store_origin,
         Some(source_note.clone()),
         Some(store_note_sha),
+        source_note_options(options),
         &stamped,
         &store_catalog,
         None,
@@ -3705,9 +3394,15 @@ fn create_vault_note_route(
         source_display,
         None,
         super::queued_names::QueuedNames::Replace,
+        None,
     )
     .map(|_| ())
 }
+
+/// A check of a finished projection against the store it read from.
+type ProjectionCheck<'a> =
+    dyn Fn(&note_snapshot::SourceStore, &ProjectedNote) -> Result<()> + 'a;
+type ProjectedNote = note_snapshot::SnapshotPlan;
 
 /// Project a vault note into the Markdown its PDF is printed from.
 fn project_vault_note(
@@ -3741,7 +3436,11 @@ fn project_vault_note(
 /// `readings` are the note's reading copies when the caller already has them;
 /// `None` finds them in a fresh library index. `queued` says whether a
 /// same-day print may replace a queued PDF of this note (`ref create -f`) or
-/// must read it again as `<stem>__vN` (snapshot prints).
+/// must read it again as `<stem>__vN` (snapshot prints). `verify`, when
+/// given, runs on the projection before anything is named, rendered, or
+/// filed: a reading copy of a kept version proves there that it read
+/// exactly the kept text.
+#[allow(clippy::too_many_arguments)]
 fn create_vault_note_route_with_outcome(
     config: &Config,
     store: &mut note_snapshot::SourceStore,
@@ -3752,6 +3451,7 @@ fn create_vault_note_route_with_outcome(
     source_display: &str,
     readings: Option<&[String]>,
     queued: super::queued_names::QueuedNames,
+    verify: Option<&ProjectionCheck<'_>>,
 ) -> Result<Option<super::intake::IntakeOutcome>> {
     // One clock read per capture: the snapshot date and the marker stamp
     // come from the same `BOB_NOW`-pinned read.
@@ -3763,6 +3463,9 @@ fn create_vault_note_route_with_outcome(
         );
     let snapshot =
         project_vault_note(config, store, note, options, now.date())?;
+    if let Some(verify) = verify {
+        verify(store, &snapshot)?;
+    }
 
     let stem = match &options.name {
         Some(name) => super::clip_url::validate_name(name)?,
@@ -4174,7 +3877,7 @@ fn create_snapshot_plan(
         &plan,
         &snapshot,
         &outcome.code_catalog,
-        options.quiet,
+        options,
     );
     if !options.quiet {
         print_snapshot_shown_omitted(&snapshot);
@@ -5224,6 +4927,7 @@ fn stage_web_overwrite_store_with_snapshot(
                 origin,
                 None,
                 None,
+                None,
                 staged_pdf,
                 &prepared.catalog,
                 audible_snapshot,
@@ -5248,6 +4952,7 @@ fn stage_overwrite_source_store(
     origin: String,
     source_note: Option<String>,
     source_note_sha256: Option<String>,
+    source_note_options: Option<Vec<String>>,
     staged_pdf: &Path,
     catalog: &super::code_catalog::CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
@@ -5267,6 +4972,7 @@ fn stage_overwrite_source_store(
         origin,
         source_note,
         source_note_sha256,
+        source_note_options,
         pdf_rel,
         pdf_sha256,
         catalog,
@@ -5289,6 +4995,7 @@ fn persist_markdown_store(
     plan: &CreatePlan,
     frozen_source: &Path,
     catalog: &super::code_catalog::CatalogOutcome,
+    print_options: Option<Vec<String>>,
 ) -> Option<String> {
     use super::stamp::TargetWorkflow;
     if matches!(plan.workflow, TargetWorkflow::External) {
@@ -5313,6 +5020,7 @@ fn persist_markdown_store(
     let source_note_sha256 = source_note
         .as_ref()
         .map(|_| super::source_store::sha256_hex(&source_bytes));
+    let source_note_options = print_options.filter(|_| source_note.is_some());
     let origin = plan.source.clone();
     match super::source_store::write_for_create(
         config,
@@ -5323,6 +5031,7 @@ fn persist_markdown_store(
         origin,
         source_note,
         source_note_sha256,
+        source_note_options,
         catalog,
         None,
     ) {
@@ -5359,8 +5068,9 @@ fn persist_snapshot_store(
     plan: &CreatePlan,
     snapshot: &note_snapshot::SnapshotPlan,
     catalog: &super::code_catalog::CatalogOutcome,
-    quiet: bool,
+    options: &CreateOptions,
 ) -> Option<String> {
+    let quiet = options.quiet;
     use super::stamp::TargetWorkflow;
     if matches!(plan.workflow, TargetWorkflow::External) {
         if !quiet {
@@ -5381,6 +5091,7 @@ fn persist_snapshot_store(
         origin,
         source_note,
         source_note_sha256,
+        source_note_options(options),
         catalog,
         None,
     ) {
@@ -5696,6 +5407,7 @@ fn create_markdown_plan(
         &plan,
         &frozen_source,
         &render_reports.code_catalog,
+        source_note_options(options),
     );
     super::return_links::emit_outcome(&render_reports.return_links, &styler);
     super::table_layout::emit_outcome(&render_reports.table_layout, &styler);
