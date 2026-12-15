@@ -585,13 +585,15 @@ first record as `head: {stem, path, title}`. Flat walks have no groups. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
   "album_choice_descriptions_v1", "album_field_descriptions_v1",
-  "album_track_numbers_v1", "record_batch_v1", "prose_albums_v1"]`. Clients use
+  "album_track_numbers_v1", "record_batch_v1", "prose_albums_v1",
+  "prose_align_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
   `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
   warnings, `album_track_numbers_v1` for numbered track sections,
   `record_batch_v1` to update [several records at once](#updating-several-records-at-once), and
-  `prose_albums_v1` for the [`prose` object](#the-prose-object);
+  `prose_albums_v1` for the [`prose` object](#the-prose-object), and
+  `prose_align_v1` for [`bob prose align`](#aligning-sections-with-headings);
   readers decode a `description` when present. See
 [JSON outputs](reference/json-outputs.md#album-reports).
 
@@ -1203,7 +1205,63 @@ Bob compares each section choice's label with the note's headings by words only:
 section numbers, inline markup, emoji, punctuation, and case don't count. So
 `🔁 Turn, Session, Clan` matches `### 3.3 Turn < Session < Clan`. Each section is
 `matched`, `preamble`, or `missing`. When several headings match one choice, Bob
-uses the first. Extra headings are never reported.
+uses the first. Headings no section claims are listed too, as
+`unmatched_headings`, and [`bob prose align`](#aligning-sections-with-headings)
+proposes the album edits that line the two up.
+
+### Aligning sections with headings
+
+`bob prose align NOTE` compares the album's section choices with the note's
+headings and proposes album edits that make them agree. NOTE is the prose note or
+the stem of its album. It previews by default. `-w` applies the chosen actions
+through one guarded [`bob albums update`](#updating-an-album-schema) envelope, so the write
+is one commit with Undo-ready `inverse_ops`. **The note is never written**: drift
+is fixed on the album's side, and a run with nothing to change writes nothing.
+
+Each item has an ID and a list of actions, its default first. `-a ID=ACTION`
+chooses another, and `-d ID=TEXT` describes a section an item adds (empty TEXT for
+none). Without `-d`, a new section takes the heading's `> [!summary]` text, or no
+description.
+
+| Item | When | Default | Also |
+| --- | --- | --- | --- |
+| `h<line>` heading | A heading no section claims, at a level the album covers | `add`: a new choice labeled with the heading's words, under the section of the nearest enclosing heading, in heading order among its siblings | `skip`, `map:c:<key>` (point an album-only choice at it in `prose.sections`), `relabel:c:<key>` (that choice takes its label) |
+| `h<line>` deep heading | Deeper than the deepest matched heading | `skip` | `add`, `map:c:…`, `relabel:c:…` |
+| `h<line>` key collision | The heading's label makes a key another choice has | `skip` | `map:c:…`, `relabel:c:…` |
+| `p:<key>` rename pair | The only unclaimed heading and the only album-only choice between the same matched siblings | `relabel`: the choice takes the heading's label; its key, icon, records, and track pages stay | `map`, `split` (add the heading as a new choice; the old one stays) |
+| `c:<key>` album-only | A choice no heading matches | `leave`; the item names the line a heading would go before | `preamble` (when no choice stands for the opening), `remove` (only with no records and no subsections) |
+| `x:<key>` exception | A `prose.sections` entry that repeats the label or names no heading | `clean` | `leave` |
+| `s:structure` | Choice order or nesting differs from the headings' | `skip` | `reorder`: `choice.set parent` and `choice.move` ops that make the choices follow the headings; the preview names every track page that moves |
+
+Duplicate headings and choices that claim one heading are reported in
+`disclosures` with a fix; no action changes them. Align never creates records and
+never infers that a beat is placed.
+
+`-s SECTION` keeps only the items inside one section's subtree (its number, heading
+words, or choice key) and drops `s:structure`. `-e TOKEN` takes the `expect` token
+from a preview; it hashes the album's schema fingerprint and the note's bytes, so a
+write whose album schema or note changed since that preview refuses with
+`align_stale`. Refusals are `align_note_unknown`, `align_unbound`, `align_held`,
+`align_section_unknown`, `align_action_unknown`, `align_action_conflict`, and
+`align_stale`; a refused write passes through the update's own error code. Exit
+codes are 0 when aligned, previewed, or applied; 1 when the album write failed while
+running; and 2 for an unbound or held note or a refusal.
+
+`-f json` prints `schema_version: 1`, `command: "prose.align"`, `ok`, `state`
+(`aligned`, `plan`, `applied`, `held`, or `refused`), `album: {stem, path, title,
+emoji}`, `note: {path, title}`, `section`, `expect`, `pending` (items whose chosen
+action writes), `items[]`, `disclosures[]` (`code`, `message`, `fix`, `line`),
+`ops` (the envelope's ops for the chosen actions), `update` (the
+`bob albums update` report for those ops: a read-only dry run in a preview, with
+diffs and the `tracks` pages that move on the next `bob albums sync`, or the write
+with its `inverse_ops` after `-w`), and `error` (`code`,
+`message`, `hint`, `reasons`). Each item has `id`, `kind` (`heading`,
+`deep_heading`, `key_collision`, `rename_pair`, `album_only`, `exception`, or
+`structure`), `action` (chosen), `default`, `actions`, `writes`, and `summary`. A
+heading item adds `heading: {line, text, level}`, `parent`, and `depth`; an item
+about a choice adds `choice: {value, label}`; one that can add a choice adds `key`
+and `description`, plus its sibling `position` when it adds one by default; an
+album-only item adds `insert_line`.
 
 ### Prose findings
 
@@ -1240,10 +1298,20 @@ the `prose_albums_v1` capability:
 - `counts: {placed, active}`.
 - `sections[]`: `value`, `label`, `depth`, `heading: {state, text, line}`,
   `placed`, `active`, `anchors[]` (each a row with `folds[]`), and `loose[]`.
-  `text` is the heading as it reads in the note, and `line` is 1-based.
+  `text` is the heading as it reads in the note, and `line` is 1-based. A
+  `matched` heading adds its Markdown `level`; a `missing` one adds
+  `insert_line`, the line a heading for it would go before (the next matched
+  section's heading, or the end of the note). Bob never writes that heading.
 - `unsectioned[]`, `parked: {seed, later, cut, other}`, and `attention[]` with
   `code`, `stem`, `field`, `message`, and `fix`. These codes are the finding codes
   without `album_`.
+- `unmatched_headings[]`, in note order: headings no section claims, each with
+  `line`, `text`, `level`, the `parent` choice key it sits under (`null` at the
+  top), its outline `depth`, the default `action` from
+  [Align](#aligning-sections-with-headings), and that `item`'s ID (`null` when no
+  item can place it).
+- `align: {pending, order_drift}`: how many Align items write by default, and
+  whether choice order or nesting differs from the headings'.
 
 `bob prose cues NOTE -f json` prints this object alone.
 

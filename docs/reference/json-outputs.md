@@ -188,7 +188,7 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/[`prose_albums_v1`](../records.md#the-prose-object) | `schema_version: 1` | [Albums](../records.md#albums) |
+| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/[`prose_albums_v1`](../records.md#the-prose-object)/[`prose_align_v1`](../records.md#aligning-sections-with-headings) | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums check` | `-f json` | Same as list | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums sync` | `-f json` | Index, walk, catalog, track changes, transaction results | `schema_version: 1` | [Albums](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |
@@ -521,7 +521,7 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob prose format`, `adopt`, `list`, `outline` | `-f json` | `prose_diff_v1`, `prose_snapshots_v1`, `prose_snapshot_write_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
 | `bob prose cues` | `-f json` | `albums[].prose` alone; `-s` narrows it | Unversioned | [The `prose` object](../records.md#the-prose-object) |
 | `bob prose snapshot`, `snapshots`, `diff` | `-f json` | Versions and reading-copy outcomes; `--print` verified bytes; `--snapshot` retries; `--recover` exact matches; word-level `prose_diff_v1` | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
-| `bob prose extract`, `inline` | `-f json` | ProseConversion with optional `summary`; preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
+| `bob prose extract`, `inline`, `align` | `-f json` | ProseConversion with optional `summary`, or the [align plan](../records.md#aligning-sections-with-headings); preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.
 

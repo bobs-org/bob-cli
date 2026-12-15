@@ -3,6 +3,7 @@
 //! Pure core: text in, [`ProsePlan`] out. The CLI wires vault I/O around
 //! this engine, while the plugin phase consumes the JSON contract.
 
+mod align;
 pub(crate) mod cli;
 pub(crate) mod convert;
 mod cues;

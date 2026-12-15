@@ -11,13 +11,14 @@ Format, inspect, extract, and inline prose notes
 ```text title="bob prose --help"
 Format, inspect, extract, and inline prose notes (frontmatter type: "[[prose]]").
 
-Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. `cues` shows the beats an album feeds a note, in story order. `snapshot` keeps a note's exact text as a version and prints a Highlights reading copy from those bytes; `snapshots` reads that history, and `diff` compares versions by section. Bare `bob prose` runs the read-only `list` command.
+Every `bob prose` command reads or rewrites prose notes. `[[article]]` notes still count. bob owns their section numbers (1. / 1.1 / 1.1.1) and layout; formatting never changes a word. `extract` moves an authored heading section into a prose note, and `inline` folds it back through its unique link stub. Both preview before writing. `cues` shows the beats an album feeds a note, in story order, and `align` lines that album's sections up with the note's headings, writing only the album. `snapshot` keeps a note's exact text as a version and prints a Highlights reading copy from those bytes; `snapshots` reads that history, and `diff` compares versions by section. Bare `bob prose` runs the read-only `list` command.
 
 Usage: bob prose [OPTIONS]
        bob prose <COMMAND>
 
 Commands:
   adopt      Mark a note as a prose note; preview unless --write
+  align      Line an album's sections up with its note's headings; preview unless --write
   cues       Show the beats an album feeds a prose note, in story order
   diff       Compare prose versions, grouped by section
   extract    Move a section into a new prose note, leaving a link stub
@@ -45,6 +46,7 @@ Options:
 Examples:
   bob prose                                      List prose notes
   bob prose adopt blog                          Preview adopting a note
+  bob prose align blog                          Line the album's sections up with the headings
   bob prose cues blog                           Beats its album feeds it, in order
   bob prose diff blog                           Compare the latest version to the live note
   bob prose extract job_2026 -s "Why I left Google?"  Preview extracting a section

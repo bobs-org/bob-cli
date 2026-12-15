@@ -825,7 +825,8 @@ fn report_of_txn(
     }
 }
 
-fn op_to_json(op: &Op) -> Value {
+/// One op in its wire form, the form `parse_envelope` reads.
+pub(crate) fn op_to_json(op: &Op) -> Value {
     let name = op.name();
     match op {
         Op::WalkBySet { field } => match field {

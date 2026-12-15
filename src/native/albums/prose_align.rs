@@ -47,7 +47,6 @@ pub(crate) enum ItemKind {
 }
 
 impl ItemKind {
-    #[cfg_attr(not(test), allow(dead_code))] // `bob prose align` JSON.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Heading => "heading",
@@ -116,7 +115,6 @@ impl Action {
 
 /// One proposed edit, with what it does by default and instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Read by `bob prose align`.
 pub(crate) struct AlignItem {
     /// `h<line>`, `p:<key>`, `c:<key>`, `x:<key>`, or `s:structure`.
     pub(crate) id: String,
@@ -152,12 +150,23 @@ impl AlignItem {
 
 /// A fact worth saying that no action fixes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Read by `bob prose align`.
 pub(crate) struct Disclosure {
     pub(crate) code: &'static str,
     pub(crate) message: String,
     pub(crate) fix: String,
     pub(crate) line: Option<usize>,
+}
+
+/// One note heading as an item refers to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct HeadingView<'a> {
+    /// 1-based.
+    pub(crate) line: usize,
+    pub(crate) level: usize,
+    /// As it reads in the note.
+    pub(crate) text: &'a str,
+    /// What a choice made from it is labeled.
+    pub(crate) label: &'a str,
 }
 
 /// A note heading no section choice claims.
@@ -176,7 +185,6 @@ pub(crate) struct UnmatchedHeading {
 
 /// Why a set of chosen actions can't be applied.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))] // Read by `bob prose align`.
 pub(crate) struct AlignRefusal {
     /// `align_action_unknown` or `align_action_conflict`.
     pub(crate) code: &'static str,
@@ -191,9 +199,15 @@ pub(crate) struct Chosen {
     descriptions: Vec<Option<String>>,
 }
 
+impl Chosen {
+    /// The action chosen for item `index`.
+    pub(crate) fn action(&self, index: usize) -> &Action {
+        &self.actions[index]
+    }
+}
+
 /// What one set of actions does to the album.
 #[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))] // `ops` is sent by `bob prose align`.
 pub(crate) struct Resolution {
     /// One envelope's ops, in apply order: removals, relabels, additions
     /// (parents before children), structure, then one `prose.set`.
@@ -916,9 +930,64 @@ impl AlignPlan {
         }
     }
 
+    /// What a choice item `index` adds is described as: the override, else
+    /// the section's summary callout. Blank text is no description.
+    pub(crate) fn description(
+        &self,
+        chosen: &Chosen,
+        index: usize,
+    ) -> Option<String> {
+        match &chosen.descriptions[index] {
+            Some(text) => Some(text.trim().to_owned()),
+            None => self.items[index].description.clone(),
+        }
+        .filter(|text| !text.is_empty())
+    }
+
+    /// The note heading at `index`, the index an item's `heading` holds.
+    pub(crate) fn heading(&self, index: usize) -> Option<HeadingView<'_>> {
+        self.shape.headings.get(index).map(|heading| HeadingView {
+            line: heading.line,
+            level: heading.level,
+            text: &heading.text,
+            label: &heading.label,
+        })
+    }
+
+    /// What the choice `key` is labeled: an existing choice's label, else
+    /// the label an item would add it under, else the key itself.
+    pub(crate) fn label<'s>(&'s self, key: &'s str) -> &'s str {
+        if let Some(choice) = self.shape.choice(key) {
+            return &choice.label;
+        }
+        self.items
+            .iter()
+            .filter(|item| item.key.as_deref() == Some(key))
+            .find_map(|item| self.heading(item.heading?))
+            .map_or(key, |heading| heading.label)
+    }
+
+    /// Keep only the items `keep` accepts. The rest are left as they are:
+    /// no default or override reaches them.
+    pub(crate) fn narrow(&mut self, keep: impl Fn(&AlignItem) -> bool) {
+        self.items.retain(|item| keep(item));
+        let resolution = self.resolve(&self.defaults());
+        for item in &mut self.items {
+            if let Some(index) = item.heading
+                && item.action().writes()
+            {
+                item.position = resolution.positions.get(&index).copied();
+            }
+        }
+        self.pending = self
+            .items
+            .iter()
+            .filter(|item| item.action().writes())
+            .count();
+    }
+
     /// The defaults, with `ID=ACTION` and `ID=TEXT` overrides applied. An
     /// unknown item or action, or two items claiming one choice, refuses.
-    #[cfg_attr(not(test), allow(dead_code))] // `bob prose align -a/-d`.
     pub(crate) fn choose(
         &self,
         actions: &[(String, String)],
@@ -1168,11 +1237,7 @@ impl AlignPlan {
                 siblings.iter().filter(|sibling| **sibling < at).count(),
             );
             let key = item.key.clone().unwrap_or_default();
-            let description = match &chosen.descriptions[index] {
-                Some(text) => Some(text.trim().to_owned()),
-                None => item.description.clone(),
-            }
-            .filter(|text| !text.is_empty());
+            let description = self.description(chosen, index);
             ops.push(Op::ChoiceAdd {
                 field: field.clone(),
                 label: shape.headings[heading].label.clone(),

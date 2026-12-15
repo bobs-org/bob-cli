@@ -169,6 +169,33 @@ const TABLE: &[Entry] = &[
         arg: "summary",
         kind: Kind::FreeText,
     },
+    // `bob prose align`: item IDs and preview tokens come from a preview,
+    // and SECTION is a number, heading words, or a choice key.
+    Entry {
+        path: &["prose", "align"],
+        arg: "action",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["prose", "align"],
+        arg: "describe",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["prose", "align"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["prose", "align"],
+        arg: "note",
+        kind: Kind::ProseNote,
+    },
+    Entry {
+        path: &["prose", "align"],
+        arg: "section",
+        kind: Kind::FreeText,
+    },
     // `bob prose cues -s` takes a number, heading words, or a choice key.
     Entry {
         path: &["prose", "cues"],

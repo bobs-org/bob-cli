@@ -38,6 +38,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 
     match matches.subcommand() {
         Some(("adopt", sub_matches)) => run_adopt(sub_matches),
+        Some(("align", sub_matches)) => run_align(sub_matches),
         Some(("cues", sub_matches)) => run_cues(sub_matches),
         Some(("diff", sub_matches)) => run_diff(sub_matches),
         Some(("extract", sub_matches)) => {
@@ -69,19 +70,21 @@ pub(crate) fn build_cli() -> ClapCommand {
              and layout; formatting never changes a word. `extract` moves an authored \
              heading section into a prose note, and `inline` folds it back through its \
              unique link stub. Both preview before writing. `cues` shows the beats an album \
-             feeds a note, in story order. `snapshot` keeps a note's exact text as \
+             feeds a note, in story order, and `align` lines that album's sections up \
+             with the note's headings, writing only the album. `snapshot` keeps a note's exact text as \
              a version and prints a Highlights reading copy from those bytes; \
              `snapshots` reads that history, and `diff` compares versions by section. \
              Bare `bob prose` runs the read-only `list` command.",
         )
         .after_help(
-            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose diff blog                           Compare the latest version to the live note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog                       Preview keeping and printing a reading copy\n  bob prose snapshot blog -w                    Keep and print the text\n  bob prose snapshot blog -m -w                 Keep the text only\n  bob prose snapshot blog -r                    Preview recovery from vault Git\n\nSee docs/prose.md for the rules and JSON contract.",
+            "Examples:\n  bob prose                                      List prose notes\n  bob prose adopt blog                          Preview adopting a note\n  bob prose align blog                          Line the album's sections up with the headings\n  bob prose cues blog                           Beats its album feeds it, in order\n  bob prose diff blog                           Compare the latest version to the live note\n  bob prose extract job_2026 -s \"Why I left Google?\"  Preview extracting a section\n  bob prose inline job_2026_why_i_left_google    Preview inlining it\n  bob prose format blog                         Format one prose note\n  bob prose outline blog                        Numbered outline with word counts\n  bob prose snapshot blog                       Preview keeping and printing a reading copy\n  bob prose snapshot blog -w                    Keep and print the text\n  bob prose snapshot blog -m -w                 Keep the text only\n  bob prose snapshot blog -r                    Preview recovery from vault Git\n\nSee docs/prose.md for the rules and JSON contract.",
         )
         .arg(bob_dir_arg())
         .arg(format_arg())
         .args_conflicts_with_subcommands(true)
         .subcommand_required(false)
         .subcommand(adopt_command())
+        .subcommand(align_command())
         .subcommand(cues_command())
         .subcommand(diff_command())
         .subcommand(extract_command())
@@ -113,6 +116,36 @@ fn adopt_command() -> ClapCommand {
         .arg(note_arg_with_help(
             false,
             "Vault-relative Markdown path or unique note stem",
+        ))
+}
+
+fn align_command() -> ClapCommand {
+    ClapCommand::new("align")
+        .about("Line an album's sections up with its note's headings; preview unless --write")
+        .long_about(
+            "Compare the section choices of the album bound to NOTE with the note's \
+             headings, and propose album edits that make them agree: a heading no \
+             section claims becomes a new section, a lone renamed heading relabels its \
+             section, and stale prose.sections entries are dropped. Sections without a \
+             heading are left alone unless you choose otherwise; reordering the sections \
+             to follow the headings is offered but never the default. NOTE is the prose \
+             note or its album. Previews by default; pass --write to apply every chosen \
+             action through one guarded `bob albums update`. The note itself is never \
+             written, and a run with nothing to change writes nothing.",
+        )
+        .after_help(
+            "Examples:\n  bob prose align blog                          Preview the plan\n  bob prose align blog -w                       Apply the defaults\n  bob prose align blog -a h24=skip -w           Keep one heading out\n  bob prose align blog -a p:future=map -w       Map instead of renaming\n  bob prose align blog -d h12='The timing.' -w  Describe a new section\n  bob prose align blog -s 3 -f json             Only section 3 and below\n\nEach item has an ID: h<line> for a heading, p:<key> for a rename pair,\nc:<key> for a section without a heading, x:<key> for a prose.sections\nentry, and s:structure for order and nesting. The preview lists each\nitem's actions, its default first. -e takes the `expect` token from a\n-f json preview, so a write applies exactly what was previewed.\nSee docs/records.md#aligning-sections-with-headings for every action.\n\nExit codes:\n  0 aligned, previewed, or applied\n  1 the album write failed while running (lock, Git, or sync)\n  2 no album feeds NOTE, its binding is held, a stale token, or a refusal",
+        )
+        .arg(align_action_arg())
+        .arg(bob_dir_arg())
+        .arg(align_describe_arg())
+        .arg(align_expect_arg())
+        .arg(format_arg())
+        .arg(align_section_arg())
+        .arg(align_write_arg())
+        .arg(note_arg_with_help(
+            false,
+            "Prose-note path or stem, or the stem of the album bound to it",
         ))
 }
 
@@ -339,6 +372,64 @@ fn snapshots_command() -> ClapCommand {
                 .value_hint(clap::ValueHint::Other)
                 .help("Vault-relative prose-note path or unique note stem"),
         )
+}
+
+fn align_action_arg() -> Arg {
+    Arg::new("action")
+        .short('a')
+        .long("action")
+        .value_name("ID=ACTION")
+        .action(ArgAction::Append)
+        .value_parser(assignment)
+        .help("Choose another of an item's actions; repeatable")
+}
+
+fn align_describe_arg() -> Arg {
+    Arg::new("describe")
+        .short('d')
+        .long("describe")
+        .value_name("ID=TEXT")
+        .action(ArgAction::Append)
+        .value_parser(assignment)
+        .help("Describe the section an item adds; empty TEXT for none; repeatable")
+}
+
+fn align_expect_arg() -> Arg {
+    Arg::new("expect")
+        .short('e')
+        .long("expect")
+        .value_name("TOKEN")
+        .requires("write")
+        .help("Refuse with align_stale unless the note and album match this preview token")
+}
+
+fn align_section_arg() -> Arg {
+    Arg::new("section")
+        .short('s')
+        .long("section")
+        .value_name("SECTION")
+        .value_parser(clap::builder::NonEmptyStringValueParser::new())
+        .help("Only this section and its subsections: its number, heading words, or choice key")
+}
+
+fn align_write_arg() -> Arg {
+    Arg::new("write")
+        .short('w')
+        .long("write")
+        .action(ArgAction::SetTrue)
+        .help(
+            "Apply the chosen actions to the album; preview without this flag",
+        )
+}
+
+/// `ID=VALUE`, split at the first `=`.
+fn assignment(raw: &str) -> Result<(String, String), String> {
+    match raw.split_once('=') {
+        Some((id, value)) if !id.trim().is_empty() => {
+            Ok((id.trim().to_owned(), value.to_owned()))
+        }
+        _ => Err(format!("{raw:?} is not ID=VALUE")),
+    }
 }
 
 fn all_arg() -> Arg {
@@ -711,6 +802,27 @@ fn run_adopt(matches: &ArgMatches) -> i32 {
     } else {
         0
     }
+}
+
+fn run_align(matches: &ArgMatches) -> i32 {
+    let pairs = |id: &str| {
+        matches
+            .get_many::<(String, String)>(id)
+            .map(|values| values.cloned().collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    super::align::run(&super::align::Request {
+        bob_dir: &bob_dir_from_matches(matches),
+        note: matches
+            .get_one::<String>("note")
+            .expect("align requires NOTE"),
+        actions: pairs("action"),
+        describe: pairs("describe"),
+        expect: matches.get_one::<String>("expect").map(String::as_str),
+        section: matches.get_one::<String>("section").map(String::as_str),
+        write: matches.get_flag("write"),
+        json: output_format(matches) == OutputFormat::Json,
+    })
 }
 
 fn run_cues(matches: &ArgMatches) -> i32 {

@@ -43,6 +43,7 @@ mod pomodoro;
 mod projects;
 mod props;
 mod prose;
+mod prose_align;
 mod prose_diff;
 mod prose_snapshot;
 mod ready;

@@ -98,7 +98,9 @@ pub(super) fn run(
 }
 
 /// What keeps an album's `prose:` block from being used.
-fn binding_problems(album: &AlbumEntry) -> impl Iterator<Item = String> + '_ {
+pub(super) fn binding_problems(
+    album: &AlbumEntry,
+) -> impl Iterator<Item = String> + '_ {
     album
         .findings
         .iter()
@@ -110,7 +112,7 @@ fn binding_problems(album: &AlbumEntry) -> impl Iterator<Item = String> + '_ {
 }
 
 /// Why no album feeds this note, and how to bind one.
-fn unbound_message(
+pub(super) fn unbound_message(
     root: &Path,
     registry: &AlbumRegistry,
     path: &Path,
@@ -158,7 +160,10 @@ fn unbound_message(
 
 /// The section SECTION names: its choice key, else its number in the note,
 /// else the words of its label or heading.
-fn find_section(plan: &ProsePlan, query: &str) -> Result<usize, String> {
+pub(super) fn find_section(
+    plan: &ProsePlan,
+    query: &str,
+) -> Result<usize, String> {
     let query = query.trim();
     let number = query.trim_start_matches('§').trim().trim_end_matches('.');
     let words = heading_words(query);
@@ -451,7 +456,12 @@ impl Page {
 
 /// `text` continued from `column`, one space before each word, wrapped
 /// under a hanging indent. A cue is never cut short.
-fn flow(text: &str, mut column: usize, indent: usize, width: usize) -> String {
+pub(super) fn flow(
+    text: &str,
+    mut column: usize,
+    indent: usize,
+    width: usize,
+) -> String {
     let mut out = String::new();
     for word in text.split_whitespace() {
         if column + 1 + word.width() > width && column > indent {

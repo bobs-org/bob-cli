@@ -551,6 +551,7 @@ A bare `bob prose` runs the read-only `list` command.
 | `bob prose` or `bob prose list` | List prose-note sections, words, TODO stubs, findings, and state. |
 | `bob prose adopt NOTE` | Preview adding the marker and formatting. |
 | `bob prose adopt -S SUMMARY -w NOTE` | Write adoption with a required one-line summary. |
+| `bob prose align NOTE` | Preview [lining the album's sections up](records.md#aligning-sections-with-headings) with the note's headings; `-w` writes the album, never the note. |
 | `bob prose cues NOTE` | Show the [beats an album feeds the note](#beats-from-an-album), in story order. |
 | `bob prose format NOTE...` | Format named prose notes; writes by default. |
 | `bob prose format -a` | Format all discovered prose notes. Valid changed notes write even if another note is refused. |
