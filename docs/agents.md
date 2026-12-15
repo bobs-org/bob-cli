@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents requests contract, and bob agents JSON.
+description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer, the bob agents requests contract, and bob agents JSON.
 ---
 
 # Agent notes
@@ -30,8 +30,8 @@ not by a configured type: [Go To Notes](capture.md#going-to-a-note-with) lists a
 the agents folder as kind `agent` (rank 4). It is **not** a
 [property-card](props.md) species in v1, so no `=` editor owns its keys.
 
-The task line links the note once, when the agent is bound. Every later state
-change is written to the agent note only, never to the task line.
+The task line links the note once, when the agent is [bound](#bind). Every
+later state change is written to the agent note only, never to the task line.
 
 ## Example
 
@@ -169,6 +169,7 @@ character that would open a list, heading, or quote is escaped.
 
 | Command | Effect |
 | --- | --- |
+| `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)) |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
@@ -193,6 +194,52 @@ commits:
 
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
+
+## Bind {#bind}
+
+`bob agents bind -t LOCATOR -a NAME` names an agent on its task's own line.
+`-t` takes every [requests](#requests) locator form. Optional flags: `-r RUN`
+(default: the name), `-e DIGEST`, `-H HOST` (default: this host), `-M MODEL`,
+`-p PROJECT`, and `-m MODE` (default: `direct`, `plan`, or `research` from the
+consumed tag, else `manual`). A bind is one guarded transaction, planned under
+the vault lock against bytes read under it:
+
+1. **Resolve and check.** When `-e` differs from the task's
+   [digest](#requests), bind exits 3 (`digest_mismatch`). A Done or Cancelled
+   task exits 2 (`task_closed`). Neither writes anything.
+2. **Create the agent note** with state `running` and `origin: bind`. The stem
+   is the name made filename-safe (characters outside letters, digits, `-`,
+   `_`, and `.` become `-`). A stem a note for another run already uses gets
+   `-2`, `-3`, and so on.
+3. **Write the task line once.** Bind consumes `#agent`, `#agent_plan`, and
+   `#agent_research`, puts `[[agents/<YYYY>/<stem>|🤖 <name>]]` before the
+   trailing `[k:: v]` fields and the block ID, and mints a block ID when the
+   task has none, so `task:` gets a stable link. A link to a different agent
+   note is replaced; that note keeps its history.
+4. **Raise the lane.** Ready `[ ]` and Next `[*]` become In Progress `[/]`.
+   Bind never lowers a lane and never touches derived Blocked `[?]`: a Blocked
+   task is linked and logged but keeps its checkbox.
+5. **Stamp the Work Log** with one entry, `*YYYY-MM-DD HH:MM* — 🤖 <name> picked
+   up on <host>`, plus ` (after <old>)` when it replaced a link.
+
+The agent note is written first and the task note second, each atomically.
+If the task note changed after it was read, bind removes the new agent note
+and exits 1 (`stale_note`). It never commits or syncs.
+
+```markdown
+- [/] #task Fix images from Google Keep! [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images
+  - The image should be rendered (like `%c` does) and `Z` should work on that line!
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 18:33* — 🤖 bob-cli-k3 picked up on athena
+```
+
+Rebinding the same agent and run to the same task is a no-op: the files stay
+byte-identical. Binding a run to a second task exits 2 (`agent_run_bound`).
+
+An agent link is identity, not title. Capture's related-task titles and
+block-ID minting drop links under `agents.folder`, so no title reads
+`🤖 <name>`. The link moves with its line; `bob task move` also re-points the
+agent note's `parent:` and `task:` to the new residence.
 
 ## Requests {#requests}
 
@@ -247,6 +294,7 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 
 | Command | Shape |
 | --- | --- |
+| `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `agent_note` |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
 | `bob agents requests -t` | `request`, `warnings[]` |
@@ -271,6 +319,14 @@ strings come back exactly as stored, already inert. `changed: false` means the
 file was left byte-identical; `stale_run: true` means the update came from an
 older run and only appended a timeline entry.
 
+In a `bind` payload, `path` is the task's residence note and `task` its
+stable locator after the write (`path#^block-id`). `task_link` is the
+`[[note#^block-id]]` the agent note stores, `link` the agent link on the line,
+and `digest` the block's digest after the write. `replaced` is the stem of the
+agent note whose link was replaced, or null. `work_log` is the stamped entry,
+or null when nothing was written. `agent_note` is the bound note, in the same
+view `show` prints. `changed: false` means a replay left every file untouched.
+
 Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"}}`:
 
 | Code | Exit | Cause |
@@ -283,7 +339,11 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `reserved_state` | 2 | A state v1 does not write |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r` is empty |
+| `invalid_value` | 2 | `-r` is empty, or `-e` is not a 12-hex digest |
+| `digest_mismatch` | 3 | `bind -e` no longer matches the task block |
+| `task_closed` | 2 | `bind` names a Done or Cancelled task |
+| `agent_run_bound` | 2 | `bind` names a run already bound to another task |
+| `stale_note` | 1 | The task note changed while `bind` was planning |
 | `invalid_locator` | 2 | `-t` is not a task locator |
 | `task_not_found` | 2 | No live note or task matches `-t` |
 | `ambiguous_note` / `ambiguous_task` | 2 | `-t` names more than one note, or a duplicated block ID |

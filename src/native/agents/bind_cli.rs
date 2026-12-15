@@ -1,0 +1,331 @@
+//! `bob agents bind`: the one task-line writer of the agent loop.
+//!
+//! The planner ([`super::bind`]) runs under the vault lock against bytes
+//! read under it. The agent note is created first and the residence note
+//! second, each with an atomic write; when the residence note changed after
+//! it was read, or its write fails, the new agent note is removed again so a
+//! failed bind leaves no trace. Like the other `bob agents` writers it never
+//! runs vault-sync or commits.
+
+use std::{ffi::OsString, fs, path::Path};
+
+use clap::{
+    builder::PossibleValuesParser, Arg, ArgMatches, Command as ClapCommand,
+};
+use serde_json::json;
+
+use super::{
+    bind::{plan_bind, BindInput, BindPlan, BindReport},
+    cli::{
+        bob_dir_arg, format_arg, help_arg, note_json, open_vault,
+        output_format, parse, report_error, OutputFormat, ENVIRONMENT_HELP,
+    },
+    model::{AgentMode, SCHEMA_VERSION},
+    note::parse_note,
+    store::{atomic_write, lock_vault, read_note, AgentsError, Located},
+};
+use crate::native::{
+    env as bob_env, note_tasks, style::Styler, vault_sync::hostname_slug,
+};
+
+pub(crate) const COMMAND_BIND: &str = "bob agents bind";
+
+/// Build the `bob agents bind` command.
+pub(crate) fn bind_command() -> ClapCommand {
+    ClapCommand::new(COMMAND_BIND)
+        .about("Bind an agent run to its task: one guarded task-line write")
+        .long_about(
+            "Bind one agent run to a Bob task in one guarded write under the \
+             vault lock. bind creates the agent note \
+             (<agents.folder>/<YYYY>/<stem>.md, state running), then \
+             rewrites the task line once: it consumes #agent, #agent_plan, \
+             and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] \
+             before the trailing fields and block ID (replacing a link to a \
+             different agent note), mints a block ID when the task has \
+             none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked \
+             [?] keeps its checkbox), and stamps one Work Log entry. A stale \
+             --expect digest or a closed task writes nothing. Rebinding the \
+             same agent and run is a no-op. Later state changes go to the \
+             agent note through bob agents update. See docs/agents.md.",
+        )
+        .after_help(format!(
+            "Examples:\n  \
+             bob agents bind -t work:gkeep-images -a bob-cli-k3 -r 202612141833 -H athena\n  \
+             bob agents bind -t '[[work#^gkeep-images]]' -a bob-cli-k3 -e 3f2a9c01b7de -f json\n  \
+             bob agents bind -t work.md@1a2b3c4d -a research.6t.final -m research\n\n\
+             {ENVIRONMENT_HELP}\n  \
+             BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
+             ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
+             HOSTNAME         Default --host\n\n\
+             Exit codes:\n  \
+             0  bound, or already bound\n  \
+             1  vault I/O failure, lock busy, or the note changed mid-write\n  \
+             2  usage error, bad locator, missing or closed task, invalid \
+             agent, damaged note, or a run already bound to another task\n  \
+             3  --expect does not match the task block's digest\n\n\
+             See docs/agents.md."
+        ))
+        .disable_help_flag(true)
+        .arg(
+            Arg::new("agent")
+                .long("agent")
+                .short('a')
+                .value_name("NAME")
+                .required(true)
+                .help("Agent name; the note stem is its filename-safe form"),
+        )
+        .arg(bob_dir_arg())
+        .arg(
+            Arg::new("expect")
+                .long("expect")
+                .short('e')
+                .value_name("DIGEST")
+                .help("Refuse (exit 3) unless the task block still has this digest"),
+        )
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(
+            Arg::new("host")
+                .long("host")
+                .short('H')
+                .value_name("HOST")
+                .help("Host the agent runs on; defaults to this host"),
+        )
+        .arg(
+            Arg::new("mode")
+                .long("mode")
+                .short('m')
+                .value_name("MODE")
+                .value_parser(PossibleValuesParser::new(
+                    AgentMode::ALL.map(AgentMode::as_str),
+                ))
+                .help("Launch mode; defaults to the consumed tag's, else manual"),
+        )
+        .arg(
+            Arg::new("model")
+                .long("model")
+                .short('M')
+                .value_name("MODEL")
+                .help("Model the agent runs on"),
+        )
+        .arg(
+            Arg::new("project")
+                .long("project")
+                .short('p')
+                .value_name("PROJECT")
+                .help("Project the agent runs in"),
+        )
+        .arg(
+            Arg::new("run")
+                .long("run")
+                .short('r')
+                .value_name("KEY")
+                .help("Run key of this agent generation; defaults to the name"),
+        )
+        .arg(
+            Arg::new("task")
+                .long("task")
+                .short('t')
+                .value_name("LOCATOR")
+                .required(true)
+                .help(
+                    "Task: note:block-id, [[note#^block-id]], or a stable key \
+                     (path#^id, path@hex8)",
+                ),
+        )
+}
+
+/// Run `bob agents bind`.
+pub(crate) fn run_bind(args: Vec<OsString>) -> i32 {
+    match parse(bind_command(), COMMAND_BIND, args) {
+        Ok(matches) => execute_bind(&matches),
+        Err(code) => code,
+    }
+}
+
+fn bind_input(matches: &ArgMatches) -> BindInput {
+    let text = |key: &str| matches.get_one::<String>(key).cloned();
+    BindInput {
+        locator: text("task").expect("required task"),
+        agent: text("agent").expect("required agent"),
+        run: text("run"),
+        expect: text("expect"),
+        host: text("host").or_else(|| Some(hostname_slug())),
+        model: text("model"),
+        project: text("project"),
+        mode: matches
+            .get_one::<String>("mode")
+            .map(|word| AgentMode::parse(word).expect("clap-validated mode")),
+    }
+}
+
+fn execute_bind(matches: &ArgMatches) -> i32 {
+    let format = output_format(matches);
+    let input = bind_input(matches);
+    let vault = match open_vault(matches) {
+        Ok(vault) => vault,
+        Err(error) => return report_error(COMMAND_BIND, format, None, &error),
+    };
+    let _lock = match lock_vault() {
+        Ok(lock) => lock,
+        Err(error) => return report_error(COMMAND_BIND, format, None, &error),
+    };
+    let settings = note_tasks::read_settings(&vault.root);
+    let now = bob_env::current_datetime();
+    let plan = match plan_bind(&vault, &settings, &input, now) {
+        Ok(plan) => plan,
+        Err(error) => return report_error(COMMAND_BIND, format, None, &error),
+    };
+    if let Err(error) = install(&plan) {
+        return report_error(
+            COMMAND_BIND,
+            format,
+            Some(&plan.report.residence),
+            &error,
+        );
+    }
+    if format == OutputFormat::Json {
+        let agent_note = bound_note_json(&vault.root, &plan.report);
+        println!("{}", report_json(&plan.report, agent_note));
+    } else {
+        print!("{}", report_text(&plan.report, &Styler::detect()));
+    }
+    0
+}
+
+/// Write the planned files: the new agent note, then the residence note.
+pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
+    let io = |path: &std::path::Path, error: std::io::Error| {
+        AgentsError::io(
+            "io_error",
+            format!("write {}: {error}", path.display()),
+        )
+    };
+    if let Some((path, text)) = &plan.note {
+        if fs::symlink_metadata(path).is_ok() {
+            return Err(AgentsError::io(
+                "stale_note",
+                format!(
+                    "{} appeared while bind was planning; run bind again",
+                    plan.report.note_path
+                ),
+            ));
+        }
+        atomic_write(path, text).map_err(|error| io(path, error))?;
+    }
+    let (path, before, after) = &plan.residence;
+    if after == before {
+        return Ok(());
+    }
+    let undo_note = || {
+        if let Some((note, _)) = &plan.note {
+            let _ = fs::remove_file(note);
+        }
+    };
+    let live = fs::read_to_string(path).map_err(|error| {
+        undo_note();
+        AgentsError::io("io_error", format!("read {}: {error}", path.display()))
+    })?;
+    if live != *before {
+        undo_note();
+        return Err(AgentsError::io(
+            "stale_note",
+            format!(
+                "{} changed while bind was planning; nothing was written, \
+                 run bind again",
+                plan.report.residence
+            ),
+        ));
+    }
+    atomic_write(path, after).map_err(|error| {
+        undo_note();
+        io(path, error)
+    })
+}
+
+/// The bind payload. `agent_note` is the full note view `show` and
+/// `update` print, read back after the write.
+fn report_json(
+    report: &BindReport,
+    agent_note: Option<serde_json::Value>,
+) -> serde_json::Value {
+    json!({
+        "ok": true,
+        "schema_version": SCHEMA_VERSION,
+        "changed": report.changed,
+        "path": report.residence,
+        "task": report.locator,
+        "line": report.line,
+        "block_id": report.block_id,
+        "block_id_minted": report.block_id_minted,
+        "task_link": report.task_link,
+        "lane_before": report.lane_before,
+        "lane": report.lane,
+        "lane_raised": report.lane_raised,
+        "digest_before": report.digest_before,
+        "digest": report.digest,
+        "link": report.link,
+        "consumed_tags": report.consumed_tags,
+        "replaced": report.replaced.first(),
+        "work_log": report.work_log,
+        "note_created": report.note_created,
+        "agent_note": agent_note,
+    })
+}
+
+/// Read the bound agent note back for the JSON payload.
+fn bound_note_json(
+    root: &Path,
+    report: &BindReport,
+) -> Option<serde_json::Value> {
+    let located = Located {
+        stem: report.stem.clone(),
+        relative: report.note_path.clone(),
+        absolute: root.join(&report.note_path),
+    };
+    let text = read_note(&located).ok()?;
+    let parsed = parse_note(&text).ok()?;
+    Some(note_json(&located, &parsed.note))
+}
+
+fn report_text(report: &BindReport, styler: &Styler) -> String {
+    let task = format!("{}#^{}", report.residence, report.block_id);
+    if !report.changed {
+        return format!(
+            "{} {task} already links 🤖 {} ({}); nothing to do\n",
+            styler.success_prefix(false),
+            report.name,
+            report.note_path
+        );
+    }
+    let mut out = format!(
+        "{} Bound {} to {task} → {}\n",
+        styler.success_prefix(false),
+        styler.bold(&format!("🤖 {}", report.name)),
+        report.note_path
+    );
+    let mut details = Vec::new();
+    if report.lane_raised {
+        details.push(format!(
+            "lane {} → {}",
+            report.lane_before,
+            styler.cyan(report.lane)
+        ));
+    }
+    if !report.consumed_tags.is_empty() {
+        details.push(format!("consumed {}", report.consumed_tags.join(" ")));
+    }
+    if report.block_id_minted {
+        details.push(format!("minted ^{}", report.block_id));
+    }
+    if !report.replaced.is_empty() {
+        details.push(format!("replaced {}", report.replaced.join(", ")));
+    }
+    if !report.note_created {
+        details.push("reused the existing agent note".to_owned());
+    }
+    if !details.is_empty() {
+        out.push_str(&format!("  {}\n", styler.dim(&details.join(" · "))));
+    }
+    out
+}

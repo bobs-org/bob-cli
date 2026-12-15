@@ -538,7 +538,7 @@ fn execute_show(matches: &ArgMatches) -> i32 {
 }
 
 /// The full JSON view of one note, shared by `show` and `update`.
-fn note_json(located: &Located, note: &AgentNote) -> Value {
+pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
     let facts = &note.facts;
     let (items, no_evidence) = match &note.evidence {
         Evidence::Unreported => (Vec::new(), None),

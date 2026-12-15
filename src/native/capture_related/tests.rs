@@ -217,6 +217,26 @@ fn same_title_normalization_strips_punctuation_and_tags() {
     );
 }
 
+#[test]
+fn agent_links_are_identity_not_title() {
+    let bound = "#task Fix images [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] \
+                 [due:: 2026-12-20] ^gkeep-images";
+    assert_eq!(
+        tokenize::display_title(bound, "#task", Some("gkeep-images")),
+        "Fix images"
+    );
+    assert_eq!(
+        tokenize::normalize_title(
+            "Fix images [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]"
+        ),
+        tokenize::normalize_title("Fix images")
+    );
+    assert_eq!(
+        tokenize::display_title("Read [[ref/design|the design]]", "", None),
+        "Read the design"
+    );
+}
+
 fn fixture_vault() -> TempDir {
     let temp = TempDir::new("bob-cli-capture-related");
     write_settings(temp.path());

@@ -1,0 +1,688 @@
+//! `bob agents bind`: name an agent on its task's own line.
+//!
+//! One bind is one guarded vault transaction, planned against bytes read
+//! under the vault lock:
+//!
+//! 1. Resolve the task. A stale `--expect` digest exits 3 and a closed task
+//!    exits 2; neither writes anything.
+//! 2. Create the agent note (`<agents.folder>/<YYYY>/<stem>.md`, state
+//!    `running`, origin `bind`). A stem already used by another run gets a
+//!    numeric suffix.
+//! 3. Rewrite the task line once: consume the `#agent` family tags, put
+//!    `[[<folder>/<YYYY>/<stem>|🤖 <name>]]` before the trailing fields and
+//!    block ID (replacing a link to a different agent note), mint a block ID
+//!    when the task has none, and raise Ready or Next to In Progress
+//!    (`decisions:task-lanes-are-sticky`; derived Blocked is never touched,
+//!    `decisions:task-status-is-derived`).
+//! 4. Stamp one Work Log entry (`decisions:task-log-entries-are-stamped-at-write`).
+//!
+//! Rebinding the same agent and run to the same task changes nothing. Every
+//! later state change goes to the agent note only (`bob agents update`).
+
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
+
+use chrono::{Datelike, NaiveDateTime};
+
+use crate::native::{
+    capture_block_ids, capture_work_log,
+    gmail::body::inert_single_line,
+    note_tasks::{self, NoteTaskSettings},
+    task_fields, task_status_hooks,
+};
+
+use super::{
+    links::{agent_link, agent_link_spans, strip_agent_links_in},
+    model::{AgentMode, AgentOrigin},
+    note::{new_note, parse_note, render_note, NewAgentNote},
+    requests::{self, block_digest, Lane, RequestError, ResolvedTask},
+    store::{clock_at, read_note, AgentsError, AgentsVault, Located},
+};
+
+/// Exit status for a stale `--expect` digest.
+pub(crate) const EXIT_STALE_DIGEST: i32 = 3;
+
+/// Raw `bob agents bind` input.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct BindInput {
+    pub(crate) locator: String,
+    pub(crate) agent: String,
+    pub(crate) run: Option<String>,
+    pub(crate) expect: Option<String>,
+    pub(crate) host: Option<String>,
+    pub(crate) model: Option<String>,
+    pub(crate) project: Option<String>,
+    pub(crate) mode: Option<AgentMode>,
+}
+
+/// What a bind changes, for the success report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BindReport {
+    /// Anything was written.
+    pub(crate) changed: bool,
+    /// The filename-safe agent name: the link alias and the stem's base.
+    pub(crate) name: String,
+    pub(crate) run: String,
+    pub(crate) mode: String,
+    pub(crate) host: Option<String>,
+    pub(crate) stem: String,
+    pub(crate) note_path: String,
+    pub(crate) note_created: bool,
+    pub(crate) link: String,
+    pub(crate) residence: String,
+    pub(crate) line: usize,
+    pub(crate) locator: String,
+    pub(crate) block_id: String,
+    pub(crate) block_id_minted: bool,
+    pub(crate) task_link: String,
+    pub(crate) lane_before: &'static str,
+    pub(crate) lane: &'static str,
+    pub(crate) lane_raised: bool,
+    pub(crate) digest_before: String,
+    pub(crate) digest: String,
+    pub(crate) consumed_tags: Vec<&'static str>,
+    /// Stems of the agent notes whose links this bind replaced.
+    pub(crate) replaced: Vec<String>,
+    /// The stamped Work Log entry body, when one was written.
+    pub(crate) work_log: Option<String>,
+}
+
+/// A planned bind: the writes to install, in order, and the report.
+#[derive(Debug, Clone)]
+pub(crate) struct BindPlan {
+    /// The agent note to create, when it does not exist yet.
+    pub(crate) note: Option<(PathBuf, String)>,
+    /// The residence note: absolute path, bytes as read, bytes to write.
+    pub(crate) residence: (PathBuf, String, String),
+    pub(crate) report: BindReport,
+}
+
+/// Plan one bind against the vault as it is now. Reads only.
+pub(crate) fn plan_bind(
+    vault: &AgentsVault,
+    settings: &NoteTaskSettings,
+    input: &BindInput,
+    now: NaiveDateTime,
+) -> Result<BindPlan, AgentsError> {
+    let name = agent_name(&input.agent)?;
+    let run = match input.run.as_deref().map(str::trim) {
+        Some("") => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                "--run must not be empty".to_owned(),
+            ));
+        }
+        Some(run) => run.to_owned(),
+        None => name.clone(),
+    };
+    let expect = input.expect.as_deref().map(parse_expect).transpose()?;
+    let resolved =
+        requests::resolve_task(&vault.root, settings, &input.locator)
+            .map_err(request_error)?;
+    let residence = slash_path(&resolved.relative);
+    let digest_before = block_digest(&resolved.contents, &resolved.task);
+    if let Some(expect) = &expect
+        && *expect != digest_before
+    {
+        return Err(AgentsError {
+            code: "digest_mismatch",
+            message: format!(
+                "the task block at {residence} line {} changed since it was \
+                 read (expected digest {expect}, now {digest_before}); read \
+                 it again with `bob agents requests -t` and bind again",
+                resolved.task.line_index + 1
+            ),
+            exit_code: EXIT_STALE_DIGEST,
+        });
+    }
+    let lane_before = resolved.lane();
+    if lane_before.is_closed() {
+        return Err(AgentsError::refused(
+            "task_closed",
+            format!(
+                "the task at {residence} line {} is {}; only a live task can \
+                 be bound",
+                resolved.task.line_index + 1,
+                lane_before.as_str()
+            ),
+        ));
+    }
+
+    let lines = logical_lines(&resolved.contents);
+    let line = lines
+        .get(resolved.task.line_index)
+        .copied()
+        .unwrap_or_default();
+    let existing_links = agent_link_spans(line, &vault.folder);
+    let block_id = match &resolved.task.block_id {
+        Some(id) => id.clone(),
+        None => mint_id(&resolved, settings, &vault.folder),
+    };
+    let block_id_minted = resolved.task.block_id.is_none();
+    let target = link_target(&resolved);
+    let task_link = format!("[[{target}#^{block_id}]]");
+    let raw_agent = inert_single_line(input.agent.trim());
+    let stored_run = inert_single_line(&run);
+
+    let slot = find_slot(vault, &name, &raw_agent, &stored_run)?;
+    let mut stored_mode = None;
+    let (stem, note_relative, existing) = match slot {
+        Slot::Existing(located, note_task, note_mode) => {
+            stored_mode = note_mode;
+            let linked = existing_links
+                .iter()
+                .any(|link| link.note_path() == note_stem_path(&located));
+            if !linked
+                && note_task.as_deref().is_some_and(|task| task != task_link)
+            {
+                return Err(AgentsError::refused(
+                    "agent_run_bound",
+                    format!(
+                        "agent `{name}` run `{run}` is already bound to {} \
+                         ({}); one run binds one task",
+                        note_task.unwrap_or_default(),
+                        located.relative
+                    ),
+                ));
+            }
+            (located.stem.clone(), located.relative.clone(), true)
+        }
+        Slot::Free(stem) => {
+            let relative = vault.relative_for(now.year(), &stem);
+            (stem, relative, false)
+        }
+    };
+    let note_path_no_md = note_relative
+        .strip_suffix(".md")
+        .unwrap_or(&note_relative)
+        .to_owned();
+    let link = link_for(&vault.folder, &note_path_no_md, &name);
+    let already_linked = existing_links
+        .iter()
+        .any(|span| span.note_path() == note_path_no_md);
+
+    let consumed: Vec<&'static str>;
+    let replaced: Vec<String>;
+    let mode;
+    let mut after = resolved.contents.clone();
+    let mut work_log = None;
+    let mut lane = lane_before;
+    if already_linked {
+        consumed = Vec::new();
+        replaced = Vec::new();
+        mode = input.mode.unwrap_or(AgentMode::Manual);
+        if block_id_minted {
+            let new_line = format!("{} ^{block_id}", line.trim_end());
+            after = replace_line(&after, resolved.task.line_index, &new_line);
+        }
+    } else {
+        let tags = crate::native::agent_tags::line_tag_spans(line);
+        consumed = tags.iter().map(|(_, _, entry)| entry.tag).collect();
+        mode = input.mode.unwrap_or_else(|| {
+            tags.first()
+                .map_or(AgentMode::Manual, |(_, _, entry)| mode_for(entry.mode))
+        });
+        replaced = existing_links
+            .iter()
+            .map(|span| span.stem().to_owned())
+            .collect();
+        let previous = existing_links
+            .first()
+            .map(|span| span.display_name().to_owned());
+        let raise = matches!(lane_before, Lane::Ready | Lane::Next);
+        let new_line = rewrite_line(
+            line,
+            &LineEdit {
+                tags: tags
+                    .iter()
+                    .map(|(start, end, _)| (*start, *end))
+                    .collect(),
+                links: existing_links
+                    .iter()
+                    .map(|span| (span.start, span.end))
+                    .collect(),
+                link: &link,
+                block_id: resolved.task.block_id.as_deref(),
+                mint: block_id_minted.then_some(block_id.as_str()),
+                raise,
+            },
+        );
+        if raise {
+            lane = Lane::InProgress;
+        }
+        after = replace_line(&after, resolved.task.line_index, &new_line);
+        let host = input.host.as_deref().map(inert_single_line);
+        let mut entry = format!("🤖 {name} picked up");
+        if let Some(host) = host.as_deref().filter(|host| !host.is_empty()) {
+            entry.push_str(&format!(" on {host}"));
+        }
+        if let Some(previous) = &previous {
+            entry
+                .push_str(&format!(" (after {})", inert_single_line(previous)));
+        }
+        let stamp = capture_work_log::work_log_stamp(now);
+        let node = capture_work_log::WorkLogNode {
+            marker: "-".to_owned(),
+            body_text: entry,
+            children: Vec::new(),
+            source_line: None,
+        };
+        if let Some(write) = capture_work_log::write_work_log_group(
+            &after,
+            resolved.task.line_index,
+            std::slice::from_ref(&node),
+            &stamp,
+            None,
+        ) {
+            after = write.contents;
+            work_log = write.entries.into_iter().next();
+        }
+    }
+
+    let note = if existing {
+        None
+    } else {
+        let host = input.host.as_deref();
+        let event = match (host, replaced.is_empty()) {
+            (Some(host), true) => format!("picked up on {host}"),
+            (Some(host), false) => {
+                format!("picked up on {host} (after {})", replaced.join(", "))
+            }
+            (None, true) => "picked up".to_owned(),
+            (None, false) => {
+                format!("picked up (after {})", replaced.join(", "))
+            }
+        };
+        let parent = format!("[[{target}]]");
+        let fresh = new_note(
+            &NewAgentNote {
+                agent: input.agent.trim(),
+                run: &run,
+                parent: Some(&parent),
+                task: Some(&task_link),
+                project: input.project.as_deref(),
+                mode,
+                origin: AgentOrigin::Bind,
+                model: input.model.as_deref(),
+                host,
+                event: Some(&event),
+            },
+            &clock_at(now),
+        );
+        Some((vault.root.join(&note_relative), render_note(&fresh)))
+    };
+
+    let rescanned = note_tasks::scan(&after, settings);
+    let digest = rescanned.task_at(resolved.task.line_index).map_or_else(
+        || digest_before.clone(),
+        |task| block_digest(&after, task),
+    );
+    let changed = note.is_some() || after != resolved.contents;
+    let report = BindReport {
+        changed,
+        name,
+        run: stored_run,
+        mode: stored_mode.unwrap_or_else(|| mode.as_str().to_owned()),
+        host: input.host.as_deref().map(inert_single_line),
+        stem,
+        note_path: note_relative,
+        note_created: note.is_some(),
+        link,
+        locator: format!("{residence}#^{block_id}"),
+        residence,
+        line: resolved.task.line_index + 1,
+        block_id,
+        block_id_minted,
+        task_link,
+        lane_before: lane_before.as_str(),
+        lane: lane.as_str(),
+        lane_raised: lane != lane_before,
+        digest_before,
+        digest,
+        consumed_tags: consumed,
+        replaced,
+        work_log,
+    };
+    Ok(BindPlan {
+        note,
+        residence: (
+            vault.root.join(&resolved.relative),
+            resolved.contents,
+            after,
+        ),
+        report,
+    })
+}
+
+/// The filename-safe agent name: the link alias and the note stem's base.
+/// Characters outside letters, digits, `-`, `_`, and `.` become `-`.
+pub(crate) fn agent_name(raw: &str) -> Result<String, AgentsError> {
+    let mut name = String::with_capacity(raw.len());
+    for ch in raw.trim().chars() {
+        let keep = ch.is_alphanumeric() || matches!(ch, '-' | '_' | '.');
+        let ch = if keep { ch } else { '-' };
+        if ch == '-' && name.ends_with('-') {
+            continue;
+        }
+        name.push(ch);
+    }
+    let mut name = name.trim_matches(|ch| ch == '-' || ch == '.').to_owned();
+    if name.to_ascii_lowercase().ends_with(".md") {
+        let cut = name.len() - 3;
+        name.replace_range(cut..=cut, "-");
+    }
+    if name.is_empty() {
+        return Err(AgentsError::refused(
+            "invalid_agent",
+            format!(
+                "agent name {raw:?} has no letters or digits to name a note"
+            ),
+        ));
+    }
+    super::store::validate_stem(&name)?;
+    Ok(name)
+}
+
+fn parse_expect(raw: &str) -> Result<String, AgentsError> {
+    let digest = raw.trim().to_ascii_lowercase();
+    let valid = digest.len() == requests::DIGEST_LEN
+        && digest.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if valid {
+        Ok(digest)
+    } else {
+        Err(AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--expect {raw:?} is not a {}-hex block digest from `bob \
+                 agents requests`",
+                requests::DIGEST_LEN
+            ),
+        ))
+    }
+}
+
+fn request_error(error: RequestError) -> AgentsError {
+    AgentsError {
+        code: error.code,
+        message: error.message,
+        exit_code: error.exit_code,
+    }
+}
+
+fn mode_for(request_mode: &str) -> AgentMode {
+    match request_mode {
+        "agent_plan" => AgentMode::Plan,
+        "agent_research" => AgentMode::Research,
+        _ => AgentMode::Direct,
+    }
+}
+
+/// Where the bound run's note lives.
+enum Slot {
+    /// A note for this agent and run already exists, with its `task` link
+    /// and stored `mode`.
+    Existing(Located, Option<String>, Option<String>),
+    /// The first stem no note uses yet.
+    Free(String),
+}
+
+/// Find the note for this agent and run: `name`, then `name-2`, `name-3`,
+/// … A note for another run (or a damaged one) keeps its stem, so the
+/// first unused stem is the new note's.
+fn find_slot(
+    vault: &AgentsVault,
+    name: &str,
+    agent: &str,
+    run: &str,
+) -> Result<Slot, AgentsError> {
+    for ordinal in 1.. {
+        let stem = if ordinal == 1 {
+            name.to_owned()
+        } else {
+            format!("{name}-{ordinal}")
+        };
+        let located = match vault.locate(&stem) {
+            Ok(located) => located,
+            Err(error) if error.code == "agent_note_missing" => {
+                return Ok(Slot::Free(stem));
+            }
+            Err(error) => return Err(error),
+        };
+        let text = read_note(&located)?;
+        if let Ok(parsed) = parse_note(&text) {
+            let facts = parsed.note.facts;
+            if facts.run == run && facts.agent == agent {
+                return Ok(Slot::Existing(located, facts.task, facts.mode));
+            }
+        }
+    }
+    unreachable!("stem ordinals are unbounded")
+}
+
+fn note_stem_path(located: &Located) -> &str {
+    located
+        .relative
+        .strip_suffix(".md")
+        .unwrap_or(&located.relative)
+}
+
+/// The agent link for the note at `note_path` (no `.md`), whose first
+/// segment after the folder is the year.
+fn link_for(folder: &str, note_path: &str, name: &str) -> String {
+    let rest = note_path
+        .strip_prefix(folder)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(note_path);
+    match rest.split_once('/') {
+        Some((year, stem)) if year.len() == 4 => match year.parse::<i32>() {
+            Ok(year) => agent_link(folder, year, stem, name),
+            Err(_) => format!("[[{note_path}|🤖 {name}]]"),
+        },
+        _ => format!("[[{note_path}|🤖 {name}]]"),
+    }
+}
+
+/// The shortest link target for the residence note: its basename when no
+/// other live note shares it, else its vault-relative path.
+fn link_target(resolved: &ResolvedTask) -> String {
+    let path = slash_path(&resolved.relative);
+    let without_md = path.strip_suffix(".md").unwrap_or(&path).to_owned();
+    let stem = resolved
+        .relative
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default();
+    if resolved.note_index.basename_candidates(stem).len() == 1 {
+        stem.to_owned()
+    } else {
+        without_md
+    }
+}
+
+/// Mint a block ID from the task's title (agent links and family tags
+/// excluded) that no anchor in the note uses yet.
+fn mint_id(
+    resolved: &ResolvedTask,
+    settings: &NoteTaskSettings,
+    folder: &str,
+) -> String {
+    let used = capture_block_ids::collect_used(&resolved.contents, settings);
+    let used: HashSet<&str> =
+        used.iter().map(|entry| entry.id.as_str()).collect();
+    let description = strip_agent_links_in(&resolved.task.description, folder);
+    let without_tags = remove_spans(
+        &description,
+        &crate::native::agent_tags::line_tag_spans(&description)
+            .into_iter()
+            .map(|(start, end, _)| (start, end))
+            .collect::<Vec<_>>(),
+    );
+    capture_block_ids::mint_block_id(
+        &task_status_hooks::title_for_mint(&without_tags),
+        &used,
+    )
+}
+
+/// One task-line rewrite.
+struct LineEdit<'a> {
+    /// Family-tag spans to consume.
+    tags: Vec<(usize, usize)>,
+    /// Spans of links to other agent notes; the new link takes the first.
+    links: Vec<(usize, usize)>,
+    link: &'a str,
+    block_id: Option<&'a str>,
+    mint: Option<&'a str>,
+    raise: bool,
+}
+
+fn rewrite_line(line: &str, edit: &LineEdit<'_>) -> String {
+    let raised = if edit.raise {
+        raise_checkbox(line)
+    } else {
+        line.to_owned()
+    };
+    let mut spans: Vec<(usize, usize)> =
+        edit.tags.iter().chain(&edit.links).copied().collect();
+    spans.sort_unstable();
+    let first_link = edit.links.iter().map(|(start, _)| *start).min();
+    let (mut text, link_at) = remove_spans_marking(&raised, &spans, first_link);
+    let at = link_at.unwrap_or_else(|| link_slot(&text, edit.block_id));
+    let space = if at == 0 || text[..at].ends_with([' ', '\t']) {
+        ""
+    } else {
+        " "
+    };
+    let trailing = if text[at..].starts_with([' ', '\t']) || at == text.len() {
+        ""
+    } else {
+        " "
+    };
+    text.insert_str(at, &format!("{space}{}{trailing}", edit.link));
+    if let Some(id) = edit.mint {
+        let trimmed = text.trim_end().len();
+        text.truncate(trimmed);
+        text.push_str(&format!(" ^{id}"));
+    }
+    text
+}
+
+/// Remove each span plus one space or tab before it.
+fn remove_spans(text: &str, spans: &[(usize, usize)]) -> String {
+    remove_spans_marking(text, spans, None).0
+}
+
+/// [`remove_spans`], also reporting where the span starting at `mark` was
+/// (in output coordinates, before its removed leading space).
+fn remove_spans_marking(
+    text: &str,
+    spans: &[(usize, usize)],
+    mark: Option<usize>,
+) -> (String, Option<usize>) {
+    let mut out = String::with_capacity(text.len());
+    let mut cursor = 0;
+    let mut marked = None;
+    for &(start, end) in spans {
+        if start < cursor {
+            continue;
+        }
+        let mut cut = start;
+        if cut > cursor && text[..cut].ends_with([' ', '\t']) {
+            cut -= 1;
+        }
+        out.push_str(&text[cursor..cut]);
+        if Some(start) == mark {
+            marked = Some(out.len());
+        }
+        cursor = end;
+    }
+    out.push_str(&text[cursor..]);
+    (out, marked)
+}
+
+/// Where a new agent link goes: after the description, before the trailing
+/// `[k:: v]` / `(k:: v)` fields and the block ID.
+fn link_slot(text: &str, block_id: Option<&str>) -> usize {
+    let mut end = text.trim_end().len();
+    if let Some(id) = block_id
+        && let Some(stripped) = text[..end].strip_suffix(&format!("^{id}"))
+    {
+        end = stripped.trim_end().len();
+    }
+    loop {
+        let head = &text[..end];
+        let last = task_fields::all_inline_fields(head)
+            .into_iter()
+            .rfind(|field| field.end == head.len());
+        match last {
+            Some(field) => end = text[..field.start].trim_end().len(),
+            None => break,
+        }
+    }
+    end
+}
+
+/// The line with a Ready or Next checkbox raised to In Progress `[/]`.
+fn raise_checkbox(line: &str) -> String {
+    let lead = line.len() - line.trim_start_matches([' ', '\t']).len();
+    let rest = &line[lead..];
+    let marker = rest
+        .find(' ')
+        .filter(|&at| at > 0 && at <= 10)
+        .map(|at| at + 1);
+    let Some(marker) = marker else {
+        return line.to_owned();
+    };
+    let at = lead + marker;
+    let bytes = line.as_bytes();
+    if bytes.get(at) == Some(&b'[')
+        && matches!(bytes.get(at + 1), Some(b' ' | b'*'))
+        && bytes.get(at + 2) == Some(&b']')
+    {
+        let mut raised = line.to_owned();
+        raised.replace_range(at + 1..at + 2, "/");
+        raised
+    } else {
+        line.to_owned()
+    }
+}
+
+/// Logical lines with endings dropped, indexed like `note_tasks::scan`.
+fn logical_lines(contents: &str) -> Vec<&str> {
+    contents
+        .split_inclusive('\n')
+        .map(|segment| {
+            let text = segment.strip_suffix('\n').unwrap_or(segment);
+            text.strip_suffix('\r').unwrap_or(text)
+        })
+        .collect()
+}
+
+/// `contents` with logical line `index` replaced, its ending kept.
+fn replace_line(contents: &str, index: usize, new_line: &str) -> String {
+    let mut out = String::with_capacity(contents.len() + new_line.len());
+    for (current, segment) in contents.split_inclusive('\n').enumerate() {
+        if current == index {
+            let ending = if segment.ends_with("\r\n") {
+                "\r\n"
+            } else if segment.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            out.push_str(new_line);
+            out.push_str(ending);
+        } else {
+            out.push_str(segment);
+        }
+    }
+    out
+}
+
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .collect::<Vec<_>>()
+        .join("/")
+}

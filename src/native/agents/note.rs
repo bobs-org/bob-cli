@@ -154,7 +154,6 @@ pub(crate) struct NewAgentNote<'a> {
 
 /// Build the note Bob writes when it binds an agent: state `running`, one
 /// stamped timeline entry, an empty user-owned `## Notes` section.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
     let event = input.event.map(inert_single_line).filter(|t| !t.is_empty());
     let first = match event {
@@ -189,7 +188,6 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
 }
 
 /// Render a whole new agent note file.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render_note(note: &AgentNote) -> String {
     let mut out = String::from("---\n");
     for key in FRONTMATTER_KEYS {
@@ -596,6 +594,28 @@ pub(crate) fn apply_update(
         events_added,
         note,
     })
+}
+
+/// Re-point a note's Bob-built `parent` and `task` links, for a writer that
+/// moved the bound task. Only those two keys change; `None` when they
+/// already match. State, timeline, and every other byte stay.
+pub(crate) fn retarget(
+    text: &str,
+    parent: &str,
+    task: &str,
+) -> Result<Option<String>, NoteDamage> {
+    let parsed = parse_note(text)?;
+    let facts = &parsed.note.facts;
+    if facts.parent.as_deref() == Some(parent)
+        && facts.task.as_deref() == Some(task)
+    {
+        return Ok(None);
+    }
+    let mut note = parsed.note.clone();
+    note.facts.parent = Some(parent.to_owned());
+    note.facts.task = Some(task.to_owned());
+    let rendered = splice(&parsed, &note)?;
+    Ok((rendered != text).then_some(rendered))
 }
 
 fn evidence_from(input: &EvidenceInput) -> Evidence {

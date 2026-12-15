@@ -627,6 +627,41 @@ const TABLE: &[Entry] = &[
     // A task locator (note:block-id, [[note#^id]], or a stable key) is
     // supplied by the bridge, never completed.
     Entry {
+        path: &["agents", "bind"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "host",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "model",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "project",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "run",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["agents", "requests"],
         arg: "task",
         kind: Kind::FreeText,

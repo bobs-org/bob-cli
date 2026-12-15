@@ -1513,7 +1513,9 @@ fn warning_message(kind: &str, entry: &RelationEntry) -> String {
 }
 
 fn title_for_mint(description: &str) -> String {
-    let mut state = description;
+    let description =
+        crate::native::agents::links::strip_agent_links(description);
+    let mut state = description.as_str();
     for _ in 0..20 {
         if let Some((start, _, _)) = trailing_dataview_field(state) {
             state = state[..start].trim_end();

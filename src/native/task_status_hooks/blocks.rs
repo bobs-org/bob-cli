@@ -487,11 +487,13 @@ fn resolve_blocks_identity(
     Some((path, link.block_id.clone()))
 }
 
-/// Clean a task description for block-id minting: strip trailing
-/// Dataview fields and task tags. Shared with the dependent-move
+/// Clean a task description for block-id minting: drop agent links and
+/// strip trailing Dataview fields and task tags. Shared with the dependent-move
 /// planner so minted ids match the BLOCKS writer.
 pub(crate) fn title_for_mint(description: &str) -> String {
-    let mut state = description;
+    let description =
+        crate::native::agents::links::strip_agent_links(description);
+    let mut state = description.as_str();
     for _ in 0..20 {
         if let Some((start, _, _)) = trailing_dataview_field(state) {
             state = state[..start].trim_end();

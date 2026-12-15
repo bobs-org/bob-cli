@@ -4,7 +4,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::super::{capture_block_ids, capture_pomodoro_close, note_tasks};
+use super::super::{
+    agents::links::strip_agent_links, capture_block_ids,
+    capture_pomodoro_close, note_tasks,
+};
 
 /// Closed-class function words: articles, pronouns, auxiliary and modal
 /// verbs, wh-words, and connective prepositions. Particles, quantifiers,
@@ -48,22 +51,24 @@ pub(super) struct Token {
     pub(super) weight: f64,
 }
 
-/// Agenda-clean title: fields and `#task` stripped, wikilinks reduced
-/// to their alias (or basename).
+/// Agenda-clean title: fields, `#task`, and agent links stripped, other
+/// wikilinks reduced to their alias (or basename).
 pub(super) fn display_title(
     raw: &str,
     global_filter: &str,
     block_id: Option<&str>,
 ) -> String {
-    let cleaned = note_tasks::clean_description(raw, global_filter, block_id);
+    let raw = strip_agent_links(raw);
+    let cleaned = note_tasks::clean_description(&raw, global_filter, block_id);
     let without_task = capture_pomodoro_close::close_task_text(&cleaned);
     capture_block_ids::reduce_wikilinks(&without_task)
 }
 
-/// Casefolded title with punctuation, tags, fields, URLs, and emoji
-/// removed. Used for the `same_title` band.
+/// Casefolded title with punctuation, tags, fields, URLs, agent links, and
+/// emoji removed. Used for the `same_title` band.
 pub(super) fn normalize_title(title: &str) -> String {
-    let reduced = capture_block_ids::reduce_wikilinks(title);
+    let reduced =
+        capture_block_ids::reduce_wikilinks(&strip_agent_links(title));
     let stripped = strip_non_title_markup(&reduced);
     let mut folded = String::new();
     for ch in stripped.chars() {

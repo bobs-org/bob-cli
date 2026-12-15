@@ -1911,6 +1911,11 @@ pub(crate) const ENTRIES: &[Row] = &[
 /// member are added automatically at assemble time.
 pub(crate) const EXCLUDED: &[Excluded] = &[
     Excluded {
+        path: &["agents", "bind"],
+        reason: "Host-side task-line writer for the SASE bridge's launch \
+                 macro; never a Command Mode gesture",
+    },
+    Excluded {
         path: &["agents", "show"],
         reason: "Needs an agent stem; the agent chip and the Agent notes \
                  report cover it, so run it from a terminal",

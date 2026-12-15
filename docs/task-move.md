@@ -148,6 +148,11 @@ not a root residence, the plan keeps the move, leaves `parent:` for the next
 scan to repair, and reports a warning. Capture transfers and inbox routing
 inherit the rule through the shared engine.
 
+Bound tasks drag their [agent notes](agents.md#bind) along the same way: for
+each agent link on a moved task's line, the move rewrites that agent note's
+frontmatter `parent:` and `task:` to the destination in the same write batch.
+A missing or damaged agent note is a warning, never a refusal.
+
 ## Moving a reference
 
 For an intentional reading-parent change, use `bob ref reparent <REF>

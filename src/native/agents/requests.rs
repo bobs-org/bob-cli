@@ -533,8 +533,70 @@ pub(crate) fn request_for_task(
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
     let mut vault = Vault::new(root, &settings, agents_folder, &paths);
-    let relative = match vault.note_index.resolve_detailed(None, parsed.note())
+    let (relative, contents) =
+        read_located_note(root, &vault.note_index, &parsed)?;
+    let note = NoteView::new(&contents, &settings);
+    let task = parsed.find(&relative, &note, &settings)?;
+    if task_lane(task) == Lane::Blocked
+        && !blocked_inputs(note.line(task.line_index), task)
+            .0
+            .is_empty()
     {
+        vault.load_facts(&paths);
+    }
+    let record = vault.record(&relative, &note, task);
+    Ok((record, vault.warnings))
+}
+
+/// One task resolved from a `--task` locator for a writer.
+#[derive(Debug, Clone)]
+pub(crate) struct ResolvedTask {
+    /// Vault-relative path of the residence note.
+    pub(crate) relative: PathBuf,
+    /// The residence note's bytes as read.
+    pub(crate) contents: String,
+    pub(crate) task: NoteTask,
+    /// Index of every live note, for building links to the residence.
+    pub(crate) note_index: NoteIndex,
+}
+
+impl ResolvedTask {
+    /// The task's lane.
+    pub(crate) fn lane(&self) -> Lane {
+        task_lane(&self.task)
+    }
+}
+
+/// Resolve `locator` (every form `--task` accepts) to its live task.
+pub(crate) fn resolve_task(
+    root: &Path,
+    settings: &NoteTaskSettings,
+    locator: &str,
+) -> Result<ResolvedTask, RequestError> {
+    let parsed = ParsedLocator::parse(locator)?;
+    let paths = live_notes(root)?;
+    let note_index =
+        NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
+    let (relative, contents) = read_located_note(root, &note_index, &parsed)?;
+    let task = {
+        let note = NoteView::new(&contents, settings);
+        parsed.find(&relative, &note, settings)?.clone()
+    };
+    Ok(ResolvedTask {
+        relative,
+        contents,
+        task,
+        note_index,
+    })
+}
+
+/// Resolve the locator's note through `note_index` and read it.
+fn read_located_note(
+    root: &Path,
+    note_index: &NoteIndex,
+    parsed: &ParsedLocator,
+) -> Result<(PathBuf, String), RequestError> {
+    let relative = match note_index.resolve_detailed(None, parsed.note()) {
         LinkResolution::Found(path) => path,
         LinkResolution::Ambiguous => {
             return Err(RequestError::refused(
@@ -556,17 +618,7 @@ pub(crate) fn request_for_task(
         fs::read_to_string(root.join(&relative)).map_err(|error| {
             RequestError::io(format!("read {}: {error}", slash_path(&relative)))
         })?;
-    let note = NoteView::new(&contents, &settings);
-    let task = parsed.find(&relative, &note, &settings)?;
-    if task_lane(task) == Lane::Blocked
-        && !blocked_inputs(note.line(task.line_index), task)
-            .0
-            .is_empty()
-    {
-        vault.load_facts(&paths);
-    }
-    let record = vault.record(&relative, &note, task);
-    Ok((record, vault.warnings))
+    Ok((relative, contents))
 }
 
 // ------------------------------------------------------------- locators

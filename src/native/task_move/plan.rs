@@ -14,6 +14,7 @@ pub(crate) use super::transplant::{RenameRecord, RepairedFile};
 use std::{fs, io};
 
 use super::super::{
+    agents::residence::{plan_agent_residence, MovedBoundTask},
     capture_dependency_tasks::has_prj_is_blocked_tag,
     capture_task_toggle::set_task_line_status,
     collect_done::pair::{ArchiveLookup, ArchivePairIndex},
@@ -1223,6 +1224,26 @@ pub(crate) fn plan_task_move(
         &mut postimages,
         &residence_inputs,
     );
+    // Bound tasks drag their agent notes' `parent:` and `task:` along.
+    let bound: Vec<MovedBoundTask> = moves
+        .iter()
+        .filter_map(|record| {
+            Some(MovedBoundTask {
+                dest_path: record.dest_path.clone(),
+                dest_line: record.dest_line,
+                block_id: record
+                    .new_block_id
+                    .clone()
+                    .or_else(|| record.old_block_id.clone())?,
+            })
+        })
+        .collect();
+    let mut warnings = residence.warnings;
+    warnings.extend(plan_agent_residence(
+        &snapshot.notes,
+        &mut postimages,
+        &bound,
+    ));
 
     Ok(MovePlan {
         postimages,
@@ -1231,7 +1252,7 @@ pub(crate) fn plan_task_move(
         repaired_files: transplanted.repaired_files,
         needs_reconcile: dest_blocked || carried_block_tag,
         ref_parents: residence.updates,
-        warnings: residence.warnings,
+        warnings,
     })
 }
 

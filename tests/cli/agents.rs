@@ -573,3 +573,329 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
     assert_eq!(flags, ["bob-dir", "format", "help", "task"], "{help}");
     assert!(help.contains("#agent_research"), "{help}");
 }
+
+// ---------------------------------------------------------------- bind
+
+const WORK: &str = "\
+---
+type: \"[[area]]\"
+---
+
+## Tasks
+
+- [ ] #task Fix images from Google Keep! #agent ^gkeep-images
+  - The image should be rendered (like `%c` does) and `Z` should work on that line!
+- [ ] #task Untouched neighbor ^neighbor
+";
+
+/// The plugins-off Markdown the epic plan shows after one bind.
+const BOUND: &str = "\
+---
+type: \"[[area]]\"
+---
+
+## Tasks
+
+- [/] #task Fix images from Google Keep! [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images
+  - The image should be rendered (like `%c` does) and `Z` should work on that line!
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 19:05* — 🤖 bob-cli-k3 picked up on athena
+- [ ] #task Untouched neighbor ^neighbor
+";
+
+const BIND_ARGS: &[&str] = &[
+    "bind",
+    "-t",
+    "work:gkeep-images",
+    "-a",
+    "bob-cli-k3",
+    "-r",
+    "run-7f3a",
+    "-H",
+    "athena",
+    "-M",
+    "opus",
+    "-p",
+    "bob-cli",
+];
+
+fn bind_vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-bind-{tag}"));
+    write_note(vault.path(), "work.md", WORK);
+    vault
+}
+
+fn task_command(vault: &Path, args: &[&str]) -> std::process::Output {
+    let home = vault.join(".home");
+    fs::create_dir_all(&home).expect("home");
+    let mut command = bob_command();
+    command
+        .arg("task")
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("HOME", home)
+        .env("BOB_NOW", "2026-12-14 19:30")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"))
+        .env("BOB_VAULT_SYNC_STATE_FILE", vault.join(".vault-sync.json"))
+        .env("XDG_STATE_HOME", vault.join(".state"));
+    command.output().expect("run bob task")
+}
+
+#[test]
+fn bind_writes_the_task_line_once_and_replays_byte_identically() {
+    let vault = bind_vault("write");
+    let mut args = BIND_ARGS.to_vec();
+    args.extend(["-f", "json"]);
+    let output = agents(vault.path(), &args);
+    assert_success(&output);
+    let payload = json(&output);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["schema_version"], 1);
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["path"], "work.md");
+    assert_eq!(payload["task"], "work.md#^gkeep-images");
+    assert_eq!(payload["line"], 7);
+    assert_eq!(payload["block_id"], "gkeep-images");
+    assert_eq!(payload["block_id_minted"], false);
+    assert_eq!(payload["task_link"], "[[work#^gkeep-images]]");
+    assert_eq!(payload["lane_before"], "ready");
+    assert_eq!(payload["lane"], "in_progress");
+    assert_eq!(payload["lane_raised"], true);
+    assert_eq!(payload["link"], "[[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]");
+    assert_eq!(payload["consumed_tags"], serde_json::json!(["#agent"]));
+    assert!(payload["replaced"].is_null());
+    assert_eq!(
+        payload["work_log"],
+        "*2026-12-14 19:05* — 🤖 bob-cli-k3 picked up on athena"
+    );
+    assert_eq!(payload["note_created"], true);
+    let agent_note = &payload["agent_note"];
+    assert_eq!(agent_note["stem"], "bob-cli-k3");
+    assert_eq!(agent_note["path"], "agents/2026/bob-cli-k3.md");
+    assert_eq!(agent_note["agent"], "bob-cli-k3");
+    assert_eq!(agent_note["run"], "run-7f3a");
+    assert_eq!(agent_note["state"], "running");
+    assert_eq!(agent_note["origin"], "bind");
+    assert_eq!(agent_note["mode"], "direct");
+    assert_eq!(agent_note["host"], "athena");
+    assert_eq!(agent_note["model"], "opus");
+    assert_eq!(agent_note["project"], "bob-cli");
+    assert_eq!(agent_note["parent"], "[[work]]");
+    assert_eq!(agent_note["task"], "[[work#^gkeep-images]]");
+    let work = fs::read_to_string(vault.path().join("work.md")).expect("work");
+    assert_eq!(work, BOUND);
+    let note = read(vault.path());
+
+    // The bound task's digest is the one `requests -t` reports.
+    let request = agents(
+        vault.path(),
+        &["requests", "-t", "work:gkeep-images", "-f", "json"],
+    );
+    assert_success(&request);
+    assert_eq!(json(&request)["request"]["digest"], payload["digest"]);
+
+    // Replaying the same bind is a byte-identical no-op.
+    let replay = agents(vault.path(), &args);
+    assert_success(&replay);
+    let replayed = json(&replay);
+    assert_eq!(replayed["changed"], false);
+    assert_eq!(replayed["note_created"], false);
+    assert!(replayed["work_log"].is_null());
+    assert_eq!(replayed["agent_note"]["stem"], "bob-cli-k3");
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        BOUND
+    );
+    assert_eq!(read(vault.path()), note);
+
+    // The new note is a normal agent note, and updates never touch the line.
+    let show =
+        agents(vault.path(), &["show", "-a", "bob-cli-k3", "-f", "json"]);
+    assert_success(&show);
+    let shown = json(&show);
+    assert_eq!(shown["agent_note"]["state"], "running");
+    assert_eq!(shown["agent_note"]["origin"], "bind");
+    assert_eq!(shown["agent_note"]["task"], "[[work#^gkeep-images]]");
+    let update = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "review",
+        ],
+    );
+    assert_success(&update);
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        BOUND
+    );
+
+    let text = agents(vault.path(), BIND_ARGS);
+    assert_success(&text);
+    assert!(
+        stdout(&text).contains("already links 🤖 bob-cli-k3"),
+        "{}",
+        format_output(&text)
+    );
+}
+
+#[test]
+fn bind_refuses_a_stale_digest_and_a_closed_task_without_writing() {
+    let vault = bind_vault("refuse");
+    let mut args = BIND_ARGS.to_vec();
+    args.extend(["-e", "000000000000", "-f", "json"]);
+    let output = agents(vault.path(), &args);
+    assert_eq!(output.status.code(), Some(3), "{}", format_output(&output));
+    let payload = json(&output);
+    assert_eq!(payload["ok"], false);
+    assert_eq!(payload["error"]["code"], "digest_mismatch");
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        WORK
+    );
+    assert!(!vault.path().join("agents").exists());
+
+    write_note(
+        vault.path(),
+        "done.md",
+        "- [x] #task Already done #agent ^finished\n",
+    );
+    let closed = agents(
+        vault.path(),
+        &["bind", "-t", "done:finished", "-a", "k3", "-f", "json"],
+    );
+    assert_eq!(closed.status.code(), Some(2), "{}", format_output(&closed));
+    assert_eq!(json(&closed)["error"]["code"], "task_closed");
+    assert!(!vault.path().join("agents").exists());
+
+    let missing =
+        agents(vault.path(), &["bind", "-t", "work:nope", "-a", "k3"]);
+    assert_eq!(
+        missing.status.code(),
+        Some(2),
+        "{}",
+        format_output(&missing)
+    );
+    assert!(stderr(&missing).contains("no task with block ID ^nope"));
+}
+
+#[test]
+fn the_bound_link_survives_move_merge_and_split() {
+    let vault = bind_vault("move");
+    write_note(
+        vault.path(),
+        "dest.md",
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n",
+    );
+    assert_success(&agents(vault.path(), BIND_ARGS));
+    let link = "[[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]";
+
+    let moved = task_command(
+        vault.path(),
+        &["move", "-f", "json", "work", "dest", "-b", "gkeep-images"],
+    );
+    assert_success(&moved);
+    let dest = fs::read_to_string(vault.path().join("dest.md")).expect("dest");
+    assert!(
+        dest.contains(&format!(
+            "- [/] #task Fix images from Google Keep! {link} ^gkeep-images"
+        )),
+        "{dest}"
+    );
+    assert!(
+        dest.contains("— 🤖 bob-cli-k3 picked up on athena"),
+        "{dest}"
+    );
+    let note = read(vault.path());
+    assert!(note.contains("[[dest#^gkeep-images]]"), "{note}");
+    // A replay at the new home finds the link and changes nothing.
+    let replay = agents(
+        vault.path(),
+        &[
+            "bind",
+            "-t",
+            "dest:gkeep-images",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&replay);
+    assert_eq!(json(&replay)["changed"], false);
+
+    // Merging another task into the bound one keeps the bound line.
+    write_note(
+        vault.path(),
+        "inbox.md",
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n- [ ] #task Bench task ^bench\n",
+    );
+    let merged = task_command(
+        vault.path(),
+        &["merge", "-o", "-i", "dest:gkeep-images", "inbox:bench"],
+    );
+    assert_success(&merged);
+    let dest = fs::read_to_string(vault.path().join("dest.md")).expect("dest");
+    assert!(
+        dest.contains(&format!("Google Keep! {link} ^gkeep-images")),
+        "{dest}"
+    );
+    assert!(dest.contains("Bench task"), "{dest}");
+
+    // Splitting the bound task's note out into a task keeps the bound line.
+    let split = task_command(
+        vault.path(),
+        &[
+            "split",
+            "-o",
+            "dest:gkeep-images",
+            "-m",
+            "image should be rendered",
+        ],
+    );
+    assert_success(&split);
+    let dest = fs::read_to_string(vault.path().join("dest.md")).expect("dest");
+    assert!(
+        dest.contains(&format!("Google Keep! {link} ^gkeep-images")),
+        "{dest}"
+    );
+    assert_eq!(dest.matches(link).count(), 1, "{dest}");
+}
+
+#[test]
+fn bind_help_lists_options_alphabetically_with_short_aliases() {
+    let output = agents(Path::new("/nonexistent"), &["bind", "--help"]);
+    assert_success(&output);
+    let help = stdout(&output);
+    let expected = [
+        "-a, --agent",
+        "-b, --bob-dir",
+        "-e, --expect",
+        "-f, --format",
+        "-h, --help",
+        "-H, --host",
+        "-m, --mode",
+        "-M, --model",
+        "-p, --project",
+        "-r, --run",
+        "-t, --task",
+    ];
+    let mut previous = 0;
+    for option in expected {
+        let position = help
+            .find(option)
+            .unwrap_or_else(|| panic!("missing {option}:\n{help}"));
+        assert!(position >= previous, "options out of order:\n{help}");
+        previous = position;
+    }
+    assert!(help.contains("Exit codes:"), "{help}");
+    assert!(help.contains("3  --expect"), "{help}");
+}

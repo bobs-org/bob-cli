@@ -174,6 +174,14 @@ pub(crate) const ALIASES: &[Alias] = &[
 
 const AGENTS_MEMBERS: &[Member] = &[
     Member {
+        name: "bind",
+        about: "Bind an agent run to its task: one guarded task-line write",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsBind,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List agent notes with state, task, project, and run (default)",
         leaf: Leaf {
@@ -212,6 +220,7 @@ Bare `bob agents` runs the read-only list.
 
 Examples:
   bob agents                     List agent notes, newest state change first
+  bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents list -f json        Print the agent-note list as JSON
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
@@ -1373,13 +1382,13 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "agents",
-        about: "List agent requests; list, show, and update agent notes",
+        about: "Bind agents; list requests; list, show, and update agent notes",
         section: Section::TasksAndProjects,
         target: Target::Group(Group {
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. bind is the one task-line writer: it links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",
@@ -3056,6 +3065,7 @@ mod tests {
 
         let expected = [
             NativeCommand::Prose,
+            NativeCommand::AgentsBind,
             NativeCommand::AgentsList,
             NativeCommand::AgentsRequests,
             NativeCommand::AgentsShow,

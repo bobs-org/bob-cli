@@ -1040,6 +1040,8 @@ pub(crate) fn suggest_ids_with_used(
     used: &HashSet<&str>,
 ) -> Vec<String> {
     let mut candidates: Vec<String> = Vec::new();
+    // An agent link names who works the task, never what it is.
+    let body = &crate::native::agents::links::strip_agent_links(body);
 
     let prose = content_words(&prose_text(&reduce_wikilinks(body)));
     let three = if prose.is_empty() {

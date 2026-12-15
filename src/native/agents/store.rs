@@ -80,7 +80,6 @@ impl AgentsVault {
     }
 
     /// The vault-relative path a note with `stem` takes in `year`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn relative_for(&self, year: i32, stem: &str) -> String {
         format!("{}/{year:04}/{stem}.md", self.folder)
     }
@@ -285,7 +284,7 @@ pub(crate) fn clock_now() -> Clock {
     clock_at(bob_env::current_datetime())
 }
 
-fn clock_at(local: NaiveDateTime) -> Clock {
+pub(crate) fn clock_at(local: NaiveDateTime) -> Clock {
     let minute = local.format("%Y-%m-%d %H:%M").to_string();
     let format = "%Y-%m-%dT%H:%M:%S%:z";
     let instant = match bob_env::configured_timezone() {

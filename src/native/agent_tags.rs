@@ -91,6 +91,18 @@ fn tag_at_token_start(token: &str) -> Option<&'static AgentRequestTag> {
 /// whitespace or closing punctuation on the right, and code spans and
 /// Markdown links ignored.
 pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
+    line_tag_spans(line)
+        .into_iter()
+        .map(|(_, _, entry)| entry)
+        .collect()
+}
+
+/// [`line_tags`] with each tag's byte span (`#` through the tag's last
+/// character, closing punctuation excluded), in line order. `bob agents
+/// bind` uses the spans to consume the family from a task line.
+pub(crate) fn line_tag_spans(
+    line: &str,
+) -> Vec<(usize, usize, &'static AgentRequestTag)> {
     let masked = mask_code_and_markdown_links(line);
     let mut found = Vec::new();
     let mut index = 0;
@@ -106,7 +118,7 @@ pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
         if left_ok
             && let Some(entry) = tag_at_token_start(&masked[start..token_end])
         {
-            found.push(entry);
+            found.push((start, start + entry.tag.len(), entry));
         }
         index = start + 1;
     }

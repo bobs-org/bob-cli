@@ -158,7 +158,6 @@ impl AgentMode {
         }
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn parse(text: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
@@ -166,14 +165,13 @@ impl AgentMode {
     }
 }
 
-/// Which writer created the note. `bob agents bind` is the first writer;
-/// tests are the only constructor until it lands.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Which writer created the note. `bob agents bind` is the first writer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AgentOrigin {
     /// A launch gesture bound the agent to its task (`bob agents bind`).
     Bind,
     /// The dispatch loop claimed a tagged request (a later epic).
+    #[cfg_attr(not(test), allow(dead_code))]
     Dispatch,
 }
 
