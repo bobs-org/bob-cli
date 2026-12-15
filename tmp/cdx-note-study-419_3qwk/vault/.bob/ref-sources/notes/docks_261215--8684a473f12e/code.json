@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "captured_at": "2026-12-15T14:43:09Z",
+  "route": "note_snapshot",
+  "source": {
+    "sha256": "8684a473f12eee2c5d16b97efea2e7ff55fcacde6ba83850b01b6798b9738ff3",
+    "bytes": 1354,
+    "origin": "/home/bryan/.local/state/sase/workspaces/bobs-org/bob-cli/bob-cli_12/tmp/cdx-note-study-419_3qwk/vault/docks.md",
+    "source_note": "docks",
+    "source_note_sha256": "02e040365f674d88b8851b14781b5f23873fea3c24d578082e20a1a1d9068aec"
+  },
+  "pdf": {
+    "path": "lib/notes/docks_261215.pdf",
+    "sha256": "8346a0027b7264c7e0deae6bf5a17297e0d00e292f680284b84c112ea3740eb5"
+  },
+  "renderer": {
+    "bob": "0.9.1",
+    "pandoc": "pandoc 3.1.11.1"
+  },
+  "blocks": [],
+  "links": [
+    {
+      "n": 1,
+      "url": "obsidian://open?vault=vault&file=docks%2Fnorth.md",
+      "text": "↗",
+      "autolink": false,
+      "context": " ",
+      "section": {
+        "title": "Pier north",
+        "number": null
+      },
+      "page": 1,
+      "page_source": "anchor"
+    },
+    {
+      "n": 2,
+      "url": "obsidian://open?vault=vault&file=docks%2Fsouth.md",
+      "text": "↗",
+      "autolink": false,
+      "context": " ",
+      "section": {
+        "title": "Pier south",
+        "number": null
+      },
+      "page": 1,
+      "page_source": "anchor"
+    }
+  ]
+}

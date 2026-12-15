@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "captured_at": "2026-12-15T14:43:23Z",
+  "route": "note_snapshot",
+  "source": {
+    "sha256": "27ed2c27ed158f25b7ca67099d832e526b30c1e18ba961e6f7e871cccc8d259a",
+    "bytes": 345,
+    "origin": "/home/bryan/.local/state/sase/workspaces/bobs-org/bob-cli/bob-cli_12/tmp/cdx-note-study-419_3qwk/vault/draft.md",
+    "source_note": "draft",
+    "source_note_sha256": "ccc2480f83f5476dda75ef0277c7d08b5352094f23bcc39e0bc929beeb9f3674"
+  },
+  "pdf": {
+    "path": "lib/notes/draft_261215.pdf",
+    "sha256": "96f6e217c39f4b73d4710ee55a0e97599a8806ad9827b69174da8948ff63fc3f"
+  },
+  "renderer": {
+    "bob": "0.9.1",
+    "pandoc": "pandoc 3.1.11.1"
+  },
+  "blocks": [],
+  "links": []
+}
