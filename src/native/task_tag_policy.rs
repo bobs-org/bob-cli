@@ -175,8 +175,8 @@ pub(crate) fn line_conflict(
                     Some(duplicate(token, tag, clock_tags::ON_TAG))
                 }
                 // The other clock tag, or both (`#on` wins the vault read).
-                _ => Some(TagLineConflict {
-                    message: clock_conflict_error(token, tag),
+                line => Some(TagLineConflict {
+                    message: clock_conflict_error(token, tag, &line),
                     code: crate::native::capture_language::TAG_CONFLICT_CODE,
                 }),
             }
@@ -212,18 +212,32 @@ fn duplicate(token: &str, tag: &TaskTagEntry, found: &str) -> TagLineConflict {
     }
 }
 
-fn clock_conflict_error(token: &str, tag: &TaskTagEntry) -> String {
+/// Clock-group conflict copy. It names the off spelling the line typed
+/// (a deprecated `#untracked` stays `#untracked`), the way the duplicate
+/// copy does.
+fn clock_conflict_error(
+    token: &str,
+    tag: &TaskTagEntry,
+    line: &clock_tags::ClockTag,
+) -> String {
     if tag.name == OFF {
-        format!(
+        return format!(
             "`{token}` makes this task off-clock, but `{}` keeps it on the clock — keep one",
             clock_tags::ON_TAG
-        )
-    } else {
-        format!(
-            "`{token}` keeps this task on the clock, but `{}` makes it off-clock — keep one",
-            clock_tags::OFF_TAG
-        )
+        );
     }
+    let found = match line {
+        clock_tags::ClockTag::Off { deprecated }
+        | clock_tags::ClockTag::Conflict { deprecated } => deprecated
+            .first()
+            .map_or(clock_tags::OFF_TAG, String::as_str),
+        clock_tags::ClockTag::None | clock_tags::ClockTag::On => {
+            clock_tags::OFF_TAG
+        }
+    };
+    format!(
+        "`{token}` keeps this task on the clock, but `{found}` makes it off-clock — keep one"
+    )
 }
 
 fn refuse_shape(
@@ -463,9 +477,18 @@ mod tests {
         assert_eq!(conflict(off, "Fix it #on #off"), on_conflict);
         assert_eq!(conflict(off, "Fix it `#on`"), None);
         assert_eq!(
-            line_conflict("%o:on", on, "Fix it #untracked"),
+            line_conflict("%o:on", on, "Fix it #off"),
             Some(TagLineConflict {
                 message: "`%o:on` keeps this task on the clock, but `#off` makes it off-clock — keep one".to_string(),
+                code: TAG_CONFLICT_CODE,
+            })
+        );
+        // A deprecated off spelling is named as typed, like the duplicate
+        // copy names it.
+        assert_eq!(
+            line_conflict("%o:on", on, "Fix it #untracked"),
+            Some(TagLineConflict {
+                message: "`%o:on` keeps this task on the clock, but `#untracked` makes it off-clock — keep one".to_string(),
                 code: TAG_CONFLICT_CODE,
             })
         );
