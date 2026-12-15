@@ -7,6 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use chrono::NaiveDateTime;
 use clap::{Arg, ArgAction, ArgGroup, Command as ClapCommand};
 use serde_json::{json, Value};
 
@@ -167,6 +168,9 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             &task_settings,
         );
     }
+    // One gesture clock per run: every new task's `created` date and its
+    // `created_at` minute come from this sample, retries included.
+    let now = bob_env::current_datetime();
     if dry_run {
         let scan = match scan_vault(&report.vault) {
             Ok(scan) => scan,
@@ -194,7 +198,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         match plan_task_split(
             &scan.snapshot,
             &request,
-            &bob_env::current_datetime().date().to_string(),
+            &now.date().to_string(),
+            Some(now),
             &split_settings,
             &task_settings,
         ) {
@@ -212,6 +217,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         owner_ref,
         selection,
         retry,
+        now,
         &split_settings,
         &task_settings,
     )
@@ -357,6 +363,7 @@ fn execute_live(
     owner: OwnerRef,
     selection: SplitSelection,
     retry: u64,
+    now: NaiveDateTime,
     settings: &SplitSettings,
     task_settings: &note_tasks::NoteTaskSettings,
 ) -> i32 {
@@ -424,7 +431,8 @@ fn execute_live(
         let plan = match plan_task_split(
             &scan.snapshot,
             &request,
-            &bob_env::current_datetime().date().to_string(),
+            &now.date().to_string(),
+            Some(now),
             settings,
             task_settings,
         ) {

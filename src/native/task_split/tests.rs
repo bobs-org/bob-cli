@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::plan::{
     plan_task_split, SplitRequest, SplitSelection, SplitSettings,
 };
-use crate::native::{note_tasks, task_move::VaultSnapshot};
+use crate::native::{note_tasks, task_fields, task_move::VaultSnapshot};
 
 #[test]
 fn split_conformance_vectors_match_byte_for_byte() {
@@ -52,6 +52,10 @@ fn split_conformance_vectors_match_byte_for_byte() {
             &snapshot,
             &request,
             input["today"].as_str().unwrap(),
+            input.get("now").and_then(Value::as_str).map(|now| {
+                task_fields::parse_strict_local_minute(now)
+                    .unwrap_or_else(|| panic!("{id}: invalid now {now}"))
+            }),
             &settings,
             &task_settings,
         );
@@ -165,6 +169,7 @@ fn split_refuses_a_stamped_link_only_note_as_a_stub() {
             selection: SplitSelection::Cursor { line: 2 },
         },
         "2026-11-19",
+        None,
         &settings(),
         &task_settings(),
     )
@@ -192,6 +197,7 @@ fn split_refuses_a_gmail_wire_as_a_managed_line() {
             selection: SplitSelection::Cursor { line: 2 },
         },
         "2026-11-19",
+        None,
         &settings(),
         &task_settings(),
     )
@@ -253,6 +259,7 @@ fn split(
             selection,
         },
         "2026-11-19",
+        None,
         &settings(),
         &task_settings(),
     )
@@ -538,6 +545,7 @@ fn carry(
         1,
         target,
         "2026-11-21",
+        None,
         &settings(),
         &task_settings(),
     )
@@ -589,6 +597,53 @@ fn carry_req_by_row_key_moves_the_branch_and_maps_descendants() {
         .map(|line_move| (line_move.from, line_move.to))
         .collect();
     assert_eq!(moves, vec![(4, 8), (5, 10)]);
+}
+
+#[test]
+fn carry_req_stamps_the_new_task_with_the_gesture_minute() {
+    // A carried req becomes a real task: its new `#task` line is a birth
+    // and carries the gesture's minute; the owner, the stub, and the
+    // moved branch never gain one. A minute on another day than the
+    // `created` date the same write emits stays date-only.
+    let key = crate::native::task_reqs::req_row_key(
+        "db.md#^export",
+        &[1, 1],
+        "Handles Windows files",
+    );
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        CARRY_OWNER.to_string(),
+    )]);
+    let run = |birth: &str| {
+        super::carry::carry_req(
+            &snapshot,
+            &PathBuf::from("db.md"),
+            1,
+            super::carry::ReqRef::RowKey(&key),
+            "2026-11-21",
+            task_fields::parse_strict_local_minute(birth),
+            &settings(),
+            &task_settings(),
+        )
+        .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message))
+    };
+    let unstamped = carry(CARRY_OWNER, super::carry::ReqRef::RowKey(&key))
+        .expect("date-only carry");
+    let date_only = &unstamped.plan.postimages[&PathBuf::from("db.md")];
+    let stamped = run("2026-11-21T19:15");
+    assert_eq!(
+        stamped.plan.postimages[&PathBuf::from("db.md")],
+        date_only.replace(
+            "[created:: 2026-11-21] ^handles-windows",
+            "[created_at:: 2026-11-21T19:15] [created:: 2026-11-21] ^handles-windows",
+        )
+    );
+    assert_eq!(stamped.moves, unstamped.moves);
+    let other_day = run("2026-11-20T23:59");
+    assert_eq!(
+        &other_day.plan.postimages[&PathBuf::from("db.md")],
+        date_only
+    );
 }
 
 #[test]

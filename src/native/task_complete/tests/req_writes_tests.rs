@@ -107,6 +107,7 @@ fn writes_depth_one_carry_moves_branch_and_reports_receipt() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -142,6 +143,58 @@ fn writes_depth_one_carry_moves_branch_and_reports_receipt() {
 }
 
 #[test]
+fn writes_carry_births_the_task_at_the_close_card_minute() {
+    // The Close Card's one clock: the carried task's `created` date and
+    // its `created_at` minute come from the same gesture as the Cancel
+    // Log stamp. Nothing else in the note gains a companion.
+    let base = case("RV1");
+    let (owners, snapshot) = snapshot_for(&base);
+    let (_, groups) = collect_case(&base, &task_settings());
+    let key = row_key_for(&groups, "1.2");
+    let selection = resolve(
+        &owners,
+        vec![ReqVerdictRequest {
+            selector: key,
+            verdict: ReqVerdict::Carry,
+            reason: None,
+        }],
+    );
+    let plan = |birth| {
+        plan_req_writes(
+            &snapshot,
+            &owners,
+            &selection,
+            "2026-11-22",
+            birth,
+            date(),
+            "2026-11-22 14:32",
+            &split_settings(),
+            &task_settings(),
+        )
+        .expect("carry plans")
+    };
+    let date_only = plan(None);
+    let stamped = plan(date().and_hms_opt(14, 32, 0));
+    let block_id = &stamped.outcomes[0]
+        .carried
+        .as_ref()
+        .expect("carried task")
+        .block_id;
+    let path = PathBuf::from("Tasks.md");
+    let needle = format!("[created:: 2026-11-22] ^{block_id}");
+    assert_eq!(date_only.postimages[&path].matches(&needle).count(), 1);
+    assert_eq!(
+        stamped.postimages[&path],
+        date_only.postimages[&path].replace(
+            &needle,
+            &format!("[created_at:: 2026-11-22T14:32] {needle}"),
+        )
+    );
+    assert_eq!(stamped.postimages[&path].matches("created_at").count(), 1);
+    assert_eq!(stamped.outcomes, date_only.outcomes);
+}
+
+#[test]
 fn writes_nested_leaf_carry_maps_no_descendant_moves() {
     let base = case("RV1");
     let (owners, snapshot) = snapshot_for(&base);
@@ -160,6 +213,7 @@ fn writes_nested_leaf_carry_maps_no_descendant_moves() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -195,6 +249,7 @@ fn writes_branch_carry_covers_descendants_without_met_double_count() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -235,6 +290,7 @@ fn writes_disjoint_mixed_carry_and_drop_are_atomic() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -284,6 +340,7 @@ fn writes_drop_with_optional_cancel_log() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -311,6 +368,7 @@ fn writes_drop_with_optional_cancel_log() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -339,6 +397,7 @@ fn writes_met_only_changes_no_bytes() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -401,6 +460,7 @@ fn writes_notes_with_child_reqs_file_notes_into_new_task() {
         &[owner],
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -455,6 +515,7 @@ fn writes_anchor_reuse_keeps_existing_block_id() {
         &[owner],
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -501,6 +562,7 @@ fn writes_stale_replay_after_edit_refuses_without_partial_bytes() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -535,6 +597,7 @@ fn writes_missing_destination_file_refuses_as_stale() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -563,6 +626,7 @@ fn writes_carry_pulled_marks_pulled_receipt() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -678,6 +742,7 @@ fn writes_vectors_match_pinned_bytes() {
             &owners,
             &selection,
             today,
+            None,
             date(),
             stamp,
             &split_settings(),
@@ -808,6 +873,7 @@ fn writes_run_on_the_post_close_snapshot_under_a_done_owner() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -819,6 +885,7 @@ fn writes_run_on_the_post_close_snapshot_under_a_done_owner() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),
@@ -879,6 +946,7 @@ fn writes_never_take_a_same_path_req_of_another_owner_in_the_note() {
         &owners,
         &selection,
         "2026-11-22",
+        None,
         date(),
         "2026-11-22 14:32",
         &split_settings(),

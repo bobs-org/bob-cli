@@ -146,6 +146,7 @@ impl Scenario {
             &self.owners,
             selection,
             TODAY,
+            None,
             date(),
             "2026-11-22 14:32",
             &split_settings(),

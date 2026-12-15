@@ -10,6 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveDateTime;
 use serde::Serialize;
 
 use super::plan::{
@@ -357,13 +358,19 @@ pub(crate) struct CarryOutcome {
 /// `owner_path` into its own task. Refuses exactly as `bob task split`
 /// does, plus `not_a_req` when the named line is no requirement and
 /// `split_stale_ref` when the row key or digest no longer matches.
+///
+/// `birth` is the carrying gesture's clock (the Close Card's): the new
+/// task is a birth, so `Some` stamps it with that minute exactly as
+/// [`plan_task_split`] does.
 #[cfg_attr(not(test), allow(dead_code))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn carry_req(
     snapshot: &VaultSnapshot,
     owner_path: &Path,
     owner_line: usize,
     target: ReqRef<'_>,
     today: &str,
+    birth: Option<NaiveDateTime>,
     settings: &SplitSettings,
     task_settings: &NoteTaskSettings,
 ) -> Result<CarryOutcome, SplitError> {
@@ -378,8 +385,14 @@ pub(crate) fn carry_req(
         owner_line,
         selection,
     };
-    let plan =
-        plan_task_split(snapshot, &request, today, settings, task_settings)?;
+    let plan = plan_task_split(
+        snapshot,
+        &request,
+        today,
+        birth,
+        settings,
+        task_settings,
+    )?;
     let task = plan.tasks.first().cloned().ok_or_else(|| {
         refusal("split_no_selection", "no splittable bullets selected")
     })?;

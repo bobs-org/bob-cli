@@ -3340,6 +3340,279 @@
           "path": "dev.md"
         }
       }
+    },
+    {
+      "id": "SP70",
+      "title": "cursor split stamps the new task with the gesture minute",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Ping Alice about the cutover window\n  - Write the rollback runbook\n    - include pg_dump timing\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "now": "2026-11-03T19:15",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n  - Write the rollback runbook\n    - include pg_dump timing\n- [ ] #task Ping Alice about the cutover window [created_at:: 2026-11-03T19:15] [created:: 2026-11-03] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice-about",
+            "title": "Ping Alice about the cutover window",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 5
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice about the cutover window"
+      }
+    },
+    {
+      "id": "SP71",
+      "title": "count split stamps every new task with the same minute",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Ping Alice about the cutover window\n  - Write the rollback runbook\n    - include pg_dump timing\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "count",
+          "line": 2,
+          "count": 2
+        },
+        "today": "2026-11-03",
+        "now": "2026-11-03T19:15",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n  - [[#^write-rollback|Write the rollback runbook]]\n- [ ] #task Ping Alice about the cutover window [created_at:: 2026-11-03T19:15] [created:: 2026-11-03] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n- [ ] #task Write the rollback runbook [created_at:: 2026-11-03T19:15] [created:: 2026-11-03] ^write-rollback\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n  - include pg_dump timing\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice-about",
+            "title": "Ping Alice about the cutover window",
+            "anchor_reused": false,
+            "child_lines": 0
+          },
+          {
+            "path": "db.md",
+            "block_id": "write-rollback",
+            "title": "Write the rollback runbook",
+            "anchor_reused": false,
+            "child_lines": 1
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 2 notes into tasks · ◯ Ping Alice about the cutover window · ◯ Write the rollback runbook"
+      }
+    },
+    {
+      "id": "SP72",
+      "title": "a carried requirement branch is born with the gesture minute",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - ⛓️ **DEPENDS ON:** [[#^parser]]\n  - [ ] Handles supported inputs\n    - Fixture: inputs.zip\n    - [ ] Handles Windows files\n      - [ ] Preserves CRLF\n      - Fixture: windows.csv\n    - [ ] Handles empty input\n  - [ ] Benchmarks within 5% of v1\n- [ ] #task Write the parser [created:: 2026-10-19] ^parser\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-11-03",
+        "now": "2026-11-03T08:05",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - ⛓️ **DEPENDS ON:** [[#^parser]]\n  - [>] [[#^handles-supported|Handles supported inputs]]\n  - [ ] Benchmarks within 5% of v1\n- [ ] #task Handles supported inputs [created_at:: 2026-11-03T08:05] [created:: 2026-11-03] ^handles-supported\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n  - [ ] Handles Windows files\n    - [ ] Preserves CRLF\n    - Fixture: windows.csv\n  - [ ] Handles empty input\n  - **Notes**\n    - Fixture: inputs.zip\n- [ ] #task Write the parser [created:: 2026-10-19] ^parser\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "handles-supported",
+            "title": "Handles supported inputs",
+            "anchor_reused": false,
+            "child_lines": 5,
+            "req_depth": 1,
+            "moves": [
+              {
+                "from": 4,
+                "to": 12
+              },
+              {
+                "from": 5,
+                "to": 7
+              },
+              {
+                "from": 6,
+                "to": 8
+              },
+              {
+                "from": 7,
+                "to": 9
+              },
+              {
+                "from": 8,
+                "to": 10
+              }
+            ]
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [>] [[#^handles-supported|Handles supported inputs]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 5
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Handles supported inputs",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP73",
+      "title": "section bullets routed to ## Tasks are born with the gesture minute",
+      "input": {
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- Try logical replication\n- Check replication lag on staging\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n"
+        },
+        "owner": {
+          "path": "dev.md",
+          "line": 3
+        },
+        "selection": {
+          "kind": "section",
+          "title": "Future Work"
+        },
+        "today": "2026-11-03",
+        "now": "2026-11-03T23:59",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- [[#^try-logical|Try logical replication]]\n- [[#^replication-lag|Check replication lag on staging]]\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n- [ ] #task Try logical replication [created_at:: 2026-11-03T23:59] [created:: 2026-11-03] ^try-logical\n- [ ] #task Check replication lag on staging [created_at:: 2026-11-03T23:59] [created:: 2026-11-03] ^replication-lag\n"
+        },
+        "tasks": [
+          {
+            "path": "dev.md",
+            "block_id": "try-logical",
+            "title": "Try logical replication",
+            "anchor_reused": false,
+            "child_lines": 0
+          },
+          {
+            "path": "dev.md",
+            "block_id": "replication-lag",
+            "title": "Check replication lag on staging",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "cursor": {
+          "path": "dev.md",
+          "line": 9
+        },
+        "notice": "✂ Split 2 notes into tasks · ◯ Try logical replication · ◯ Check replication lag on staging",
+        "placement": {
+          "kind": "tasks_section",
+          "path": "dev.md"
+        }
+      }
+    },
+    {
+      "id": "SP74",
+      "title": "a gesture minute on another day than today writes no companion",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Ping Alice about the cutover window\n  - Write the rollback runbook\n    - include pg_dump timing\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-11-03",
+        "now": "2026-11-02T23:59",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n  - Write the rollback runbook\n    - include pg_dump timing\n- [ ] #task Ping Alice about the cutover window [created:: 2026-11-03] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice-about",
+            "title": "Ping Alice about the cutover window",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 5
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice about the cutover window"
+      }
     }
   ]
 }

@@ -436,13 +436,15 @@ pub(super) fn plan_req_post_pass(
     request: &CaptureRequest,
     items: &[PlannedCaptureItem],
     dependency_ctx: &DependencyContext,
-    today: chrono::NaiveDate,
+    now: chrono::NaiveDateTime,
     day_file: &Path,
     day_relative: &str,
 ) -> Result<
     (Vec<ReqCloseOwner>, ReqWritePlan, Option<ReqCardTarget>),
     CaptureError,
 > {
+    // The draft's one clock: carried tasks are born at its minute.
+    let today = now.date();
     let owners = collect_owners(items);
     let jump = request
         .req_selection
@@ -464,6 +466,7 @@ pub(super) fn plan_req_post_pass(
         &owners,
         selection,
         &today_stamp,
+        Some(now),
         today,
         &dependency_ctx.stamp,
     )?;

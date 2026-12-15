@@ -6,6 +6,7 @@ use std::{
     sync::LazyLock,
 };
 
+use chrono::NaiveDateTime;
 use regex::Regex;
 use serde::Serialize;
 
@@ -29,6 +30,7 @@ use crate::native::{
     periods::note::carry_rewrite_digests,
     task_children::{self, TaskChildKind},
     task_dependencies::dependency_id,
+    task_instants::stamp_birth,
     task_move::{
         transplant::{
             live_block_ids, repair_moved_fragment, repair_owned_postimages,
@@ -208,10 +210,16 @@ struct SelectedOwner {
     block_id: Option<String>,
 }
 
+/// Plan a split. Each new task line is born `[created:: today]`, and
+/// `birth` is the gesture's clock: `Some` stamps every new task with that
+/// one minute through [`stamp_birth`] (docs/task-instants.md §Witness
+/// rule), so a minute on another day than `today` stays date-only; `None`
+/// writes date-only lines.
 pub(crate) fn plan_task_split(
     snapshot: &VaultSnapshot,
     request: &SplitRequest,
     today: &str,
+    birth: Option<NaiveDateTime>,
     settings: &SplitSettings,
     task_settings: &NoteTaskSettings,
 ) -> Result<SplitPlan, SplitError> {
@@ -347,12 +355,15 @@ pub(crate) fn plan_task_split(
             text: stub.trim().to_string(),
         });
 
-        let task_line = format!(
-            "{}- [ ] #task {} [created:: {}] ^{}\n",
-            owner_indent(&source_lines[owner.line]),
-            title,
-            today,
-            id
+        let task_line = stamp_birth(
+            &format!(
+                "{}- [ ] #task {} [created:: {}] ^{}\n",
+                owner_indent(&source_lines[owner.line]),
+                title,
+                today,
+                id
+            ),
+            birth,
         );
         let base_indent = owner_indent(&source_lines[owner.line]);
         let children = rebase_children(

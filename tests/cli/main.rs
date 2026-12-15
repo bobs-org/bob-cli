@@ -66,6 +66,7 @@ mod task_drawer_rename;
 mod task_merge;
 mod task_move;
 mod task_relate;
+mod task_split;
 mod task_status_hooks;
 mod task_tidy;
 mod themes;

@@ -1,7 +1,7 @@
 # Task-split vectors
 
 `vectors.json` is the single source of truth for split-bullet planners in
-bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP69`,
+bob-cli and bob-plugins (`docs/task-split.md` §6). Its cases are `SP1`–`SP74`,
 covering cursor, count, clamped count, line-range, non-contiguous `nth`, and
 `match` selection; anchor reuse; silent owner mint; alias flattening (`|`,
 `]]`, `#`, links, emphasis); 80-character truncation; bold drawers;
@@ -11,9 +11,10 @@ mentions; every refusal code in §5.1; requirement carry
 (`docs/task-requirements.md` §6): `[>]` stubs, whole-branch moves with
 rebased depth, the NOTES rule, move maps, the innermost-candidate rule, and
 the `split_req_excluded` and `split_overlap` refusals; dropping a
-canonical note stamp from a new task's title, alias, and minted ID; and
+canonical note stamp from a new task's title, alias, and minted ID;
 dropping every bracketed inline field (`created`, `created_at`,
-`closed_at`, `fresh`, `by`) the same way.
+`closed_at`, `fresh`, `by`) the same way; and birth minutes from the
+optional `now` input (`docs/task-instants.md` §Witness rule).
 
 bob-plugins copies this file byte-for-byte. A behavior change edits
 bob-cli first; never hand-edit the copy.
@@ -25,6 +26,15 @@ Minted block IDs were computed with the real `mint_block_id`
 probe printout, never by guessing. The alias strings follow §5.2
 (flatten wikilinks/Markdown links, strip emphasis, `|` → `/`, drop `[`/`]`,
 collapse whitespace, truncate at 80 characters on a word boundary with `…`).
+
+## Input schema
+
+Each case's `input` holds `files`, `owner {path, line}`, `selection`,
+`today` (`YYYY-MM-DD`, the `[created:: today]` every new task gets), and
+`settings`. The optional `now` (`YYYY-MM-DDTHH:MM`) is the gesture's birth
+minute: the planner stamps each new task `[created_at:: now]` directly left
+of `[created:: today]` when the resolver accepts it. Absent `now` means no
+minute, so every case without it is date-only.
 
 ## Section contracts
 
@@ -44,6 +54,7 @@ collapse whitespace, truncate at 80 characters on a word boundary with `…`).
 | `SP55` | a count split moves only the notes; the REOPEN LOG subtree and wire stay |
 | `SP56`–`SP61` | a canonical note stamp is dropped from the title, alias, and minted ID for a loose note, a drawer entry with a trailing `^anchor`, a signed lead, a carried requirement, a section bullet, and a note with children |
 | `SP62`–`SP69` | bracketed inline fields are dropped from the title, alias, and minted ID for a loose note (date, spaced datetime, `created_at` companion with children), a drawer entry with mid-text fields and a trailing `^anchor`, an `^anchor` before fields, a carried requirement, and a section bullet; a fields-only bullet refuses as `split_not_splittable` |
+| `SP70`–`SP74` | the optional `now` birth minute: a cursor split, a count split sharing one minute, a carried requirement branch (stub, NOTES, and `moves` unchanged), section bullets routed to `## Tasks`, and a `now` on another day than `today` (no companion) |
 
 ## Selection kinds
 

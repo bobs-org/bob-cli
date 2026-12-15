@@ -204,11 +204,12 @@ fn normal_pull_writes_verifies_commits_and_archives() {
             .any(|name| name.starts_with(".bob/gkeep/imports/")),
         "import history committed: {names:?}"
     );
-    // Byte-exact oldest-first, marker-free (TZ=UTC).
+    // Byte-exact oldest-first, marker-free (TZ=UTC), each task born at
+    // Keep's own minute.
     let pos1 = target.find("Hardware store").unwrap();
     let pos2 = target.find("Call dentist about crown").unwrap();
     assert!(pos1 < pos2, "oldest first:\n{target}");
-    let expected = "---\nkey: value\n---\n- intro bullet one\n- The tasks below are pulled in by the `bob gkeep` command.\n## Tasks\n\n- [ ] #task Hardware store [created::2026-09-26]\n\t- \\[ ] wood screws\n\t- \\[x] sandpaper\n- [ ] #task Call dentist about crown [💡](https://keep.google.com/u/0/#NOTE/note-1 \"Open in Google Keep\") [created::2026-09-27]\n\t- They close at 5 on Fridays\n";
+    let expected = "---\nkey: value\n---\n- intro bullet one\n- The tasks below are pulled in by the `bob gkeep` command.\n## Tasks\n\n- [ ] #task Hardware store [created_at:: 2026-09-26T08:02] [created::2026-09-26]\n\t- \\[ ] wood screws\n\t- \\[x] sandpaper\n- [ ] #task Call dentist about crown [💡](https://keep.google.com/u/0/#NOTE/note-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\t- They close at 5 on Fridays\n";
     assert_eq!(target, expected, "byte-exact target:\n{target}");
 
     // Vault import history carries verified receipts with no intended text.
@@ -344,6 +345,29 @@ fn dry_run_previews_exact_markdown_without_writing_or_archiving() {
         assert!(inserted.contains(preview), "missing {preview} in insert");
     }
     assert!(!preview_lines.is_empty());
+}
+
+#[test]
+fn keep_birth_minute_is_keeps_instant_in_bobs_zone() {
+    // 02:30:45 UTC on the 28th is 22:30 on the 27th in New York: the task
+    // is born on Keep's local day at Keep's minute, never the pull's.
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-birth");
+    let n1 = note("Call dentist")
+        .id("note-1")
+        .created("2026-09-28T02:30:45Z")
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-1", "archived")]));
+
+    let out = run_pull(&env, &fake, &state, &[], &[("TZ", "America/New_York")]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let target = read_target(env.vault());
+    assert!(
+        target.ends_with(
+            "## Tasks\n\n- [ ] #task Call dentist [created_at:: 2026-09-27T22:30] [created::2026-09-27]\n"
+        ),
+        "{target}"
+    );
 }
 
 #[test]

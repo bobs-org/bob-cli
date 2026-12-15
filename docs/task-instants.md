@@ -300,6 +300,16 @@ Writers that emit companions:
   row, and a body that brings its own `created` stay date-only. Gmail-filed
   tasks are reconstructions and stay date-only. See
   [Capture](capture.md#bob-capture).
+- Task Split, the Close Card's requirement carry, and Google Keep imports
+  stamp every task they create. `bob task split` samples one clock per run
+  (retries included) for each new task's `created` and `created_at`, and
+  the Close Card carry uses the capture draft's clock; a minute on another
+  day than that `created` stays date-only (split vectors SP70–SP74). `bob
+  gkeep pull` writes Keep's own creation instant in Bob's day zone, seconds
+  dropped, never the pull's time; a revision carries the same instant, and
+  an instant that does not parse leaves the line date-only. See
+  [Split bullets out into tasks](task-split.md#2-what-it-writes) and
+  [Google Keep](gkeep.md#rendering-and-escaping).
 - bob-plugins birth writers (`created_at`): the `O` open-line task
   (`- [ ] #task  [created_at:: M] [created::D]`, caret after `#task `),
   promote (Ctrl+Shift+] on a bullet, when it adds `created` itself), the

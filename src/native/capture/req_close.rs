@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use super::{
     batch::CaptureBatchPlanner, output::CaptureError,
@@ -38,13 +38,16 @@ use crate::native::{
 /// repair), the pure plan runs, and each returned postimage is staged
 /// through the planner bound to the exact snapshot it was planned from.
 /// Any refusal stages nothing new for this pass, so every vault file keeps
-/// its original bytes.
+/// its original bytes. `birth` is the capture draft's clock, so every
+/// carried task is born with the gesture's minute.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_req_write_pass(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
     owners: &[ReqCloseOwner],
     selection: &ReqVerdictSelection,
     today: &str,
+    birth: Option<NaiveDateTime>,
     date: NaiveDate,
     stamp: &str,
 ) -> Result<ReqWritePlan, CaptureError> {
@@ -66,6 +69,7 @@ pub(super) fn plan_req_write_pass(
             owners,
             selection,
             today,
+            birth,
             date,
             stamp,
             &SplitSettings::default(),
@@ -84,6 +88,7 @@ pub(super) fn plan_req_write_pass(
         owners,
         selection,
         today,
+        birth,
         date,
         stamp,
         &SplitSettings::default(),
@@ -148,6 +153,7 @@ mod tests {
             &owners,
             &selection,
             "2026-11-22",
+            None,
             NaiveDate::from_ymd_opt(2026, 11, 22).expect("date"),
             "2026-11-22 14:32",
         )

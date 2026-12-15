@@ -60,11 +60,18 @@ These are never splittable, and each gets a teaching notice or code:
 - **The new task.** `- [ ] #task <bullet text> [created:: today] ^<id>`,
   which is exactly the line capture writes for a new task with a minted ID.
   It therefore enters the NEW tier.
-  - The Navigation Hotkeys gesture (and the requirement carry) also writes
-    the task's [birth minute](task-instants.md#witness-rule) from its one
-    clock sample: `- [ ] #task <bullet text> [created_at:: M] [created:: today] ^<id>`,
-    kept only when the bob-ledger-tools `taskInstants` resolver reads M
-    back. Without bob-ledger-tools, or with no minute input, the bytes are
+  - A split is a birth, so every new task also carries its
+    [birth minute](task-instants.md#witness-rule) from the gesture's one
+    clock sample, the same sample its `today` comes from:
+    `- [ ] #task <bullet text> [created_at:: M] [created:: today] ^<id>`.
+    Every task one split creates shares that minute. `bob task split`
+    samples its clock once per run, retries included, and the Close Card's
+    requirement carry uses the capture draft's clock. The planner writes M
+    only when the resolver accepts it, so a minute on another day than
+    `today` leaves the line date-only.
+  - The Navigation Hotkeys gesture (and its requirement carry) keeps M
+    only when the bob-ledger-tools `taskInstants` resolver reads it back.
+    Without bob-ledger-tools, or with no minute input, its bytes are
     unchanged.
   - An existing trailing `^anchor` on the bullet **becomes** the task ID, so
     links to it now resolve to a task. Otherwise the ID is minted with
@@ -269,7 +276,9 @@ link, ↻ repair, and ⚠ warning.
 
 `tests/fixtures/task_split/vectors.json` pins both planners byte-for-byte.
 Each case carries `{id, title, input, expect}` where `input` holds
-`{files, owner, selection, today, settings}` and `expect` holds either
+`{files, owner, selection, today, settings}` plus an optional
+`now: "YYYY-MM-DDTHH:MM"`, the gesture's birth minute (absent means no
+minute, so SP1–SP69 are date-only), and `expect` holds either
 `{ok: true, files, tasks, cursor, notice}` or `{ok: false, code, message}`.
 A carried requirement's task adds `req_depth` and `moves`, and cases from
 SP32 on also pin `stubs` and `placement`.
@@ -346,3 +355,8 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP67 | A bullet of only inline fields is refused as `split_not_splittable` |
 | SP68 | A requirement's inline fields drop when it carries |
 | SP69 | A section bullet's `[created::]` and `[by::]` fields drop as it routes |
+| SP70 | `now`: a cursor split writes `[created_at:: now]` directly left of `[created:: today]` |
+| SP71 | `now`: a count split stamps every new task with the same minute |
+| SP72 | `now`: a carried requirement branch is born with the minute; the stub, NOTES, and moves are unchanged |
+| SP73 | `now`: section bullets routed to `## Tasks` are born with the minute |
+| SP74 | `now` on another day than `today` writes no companion |

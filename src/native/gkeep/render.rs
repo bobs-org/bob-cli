@@ -5,6 +5,7 @@
 //! note is normalized and escaped before it reaches the vault. See the
 //! epic plan's Rendering section for the full contract.
 
+use chrono::Timelike;
 use regex::Regex;
 
 use super::model::{Attachment, AttachmentKind, KeepNote};
@@ -102,11 +103,9 @@ where
             encode_source_url(url),
         ));
     }
-    let created = created_date_in(note, tz);
-    // Keep imports pass no birth minute until `split-keep-births` derives
-    // it from Keep's own creation instant.
+    let (created, birth) = created_in(note, tz);
     let task_line =
-        capture::format_task_line(&task_text, &created, None, None, None);
+        capture::format_task_line(&task_text, &created, birth, None, None);
 
     let child_prefix = indent.to_string();
     let grandchild_prefix = format!("{indent}{indent}");
@@ -426,18 +425,32 @@ pub(super) fn is_normalized_blank(text: &str) -> bool {
     normalize_body(text).is_empty()
 }
 
-/// The Keep `created` date in local time as `YYYY-MM-DD`.
-fn created_date_in<Tz: chrono::TimeZone>(note: &KeepNote, tz: &Tz) -> String
+/// Keep's `created` instant in Bob's zone: the `YYYY-MM-DD` date for
+/// `[created::]` and the local minute (seconds dropped) for its
+/// `created_at` companion. Keep is the authoritative witness of its own
+/// notes' births (docs/task-instants.md §Witness rule), so the minute is
+/// Keep's, never the import run's. An instant that does not parse falls
+/// back to today's date with no minute: that date is no witness.
+fn created_in<Tz: chrono::TimeZone>(
+    note: &KeepNote,
+    tz: &Tz,
+) -> (String, Option<chrono::NaiveDateTime>)
 where
     Tz::Offset: std::fmt::Display,
 {
     if let Ok(utc) = note.created.parse::<chrono::DateTime<chrono::Utc>>() {
-        utc.with_timezone(tz).format("%Y-%m-%d").to_string()
+        let local = utc.with_timezone(tz).naive_local();
+        let minute = local
+            .date()
+            .and_hms_opt(local.hour(), local.minute(), 0)
+            .expect("a wall-clock minute is a valid time");
+        (local.format("%Y-%m-%d").to_string(), Some(minute))
     } else {
-        chrono::Utc::now()
+        let today = chrono::Utc::now()
             .with_timezone(tz)
             .format("%Y-%m-%d")
-            .to_string()
+            .to_string();
+        (today, None)
     }
 }
 
@@ -502,7 +515,7 @@ mod tests {
             .starts_with("- [ ] #task Call dentist about crown "));
         assert_eq!(
             block.markdown,
-            "- [ ] #task Call dentist about crown [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Call dentist about crown [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- They close at 5 on Fridays",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
@@ -537,7 +550,7 @@ mod tests {
         assert!(block.markdown.starts_with("- [ ] #task Buy oat milk "));
         assert_eq!(
             block.markdown,
-            "- [ ] #task Buy oat milk [created::2026-09-27]\n\
+            "- [ ] #task Buy oat milk [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- end caps are on sale\n\
              \t- limit two",
         );
@@ -556,7 +569,7 @@ mod tests {
             .starts_with("- [ ] #task Hardware store #8 × 1¼″ 🧰 "));
         assert_eq!(
             block.markdown,
-            "- [ ] #task Hardware store #8 × 1¼″ 🧰 [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Hardware store #8 × 1¼″ 🧰 [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- 木材とネジ — café naïve",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
@@ -573,7 +586,7 @@ mod tests {
         let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Notes [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Notes [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- \\# heading\n\
              \t- \\> quote\n\
              \t- \\1. ordered\n\
@@ -610,7 +623,7 @@ mod tests {
             .starts_with("- [ ] #task Fix \\#task before Friday \\^abc123 "));
         assert_eq!(
             block.markdown,
-            "- [ ] #task Fix \\#task before Friday \\^abc123 [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Fix \\#task before Friday \\^abc123 [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- See [due\\:\\: tomorrow] and (x\\:\\: y) plus 100%&#37; sure",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
@@ -631,7 +644,7 @@ mod tests {
         let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- \\[ ] wood screws\n\
              \t\t- \\[ ] #8 × 1¼″\n\
              \t- \\[x] sandpaper",
@@ -653,7 +666,7 @@ mod tests {
         // The title item stays in the children: it is still unchecked.
         assert_eq!(
             block.markdown,
-            "- [ ] #task peanut butter [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task peanut butter [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- \\[ ] peanut butter\n\
              \t- \\[x] jam",
         );
@@ -786,7 +799,7 @@ mod tests {
         let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Pick up parcel [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Pick up parcel [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- 🏷 errands, weekend",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
@@ -802,7 +815,7 @@ mod tests {
         let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- \\[ ] wood screws\n\
              \t- 📎 1 image stays in Google Keep\n\
              \t\t- RECEIPT\n\
@@ -946,9 +959,63 @@ mod tests {
         let block = render_note_in(&note, "\t", true, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Call dentist · revised [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]",
+            "- [ ] #task Call dentist · revised [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]",
         );
         assert!(!block.markdown.contains("%%gkeep:"));
+    }
+
+    #[test]
+    fn birth_minute_is_keeps_instant_in_bobs_zone() {
+        // 02:30:45 UTC on the 28th is 22:30 on the 27th in New York: the
+        // date and the minute both follow Bob's zone, seconds dropped.
+        let mut note = test_note();
+        note.content.title = "Call dentist".to_string();
+        note.url = None;
+        note.created = "2026-09-28T02:30:45.123Z".to_string();
+
+        let block = render_note_in(
+            &note,
+            "\t",
+            false,
+            &[],
+            None,
+            &chrono_tz::America::New_York,
+        );
+        assert_eq!(
+            block.markdown,
+            "- [ ] #task Call dentist [created_at:: 2026-09-27T22:30] [created::2026-09-27]",
+        );
+        let utc = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
+        assert_eq!(
+            utc.markdown,
+            "- [ ] #task Call dentist [created_at:: 2026-09-28T02:30] [created::2026-09-28]",
+        );
+    }
+
+    #[test]
+    fn unparseable_keep_instant_stays_date_only() {
+        // The fallback date is the import run's, not Keep's: no witness,
+        // so no companion.
+        let mut note = test_note();
+        note.content.title = "Call dentist".to_string();
+        note.url = None;
+        note.created = "yesterday-ish".to_string();
+
+        let line = |date: chrono::DateTime<chrono::Utc>| {
+            format!(
+                "- [ ] #task Call dentist [created::{}]",
+                date.format("%Y-%m-%d")
+            )
+        };
+        // Bracket the render so a UTC midnight cannot flake the date.
+        let before = line(chrono::Utc::now());
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
+        let after = line(chrono::Utc::now());
+        assert!(
+            block.markdown == before || block.markdown == after,
+            "{}",
+            block.markdown
+        );
     }
 
     #[test]
@@ -961,7 +1028,7 @@ mod tests {
         assert!(block.markdown.starts_with("- [ ] #task Call dentist "));
         assert_eq!(
             block.markdown,
-            "- [ ] #task Call dentist [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Call dentist [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \t- They close at 5\n\
              \t- Fridays",
         );
@@ -977,7 +1044,7 @@ mod tests {
         let block = render_note_in(&note, "  ", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
-            "- [ ] #task Call dentist [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
+            "- [ ] #task Call dentist [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created_at:: 2026-09-27T21:14] [created::2026-09-27]\n\
              \x20\x20- They close at 5",
         );
         assert!(!block.markdown.contains("%%gkeep:"));

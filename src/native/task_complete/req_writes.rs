@@ -25,7 +25,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use super::req_close::{copy, ReqCloseOwner};
 use super::req_verdicts::{ReqVerdict, ReqVerdictSelection};
@@ -150,12 +150,17 @@ impl ReqWriteError {
 /// overlap-checked explicit verdicts. Met verdicts write no bytes; carries
 /// run bottom-to-top, then drops, so earlier edits never shift a row that
 /// is still waiting for its own write.
+///
+/// `birth` is the Close Card gesture's clock: a carried req becomes a real
+/// task, so its new `#task` line is a birth (docs/task-instants.md
+/// §Witness rule). `None` keeps carried lines date-only.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_req_writes(
     snapshot: &VaultSnapshot,
     owners: &[ReqCloseOwner],
     selection: &ReqVerdictSelection,
     today: &str,
+    birth: Option<NaiveDateTime>,
     date: NaiveDate,
     stamp: &str,
     split_settings: &SplitSettings,
@@ -236,6 +241,7 @@ pub(crate) fn plan_req_writes(
             owner_line,
             ReqRef::RowKey(resolved.row.key.as_str()),
             today,
+            birth,
             split_settings,
             task_settings,
         )

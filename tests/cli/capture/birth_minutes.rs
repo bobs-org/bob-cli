@@ -445,3 +445,61 @@ fn queued_ref_fallback_carries_the_birth_minute() {
         "{json}"
     );
 }
+
+#[test]
+fn close_card_carry_births_the_task_at_the_draft_minute() {
+    // A carried req becomes a real task, so its new `#task` line is a
+    // birth at the Close Card's one clock: the same draft minute that
+    // dates the close. The owner and the `[>]` stub gain no companion.
+    let f = Fixture::new("bob-cli-birth-carry");
+    f.write(
+        "sase.md",
+        "- [ ] #task Ship parser [id:: ship] ^ship\n\
+         \t- [ ] Handles empty input\n\
+         \t- [ ] Handles unicode\n",
+    );
+    write_file(
+        &f.day,
+        "## Pomodoros\n- [ ] (**0920-0950**) — CAPTURE\n- [ ] () — FIX\n  - [[sase#^ship]]\n",
+    );
+    let output = bob_command()
+        .args(["capture", "-b"])
+        .arg(&f.vault)
+        .args(["-f", "json", "-k", "1", "--", "!sase:ship"])
+        .env("BOB_DAY_FILE", &f.day)
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run capture");
+    assert_success(&output);
+    let json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
+    let carry = json["req_outcomes"]
+        .as_array()
+        .expect("req_outcomes")
+        .iter()
+        .find(|row| row["verdict"] == "carry")
+        .unwrap_or_else(|| panic!("carry outcome: {json}"));
+    let block_id = carry["carried"]["block_id"].as_str().expect("block id");
+
+    let sase = f.read("sase.md");
+    let stamped: Vec<&str> = sase
+        .lines()
+        .filter(|line| line.contains("created_at"))
+        .collect();
+    assert_eq!(
+        stamped,
+        [format!(
+            "- [ ] #task Handles empty input [created_at:: 2026-12-14T19:15] \
+             [created:: 2026-12-14] ^{block_id}"
+        )
+        .as_str()],
+        "{sase}"
+    );
+    assert!(
+        sase.contains(&format!(
+            "\t- [>] [[#^{block_id}|Handles empty input]]\n"
+        )),
+        "{sase}"
+    );
+    f.assert_companions_resolve();
+}

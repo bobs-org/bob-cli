@@ -395,6 +395,7 @@ mod tests {
             &owners,
             selection,
             "2026-11-22",
+            None,
             date(),
             "2026-11-22 14:32",
         )

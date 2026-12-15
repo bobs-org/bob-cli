@@ -337,7 +337,7 @@ exactly as `%c` writes a clipboard image:
 ```markdown
 - [ ] #task Use for "Slop that alters joke"!
       [💡](https://keep.google.com/u/0/#NOTE/example "Open in Google Keep")
-      [created::2026-12-14]
+      [created_at:: 2026-12-14T16:30] [created::2026-12-14]
   - https://www.google.com/search?q=example
   - ![[img/20261214_163012_keep.jpg|400]]
 ```
@@ -645,15 +645,21 @@ escaped. Normalization drops `\r`, turns tabs into a space, removes
 zero-width characters (U+200B–U+200D, U+FEFF), trims each line, and drops
 blank lines. A note whose text is only zero-width characters counts as
 `empty`. The task line comes from `capture::format_task_line` with the Keep
-**created** date in local time; status is always `[ ]`. The note title comes
+**created** date in local time; status is always `[ ]`. Keep is the
+authoritative witness of the note's birth, so the line also carries its
+[birth minute](task-instants.md#witness-rule): Keep's own creation instant
+in Bob's day zone, seconds dropped, never the time of the pull. A revision
+carries the same Keep instant. When Keep's instant does not parse, the date
+falls back to the pull's day and the line stays date-only. The note title comes
 first, else the first non-blank text line (inner whitespace collapsed, one
 leading `- `/`* `/`• ` bullet stripped, then removed from the children), else
 the first list item, else a `Google Keep image note` fallback when attachments
 exist, else an `Untitled Google Keep list (N items)` fallback
 (`1 item` singular). A URL-bearing note gets a linked `💡` immediately after
 the escaped task description, titled `Open in Google Keep`; missing, empty, or
-blank URLs omit the icon. The task's `[created::YYYY-MM-DD]` field remains
-after the icon and is still derived from Keep's local creation date. Children use the target note's indent unit (what
+blank URLs omit the icon. The task's
+`[created_at:: YYYY-MM-DDTHH:MM] [created::YYYY-MM-DD]` pair remains after
+the icon, both derived from Keep's local creation instant. Children use the target note's indent unit (what
 `bob capture` would use); list children nest one level deeper when indented
 or checked. Copied pictures are embeds in Keep's order (see
 [Pictures](#pictures)), and a picture that can never be copied gets a
@@ -682,7 +688,7 @@ child), thematic breaks (`---`/`***`/`___`, spaces allowed), and code fences
 ```markdown
 - [ ] #task Call dentist
       [💡](https://keep.google.com/u/0/#NOTE/example "Open in Google Keep")
-      [created::2026-10-10]
+      [created_at:: 2026-10-10T08:42] [created::2026-10-10]
   - Ask about the crown
 ```
 

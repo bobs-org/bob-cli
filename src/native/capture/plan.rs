@@ -1303,7 +1303,7 @@ fn plan_capture_batch_inner(
             request,
             &items,
             &dependency_ctx,
-            today,
+            now,
             &day_file,
             &day_relative,
         )?;
