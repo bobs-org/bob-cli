@@ -966,6 +966,17 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        ..reads(
+            "agents-list",
+            &["agents", "list"],
+            "Agent notes",
+            &["agents", "list", "agent", "runs", "sase", "delegated"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
         slots: &[("ROOT", "album-root"), ("root", "album-root")],
         ..reads(
             "albums-list",
@@ -1888,6 +1899,16 @@ pub(crate) const ENTRIES: &[Row] = &[
 /// Authored exclusions. Capture-protocol leaves and every `completion`
 /// member are added automatically at assemble time.
 pub(crate) const EXCLUDED: &[Excluded] = &[
+    Excluded {
+        path: &["agents", "show"],
+        reason: "Needs an agent stem; the agent chip and the Agent notes \
+                 report cover it, so run it from a terminal",
+    },
+    Excluded {
+        path: &["agents", "update"],
+        reason: "Host-side writer for the SASE bridge's macro steps; never \
+                 a Command Mode gesture",
+    },
     Excluded {
         path: &["capture"],
         reason: "Capture text from Bob Mac Capture or a terminal; command \

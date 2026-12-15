@@ -172,6 +172,45 @@ pub(crate) const ALIASES: &[Alias] = &[
     },
 ];
 
+const AGENTS_MEMBERS: &[Member] = &[
+    Member {
+        name: "list",
+        about: "List agent notes with state, task, project, and run (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "show",
+        about: "Show one agent note's facts, evidence, and timeline",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsShow,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "update",
+        about: "Record an agent run's state, return, and events",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsUpdate,
+            script_command: None,
+        },
+    },
+];
+
+const AGENTS_AFTER_HELP: &str = "\
+Bare `bob agents` runs the read-only list.
+
+Examples:
+  bob agents                     List agent notes, newest state change first
+  bob agents list -f json        Print the agent-note list as JSON
+  bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
+  bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
+
+See docs/agents.md for the species and JSON.
+Run 'bob agents <command> --help' for more information on a command.";
+
 const TASK_MEMBERS: &[Member] = &[
     Member {
         name: "archive",
@@ -1321,6 +1360,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Walks,
             script_command: None,
+        }),
+    },
+    Subcommand {
+        name: "agents",
+        about: "List, show, and update agent notes for agent runs bound to tasks",
+        section: Section::TasksAndProjects,
+        target: Target::Group(Group {
+            members: AGENTS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "Bare `bob agents` runs the read-only list. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+            ),
+            after_help: AGENTS_AFTER_HELP,
+            usage: "bob agents [COMMAND]",
         }),
     },
     Subcommand {
@@ -2994,6 +3047,9 @@ mod tests {
 
         let expected = [
             NativeCommand::Prose,
+            NativeCommand::AgentsList,
+            NativeCommand::AgentsShow,
+            NativeCommand::AgentsUpdate,
             NativeCommand::AlbumsCheck,
             NativeCommand::AlbumsCreate,
             NativeCommand::AlbumsList,

@@ -622,6 +622,44 @@ const TABLE: &[Entry] = &[
         arg: "input",
         kind: Kind::Files(None),
     },
+    // Agent stems, run keys, and agent-authored return text are free
+    // text: the bridge supplies them, never a completion provider.
+    Entry {
+        path: &["agents", "show"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "event",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "run",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "summary",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "verify",
+        kind: Kind::FreeText,
+    },
+    // A return-evidence JSON file, `@FILE`, or `-` for stdin.
+    Entry {
+        path: &["agents", "update"],
+        arg: "evidence-json",
+        kind: Kind::Files(None),
+    },
     Entry {
         path: &["props", "show"],
         arg: "note",

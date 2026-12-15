@@ -1,0 +1,454 @@
+//! `bob agents list`, `show`, and `update` against a fixture vault.
+
+use crate::support::*;
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+const NOTE: &str = "agents/2026/bob-cli-k3.md";
+
+const RUNNING: &str = "---
+parent: \"[[work]]\"
+agent: bob-cli-k3
+run: run-7f3a
+task: \"[[work#^gkeep-images]]\"
+project: bob-cli
+mode: manual
+origin: bind
+state: running
+state_since: \"2026-12-14T18:33:00+00:00\"
+model: opus
+host: athena
+launched_at: \"2026-12-14T18:33:00+00:00\"
+ended_at:
+outcome:
+summary:
+verify:
+evidence: 0
+content: agent-authored
+---
+<!-- bob:agent:begin v1 -->
+> [!info] ● Running · since 2026-12-14 18:33
+
+**Timeline**
+
+- *2026-12-14 18:33* — running · picked up on athena
+<!-- bob:agent:end -->
+
+## Notes
+
+- *2026-12-14 18:40* — Bryan's own note stays put
+";
+
+fn vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-{tag}"));
+    write_note(vault.path(), NOTE, RUNNING);
+    vault
+}
+
+fn write_note(vault: &Path, relative: &str, contents: &str) {
+    let path = vault.join(relative);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, contents).expect("write note");
+}
+
+fn agents(vault: &Path, args: &[&str]) -> std::process::Output {
+    let mut command = bob_command();
+    command
+        .arg("agents")
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("BOB_NOW", "2026-12-14 19:05")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"));
+    command.output().expect("run bob agents")
+}
+
+fn json(output: &std::process::Output) -> Value {
+    serde_json::from_str(&stdout(output)).unwrap_or_else(|error| {
+        panic!("invalid JSON ({error}):\n{}", format_output(output))
+    })
+}
+
+fn read(vault: &Path) -> String {
+    fs::read_to_string(vault.join(NOTE)).expect("read note")
+}
+
+#[test]
+fn list_reports_every_note_newest_first_and_warns_on_damage() {
+    let vault = vault("list");
+    write_note(
+        vault.path(),
+        "agents/2026/research.6t.final.md",
+        &RUNNING
+            .replace("agent: bob-cli-k3", "agent: research.6t.final")
+            .replace("state: running", "state: review")
+            .replace("2026-12-14T18:33:00+00:00", "2026-12-14T18:50:00+00:00"),
+    );
+    write_note(vault.path(), "agents/2026/broken.md", "# no frontmatter\n");
+
+    let output = agents(vault.path(), &["list", "-f", "json"]);
+    assert_success(&output);
+    let report = json(&output);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["folder"], "agents");
+    assert_eq!(report["count"], 2);
+    let rows = report["agents"].as_array().expect("rows");
+    assert_eq!(rows[0]["stem"], "research.6t.final");
+    assert_eq!(rows[0]["state"], "review");
+    assert_eq!(rows[0]["terminal"], true);
+    assert_eq!(rows[1]["stem"], "bob-cli-k3");
+    assert_eq!(rows[1]["path"], NOTE);
+    assert_eq!(rows[1]["agent"], "bob-cli-k3");
+    assert_eq!(rows[1]["run"], "run-7f3a");
+    assert_eq!(rows[1]["state"], "running");
+    assert_eq!(rows[1]["state_since"], "2026-12-14T18:33:00+00:00");
+    assert_eq!(rows[1]["terminal"], false);
+    assert_eq!(rows[1]["task"], "[[work#^gkeep-images]]");
+    assert_eq!(rows[1]["project"], "bob-cli");
+    assert_eq!(rows[1]["host"], "athena");
+    assert_eq!(rows[1]["mode"], "manual");
+    assert_eq!(rows[1]["origin"], "bind");
+    assert_eq!(rows[1]["outcome"], Value::Null);
+    assert_eq!(rows[1]["evidence"], 0);
+    let warnings = report["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 1);
+    assert!(
+        warnings[0]
+            .as_str()
+            .unwrap()
+            .starts_with("agents/2026/broken.md: "),
+        "{warnings:?}"
+    );
+
+    // Bare `bob agents` is the same read-only list.
+    let bare = agents(vault.path(), &[]);
+    assert_success(&bare);
+    let text = stdout(&bare);
+    assert!(text.contains("● running"), "{text}");
+    assert!(text.contains("bob-cli-k3"), "{text}");
+    assert!(text.contains("✓ review"), "{text}");
+    assert!(text.contains("warning: agents/2026/broken.md"), "{text}");
+}
+
+#[test]
+fn list_is_empty_without_an_agents_folder() {
+    let vault = TempDir::new("bob-cli-agents-empty");
+    let output = agents(vault.path(), &["list", "-f", "json"]);
+    assert_success(&output);
+    let report = json(&output);
+    assert_eq!(report["count"], 0);
+    assert_eq!(report["agents"], serde_json::json!([]));
+    let text = agents(vault.path(), &["list"]);
+    assert_eq!(stdout(&text), "No agent notes under agents/.\n");
+}
+
+#[test]
+fn show_prints_one_note_and_refuses_missing_stems() {
+    let vault = vault("show");
+    let output =
+        agents(vault.path(), &["show", "-a", "bob-cli-k3", "-f", "json"]);
+    assert_success(&output);
+    let report = json(&output);
+    assert_eq!(report["schema_version"], 1);
+    let note = &report["agent_note"];
+    assert_eq!(note["path"], NOTE);
+    assert_eq!(note["parent"], "[[work]]");
+    assert_eq!(note["launched_at"], "2026-12-14T18:33:00+00:00");
+    assert_eq!(note["ended_at"], Value::Null);
+    assert_eq!(note["evidence_reported"], false);
+    assert_eq!(note["evidence_items"], serde_json::json!([]));
+    assert_eq!(note["no_evidence"], Value::Null);
+    assert_eq!(
+        note["timeline"],
+        serde_json::json!([
+            {"at": "2026-12-14 18:33", "text": "running · picked up on athena"}
+        ])
+    );
+
+    let text = agents(vault.path(), &["show", "--agent", "bob-cli-k3.md"]);
+    assert_success(&text);
+    let printed = stdout(&text);
+    assert!(printed.starts_with(&format!("{NOTE}\n")), "{printed}");
+    assert!(printed.contains("● running · since 2026-12-14 18:33"));
+    assert!(printed.contains("running · picked up on athena"));
+
+    let missing = agents(vault.path(), &["show", "-a", "nobody", "-f", "json"]);
+    assert_eq!(
+        missing.status.code(),
+        Some(2),
+        "{}",
+        format_output(&missing)
+    );
+    let error = json(&missing);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"]["code"], "agent_note_missing");
+
+    let bad = agents(vault.path(), &["show", "-a", "../x"]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(stderr(&bad).contains("bob agents show: agent stem"));
+}
+
+#[test]
+fn update_records_the_return_and_replays_byte_identically() {
+    let vault = vault("update");
+    let evidence = vault.path().join("evidence.json");
+    fs::write(&evidence, r##"{"evidence": ["abc1234", "#task [[x]]"]}"##)
+        .expect("evidence");
+    let evidence_arg = format!("@{}", evidence.display());
+    let args = [
+        "update",
+        "-a",
+        "bob-cli-k3",
+        "-r",
+        "run-7f3a",
+        "-s",
+        "review",
+        "-o",
+        "done",
+        "-S",
+        "Pictures copy into img/",
+        "-v",
+        "Run bob gkeep pull",
+        "-E",
+        evidence_arg.as_str(),
+        "-f",
+        "json",
+    ];
+    let output = agents(vault.path(), &args);
+    assert_success(&output);
+    let report = json(&output);
+    assert_eq!(report["ok"], true);
+    assert_eq!(report["path"], NOTE);
+    assert_eq!(report["changed"], true);
+    assert_eq!(report["stale_run"], false);
+    assert_eq!(report["state_before"], "running");
+    assert_eq!(report["state"], "review");
+    assert_eq!(report["events_added"], 1);
+    let note = &report["agent_note"];
+    assert_eq!(note["ended_at"], "2026-12-14T19:05:00+00:00");
+    assert_eq!(note["evidence"], 2);
+    assert_eq!(
+        note["evidence_items"],
+        serde_json::json!(["abc1234", "\\#task \\[\\[x\\]\\]"])
+    );
+
+    let written = read(vault.path());
+    assert!(written.contains("state: review\n"));
+    assert!(
+        written.contains("> [!success] ✓ Review · since 2026-12-14 19:05\n")
+    );
+    assert!(written.contains("- *2026-12-14 19:05* — review\n"));
+    assert!(written.ends_with(
+        "## Notes\n\n- *2026-12-14 18:40* — Bryan's own note stays put\n"
+    ));
+
+    // Replaying the same update writes nothing.
+    let replay = agents(vault.path(), &args);
+    assert_success(&replay);
+    assert_eq!(json(&replay)["changed"], false);
+    assert_eq!(read(vault.path()), written);
+
+    let text = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "review",
+        ],
+    );
+    assert_success(&text);
+    assert!(
+        stdout(&text)
+            .contains(&format!("{NOTE} is already up to date (review)")),
+        "{}",
+        stdout(&text)
+    );
+}
+
+#[test]
+fn update_refuses_regression_reserved_states_and_damage() {
+    let vault = vault("refuse");
+    let review = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "failed",
+        ],
+    );
+    assert_success(&review);
+    let before = read(vault.path());
+
+    let back = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "running",
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(back.status.code(), Some(2), "{}", format_output(&back));
+    assert_eq!(json(&back)["error"]["code"], "state_regression");
+    assert_eq!(json(&back)["path"], NOTE);
+
+    let reserved = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "queued",
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(reserved.status.code(), Some(2));
+    assert_eq!(json(&reserved)["error"]["code"], "reserved_state");
+    assert_eq!(read(vault.path()), before);
+
+    // An older run's report is appended without regressing state.
+    let stale = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-0001",
+            "-s",
+            "running",
+            "-e",
+            "late heartbeat",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&stale);
+    let report = json(&stale);
+    assert_eq!(report["stale_run"], true);
+    assert_eq!(report["state"], "failed");
+    assert!(read(vault.path())
+        .contains("— older run run-0001 · running · late heartbeat\n"));
+
+    write_note(
+        vault.path(),
+        NOTE,
+        &RUNNING.replace("<!-- bob:agent:end -->\n", ""),
+    );
+    let damaged = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-s",
+            "review",
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(damaged.status.code(), Some(2));
+    assert_eq!(json(&damaged)["error"]["code"], "agent_note_damaged");
+
+    let invalid = vault.path().join("bad.json");
+    fs::write(&invalid, "[1]").expect("bad evidence");
+    let bad_evidence = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-E",
+            invalid.to_str().unwrap(),
+            "-f",
+            "json",
+        ],
+    );
+    assert_eq!(bad_evidence.status.code(), Some(2));
+    assert_eq!(json(&bad_evidence)["error"]["code"], "evidence_invalid");
+}
+
+#[test]
+fn the_agents_folder_follows_config() {
+    let vault = TempDir::new("bob-cli-agents-config");
+    write_note(vault.path(), "bots/2026/bob-cli-k3.md", RUNNING);
+    let config = vault.path().join("config.yml");
+    fs::write(&config, "agents:\n  folder: bots\n").expect("config");
+    let mut command = bob_command();
+    command
+        .args(["agents", "show", "-a", "bob-cli-k3", "-f", "json"])
+        .env("BOB_DIR", vault.path())
+        .env("BOB_CONFIG_FILE", &config);
+    let output = command.output().expect("run");
+    assert_success(&output);
+    assert_eq!(
+        json(&output)["agent_note"]["path"],
+        "bots/2026/bob-cli-k3.md"
+    );
+
+    fs::write(&config, "agents:\n  folder: ../out\n").expect("config");
+    let output = command.output().expect("run");
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json(&output)["error"]["code"], "config_invalid");
+}
+
+#[test]
+fn update_help_lists_options_alphabetically_with_short_aliases() {
+    let output = bob_command()
+        .args(["agents", "update", "--help"])
+        .output()
+        .expect("help");
+    assert_success(&output);
+    let help = stdout(&output);
+    let flags: Vec<&str> = help
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('-'))
+        .filter_map(|rest| rest.split(", --").nth(1))
+        .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
+        .collect();
+    let mut sorted = flags.clone();
+    sorted.sort_unstable();
+    assert_eq!(flags, sorted, "{help}");
+    for flag in [
+        "agent",
+        "bob-dir",
+        "event",
+        "evidence-json",
+        "format",
+        "help",
+        "outcome",
+        "run",
+        "state",
+        "summary",
+        "verify",
+    ] {
+        assert!(flags.contains(&flag), "missing --{flag}: {help}");
+    }
+    // Reserved states parse but are not advertised.
+    assert!(help.contains("review_thin"), "{help}");
+    assert!(!help.contains("queued"), "{help}");
+}

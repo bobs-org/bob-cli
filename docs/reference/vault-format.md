@@ -27,7 +27,7 @@ Rendered line (canonical Markdown has no callout markers):
 | 5 | `[refresh:: 7]` | Per-task review interval in days. |
 | 6 | `[keeps:: 2]` | Keep streak on the current rung (WIP, Next, Ready, or P-level). Absence means 0. |
 | 7 | `[unblocked:: 2026-10-12]` | Date of an automatic Blocked → Ready recovery. |
-| 8 | `[scheduled:: 2026-10-20]` | Tasks scheduled date. Future dates keep the task Blocked. While `#awaiting_reply` is present, this field is the Gmail reply-nudge date. |
+| 8 | `[scheduled:: 2026-10-20]` | Tasks scheduled date. Future dates keep the task Blocked. |
 | 9 | `[created:: 2026-10-01]` | Capture date; not a freshness stamp. |
 | 10 | `[id:: work__queue]` | Tasks id, derived from the note path and block ID when Bob mints it. |
 | 11 | `[dependsOn:: work__prep]` | Derived projection of the Depends-On line. |
@@ -865,6 +865,7 @@ vault/
 ├── ref/                     # generated reference notes
 │   └── papers/example.md
 ├── mail/2026/               # saved mail and local compose notes
+├── agents/2026/             # agent notes
 ├── lib/                     # library PDFs (configurable)
 │   └── papers/example.pdf
 ├── xlib/                    # host-local intake queue
@@ -890,6 +891,7 @@ vault/
 | `ref/`, `lib/`, `xlib/` | Needed for the reference library | `bob ref` configuration |
 | `gkeep_inbox.md` | Needed for Keep drain | `gkeep.target` |
 | `mail/`, `gmail_inbox.md` | Created by Gmail save/compose and label sync | `gmail.folder`, `gmail.sync.inbox` |
+| [`agents/`](../agents.md) | Created by agent binding | `agents.folder` |
 | Period notes | Created by `bob periods ensure` | Fixed paths in the period tree |
 | `done/` | Created by archive | none |
 | Record folders | Created on first record write | Album stem |

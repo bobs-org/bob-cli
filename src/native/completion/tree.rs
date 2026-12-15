@@ -20,6 +20,15 @@ impl NativeCommand {
     pub(crate) fn command(self) -> ClapCommand {
         match self {
             NativeCommand::Prose => crate::native::prose::cli::build_cli(),
+            NativeCommand::AgentsList => {
+                crate::native::agents::cli::list_command()
+            }
+            NativeCommand::AgentsShow => {
+                crate::native::agents::cli::show_command()
+            }
+            NativeCommand::AgentsUpdate => {
+                crate::native::agents::cli::update_command()
+            }
             NativeCommand::AlbumsCheck => {
                 crate::native::albums::build_cli_check()
             }

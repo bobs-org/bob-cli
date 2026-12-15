@@ -50,6 +50,10 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 
 | Command | What it does |
 | --- | --- |
+| [`bob agents`](agents.md) | List, show, and update agent notes for agent runs bound to tasks |
+| [`bob agents list`](agents.md#bob-agents-list) | List agent notes with state, task, project, and run (default) |
+| [`bob agents show`](agents.md#bob-agents-show) | Show one agent note's facts, evidence, and timeline |
+| [`bob agents update`](agents.md#bob-agents-update) | Record an agent run's state, return, and events |
 | [`bob logs`](logs.md) | List and search phrase history from task logs and Gap Notes |
 | [`bob logs list`](logs.md#bob-logs-list) | List reusable phrases from task logs and Gap Notes (default) |
 | [`bob projects`](projects.md) | List and sync project notes via their ^prj tasks |
@@ -195,6 +199,7 @@ Daily workflow:
                bank
 
 Tasks and projects:
+  agents       List, show, and update agent notes for agent runs bound to tasks
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
   relations    List, hide, unhide, and rename relation labels

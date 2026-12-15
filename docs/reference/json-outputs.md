@@ -519,11 +519,12 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob query` | `-f json` (default is `paths`) | `engine`, `query_kind`, `format`, `paths`, `result`, and `warnings` | Unversioned | [Bob query](../dataview.md) |
 | `bob snooze` (`list`, `add`, `drop`, `wake`) | `-f json` | Queue rows (including `wake_notice_eligible`), add/drop results, and wake batches; deferred writes keep verb keys; list includes `wake_notice_version: 1` and canonical `vault_root`; wake receipts record the notification channel and vault identity | `schema_version: 1` | [Snoozed tasks](../snooze.md#cli) |
 | `bob prose format`, `adopt`, `list`, `outline` | `-f json` | `prose_diff_v1`, `prose_snapshots_v1`, `prose_snapshot_write_v1`; format history; list omits `edits` | `schema_version: 1` | [Prose JSON](../prose.md#json-articleplan-v1) |
-| `bob prose cues` | `-f json` | `albums[].prose` alone; `-s` narrows it | Unversioned | [The `prose` object](../records.md#the-prose-object) |
+| `bob prose cues` | `-f json` | `albums[].prose` alone; `-s` narrows | Unversioned | [The `prose` object](../records.md#the-prose-object) |
 | `bob prose snapshot`, `snapshots`, `diff` | `-f json` | Versions and reading-copy outcomes; `--print` verified bytes; `--snapshot` retries; `--recover` exact matches; word-level `prose_diff_v1` | `schema_version: 1` | [Prose snapshots](../prose.md#snapshots) |
-| `bob prose extract`, `inline`, `align` | `-f json` | ProseConversion with optional `summary`, or the [align plan](../records.md#aligning-sections-with-headings); preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
+| `bob prose extract`, `inline`, `align` | `-f json` | ProseConversion (optional `summary`) or [align plan](../records.md#aligning-sections-with-headings); preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.
+[`bob agents`](../agents.md#json): `schema_version: 1`.
 
 ## References, jobs, Keep, plugins, and status
 

@@ -18,6 +18,7 @@ Daily workflow:
                bank
 
 Tasks and projects:
+  agents       List, show, and update agent notes for agent runs bound to tasks
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
   relations    List, hide, unhide, and rename relation labels

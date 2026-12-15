@@ -2661,7 +2661,7 @@ Kinds (first match wins) and rank:
 | `area` | Area frontmatter | 1 |
 | `project` | Open (non-terminal) project | 2 |
 | `notebook` / `album` | Notebook or album registry | 3 |
-| `bank` / `mail` / `note` / `view` | Bank hub or month; Gmail folder; everything else; Obsidian Bases (`.base`) | 4 |
+| `bank` / `mail` / `agent` / `note` / `view` | Bank hub or month; Gmail folder; agents folder ([agent notes](agents.md)); everything else; Obsidian Bases (`.base`) | 4 |
 | `project` (closed) / `record` | Done or canceled project; record note | 5 |
 | `period` | Week, quarter, year, `all_time`, or frontmatter `type: [[day]]` | 6 |
 | `ref` | Frontmatter `type: [[ref]]` or under the configured ref directory | 7 |

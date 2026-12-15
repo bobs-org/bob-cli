@@ -8,7 +8,9 @@ pub(super) mod render;
 
 use std::collections::BTreeMap;
 
-pub(crate) use inert::{inert_single_line, verified_local_image_wikilink};
+pub(crate) use inert::{
+    inert_line_body, inert_single_line, verified_local_image_wikilink,
+};
 pub(crate) use mime::collect_message_bodies;
 pub(crate) use render::{importable_messages, render_message};
 

@@ -8,6 +8,7 @@ use serde::Deserialize;
 use super::env as bob_env;
 
 pub(crate) mod agent;
+pub(crate) mod agents;
 pub(crate) mod archive;
 pub(crate) mod capture;
 pub(crate) mod day_timezone;
@@ -29,6 +30,7 @@ pub(crate) mod themes;
 
 #[allow(unused_imports)]
 pub(crate) use agent::{is_valid_env_name, load_agent_config, AgentConfig};
+pub(crate) use agents::{load_agents_config, DEFAULT_AGENTS_FOLDER};
 #[allow(unused_imports)]
 pub(crate) use archive::{
     load_archive_config, parse_archive_config, ArchiveConfig,

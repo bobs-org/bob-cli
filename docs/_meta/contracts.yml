@@ -227,3 +227,6 @@ groups:
       - stem: props
         summary: "Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON"
         order: 57
+      - stem: agents
+        summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, and `bob agents` list/show/update JSON"
+        order: 67

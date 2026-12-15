@@ -85,3 +85,4 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Notebooks](../notebooks.md) — `bob notebooks` list, check, sync, and create, the generated Notebooks catalog, JSON, and teaching refusals
 - [Bank](../bank.md) — Bank hub, month notes, row grammar, reports, acknowledgements, guarded OFX/CSV imports, journal, and JSON
 - [Note properties](../props.md) — Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON
+- [Agent notes](../agents.md) — Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, and `bob agents` list/show/update JSON

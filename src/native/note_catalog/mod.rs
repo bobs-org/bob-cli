@@ -106,6 +106,7 @@ pub(crate) enum NoteKindKey {
     Satellite,
     Bank,
     Mail,
+    Agent,
     Note,
     View,
 }
@@ -141,6 +142,7 @@ impl NoteKindKey {
             Self::Satellite => "satellite",
             Self::Bank => "bank",
             Self::Mail => "mail",
+            Self::Agent => "agent",
             Self::Note => "note",
             Self::View => "view",
         }
@@ -160,7 +162,9 @@ impl NoteKindKey {
             Self::Daily => 8,
             Self::Archive => 4,
             Self::Satellite => 8,
-            Self::Bank | Self::Mail | Self::Note | Self::View => 4,
+            Self::Bank | Self::Mail | Self::Agent | Self::Note | Self::View => {
+                4
+            }
         }
     }
 }
@@ -184,6 +188,7 @@ pub(crate) fn scan(bob_dir: &Path) -> NoteCatalog {
         bob_dir,
         &highlights,
         &gmail_folder(),
+        &agents_folder(),
     );
 
     // Read, parse, and classify every candidate in parallel; chunks
@@ -1029,6 +1034,7 @@ fn read_classify_parallel(
 struct ClassifyContext {
     ref_dir: PathBuf,
     gmail_folder: PathBuf,
+    agents_folder: PathBuf,
 }
 
 impl ClassifyContext {
@@ -1037,6 +1043,7 @@ impl ClassifyContext {
         bob_dir: &Path,
         highlights: &HighlightsConfig,
         gmail_folder: &str,
+        agents_folder: &str,
     ) -> Self {
         Self {
             ref_dir: relativize_under_vault(
@@ -1045,6 +1052,7 @@ impl ClassifyContext {
                 &highlights.ref_dir,
             ),
             gmail_folder: PathBuf::from(gmail_folder),
+            agents_folder: PathBuf::from(agents_folder),
         }
     }
 }
@@ -1083,6 +1091,14 @@ fn gmail_folder() -> String {
         .unwrap_or_else(|| "mail".to_string())
 }
 
+/// The configured agent-note folder; a malformed `agents:` block falls
+/// back to the default here, and the `bob agents` commands report it.
+fn agents_folder() -> String {
+    config::load_agents_config(&config::config_path())
+        .map(|settings| settings.folder)
+        .unwrap_or_else(|_| config::DEFAULT_AGENTS_FOLDER.to_string())
+}
+
 /// A classified living note awaiting row fields.
 struct Classified {
     relative: PathBuf,
@@ -1108,6 +1124,7 @@ enum ClassifiedKind {
     Period,
     Bank,
     Mail,
+    Agent,
     Note,
     View,
 }
@@ -1166,6 +1183,9 @@ fn classify(
     }
     if is_period_note(&stem, facts.is_day_type) {
         return Some(ClassifiedKind::Period);
+    }
+    if under_dir(relative, &context.agents_folder) {
+        return Some(ClassifiedKind::Agent);
     }
     if under_dir(relative, &context.gmail_folder) {
         return Some(ClassifiedKind::Mail);
@@ -1309,6 +1329,7 @@ impl ClassifiedKind {
             Self::Period => NoteKindKey::Period,
             Self::Bank => NoteKindKey::Bank,
             Self::Mail => NoteKindKey::Mail,
+            Self::Agent => NoteKindKey::Agent,
             Self::Note => NoteKindKey::Note,
             Self::View => NoteKindKey::View,
         }

@@ -1,0 +1,22 @@
+//! Agent-run notes and the `bob agents` noun.
+//!
+//! An agent note (`<agents.folder>/<YYYY>/<stem>.md`, default folder
+//! `agents`) names one SASE agent run that Bryan bound to a Bob task. Bob
+//! writes every byte except the user-owned `## Notes` section: the v1
+//! frontmatter facts plus one managed region between versioned markers that
+//! holds the return callout, the evidence list, and a stamped timeline.
+//! Agent-authored strings are rendered inert at the write boundary.
+//!
+//! The species is classified by folder (like mail notes), not by a
+//! configured type, and is deliberately not a property-card species in v1.
+//! The task line is written once when an agent is bound; every later state
+//! change lands in the agent note. See
+//! `docs/agents.md`.
+
+pub(crate) mod cli;
+pub(crate) mod model;
+pub(crate) mod note;
+pub(crate) mod store;
+
+#[cfg(test)]
+mod tests;

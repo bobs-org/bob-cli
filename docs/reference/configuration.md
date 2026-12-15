@@ -69,6 +69,11 @@ See [Plan](../plan.md).
 record notes: its **value is written into the vault**
 ([Agent-signed notes](../records.md#agent-signed-notes)).
 
+### `agents`
+
+`agents.folder` (default `agents`) names the
+[agent notes](../agents.md#species) folder.
+
 ### `properties` and priority windows
 
 The CLI finds priority settings by exact `values: priority`.
@@ -261,7 +266,7 @@ accepts an interval or `null` to inherit the Ready cadence.
 
 `decay: false` disables asking while retaining keep counts and display. A
 rung's effective allowance is its `*_keeps` key, then `keeps`, then 3. The
-removed `stale_daily_budget` key is accepted as a deprecated input; use
+deprecated `stale_daily_budget` key still works; use
 `rotten_daily_budget`. See [freshness fields and configuration](../freshness.md#2-fields-overrides-and-config).
 
 ### `highlights`
@@ -329,9 +334,8 @@ The adapter can be replaced with `BOB_GKEEP_ADAPTER`. See the
 | `gcal.gog` | Absolute executable path; a leading `~/` is expanded | `gog` on `PATH`, then standard install locations | Configured gog executable for Calendar. |
 | `gcal.timeout_secs` | Integer greater than 0 | `60` | gog timeout in seconds. |
 
-A missing `gcal:` block uses those defaults; unknown keys are ignored. A
-wrong-typed value is a setup error (exit 2) naming the key, never
-breaking other config loaders. Every gog child gets `XDG_CONFIG_HOME` set to
+Missing `gcal:` uses defaults; unknown keys are ignored. A wrong-typed
+value exits 2 naming the key, never breaking other config loaders. Every gog child gets `XDG_CONFIG_HOME` set to
 Bob's config root: the non-empty value from Bob's environment after `~/`
 expansion, or `$HOME/.config`. gog therefore uses `<root>/gogcli`; a macOS
 store left under `~/Library/Application Support/gogcli` is not read. Rerun

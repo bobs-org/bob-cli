@@ -1,5 +1,6 @@
 //! CLI integration tests.
 
+mod agents;
 mod albums;
 mod albums_create;
 mod albums_prose;

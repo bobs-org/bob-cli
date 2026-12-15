@@ -1,0 +1,794 @@
+//! The agent-note document: render a new note, parse one, and apply an
+//! update.
+//!
+//! Layout of `agents/<YYYY>/<stem>.md`:
+//!
+//! ```text
+//! ---
+//! <v1 frontmatter: FRONTMATTER_KEYS, Bob-owned; unknown keys kept>
+//! ---
+//! <!-- bob:agent:begin v1 -->
+//! <return callout, evidence list, stamped timeline: Bob-owned>
+//! <!-- bob:agent:end -->
+//!
+//! ## Notes
+//! <user-owned; Bob never rewrites it>
+//! ```
+//!
+//! An update rewrites only changed Bob-owned frontmatter keys and the
+//! managed region; every other byte (unknown keys, a BOM, CRLF endings, the
+//! `## Notes` section, anything around the region) survives exactly.
+//! Damaged or duplicated markers are refused rather than overwritten.
+//!
+//! Agent-authored strings pass through the Gmail inert boundary exactly
+//! once, at this write boundary: a stray `#task`, `[k:: v]` field,
+//! `[[link]]`, `<% %>` Templater opener, `<!--` comment, or trailing `^id`
+//! can never become structure. Stored values are reused verbatim.
+
+use std::collections::BTreeMap;
+
+use crate::native::{
+    gmail::body::{inert_line_body, inert_single_line},
+    markdown::{closes_fence, fence_marker},
+    yaml_spans::{self, Line},
+};
+
+use super::model::{
+    AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentState, FactValue,
+    FRONTMATTER_KEYS,
+};
+
+pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
+pub(crate) const REGION_END: &str = "<!-- bob:agent:end -->";
+const REGION_OPENER: &str = "<!-- bob:agent:";
+const NOTES_HEADING: &str = "## Notes";
+const EVIDENCE_HEADER: &str = "**Evidence";
+const NO_EVIDENCE_HEADER: &str = "**Evidence** — none";
+const TIMELINE_HEADER: &str = "**Timeline**";
+const ENTRY_SEPARATOR: &str = " · ";
+
+/// One write's clock: the RFC 3339 instant stored in frontmatter and the
+/// Bob-local minute used for timeline stamps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Clock {
+    pub(crate) instant: String,
+    pub(crate) minute: String,
+}
+
+/// Evidence the agent reported in its return.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Evidence {
+    /// Nothing reported yet (the agent is still running, or returned
+    /// without an evidence field).
+    Unreported,
+    /// Inert evidence items: commit SHAs, PR or stitch URLs, artifact refs,
+    /// or file paths. Never empty.
+    Items(Vec<String>),
+    /// An explicit `no_evidence` return, with its inert reason (possibly
+    /// empty).
+    Waived(String),
+}
+
+impl Evidence {
+    pub(crate) fn count(&self) -> u32 {
+        match self {
+            Self::Items(items) => {
+                u32::try_from(items.len()).unwrap_or(u32::MAX)
+            }
+            Self::Unreported | Self::Waived(_) => 0,
+        }
+    }
+}
+
+/// One stamped timeline bullet, stored as its rendered body
+/// (`*YYYY-MM-DD HH:MM* — text`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TimelineEntry {
+    pub(crate) body: String,
+}
+
+impl TimelineEntry {
+    fn new(clock: &Clock, text: &str) -> Self {
+        Self {
+            body: format!("*{}* — {text}", clock.minute),
+        }
+    }
+
+    /// The `YYYY-MM-DD HH:MM` stamp, when the body carries one.
+    pub(crate) fn at(&self) -> Option<&str> {
+        self.split().map(|(at, _)| at)
+    }
+
+    /// The entry text after the stamp, or the whole body when unstamped.
+    pub(crate) fn text(&self) -> &str {
+        self.split().map_or(self.body.as_str(), |(_, text)| text)
+    }
+
+    fn split(&self) -> Option<(&str, &str)> {
+        let rest = self.body.strip_prefix('*')?;
+        let (at, text) = rest.split_once("* — ")?;
+        Some((at, text))
+    }
+}
+
+/// One parsed (or freshly built) agent note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AgentNote {
+    pub(crate) facts: AgentFacts,
+    pub(crate) evidence: Evidence,
+    pub(crate) timeline: Vec<TimelineEntry>,
+}
+
+/// Why a note cannot be read or edited safely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoteDamage {
+    pub(crate) reason: String,
+}
+
+impl NoteDamage {
+    fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+/// Facts for a note Bob is about to create.
+///
+/// `parent` and `task` are Bob-built wikilinks (`[[note]]`,
+/// `[[note#^block-id]]`) and are stored as given; every other string is
+/// neutralized here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NewAgentNote<'a> {
+    pub(crate) agent: &'a str,
+    pub(crate) run: &'a str,
+    pub(crate) parent: Option<&'a str>,
+    pub(crate) task: Option<&'a str>,
+    pub(crate) project: Option<&'a str>,
+    pub(crate) mode: AgentMode,
+    pub(crate) origin: AgentOrigin,
+    pub(crate) model: Option<&'a str>,
+    pub(crate) host: Option<&'a str>,
+    pub(crate) event: Option<&'a str>,
+}
+
+/// Build the note Bob writes when it binds an agent: state `running`, one
+/// stamped timeline entry, an empty user-owned `## Notes` section.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
+    let event = input.event.map(inert_single_line).filter(|t| !t.is_empty());
+    let first = match event {
+        Some(event) => {
+            format!("{}{ENTRY_SEPARATOR}{event}", AgentState::Running.as_str())
+        }
+        None => AgentState::Running.as_str().to_owned(),
+    };
+    AgentNote {
+        facts: AgentFacts {
+            parent: input.parent.map(str::to_owned),
+            agent: inert_single_line(input.agent),
+            run: inert_single_line(input.run),
+            task: input.task.map(str::to_owned),
+            project: inert_optional(input.project),
+            mode: Some(input.mode.as_str().to_owned()),
+            origin: Some(input.origin.as_str().to_owned()),
+            state: AgentState::Running,
+            state_since: Some(clock.instant.clone()),
+            model: inert_optional(input.model),
+            host: inert_optional(input.host),
+            launched_at: Some(clock.instant.clone()),
+            ended_at: None,
+            outcome: None,
+            summary: None,
+            verify: None,
+            evidence: 0,
+        },
+        evidence: Evidence::Unreported,
+        timeline: vec![TimelineEntry::new(clock, &first)],
+    }
+}
+
+/// Render a whole new agent note file.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn render_note(note: &AgentNote) -> String {
+    let mut out = String::from("---\n");
+    for key in FRONTMATTER_KEYS {
+        let value = note.facts.value(key).expect("owned key");
+        out.push_str(&frontmatter_line(key, &value));
+        out.push('\n');
+    }
+    out.push_str("---\n");
+    for line in region_lines(note) {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push('\n');
+    out.push_str(NOTES_HEADING);
+    out.push('\n');
+    out
+}
+
+/// A parsed note plus the source layout an update splices into.
+#[derive(Debug, Clone)]
+pub(crate) struct ParsedNote {
+    pub(crate) note: AgentNote,
+    lines: Vec<Line>,
+    frontmatter_close: usize,
+    region: Option<(usize, usize)>,
+    stored: BTreeMap<String, FactValue>,
+}
+
+/// Parse one agent note. Refuses a missing or unparsable frontmatter, a
+/// missing `agent`/`run`/`state`, an unknown state, and damaged markers.
+pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
+    let lines = yaml_spans::split_lines(text);
+    let first = lines
+        .first()
+        .map(|line| line.text.trim_start_matches('\u{feff}'));
+    if first != Some("---") {
+        return Err(NoteDamage::new("the note has no frontmatter"));
+    }
+    let frontmatter_close = lines
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, line)| line.text == "---")
+        .map(|(index, _)| index)
+        .ok_or_else(|| NoteDamage::new("the frontmatter is not closed"))?;
+    let yaml = yaml_spans::yaml_text(&lines[1..frontmatter_close]);
+    let mapping = match serde_yaml::from_str::<serde_yaml::Value>(&yaml) {
+        Ok(serde_yaml::Value::Mapping(mapping)) => mapping,
+        Ok(serde_yaml::Value::Null) => serde_yaml::Mapping::new(),
+        Ok(_) => {
+            return Err(NoteDamage::new("the frontmatter is not a mapping"));
+        }
+        Err(error) => {
+            return Err(NoteDamage::new(format!(
+                "the frontmatter does not parse: {error}"
+            )));
+        }
+    };
+    let mut stored = BTreeMap::new();
+    for key in FRONTMATTER_KEYS {
+        let Some(value) =
+            mapping.get(serde_yaml::Value::String((*key).to_owned()))
+        else {
+            continue;
+        };
+        stored.insert((*key).to_owned(), fact_value(key, value)?);
+    }
+    let facts = facts_from(&stored)?;
+    let region = find_region(&lines, frontmatter_close + 1)?;
+    let (evidence, timeline) = match region {
+        Some((begin, end)) => parse_region(&lines[begin + 1..end]),
+        None => (Evidence::Unreported, Vec::new()),
+    };
+    Ok(ParsedNote {
+        note: AgentNote {
+            facts,
+            evidence,
+            timeline,
+        },
+        lines,
+        frontmatter_close,
+        region,
+        stored,
+    })
+}
+
+fn fact_value(
+    key: &str,
+    value: &serde_yaml::Value,
+) -> Result<FactValue, NoteDamage> {
+    Ok(match value {
+        serde_yaml::Value::Null => FactValue::Null,
+        serde_yaml::Value::String(text) => FactValue::Text(text.clone()),
+        serde_yaml::Value::Bool(flag) => FactValue::Text(flag.to_string()),
+        serde_yaml::Value::Number(number) => number
+            .as_u64()
+            .and_then(|count| u32::try_from(count).ok())
+            .map_or_else(
+                || FactValue::Text(number.to_string()),
+                FactValue::Count,
+            ),
+        serde_yaml::Value::Tagged(tagged) => fact_value(key, &tagged.value)?,
+        serde_yaml::Value::Sequence(_) | serde_yaml::Value::Mapping(_) => {
+            return Err(NoteDamage::new(format!(
+                "frontmatter `{key}` must be a single value"
+            )));
+        }
+    })
+}
+
+fn facts_from(
+    stored: &BTreeMap<String, FactValue>,
+) -> Result<AgentFacts, NoteDamage> {
+    let text = |key: &str| -> Option<String> {
+        match stored.get(key) {
+            Some(FactValue::Text(text)) if !text.trim().is_empty() => {
+                Some(text.clone())
+            }
+            Some(FactValue::Count(count)) => Some(count.to_string()),
+            _ => None,
+        }
+    };
+    let agent = text("agent")
+        .ok_or_else(|| NoteDamage::new("frontmatter `agent` is missing"))?;
+    let run = text("run")
+        .ok_or_else(|| NoteDamage::new("frontmatter `run` is missing"))?;
+    let state_word = text("state")
+        .ok_or_else(|| NoteDamage::new("frontmatter `state` is missing"))?;
+    let state = AgentState::parse(&state_word).ok_or_else(|| {
+        NoteDamage::new(format!(
+            "frontmatter `state` is not a known state: {state_word}"
+        ))
+    })?;
+    let evidence = match stored.get("evidence") {
+        None | Some(FactValue::Null) => 0,
+        Some(FactValue::Count(count)) => *count,
+        Some(FactValue::Text(text)) => text.trim().parse().map_err(|_| {
+            NoteDamage::new("frontmatter `evidence` must be a count")
+        })?,
+    };
+    Ok(AgentFacts {
+        parent: text("parent"),
+        agent,
+        run,
+        task: text("task"),
+        project: text("project"),
+        mode: text("mode"),
+        origin: text("origin"),
+        state,
+        state_since: text("state_since"),
+        model: text("model"),
+        host: text("host"),
+        launched_at: text("launched_at"),
+        ended_at: text("ended_at"),
+        outcome: text("outcome"),
+        summary: text("summary"),
+        verify: text("verify"),
+        evidence,
+    })
+}
+
+/// Locate the managed region after the frontmatter, ignoring fenced
+/// examples. `None` when neither marker exists.
+fn find_region(
+    lines: &[Line],
+    start: usize,
+) -> Result<Option<(usize, usize)>, NoteDamage> {
+    let mut begins = Vec::new();
+    let mut ends = Vec::new();
+    let mut fence = None;
+    for (index, line) in lines.iter().enumerate().skip(start) {
+        if let Some(open) = fence {
+            if closes_fence(&line.text, open) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = fence_marker(&line.text) {
+            fence = Some(open);
+            continue;
+        }
+        let trimmed = line.text.trim();
+        if trimmed == REGION_BEGIN {
+            begins.push(index);
+        } else if trimmed == REGION_END {
+            ends.push(index);
+        } else if trimmed.contains(REGION_OPENER) {
+            return Err(NoteDamage::new(format!(
+                "line {} holds an unknown agent marker",
+                index + 1
+            )));
+        }
+    }
+    match (begins.as_slice(), ends.as_slice()) {
+        ([], []) => Ok(None),
+        ([begin], [end]) if begin < end => Ok(Some((*begin, *end))),
+        _ => Err(NoteDamage::new(format!(
+            "the managed region markers are missing, duplicated, or out of \
+             order; restore one `{REGION_BEGIN}` line before one \
+             `{REGION_END}` line"
+        ))),
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Section {
+    Callout,
+    Evidence,
+    Timeline,
+}
+
+fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
+    let mut section = Section::Callout;
+    let mut evidence = Evidence::Unreported;
+    let mut items = Vec::new();
+    let mut timeline = Vec::new();
+    for line in lines {
+        let text = line.text.trim_end();
+        if let Some(rest) = text.strip_prefix(NO_EVIDENCE_HEADER) {
+            let reason = rest.strip_prefix(": ").unwrap_or("").trim();
+            evidence = Evidence::Waived(reason.to_owned());
+            section = Section::Evidence;
+        } else if text.starts_with(EVIDENCE_HEADER) {
+            evidence = Evidence::Items(Vec::new());
+            section = Section::Evidence;
+        } else if text == TIMELINE_HEADER {
+            section = Section::Timeline;
+        } else if let Some(body) = text.strip_prefix("- ") {
+            match section {
+                Section::Callout => {}
+                Section::Evidence => {
+                    if matches!(evidence, Evidence::Items(_)) {
+                        items.push(body.to_owned());
+                    }
+                }
+                Section::Timeline => timeline.push(TimelineEntry {
+                    body: body.to_owned(),
+                }),
+            }
+        }
+    }
+    if matches!(evidence, Evidence::Items(_)) {
+        evidence = if items.is_empty() {
+            Evidence::Waived(String::new())
+        } else {
+            Evidence::Items(items)
+        };
+    }
+    (evidence, timeline)
+}
+
+/// Raw `bob agents update` input. Strings are agent-authored and raw;
+/// [`apply_update`] neutralizes them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct UpdateRequest {
+    pub(crate) run: String,
+    pub(crate) state: Option<AgentState>,
+    pub(crate) outcome: Option<AgentOutcome>,
+    pub(crate) summary: Option<String>,
+    pub(crate) verify: Option<String>,
+    pub(crate) evidence: Option<EvidenceInput>,
+    pub(crate) event: Option<String>,
+}
+
+/// Raw evidence from `--evidence-json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct EvidenceInput {
+    pub(crate) items: Vec<String>,
+    pub(crate) no_evidence: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpdateError {
+    Damaged(NoteDamage),
+    /// A reserved state this release never writes.
+    ReservedState(AgentState),
+    /// A terminal state moving back to an active one within one run.
+    Regression {
+        from: AgentState,
+        to: AgentState,
+    },
+}
+
+impl From<NoteDamage> for UpdateError {
+    fn from(damage: NoteDamage) -> Self {
+        Self::Damaged(damage)
+    }
+}
+
+/// The result of one update. `text` equals the input when nothing changed.
+#[derive(Debug, Clone)]
+pub(crate) struct UpdateOutcome {
+    pub(crate) text: String,
+    pub(crate) changed: bool,
+    pub(crate) stale_run: bool,
+    pub(crate) state_before: AgentState,
+    pub(crate) events_added: usize,
+    pub(crate) note: AgentNote,
+}
+
+/// Apply one update to a note's bytes.
+///
+/// * Same run: set the given fields; a state change restamps
+///   `state_since`, a first terminal state stamps `ended_at`, and each
+///   change appends one timeline entry. A terminal state never returns to
+///   an active one.
+/// * Different run: an older generation. Only one timeline entry is
+///   appended; state and every other fact stay.
+///
+/// Replaying the same request leaves the bytes identical: an unchanged
+/// state adds no entry, and an event already on the timeline is not
+/// repeated.
+pub(crate) fn apply_update(
+    text: &str,
+    request: &UpdateRequest,
+    clock: &Clock,
+) -> Result<UpdateOutcome, UpdateError> {
+    if let Some(state) = request.state
+        && !state.is_writable()
+    {
+        return Err(UpdateError::ReservedState(state));
+    }
+    let parsed = parse_note(text)?;
+    let mut note = parsed.note.clone();
+    let state_before = note.facts.state;
+    let run = inert_single_line(&request.run);
+    let event = request
+        .event
+        .as_deref()
+        .map(inert_single_line)
+        .filter(|event| !event.is_empty());
+    let stale_run = run != note.facts.run;
+    let mut entries = Vec::new();
+    if stale_run {
+        let mut parts = vec![format!("older run {run}")];
+        if let Some(state) = request.state {
+            parts.push(state.as_str().to_owned());
+        }
+        if let Some(event) = &event {
+            parts.push(event.clone());
+        }
+        let text = parts.join(ENTRY_SEPARATOR);
+        if !note.timeline.iter().any(|entry| entry.text() == text) {
+            entries.push(text);
+        }
+    } else {
+        let mut state_text = None;
+        if let Some(next) = request.state
+            && next != state_before
+        {
+            if state_before.is_terminal() && !next.is_terminal() {
+                return Err(UpdateError::Regression {
+                    from: state_before,
+                    to: next,
+                });
+            }
+            note.facts.state = next;
+            note.facts.state_since = Some(clock.instant.clone());
+            if next.is_terminal() && note.facts.ended_at.is_none() {
+                note.facts.ended_at = Some(clock.instant.clone());
+            }
+            state_text = Some(next.as_str().to_owned());
+        }
+        if let Some(outcome) = request.outcome {
+            note.facts.outcome = Some(outcome.as_str().to_owned());
+        }
+        if let Some(summary) = &request.summary {
+            note.facts.summary = inert_optional(Some(summary));
+        }
+        if let Some(verify) = &request.verify {
+            note.facts.verify = inert_optional(Some(verify));
+        }
+        if let Some(input) = &request.evidence {
+            note.evidence = evidence_from(input);
+            note.facts.evidence = note.evidence.count();
+        }
+        match (state_text, &event) {
+            (Some(state), Some(event)) => {
+                entries.push(format!("{state}{ENTRY_SEPARATOR}{event}"));
+            }
+            (Some(state), None) => entries.push(state),
+            (None, Some(event)) => {
+                let suffix = format!("{ENTRY_SEPARATOR}{event}");
+                let seen = note.timeline.iter().any(|entry| {
+                    entry.text() == event || entry.text().ends_with(&suffix)
+                });
+                if !seen {
+                    entries.push(event.clone());
+                }
+            }
+            (None, None) => {}
+        }
+    }
+    let events_added = entries.len();
+    note.timeline
+        .extend(entries.iter().map(|entry| TimelineEntry::new(clock, entry)));
+    let rendered = splice(&parsed, &note)?;
+    let changed = rendered != text;
+    Ok(UpdateOutcome {
+        text: if changed { rendered } else { text.to_owned() },
+        changed,
+        stale_run,
+        state_before,
+        events_added,
+        note,
+    })
+}
+
+fn evidence_from(input: &EvidenceInput) -> Evidence {
+    let items: Vec<String> = input
+        .items
+        .iter()
+        .map(|item| inert_line_body(item))
+        .filter(|item| !item.is_empty())
+        .collect();
+    if !items.is_empty() {
+        return Evidence::Items(items);
+    }
+    Evidence::Waived(
+        input
+            .no_evidence
+            .as_deref()
+            .map(inert_single_line)
+            .unwrap_or_default(),
+    )
+}
+
+/// Splice the new facts and region into the parsed source.
+fn splice(parsed: &ParsedNote, note: &AgentNote) -> Result<String, NoteDamage> {
+    let mut lines = parsed.lines.clone();
+    let ending = lines
+        .first()
+        .map(|line| line.ending.clone())
+        .filter(|ending| !ending.is_empty())
+        .unwrap_or_else(|| "\n".to_owned());
+    let to_lines = |texts: Vec<String>| -> Vec<Line> {
+        texts
+            .into_iter()
+            .map(|text| Line {
+                text,
+                ending: ending.clone(),
+            })
+            .collect()
+    };
+
+    // The region lies after the frontmatter, so splicing it first keeps
+    // every frontmatter index valid.
+    let region = to_lines(region_lines(note));
+    match parsed.region {
+        Some((begin, end)) => {
+            let mut region = region;
+            if let Some(last) = region.last_mut() {
+                last.ending.clone_from(&lines[end].ending);
+            }
+            lines.splice(begin..=end, region);
+        }
+        None => {
+            let at = parsed.frontmatter_close + 1;
+            let mut block = region;
+            block.push(Line {
+                text: String::new(),
+                ending: ending.clone(),
+            });
+            if lines[parsed.frontmatter_close].ending.is_empty() {
+                lines[parsed.frontmatter_close].ending.clone_from(&ending);
+            }
+            lines.splice(at..at, block);
+        }
+    }
+
+    let close = parsed.frontmatter_close;
+    let spans = yaml_spans::collect_key_spans(&lines[1..close], 1)
+        .map_err(NoteDamage::new)?;
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut appended: Vec<String> = Vec::new();
+    for key in FRONTMATTER_KEYS {
+        let value = note.facts.value(key).expect("owned key");
+        match spans.iter().find(|span| span.name == *key) {
+            Some(span) => {
+                if parsed.stored.get(*key) != Some(&value) {
+                    replacements.push((
+                        span.start,
+                        span.end,
+                        frontmatter_line(key, &value),
+                    ));
+                }
+            }
+            None => appended.push(frontmatter_line(key, &value)),
+        }
+    }
+    if !appended.is_empty() {
+        let block = to_lines(appended);
+        lines.splice(close..close, block);
+    }
+    replacements.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    for (start, end, text) in replacements {
+        let ending = lines[end].ending.clone();
+        yaml_spans::apply_frontmatter_edits(
+            &mut lines,
+            start,
+            end,
+            vec![Line { text, ending }],
+        );
+    }
+    Ok(yaml_spans::join_lines(&lines))
+}
+
+fn frontmatter_line(key: &str, value: &FactValue) -> String {
+    match value {
+        FactValue::Null => format!("{key}:"),
+        FactValue::Text(text) => {
+            format!("{key}: {}", yaml_spans::yaml_string_scalar(text))
+        }
+        FactValue::Count(count) => format!("{key}: {count}"),
+    }
+}
+
+/// The managed region, markers included, one string per line.
+fn region_lines(note: &AgentNote) -> Vec<String> {
+    let facts = &note.facts;
+    let mut lines = vec![REGION_BEGIN.to_owned()];
+    let (callout, headline) = callout_head(facts.state);
+    let since = facts
+        .state_since
+        .as_deref()
+        .and_then(minute_of)
+        .map(|minute| format!("{ENTRY_SEPARATOR}since {minute}"))
+        .unwrap_or_default();
+    lines.push(format!("> [!{callout}] {headline}{since}"));
+    if let Some(outcome) = &facts.outcome {
+        lines.push(format!("> **Outcome:** {outcome}"));
+    }
+    if let Some(summary) = &facts.summary {
+        lines.push(format!("> **Summary:** {summary}"));
+    }
+    if let Some(verify) = &facts.verify {
+        lines.push(format!("> **Verify:** {verify}"));
+    }
+    match &note.evidence {
+        Evidence::Unreported => {}
+        Evidence::Items(items) => {
+            lines.push(String::new());
+            lines.push(format!("{EVIDENCE_HEADER} ({})**", items.len()));
+            lines.push(String::new());
+            lines.extend(items.iter().map(|item| format!("- {item}")));
+        }
+        Evidence::Waived(reason) => {
+            lines.push(String::new());
+            if reason.is_empty() {
+                lines.push(NO_EVIDENCE_HEADER.to_owned());
+            } else {
+                lines.push(format!("{NO_EVIDENCE_HEADER}: {reason}"));
+            }
+        }
+    }
+    if !note.timeline.is_empty() {
+        lines.push(String::new());
+        lines.push(TIMELINE_HEADER.to_owned());
+        lines.push(String::new());
+        lines.extend(
+            note.timeline
+                .iter()
+                .map(|entry| format!("- {}", entry.body)),
+        );
+    }
+    lines.push(REGION_END.to_owned());
+    lines
+}
+
+/// Obsidian callout kind and headline for a state. Identity is carried by
+/// the shape glyph and the state word, never by color alone.
+fn callout_head(state: AgentState) -> (&'static str, &'static str) {
+    match state {
+        AgentState::Claimed => ("info", "◌ Claimed"),
+        AgentState::Queued => ("info", "◌ Queued"),
+        AgentState::Held => ("info", "◌ Held"),
+        AgentState::Running => ("info", "● Running"),
+        AgentState::NeedsYou => ("question", "? Asks you"),
+        AgentState::Review => ("success", "✓ Review"),
+        AgentState::ReviewThin => ("warning", "✓ Review · no evidence"),
+        AgentState::Declined => ("note", "⊘ Declined"),
+        AgentState::Failed => ("failure", "✕ Failed"),
+        AgentState::Unknown => ("question", "? Unknown"),
+        AgentState::Accepted => ("success", "✓ Accepted"),
+        AgentState::Dropped => ("note", "– Dropped"),
+    }
+}
+
+/// `YYYY-MM-DD HH:MM` from an RFC 3339 or offset-free instant.
+fn minute_of(instant: &str) -> Option<String> {
+    let date = instant.get(..10)?;
+    let separator = instant.get(10..11)?;
+    let time = instant.get(11..16)?;
+    let valid = date.len() == 10
+        && matches!(separator, "T" | " ")
+        && time.as_bytes().get(2) == Some(&b':');
+    valid.then(|| format!("{date} {time}"))
+}
+
+fn inert_optional(value: Option<&str>) -> Option<String> {
+    value.map(inert_single_line).filter(|text| !text.is_empty())
+}

@@ -198,6 +198,15 @@ pub(crate) fn inert_single_line(text: &str) -> String {
     escape_inline_text(&collapse_whitespace(text))
 }
 
+/// Neutralize raw text for one renderer-owned line whose body starts at a
+/// block position, such as a list item body or a callout line: the inline
+/// hazards of [`inert_single_line`] plus the line-start hazards (headings,
+/// quotes, tables, list markers, thematic breaks, and fences).
+/// Single-application: pass raw text once.
+pub(crate) fn inert_line_body(text: &str) -> String {
+    escape_line_start(&inert_single_line(text))
+}
+
 /// Neutralize raw sender prose that is embedded without block structure.
 ///
 /// Keeps one output line per input line and applies both inline and

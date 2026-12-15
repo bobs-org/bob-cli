@@ -159,6 +159,7 @@ plugins:
           - notebooks.md
           - bank.md
           - props.md
+          - agents.md
 
 markdown_extensions:
   - admonition
@@ -264,6 +265,7 @@ nav:
               - "bob types": reference/cli/types.md
               - "bob walks": reference/cli/walks.md
           - "Tasks and projects":
+              - "bob agents": reference/cli/agents.md
               - "bob logs": reference/cli/logs.md
               - "bob projects": reference/cli/projects.md
               - "bob relations": reference/cli/relations.md
@@ -415,4 +417,5 @@ nav:
               - "Notebooks": notebooks.md
               - "Bank": bank.md
               - "Note properties": props.md
+              - "Agent notes": agents.md
           # END GENERATED: contracts nav

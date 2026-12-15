@@ -16,6 +16,7 @@ pub(crate) fn is_always_excluded_note_directory_name(name: &OsStr) -> bool {
 }
 
 pub(crate) mod agent_signature;
+pub(crate) mod agents;
 pub(crate) mod albums;
 pub(crate) mod areas;
 pub(crate) mod attachments;
@@ -212,6 +213,9 @@ pub(crate) mod yaml_spans;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeCommand {
     Prose,
+    AgentsList,
+    AgentsShow,
+    AgentsUpdate,
     AlbumsCheck,
     AlbumsCreate,
     AlbumsList,
@@ -340,6 +344,9 @@ pub(crate) fn command_for_script(
 pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
     match command {
         NativeCommand::Prose => prose::run(args),
+        NativeCommand::AgentsList => agents::cli::run_list(args),
+        NativeCommand::AgentsShow => agents::cli::run_show(args),
+        NativeCommand::AgentsUpdate => agents::cli::run_update(args),
         NativeCommand::AlbumsCheck => albums::cli::run_check(args),
         NativeCommand::AlbumsCreate => albums::cli::run_create(args),
         NativeCommand::AlbumsList => albums::cli::run_list(args),

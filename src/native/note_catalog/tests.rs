@@ -761,6 +761,56 @@ fn track_kind_ranks_with_records_and_carries_album_field_detail() {
     assert_eq!(track.detail.as_deref(), Some("Eat · Status"));
 }
 
+#[test]
+fn agent_notes_classify_by_their_folder() {
+    // Agent notes are a folder species (like mail): no configured type,
+    // kind `agent`, ranked with mail and plain notes.
+    let (config_dir, _guard) = scan_env("2026-12-14T18:33:00");
+    let vault = tempfile::tempdir().expect("vault");
+    let root = vault.path();
+    md(
+        root,
+        "agents/2026/bob-cli-k3.md",
+        "---\nparent: \"[[work]]\"\nagent: bob-cli-k3\nrun: r1\nstate: running\ncontent: agent-authored\n---\n",
+    );
+    md(root, "bots/2026/other.md", "# other\n");
+    let catalog = scan(root);
+    let kind_of = |path: &str| {
+        catalog
+            .rows
+            .iter()
+            .find(|row| row.note_path == path)
+            .map(|row| (row.kind, row.rank))
+            .expect(path)
+    };
+    assert_eq!(
+        kind_of("agents/2026/bob-cli-k3.md"),
+        (NoteKindKey::Agent, 4)
+    );
+    assert_eq!(NoteKindKey::Agent.as_str(), "agent");
+    assert_eq!(kind_of("bots/2026/other.md").0, NoteKindKey::Note);
+
+    // `agents.folder` moves the species.
+    fs::write(
+        config_dir.path().join("config.yml"),
+        "timezone: America/New_York\nagents:\n  folder: bots\n",
+    )
+    .expect("config");
+    let catalog = scan(root);
+    let moved = catalog
+        .rows
+        .iter()
+        .find(|row| row.note_path == "bots/2026/other.md")
+        .expect("moved row");
+    assert_eq!(moved.kind, NoteKindKey::Agent);
+    let old = catalog
+        .rows
+        .iter()
+        .find(|row| row.note_path == "agents/2026/bob-cli-k3.md")
+        .expect("old row");
+    assert_eq!(old.kind, NoteKindKey::Note);
+}
+
 /// Live-vault budget probe (ignored by default): row count, warm scan
 /// time, and JSON size. Run with `BOB_DIR` set against the real vault.
 #[test]
