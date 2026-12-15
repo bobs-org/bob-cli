@@ -5,6 +5,17 @@ use std::{fs, path::PathBuf, process::Output};
 
 const DAY: &str = "## Pomodoros\n\n- [ ] (**1200-1230**) — RUNNING\n  - running context\n- [ ] () — LATER\n\n## Tail\nkeep tail bytes\n";
 
+const RELATIONS: &str = concat!(
+    "relations:\n",
+    "  cancel_labels:\n",
+    "    - {label: superseded by, dependents: move}\n",
+    "  complete_labels:\n",
+    "    - {label: implemented by, dependents: move}\n",
+    "  merge_labels: [merged into]\n",
+);
+
+/// The config lives at `temp/bob.yml`, outside `temp/vault`, like a real
+/// `~/.config/bob/config.yml`.
 struct Fixture {
     temp: TempDir,
     vault: PathBuf,
@@ -13,13 +24,21 @@ struct Fixture {
 }
 impl Fixture {
     fn new(name: &str, tasks: &str) -> Self {
+        Self::with_config(name, tasks, "")
+    }
+    fn with_relations(name: &str, tasks: &str) -> Self {
+        Self::with_config(name, tasks, RELATIONS)
+    }
+    fn with_config(name: &str, tasks: &str, extra_config: &str) -> Self {
         let temp = TempDir::new(name);
         let vault = temp.path().join("vault");
         let day = vault.join("2026/20261125.md");
         let config = temp.path().join("bob.yml");
         write_file(
             &config,
-            "timezone: America/New_York\nplan:\n  max_links: 1\n",
+            &format!(
+                "timezone: America/New_York\nplan:\n  max_links: 1\n{extra_config}"
+            ),
         );
         write_blocked_tasks_settings(&vault);
         write_file(&vault.join("jobs.md"), tasks);
@@ -35,8 +54,18 @@ impl Fixture {
         self.at(draft, dry, "2026-11-25 12:03:00")
     }
     fn at(&self, draft: &str, dry: bool, now: &str) -> Output {
+        self.command(draft, dry, now, true)
+    }
+    fn human(&self, draft: &str, dry: bool) -> Output {
+        self.command(draft, dry, "2026-11-25 12:03:00", false)
+    }
+    fn command(&self, draft: &str, dry: bool, now: &str, json: bool) -> Output {
         let mut cmd = bob_command();
-        cmd.args(["capture", "-f", "json", "-b"]).arg(&self.vault);
+        cmd.arg("capture");
+        if json {
+            cmd.args(["-f", "json"]);
+        }
+        cmd.arg("-b").arg(&self.vault).env("NO_COLOR", "1");
         if dry {
             cmd.arg("--dry-run");
         }
@@ -483,4 +512,126 @@ fn earlier_status_edit_is_visible_to_snooze_eligibility() {
         "- [ ] #task Work ^work\n",
     );
     f.refuse("!jobs:work\n\n@jobs:work %z19", "completed");
+}
+
+/// Settings guards must never become batch notes: with the config outside
+/// the vault, a `%z` beside a gesture that loads the staged vault snapshot
+/// (moving closes, merges, merge-in) used to fail "is outside the vault".
+fn snooze_with_relation(name: &str, draft: &str) -> (Fixture, Value) {
+    let f = Fixture::with_relations(name, "- [ ] #task Old ^old\n");
+    let before = (f.tasks(), f.day());
+    let dry = f.run(draft, true);
+    assert_success(&dry);
+    let preview = json(&dry);
+    assert_eq!((f.tasks(), f.day()), before, "dry run writes nothing");
+    let result = f.ok(draft);
+    for value in [&preview, &result] {
+        assert_eq!(value["snooze"]["action"], "add", "{value}");
+        assert_eq!(value["snooze"]["time"], "1500", "{value}");
+    }
+    assert_eq!(preview["snooze"], result["snooze"]);
+    let id = result["block_id"].as_str().unwrap().to_string();
+    let row = result["snooze"]["row"].as_u64().unwrap() as usize;
+    assert_eq!(
+        f.day().lines().nth(row - 1).unwrap(),
+        format!("- **1500** [[jobs#^{id}]]"),
+        "{}",
+        f.day()
+    );
+    (f, result)
+}
+
+#[test]
+fn snooze_beside_a_moving_cancel_label_cancels_and_links() {
+    let (f, result) = snooze_with_relation(
+        "capture-snooze-cancel-label",
+        "New @jobs ~~jobs:old|\"superseded by\" %z1500",
+    );
+    let tasks = f.tasks();
+    assert!(tasks.contains("- [-] #task Old"), "{tasks}");
+    assert!(tasks.contains("- [*] #task New"), "{tasks}");
+    assert_eq!(
+        result["relation_updates"][0]["cancel_effect"], "cancelled",
+        "{result}"
+    );
+    assert_relation_lines(&tasks, &result, "superseded by");
+}
+
+#[test]
+fn snooze_beside_a_moving_complete_label_completes_and_links() {
+    let (f, result) = snooze_with_relation(
+        "capture-snooze-complete-label",
+        "New @jobs ~~jobs:old|\"implemented by\" %z1500",
+    );
+    let tasks = f.tasks();
+    assert!(tasks.contains("- [x] #task Old"), "{tasks}");
+    assert!(tasks.contains("- [*] #task New"), "{tasks}");
+    assert_eq!(
+        result["relation_updates"][0]["complete_effect"], "completed",
+        "{result}"
+    );
+    assert_relation_lines(&tasks, &result, "implemented by");
+}
+
+#[test]
+fn snooze_beside_a_merge_label_merges() {
+    let (f, result) = snooze_with_relation(
+        "capture-snooze-merge-label",
+        "New @jobs ~~jobs:old|\"merged into\" %z1500",
+    );
+    let tasks = f.tasks();
+    assert!(tasks.contains("- [-] #task Old"), "{tasks}");
+    assert!(tasks.contains("- [*] #task New"), "{tasks}");
+    assert_eq!(result["merges"][0]["outcome"], "merged", "{result}");
+    assert_eq!(result["relation_updates"][0]["merge_effect"], "merged");
+    assert_relation_lines(&tasks, &result, "merged into");
+}
+
+#[test]
+fn snooze_beside_a_merge_in_merges() {
+    let (f, result) = snooze_with_relation(
+        "capture-snooze-merge-in",
+        "New @jobs %z1500 < @jobs+old",
+    );
+    let tasks = f.tasks();
+    assert!(tasks.contains("- [-] #task Old"), "{tasks}");
+    assert!(tasks.contains("- [*] #task New"), "{tasks}");
+    assert_relation_lines(&tasks, &result, "merged into");
+}
+
+#[test]
+fn snoozed_human_summary_prints_relation_rows() {
+    let f = Fixture::with_relations(
+        "capture-snooze-human-relation",
+        "- [ ] #task Old ^old\n",
+    );
+    let draft = "New @jobs ~~jobs:old|\"superseded by\" %z1500";
+    let dry = f.human(draft, true);
+    assert_success(&dry);
+    let text = stdout(&dry);
+    assert!(
+        text.contains("snoozed until 15:00") && text.contains("⊘ would cancel"),
+        "{text}"
+    );
+    let real = f.human(draft, false);
+    assert_success(&real);
+    let text = stdout(&real);
+    assert!(
+        text.contains("snoozed until 15:00")
+            && text.contains("🪢")
+            && text.contains("⊘ cancelled"),
+        "{text}"
+    );
+}
+
+fn assert_relation_lines(tasks: &str, result: &Value, label: &str) {
+    let id = result["block_id"].as_str().unwrap();
+    assert!(
+        tasks.contains(&format!("\t- 🪢 **LINKS:** {label} [[#^{id}]]")),
+        "{tasks}"
+    );
+    assert!(
+        tasks.contains(&format!("\t- 🪢 **LINKED FROM:** [[#^old]] ({label})")),
+        "{tasks}"
+    );
 }

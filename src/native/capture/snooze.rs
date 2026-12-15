@@ -35,6 +35,8 @@ pub(super) struct SnoozeJson {
 }
 
 /// Guard configuration before capture's shared settings caches are populated.
+/// Settings are read guards only, never batch notes: a config outside the
+/// vault must not reach the staged vault overlays.
 pub(super) fn guard_settings(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
@@ -50,8 +52,7 @@ pub(super) fn guard_settings(
     paths.sort();
     paths.dedup();
     for path in paths {
-        let text = planner.current_contents(&path)?;
-        planner.guard_merge_read(&path, text);
+        planner.guard_input_file(&path)?;
     }
     Ok(())
 }
@@ -654,12 +655,20 @@ mod tests {
     #[test]
     fn snooze_batch_guards_task_daily_membership_and_eligibility_reads() {
         for capture_text in ["@jobs:work %z1530", "@jobs:work"] {
-            for drift in ["task", "day", "prerequisite", "membership"] {
+            for drift in ["task", "day", "prerequisite", "membership", "config"]
+            {
+                // Only a `%z` directive guards Bob's settings.
+                if drift == "config" && !capture_text.contains("%z") {
+                    continue;
+                }
                 let dir = tempfile::tempdir().unwrap();
+                // Like a real `~/.config/bob/config.yml`, the config lives
+                // outside the vault.
+                let config_dir = tempfile::tempdir().unwrap();
                 let day = dir.path().join("day.md");
                 let task = dir.path().join("jobs.md");
                 let prerequisite = dir.path().join("pre.md");
-                let config = dir.path().join("bob.yml");
+                let config = config_dir.path().join("bob.yml");
                 let task_before =
                 "- [ ] #task Work ^work\n  - ⛓️ **DEPENDS ON:** [[pre#^pre]]\n";
                 let day_before = "## Pomodoros\n- [ ] ()\n\n## Snoozed\n- **1500** [[jobs#^work]]\n\t- carried note\n";
@@ -721,6 +730,12 @@ mod tests {
                     }),
                     "{capture_text}: fixture must exercise a snooze mutation"
                 );
+                if capture_text.contains("%z") {
+                    assert!(
+                        batch.read_guards.files().contains_key(&config),
+                        "the settings read guard stays registered"
+                    );
+                }
                 match drift {
                     "task" => {
                         fs::write(&task, "- [ ] #task External edit ^work\n")
@@ -729,6 +744,10 @@ mod tests {
                     "prerequisite" => {
                         fs::write(&prerequisite, "- [ ] #task Reopened ^pre\n")
                     }
+                    "config" => fs::write(
+                        &config,
+                        "timezone: America/New_York\nplan:\n  max_links: 2\n",
+                    ),
                     _ => fs::write(dir.path().join("new.md"), "new member\n"),
                 }
                 .unwrap();

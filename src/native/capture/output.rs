@@ -4615,6 +4615,9 @@ pub(super) fn print_human_item_success(
             .unwrap_or_default();
         println!("{prefix} {action}{time}  {ordinal}{target_label}");
         println!("  {}", result.task_line);
+        // The snooze `add` owns its link consumption, so only the
+        // relation rows (🪢 / ⊘ / ✓ and their dependents) print here.
+        print_human_relation_updates(result, &styler, reqs.take());
         return;
     }
     if let Some(reset) = result.pomodoro_reset.as_ref() {

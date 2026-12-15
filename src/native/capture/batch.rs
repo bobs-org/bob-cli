@@ -132,6 +132,23 @@ impl CaptureBatchPlanner {
             .or_insert(original);
     }
 
+    /// Register a commit-time read guard on a planning input that is not a
+    /// batch note (Bob's config, plugin data). The file is read straight
+    /// from disk and never enters `files` / `by_path`, so `staged_snapshot()`
+    /// and every vault overlay stay note-only.
+    pub(super) fn guard_input_file(
+        &mut self,
+        path: &Path,
+    ) -> Result<(), CaptureError> {
+        let text = match fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(fs_error("read input", path, error)),
+        };
+        self.guard_merge_read(path, text);
+        Ok(())
+    }
+
     pub(super) fn set_skipped_continuation(
         &mut self,
         path: &Path,
@@ -197,6 +214,8 @@ impl CaptureBatchPlanner {
         Ok(self.files[index].current.clone())
     }
 
+    /// Load a batch **note** (it joins `staged_snapshot()`); guard non-note
+    /// planning inputs with [`Self::guard_input_file`] instead.
     pub(super) fn current_contents(
         &mut self,
         path: &Path,
@@ -474,6 +493,8 @@ impl CaptureBatchPlanner {
         }
     }
 
+    /// Load a batch **note** into the file table; non-note planning inputs
+    /// use [`Self::guard_input_file`] so they never become vault overlays.
     pub(super) fn ensure_loaded(
         &mut self,
         path: &Path,
