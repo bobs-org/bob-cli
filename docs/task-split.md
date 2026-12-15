@@ -63,11 +63,19 @@ These are never splittable, and each gets a teaching notice or code:
   - An existing trailing `^anchor` on the bullet **becomes** the task ID, so
     links to it now resolve to a task. Otherwise the ID is minted with
     `mint_block_id` against the destination note's used IDs.
+  - Every bracketed inline field (`[key:: value]`, any key, anywhere in
+    the text) is dropped from the new title, stub alias, and minted ID. A
+    bullet's own `[created::]`, `[created_at::]`, `[closed_at::]`, or
+    `[fresh::]` therefore never reaches the new task, where an older
+    `[created::]` would outrank its `[created:: today]`. An `^anchor`
+    written before the fields still becomes the task ID. A bullet with
+    nothing but fields has no text to split. Parenthesized `(key:: value)`
+    fields stay, because Dataview renders their value inline as prose.
   - A canonical note-stamp lead (`*YYYY-MM-DD HH:MM* — ` or the signed
     `*YYYY-MM-DD HH:MM · 🤖 NAME* — ` form) is dropped from the new title,
     stub alias, and minted ID after the checkbox is parsed and before the
     stub check. Date-colon leads and malformed stamps stay. Children keep
-    their bytes.
+    their bytes, inline fields included.
   - The bullet's children travel byte-for-byte, re-based one level up. An
     plain uppercase child with notes therefore remains ordinary content under the new task's
     drawer.
@@ -324,3 +332,11 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP59 | A stamped requirement carries with a clean title |
 | SP60 | A stamped section bullet routes with a clean title |
 | SP61 | A stamped note with children keeps those child bytes |
+| SP62 | A note's `[created::]` field drops from the title, alias, and minted ID |
+| SP63 | A spaced datetime `[created:: …T09:30]` drops the same way |
+| SP64 | A `[created_at::]` companion drops with `[created::]`; children keep their fields |
+| SP65 | A drawer entry drops a mid-text `[fresh::]` and a `[closed_at::]` and reuses its anchor |
+| SP66 | An `^anchor` written before inline fields still becomes the task ID |
+| SP67 | A bullet of only inline fields is refused as `split_not_splittable` |
+| SP68 | A requirement's inline fields drop when it carries |
+| SP69 | A section bullet's `[created::]` and `[by::]` fields drop as it routes |

@@ -2932,6 +2932,414 @@
           "path": "db.md"
         }
       }
+    },
+    {
+      "id": "SP62",
+      "title": "a note's [created::] field is dropped from the title, alias, and minted ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Ping Alice about the cutover window [created::2026-12-01]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n- [ ] #task Ping Alice about the cutover window [created:: 2026-12-14] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice-about",
+            "title": "Ping Alice about the cutover window",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^ping-alice-about|Ping Alice about the cutover window]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice about the cutover window",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP63",
+      "title": "a note's spaced datetime [created::] field is dropped the same way",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Should the replica lag alert page? [created:: 2026-12-01T09:30]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^replica-lag-alert|Should the replica lag alert page?]]\n- [ ] #task Should the replica lag alert page? [created:: 2026-12-14] ^replica-lag-alert\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "replica-lag-alert",
+            "title": "Should the replica lag alert page?",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^replica-lag-alert|Should the replica lag alert page?]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Should the replica lag alert page?",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP64",
+      "title": "a note's [created_at::] companion drops with its [created::] and its children keep their bytes",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Call the dentist [created_at:: 2026-12-01T09:30] [created::2026-12-01]\n    - ask about Friday [created::2026-12-02]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^call-dentist|Call the dentist]]\n- [ ] #task Call the dentist [created:: 2026-12-14] ^call-dentist\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n  - ask about Friday [created::2026-12-02]\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "call-dentist",
+            "title": "Call the dentist",
+            "anchor_reused": false,
+            "child_lines": 1
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^call-dentist|Call the dentist]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Call the dentist",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP65",
+      "title": "a drawer entry drops a mid-text [fresh::] and a [closed_at::] field and reuses its trailing anchor",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - **FUTURE WORK**\n    - Review [fresh::2026-12-03] the draft [closed_at:: 2026-12-02T10:15] ^review-draft\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - **FUTURE WORK**\n    - [[#^review-draft|Review the draft]]\n- [ ] #task Review the draft [created:: 2026-12-14] ^review-draft\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "review-draft",
+            "title": "Review the draft",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [[#^review-draft|Review the draft]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Review the draft",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP66",
+      "title": "an anchor written before inline fields still becomes the task ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - Ping Alice ^ping-alice [created::2026-12-01]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice|Ping Alice]]\n- [ ] #task Ping Alice [created:: 2026-12-14] ^ping-alice\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "ping-alice",
+            "title": "Ping Alice",
+            "anchor_reused": true,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [[#^ping-alice|Ping Alice]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Ping Alice",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP67",
+      "title": "a bullet of only inline fields is not splittable",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [created::2026-12-01] [fresh::2026-12-03]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": false,
+        "code": "split_not_splittable",
+        "message": "Bullet has no text to split"
+      }
+    },
+    {
+      "id": "SP68",
+      "title": "a requirement's inline fields are dropped when it carries",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n  - [ ] Docs cover every flag [created::2026-12-01]\n"
+        },
+        "owner": {
+          "path": "db.md",
+          "line": 1
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n  - [>] [[#^docs-cover-every|Docs cover every flag]]\n- [ ] #task Docs cover every flag [created:: 2026-12-14] ^docs-cover-every\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "docs-cover-every",
+            "title": "Docs cover every flag",
+            "anchor_reused": false,
+            "child_lines": 0,
+            "req_depth": 1,
+            "moves": []
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [>] [[#^docs-cover-every|Docs cover every flag]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Docs cover every flag",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP69",
+      "title": "a section bullet's [created::] and [by::] fields are dropped as it routes",
+      "input": {
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- Try logical replication [created::2026-12-13T17:05] [by::athena.foo]\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n"
+        },
+        "owner": {
+          "path": "dev.md",
+          "line": 4
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 4
+        },
+        "today": "2026-12-14",
+        "settings": {
+          "linked_from_mentions": true,
+          "linked_from_lines": true,
+          "inbox_route": "inbox.md"
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "dev.md": "# Dev\n\n## Future Work\n- [[#^try-logical|Try logical replication]]\n\n## Tasks\n- [ ] #task Existing work [created:: 2026-10-20] ^existing\n- [ ] #task Try logical replication [created:: 2026-12-14] ^try-logical\n"
+        },
+        "tasks": [
+          {
+            "path": "dev.md",
+            "block_id": "try-logical",
+            "title": "Try logical replication",
+            "anchor_reused": false,
+            "child_lines": 0
+          }
+        ],
+        "stubs": [
+          {
+            "path": "dev.md",
+            "line": 4,
+            "text": "- [[#^try-logical|Try logical replication]]"
+          }
+        ],
+        "cursor": {
+          "path": "dev.md",
+          "line": 8
+        },
+        "notice": "✂ Split 1 note into tasks · ◯ Try logical replication",
+        "placement": {
+          "kind": "tasks_section",
+          "path": "dev.md"
+        }
+      }
     }
   ]
 }

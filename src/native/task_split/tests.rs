@@ -592,6 +592,60 @@ fn carry_req_by_row_key_moves_the_branch_and_maps_descendants() {
 }
 
 #[test]
+fn carry_req_by_row_key_matches_a_req_whose_title_drops_inline_fields() {
+    // The close card keys a req by its full text; the split title drops
+    // the `[created::]` field, but the key still resolves.
+    let owner = "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export
+\t- [ ] Handles supported inputs
+\t- [ ] Docs cover every flag [created::2026-12-01]
+";
+    let key = crate::native::task_reqs::req_row_key(
+        "db.md#^export",
+        &[2],
+        "Docs cover every flag [created::2026-12-01]",
+    );
+    let outcome = carry(owner, super::carry::ReqRef::RowKey(&key))
+        .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
+    assert_eq!(outcome.block_id, "docs-cover-every");
+    assert_eq!(
+        outcome.plan.stubs[0].text,
+        "- [>] [[#^docs-cover-every|Docs cover every flag]]"
+    );
+}
+
+#[test]
+fn split_candidates_list_titles_without_inline_fields() {
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        "- [ ] #task Bar [created::2026-11-01] ^bar
+  - Ping Alice [created::2026-12-01]
+  - Review the draft [created_at:: 2026-12-01T09:30] [created::2026-12-01]
+  - Keep (ID::gkeep) notes
+"
+        .to_string(),
+    )]);
+    let candidates = super::plan::list_task_split_candidates(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("db.md"),
+            owner_line: 1,
+            selection: SplitSelection::Cursor { line: 0 },
+        },
+        &task_settings(),
+    )
+    .unwrap();
+    let titles: Vec<&str> = candidates
+        .iter()
+        .map(|candidate| candidate.title.as_str())
+        .collect();
+    // Parenthesized fields read as prose and stay.
+    assert_eq!(
+        titles,
+        ["Ping Alice", "Review the draft", "Keep (ID::gkeep) notes"]
+    );
+}
+
+#[test]
 fn carry_req_by_line_digest_and_its_refusals() {
     let digest = |line: usize| {
         note_tasks::line_digest(CARRY_OWNER.lines().nth(line - 1).unwrap())

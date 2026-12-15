@@ -40,6 +40,16 @@ use crate::native::{
     vault_links::NoteIndex,
 };
 
+/// A bracketed inline field (`[key:: value]`) with the horizontal space
+/// before it. A split drops every one from the new title: the new task is
+/// born today and inherits nothing, and a kept `[created::]` would outrank
+/// its fresh one. Parenthesized fields stay, because Dataview renders their
+/// value inline as prose (`Google Keep (ID::gkeep)`).
+static SPLIT_INLINE_FIELD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[ \t]*\[[A-Za-z][A-Za-z0-9_-]*[ \t]*::[^\]\n]*\]")
+        .expect("valid split inline field regex")
+});
+
 static BLOCK_ID_BEFORE_INLINE_FIELDS_RE: LazyLock<Regex> =
     LazyLock::new(|| {
         Regex::new(
@@ -297,7 +307,9 @@ pub(crate) fn plan_task_split(
     for candidate_index in &selected {
         let candidate = &candidates[*candidate_index];
         let title = candidate.title.trim().to_string();
-        let anchor = trailing_block_id_in_line(&candidate.raw_body);
+        let anchor = trailing_block_id_in_line(&without_inline_fields(
+            &candidate.raw_body,
+        ));
         let id = if let Some(anchor) = anchor.as_ref() {
             used.insert(anchor.clone());
             anchor.clone()
@@ -972,7 +984,7 @@ fn collect_candidates(
                 end,
                 indent: indent(content[index]).to_string(),
                 raw_body: body.to_string(),
-                title: strip_note_stamp(&node.text).to_string(),
+                title: clean_split_title(&node.text),
                 child_lines,
                 drawer_title: None,
                 parent: Some(node.parent.unwrap_or(owner_line)),
@@ -1189,9 +1201,10 @@ fn select_candidates(
         }
         SplitSelection::ReqKey(key) => {
             let Some(index) = candidates.iter().position(|candidate| {
-                candidate.req.as_ref().is_some_and(|req| {
-                    key.ends_with(&req.row_key_suffix(&candidate.title))
-                })
+                candidate
+                    .req
+                    .as_ref()
+                    .is_some_and(|req| key.ends_with(&req.row_key_suffix()))
             }) else {
                 return Err(error(
                     "split_stale_ref",
@@ -1225,7 +1238,7 @@ fn validate_candidates(
             continue;
         }
         let (title, checked) = parse_bullet(&item.raw_body);
-        let title = strip_note_stamp(without_trailing_id(title));
+        let title = clean_split_title(title);
         if item.raw_body.contains("#task") {
             return Err(error("split_already_task", "Already a task — split one of its notes or drawer entries instead"));
         }
@@ -1241,7 +1254,7 @@ fn validate_candidates(
                 "Bullet has no text to split",
             ));
         }
-        if is_stub(title) {
+        if is_stub(&title) {
             return Err(error("split_stub", "Stub only links a task — split a note with its own text instead"));
         }
     }
@@ -1464,7 +1477,21 @@ fn split_notice(tasks: &[SplitTask]) -> String {
 
 fn split_candidate_title(body: &str) -> String {
     let (title, _) = parse_bullet(body);
-    strip_note_stamp(without_trailing_id(title)).to_string()
+    clean_split_title(title)
+}
+
+/// The words a split carries into the new task's title, stub alias, and
+/// minted ID: every bracketed inline field, then a trailing `^anchor`, then
+/// a canonical note-stamp lead removed.
+fn clean_split_title(text: &str) -> String {
+    let without_fields = without_inline_fields(text);
+    strip_note_stamp(without_trailing_id(&without_fields))
+        .trim()
+        .to_string()
+}
+
+fn without_inline_fields(text: &str) -> std::borrow::Cow<'_, str> {
+    SPLIT_INLINE_FIELD_RE.replace_all(text, "")
 }
 
 fn parse_bullet(body: &str) -> (&str, bool) {
