@@ -1921,9 +1921,10 @@ new field is omitted when it does not apply, so output with no
   `tests/fixtures/relation_complete/vectors.json`. bob-cli is the
   source, and bob-plugins copies it byte-for-byte.
   - `done` is generated from the cycler's
-    `rewriteTaskLineForLocalFallback` +
-    `addOrReplaceCompletionField`, and a Rust test proves
-    `complete_task_tree`'s root rewrite writes the same bytes.
+    `rewriteTaskLineForLocalFallback`, which writes `[completion::]`
+    through the shared close-field twin (`taskCloseSet`), and a Rust
+    test proves `complete_task_tree`'s root rewrite writes the same
+    bytes.
   - `rule`, `key`, and `config` are hand-authored from this section.
 - **Atomicity, stated honestly:**
   - Capture is one staged, preimage-checked batch.
@@ -1940,7 +1941,7 @@ first.
 
 | Section | Pins | Representative cases |
 | --- | --- | --- |
-| `done` | cycler local-fallback Done bytes (`rewriteTaskLineForLocalFallback` + `addOrReplaceCompletionField`) | each completable status; fields present or absent; `#prj_is_blocked`; `^prj`; existing `[completion::]`; CRLF; already Done or Cancelled unchanged; recurring refused |
+| `done` | cycler local-fallback Done bytes (`rewriteTaskLineForLocalFallback` + `taskCloseSet`) | each completable status; fields present or absent; `#prj_is_blocked`; `^prj`; existing `[completion::]`; CRLF; already Done or Cancelled unchanged; recurring refused |
 | `rule` | verdict, `effect`, and refusal for an edge | every CP5 row; every CP1 never path; the CP3 table; both-effects; both-lists |
 | `key` | complete-label matching (`relation_label_key`) | case/spacing/colon; inverses `implements` / `verifies`; substring `implement` |
 | `config` | YAML → effective cancel and complete keys and warning count | missing, `null`, `[]`, scalar, mapping, non-string, illegal label, duplicate keys, a key in both lists (dropped from both), `cancel_labels` alone |
