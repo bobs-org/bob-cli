@@ -3430,76 +3430,42 @@ fn plan_capture_item_inner(
             }
         }
     }
-    // Off-clock splice: `%o` writes canonical `#off` after the new task's
-    // text, byte-identical to a typed trailing `#off`. Refuse ineligible
-    // shapes, refuse clock-tag duplicates/conflicts on the owning line,
-    // then rewrite the body once so every downstream writer sees the
-    // typed-`#off` text. Parity holds by construction.
-    if parsed_item.parsed.off_clock.is_some() {
-        if let Some(message) =
-            crate::native::offclock_policy::reject_shape(&parsed_item.parsed)
-        {
-            return Err(CaptureError::usage(message));
-        }
-        let writable = parsed_item.parsed.body.clone();
-        match crate::native::clock_tags::line_clock_tag(&writable) {
-            crate::native::clock_tags::ClockTag::Off { deprecated } => {
-                let tag = if deprecated.is_empty() {
-                    "#off".to_string()
-                } else {
-                    deprecated
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "#off".to_string())
-                };
-                return Err(CaptureError::usage(
-                    crate::native::capture_language::off_clock_duplicate_error(
-                        &tag,
-                    ),
-                ));
-            }
-            crate::native::clock_tags::ClockTag::On => {
-                return Err(CaptureError::usage(
-                    crate::native::capture_language::off_clock_conflict_error(),
-                ));
-            }
-            crate::native::clock_tags::ClockTag::Conflict { .. } => {
-                return Err(CaptureError::usage(
-                    crate::native::capture_language::off_clock_conflict_error(),
-                ));
-            }
-            crate::native::clock_tags::ClockTag::None => {}
-        }
-        let trimmed = writable.trim_end().to_string();
-        parsed_item.parsed.body =
-            format!("{trimmed} {}", crate::native::clock_tags::OFF_TAG);
-    }
-    // Agent request splice: `%a` writes canonical `#agent` after the new
-    // task's text (after any `%o` tag), byte-identical to a typed trailing
-    // `#agent`. Refuse ineligible shapes and a request tag already on the
-    // owning line, then rewrite the body once. An agent's own `%a` refuses
-    // later with every other added request tag (`agent_tags`).
-    if parsed_item.parsed.agent_request.is_some() {
-        if let Some(message) = crate::native::agent_request_policy::reject_shape(
+    // Task-tag splice: each `%o` / `%a` writes its canonical tag (`#off`,
+    // `#agent`) after the new task's text, byte-identical to a typed
+    // trailing tag. Grammar 49 handles clock tags before agent tags
+    // whatever the typed order, so `#off` always lands before `#agent`.
+    // For each tag in turn: refuse an ineligible shape, refuse a duplicate
+    // or conflicting tag already on the owning line (as the vault reads
+    // it), then rewrite the body once, so every downstream writer and the
+    // next tag's check see the typed-tag text. Parity holds by
+    // construction. An agent's own `%a` refuses later with every other
+    // added request tag (`agent_tags`).
+    let task_tags = parsed_item.parsed.task_tags.clone();
+    for intent in
+        crate::native::capture_language::task_tags_in_group_order(&task_tags)
+    {
+        let token = intent.token();
+        let Some(tag) = intent.builtin() else {
+            return Err(CaptureError::usage(format!(
+                "`{token}` names no task tag Bob can write"
+            )));
+        };
+        if let Some(message) = crate::native::task_tag_policy::reject_shape(
             &parsed_item.parsed,
+            &token,
+            tag,
         ) {
             return Err(CaptureError::usage(message));
         }
-        let writable = parsed_item.parsed.body.clone();
-        if let Some(tag) =
-            crate::native::capture_language::existing_agent_request_tag(
-                &writable,
-            )
-        {
-            return Err(CaptureError::usage(
-                crate::native::capture_language::agent_request_duplicate_error(
-                    &tag,
-                ),
-            ));
+        if let Some(conflict) = crate::native::task_tag_policy::line_conflict(
+            &token,
+            tag,
+            &parsed_item.parsed.body,
+        ) {
+            return Err(CaptureError::usage(conflict.message));
         }
-        let trimmed = writable.trim_end().to_string();
-        parsed_item.parsed.body =
-            format!("{trimmed} {}", crate::native::agent_tags::AGENT_TAG);
+        let trimmed = parsed_item.parsed.body.trim_end().to_string();
+        parsed_item.parsed.body = format!("{trimmed} {}", tag.tag);
     }
     // Relationship-only existing-task items (bob task relate's typed
     // path) carry a resolved vault-relative stem, which may include
@@ -7534,8 +7500,7 @@ pub(super) fn refuse_multi_note_markers(
             parsed.scheduled_offset,
             parsed.priority_level,
             false,
-            false,
-            false,
+            &[],
         )
     {
         return Err(CaptureError::usage_code(message, "multi_note_marker"));

@@ -1002,12 +1002,10 @@ pub(crate) struct ParsedCaptureText {
     /// `None` for every input without the gesture, preserving existing
     /// behavior in its absence.
     pub(crate) fresh: Option<FreshIntent>,
-    /// Typed off-clock intent (`%o`) with its source span.
-    /// `None` for every input without the gesture.
-    pub(crate) off_clock: Option<OffClockIntent>,
-    /// Typed agent request intent (`%a`) with its source span.
-    /// `None` for every input without the gesture.
-    pub(crate) agent_request: Option<AgentRequestIntent>,
+    /// Typed task-tag intents (`%o` writes `#off`, `%a` writes `#agent`)
+    /// with their source spans, in typed order, at most one per tag. Empty
+    /// for every input without the gesture.
+    pub(crate) task_tags: Vec<TaskTagIntent>,
     /// Optional raw `%z<when>` snooze specification plus its source range,
     /// or a narrow `@route:id!` drop. `None` for every older input, so
     /// lexing stays independent of filesystem state. The capture adapter
@@ -1384,30 +1382,59 @@ impl FreshIntent {
     }
 }
 
-/// A typed off-clock intent: `%o` tags the new task `#off`.
-/// `span` covers the full token in UTF-8 bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct OffClockIntent {
-    pub(crate) span: Option<(usize, usize)>,
-}
+/// The tag a task-tag directive names, without `#`. Grammar 49's lexer
+/// names only built-ins: `%o` names `off` and `%a` names `agent`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TaskTagName(String);
 
-impl OffClockIntent {
-    pub(crate) fn new(span: Option<(usize, usize)>) -> Self {
-        Self { span }
+impl TaskTagName {
+    pub(crate) fn new(name: impl Into<String>) -> Self {
+        Self(name.into())
+    }
+
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
     }
 }
 
-/// A typed agent request intent: `%a` tags the new task `#agent`.
+/// A typed task-tag intent: the directive tags the new task `#<name>`.
 /// `span` covers the full token in UTF-8 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct AgentRequestIntent {
+pub(crate) struct TaskTagIntent {
+    pub(crate) name: TaskTagName,
     pub(crate) span: Option<(usize, usize)>,
 }
 
-impl AgentRequestIntent {
-    pub(crate) fn new(span: Option<(usize, usize)>) -> Self {
-        Self { span }
+impl TaskTagIntent {
+    pub(crate) fn new(name: TaskTagName, span: Option<(usize, usize)>) -> Self {
+        Self { name, span }
     }
+
+    /// The built-in this intent writes. Every name grammar 49 lexes is one.
+    pub(crate) fn builtin(
+        &self,
+    ) -> Option<&'static crate::native::task_tags::BuiltinTaskTag> {
+        crate::native::task_tags::builtin(self.name.as_str())
+    }
+
+    /// The directive token that wrote this intent (`%o`, `%a`).
+    pub(crate) fn token(&self) -> String {
+        super::directive::task_tag_token(self.name.as_str())
+    }
+}
+
+/// `tags` in grammar 49's fixed handling order: clock tags before agent
+/// tags, whatever order the directives were typed in. Duplicate checks,
+/// refusal precedence, and the writer's splice all read this order. Names
+/// outside the built-ins sort last, in typed order.
+pub(crate) fn task_tags_in_group_order(
+    tags: &[TaskTagIntent],
+) -> Vec<&TaskTagIntent> {
+    let mut ordered = tags.iter().collect::<Vec<_>>();
+    ordered.sort_by_key(|intent| {
+        intent.builtin().map_or(u8::MAX, |entry| entry.group as u8)
+    });
+    ordered
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1422,12 +1449,9 @@ pub(crate) struct TerminalMarkers {
     /// Optional fresh intent (`%f` Next or `%f0` Ready) plus its source
     /// span. `None` for every older input.
     pub(crate) fresh: Option<FreshIntent>,
-    /// Optional off-clock intent (`%o`) plus its source span.
-    /// `None` for every older input.
-    pub(crate) off_clock: Option<OffClockIntent>,
-    /// Optional agent request intent (`%a`) plus its source span.
-    /// `None` for every older input.
-    pub(crate) agent_request: Option<AgentRequestIntent>,
+    /// Task-tag intents (`%o`, `%a`) plus their source spans, in typed
+    /// order. Empty for every older input.
+    pub(crate) task_tags: Vec<TaskTagIntent>,
     /// Retired trailing `s:<N>`, `$<N>`/`p:<N>`, or `z:<when>` tokens.
     pub(crate) retired: Vec<RetiredMarker>,
     /// Consumed `\` bytes of `\$`/`\$<N>` escapes in the terminal region.

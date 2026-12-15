@@ -371,15 +371,14 @@ pub(crate) fn multi_note_priority_error_for(
 }
 
 /// The first item-wide single-note marker a multi-note item refuses, in
-/// the parser's order: a schedule, a priority, `%f`, `%o`, then `%a`. `%c`
-/// is line-owned and never refuses here.
+/// the parser's order: a schedule, a priority, `%f`, then task tags (`%o`
+/// before `%a`). `%c` is line-owned and never refuses here.
 pub(crate) fn multi_note_marker_message(
     route: Option<&str>,
     scheduled_offset: Option<u64>,
     priority_level: Option<u64>,
     fresh_present: bool,
-    off_clock_present: bool,
-    agent_request_present: bool,
+    task_tags: &[super::model::TaskTagIntent],
 ) -> Option<String> {
     if let Some(offset) = scheduled_offset {
         Some(multi_note_schedule_error_for(route, offset))
@@ -387,12 +386,8 @@ pub(crate) fn multi_note_marker_message(
         Some(multi_note_priority_error_for(route, level))
     } else if fresh_present {
         Some(super::directive::fresh_existing_task_error("%f"))
-    } else if off_clock_present {
-        Some(super::directive::off_clock_existing_task_error())
-    } else if agent_request_present {
-        Some(super::directive::agent_request_existing_task_error())
     } else {
-        None
+        crate::native::task_tag_policy::first_existing_task_error(task_tags)
     }
 }
 

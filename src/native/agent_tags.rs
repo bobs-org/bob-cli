@@ -30,6 +30,12 @@ pub(crate) struct AgentRequestTag {
 /// The canonical tag `%a` writes.
 pub(crate) const AGENT_TAG: &str = "#agent";
 
+/// The planning-agent request tag.
+pub(crate) const AGENT_PLAN_TAG: &str = "#agent_plan";
+
+/// The research-agent request tag.
+pub(crate) const AGENT_RESEARCH_TAG: &str = "#agent_research";
+
 /// The whole reserved family, in mode order. Later phases import this.
 pub(crate) const AGENT_REQUEST_TAGS: &[AgentRequestTag] = &[
     AgentRequestTag {
@@ -37,11 +43,11 @@ pub(crate) const AGENT_REQUEST_TAGS: &[AgentRequestTag] = &[
         mode: "agent",
     },
     AgentRequestTag {
-        tag: "#agent_plan",
+        tag: AGENT_PLAN_TAG,
         mode: "agent_plan",
     },
     AgentRequestTag {
-        tag: "#agent_research",
+        tag: AGENT_RESEARCH_TAG,
         mode: "agent_research",
     },
 ];

@@ -199,8 +199,7 @@ pub(super) struct AggregateMarkers {
     pub(super) priority_level: Option<u64>,
     pub(super) snooze: Option<super::snooze::SnoozeIntent>,
     pub(super) fresh: Option<super::model::FreshIntent>,
-    pub(super) off_clock: Option<super::model::OffClockIntent>,
-    pub(super) agent_request: Option<super::model::AgentRequestIntent>,
+    pub(super) task_tags: Vec<super::model::TaskTagIntent>,
     pub(super) route: Option<LineRoute>,
 }
 
@@ -242,18 +241,7 @@ impl AggregateMarkers {
             }
             self.fresh = Some(fresh);
         }
-        if let Some(off_clock) = markers.off_clock {
-            if self.off_clock.is_some() {
-                return Err(duplicate_marker_error("directive (%o)"));
-            }
-            self.off_clock = Some(off_clock);
-        }
-        if let Some(agent_request) = markers.agent_request {
-            if self.agent_request.is_some() {
-                return Err(duplicate_marker_error("directive (%a)"));
-            }
-            self.agent_request = Some(agent_request);
-        }
+        absorb_task_tags(&mut self.task_tags, &markers.task_tags)?;
         if let Some(route) = route {
             if self.route.is_some() {
                 return Err(duplicate_marker_error(
@@ -264,6 +252,24 @@ impl AggregateMarkers {
         }
         Ok(())
     }
+}
+
+/// Absorb one line's task-tag intents into the item's. Each tag may come
+/// from one line only; a repeat refuses with its directive's duplicate
+/// label, checked in grammar 49's fixed order (clock before agent).
+pub(super) fn absorb_task_tags(
+    destination: &mut Vec<super::model::TaskTagIntent>,
+    tags: &[super::model::TaskTagIntent],
+) -> Result<(), String> {
+    for intent in super::model::task_tags_in_group_order(tags) {
+        if destination.iter().any(|seen| seen.name == intent.name) {
+            return Err(duplicate_marker_error(
+                super::directive::duplicate_label_for_token(&intent.token()),
+            ));
+        }
+    }
+    destination.extend(tags.iter().cloned());
+    Ok(())
 }
 
 pub(super) fn duplicate_marker_error(kind: &str) -> String {

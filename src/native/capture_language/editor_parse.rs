@@ -302,22 +302,9 @@ pub(super) fn parse_editor_line_with<'a>(
             if span.start < line_base || span.end > line_end {
                 continue;
             }
-            let line_error = match occurrence {
-                super::directive::DirectiveOccurrence::Complete {
-                    kind: super::directive::DirectiveKind::OffClock,
-                    ..
-                } => super::directive::off_clock_line_error(
-                    &body, occurrence, false,
-                ),
-                super::directive::DirectiveOccurrence::Complete {
-                    kind: super::directive::DirectiveKind::AgentRequest,
-                    ..
-                } => super::directive::agent_request_line_error(
-                    &body, occurrence, false,
-                ),
-                _ => continue,
-            };
-            if let Some(error) = line_error {
+            if let Some(error) =
+                super::directive::task_tag_line_error(&body, occurrence, false)
+            {
                 // The line-error helpers also cover the child-line case,
                 // already reported above; skip it here to avoid doubles.
                 if error.code == "unknown_directive" {
@@ -375,8 +362,9 @@ pub(super) struct SeenMarkers {
     pub(super) type_marker: bool,
     pub(super) snooze: bool,
     pub(super) fresh: bool,
-    pub(super) off_clock: bool,
-    pub(super) agent_request: bool,
+    /// Span kinds of task-tag directives already seen (`off_clock`,
+    /// `agent_request`).
+    pub(super) task_tags: Vec<SpanKind>,
     directives: Vec<bool>,
 }
 
@@ -417,13 +405,25 @@ impl SeenMarkers {
                 self.directives[index] = true;
                 continue;
             }
+            if matches!(span.kind, SpanKind::OffClock | SpanKind::AgentRequest)
+            {
+                if self.task_tags.contains(&span.kind) {
+                    diagnostics.push(duplicate_capture_marker_diagnostic(
+                        duplicate_marker_error(terminal_marker_label(
+                            span.kind,
+                        )),
+                        (span.start, span.end),
+                    ));
+                } else {
+                    self.task_tags.push(span.kind);
+                }
+                continue;
+            }
             let seen = match span.kind {
                 SpanKind::Schedule => &mut self.schedule,
                 SpanKind::Priority => &mut self.priority,
                 SpanKind::Snooze => &mut self.snooze,
                 SpanKind::Fresh => &mut self.fresh,
-                SpanKind::OffClock => &mut self.off_clock,
-                SpanKind::AgentRequest => &mut self.agent_request,
                 _ => continue,
             };
             if *seen {
@@ -4688,12 +4688,9 @@ fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
         Some(SpanKind::Snooze)
     } else if raw.starts_with("%f") {
         Some(SpanKind::Fresh)
-    } else if raw.starts_with("%o") {
-        Some(SpanKind::OffClock)
-    } else if raw.starts_with("%a") {
-        Some(SpanKind::AgentRequest)
     } else {
-        None
+        super::directive::task_tag_letter_of(raw)
+            .and_then(|(_, name)| super::directive::task_tag_span_kind(name))
     }
 }
 

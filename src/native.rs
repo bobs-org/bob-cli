@@ -15,7 +15,6 @@ pub(crate) fn is_always_excluded_note_directory_name(name: &OsStr) -> bool {
     })
 }
 
-mod agent_request_policy;
 pub(crate) mod agent_signature;
 pub(crate) mod agent_tags;
 pub(crate) mod agents;
@@ -111,7 +110,6 @@ mod note_tasks;
 pub(crate) mod notebooks;
 mod notify;
 mod ob;
-mod offclock_policy;
 pub(crate) mod parent_notes;
 pub(crate) mod periods;
 mod plan_budget;
@@ -189,6 +187,8 @@ pub(crate) mod task_split;
 mod task_status_groups;
 mod task_status_hooks;
 pub(crate) mod task_status_hooks_write;
+mod task_tag_policy;
+pub(crate) mod task_tags;
 mod task_text_escape;
 mod task_theme;
 mod task_tidy;

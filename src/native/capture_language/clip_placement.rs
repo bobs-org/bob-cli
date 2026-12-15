@@ -120,8 +120,8 @@ pub(crate) struct ClipDescriptor<'a> {
     pub(crate) scheduled_offset: Option<u64>,
     pub(crate) priority_level: Option<u64>,
     pub(crate) fresh_present: bool,
-    pub(crate) off_clock_present: bool,
-    pub(crate) agent_request_present: bool,
+    /// Typed task-tag intents (`%o`, `%a`), in typed order.
+    pub(crate) task_tags: &'a [super::model::TaskTagIntent],
     /// Draft carries a `%t` template.
     pub(crate) is_template: bool,
     /// `--clip` was passed for this item.
@@ -790,8 +790,7 @@ pub(crate) fn resolve_clip(
             d.scheduled_offset,
             d.priority_level,
             d.fresh_present,
-            d.off_clock_present,
-            d.agent_request_present,
+            d.task_tags,
         )
     {
         return Err(ClipRefusal::new("multi_note_marker", message));
@@ -1542,8 +1541,7 @@ pub(crate) fn finish_line_owned_clips(
     let scheduled_offset = parsed.scheduled_offset;
     let priority_level = parsed.priority_level;
     let fresh_present = parsed.fresh.is_some();
-    let off_clock_present = parsed.off_clock.is_some();
-    let agent_request_present = parsed.agent_request.is_some();
+    let task_tags = parsed.task_tags.clone();
     let is_existing_snooze =
         parsed.snooze.is_some() && parsed.body.trim().is_empty();
     let has_first_level_bullet = parsed
@@ -1576,8 +1574,7 @@ pub(crate) fn finish_line_owned_clips(
         scheduled_offset,
         priority_level,
         fresh_present,
-        off_clock_present,
-        agent_request_present,
+        task_tags: &task_tags,
         is_template,
         forced_clip: false,
         is_existing_snooze,
@@ -1714,8 +1711,7 @@ mod tests {
                 scheduled_offset: None,
                 priority_level: None,
                 fresh_present: false,
-                off_clock_present: false,
-                agent_request_present: false,
+                task_tags: &[],
                 is_template: false,
                 forced_clip: false,
                 is_existing_snooze: false,
@@ -1744,8 +1740,7 @@ mod tests {
             scheduled_offset: None,
             priority_level: None,
             fresh_present: false,
-            off_clock_present: false,
-            agent_request_present: false,
+            task_tags: &[],
             is_template: false,
             forced_clip: false,
             is_existing_snooze: false,
@@ -1790,8 +1785,7 @@ mod tests {
             scheduled_offset: None,
             priority_level: None,
             fresh_present: false,
-            off_clock_present: false,
-            agent_request_present: false,
+            task_tags: &[],
             is_template: false,
             forced_clip: false,
             is_existing_snooze: false,

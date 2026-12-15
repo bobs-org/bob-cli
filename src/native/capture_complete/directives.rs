@@ -384,7 +384,8 @@ fn stage_one_candidates(
 /// `%o` writes `#off` and `%a` writes `#agent`. Neither has a Stage 2.
 struct TagDirectiveRow {
     token: &'static str,
-    kind: capture_language::DirectiveKind,
+    /// The built-in task tag the directive writes, without `#`.
+    tag: &'static str,
     name: &'static str,
     summary: &'static str,
     row_kind: &'static str,
@@ -393,7 +394,7 @@ struct TagDirectiveRow {
 
 const OFF_CLOCK_ROW: TagDirectiveRow = TagDirectiveRow {
     token: "%o",
-    kind: capture_language::DirectiveKind::OffClock,
+    tag: crate::native::task_tags::OFF,
     name: "Off-clock",
     summary: "Tag this task #off",
     row_kind: "off_clock",
@@ -402,7 +403,7 @@ const OFF_CLOCK_ROW: TagDirectiveRow = TagDirectiveRow {
 
 const AGENT_REQUEST_ROW: TagDirectiveRow = TagDirectiveRow {
     token: "%a",
-    kind: capture_language::DirectiveKind::AgentRequest,
+    tag: crate::native::task_tags::AGENT,
     name: "Agent",
     summary: "Tag this task #agent",
     row_kind: "agent_request",
@@ -441,8 +442,10 @@ fn tag_directive_candidates(
     let parsed = capture_language::classify_completion_token(&typed);
     if !matches!(
         &parsed,
-        capture_language::DirectiveOccurrence::Complete { kind, .. }
-            if *kind == spec.kind
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::TaskTag { name },
+            ..
+        } if name.as_str() == spec.tag
     ) {
         let reason = occurrence_error(&parsed).unwrap_or_else(|| {
             format!("`{typed}` is not an {} directive", spec.name)
@@ -1055,14 +1058,8 @@ fn task_directive_refusal(
     request: &DirectiveRequest<'_>,
     token: &str,
 ) -> Option<String> {
-    let family = match token.get(..2) {
-        Some("%f") => "fresh",
-        Some("%s") => "schedule",
-        Some("%z") => "snooze",
-        Some("%p") => "priority",
-        Some("%o") => "off_clock",
-        Some("%a") => "agent_request",
-        _ => return Some("Choose a task directive.".to_string()),
+    let Some(family) = capture_language::task_directive_family(token) else {
+        return Some("Choose a task directive.".to_string());
     };
     if let Some(line) = request.line
         && capture_language::has_other_task_family_on_line(
@@ -1147,50 +1144,25 @@ fn task_directive_refusal(
     {
         return Some(reason);
     }
-    if token.starts_with("%o") {
+    if let Some((letter, name)) = capture_language::task_tag_letter_of(token)
+        && let Some(tag) = crate::native::task_tags::builtin(name)
+    {
         if let Some(reason) =
-            crate::native::offclock_policy::reject_editor_shape(&item)
+            crate::native::task_tag_policy::reject_editor_shape(
+                &item, letter, tag,
+            )
         {
             return Some(reason);
         }
-        // Disabled when the line already carries `%o`, `#off`, an alias,
-        // or `#on`, using the duplicate or conflict copy.
+        // Disabled when the line already carries the tag, a duplicate
+        // spelling, or a conflicting tag, using the duplicate or conflict
+        // copy.
         let line_text =
             request.line.map(|line| line.text).unwrap_or(&item.body);
-        match crate::native::clock_tags::line_clock_tag(line_text) {
-            crate::native::clock_tags::ClockTag::Off { deprecated } => {
-                let tag = if deprecated.is_empty() {
-                    "#off".to_string()
-                } else {
-                    deprecated
-                        .first()
-                        .cloned()
-                        .unwrap_or_else(|| "#off".to_string())
-                };
-                return Some(capture_language::off_clock_duplicate_error(&tag));
-            }
-            crate::native::clock_tags::ClockTag::On => {
-                return Some(capture_language::off_clock_conflict_error());
-            }
-            crate::native::clock_tags::ClockTag::Conflict { .. } => {
-                return Some(capture_language::off_clock_conflict_error());
-            }
-            crate::native::clock_tags::ClockTag::None => {}
-        }
-    }
-    if token.starts_with("%a") {
-        if let Some(reason) =
-            crate::native::agent_request_policy::reject_editor_shape(&item)
-        {
-            return Some(reason);
-        }
-        // Disabled when the line already carries a request-family tag.
-        let line_text =
-            request.line.map(|line| line.text).unwrap_or(&item.body);
-        if let Some(tag) =
-            capture_language::existing_agent_request_tag(line_text)
-        {
-            return Some(capture_language::agent_request_duplicate_error(&tag));
+        if let Some(conflict) = crate::native::task_tag_policy::line_conflict(
+            letter, tag, line_text,
+        ) {
+            return Some(conflict.message);
         }
     }
     None
