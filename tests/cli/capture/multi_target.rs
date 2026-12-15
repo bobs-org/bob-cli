@@ -555,7 +555,7 @@ fn relation_labels_apply_to_each_target_and_complete_a_picked_source_once() {
     assert_eq!(
         fs::read_to_string(&source).expect("read completed source"),
         concat!(
-            "- [x] #task Other  [completion:: 2026-07-31] ^other\n",
+            "- [x] #task Other [closed_at:: 2026-07-31T10:11] [completion:: 2026-07-31] ^other\n",
             "\t- 🪢 **LINKS:** implemented by [[cash#^a]] • implemented by [[cash#^b]]\n",
             "\t- 🪢 **LINKED FROM:** [[cash#^a]] (related to) • [[cash#^b]] (related to)\n",
         )

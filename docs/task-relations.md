@@ -1409,7 +1409,9 @@ Every step below is existing cancel behavior. The only new part is
 composing them.
 
 1. **S's note, one write.** The LINKS add or relabel, then `[-]` and
-   an upserted `[cancelled:: today]` on S's task line. "Today" is
+   an upserted `[cancelled:: today]` on S's task line, beside the
+   `[closed_at::]` minute of the same clock read
+   ([witness rule](task-instants.md#witness-rule)). "Today" is
    bob's configured day timezone in Rust, and nav's existing Task
    Card Cancel date in JS.
    - There is no new Cancel Log.
@@ -1448,11 +1450,11 @@ composing them.
    settle failure leaves the cancel in place and tells the user to run
    `bob projects sync`.
 
-For the `cash.md` case, the result is byte-identical to the
-hand-made cancel:
+For the `cash.md` case, a cancel at 10:20 is byte-identical to the
+hand-made cancel at that minute:
 
 ```markdown
-- [-] #task Sell stocks! [fresh:: 2026-10-16] [created::2026-10-12] [priority::high] [scheduled:: 2026-10-22] [cancelled:: 2026-10-22] ^sell-stocks
+- [-] #task Sell stocks! [fresh:: 2026-10-16] [closed_at:: 2026-10-22T10:20] [created::2026-10-12] [priority::high] [scheduled:: 2026-10-22] [cancelled:: 2026-10-22] ^sell-stocks
   - 🪢 **LINKS:** duplicate of [[dev_plex_hack_patch#^sell-stocks-now]]
 ```
 

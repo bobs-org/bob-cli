@@ -76,7 +76,7 @@ fn next_completes_with_running_session_strike() {
     assert_eq!(json["block_id"], "fix-flaky");
     assert_eq!(
         json["task_line"],
-        "- [x] #task Fix flaky gkeep test  [completion:: 2026-10-05] ^fix-flaky"
+        "- [x] #task Fix flaky gkeep test [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^fix-flaky"
     );
     assert_eq!(
         json["previous_task_line"],
@@ -108,7 +108,7 @@ fn next_completes_with_running_session_strike() {
 
     assert_eq!(
         fs::read_to_string(vault.join("sase.md")).expect("read note"),
-        "- [x] #task Fix flaky gkeep test  [completion:: 2026-10-05] ^fix-flaky\n"
+        "- [x] #task Fix flaky gkeep test [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^fix-flaky\n"
     );
     assert_eq!(
         fs::read_to_string(&day_file).expect("read day"),
@@ -275,7 +275,7 @@ fn blocked_root_completes_and_dependent_unblocks() {
     assert_eq!(unblocked[0]["status_symbol"], " ");
     assert_eq!(
         fs::read_to_string(vault.join("travel.md")).expect("read travel"),
-        "- [x] #task Dep root [id:: dep-root]  [completion:: 2026-10-05] ^dep\n- [ ] #task Waiter [dependsOn:: dep-root] [id:: waiter] ^waiter\n"
+        "- [x] #task Dep root [closed_at:: 2026-10-05T09:30] [id:: dep-root]  [completion:: 2026-10-05] ^dep\n- [ ] #task Waiter [dependsOn:: dep-root] [id:: waiter] ^waiter\n"
     );
     // The recovered dependent is reported with the unblocked role.
     let blocks = json["task_blocks"].as_array().expect("task_blocks");
@@ -568,7 +568,7 @@ fn task_living_in_todays_daily_note_completes_in_place() {
     let day = fs::read_to_string(&day_file).expect("read day");
     assert!(
         day.contains(
-            "- [x] #task Daily thing  [completion:: 2026-10-05] ^dailytask"
+            "- [x] #task Daily thing [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^dailytask"
         ),
         "{day}"
     );
@@ -1130,7 +1130,7 @@ fn sl1_successor_links_into_vacated_slot() {
 
     let note = fs::read_to_string(vault.join("sase.md")).expect("read note");
     assert!(
-        note.contains("- [x] #task Fix apollo machine [id:: fix-apollo]  [completion:: 2026-10-05] ^fix-apollo"),
+        note.contains("- [x] #task Fix apollo machine [closed_at:: 2026-10-05T09:30] [id:: fix-apollo]  [completion:: 2026-10-05] ^fix-apollo"),
         "{note}"
     );
     assert!(
@@ -1479,7 +1479,7 @@ fn day_file_successor_composes_task_and_ledger_edits() {
     );
     assert_eq!(
         fs::read_to_string(vault.join("sase.md")).expect("read note"),
-        "- [x] #task Predecessor [id:: p]  [completion:: 2026-10-05] ^p\n"
+        "- [x] #task Predecessor [closed_at:: 2026-10-05T09:30] [id:: p]  [completion:: 2026-10-05] ^p\n"
     );
     let task_blocks = json["task_blocks"].as_array().expect("task_blocks");
     assert!(
@@ -1521,7 +1521,7 @@ fn invalid_dependency_note_reports_unavailable_and_skips_linking() {
     // The close itself landed; the dependent is untouched.
     assert_eq!(
         fs::read_to_string(vault.join("sase.md")).expect("read note"),
-        "- [x] #task Predecessor [id:: p]  [completion:: 2026-10-05] ^p\n"
+        "- [x] #task Predecessor [closed_at:: 2026-10-05T09:30] [id:: p]  [completion:: 2026-10-05] ^p\n"
     );
     assert_eq!(
         fs::read_to_string(vault.join("d.md")).expect("read dependent"),

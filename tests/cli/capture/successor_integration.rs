@@ -67,9 +67,14 @@ fn close_successor_then_consume_net() {
     assert!(second[0].get("link").is_none() || second[0]["link"].is_null());
     // Final truth: P and D done, E recovered Ready, no successor bullet.
     let sase = fs::read_to_string(vault.join("sase.md")).expect("read note");
-    assert!(sase.contains("- [x] #task P [id:: p]"), "{sase}");
+    // One gesture, one minute: the `x!` close and the `!` complete share
+    // the draft clock.
     assert!(
-        sase.contains("- [x] #task D [dependsOn:: p] [id:: d]"),
+        sase.contains("- [x] #task P [closed_at:: 2026-10-05T09:30] [id:: p]  [completion:: 2026-10-05] ^p\n"),
+        "{sase}"
+    );
+    assert!(
+        sase.contains("- [x] #task D [closed_at:: 2026-10-05T09:30] [dependsOn:: p] [id:: d]  [completion:: 2026-10-05] ^d\n"),
         "{sase}"
     );
     assert!(

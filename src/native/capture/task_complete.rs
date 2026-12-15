@@ -298,7 +298,9 @@ pub(super) fn complete_existing_task(
         &absolute,
         block_id,
         &completion_date,
-        None,
+        // The draft minute: the root and every subtask this close takes
+        // share it.
+        Some(dependency_ctx.now),
         engine::RootPolicy::Explicit,
     )
     .map_err(CaptureError::io)?;
@@ -1773,7 +1775,7 @@ fn apply_offer_close_post_pass(
                         == Some(engine::offer_close::OfferCloseRefusal::Muted),
                     today: dependency_ctx.today,
                     stamp: &dependency_ctx.stamp,
-                    close_minute: None,
+                    close_minute: Some(dependency_ctx.now),
                     tasks_settings: &tasks_settings,
                     note_settings,
                     snapshot: &snapshot,

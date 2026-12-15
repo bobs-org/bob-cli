@@ -13,6 +13,7 @@ mod caret_goto;
 mod clip;
 mod clip_notes;
 mod clip_surfaces;
+mod close_minutes;
 mod complete_block_id;
 mod complete_blocked_task;
 mod complete_dependency;

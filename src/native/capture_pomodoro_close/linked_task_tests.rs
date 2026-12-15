@@ -80,8 +80,16 @@ fn run_close(
     day_path: &Path,
     day_contents: &str,
 ) -> PomodoroClosePlan {
-    plan_pomodoro_close(day_path, day_contents, at(9, 37), vault, None, None)
-        .expect("close plan")
+    plan_pomodoro_close(
+        day_path,
+        day_contents,
+        at(9, 37),
+        None,
+        vault,
+        None,
+        None,
+    )
+    .expect("close plan")
 }
 
 fn worked_example_day() -> String {
@@ -386,6 +394,7 @@ fn close_with_selection(
         day_path,
         day_contents,
         at(9, 37),
+        None,
         vault,
         Some(selection),
         None,

@@ -2628,6 +2628,9 @@ pub(super) fn plan_pomodoro_close_item(
             &day_file,
             &sized_contents,
             close_now,
+            // The draft minute, not the sized session end: the
+            // tasks close at the gesture.
+            Some(dependency_ctx.now),
             &vault,
             selection.as_ref(),
             types.as_ref().map(|types| &types.naming),
@@ -2818,6 +2821,8 @@ pub(super) fn plan_pomodoro_close_item(
         &day_file,
         &day_contents,
         now,
+        // The draft minute every task this close completes shares.
+        Some(dependency_ctx.now),
         &vault,
         selection.as_ref(),
         types.as_ref().map(|types| &types.naming),
@@ -3634,6 +3639,9 @@ pub(super) fn plan_pomodoro_close_link_item(
             &day_file,
             &effective_contents,
             effective_now,
+            // The draft minute, not the sized session end: the
+            // tasks close at the gesture.
+            Some(dependency_ctx.now),
             &vault,
             selection.as_ref(),
             types.as_ref().map(|types| &types.naming),
@@ -3645,6 +3653,8 @@ pub(super) fn plan_pomodoro_close_link_item(
             &day_file,
             &effective_contents,
             effective_now,
+            // The draft minute every task this close completes shares.
+            Some(dependency_ctx.now),
             &vault,
             selection.as_ref(),
             types.as_ref().map(|types| &types.naming),
@@ -4041,6 +4051,9 @@ pub(super) fn plan_pomodoro_close_task_item(
             &day_file,
             &effective_contents,
             effective_now,
+            // The draft minute, not the sized session end: the
+            // tasks close at the gesture.
+            Some(dependency_ctx.now),
             &vault,
             selection.as_ref(),
             types.as_ref().map(|types| &types.naming),
@@ -4052,6 +4065,8 @@ pub(super) fn plan_pomodoro_close_task_item(
             &day_file,
             &effective_contents,
             effective_now,
+            // The draft minute every task this close completes shares.
+            Some(dependency_ctx.now),
             &vault,
             selection.as_ref(),
             types.as_ref().map(|types| &types.naming),

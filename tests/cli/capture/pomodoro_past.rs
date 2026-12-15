@@ -880,7 +880,10 @@ fn run_capture_status(vault: &std::path::Path, now: &str, draft: &str) -> bool {
 #[test]
 fn record_matches_start_then_close_byte_for_byte() {
     // On a quiet ledger whose first open entry is the target, `x=3=<X>`
-    // writes exactly what `=3-3 x<X>` writes. `x==0` is excluded on
+    // writes exactly what `=3-3 x<X>` writes, except the live close's
+    // `[closed_at::]` minute: a recording leaves the tasks it completes
+    // date-only (decision past_pomodoro_closes = date_only), while the
+    // live close stamps each with the draft minute. `x==0` is excluded on
     // purpose: a record never resets (A9), while `x0` does.
     for close in ["", "1!2", "!", "*1", "~2", "1"] {
         for now in [
@@ -903,10 +906,22 @@ fn record_matches_start_then_close_byte_for_byte() {
                 run_capture_status(&vault_b, now, &recorded),
                 "{recorded} {now}"
             );
+            let minute =
+                format!("[closed_at:: {}T{}] ", &now[..10], &now[11..16]);
             for relative in ["2026/20261104.md", "bob.md"] {
                 let a = fs::read_to_string(vault_a.join(relative)).unwrap();
                 let b = fs::read_to_string(vault_b.join(relative)).unwrap();
-                assert_eq!(a, b, "{past} vs {recorded} at {now}: {relative}");
+                assert!(!a.contains("[closed_at::"), "{past} at {now}: {a}");
+                assert_eq!(
+                    b.matches(&minute).count(),
+                    a.matches("[completion:: 2026-11-04]").count(),
+                    "{recorded} at {now} stamps every task it completes: {b}"
+                );
+                assert_eq!(
+                    a,
+                    b.replace(&minute, ""),
+                    "{past} vs {recorded} at {now}: {relative}"
+                );
             }
         }
     }

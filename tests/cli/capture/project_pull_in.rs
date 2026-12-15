@@ -680,8 +680,12 @@ fn parent_pull_in_row_drops_when_parent_prj_also_closes() {
         "net pass drops the pulled-in row once R closes"
     );
     let n = fs::read_to_string(vault.join("n-proj.md")).expect("read n");
-    assert!(n.contains("- [x] #task Parent work #prj"), "{n}");
-    assert!(n.contains("^prj"), "{n}");
+    assert!(
+        n.contains(
+            "- [x] #task Parent work [closed_at:: 2026-10-05T09:30] #prj  [completion:: 2026-10-05] ^prj\n"
+        ),
+        "{n}"
+    );
 }
 
 // PP32: closing a task in N when N's R is tagged (N inherits) leaves R

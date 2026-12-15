@@ -284,7 +284,7 @@ fn cancel_forward_cancels_prunes_and_recovers() {
     assert_eq!(
         read(&vault, "cash.md"),
         concat!(
-            "- [-] #task Sell stocks [id:: cash__sell-stocks] [cancelled:: 2026-10-14] ^sell-stocks\n",
+            "- [-] #task Sell stocks [closed_at:: 2026-10-14T10:20] [id:: cash__sell-stocks] [cancelled:: 2026-10-14] ^sell-stocks\n",
             "\t- 🪢 **LINKS:** duplicate of [[dev#^sell-stocks-now]]\n",
         ),
         "source cancel bytes"
@@ -403,7 +403,7 @@ fn cancel_reverse_retires_old_task() {
 
     let blog = read(&vault, "sase_blog.md");
     assert!(
-        blog.contains("- [-] #task Write introduction [id:: sase_blog__write-intro] [cancelled:: 2026-10-14] ^write-intro\n"),
+        blog.contains("- [-] #task Write introduction [closed_at:: 2026-10-14T10:20] [id:: sase_blog__write-intro] [cancelled:: 2026-10-14] ^write-intro\n"),
         "old task cancels:\n{blog}"
     );
     assert!(
@@ -618,7 +618,7 @@ fn cancel_relabel_into_and_away() {
     );
     assert!(
         read(&vault, "a.md")
-            .starts_with("- [-] #task Alpha [cancelled:: 2026-10-14] ^alpha\n"),
+            .starts_with("- [-] #task Alpha [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^alpha\n"),
         "relabel into a cancel label cancels:\n{}",
         read(&vault, "a.md")
     );
@@ -626,7 +626,7 @@ fn cancel_relabel_into_and_away() {
     capture_json(&vault, &day, &config, "@a+alpha ~b:beta|see");
     assert!(
         read(&vault, "a.md")
-            .starts_with("- [-] #task Alpha [cancelled:: 2026-10-14] ^alpha\n"),
+            .starts_with("- [-] #task Alpha [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^alpha\n"),
         "relabel away leaves the source Cancelled:\n{}",
         read(&vault, "a.md")
     );
@@ -666,7 +666,7 @@ fn cancel_two_edges_one_source_one_log_line() {
     assert_eq!(
         read(&vault, "a.md"),
         concat!(
-            "- [-] #task Alpha [cancelled:: 2026-10-14] ^alpha\n",
+            "- [-] #task Alpha [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^alpha\n",
             "  - ❌ **CANCEL LOG**\n",
             "    - *2026-10-14 10:20* — 🪢 duplicate of [[b#^beta]] · 🪢 superseded by [[c#^gamma]]\n",
             "    - *2026-10-01* — older\n",
@@ -714,7 +714,7 @@ fn cancel_source_in_daily_note_stays_one_file() {
     assert_eq!(
         read(&vault, "day.md"),
         concat!(
-            "- [-] #task Day task [cancelled:: 2026-10-14] ^daytask\n",
+            "- [-] #task Day task [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^daytask\n",
             "\t- 🪢 **LINKS:** duplicate of [[b#^beta]]\n",
             "\n",
             "## Pomodoros\n",
@@ -743,7 +743,7 @@ fn cancel_without_daily_note_prunes_nothing() {
     assert_eq!(json["relation_cancels"][0]["pomodoro_links_removed"], 0);
     assert!(
         read(&vault, "a.md")
-            .starts_with("- [-] #task Alpha [cancelled:: 2026-10-14]"),
+            .starts_with("- [-] #task Alpha [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^alpha\n"),
         "the cancel still stages:\n{}",
         read(&vault, "a.md")
     );
@@ -868,7 +868,7 @@ fn cancel_prj_source_settles_its_residents() {
     let note = read(&vault, "s.md");
     assert!(
         note.contains(
-            "- [-] #task Ship it [id:: s__prj] [cancelled:: 2026-10-14] ^prj\n"
+            "- [-] #task Ship it [closed_at:: 2026-10-14T10:20] [id:: s__prj] [cancelled:: 2026-10-14] ^prj\n"
         ),
         "the project cancels:\n{note}"
     );

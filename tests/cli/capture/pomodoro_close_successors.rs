@@ -63,7 +63,7 @@ fn sl7_close_all_creates_continuation_holding_only_successor() {
     assert!(!day.contains("relaunch-failed-agents"), "{day}");
     assert_eq!(
         fs::read_to_string(vault.join("sase.md")).expect("read note"),
-        "- [x] #task Fix apollo machine [id:: fix-apollo]  [completion:: 2026-10-05] ^fix-apollo\n- [ ] #task Re-launch failed agents [dependsOn:: fix-apollo] [id:: relaunch-agents] ^relaunch-failed-agents\n",
+        "- [x] #task Fix apollo machine [closed_at:: 2026-10-05T09:30] [id:: fix-apollo]  [completion:: 2026-10-05] ^fix-apollo\n- [ ] #task Re-launch failed agents [dependsOn:: fix-apollo] [id:: relaunch-agents] ^relaunch-failed-agents\n",
     );
     let task_blocks = json["task_blocks"].as_array().expect("task_blocks");
     assert!(

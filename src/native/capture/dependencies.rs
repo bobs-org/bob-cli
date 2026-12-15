@@ -47,6 +47,10 @@ use crate::native::{
 pub(super) struct DependencyContext {
     bob_dir: PathBuf,
     pub(super) today: NaiveDate,
+    /// The draft clock `today` and `stamp` come from. Every capture
+    /// close passes it as its witnessed `[closed_at::]` minute, so one
+    /// gesture's close date, companion, and log stamp share one sample.
+    pub(super) now: chrono::NaiveDateTime,
     /// Minute stamp for Cancel Log entries written in this batch.
     pub(super) stamp: String,
     pub(super) anchor: NaiveDate,
@@ -108,6 +112,7 @@ impl DependencyContext {
         Self {
             bob_dir: bob_dir.to_path_buf(),
             today,
+            now,
             stamp: crate::native::task_log_stamp::task_log_stamp(now),
             anchor,
             settings: OnceLock::new(),

@@ -261,7 +261,7 @@ fn complete_label_completes_the_owner_beside_the_notes() {
     assert_eq!(
         foo,
         concat!(
-            "- [x] #task Parent  [completion:: 2026-10-14] ^parent\n",
+            "- [x] #task Parent [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^parent\n",
             "\t- 🪢 **LINKS:** implemented by [[other#^other]]\n",
             "\t- *2026-10-14 10:20* — first\n",
             "\t- *2026-10-14 10:20* — second\n",
@@ -452,7 +452,7 @@ fn cancel_label_cancels_the_owner_beside_the_notes() {
     assert_eq!(
         cash,
         concat!(
-            "- [-] #task Sell stocks [id:: cash__sell-stocks] [cancelled:: 2026-10-14] ^sell-stocks\n",
+            "- [-] #task Sell stocks [closed_at:: 2026-10-14T10:20] [id:: cash__sell-stocks] [cancelled:: 2026-10-14] ^sell-stocks\n",
             "\t- 🪢 **LINKS:** duplicate of [[dev#^sell-stocks-now]]\n",
             "\t- *2026-10-14 10:20* — first\n",
             "\t- *2026-10-14 10:20* — second\n",

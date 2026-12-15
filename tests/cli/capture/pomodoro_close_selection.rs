@@ -227,7 +227,7 @@ fn capture_pomodoro_close_selection_in_progress_and_complete() {
                 "\n",
                 "- [/] #task Add support for `x` syntax! [fresh:: 2026-09-28] [created::2026-09-26] ^capture-stop\n",
                 "{}",
-                "- [x] #task Add capture support for web URLs! [created::2026-09-21]  [completion:: 2026-09-28] ^web-capture\n",
+                "- [x] #task Add capture support for web URLs! [closed_at:: 2026-09-28T09:37] [created::2026-09-21]  [completion:: 2026-09-28] ^web-capture\n",
                 "- [ ] #task Plain ready task [created::2026-09-20] ^ready\n",
             ),
             stamped_bob_work_log(),
@@ -316,7 +316,7 @@ fn capture_pomodoro_close_selection_complete_listed() {
             concat!(
                 "## Tasks\n",
                 "\n",
-                "- [x] #task Add support for `x` syntax! [created::2026-09-26]  [completion:: 2026-09-28] ^capture-stop\n",
+                "- [x] #task Add support for `x` syntax! [closed_at:: 2026-09-28T09:37] [created::2026-09-26]  [completion:: 2026-09-28] ^capture-stop\n",
                 "{}",
                 "- [*] #task Add capture support for web URLs! [created::2026-09-21] ^web-capture\n",
                 "- [ ] #task Plain ready task [created::2026-09-20] ^ready\n",

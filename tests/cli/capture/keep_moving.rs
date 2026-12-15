@@ -1385,7 +1385,7 @@ fn human_pick_suffix_and_not_pulled_in() {
         note,
         before_note.replacen(
             "- [ ] #task Draft the badge spec [id:: t] ^t",
-            "- [x] #task Draft the badge spec [id:: t]  [completion:: 2026-10-05] ^t",
+            "- [x] #task Draft the badge spec [closed_at:: 2026-10-05T09:30] [id:: t]  [completion:: 2026-10-05] ^t",
             1
         )
     );

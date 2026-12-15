@@ -498,6 +498,21 @@ as `#off` or `#agent`. A `%f` birth reads `[fresh::] [created_at::]
 date alone, and bullets, sub-bullets, drawers, requirements, and notes never
 get a companion ([witness rule](task-instants.md#witness-rule)).
 
+Every task line a capture closes records its close minute the same way:
+`!` completes and the embedded subtasks they close, complete and cancel
+labels, Close Card and successor-offer verdicts (`-x` / `-X`, a blank-reason
+cancel included), Gmail Task closes, and the tasks a live Pomodoro close
+completes. The `closed_at` companion comes from the draft's one clock
+sample, the same as the close date and any Cancel Log stamp, so every close
+in one capture shares one minute. It sits directly left of the Tasks suffix,
+beside `[completion::]` or `[cancelled::]`:
+`- [x] #task Fix flaky gkeep test [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^fix-flaky`.
+A sized Pomodoro close stamps the draft's minute, not the earlier session
+end. A close dated another day (a session closed on yesterday's ledger
+after midnight), a recurring line, and the tasks a
+[past recording](#recording-a-past-pomodoro) completes get the date alone
+([witness rule](task-instants.md#witness-rule)).
+
 ### Settle: every changed note leaves grouped
 
 Capture settles every Markdown note it changes in the same write. That covers
@@ -3857,8 +3872,9 @@ after the dependency rows when capture absorbs a plain link.
 
 **Cancel-label commits.** Adding a cancel label — or relabeling into
 one — cancels the relation's source in the same staged batch: the
-LINKS edit, `[-]` plus `[cancelled:: today]` (with a Cancel Log
-prepend only when a log already exists), today's Pomodoro-link prune,
+LINKS edit, `[-]` plus `[cancelled:: today]` beside the draft's
+`[closed_at::]` minute (with a Cancel Log prepend, stamped with that
+minute, only when a log already exists), today's Pomodoro-link prune,
 and ordinary dependent recovery share one all-or-nothing batch, so a
 refusal writes nothing. For a `^prj`, residents wait for the lifecycle
 cascade, which runs under the maintenance lock after the cancel is
@@ -3877,7 +3893,8 @@ task is refused by the existing closed-task checks.
 
 **Complete-label commits.** Adding a complete label — or relabeling
 into one — marks the relation's source Done in the same staged batch:
-the LINKS edit, `[x]` plus `  [completion:: today]`, today's Pomodoro
+the LINKS edit, `[x]` plus `[completion:: today]` beside the draft's
+`[closed_at::]` minute, today's Pomodoro
 Task Link retirement, dependent recovery, and successor offers share
 one all-or-nothing batch, so a refusal writes nothing. This is
 exactly what `!note:id` runs against the same staged snapshot.
@@ -4077,8 +4094,9 @@ engine, in this order and all against the staged batch snapshot:
    or `🔁` fails: complete recurring tasks in Obsidian so Tasks writes the
    next occurrence.
 4. **Close the tree** exactly as `x!N` writes it: the root gets `x` plus
-   `  [completion:: YYYY-MM-DD]` (only when the line carries the
-   global-filter tag), and embedded `![[…]]` subtasks close recursively
+   `[completion:: YYYY-MM-DD]` beside the draft's `[closed_at::]` minute
+   (only when the line carries the global-filter tag), and embedded
+   `![[…]]` subtasks close recursively with the same minute
    (Blocked, recurring, unknown-status, and over-cap descendants are left
    open and reported, never silently dropped). A Blocked descendant and
    everything below it stay open. Unlike `x!N`, the root may
@@ -4128,8 +4146,8 @@ the link under the running `CAPTURE` session):
   - [[sase#^fix-flaky]]
 ```
 
-`bob capture '!sase:fix-flaky'` writes
-`- [x] #task Fix flaky gkeep test  [completion:: 2026-10-05] ^fix-flaky`,
+`bob capture '!sase:fix-flaky'` at 09:30 writes
+`- [x] #task Fix flaky gkeep test [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^fix-flaky`,
 strikes the link in place to `~~[[sase#^fix-flaky]]~~`, and prints:
 
 ```text
@@ -4282,7 +4300,10 @@ are not guarded; see [Mail Close Card](mail-close-card.md#exemptions).
 A dry run reports a top-level `mail_close` object (`digest`, `verb`,
 `title`, `subtitle`, `tone`, `consequence`, `confirm`, and uncapped
 `tasks[]`) and writes nothing. A real run with guarded rows refuses
-unless `-C, --mail-close DIGEST` equals that digest. Codes:
+unless `-C, --mail-close DIGEST` equals that digest. The digest hashes
+statuses, not line bytes, so a dry run from an earlier minute still
+confirms, and the write carries the confirming run's `[closed_at::]`
+minute. Codes:
 
 | Code | Trigger |
 | --- | --- |
@@ -6262,11 +6283,12 @@ decides whether to create a placeholder.
 	- [[bob#^capture-stop]]
 ```
 
-`^capture-stop` becomes `[/]` with its Work Log; `^web-capture` closes as
-(two spaces before `[completion::`, as today's embedded close writes it):
+`^capture-stop` becomes `[/]` with its Work Log; `^web-capture` closes
+with the draft's minute left of the Tasks suffix (two spaces before
+`[completion::`, as today's embedded close writes it):
 
 ```text
-- [x] #task Add capture support for web URLs! [created::2026-09-21]  [completion:: 2026-09-28] ^web-capture
+- [x] #task Add capture support for web URLs! [closed_at:: 2026-09-28T09:37] [created::2026-09-21]  [completion:: 2026-09-28] ^web-capture
 ```
 
 Human output (`NO_COLOR`):
@@ -6584,7 +6606,9 @@ five-minute boundary. A count cannot include an offset, and a dash after a
 count is refused. `!` belongs to `E` and authorizes
 edge repair against older closed rows. The optional second `=X` uses the
 existing close selection grammar, including Work Log entries and task
-outcomes. Before the second `=` is when; after it are tasks. `~` steps back
+outcomes; a task it completes gets the date alone, never a `[closed_at::]`
+minute, because the recorded close ends the session, not the task. Before
+the second `=` is when; after it are tasks. `~` steps back
 along today's timeline; `+` hangs the session on the segment's far end.
 An optional parent-line tail can instead contain one or more bare existing-task
 links (`@route:block-id` or `^route:block-id`) and no other words. The two
@@ -7427,7 +7451,9 @@ row refuses with `move_choice_refused`. `-m` without a `- ^^` refuses with
 in the same commit instead of pulling them in: `-x` marks rows Done,
 `-X` cancels them with an optional inline reason (`-X 3=why`). Both are
 repeatable; `-x` accepts a comma list and `-X` addresses one offer per
-flag. A verdict counts as an explicit pull-in choice, `-p all` skips
+flag. Each closed row carries the draft's `[closed_at::]` minute, the
+same minute as a reason's Cancel Log entry. A verdict counts as an
+explicit pull-in choice, `-p all` skips
 verdict rows, and one row in two of `-p`, `-x`, and `-X` (or `-X` twice
 for one row) is the write-free `offer_verdict_conflict` refusal. See
 [task-dependencies.md §12.14](task-dependencies.md#1214-cli-selection).

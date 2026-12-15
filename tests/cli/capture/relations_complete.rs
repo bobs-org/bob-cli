@@ -300,7 +300,7 @@ fn complete_forward_completes_strikes_and_offers() {
 
     let cash = read(&vault, "cash.md");
     assert!(
-        cash.contains("- [x] #task Sell stocks [id:: cash__sell-stocks]  [completion:: 2026-10-14] ^sell-stocks\n")
+        cash.contains("- [x] #task Sell stocks [closed_at:: 2026-10-14T10:20] [id:: cash__sell-stocks]  [completion:: 2026-10-14] ^sell-stocks\n")
             && cash.contains("\t- 🪢 **LINKS:** implemented by [[dev#^sell-stocks-now]]\n"),
         "source Done bytes:\n{cash}"
     );
@@ -395,7 +395,7 @@ fn complete_reverse_completes_old_task() {
 
     let blog = read(&vault, "sase_blog.md");
     assert!(
-        blog.contains("- [x] #task Write introduction [id:: sase_blog__write-intro]  [completion:: 2026-10-14] ^write-intro\n"),
+        blog.contains("- [x] #task Write introduction [closed_at:: 2026-10-14T10:20] [id:: sase_blog__write-intro]  [completion:: 2026-10-14] ^write-intro\n"),
         "old task is Done:\n{blog}"
     );
     let inbox = read(&vault, "mac_inbox.md");
@@ -583,7 +583,7 @@ fn complete_two_edges_one_source_once() {
     let note = read(&vault, "a.md");
     assert!(
         note.starts_with(
-            "- [x] #task Alpha  [completion:: 2026-10-14] ^alpha\n"
+            "- [x] #task Alpha [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^alpha\n"
         ),
         "one complete:\n{note}"
     );
@@ -855,13 +855,13 @@ fn complete_distinct_sources_mixed_cancel_and_complete() {
     );
     assert!(
         read(&vault, "a.md")
-            .starts_with("- [-] #task Alpha [cancelled:: 2026-10-14] ^alpha\n"),
+            .starts_with("- [-] #task Alpha [closed_at:: 2026-10-14T10:20] [cancelled:: 2026-10-14] ^alpha\n"),
         "{}",
         read(&vault, "a.md")
     );
     assert!(
         read(&vault, "c.md").starts_with(
-            "- [x] #task Gamma  [completion:: 2026-10-14] ^gamma\n"
+            "- [x] #task Gamma [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^gamma\n"
         ),
         "{}",
         read(&vault, "c.md")
@@ -1078,7 +1078,7 @@ fn complete_prj_source_keeps_residents() {
 
     let note = read(&vault, "s.md");
     assert!(
-        note.contains("- [x] #task Ship it [id:: s__prj]"),
+        note.contains("- [x] #task Ship it [closed_at:: 2026-10-14T10:20] [id:: s__prj]  [completion:: 2026-10-14] ^prj\n"),
         "the project completes:\n{note}"
     );
     assert!(
@@ -1542,7 +1542,7 @@ fn complete_same_note_shifted_source_groups_once() {
     let note = read(&vault, "tasks.md");
     assert!(
         note.contains(
-            "- [x] #task Source  [completion:: 2026-10-14] ^source\n"
+            "- [x] #task Source [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^source\n"
         ),
         "one Done execution:\n{note}"
     );
@@ -1683,7 +1683,7 @@ fn complete_ref_same_note_archived_cancelled_targets() {
     );
     assert!(
         read(&vault, "a.md")
-            .contains("- [x] #task #ref Read paper  [completion:: 2026-10-14] ^ref-read\n"),
+            .contains("- [x] #task #ref Read paper [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^ref-read\n"),
         "{}",
         read(&vault, "a.md")
     );
@@ -1713,7 +1713,7 @@ fn complete_ref_same_note_archived_cancelled_targets() {
         );
         assert!(
             read(&vault, "tasks.md").contains(
-                "- [x] #task Source  [completion:: 2026-10-14] ^source\n"
+                "- [x] #task Source [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^source\n"
             ),
             "{name}:\n{}",
             read(&vault, "tasks.md")
@@ -2272,7 +2272,7 @@ fn complete_relation_preserves_authored_theme() {
     );
     let note = read(&vault, "s.md");
     assert!(
-        note.contains("- [x] #task Ship it (theme::  WRITE)  [completion:: 2026-10-14] ^ship\n"),
+        note.contains("- [x] #task Ship it (theme::  WRITE) [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^ship\n"),
         "authored theme survives the composed close:\n{note}"
     );
     assert_eq!(
@@ -2416,7 +2416,7 @@ fn complete_bang_parity_ledger_crlf_midnight_ny() {
     write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
     capture_json(&vault, &day, &config, "@a+alpha ~b:beta|\"implemented by\"");
     let raw = fs::read(vault.join("a.md")).expect("read raw note");
-    let expected = "- [x] #task Alpha  [completion:: 2026-10-14] ^alpha\r\n\t- \u{1faa2} **LINKS:** implemented by [[b#^beta]]\r\n- [ ] #task Beta ^beta\r\n";
+    let expected = "- [x] #task Alpha [closed_at:: 2026-10-14T10:20] [completion:: 2026-10-14] ^alpha\r\n\t- \u{1faa2} **LINKS:** implemented by [[b#^beta]]\r\n- [ ] #task Beta ^beta\r\n";
     assert_eq!(
         String::from_utf8_lossy(&raw),
         expected,

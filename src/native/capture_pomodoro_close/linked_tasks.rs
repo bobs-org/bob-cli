@@ -989,11 +989,14 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
 /// Shared reset-versus-close decision. Validates the selection, then
 /// branches before ledger rewriting and task effects. Note-bearing `x0`
 /// and every explicit-modifier selection fall through to the preserved
-/// close planner unchanged.
+/// close planner unchanged. `close_minute` is the witnessed
+/// `[closed_at::]` minute every task the close completes shares (`None`
+/// writes the date alone); a reset completes nothing.
 pub(crate) fn plan_pomodoro_close_outcome<V: CloseVault>(
     day_path: &Path,
     day_contents: &str,
     now: NaiveDateTime,
+    close_minute: Option<NaiveDateTime>,
     vault: &V,
     selection: Option<&CloseSelection>,
     naming: Option<&CloseNaming>,
@@ -1011,14 +1014,26 @@ pub(crate) fn plan_pomodoro_close_outcome<V: CloseVault>(
             return Ok(PomodoroCloseOutcome::Reset(reset));
         }
     }
-    plan_pomodoro_close(day_path, day_contents, now, vault, selection, naming)
-        .map(PomodoroCloseOutcome::Close)
+    plan_pomodoro_close(
+        day_path,
+        day_contents,
+        now,
+        close_minute,
+        vault,
+        selection,
+        naming,
+    )
+    .map(PomodoroCloseOutcome::Close)
 }
 
+/// Close the running entry at `now`. `close_minute` is the witnessed
+/// `[closed_at::]` minute every task the close completes shares (`None`
+/// writes the date alone).
 pub(crate) fn plan_pomodoro_close<V: CloseVault>(
     day_path: &Path,
     day_contents: &str,
     now: NaiveDateTime,
+    close_minute: Option<NaiveDateTime>,
     vault: &V,
     selection: Option<&CloseSelection>,
     naming: Option<&CloseNaming>,
@@ -1030,6 +1045,7 @@ pub(crate) fn plan_pomodoro_close<V: CloseVault>(
         day_contents,
         &running,
         now,
+        close_minute,
         vault,
         selection,
         naming,
@@ -1041,12 +1057,14 @@ pub(crate) fn plan_pomodoro_close<V: CloseVault>(
 /// close clock `now`. Shares the task-effect implementation below entry
 /// resolution; the record path passes `LedgerClosePolicy::Record` to
 /// suppress the empty continuation and MEET last-placement, bypassing
-/// the reset branch entirely (even for `x==0`).
+/// the reset branch entirely (even for `x==0`). `close_minute` is the
+/// witnessed `[closed_at::]` minute for the tasks it completes.
 pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
     day_path: &Path,
     day_contents: &str,
     entry: &RunningPomodoro,
     now: NaiveDateTime,
+    close_minute: Option<NaiveDateTime>,
     vault: &V,
     selection: Option<&CloseSelection>,
     naming: Option<&CloseNaming>,
@@ -1058,8 +1076,7 @@ pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
         entry,
         now,
         now,
-        // Not stamped yet: capture's live close turns its minute on.
-        None,
+        close_minute,
         vault,
         selection,
         naming,

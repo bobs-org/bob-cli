@@ -462,7 +462,7 @@ fn done_verdict_on_id_less_row_keeps_no_id() {
     assert_eq!(close["block_id"], "");
     let deps = fs::read_to_string(vault.join("deps.md")).expect("deps");
     assert!(
-        deps.contains("- [x] #task Idless waits [dependsOn:: bar]  [completion:: 2026-10-05]"),
+        deps.contains("- [x] #task Idless waits [closed_at:: 2026-10-05T09:30] [dependsOn:: bar]  [completion:: 2026-10-05]"),
         "{deps}",
     );
     assert!(!deps.contains('^'), "{deps}");
@@ -594,7 +594,7 @@ fn done_verdict_resolves_root_only_with_scope_note() {
     assert_eq!(json["offer_closes"][0]["outcome"], "done");
     let deps = fs::read_to_string(vault.join("deps.md")).expect("deps");
     assert!(
-        deps.contains("- [x] #task Parent [dependsOn:: bar] [id:: parent]"),
+        deps.contains("- [x] #task Parent [closed_at:: 2026-10-05T09:30] [dependsOn:: bar] [id:: parent]  [completion:: 2026-10-05] ^parent\n"),
         "{deps}",
     );
     assert!(deps.contains("  - [ ] #task Child one\n"), "{deps}");
@@ -971,13 +971,19 @@ fn done_verdict_on_project_finished_finishes_project() {
         "{close}",
     );
     let note = fs::read_to_string(vault.join("proj.md")).expect("proj");
-    assert!(note.contains("- [x] #task A [id:: a]"), "{note}");
+    assert!(
+        note.contains("- [x] #task A [closed_at:: 2026-10-05T09:30] [id:: a]  [completion:: 2026-10-05] ^a\n"),
+        "{note}"
+    );
     let prj = note
         .lines()
         .find(|line| line.contains("^prj"))
         .expect("prj");
-    assert!(prj.starts_with("- [x] #task Ship #prj"), "{prj}");
-    assert!(prj.contains("[completion:: 2026-10-05]"), "{prj}");
+    // The offer close stamps the same draft minute as the `!` complete.
+    assert_eq!(
+        prj,
+        "- [x] #task Ship [closed_at:: 2026-10-05T09:30] #prj  [completion:: 2026-10-05] ^prj",
+    );
 }
 
 // Human output prints the receipt in place of the linked line, and the

@@ -24,7 +24,7 @@ const DAY: &str = concat!(
 
 const CLOSED_DAY: &str = concat!(
     "## Events\n",
-    "- [x] #task **0800-0815** Swings! #offclock  [completion:: 2026-11-02] ^swings\n",
+    "- [x] #task **0800-0815** Swings! [closed_at:: 2026-11-02T08:15] #offclock  [completion:: 2026-11-02] ^swings\n",
     "- [ ] #task **1900-2000** Lincoln Park #offclock [buffer:: -30m] ^lincoln\n",
     "\n",
     "## Pomodoros\n",

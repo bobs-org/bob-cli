@@ -1,0 +1,510 @@
+//! Capture closes stamp the draft's minute (`docs/task-instants.md`
+//! §Witness rule): every `#task` line a capture closes carries
+//! `[closed_at:: YYYY-MM-DDTHH:MM]` beside its `[completion::]` or
+//! `[cancelled::]`, from the one clock the draft samples for the close
+//! date and any log stamp. A close on another day than the clock's, a
+//! recurring line, and a past Pomodoro recording stay date-only. Every
+//! written companion resolves: `bob freshness list` reports no
+//! `task_time_*` or `closed_at_on_open_task` lint.
+
+use crate::support::*;
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+
+const NOW: &str = "2026-12-14 19:42:10";
+/// The companion beside a Done date, as every same-day close writes it.
+const DONE: &str = "[closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14]";
+/// The companion beside a Cancelled date.
+const CANCELLED: &str =
+    "[closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14]";
+
+const LABELS: &str = concat!(
+    "relations:\n",
+    "  cancel_labels:\n",
+    "    - duplicate of\n",
+    "  complete_labels:\n",
+    "    - implemented by\n",
+);
+
+struct Fixture {
+    _temp: TempDir,
+    vault: PathBuf,
+    day: PathBuf,
+    config: PathBuf,
+}
+
+impl Fixture {
+    /// A vault whose daily note is `2026/<day>.md`, holding `ledger`.
+    fn new(name: &str, day: &str, ledger: &str) -> Self {
+        let temp = TempDir::new(name);
+        let vault = temp.path().join("vault");
+        write_blocked_tasks_settings(&vault);
+        let day = vault.join("2026").join(format!("{day}.md"));
+        write_file(&day, ledger);
+        let config = vault.join("config.yml");
+        write_file(&config, LABELS);
+        Self {
+            _temp: temp,
+            vault,
+            day,
+            config,
+        }
+    }
+
+    /// A vault for 2026-12-14 with a quiet ledger.
+    fn today(name: &str) -> Self {
+        Self::new(name, "20261214", "## Pomodoros\n- [ ] () — FIX\n")
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        write_file(&self.vault.join(relative), contents);
+    }
+
+    fn read(&self, relative: &str) -> String {
+        fs::read_to_string(self.vault.join(relative))
+            .unwrap_or_else(|error| panic!("read {relative}: {error}"))
+    }
+
+    fn read_day(&self) -> String {
+        fs::read_to_string(&self.day).expect("read daily note")
+    }
+
+    fn run(&self, now: &str, flags: &[&str], draft: &str) -> Value {
+        let output = bob_command()
+            .args(["capture", "-b"])
+            .arg(&self.vault)
+            .args(["-f", "json"])
+            .args(flags)
+            .arg("--")
+            .arg(draft)
+            .env("BOB_DAY_FILE", &self.day)
+            .env("BOB_NOW", now)
+            .env("BOB_CONFIG_FILE", &self.config)
+            .output()
+            .expect("run capture");
+        assert_success(&output);
+        serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
+    }
+
+    /// Capture `draft` at `now` as a dry run and for real; the two JSON
+    /// results must agree except for `dry_run` and the bob-authored
+    /// would-forms, so the dry run previews the written bytes.
+    fn capture_at(&self, now: &str, flags: &[&str], draft: &str) -> Value {
+        let mut dry_flags = vec!["--dry-run"];
+        dry_flags.extend_from_slice(flags);
+        let dry = self.run(now, &dry_flags, draft);
+        assert_eq!(dry["dry_run"], true, "{dry}");
+        let real = self.run(now, flags, draft);
+        assert_eq!(real["dry_run"], false, "{real}");
+        let mut masked = dry.clone();
+        masked["dry_run"] = Value::Bool(false);
+        if let Some(Value::Array(items)) = masked.get_mut("captures") {
+            for item in items {
+                item["dry_run"] = Value::Bool(false);
+            }
+        }
+        match real.get("gap_note") {
+            Some(gap_note) => masked["gap_note"] = gap_note.clone(),
+            None => {
+                if let Some(object) = masked.as_object_mut() {
+                    object.remove("gap_note");
+                }
+            }
+        }
+        let masked = serde_json::to_string(&masked)
+            .expect("dry JSON")
+            .replace("would complete", "completed")
+            .replace("would strike", "struck")
+            .replace("would unblock", "unblocked")
+            .replace("would cancel", "cancelled")
+            .replace("would remove", "removed");
+        let masked: Value =
+            serde_json::from_str(&masked).expect("normalized dry JSON");
+        assert_eq!(
+            masked, real,
+            "dry-run JSON must equal real-run JSON except for would-forms"
+        );
+        real
+    }
+
+    fn capture(&self, flags: &[&str], draft: &str) -> Value {
+        self.capture_at(NOW, flags, draft)
+    }
+
+    /// Every `task_time_*` / `closed_at_on_open_task` lint in the vault.
+    fn instant_lints(&self) -> Vec<Value> {
+        let output = bob_command()
+            .args(["freshness", "list", "-f", "json"])
+            .env("BOB_DIR", &self.vault)
+            .env("BOB_NOW", NOW)
+            .output()
+            .expect("run bob freshness list");
+        assert_success(&output);
+        let value: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("list JSON");
+        value["warnings"]
+            .as_array()
+            .expect("warnings array")
+            .iter()
+            .filter(|warning| {
+                warning["code"].as_str().is_some_and(|code| {
+                    code.starts_with("task_time")
+                        || code == "closed_at_on_open_task"
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn assert_companions_resolve(&self) {
+        let lints = self.instant_lints();
+        assert!(lints.is_empty(), "companion lints: {lints:?}");
+    }
+}
+
+#[test]
+fn bang_complete_stamps_the_root_and_its_subtask_with_one_minute() {
+    let f = Fixture::today("bob-cli-close-minutes-bang");
+    f.write(
+        "sase.md",
+        concat!(
+            "- [*] #task Fix flaky test [created::2026-12-01] ^fix-flaky\n",
+            "  - ![[sase#^write-test]]\n",
+            "- [/] #task Write the regression test ^write-test\n",
+        ),
+    );
+    let json = f.capture(&[], "!sase:fix-flaky");
+    assert_eq!(json["task_complete"]["completion_date"], "2026-12-14");
+    assert_eq!(
+        f.read("sase.md"),
+        format!(
+            "- [x] #task Fix flaky test [closed_at:: 2026-12-14T19:42] \
+             [created::2026-12-01]  [completion:: 2026-12-14] ^fix-flaky\n  \
+             - ![[sase#^write-test]]\n\
+             - [x] #task Write the regression test {DONE} ^write-test\n",
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn bang_complete_replaces_a_stale_minute() {
+    // A raw Tasks reopen can leave `closed_at` on an open line; the next
+    // close strips it and writes the draft's minute.
+    let f = Fixture::today("bob-cli-close-minutes-stale");
+    f.write(
+        "sase.md",
+        "- [ ] #task Stale [closed_at:: 2026-12-01T08:00] ^stale\n",
+    );
+    assert_eq!(f.instant_lints().len(), 1, "the stale minute lints first");
+    f.capture(&[], "!sase:stale");
+    assert_eq!(
+        f.read("sase.md"),
+        format!("- [x] #task Stale {DONE} ^stale\n")
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn complete_label_stamps_the_source() {
+    let f = Fixture::today("bob-cli-close-minutes-complete-label");
+    f.write("a.md", "- [ ] #task Alpha ^alpha\n");
+    f.write("b.md", "- [ ] #task Beta ^beta\n");
+    f.capture(&[], "@a+alpha ~b:beta|\"implemented by\"");
+    assert_eq!(
+        f.read("a.md"),
+        format!(
+            "- [x] #task Alpha {DONE} ^alpha\n\
+             \t- 🪢 **LINKS:** implemented by [[b#^beta]]\n"
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn cancel_label_stamps_the_source_with_and_without_a_log() {
+    // Without a Cancel Log the label records no reason, so the minute is
+    // the cancel's only recorded time.
+    let f = Fixture::today("bob-cli-close-minutes-cancel-label");
+    f.write("a.md", "- [ ] #task Alpha ^alpha\n");
+    f.write("b.md", "- [ ] #task Beta ^beta\n");
+    f.capture(&[], "@a+alpha ~b:beta|\"duplicate of\"");
+    assert_eq!(
+        f.read("a.md"),
+        format!(
+            "- [-] #task Alpha {CANCELLED} ^alpha\n\
+             \t- 🪢 **LINKS:** duplicate of [[b#^beta]]\n"
+        )
+    );
+    f.assert_companions_resolve();
+
+    // With one, its new entry's stamp and the companion share one minute.
+    let f = Fixture::today("bob-cli-close-minutes-cancel-label-log");
+    f.write(
+        "a.md",
+        concat!(
+            "- [ ] #task Alpha ^alpha\n",
+            "\t- ❌ **CANCEL LOG**\n",
+            "\t\t- *2026-12-01 08:00* — older\n",
+        ),
+    );
+    f.write("b.md", "- [ ] #task Beta ^beta\n");
+    f.capture(&[], "@a+alpha ~b:beta|\"duplicate of\"");
+    assert_eq!(
+        f.read("a.md"),
+        format!(
+            "- [-] #task Alpha {CANCELLED} ^alpha\n\
+             \t- ❌ **CANCEL LOG**\n\
+             \t\t- *2026-12-14 19:42* — 🪢 duplicate of [[b#^beta]]\n\
+             \t\t- *2026-12-01 08:00* — older\n\
+             \t- 🪢 **LINKS:** duplicate of [[b#^beta]]\n"
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+/// A `!` close offering two blocked dependents, Alpha and Beta.
+fn offer_fixture(name: &str) -> Fixture {
+    let f = Fixture::new(
+        name,
+        "20261214",
+        "## Pomodoros\n- [ ] (**1920-1950**) — CAPTURE\n- [ ] () — FIX\n  - [[sase#^bar]]\n",
+    );
+    f.write("sase.md", "- [ ] #task Bar [id:: bar] ^bar\n");
+    f.write(
+        "deps.md",
+        concat!(
+            "- [?] #task Alpha [dependsOn:: bar] [id:: alpha] ^alpha\n",
+            "- [?] #task Beta [dependsOn:: bar] [id:: beta] ^beta\n",
+        ),
+    );
+    f
+}
+
+#[test]
+fn close_card_done_shares_the_draft_minute() {
+    let f = offer_fixture("bob-cli-close-minutes-card-done");
+    let json = f.capture(&["-x", "1"], "!sase:bar");
+    assert_eq!(json["offer_closes"][0]["outcome"], "done");
+    assert_eq!(
+        f.read("sase.md"),
+        "- [x] #task Bar [closed_at:: 2026-12-14T19:42] [id:: bar]  \
+         [completion:: 2026-12-14] ^bar\n"
+    );
+    assert_eq!(
+        f.read("deps.md"),
+        concat!(
+            "- [x] #task Alpha [closed_at:: 2026-12-14T19:42] [dependsOn:: bar] [id:: alpha]  [completion:: 2026-12-14] ^alpha\n",
+            "- [ ] #task Beta [dependsOn:: bar] [id:: beta] ^beta\n",
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn close_card_cancel_stamps_with_and_without_a_reason() {
+    // A reason writes a Cancel Log entry stamped with the same minute.
+    let f = offer_fixture("bob-cli-close-minutes-card-cancel");
+    let json = f.capture(&["-X", "1=Rerouted"], "!sase:bar");
+    assert_eq!(json["offer_closes"][0]["cancel_log"], "created");
+    assert_eq!(
+        f.read("deps.md"),
+        concat!(
+            "- [-] #task Alpha [closed_at:: 2026-12-14T19:42] [dependsOn:: bar] [id:: alpha] [cancelled:: 2026-12-14] ^alpha\n",
+            "\t- ❌ **CANCEL LOG**\n",
+            "\t\t- *2026-12-14 19:42* — Rerouted\n",
+            "- [ ] #task Beta [dependsOn:: bar] [id:: beta] ^beta\n",
+        )
+    );
+    f.assert_companions_resolve();
+
+    // A blank reason writes no log, so the minute is the close's only
+    // recorded time.
+    let f = offer_fixture("bob-cli-close-minutes-card-cancel-blank");
+    let json = f.capture(&["-X", "2"], "!sase:bar");
+    assert_eq!(json["offer_closes"][0]["cancel_log"], "none");
+    let deps = f.read("deps.md");
+    assert!(
+        deps.ends_with(
+            "- [-] #task Beta [closed_at:: 2026-12-14T19:42] [dependsOn:: bar] [id:: beta] [cancelled:: 2026-12-14] ^beta\n"
+        ),
+        "{deps}"
+    );
+    assert!(!deps.contains("CANCEL LOG"), "{deps}");
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn mail_close_confirmed_a_minute_later_stamps_the_confirming_run() {
+    // The confirmation digest hashes statuses, not bytes, so a dry run at
+    // 19:42 confirms a write at 19:43, which carries its own minute.
+    let f = Fixture::today("bob-cli-close-minutes-mail");
+    f.write(
+        "mail/2026/yogi.md",
+        concat!(
+            "---\n",
+            "type: \"[[mail]]\"\n",
+            "content: untrusted-email\n",
+            "gmail_thread_id: 1a0b9eb2cc26ab96\n",
+            "title: Yogi screen\n",
+            "---\n",
+            "Synthetic body\n",
+        ),
+    );
+    f.write(
+        "job.md",
+        "- [ ] #task Reply to Yogi screen [[mail/2026/yogi]] ^yogi\n",
+    );
+    let dry = f.run(NOW, &["--dry-run"], "!job:yogi");
+    let digest = dry["mail_close"]["digest"]
+        .as_str()
+        .expect("guarded close digest")
+        .to_string();
+    let json = f.run(
+        "2026-12-14 19:43:05",
+        &["--mail-close", &digest],
+        "!job:yogi",
+    );
+    assert_eq!(json["mail_close"]["digest"], digest);
+    assert_eq!(
+        f.read("job.md"),
+        "- [x] #task Reply to Yogi screen [[mail/2026/yogi]] \
+         [closed_at:: 2026-12-14T19:43] [completion:: 2026-12-14] ^yogi\n"
+    );
+    f.assert_companions_resolve();
+}
+
+/// A running FIX session linking two tasks in `bob.md`.
+fn running_fixture(name: &str, day: &str, entry: &str) -> Fixture {
+    let f = Fixture::new(
+        name,
+        day,
+        &format!(
+            "## Pomodoros\n- [ ] {entry} — FIX\n\t- [[bob#^a1]]\n\t- [[bob#^a2]]\n"
+        ),
+    );
+    f.write(
+        "bob.md",
+        concat!(
+            "- [*] #task Alpha [created::2026-12-01] ^a1\n",
+            "- [*] #task Beta [created::2026-12-01] ^a2\n",
+        ),
+    );
+    f
+}
+
+#[test]
+fn live_pomodoro_close_stamps_the_tasks_it_completes() {
+    let f = running_fixture(
+        "bob-cli-close-minutes-pomodoro",
+        "20261214",
+        "(**1915-1940** [t:: 25m])",
+    );
+    let json = f.capture(&[], "x!1");
+    assert_eq!(json["pomodoro_close"]["complete"], serde_json::json!([1]));
+    assert_eq!(
+        f.read("bob.md"),
+        concat!(
+            "- [x] #task Alpha [closed_at:: 2026-12-14T19:42] [created::2026-12-01]  [completion:: 2026-12-14] ^a1\n",
+            "- [*] #task Beta [created::2026-12-01] ^a2\n",
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn sized_pomodoro_close_stamps_the_draft_minute() {
+    // `2x!` records the session as two blocks ending 19:25, but the tasks
+    // close at the gesture, so they carry the draft's minute.
+    let f = running_fixture(
+        "bob-cli-close-minutes-sized",
+        "20261214",
+        "(**1915-1940** [t:: 25m])",
+    );
+    let json = f.capture(&[], "2x!");
+    assert_eq!(json["pomodoro_close"]["closed_at"], "1925", "{json}");
+    assert_eq!(
+        f.read("bob.md"),
+        concat!(
+            "- [x] #task Alpha [closed_at:: 2026-12-14T19:42] [created::2026-12-01]  [completion:: 2026-12-14] ^a1\n",
+            "- [x] #task Beta [closed_at:: 2026-12-14T19:42] [created::2026-12-01]  [completion:: 2026-12-14] ^a2\n",
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn pomodoro_close_on_yesterdays_ledger_stays_date_only() {
+    // After midnight the session still closes on yesterday's ledger, so
+    // its tasks close on yesterday's date: the draft minute is another
+    // day and the helper writes the date alone.
+    let f = running_fixture(
+        "bob-cli-close-minutes-other-day",
+        "20261213",
+        "(**2350-0015** [t:: 25m])",
+    );
+    f.capture_at("2026-12-14 00:07:00", &[], "x!");
+    assert_eq!(
+        f.read("bob.md"),
+        concat!(
+            "- [x] #task Alpha [created::2026-12-01]  [completion:: 2026-12-13] ^a1\n",
+            "- [x] #task Beta [created::2026-12-01]  [completion:: 2026-12-13] ^a2\n",
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn pomodoro_close_leaves_a_recurring_descendant_date_only() {
+    let f = Fixture::new(
+        "bob-cli-close-minutes-recurring",
+        "20261214",
+        "## Pomodoros\n- [ ] (**1915-1940** [t:: 25m]) — FIX\n\t- [[sase#^fix-flaky]]\n",
+    );
+    f.write(
+        "sase.md",
+        concat!(
+            "- [*] #task Fix flaky test ^fix-flaky\n",
+            "  - ![[sase#^water]]\n",
+            "- [/] #task Water plants [repeat:: every week] ^water\n",
+        ),
+    );
+    f.capture(&[], "x!");
+    assert_eq!(
+        f.read("sase.md"),
+        format!(
+            "- [x] #task Fix flaky test {DONE} ^fix-flaky\n  \
+             - ![[sase#^water]]\n\
+             - [x] #task Water plants [repeat:: every week]  \
+             [completion:: 2026-12-14] ^water\n"
+        )
+    );
+    f.assert_companions_resolve();
+}
+
+#[test]
+fn past_recording_leaves_its_tasks_date_only() {
+    // Decision past_pomodoro_closes = date_only: a recording closes an
+    // earlier session, so the tasks it completes keep the date alone.
+    let f = Fixture::new(
+        "bob-cli-close-minutes-past",
+        "20261214",
+        concat!(
+            "## Pomodoros\n",
+            "\n",
+            "- [x] (**1855-1920** [t:: 25m]) — PLAN\n",
+            "- [ ] () — FIX\n",
+            "\t- [[bob#^a1]]\n",
+        ),
+    );
+    f.write("bob.md", "- [*] #task Alpha [created::2026-12-01] ^a1\n");
+    let json = f.capture(&[], "x=3=!");
+    assert!(json["pomodoro_past"].is_object(), "{json}");
+    assert_eq!(
+        f.read("bob.md"),
+        "- [x] #task Alpha [created::2026-12-01]  [completion:: 2026-12-14] ^a1\n"
+    );
+    assert!(f.read_day().contains("— FIX"), "{}", f.read_day());
+    f.assert_companions_resolve();
+}
