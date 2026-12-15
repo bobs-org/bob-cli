@@ -980,3 +980,64 @@ fn list_records_adapter_failures() {
     assert_eq!(doc["failure"]["kind"], "network");
     assert_eq!(doc["failure"]["count"], 1);
 }
+
+#[test]
+fn hints_count_pictures_a_pull_copies_apart_from_what_stays() {
+    let env = GkeepEnv::new("bob-cli-gkeep-list-images");
+    install_token_stub(&env);
+    let fake = FakeAdapter::new(&env, "adapter");
+    fake.respond(
+        "snapshot",
+        &snapshot_ok(
+            "bryanbugyi34@gmail.com",
+            vec![
+                note("Receipt")
+                    .id("keep-pictures-1")
+                    .created("2026-09-27T21:14:03Z")
+                    .picture("image", "att-1", "2026-09-27T21:14:03Z", None)
+                    .picture("drawing", "att-2", "2026-09-27T21:15:00Z", None)
+                    .picture("audio", "att-3", "2026-09-27T21:16:00Z", None)
+                    .build(),
+                // Without a Keep id a picture can't be fetched, so it stays.
+                note("Old scan")
+                    .id("keep-legacy-1")
+                    .created("2026-09-26T08:00:00Z")
+                    .attachment("image", None)
+                    .build(),
+            ],
+        ),
+    );
+
+    let output = list_command(&env, &fake, &[]).output().expect("run");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    let receipt = text
+        .lines()
+        .find(|line| line.contains("Receipt"))
+        .expect("receipt row");
+    assert!(receipt.contains("🖼 2"), "{text}");
+    assert!(receipt.contains("📎 1"), "{text}");
+    let scan = text
+        .lines()
+        .find(|line| line.contains("Old scan"))
+        .expect("scan row");
+    assert!(!scan.contains("🖼"), "{text}");
+    assert!(scan.contains("📎 1"), "{text}");
+
+    let output = list_command(&env, &fake, &["-f", "json"])
+        .output()
+        .expect("run");
+    let document: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("parse json");
+    let notes = document["keep"]["notes"].as_array().expect("notes array");
+    let by_id = |id: &str| {
+        notes
+            .iter()
+            .find(|note| note["id"] == id)
+            .unwrap_or_else(|| panic!("{id} in {document}"))
+    };
+    assert_eq!(by_id("keep-pictures-1")["images"], 2);
+    assert_eq!(by_id("keep-pictures-1")["attachments"], 3);
+    assert_eq!(by_id("keep-legacy-1")["images"], 0);
+    assert_eq!(by_id("keep-legacy-1")["attachments"], 1);
+}

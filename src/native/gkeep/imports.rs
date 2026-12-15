@@ -12,7 +12,11 @@
 //! intended task block; verified receipts are compact (ids, fingerprints,
 //! source URLs, original paths, initial block digests, destination
 //! digest) with the intended text removed. Completed entries never change
-//! and fully completed files are immutable.
+//! and fully completed files are immutable once committed.
+//!
+//! `attachments` names every Keep attachment the import settled, with the
+//! vault copy when bob made one. It is optional: a receipt without it is an
+//! older import that cannot say which attachments it saw.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -41,6 +45,34 @@ pub(super) enum EntryState {
     Verified,
 }
 
+/// One Keep attachment an import settled: copied, or left in Keep.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct ReceiptAttachment {
+    /// The Keep attachment id.
+    pub(super) id: String,
+    /// The vault-relative copy; absent when the attachment stayed in Keep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) path: Option<String>,
+    /// SHA-256 of that copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sha256: Option<String>,
+}
+
+impl ReceiptAttachment {
+    /// The copy's path and hash, when bob made one.
+    pub(super) fn copy(&self) -> Option<(&str, &str)> {
+        Some((self.path.as_deref()?, self.sha256.as_deref()?))
+    }
+
+    /// Whether the copy, if any, still holds the bytes bob saved.
+    fn is_intact(&self, bob_dir: &Path) -> bool {
+        self.copy().is_none_or(|(path, sha256)| {
+            crate::native::capture_clip::hash_file(&bob_dir.join(path))
+                .is_ok_and(|(_, actual)| actual == sha256)
+        })
+    }
+}
+
 /// One import entry: prepared (with intended block) or verified receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct ImportEntry {
@@ -59,6 +91,46 @@ pub(super) struct ImportEntry {
     /// SHA-256 of the destination file after the verified write.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) dest_digest: Option<String>,
+    /// Every attachment the import settled; absent on older imports.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) attachments: Option<Vec<ReceiptAttachment>>,
+}
+
+impl ImportEntry {
+    /// The vault copies this import made, as `(path, sha256)`.
+    pub(super) fn copies(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.attachments
+            .iter()
+            .flatten()
+            .filter_map(ReceiptAttachment::copy)
+    }
+
+    /// Whether every picture this import copied still holds its bytes.
+    pub(super) fn copies_are_intact(&self, bob_dir: &Path) -> bool {
+        self.attachments
+            .iter()
+            .flatten()
+            .all(|attachment| attachment.is_intact(bob_dir))
+    }
+
+    /// Turn a prepared entry into a compact verified receipt.
+    pub(super) fn finalize(&mut self, dest_digest: &str) {
+        self.state = EntryState::Verified;
+        self.intended = None;
+        self.dest_digest = Some(dest_digest.to_string());
+    }
+
+    /// Drop attachments whose vault copy is gone or changed, so the planner
+    /// sees an unlisted attachment and imports it again. Returns whether
+    /// any was dropped.
+    pub(super) fn forget_lost_copies(&mut self, bob_dir: &Path) -> bool {
+        let Some(attachments) = self.attachments.as_mut() else {
+            return false;
+        };
+        let before = attachments.len();
+        attachments.retain(|attachment| attachment.is_intact(bob_dir));
+        attachments.len() != before
+    }
 }
 
 /// One batch file.
@@ -227,6 +299,24 @@ fn validate_transaction(
         validate_fp(&entry.fp)?;
         validate_relative_path(&entry.path).map(|_| ())?;
         validate_hex_digest(&entry.block_digest, "block_digest")?;
+        for attachment in entry.attachments.iter().flatten() {
+            if attachment.id.trim().is_empty() {
+                return Err(ImportsError::new(format!(
+                    "import record {} has an empty attachment id; repair or remove the file before pulling",
+                    source.display()
+                )));
+            }
+            if attachment.path.is_some() != attachment.sha256.is_some() {
+                return Err(ImportsError::new(format!(
+                    "import record {} has an attachment with only one of path and sha256; repair or remove the file before pulling",
+                    source.display()
+                )));
+            }
+            if let Some((path, sha256)) = attachment.copy() {
+                validate_relative_path(path).map(|_| ())?;
+                validate_hex_digest(sha256, "attachment sha256")?;
+            }
+        }
         match entry.state {
             EntryState::Prepared => {
                 let Some(intended) = entry.intended.as_deref() else {
@@ -381,6 +471,32 @@ pub(super) fn has_verified(
     })
 }
 
+/// Whether a verified receipt covers the exact `(id, fp)` pair and every
+/// attachment the note has now. Text alone is not proof: a picture added
+/// after the import leaves the fingerprint unchanged. A receipt without an
+/// attachment list, or a note whose ids are unknown, can only compare text.
+pub(super) fn covers(
+    files: &[(PathBuf, TransactionFile)],
+    id: &str,
+    fp: &str,
+    attachment_ids: Option<&[String]>,
+) -> bool {
+    files
+        .iter()
+        .flat_map(|(_, file)| &file.entries)
+        .filter(|entry| {
+            entry.state == EntryState::Verified
+                && entry.id == id
+                && entry.fp == fp
+        })
+        .any(|entry| match (entry.attachments.as_ref(), attachment_ids) {
+            (Some(listed), Some(ids)) => ids
+                .iter()
+                .all(|id| listed.iter().any(|known| known.id == *id)),
+            _ => true,
+        })
+}
+
 /// Whether any verified receipt knows `id`.
 pub(super) fn has_verified_id(
     files: &[(PathBuf, TransactionFile)],
@@ -393,13 +509,14 @@ pub(super) fn has_verified_id(
     })
 }
 
-/// Store file that holds a verified `(id, fp)` receipt, when present.
-pub(super) fn verified_file_for<'a>(
+/// Every store file that holds a verified `(id, fp)` receipt. There can be
+/// two: a picture added after an import is a second import of one text.
+pub(super) fn verified_files_for<'a>(
     files: &'a [(PathBuf, TransactionFile)],
     id: &str,
     fp: &str,
-) -> Option<&'a (PathBuf, TransactionFile)> {
-    files.iter().find(|(_, file)| {
+) -> impl Iterator<Item = &'a (PathBuf, TransactionFile)> {
+    files.iter().filter(move |(_, file)| {
         file.entries.iter().any(|entry| {
             entry.state == EntryState::Verified
                 && entry.id == id
@@ -783,6 +900,8 @@ fn cannot_track_line(rel: &Path) -> String {
         format!("cannot track GKeep import history: {}", rel.display())
     } else if is_gkeep_metadata_path(rel) {
         format!("cannot track GKeep metadata: {}", rel.display())
+    } else if rel.extension().is_some_and(|ext| ext != "md") {
+        format!("cannot track GKeep image: {}", rel.display())
     } else {
         format!("cannot track GKeep target note: {}", rel.display())
     }
@@ -917,6 +1036,7 @@ mod tests {
                 intended: Some(block.to_string()),
                 state: EntryState::Prepared,
                 dest_digest: None,
+                attachments: None,
             }],
         };
         let dest =
@@ -954,6 +1074,162 @@ mod tests {
         assert!(validate_relative_path("../escape.md").is_err());
         assert!(validate_relative_path("/abs.md").is_err());
         assert!(validate_relative_path("ok/note.md").is_ok());
+    }
+
+    fn picture_entry(
+        attachments: Option<Vec<ReceiptAttachment>>,
+    ) -> ImportEntry {
+        ImportEntry {
+            id: "note-1".to_string(),
+            fp: "0123456789ab".to_string(),
+            url: None,
+            path: "gkeep_inbox.md".to_string(),
+            block_digest: "a".repeat(64),
+            intended: None,
+            state: EntryState::Verified,
+            dest_digest: Some("b".repeat(64)),
+            attachments,
+        }
+    }
+
+    fn picture_store(entry: ImportEntry) -> Vec<(PathBuf, TransactionFile)> {
+        vec![(
+            PathBuf::from("tx.json"),
+            TransactionFile {
+                schema_version: SCHEMA_VERSION,
+                transaction_id: new_transaction_id(),
+                destination: "gkeep_inbox.md".to_string(),
+                before_sha256: sha256_hex(b"before"),
+                after_sha256: Some("b".repeat(64)),
+                baseline_counts: BTreeMap::new(),
+                entries: vec![entry],
+            },
+        )]
+    }
+
+    fn copied(id: &str, path: &str, bytes: &[u8]) -> ReceiptAttachment {
+        ReceiptAttachment {
+            id: id.to_string(),
+            path: Some(path.to_string()),
+            sha256: Some(sha256_hex(bytes)),
+        }
+    }
+
+    #[test]
+    fn covers_needs_every_attachment_the_note_has_now() {
+        let stays = ReceiptAttachment {
+            id: "att-2".to_string(),
+            path: None,
+            sha256: None,
+        };
+        let listed = picture_store(picture_entry(Some(vec![
+            copied("att-1", "img/a.png", b"a"),
+            stays,
+        ])));
+        let ids = |ids: &[&str]| -> Vec<String> {
+            ids.iter().map(|id| (*id).to_string()).collect()
+        };
+        let fp = "0123456789ab";
+        assert!(covers(
+            &listed,
+            "note-1",
+            fp,
+            Some(&ids(&["att-1", "att-2"]))
+        ));
+        assert!(covers(&listed, "note-1", fp, Some(&ids(&["att-1"]))));
+        assert!(!covers(
+            &listed,
+            "note-1",
+            fp,
+            Some(&ids(&["att-1", "att-3"]))
+        ));
+        assert!(!covers(&listed, "note-1", "ffffffffffff", Some(&[])));
+        // Unknown ids on either side fall back to comparing text.
+        assert!(covers(&listed, "note-1", fp, None));
+        let older = picture_store(picture_entry(None));
+        assert!(covers(&older, "note-1", fp, Some(&ids(&["att-9"]))));
+    }
+
+    #[test]
+    fn lost_copies_are_forgotten_and_fail_verification() {
+        let dir = tempfile::tempdir().expect("temp");
+        fs::create_dir_all(dir.path().join("img")).expect("img");
+        fs::write(dir.path().join("img/a.png"), b"a").expect("a");
+        fs::write(dir.path().join("img/b.png"), b"changed").expect("b");
+        let mut entry = picture_entry(Some(vec![
+            copied("att-1", "img/a.png", b"a"),
+            copied("att-2", "img/b.png", b"b"),
+            copied("att-3", "img/c.png", b"c"),
+        ]));
+        assert!(!entry.copies_are_intact(dir.path()));
+        assert_eq!(entry.copies().count(), 3);
+        assert!(entry.forget_lost_copies(dir.path()));
+        let kept: Vec<&str> = entry
+            .attachments
+            .iter()
+            .flatten()
+            .map(|attachment| attachment.id.as_str())
+            .collect();
+        assert_eq!(kept, ["att-1"]);
+        assert!(entry.copies_are_intact(dir.path()));
+        assert!(!entry.forget_lost_copies(dir.path()));
+        assert!(!picture_entry(None).forget_lost_copies(dir.path()));
+    }
+
+    #[test]
+    fn finalize_makes_a_compact_receipt() {
+        let mut entry = picture_entry(None);
+        entry.state = EntryState::Prepared;
+        entry.intended = Some("- [ ] #task Hi".to_string());
+        entry.dest_digest = None;
+        entry.finalize(&"c".repeat(64));
+        assert_eq!(entry.state, EntryState::Verified);
+        assert_eq!(entry.intended, None);
+        assert_eq!(entry.dest_digest, Some("c".repeat(64)));
+    }
+
+    #[test]
+    fn attachment_lists_round_trip_and_reject_half_copies() {
+        let dir = tempfile::tempdir().expect("temp");
+        let (_, mut file) = picture_store(picture_entry(Some(vec![copied(
+            "att-1",
+            "img/a.png",
+            b"a",
+        )])))
+        .remove(0);
+        let dest = persist_prepared(dir.path(), &file).expect("persist");
+        let loaded = read_all(dir.path()).expect("read");
+        assert_eq!(
+            loaded[0].1.entries[0].attachments,
+            file.entries[0].attachments
+        );
+        let text = fs::read_to_string(&dest).expect("receipt text");
+        assert!(text.contains("\"attachments\""), "{text}");
+
+        // Older receipts have no list and never gain an empty one.
+        file.entries[0].attachments = None;
+        persist_verified(&dest, &file).expect("persist older");
+        let text = fs::read_to_string(&dest).expect("receipt text");
+        assert!(!text.contains("attachments"), "{text}");
+
+        for broken in [
+            ReceiptAttachment {
+                id: "att-1".to_string(),
+                path: Some("img/a.png".to_string()),
+                sha256: None,
+            },
+            ReceiptAttachment {
+                id: " ".to_string(),
+                path: None,
+                sha256: None,
+            },
+            copied("att-1", "../escape.png", b"a"),
+        ] {
+            file.entries[0].attachments = Some(vec![broken]);
+            fs::write(&dest, serde_json::to_string(&file).expect("json"))
+                .expect("write broken receipt");
+            assert!(read_all(dir.path()).is_err(), "{:?}", file.entries[0]);
+        }
     }
 
     #[test]

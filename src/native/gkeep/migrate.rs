@@ -276,7 +276,8 @@ pub(crate) fn run(args: &MigrateArgs) -> i32 {
         let cleaned_blocks = task_block_map(&after_contents, &settings);
         for hit in &file_ok_hits {
             if let Some((path, _)) =
-                imports::verified_file_for(&store_files, &hit.id, &hit.fp)
+                imports::verified_files_for(&store_files, &hit.id, &hit.fp)
+                    .next()
             {
                 let rel = imports::vault_rel(&bob_dir, path);
                 if !existing_rel.contains(&rel) {
@@ -301,6 +302,7 @@ pub(crate) fn run(args: &MigrateArgs) -> i32 {
                 intended: None,
                 state: EntryState::Verified,
                 dest_digest: Some(after_sha.clone()),
+                attachments: None,
             });
         }
         {

@@ -15,6 +15,7 @@ use super::{
     adapter::{AdapterClient, Credentials},
     cli::ListSource,
     config::{GkeepConfig, DEFAULT_TARGET},
+    images::copy_count,
     ledger::{Journal, Ledger, VaultTask},
     model::{KeepNote, KeepNoteKind},
     plan::{NoteState, Plan, PlanAction, PlanOptions},
@@ -472,8 +473,13 @@ impl KeepRow {
         if !boxes.is_empty() {
             hints.push(boxes.join(" "));
         }
-        if !note.attachments.is_empty() {
-            hints.push(format!("📎 {}", note.attachments.len()));
+        let images = copy_count(planned);
+        if images > 0 {
+            hints.push(format!("🖼 {images}"));
+        }
+        let staying = note.attachments.len() - images;
+        if staying > 0 {
+            hints.push(format!("📎 {staying}"));
         }
         Self {
             ref_: planned.ref_.clone(),
@@ -758,6 +764,7 @@ fn print_json(
                         "items_open": counts.open_items,
                         "items_checked": counts.checked_items,
                         "attachments": planned.note.attachments.len(),
+                        "images": copy_count(planned),
                     });
                     if let Some((url, display, verdict, parent, listen)) =
                         ref_hints.get(&planned.note.id)

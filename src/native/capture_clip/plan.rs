@@ -99,6 +99,44 @@ pub(crate) fn plan_explicit_paths(
     })
 }
 
+/// Plan one already-local file through the `%c` attachment planner, for
+/// callers that name the file themselves. Sharing `reservations` across a
+/// preview keeps two new files with one name apart, as saving would.
+pub(crate) fn plan_attachment_file(
+    bob_dir: &Path,
+    source: &Path,
+    reservations: &mut ClipReservations,
+) -> Result<ClipPlan, ClipPlanError> {
+    with_new_reservations(reservations, |files| {
+        plan_attachments(
+            bob_dir,
+            std::iter::once(source),
+            "",
+            files,
+            AttachmentLimits::default(),
+        )
+    })
+}
+
+/// Run one planner and wrap what it alone reserved as a `ClipPlan`.
+fn with_new_reservations(
+    reservations: &mut ClipReservations,
+    plan: impl FnOnce(&mut FileReservations) -> Result<ClipOutput, ClipPlanError>,
+) -> Result<ClipPlan, ClipPlanError> {
+    let start = reservations.files.files.len();
+    let source_check_start = reservations.files.attachment_source_checks.len();
+    let warning_start = reservations.files.warnings.len();
+    let output = plan(&mut reservations.files)?;
+    Ok(ClipPlan {
+        output,
+        files: reservations.files.files[start..].to_vec(),
+        attachment_source_checks: reservations.files.attachment_source_checks
+            [source_check_start..]
+            .to_vec(),
+        warnings: reservations.files.warnings[warning_start..].to_vec(),
+    })
+}
+
 #[cfg(test)]
 pub(crate) fn plan(
     bob_dir: &Path,
@@ -169,25 +207,8 @@ fn plan_with_reservations_and_limits(
     reservations: &mut ClipReservations,
     limits: AttachmentLimits,
 ) -> Result<ClipPlan, ClipPlanError> {
-    let start = reservations.files.files.len();
-    let source_check_start = reservations.files.attachment_source_checks.len();
-    let warning_start = reservations.files.warnings.len();
-    let output = plan_entry(
-        bob_dir,
-        clipboard,
-        now,
-        indent,
-        style,
-        &mut reservations.files,
-        limits,
-    )?;
-    Ok(ClipPlan {
-        output,
-        files: reservations.files.files[start..].to_vec(),
-        attachment_source_checks: reservations.files.attachment_source_checks
-            [source_check_start..]
-            .to_vec(),
-        warnings: reservations.files.warnings[warning_start..].to_vec(),
+    with_new_reservations(reservations, |files| {
+        plan_entry(bob_dir, clipboard, now, indent, style, files, limits)
     })
 }
 

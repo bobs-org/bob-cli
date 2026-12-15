@@ -308,7 +308,9 @@ pub(crate) fn git_check_ignore_quiet(vault: &Path, rel: &str) -> i32 {
 /// compact JSON), then prints `responses/<op>.N.json` when it exists and
 /// `responses/<op>.json` otherwise. A `responses/<op>.exit` file makes
 /// the call exit with that code and no output (an adapter crash); a
-/// `responses/<op>.sleep` file sleeps that many seconds first.
+/// `responses/<op>.sleep` file sleeps that many seconds first. A `media`
+/// call also copies every file staged under `media/` into the request's
+/// `out_dir`, as the real adapter downloads into it.
 pub(crate) struct FakeAdapter {
     root: PathBuf,
     path: PathBuf,
@@ -382,6 +384,70 @@ impl FakeAdapter {
         .expect("write fake sleep");
     }
 
+    /// Stage `bytes` as the download `file` and return its `media` result
+    /// row, with the byte count and SHA-256 the real adapter reports.
+    pub(crate) fn media_file(
+        &self,
+        note_id: &str,
+        attachment_id: &str,
+        file: &str,
+        bytes: &[u8],
+    ) -> serde_json::Value {
+        use sha2::{Digest, Sha256};
+        let dir = self.root.join("media");
+        fs::create_dir_all(&dir).expect("create media dir");
+        fs::write(dir.join(file), bytes).expect("stage media file");
+        let sha256: String = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        serde_json::json!({
+            "note_id": note_id,
+            "attachment_id": attachment_id,
+            "file": file,
+            "bytes": bytes.len(),
+            "sha256": sha256,
+        })
+    }
+
+    /// Serve these `media` result rows for every `media` call.
+    pub(crate) fn respond_media(&self, results: Vec<serde_json::Value>) {
+        self.respond(
+            "media",
+            &serde_json::json!({"ok": true, "results": results}).to_string(),
+        );
+    }
+
+    /// How many calls of `op` have been recorded.
+    pub(crate) fn op_count(&self, op: &str) -> usize {
+        let suffix = format!("-{op}.json");
+        fs::read_dir(self.root.join("calls"))
+            .expect("list calls dir")
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry.file_name().to_string_lossy().ends_with(&suffix)
+            })
+            .count()
+    }
+
+    /// The stdin of the only call of `op`.
+    pub(crate) fn only_request(&self, op: &str) -> serde_json::Value {
+        let suffix = format!("-{op}.json");
+        let mut calls: Vec<PathBuf> = fs::read_dir(self.root.join("calls"))
+            .expect("list calls dir")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name().is_some_and(|name| {
+                    name.to_string_lossy().ends_with(&suffix)
+                })
+            })
+            .collect();
+        assert_eq!(calls.len(), 1, "one {op} call: {calls:?}");
+        let text = fs::read_to_string(calls.remove(0)).expect("read call");
+        serde_json::from_str(&text).expect("call is JSON")
+    }
+
     /// The stdin the Nth call of `op` received (1-based).
     pub(crate) fn request(&self, op: &str, n: usize) -> String {
         fs::read_to_string(
@@ -438,6 +504,10 @@ fn fake_adapter_script(root: &Path) -> String {
          fi\n\
          [ -f \"$ROOT/responses/$op.sleep\" ] && sleep \"$(cat \"$ROOT/responses/$op.sleep\")\"\n\
          [ -f \"$ROOT/responses/$op.exit\" ] && exit \"$(cat \"$ROOT/responses/$op.exit\")\"\n\
+         if [ \"$op\" = media ] && [ -d \"$ROOT/media\" ]; then\n\
+         out=$(printf '%s' \"$request\" | sed -n 's/.*\"out_dir\":\"\\([^\"]*\\)\".*/\\1/p')\n\
+         [ -n \"$out\" ] && cp \"$ROOT/media/\"* \"$out/\"\n\
+         fi\n\
          response=\"$ROOT/responses/$op.$n.json\"\n\
          [ -f \"$response\" ] || response=\"$ROOT/responses/$op.json\"\n\
          if [ -f \"$response\" ]; then cat \"$response\"; exit 0; fi\n\
@@ -461,7 +531,7 @@ pub(crate) struct NoteBuilder {
     archived: bool,
     shared: bool,
     labels: Vec<String>,
-    attachments: Vec<(String, Option<String>)>,
+    attachments: Vec<serde_json::Value>,
     links: Vec<(String, String)>,
     created: String,
     edited: Option<String>,
@@ -553,7 +623,26 @@ impl NoteBuilder {
     /// optional OCR text.
     pub(crate) fn attachment(mut self, kind: &str, ocr: Option<&str>) -> Self {
         self.attachments
-            .push((kind.to_string(), ocr.map(str::to_string)));
+            .push(serde_json::json!({"kind": kind, "extracted_text": ocr}));
+        self
+    }
+
+    /// Add an attachment a pull can fetch: `kind` with Keep id `id`, added
+    /// to Keep at `created`, with optional OCR text.
+    pub(crate) fn picture(
+        mut self,
+        kind: &str,
+        id: &str,
+        created: &str,
+        ocr: Option<&str>,
+    ) -> Self {
+        self.attachments.push(serde_json::json!({
+            "kind": kind,
+            "extracted_text": ocr,
+            "id": id,
+            "mimetype": if kind == "audio" { "audio/3gpp" } else { "image/png" },
+            "created": created,
+        }));
         self
     }
 
@@ -594,9 +683,7 @@ impl NoteBuilder {
             "archived": self.archived,
             "shared": self.shared,
             "labels": self.labels,
-            "attachments": self.attachments.iter().map(|(kind, ocr)| {
-                serde_json::json!({"kind": kind, "extracted_text": ocr})
-            }).collect::<Vec<_>>(),
+            "attachments": self.attachments,
             "links": self.links.iter().map(|(url, title)| {
                 serde_json::json!({"url": url, "title": title})
             }).collect::<Vec<_>>(),

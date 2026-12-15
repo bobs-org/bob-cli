@@ -344,6 +344,37 @@ fn resolve_reports_gmail_thread_urls_as_external_origins() {
 }
 
 #[test]
+fn resolve_reports_google_keep_notes_as_external_origins() {
+    let root = test_root("gkeep-external");
+    let vault = root.join("vault");
+    fs::create_dir_all(vault.join("img")).expect("img");
+    fs::write(vault.join("img/20261214_163012_keep.jpg"), b"receipt")
+        .expect("vault copy");
+    let digest = crate::native::capture_clip::sha256_hex(b"receipt");
+    let source = "https://keep.google.com/#NOTE/note-1";
+    record(
+        &vault,
+        "apollo",
+        "2026-12-14T11:30:12-05:00",
+        "img/20261214_163012_keep.jpg",
+        source,
+        source,
+        &digest,
+        "gkeep",
+    );
+
+    let (report, warnings) =
+        resolve_origin(&vault, "img/20261214_163012_keep.jpg", "athena")
+            .expect("resolve Keep origin");
+    assert!(warnings.is_empty());
+    let report = report.expect("origin");
+    assert_eq!(report.source, source);
+    assert_eq!(report.via, "gkeep");
+    // A link is never a path on any host, so it is never elsewhere either.
+    assert_eq!(report.state, OriginState::External);
+}
+
+#[test]
 fn resolve_survives_rename_through_content_hash() {
     let root = test_root("rename");
     let vault = root.join("vault");

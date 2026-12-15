@@ -157,6 +157,7 @@ fn pull_command() -> ClapCommand {
         .arg(limit_arg())
         .arg(no_archive_arg())
         .arg(no_commit_arg())
+        .arg(no_images_arg())
         .arg(no_ref_arg())
         .arg(parent_arg())
         .arg(quiet_arg())
@@ -164,7 +165,7 @@ fn pull_command() -> ClapCommand {
 }
 
 fn pull_after_help() -> &'static str {
-    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. URL-only notes are clipped into the reading queue under a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
+    "A note is archived only after its current content is verifiably in the vault: written atomically, fsynced, re-read and parsed, and committed when the vault is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next pull writes the revision. Nothing is ever deleted from Keep. Images and drawings are copied to img/ and embedded in the task; a note whose image can't be downloaded right now stays in Keep for the next pull (exit 1), and -I pulls it without images. URL-only notes are clipped into the reading queue under a trailing @route, -P/--parent, a TTY prompt, or gkeep_inbox; -R keeps them as tasks instead.\n\nExamples:\n  bob gkeep pull --dry-run\n  bob gkeep pull\n  bob gkeep pull -d\n  bob gkeep pull -n\n  bob gkeep pull -i 3f9c2e1\n  bob gkeep pull -f json\n  bob gkeep pull -I\n  bob gkeep pull -R\n  bob gkeep pull -P sase\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gkeep config; defaults to ~/.config/bob/config.yml\n  BOB_GKEEP_ADAPTER  adapter executable replacing `uv run --script …`"
 }
 
 fn status_command() -> ClapCommand {
@@ -358,6 +359,17 @@ fn no_commit_arg() -> Arg {
         .help("Skip the vault Git commit after writing")
 }
 
+fn no_images_arg() -> Arg {
+    Arg::new("no-images")
+        .long("no-images")
+        .short('I')
+        .action(ArgAction::SetTrue)
+        .help(
+            "Leave images in Keep instead of copying them into the vault; \
+             also pulls notes whose images won't download",
+        )
+}
+
 fn no_ref_arg() -> Arg {
     Arg::new("no-ref")
         .long("no-ref")
@@ -545,6 +557,8 @@ pub(crate) struct PullArgs {
     pub no_archive: bool,
     /// Skip the vault Git commit after writing.
     pub no_commit: bool,
+    /// Leave images in Keep instead of copying them into the vault.
+    pub no_images: bool,
     /// Keep URL-only notes as inbox tasks instead of clipping them.
     pub no_ref: bool,
     /// Parent route for URL-only notes clipped into the reading queue.
@@ -572,6 +586,7 @@ impl PullArgs {
             limit: matches.get_one::<u64>("limit").copied(),
             no_archive: matches.get_flag("no-archive"),
             no_commit: matches.get_flag("no-commit"),
+            no_images: matches.get_flag("no-images"),
             no_ref: matches.get_flag("no-ref"),
             parent: matches
                 .get_one::<OsString>("parent")

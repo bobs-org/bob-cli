@@ -2048,6 +2048,7 @@ fn apply_file_plan(
                 intended: Some(intended),
                 state: EntryState::Prepared,
                 dest_digest: None,
+                attachments: None,
             });
         }
     }

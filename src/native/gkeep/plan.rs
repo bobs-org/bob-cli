@@ -260,9 +260,17 @@ fn classify_one_with_imports(
     let fp = note.content.fingerprint();
     // Exact match in either verified receipts or legacy markers comes
     // before any revision check in either; a stale marker never outranks
-    // a newer exact receipt. Prepared records never authorize archive.
+    // a newer exact receipt. Prepared records never authorize archive. A
+    // receipt that lists attachments must also list every one the note has
+    // now: a picture added since is a revision, or it would be archived
+    // unseen.
     if ledger.has(&note.id, &fp)
-        || super::imports::has_verified(imports, &note.id, &fp)
+        || super::imports::covers(
+            imports,
+            &note.id,
+            &fp,
+            note.attachment_ids().as_deref(),
+        )
     {
         planned.state = NoteState::Pending;
         planned.action = PlanAction::ArchiveOnly;
@@ -1022,7 +1030,7 @@ mod tests {
         let mut attached = url_note("attached", "", "https://example.com/post");
         attached.attachments.push(super::super::model::Attachment {
             kind: super::super::model::AttachmentKind::Image,
-            extracted_text: None,
+            ..Default::default()
         });
         cases.push(("attached", attached));
         for (id, built) in &cases {
@@ -1125,6 +1133,95 @@ mod tests {
         let plan = classify(&[first, second], &ledger, &journal, &routed);
         assert_eq!(plan.notes.len(), 1);
         assert_eq!(states(&plan), vec![("n1", "new", "create_ref")]);
+    }
+
+    fn receipt_with(
+        note: &KeepNote,
+        attachments: Option<Vec<&str>>,
+    ) -> Vec<(std::path::PathBuf, super::super::imports::TransactionFile)> {
+        use super::super::imports::{
+            EntryState, ImportEntry, ReceiptAttachment, TransactionFile,
+        };
+        vec![(
+            std::path::PathBuf::from("receipt.json"),
+            TransactionFile {
+                schema_version: super::super::imports::SCHEMA_VERSION,
+                transaction_id: "tx".to_string(),
+                destination: "gkeep_inbox.md".to_string(),
+                before_sha256: "0".repeat(64),
+                after_sha256: Some("1".repeat(64)),
+                baseline_counts: BTreeMap::new(),
+                entries: vec![ImportEntry {
+                    id: note.id.clone(),
+                    fp: note.content.fingerprint(),
+                    url: None,
+                    path: "gkeep_inbox.md".to_string(),
+                    block_digest: "2".repeat(64),
+                    intended: None,
+                    state: EntryState::Verified,
+                    dest_digest: Some("1".repeat(64)),
+                    attachments: attachments.map(|ids| {
+                        ids.into_iter()
+                            .map(|id| ReceiptAttachment {
+                                id: id.to_string(),
+                                path: None,
+                                sha256: None,
+                            })
+                            .collect()
+                    }),
+                }],
+            },
+        )]
+    }
+
+    fn with_picture(mut note: KeepNote, id: &str) -> KeepNote {
+        note.attachments.push(super::super::model::Attachment {
+            kind: super::super::model::AttachmentKind::Image,
+            id: Some(id.to_string()),
+            ..Default::default()
+        });
+        note
+    }
+
+    #[test]
+    fn picture_added_after_import_is_revised() {
+        let (ledger, journal, opts) = empty_plan();
+        let bare = note("n1", "2026-09-27T21:14:03Z");
+        let imported = receipt_with(&bare, Some(vec![]));
+        let now = with_picture(bare, "att-1");
+        let plan = classify_with_imports(
+            std::slice::from_ref(&now),
+            &ledger,
+            &journal,
+            &imported,
+            &opts,
+        );
+        assert_eq!(states(&plan), vec![("n1", "revised", "write_revision")]);
+        // A receipt that already lists the picture proves the import.
+        let listed = receipt_with(&now, Some(vec!["att-1"]));
+        let plan = classify_with_imports(
+            std::slice::from_ref(&now),
+            &ledger,
+            &journal,
+            &listed,
+            &opts,
+        );
+        assert_eq!(states(&plan), vec![("n1", "pending", "archive_only")]);
+    }
+
+    #[test]
+    fn older_receipts_without_attachments_stay_pending() {
+        let (ledger, journal, opts) = empty_plan();
+        let now = with_picture(note("n1", "2026-09-27T21:14:03Z"), "att-1");
+        let older = receipt_with(&now, None);
+        let plan = classify_with_imports(
+            std::slice::from_ref(&now),
+            &ledger,
+            &journal,
+            &older,
+            &opts,
+        );
+        assert_eq!(states(&plan), vec![("n1", "pending", "archive_only")]);
     }
 
     #[test]

@@ -4,6 +4,10 @@
 //! matches a task block in the vault that was atomically written,
 //! fsynced, re-read and parse-verified, and committed when the vault is
 //! a Git worktree. A duplicate is always preferred over data loss.
+//!
+//! Pictures follow the same rule (see `images`): they are saved before the
+//! note that links them, verified and committed with it, and a note whose
+//! picture could still be fetched later is held back instead of archived.
 
 use std::{
     collections::HashMap,
@@ -19,9 +23,12 @@ use serde_json::json;
 use super::{
     adapter::{AdapterClient, Credentials},
     config::GkeepConfig,
-    imports::{self, EntryState, ImportEntry, TransactionFile},
+    images::{self, Pictures},
+    imports::{
+        self, EntryState, ImportEntry, ReceiptAttachment, TransactionFile,
+    },
     ledger::{Journal, JournalEvent, JournalRecord, Ledger},
-    model::{note_ref, ArchiveStatus, KeepContent, KeepNote},
+    model::{note_ref, ArchiveStatus, ArchiveTarget, KeepNote},
     plan::{NoteState, Plan, PlanAction, PlanOptions, PlannedNote},
     render::{display_title, render_note, render_note_with_fallback},
     ui,
@@ -91,11 +98,11 @@ impl ClipOutcome {
 }
 
 /// The clip pre-pass: per-note reports plus the successful clips due
-/// for archive `(id, Keep content, attachment count)`.
+/// for archive.
 #[derive(Debug, Clone, Default)]
 struct ClipSet {
     reports: Vec<ClipReport>,
-    archives: Vec<(String, KeepContent, usize)>,
+    archives: Vec<ArchiveTarget>,
 }
 
 impl ClipSet {
@@ -351,6 +358,15 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         is_json,
     );
 
+    // Fetch every picture the planned writes need, also outside the vault
+    // lock. A dry run fetches too: previewing the exact embeds needs the
+    // bytes, and it makes `-d` a safe check that downloads work.
+    let mut pictures = if args.no_images {
+        Pictures::off()
+    } else {
+        Pictures::download(&client, &creds, &plan, !is_json && !args.quiet)
+    };
+
     // Dry runs stop at the plan: no locks, no clips, no writes, no
     // archive calls, no receipt writes, no marker cleanup. The indent
     // comes from the target when it reads, else the default. An
@@ -371,24 +387,21 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
                     .to_string()
             })
             .unwrap_or_else(|| "\t".to_string());
-        let writes = build_writes(&plan, &clips, &indent);
-        return print_dry_run(args, &config, &plan, &writes, &clips, &styler);
+        pictures.preview(&bob_dir, &plan);
+        let writes = build_writes(&plan, &clips, &pictures, &indent);
+        return print_dry_run(
+            args, &config, &plan, &writes, &clips, &pictures, &styler,
+        );
     }
 
     // Task writes (including permanent clip-failure fallbacks) need
     // the target note. A pull with reading-queue notes (URL-only
     // `CreateRef`, clip reports, or `ref_created` archive-only notes)
     // never needs it otherwise — retryable failures stay in Keep and
-    // crash-recovery archives need no task write. Runs with none of
-    // those keep today's existence check.
-    let needs_target = plan.notes.iter().any(|planned| {
-        matches!(
-            planned.action,
-            PlanAction::Write | PlanAction::WriteRevision
-        )
-    }) || clips.reports.iter().any(|report| {
-        matches!(report.outcome, ClipOutcome::FailedPermanent { .. })
-    });
+    // crash-recovery archives need no task write, and neither does a note
+    // held back by its pictures. Runs with none of those keep today's
+    // existence check.
+    let needs_target = needs_target_note(&plan, &clips, &pictures);
     let has_create_ref = plan
         .notes
         .iter()
@@ -405,10 +418,12 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
                 && ref_ids.contains(planned.note.id.as_str())
         })
     };
-    let has_ref_content =
-        has_create_ref || !clips.reports.is_empty() || has_ref_archive;
+    let target_is_optional = has_create_ref
+        || !clips.reports.is_empty()
+        || has_ref_archive
+        || pictures.holds_any(&plan);
     let all_clipped = !needs_target && !clips.archives.is_empty();
-    let require_target = if needs_target || !has_ref_content {
+    let require_target = if needs_target || !target_is_optional {
         !all_clipped
     } else {
         false
@@ -476,6 +491,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             &[],
             None,
             &clips,
+            &pictures,
             &styler,
             &notes,
             &bob_dir,
@@ -522,12 +538,22 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
     // unfinished transactions before classifying fresh imports. Slow
     // clipping stays outside the lock; completed clips are reused.
     let settings_for_recovery = note_tasks::read_settings(&bob_dir);
-    let fresh_store =
+    let mut fresh_store =
         match resolve_unfinished(&bob_dir, &target_rel, &settings_for_recovery)
         {
             Ok(files) => files,
             Err(error) => return ui::report_error("pull", &error, format_name),
         };
+    if git_worktree
+        && let Err(error) = reopen_uncommitted_losses(
+            &bob_dir,
+            &child_env_early,
+            &mut fresh_store,
+            &notes,
+        )
+    {
+        return ui::report_error("pull", &error, format_name);
+    }
     let fresh_ledger = match Ledger::scan(&bob_dir) {
         Ok(ledger) => ledger,
         Err(error) => {
@@ -563,15 +589,11 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         &fresh_store,
         &plan_opts,
     );
-    let fresh_needs_target = fresh_plan.notes.iter().any(|planned| {
-        matches!(
-            planned.action,
-            PlanAction::Write | PlanAction::WriteRevision
-        )
-    }) || clips.reports.iter().any(|report| {
-        matches!(report.outcome, ClipOutcome::FailedPermanent { .. })
-    });
-    if !fresh_needs_target {
+    // Pictures go in before the receipt and the note, so a link never
+    // points at a missing file. Until the note is in place, every early
+    // return below drops this guard, which removes them again.
+    let mut saved_pictures = pictures.save(&bob_dir, &fresh_plan);
+    if !needs_target_note(&fresh_plan, &clips, &pictures) {
         // Archive-only recovery: a verified working-tree record alone must
         // not bypass the commit requirement. Complete the scoped commit
         // of outstanding receipt batches and their recorded destinations
@@ -618,6 +640,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
                             &[],
                             sha,
                             &clips,
+                            &pictures,
                             &styler,
                             &notes,
                             &bob_dir,
@@ -639,6 +662,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             &[],
             None,
             &clips,
+            &pictures,
             &styler,
             &notes,
             &bob_dir,
@@ -668,7 +692,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         capture::dominant_indent_unit(&capture::line_spans(&target_contents))
             .unwrap_or("\t")
             .to_string();
-    let mut writes: Vec<WriteItem> = build_writes(&fresh_plan, &clips, &indent);
+    let mut writes = build_writes(&fresh_plan, &clips, &pictures, &indent);
 
     // Marker-free transaction: persist a prepared record before
     // installing the target bytes. The record carries the intended
@@ -812,37 +836,12 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             capture::dominant_indent_unit(&capture::line_spans(&fresh))
                 .unwrap_or("\t")
                 .to_string();
-        let mut fresh_writes = Vec::with_capacity(writes.len());
-        for item in &writes {
-            let revision = matches!(item.planned.state, NoteState::Revised);
-            let block = if matches!(item.planned.action, PlanAction::CreateRef)
-            {
-                // A permanent clip-failure fallback: re-render with the
-                // fresh indent, keeping the ⚠️ child.
-                let fallback = clips
-                    .for_id(&item.planned.note.id)
-                    .and_then(|report| match &report.outcome {
-                        ClipOutcome::FailedPermanent { fallback, .. } => {
-                            Some(fallback.as_str())
-                        }
-                        _ => None,
-                    })
-                    .unwrap_or("");
-                render_note_with_fallback(
-                    &item.planned.note,
-                    &fresh_indent,
-                    revision,
-                    fallback,
-                )
-            } else {
-                render_note(&item.planned.note, &fresh_indent, revision)
-            };
-            fresh_writes.push(WriteItem {
-                planned: item.planned.clone(),
-                markdown: block.markdown,
-                fp: item.fp.clone(),
-            });
-        }
+        let fresh_writes: Vec<WriteItem> = writes
+            .iter()
+            .filter_map(|item| {
+                render_write(&item.planned, &clips, &pictures, &fresh_indent)
+            })
+            .collect();
         let fresh_joined = fresh_writes
             .iter()
             .map(|item| item.markdown.as_str())
@@ -861,27 +860,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             prepared.before_sha256 = imports::sha256_hex(&current_bytes);
             prepared.after_sha256 = Some(fresh_after);
             prepared.baseline_counts = fresh_base;
-            prepared.entries = fresh_writes
-                .iter()
-                .map(|item| {
-                    let url = item
-                        .planned
-                        .note
-                        .url
-                        .clone()
-                        .filter(|url| !url.trim().is_empty());
-                    ImportEntry {
-                        id: item.planned.note.id.clone(),
-                        fp: item.fp.clone(),
-                        url,
-                        path: target_rel.to_string_lossy().replace('\\', "/"),
-                        block_digest: imports::block_digest(&item.markdown),
-                        intended: Some(item.markdown.clone()),
-                        state: EntryState::Prepared,
-                        dest_digest: None,
-                    }
-                })
-                .collect();
+            prepared.entries = prepared_entries(&fresh_writes, &target_rel);
             prepared.destination =
                 target_rel.to_string_lossy().replace('\\', "/");
             if let Err(error) = imports::persist_verified(&tx_path, &prepared) {
@@ -940,7 +919,13 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         writes = fresh_writes;
     }
     // Rename the synced temp immediately after the successful re-read.
-    if let Err(error) = finish_rename(&temp, &target_path) {
+    let installed = finish_rename(&temp, &target_path);
+    if installed.is_ok() || !temp.exists() {
+        // The note links the pictures now, even if syncing its directory
+        // failed: from here on they belong to the vault.
+        saved_pictures.keep();
+    }
+    if let Err(error) = installed {
         let _ = fs::remove_file(&temp);
         return ui::report_error(
             "pull",
@@ -977,12 +962,17 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             );
         }
     };
-    let verify_outcome = verify_writes(
+    let mut verify_outcome = verify_writes(
         &verified_contents,
         &writes,
         &settings,
         &prepared.baseline_counts,
     );
+    // A task whose picture no longer holds the saved bytes is not proven
+    // either. Its entry stays prepared, and the next pull recovers it.
+    for (ok, entry) in verify_outcome.ok.iter_mut().zip(&prepared.entries) {
+        *ok = *ok && entry.copies_are_intact(&bob_dir);
+    }
     let verified: Vec<WriteItem> = writes
         .iter()
         .enumerate()
@@ -1009,9 +999,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
                     item.planned.note.id == entry.id && item.fp == entry.fp
                 });
             if ok {
-                entry.state = EntryState::Verified;
-                entry.intended = None;
-                entry.dest_digest = Some(dest_sha.clone());
+                entry.finalize(&dest_sha);
             }
         }
         if fault_injected("BOB_GKEEP_TEST_FAIL_AFTER_VERIFY") {
@@ -1035,6 +1023,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             );
         }
         prepared = finalized;
+        images::record_origins(&bob_dir, verified_entries(&prepared));
         if fault_injected("BOB_GKEEP_TEST_FAIL_AFTER_RECEIPT") {
             return ui::report_error(
                 "pull",
@@ -1089,7 +1078,12 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             let count = verified.len();
             let message =
                 format!("bob gkeep pull: {count} notes from Google Keep");
-            let extra = vec![target_rel.clone(), tx_rel.clone()];
+            let mut extra = vec![target_rel.clone(), tx_rel.clone()];
+            extra.extend(
+                verified_entries(&prepared)
+                    .flat_map(ImportEntry::copies)
+                    .map(|(path, _)| PathBuf::from(path)),
+            );
             let store_now = imports::read_all(&bob_dir).unwrap_or_default();
             match commit_outstanding_imports(
                 &bob_dir,
@@ -1161,6 +1155,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             &verified,
             commit_sha.clone(),
             &clips,
+            &pictures,
             &styler,
             &notes,
             &bob_dir,
@@ -1188,6 +1183,7 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         &verified,
         commit_sha,
         &clips,
+        &pictures,
         &styler,
         &notes,
         &bob_dir,
@@ -1199,43 +1195,62 @@ struct WriteItem {
     planned: PlannedNote,
     markdown: String,
     fp: String,
+    /// What the receipt will say about the note's attachments.
+    attachments: Option<Vec<ReceiptAttachment>>,
+}
+
+/// Whether this pull puts any task in the target note: a write its pictures
+/// don't hold back, or the fallback task of a permanent clip failure.
+fn needs_target_note(
+    plan: &Plan,
+    clips: &ClipSet,
+    pictures: &Pictures,
+) -> bool {
+    plan.notes.iter().any(|planned| pictures.writes(planned))
+        || clips.reports.iter().any(|report| {
+            matches!(report.outcome, ClipOutcome::FailedPermanent { .. })
+        })
 }
 
 /// Build task writes: new/revised notes plus permanent clip-failure
 /// fallbacks, with the ⚠️ child after the note's ordinary children.
-fn build_writes(plan: &Plan, clips: &ClipSet, indent: &str) -> Vec<WriteItem> {
-    let mut writes: Vec<WriteItem> = Vec::new();
-    for planned in &plan.notes {
-        let revision = matches!(planned.state, NoteState::Revised);
-        if matches!(
-            planned.action,
-            PlanAction::Write | PlanAction::WriteRevision
-        ) {
-            let block = render_note(&planned.note, indent, revision);
-            writes.push(WriteItem {
-                planned: planned.clone(),
-                markdown: block.markdown,
-                fp: planned.note.content.fingerprint(),
-            });
-        } else if matches!(planned.action, PlanAction::CreateRef)
-            && let Some(report) = clips.for_id(&planned.note.id)
-            && let ClipOutcome::FailedPermanent { fallback, .. } =
-                &report.outcome
-        {
-            let block = render_note_with_fallback(
-                &planned.note,
-                indent,
-                revision,
-                fallback,
-            );
-            writes.push(WriteItem {
-                planned: planned.clone(),
-                markdown: block.markdown,
-                fp: planned.note.content.fingerprint(),
-            });
-        }
-    }
-    writes
+fn build_writes(
+    plan: &Plan,
+    clips: &ClipSet,
+    pictures: &Pictures,
+    indent: &str,
+) -> Vec<WriteItem> {
+    plan.notes
+        .iter()
+        .filter_map(|planned| render_write(planned, clips, pictures, indent))
+        .collect()
+}
+
+/// Render one planned note, or `None` when the pull writes no task for it.
+fn render_write(
+    planned: &PlannedNote,
+    clips: &ClipSet,
+    pictures: &Pictures,
+    indent: &str,
+) -> Option<WriteItem> {
+    let note = &planned.note;
+    let revision = matches!(planned.state, NoteState::Revised);
+    let block = if pictures.writes(planned) {
+        render_note(note, indent, revision, &pictures.views(note))
+    } else if matches!(planned.action, PlanAction::CreateRef)
+        && let Some(report) = clips.for_id(&note.id)
+        && let ClipOutcome::FailedPermanent { fallback, .. } = &report.outcome
+    {
+        render_note_with_fallback(note, indent, revision, fallback)
+    } else {
+        return None;
+    };
+    Some(WriteItem {
+        planned: planned.clone(),
+        markdown: block.markdown,
+        fp: note.content.fingerprint(),
+        attachments: pictures.receipt(note),
+    })
 }
 
 /// Choose the parent for each new URL: a valid note `@route`, explicit
@@ -1529,11 +1544,7 @@ fn run_clip_pre_pass(
                     Some(intent.cleaned.clone()),
                     Some(parent.clone()),
                 );
-                clips.archives.push((
-                    planned.note.id.clone(),
-                    planned.note.content.clone(),
-                    planned.note.attachments.len(),
-                ));
+                clips.archives.push(ArchiveTarget::for_note(&planned.note));
             }
             ClipOutcome::AlreadyInLibrary { note } => {
                 append_ref_created(
@@ -1542,11 +1553,7 @@ fn run_clip_pre_pass(
                     Some(intent.cleaned.clone()),
                     Some(parent.clone()),
                 );
-                clips.archives.push((
-                    planned.note.id.clone(),
-                    planned.note.content.clone(),
-                    planned.note.attachments.len(),
-                ));
+                clips.archives.push(ArchiveTarget::for_note(&planned.note));
             }
             ClipOutcome::AlreadyQueued { pdf } => {
                 append_ref_created(
@@ -1555,11 +1562,7 @@ fn run_clip_pre_pass(
                     Some(intent.cleaned.clone()),
                     Some(parent.clone()),
                 );
-                clips.archives.push((
-                    planned.note.id.clone(),
-                    planned.note.content.clone(),
-                    planned.note.attachments.len(),
-                ));
+                clips.archives.push(ArchiveTarget::for_note(&planned.note));
             }
             ClipOutcome::FailedRetryable { .. }
             | ClipOutcome::FailedPermanent { .. }
@@ -1768,27 +1771,6 @@ fn build_prepared_transaction(
     intended_after: &str,
     baseline: &std::collections::BTreeMap<String, usize>,
 ) -> TransactionFile {
-    let entries = writes
-        .iter()
-        .map(|item| {
-            let url = item
-                .planned
-                .note
-                .url
-                .clone()
-                .filter(|url| !url.trim().is_empty());
-            ImportEntry {
-                id: item.planned.note.id.clone(),
-                fp: item.fp.clone(),
-                url,
-                path: target_rel.to_string_lossy().replace('\\', "/"),
-                block_digest: imports::block_digest(&item.markdown),
-                intended: Some(item.markdown.clone()),
-                state: EntryState::Prepared,
-                dest_digest: None,
-            }
-        })
-        .collect();
     TransactionFile {
         schema_version: imports::SCHEMA_VERSION,
         transaction_id: imports::new_transaction_id(),
@@ -1796,8 +1778,111 @@ fn build_prepared_transaction(
         before_sha256: imports::sha256_hex(before_bytes),
         after_sha256: Some(imports::sha256_hex(intended_after.as_bytes())),
         baseline_counts: baseline.clone(),
-        entries,
+        entries: prepared_entries(writes, target_rel),
     }
+}
+
+/// One prepared receipt entry per write, in write order.
+fn prepared_entries(
+    writes: &[WriteItem],
+    target_rel: &Path,
+) -> Vec<ImportEntry> {
+    writes
+        .iter()
+        .map(|item| ImportEntry {
+            id: item.planned.note.id.clone(),
+            fp: item.fp.clone(),
+            url: item
+                .planned
+                .note
+                .url
+                .clone()
+                .filter(|url| !url.trim().is_empty()),
+            path: target_rel.to_string_lossy().replace('\\', "/"),
+            block_digest: imports::block_digest(&item.markdown),
+            intended: Some(item.markdown.clone()),
+            state: EntryState::Prepared,
+            dest_digest: None,
+            attachments: item.attachments.clone(),
+        })
+        .collect()
+}
+
+fn verified_entries(
+    file: &TransactionFile,
+) -> impl Iterator<Item = &ImportEntry> {
+    file.entries
+        .iter()
+        .filter(|entry| entry.state == EntryState::Verified)
+}
+
+/// Finish a recovered transaction: its prepared entries become receipts. A
+/// picture that did not survive is left off, so the next plan imports it
+/// again instead of every pull stopping on it.
+fn finish_recovery(
+    bob_dir: &Path,
+    tx_path: &Path,
+    file: &TransactionFile,
+    current_sha: &str,
+) -> Result<TransactionFile, GkeepError> {
+    let mut finalized = file.clone();
+    finalized.after_sha256 = Some(current_sha.to_string());
+    let mut recovered = Vec::new();
+    for entry in &mut finalized.entries {
+        if entry.state == EntryState::Prepared {
+            entry.finalize(current_sha);
+            entry.forget_lost_copies(bob_dir);
+            recovered.push(entry.clone());
+        }
+    }
+    imports::persist_verified(tx_path, &finalized).map_err(|error| {
+        GkeepError::runtime(
+            "vault",
+            format!("finalize the gkeep import store: {error}"),
+        )
+    })?;
+    images::record_origins(bob_dir, recovered.iter());
+    Ok(finalized)
+}
+
+/// Take lost pictures off receipts that never reached Git.
+///
+/// The crash that left a receipt uncommitted can also cost it a picture,
+/// and archiving its note would hide the only other copy. A committed
+/// receipt never changes: there, a missing picture was deleted on purpose.
+fn reopen_uncommitted_losses(
+    bob_dir: &Path,
+    child_env: &ob::ChildEnv,
+    store: &mut [(PathBuf, TransactionFile)],
+    notes: &[KeepNote],
+) -> Result<(), GkeepError> {
+    for (tx_path, file) in store {
+        let lost_one = |entry: &ImportEntry| {
+            notes.iter().any(|note| note.id == entry.id)
+                && entry.copies().any(|(path, _)| !bob_dir.join(path).exists())
+        };
+        if !verified_entries(file).any(lost_one) {
+            continue;
+        }
+        let receipt_rel = imports::vault_rel(bob_dir, tx_path);
+        if imports::matches_head(bob_dir, child_env, &receipt_rel)
+            .map_err(|error| GkeepError::runtime("commit", error))?
+        {
+            continue;
+        }
+        for entry in &mut file.entries {
+            if entry.state == EntryState::Verified {
+                entry.forget_lost_copies(bob_dir);
+            }
+        }
+        imports::persist_verified(tx_path, file).map_err(|error| {
+            GkeepError::runtime(
+                "vault",
+                format!("update the gkeep import store: {error}"),
+            )
+        })?;
+    }
+    Ok(())
 }
 
 /// Resolve unfinished transactions under the vault lock.
@@ -1884,22 +1969,8 @@ pub(crate) fn resolve_unfinished(
         // it is stronger recovery proof than a top-level task-boundary scan
         // (which intentionally does not model nested task ownership).
         if file.after_sha256.as_deref() == Some(current_sha.as_str()) {
-            let mut finalized = file.clone();
-            for entry in &mut finalized.entries {
-                if entry.state == EntryState::Prepared {
-                    entry.state = EntryState::Verified;
-                    entry.intended = None;
-                    entry.dest_digest = Some(current_sha.clone());
-                }
-            }
-            if let Err(error) = imports::persist_verified(&tx_path, &finalized)
-            {
-                return Err(GkeepError::runtime(
-                    "vault",
-                    format!("finalize the gkeep import store: {error}"),
-                ));
-            }
-            files[index].1 = finalized;
+            files[index].1 =
+                finish_recovery(bob_dir, &tx_path, &file, &current_sha)?;
             continue;
         }
         // Target installed but record still prepared: verify recorded
@@ -1943,23 +2014,8 @@ pub(crate) fn resolve_unfinished(
         if all_ok {
             // Finalize without appending: only successful entries become
             // verified receipts; intended text is removed.
-            let mut finalized = file.clone();
-            for entry in &mut finalized.entries {
-                if entry.state == EntryState::Prepared {
-                    entry.state = EntryState::Verified;
-                    entry.intended = None;
-                    entry.dest_digest = Some(current_sha.clone());
-                }
-            }
-            finalized.after_sha256 = Some(current_sha.clone());
-            if let Err(error) = imports::persist_verified(&tx_path, &finalized)
-            {
-                return Err(GkeepError::runtime(
-                    "vault",
-                    format!("finalize the gkeep import store: {error}"),
-                ));
-            }
-            files[index].1 = finalized;
+            files[index].1 =
+                finish_recovery(bob_dir, &tx_path, &file, &current_sha)?;
             continue;
         }
         // Prepared target was edited or moved and the intended result
@@ -1994,40 +2050,36 @@ fn commit_outstanding_imports(
     let mut check = extra.to_vec();
     for planned in &plan.notes {
         let fp = planned.note.content.fingerprint();
-        let Some((tx_path, file)) =
-            imports::verified_file_for(store, &planned.note.id, &fp)
-        else {
-            continue;
-        };
-        let receipt_rel = imports::vault_rel(bob_dir, tx_path);
-        let dest_rel = PathBuf::from(&file.destination);
-        let receipt_committed =
-            match imports::matches_head(bob_dir, child_env, &receipt_rel) {
-                Ok(value) => value,
-                Err(error) => {
-                    return Err(GkeepError::runtime("commit", error));
-                }
-            };
-        if receipt_committed {
-            continue;
-        }
-        let dest_path = bob_dir.join(&dest_rel);
-        if !dest_path.is_file() {
-            return Err(GkeepError::runtime(
-                "vault",
-                format!(
-                    "cannot finish GKeep import {}: destination {} is missing; evidence retained at {}; Keep content untouched",
-                    file.transaction_id,
-                    file.destination,
-                    tx_path.display()
-                ),
-            ));
-        }
-        if !check.iter().any(|path| path == &receipt_rel) {
+        for (tx_path, file) in
+            imports::verified_files_for(store, &planned.note.id, &fp)
+        {
+            let receipt_rel = imports::vault_rel(bob_dir, tx_path);
+            if imports::matches_head(bob_dir, child_env, &receipt_rel)
+                .map_err(|error| GkeepError::runtime("commit", error))?
+            {
+                continue;
+            }
+            let dest_rel = PathBuf::from(&file.destination);
+            if !bob_dir.join(&dest_rel).is_file() {
+                return Err(GkeepError::runtime(
+                    "vault",
+                    format!(
+                        "cannot finish GKeep import {}: destination {} is missing; evidence retained at {}; Keep content untouched",
+                        file.transaction_id,
+                        file.destination,
+                        tx_path.display()
+                    ),
+                ));
+            }
             check.push(receipt_rel);
-        }
-        if !check.iter().any(|path| path == &dest_rel) {
             check.push(dest_rel);
+            // The pictures travel with the receipt that names them.
+            check.extend(
+                verified_entries(file)
+                    .flat_map(ImportEntry::copies)
+                    .map(|(path, _)| PathBuf::from(path))
+                    .filter(|path| bob_dir.join(path).is_file()),
+            );
         }
     }
     check.sort();
@@ -2231,6 +2283,7 @@ fn finish_with_archive(
     verified: &[WriteItem],
     commit_sha: Option<String>,
     clips: &ClipSet,
+    pictures: &Pictures,
     styler: &Styler,
     notes: &[KeepNote],
     bob_dir: &Path,
@@ -2238,38 +2291,24 @@ fn finish_with_archive(
     let is_json = args.format.is_json();
     // Archive set: every verified write plus every pending/revised note.
     // Pending notes were already verified by the ledger/journal lookup.
-    // Successful clips join with their attachment counts for the guard.
-    let mut archive_notes: Vec<(String, KeepContent, usize)> = Vec::new();
-    let mut archive_for: Vec<String> = Vec::new();
+    // Successful clips join with the same guard.
+    let mut archive_notes: Vec<ArchiveTarget> = Vec::new();
+    let mut due = |target: ArchiveTarget| {
+        if !archive_notes.iter().any(|known| known.id == target.id) {
+            archive_notes.push(target);
+        }
+    };
     for item in verified {
-        archive_notes.push((
-            item.planned.note.id.clone(),
-            item.planned.note.content.clone(),
-            item.planned.note.attachments.len(),
-        ));
-        archive_for.push(item.planned.note.id.clone());
+        due(ArchiveTarget::for_note(&item.planned.note));
     }
     for planned in &plan.notes {
         if matches!(planned.action, PlanAction::ArchiveOnly) {
-            let id = planned.note.id.clone();
-            if !archive_for.contains(&id) {
-                archive_notes.push((
-                    id.clone(),
-                    planned.note.content.clone(),
-                    planned.note.attachments.len(),
-                ));
-                archive_for.push(id);
-            }
+            due(ArchiveTarget::for_note(&planned.note));
         }
         // Revised notes without a verified write (verify failed) stay out.
         // Revised notes with a verified write are already in the set.
     }
-    for (id, content, attachments) in &clips.archives {
-        if !archive_for.contains(id) {
-            archive_notes.push((id.clone(), content.clone(), *attachments));
-            archive_for.push(id.clone());
-        }
-    }
+    clips.archives.iter().cloned().for_each(&mut due);
     // Nothing to archive and nothing written: the "nothing to pull" path.
     // Archive unless --no-archive.
     let mut archive_status: std::collections::BTreeMap<
@@ -2285,7 +2324,7 @@ fn finish_with_archive(
         };
         match client.archive(creds, &archive_notes, spinner_label) {
             Ok(results) => {
-                for (id, _, _) in &archive_notes {
+                for ArchiveTarget { id, .. } in &archive_notes {
                     let hit = results.iter().find(|row| row.id == *id);
                     match hit {
                         Some(row) => {
@@ -2316,7 +2355,7 @@ fn finish_with_archive(
         // adapter message as detail, so both modes report one failure
         // per note.
         let mut failed_status = archive_status;
-        for (id, _, _) in &archive_notes {
+        for ArchiveTarget { id, .. } in &archive_notes {
             failed_status.insert(
                 id.clone(),
                 (ArchiveStatus::Error, Some(error.message().to_string())),
@@ -2367,6 +2406,7 @@ fn finish_with_archive(
                         failed_markdown.clone(),
                         commit_sha.clone(),
                         clips,
+                        pictures,
                         false,
                         Some(&error),
                     )
@@ -2384,6 +2424,7 @@ fn finish_with_archive(
                     failed_markdown.clone(),
                     commit_sha.clone(),
                     clips,
+                    pictures,
                     false,
                     Some(&error),
                 )
@@ -2399,12 +2440,20 @@ fn finish_with_archive(
                 target_rel,
                 commit_sha.clone(),
                 clips,
+                pictures,
                 styler,
                 false,
             );
         } else {
             // Quiet failures go to stderr only; stdout stays empty.
             for planned in &plan.notes {
+                if let Some(hold) = pictures.hold(planned) {
+                    eprintln!(
+                        "bob gkeep pull: {}: {}",
+                        planned.note.id,
+                        hold.detail()
+                    );
+                }
                 if failed_status
                     .get(&planned.note.id)
                     .is_some_and(|(status, _)| *status == ArchiveStatus::Error)
@@ -2461,6 +2510,7 @@ fn finish_with_archive(
                 inserted,
                 commit_sha,
                 clips,
+                pictures,
                 ok,
             )
         );
@@ -2485,6 +2535,10 @@ fn finish_with_archive(
                 eprintln!(
                     "bob gkeep pull: clip failed for {id} ({kind}: {message}): left in Keep for the next pull"
                 );
+                continue;
+            }
+            if let Some(hold) = pictures.hold(planned) {
+                eprintln!("bob gkeep pull: {id}: {}", hold.detail());
                 continue;
             }
             let verified_ok = verified
@@ -2547,6 +2601,7 @@ fn finish_with_archive(
         target_rel,
         commit_sha,
         clips,
+        pictures,
         styler,
         ok,
     );
@@ -2700,13 +2755,27 @@ fn print_dry_run(
     plan: &Plan,
     writes: &[WriteItem],
     clips: &ClipSet,
+    pictures: &Pictures,
     styler: &Styler,
 ) -> i32 {
     let is_json = args.format.is_json();
-    if is_json {
-        if args.quiet {
-            return 0;
+    // A held note fails the preview as it would fail the pull, so `-d`
+    // answers whether downloads work.
+    let held = plan
+        .notes
+        .iter()
+        .filter_map(|planned| Some((planned, pictures.hold(planned)?)))
+        .collect::<Vec<_>>();
+    let exit_code = i32::from(!held.is_empty());
+    if args.quiet {
+        for (planned, hold) in &held {
+            eprintln!("bob gkeep pull: {}: {}", planned.note.id, hold.detail());
         }
+        if !is_json || held.is_empty() {
+            return exit_code;
+        }
+    }
+    if is_json {
         let inserted = if writes.is_empty() {
             None
         } else {
@@ -2725,14 +2794,19 @@ fn print_dry_run(
         println!(
             "{}",
             json_pull_report(
-                args, config, plan, writes, &empty, inserted, None, clips,
-                true,
+                args,
+                config,
+                plan,
+                writes,
+                &empty,
+                inserted,
+                None,
+                clips,
+                pictures,
+                held.is_empty(),
             )
         );
-        return 0;
-    }
-    if args.quiet {
-        return 0;
+        return exit_code;
     }
     let target = config.target();
     let actionable = plan
@@ -2764,16 +2838,21 @@ fn print_dry_run(
         } else {
             truncate_title(&display_title(&planned.note))
         };
+        if let Some(hold) = pictures.hold(planned) {
+            println!("  {} {title}  {}", styler.yellow("!"), hold.row());
+            continue;
+        }
         let detail = match planned.action {
             PlanAction::Skip => format!(
                 "skipped · {}",
                 planned.skip_reason.as_deref().unwrap_or("skipped")
             ),
             PlanAction::Write | PlanAction::WriteRevision => {
+                let copied = pictures.row_suffix(&planned.note);
                 if args.no_archive {
-                    "would write · left in Keep (--no-archive)".to_string()
+                    format!("would write{copied} · left in Keep (--no-archive)")
                 } else {
-                    "would write · would archive".to_string()
+                    format!("would write{copied} · would archive")
                 }
             }
             PlanAction::ArchiveOnly => {
@@ -2814,13 +2893,30 @@ fn print_dry_run(
             .iter()
             .filter(|item| item.state.is_actionable())
             .count()
+            - held.len()
     };
     let skipped = plan.notes.len() - actionable;
-    println!(
-        "{} {written} written · {archived} archived · {skipped} skipped",
+    let prefix = if held.is_empty() {
         styler.success_prefix(true)
+    } else {
+        format!("[dry-run] {}", styler.warning_prefix())
+    };
+    println!(
+        "{prefix} {written} written · {archived} archived · {skipped} skipped"
     );
-    0
+    hint_held_notes(held.len());
+    exit_code
+}
+
+/// Name the way past pictures that keep failing to download.
+fn hint_held_notes(held: usize) {
+    if held > 0 {
+        eprintln!(
+            "warning {held} note{} in Keep until the images download; `bob gkeep pull -I` writes {} without them",
+            if held == 1 { " stays" } else { "s stay" },
+            if held == 1 { "it" } else { "them" },
+        );
+    }
 }
 
 fn truncate_title(title: &str) -> String {
@@ -2905,6 +3001,7 @@ fn print_human_report(
     target_rel: &Path,
     commit_sha: Option<String>,
     clips: &ClipSet,
+    pictures: &Pictures,
     styler: &Styler,
     ok: bool,
 ) {
@@ -2976,6 +3073,10 @@ fn print_human_report(
             continue;
         }
         // Write or revision.
+        if let Some(hold) = pictures.hold(planned) {
+            println!("  {} {title}  {}", styler.yellow("!"), hold.row());
+            continue;
+        }
         if !verified_ids.contains(id) {
             println!(
                 "  {} {title}  NOT written: verification failed",
@@ -2984,34 +3085,35 @@ fn print_human_report(
             continue;
         }
         let entry = archive_status.get(id).cloned();
-        let detail = if args.no_archive {
-            "written · left in Keep (--no-archive)".to_string()
+        let outcome = if args.no_archive {
+            "left in Keep (--no-archive)".to_string()
         } else {
             match entry {
-                Some((ArchiveStatus::Archived, _)) => {
-                    "written · archived".to_string()
-                }
+                Some((ArchiveStatus::Archived, _)) => "archived".to_string(),
                 Some((ArchiveStatus::AlreadyArchived, _)) => {
-                    "written · already archived".to_string()
+                    "already archived".to_string()
                 }
                 Some((ArchiveStatus::Changed, _)) => {
-                    "written · NOT archived: edited in Keep during pull"
-                        .to_string()
+                    "NOT archived: edited in Keep during pull".to_string()
                 }
                 Some((ArchiveStatus::Missing, _)) => {
-                    "written · NOT archived: note is gone".to_string()
+                    "NOT archived: note is gone".to_string()
                 }
                 Some((ArchiveStatus::Error, extra)) => {
                     let text = extra.unwrap_or_default();
                     if text.is_empty() {
-                        "written · NOT archived: adapter error".to_string()
+                        "NOT archived: adapter error".to_string()
                     } else {
-                        format!("written · NOT archived: {text}")
+                        format!("NOT archived: {text}")
                     }
                 }
-                None => "written · archiving skipped".to_string(),
+                None => "archiving skipped".to_string(),
             }
         };
+        let detail = format!(
+            "written{} · {outcome}",
+            pictures.row_suffix(&planned.note)
+        );
         // `NOT archived: edited` uses the warning color; other `NOT`
         // failures use red; successes use green.
         let glyph = if detail.contains("NOT archived: edited") {
@@ -3040,7 +3142,10 @@ fn print_human_report(
     } else {
         styler.warning_prefix()
     };
-    let mut summary = format!("{prefix} {written} written");
+    let mut summary = format!(
+        "{prefix} {written} written{}",
+        pictures.summary_suffix(verified.iter().map(|item| &item.planned.note)),
+    );
     if clipped > 0 {
         summary.push_str(&format!(" · {clipped} clipped"));
     }
@@ -3050,6 +3155,12 @@ fn print_human_report(
         summary.push_str(&format!(" · vault commit {short}"));
     }
     println!("{summary}");
+    hint_held_notes(
+        plan.notes
+            .iter()
+            .filter(|planned| pictures.hold(planned).is_some())
+            .count(),
+    );
 }
 
 /// One human row for a URL-only note: the display URL, the clip
@@ -3229,6 +3340,7 @@ fn json_pull_report(
     markdown: Option<String>,
     commit: Option<String>,
     clips: &ClipSet,
+    pictures: &Pictures,
     ok: bool,
 ) -> serde_json::Value {
     json_pull_report_with_error(
@@ -3240,6 +3352,7 @@ fn json_pull_report(
         markdown,
         commit,
         clips,
+        pictures,
         ok,
         None,
     )
@@ -3339,6 +3452,7 @@ fn json_pull_report_with_error(
     markdown: Option<String>,
     commit: Option<String>,
     clips: &ClipSet,
+    pictures: &Pictures,
     ok: bool,
     adapter_error: Option<&GkeepError>,
 ) -> serde_json::Value {
@@ -3367,7 +3481,7 @@ fn json_pull_report_with_error(
                     } else {
                         "not_attempted".to_string()
                     },
-                    None,
+                    pictures.hold(planned).map(|hold| hold.detail()),
                 ),
             };
             // `ref` stays the short selection id; the clip outcome for
@@ -3382,6 +3496,7 @@ fn json_pull_report_with_error(
                 "written": written,
                 "archive": archive,
                 "detail": detail,
+                "images": pictures.json(planned, dry),
             });
             if matches!(planned.action, PlanAction::CreateRef)
                 && let Some(report) = clips.for_id(&planned.note.id)
@@ -3424,6 +3539,13 @@ fn json_pull_report_with_error(
                 "failed_retryable": clips.count("failed_retryable"),
                 "failed_permanent": clips.count("failed_permanent"),
             },
+            "images": pictures.summary_json(
+                plan,
+                verified
+                    .iter()
+                    .filter(|_| !dry)
+                    .map(|item| &item.planned.note),
+            ),
         }
     });
     if let Some(error) = adapter_error {

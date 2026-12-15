@@ -5,7 +5,8 @@ reference clips. Ordinary notes become tasks in `gkeep_inbox.md`. An eligible
 URL-only note is clipped during `pull` through the same ingest as
 `bob ref create`: when intake can run, the PDF, ref note, and reading task
 are filed immediately; otherwise the PDF stays in `xlib/` for
-`bob ref scan` to drain. Each note is archived in Keep
+`bob ref scan` to drain. Pictures and drawings are copied into `img/` and
+embedded in their task. Each note is archived in Keep
 only after its current content is verified in the vault. Typical order:
 `bob gkeep` (or `bob gkeep list`) to see Keep and the vault side by side,
 `bob gkeep pull -d` to preview the exact Markdown, `bob gkeep pull -n` to
@@ -25,6 +26,7 @@ For running Keep pulls as part of scheduled background work, see the
 - [Configuration](#configuration)
 - [List](#list)
 - [Pull](#pull)
+- [Pictures](#pictures)
 - [Status](#status)
 - [Rendering and escaping](#rendering-and-escaping)
 - [Import history, ledger, and journal](#import-history-ledger-and-journal)
@@ -40,7 +42,7 @@ For running Keep pulls as part of scheduled background work, see the
 ```bash
 bob gkeep [-a|--all] [-b|--bob-dir DIR] [-f|--format table|json] [-s|--source both|keep|vault]
 bob gkeep list [-a|--all] [-b|--bob-dir DIR] [-f|--format table|json] [-s|--source both|keep|vault]
-bob gkeep pull [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-i|--id REF]... [-p|--include-pinned] [-S|--include-shared] [-l|--limit N] [-n|--no-archive] [-C|--no-commit] [-R|--no-ref] [-P|--parent ROUTE] [-q|--quiet]
+bob gkeep pull [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-i|--id REF]... [-p|--include-pinned] [-S|--include-shared] [-l|--limit N] [-n|--no-archive] [-C|--no-commit] [-I|--no-images] [-R|--no-ref] [-P|--parent ROUTE] [-q|--quiet]
 bob gkeep migrate-markers [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-C|--no-commit] [-q|--quiet]
 bob gkeep migrate-tasks [-b|--bob-dir DIR] [-d|--dry-run] [-f|--format human|json] [-C|--no-commit] [-q|--quiet]
 bob gkeep login [-e|--email EMAIL]
@@ -172,8 +174,10 @@ first 7 hex digits of `sha256(id)`; it is shown in `list` and accepted by
 | `archived` | Already archived (only with `--all`) |
 
 Keep `NOTE` hints: `+N lines` for extra text lines (`+1 line`
-singular), `☐ n ☑ m` for list items, `📎 n` for attachments (images,
-drawings, audio, and `other` files all count).
+singular), `☐ n ☑ m` for list items, `🖼 n` for pictures and drawings a pull
+will copy into the vault, and `📎 n` for attachments that stay in Keep
+(audio, `other` files, pictures Keep gave no id, and every attachment of a
+note a pull won't write).
 
 The vault table has `AGE`, `STATUS`, and `TASK` columns, oldest first by
 `[created::…]` date then line; rows without a date go last, in file order.
@@ -203,11 +207,13 @@ is a Git worktree. Notes edited in Keep during a pull stay in Keep; the next
 pull writes the revision. Nothing is ever deleted from Keep.
 
 The pipeline: snapshot, ledger/journal scan, plan, URL clip pre-pass,
-vault lock, compare-and-swap durable write, parse-verify, scoped Git commit,
+picture download, vault lock, picture save, compare-and-swap durable write, parse-verify, scoped Git commit,
 content-guarded archive, journal append.
 `-d, --dry-run` prints the exact Markdown a pull would write and changes
 nothing. `-n, --no-archive` writes and verifies but leaves notes in Keep.
-`-C, --no-commit` skips the vault Git commit. `-R, --no-ref` keeps URL-only
+`-C, --no-commit` skips the vault Git commit. `-I, --no-images` leaves
+pictures in Keep instead of copying them (see [Pictures](#pictures)).
+`-R, --no-ref` keeps URL-only
 notes as inbox tasks instead of clipping them to intake PDFs.
 `-P, --parent ROUTE` is the parent for a URL-only note that has no valid
 `@route` of its own. A valid note `@route` wins over `-P` and over the
@@ -317,8 +323,72 @@ Failure matrix:
 | Commit failure | Exit 1; nothing is archived |
 | Missing `git` with no `.git` ancestor | Writes and verifies, `commit: null`, archives |
 | A note changed in Keep during the pull | Left in Keep (`changed`); exit 1 |
+| A picture download fails in a way a later pull could get past | Nothing written for that note; left in Keep; exit 1 |
+| A picture can never be copied | Written with a ⚠️ line in the picture's place, then archived |
 | A note gone, trashed, or deleted | Reported (`missing`); exit 1 |
 | Vault not a Git worktree | Writes and verifies, `commit: null`, archives |
+
+## Pictures
+
+A pull copies every picture and drawing of each note it writes into the
+vault and embeds it in the task, one bullet per picture in Keep's order,
+exactly as `%c` writes a clipboard image:
+
+```markdown
+- [ ] #task Use for "Slop that alters joke"!
+      [💡](https://keep.google.com/u/0/#NOTE/example "Open in Google Keep")
+      [created::2026-12-14]
+  - https://www.google.com/search?q=example
+  - ![[img/20261214_163012_keep.jpg|400]]
+```
+
+The file is `img/YYYYMMDD_HHMMSS_keep.<ext>`, stamped with when the picture
+was added to Keep (else when the note was created) in Bob's day zone, so it
+sorts beside screenshots. The extension comes from the bytes (`jpg`, `png`,
+`gif`, or `webp`), not from Keep's label. The same planner as `%c` saves it:
+identical bytes already in the vault are reused, and a different file with
+that name gets a hash suffix. A copied picture gets no OCR children; OCR
+text still nests under any picture that stays in Keep. Audio and other files
+stay in Keep behind the `📎` line, which then counts only what stayed. Each
+copy records an origin with `via: "gkeep"` and the note's Keep link, so the
+image viewer names the Keep note (see [Attachments](attachments.md)).
+
+All downloads happen in one adapter call before the vault lock, into a
+private temporary directory that is always removed, under a
+`Copying N images from Google Keep` spinner. Bob checks each file's size and
+SHA-256, reads its type and size from the bytes, and warns when Keep served
+a smaller copy than the original. Under the vault lock the pictures are
+saved before the receipt and the note, so a link never points at a missing
+file; if the pull stops before the note is in place, the files it created are
+removed again (after a hard crash the next pull reuses them). Each picture is
+hashed again before its receipt is marked verified, and it is committed with
+the note and receipt.
+
+When a picture can't be copied:
+
+| Case | Outcome |
+| --- | --- |
+| Network, timeout, HTTP 401, 408, 429 or 5xx, short download, not finished uploading, adapter crash | Nothing is written for that note. It stays in Keep for the next pull; exit 1 |
+| HTTP 403, 404, 410, not a picture bob can decode, at the 95 MiB sync limit, ignored by the vault `.gitignore` | The task is written with `⚠️ 1 image stays in Google Keep (<kind>): <message>` in the picture's place, then archived |
+| `-I`, `--no-images` | The `📎` line plus OCR, as before pictures were copied; no download |
+
+Notes without pictures are never held up by a picture failure. A held note
+reads, and the run ends with a hint naming `-I`:
+
+```text
+Google Keep → gkeep_inbox.md · 2 to pull
+
+  ✓ Use for "Slop that alters joke"!  written · 1 image · archived
+  ! Receipt  image download failed (network) · left in Keep for the next pull
+
+warning 1 written · 1 image · 1 archived · 0 skipped
+warning 1 note stays in Keep until the images download; `bob gkeep pull -I` writes it without them
+```
+
+`-I` is the way out if Google's media endpoint breaks. `pull -d` downloads
+the pictures too, previews the exact embeds, then discards the files; it
+writes nothing to the vault, so it doubles as a safe check that downloads
+work, and it exits 1 when a note would be held.
 
 ## Status
 
@@ -585,9 +655,14 @@ the escaped task description, titled `Open in Google Keep`; missing, empty, or
 blank URLs omit the icon. The task's `[created::YYYY-MM-DD]` field remains
 after the icon and is still derived from Keep's local creation date. Children use the target note's indent unit (what
 `bob capture` would use); list children nest one level deeper when indented
-or checked; OCR text nests under an attachment summary line
+or checked. Copied pictures are embeds in Keep's order (see
+[Pictures](#pictures)), and a picture that can never be copied gets a
+`⚠️ 1 image stays in Google Keep (<kind>): <message>` line in its place.
+Attachments that stay in Keep share one summary line
 (`📎 N image(s)/drawing(s)/audio clip(s)/file(s) stay(s) in Google Keep`,
-with unknown kinds as `other` → `file(s)`). Labels appear as one ordinary
+with unknown kinds as `other` → `file(s)`), after the pictures. OCR text
+nests under the line of the attachment it came from; copied pictures carry
+none. Labels appear as one ordinary
 `- 🏷 label, ...` child. Revisions append `· revised` to the task description.
 There is no bookkeeping in the Markdown: no replacement comment, hidden
 field, encoded block ID, or marker in the link URL/tooltip. Ordinary pulls
@@ -620,7 +695,15 @@ A prepared entry holds the intended marker-free block plus source
 id/fingerprint/URL; the transaction carries before/after file SHA-256 values
 and baseline occurrence counts. Verified receipts are compact (ids,
 fingerprints, source URLs, original paths, initial block digests, destination
-digest) with intended text removed. Malformed store files fail before any
+digest) with intended text removed. An entry's optional `attachments` list
+names every Keep attachment the import settled
+(`{"id", "path", "sha256"}`, with `path` and `sha256` only on a copy bob
+made); entries from before pictures were copied have no list. A note whose
+text matches a receipt but which has an attachment the list doesn't name is
+`revised`, not `pending`, so a picture added after import is never archived
+unseen. If crash recovery finds a listed copy missing or changed, the
+receipt is finished without that attachment, and the next pull imports it
+again. Malformed store files fail before any
 task write or archive; an absent store is valid for a pre-upgrade vault.
 Read-only commands never create the store. In a Git vault the target and its
 records commit together (ignored metadata fails instead of force-adding);
@@ -698,9 +781,10 @@ older bob reading a newer journal counts `ref_created` lines as corrupt and
 warns.
 
 **Archive guard.** Every archive target carries the note's content plus its
-live attachment count (`expect_attachments`). The adapter refuses the
-archive with `changed` when either differs, so an attachment added mid-pull
-keeps the note in Keep.
+live attachment count (`expect_attachments`) and, when Keep named them, its
+attachment ids (`expect_attachment_ids`). The adapter refuses the archive
+with `changed` when any of them differs, so an attachment added or swapped
+mid-pull keeps the note in Keep.
 
 **Presentation.** A legacy marker stays authoritative for its task.
 Otherwise the task's generated 💡 link is matched to the exact emitted URL
@@ -762,7 +846,8 @@ Use `migrate-tasks` for full visual cleanup on open tasks. Keep
 - `0` — success, including "nothing to pull".
 - `1` — runtime failure: auth rejected, network, adapter crash or timeout,
   lock contention, verify or commit failure, unresolved migration candidates,
-  or any note that could not be archived.
+  a note held in Keep because its pictures did not download, or any note that
+  could not be archived.
 - `2` — usage or setup error: clap usage errors, missing or invalid `gkeep`
   config, unknown or ambiguous `--id`, a missing target note, `uv` not found,
   or no stored token.
@@ -797,7 +882,8 @@ Every JSON document carries `schema_version: 1`.
       "labels": ["errands"], "created": "2026-09-27T21:14:03Z",
       "edited": "…Z", "url": "https://keep.google.com/…|null",
       "fingerprint": "3f9c2e1d0a7b",
-      "lines": 0, "items_open": 0, "items_checked": 0, "attachments": 0
+      "lines": 0, "items_open": 0, "items_checked": 0, "attachments": 0,
+      "images": 0
       // only on notes a pull would clip:
       // "clip": {"url": "…", "display": "…", "verdict": "not_found|…"}
     }]
@@ -811,7 +897,8 @@ Every JSON document carries `schema_version: 1`.
 }
 ```
 
-`keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
+`attachments` counts every attachment; `images` counts the pictures a pull
+would copy. `keep` is `null` for `-s vault`; `vault` is `null` for `-s keep`. A Keep
 snapshot failure reports `keep: {"error": …}` with `ok: false` and still
 prints the vault; config, token, and adapter-resolve failures print the
 generic error document instead. A missing target in JSON gives `tasks: []`.
@@ -829,7 +916,11 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
     "action": "write|write_revision|archive_only|create_ref|skip",
     "skip_reason": "empty|pinned|shared|archived|null", "written": true,
     "archive": "archived|already_archived|changed|missing|error|not_requested|not_attempted",
-    "detail": "…|null"
+    "detail": "…|null",
+    "images": [{"kind": "image|drawing",
+      "outcome": "copied|reused|would_copy|held|failed_retryable|failed_permanent",
+      "path": "img/…", "size_bytes": 0, "sha256": "…",
+      "error": {"kind": "…", "message": "…", "retryable": true}}]
     // only on URL-only notes:
     // "clip": {"url": "…", "display": "…",
     //   "outcome": "created|already_in_library|already_queued|failed_retryable|failed_permanent|would_clip",
@@ -840,7 +931,8 @@ generic error document instead. A missing target in JSON gives `tasks: []`.
   "markdown": "…|null",
   "summary": {"written": 0, "archived": 0, "skipped": 0, "failed": 0,
     "refs": {"clipped": 0, "already_in_library": 0, "already_queued": 0,
-      "failed_retryable": 0, "failed_permanent": 0}},
+      "failed_retryable": 0, "failed_permanent": 0},
+    "images": {"copied": 0, "failed_retryable": 0, "failed_permanent": 0}},
   "error": {"kind": "…", "message": "…", "hint": "…|null"}
 }
 ```
@@ -854,8 +946,16 @@ disabled with `-n` (including dry runs); `not_attempted` for dry runs with
 archiving enabled and whenever archiving was never reached; the rest as
 listed. `-q -f json` prints nothing on success.
 
+`images` lists the pictures of a note the pull writes or holds, and is empty
+otherwise. `path`, `size_bytes`, and `sha256` appear on `copied`, `reused`,
+and `would_copy` rows; `error` appears on failures. A `held` row downloaded
+fine, but another picture of the same note holds it in Keep, and that note's
+`detail` names the failure and `-I`. `summary.images.copied` counts pictures
+on verified writes.
+
 Dry runs report `written: false` per note and `summary.written: 0` with the
-preview in `markdown`. An archive crash reports exactly one document with
+preview in `markdown`; a dry run with a held note reports `ok: false` and
+exits 1. An archive crash reports exactly one document with
 `ok: false`, every due note as `archive: "error"` with the adapter message
 as `detail`, and the top-level `error` object.
 
@@ -870,16 +970,21 @@ names are `config|account|token|adapter|keep|target|git`.
 
 The master token is equivalent to a password: it lives in `pass` (via
 `token_command` / `token_store_command`), travels only over stdin to the
-adapter, and never appears in argv, logs, errors, or JSON. The adapter state
+adapter, and never appears in argv, logs, errors, or JSON. Picture
+downloads follow Keep's redirect over HTTPS only, in a separate session that
+never carries the Keep token, and the signed download links never reach
+errors, logs, or JSON. The adapter state
 cache, the status cache, and the journal are `0600`; `status` reads the token
 without a prompt and never writes it anywhere. Revoke access by removing the Android
 device in the Google account.
 
 ## Known limits
 
-Rich text and reminders are not carried into the vault, and media stays in
-Google Keep (an attachment summary line plus OCR text is all that lands in
-the task). There is no scheduled runner: draining the inbox is a manual
+Rich text and reminders are not carried into the vault. Audio and other
+files stay in Google Keep (a `📎` summary line plus OCR text is all that lands
+in the task). Keep may serve a picture smaller than the original; the pull
+keeps it and warns. The live media endpoint is checked only by Bryan's own
+runs, never by tests. There is no scheduled runner: draining the inbox is a manual
 `bob gkeep pull`, not a `bob nightly` step. Google throttling surfaces as a
 `rate_limit` error within seconds: the adapter retries HTTP 429 at most
 three times (2 s, then 4 s) and treats rate-limit 403s as `rate_limit`,

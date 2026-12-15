@@ -14,8 +14,9 @@ use super::{
     config::GkeepConfig,
     model::{
         AdapterAuth, ArchiveRequest, ArchiveResponse, ArchiveResult,
-        ArchiveTarget, ExchangeRequest, ExchangeResponse, KeepContent,
-        KeepNote, PingRequest, PingResponse, SnapshotRequest, SnapshotResponse,
+        ArchiveTarget, ExchangeRequest, ExchangeResponse, KeepNote,
+        MediaRequest, MediaResponse, MediaResult, MediaRow, PingRequest,
+        PingResponse, SnapshotRequest, SnapshotResponse,
         ADAPTER_PROTOCOL_VERSION,
     },
     ui::Spinner,
@@ -179,26 +180,52 @@ impl AdapterClient {
         Ok(snapshot.notes)
     }
 
-    /// Archive notes whose content and attachment count still match,
-    /// in one guarded call.
+    /// Download pictures into `out_dir`, one result per attachment.
+    ///
+    /// The adapter gets a share of the deadline to start downloads in, so
+    /// a long batch returns its finished pictures instead of being killed.
+    pub(crate) fn media(
+        &self,
+        credentials: &Credentials,
+        rows: Vec<MediaRow>,
+        out_dir: &std::path::Path,
+        max_bytes: u64,
+        spinner_label: Option<&str>,
+    ) -> Result<Vec<MediaResult>, GkeepError> {
+        let request = MediaRequest {
+            protocol: ADAPTER_PROTOCOL_VERSION,
+            op: "media",
+            auth: credentials.auth(),
+            out_dir: out_dir.to_string_lossy().into_owned(),
+            max_bytes,
+            budget_secs: (self.timeout.as_secs() * 3 / 4).max(1),
+            notes: rows,
+        };
+        let (value, stderr_text) = self.run_request(&request, spinner_label)?;
+        let response = into_result(value, &stderr_text)?;
+        let media: MediaResponse =
+            serde_json::from_value(response).map_err(|error| {
+                GkeepError::runtime(
+                    "protocol",
+                    format!("parse the media response: {error}"),
+                )
+            })?;
+        Ok(media.results)
+    }
+
+    /// Archive notes whose content and attachments still match, in one
+    /// guarded call.
     pub(crate) fn archive(
         &self,
         credentials: &Credentials,
-        notes: &[(String, KeepContent, usize)],
+        notes: &[ArchiveTarget],
         spinner_label: Option<&str>,
     ) -> Result<Vec<ArchiveResult>, GkeepError> {
         let request = ArchiveRequest {
             protocol: ADAPTER_PROTOCOL_VERSION,
             op: "archive",
             auth: credentials.auth(),
-            notes: notes
-                .iter()
-                .map(|(id, expect, expect_attachments)| ArchiveTarget {
-                    id: id.clone(),
-                    expect: expect.clone(),
-                    expect_attachments: *expect_attachments,
-                })
-                .collect(),
+            notes: notes.to_vec(),
         };
         let (value, stderr_text) = self.run_request(&request, spinner_label)?;
         let response = into_result(value, &stderr_text)?;
@@ -515,11 +542,10 @@ mod tests {
         assert_eq!(notes[0].id, "note-1");
         assert_eq!(notes[0].content.title, "Call dentist");
 
-        let content = notes[0].content.clone();
         let results = client
             .archive(
                 &test_credentials(),
-                &[("note-1".to_string(), content, 0)],
+                &[ArchiveTarget::for_note(&notes[0])],
                 None,
             )
             .expect("archive succeeds");

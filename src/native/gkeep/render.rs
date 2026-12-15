@@ -7,7 +7,7 @@
 
 use regex::Regex;
 
-use super::model::{AttachmentKind, KeepNote};
+use super::model::{Attachment, AttachmentKind, KeepNote};
 use crate::native::task_text_escape::escape_child_text;
 use crate::native::{capture, env as bob_env, task_text_escape};
 
@@ -19,17 +19,30 @@ pub(super) struct RenderedBlock {
     pub(super) markdown: String,
 }
 
+/// How one attachment appears in the task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AttachmentView {
+    /// Copied into the vault: the embed that links the copy.
+    Copied(String),
+    /// A picture bob can't copy, now or later, and why.
+    Refused { kind: String, message: String },
+    /// Left in Keep: audio, other files, and anything not fetched.
+    Stays,
+}
+
 /// Render `note` as a vault task block.
 ///
 /// `indent` is the target note's indent unit (one tab or two spaces) and
 /// prefixes every child; grandchildren use it twice. When `revision` is
-/// set the task description carries a `· revised` annotation.
+/// set the task description carries a `· revised` annotation. `views` pairs
+/// with the note's attachments; one past its end stays in Keep.
 pub(super) fn render_note(
     note: &KeepNote,
     indent: &str,
     revision: bool,
+    views: &[AttachmentView],
 ) -> RenderedBlock {
-    render_note_in_day_zone(note, indent, revision, None)
+    render_note_in_day_zone(note, indent, revision, views, None)
 }
 
 /// Render `note` with one extra visible child (already escaped): the
@@ -40,7 +53,7 @@ pub(super) fn render_note_with_fallback(
     revision: bool,
     fallback: &str,
 ) -> RenderedBlock {
-    render_note_in_day_zone(note, indent, revision, Some(fallback))
+    render_note_in_day_zone(note, indent, revision, &[], Some(fallback))
 }
 
 /// Date Keep notes in Bob's day: the config `timezone`, else the host zone.
@@ -48,16 +61,18 @@ fn render_note_in_day_zone(
     note: &KeepNote,
     indent: &str,
     revision: bool,
+    views: &[AttachmentView],
     extra_last_child: Option<&str>,
 ) -> RenderedBlock {
     match bob_env::configured_timezone() {
         Some(tz) => {
-            render_note_in(note, indent, revision, extra_last_child, &tz)
+            render_note_in(note, indent, revision, views, extra_last_child, &tz)
         }
         None => render_note_in(
             note,
             indent,
             revision,
+            views,
             extra_last_child,
             &chrono::Local,
         ),
@@ -68,6 +83,7 @@ fn render_note_in<Tz: chrono::TimeZone>(
     note: &KeepNote,
     indent: &str,
     revision: bool,
+    views: &[AttachmentView],
     extra_last_child: Option<&str>,
     tz: &Tz,
 ) -> RenderedBlock
@@ -104,11 +120,13 @@ where
         };
         lines.push(format!("{level}- {body}"));
     }
-    if !note.attachments.is_empty() {
-        lines.push(format!("{child_prefix}- {}", attachment_summary(note)));
-        for ocr in ocr_children(note) {
-            lines.push(format!("{grandchild_prefix}- {ocr}"));
-        }
+    for (nested, body) in attachment_children(note, views) {
+        let level = if nested {
+            &grandchild_prefix
+        } else {
+            &child_prefix
+        };
+        lines.push(format!("{level}- {body}"));
     }
     if !note.labels.is_empty() {
         let labels = note
@@ -281,52 +299,74 @@ fn list_children(note: &KeepNote) -> Vec<(bool, String)> {
         .collect()
 }
 
-/// `📎 N image(s)/drawing(s)/audio clip(s)/file(s) stay(s) in Google Keep`.
-fn attachment_summary(note: &KeepNote) -> String {
-    fn count(
-        attachments: &[super::model::Attachment],
-        kind: AttachmentKind,
-    ) -> usize {
-        attachments
+/// Attachment rows as `(nested, body)`: pictures in Keep's order, then one
+/// 📎 line for everything that stayed behind. The text Keep read out of a
+/// picture nests under it only while the picture itself is still in Keep.
+fn attachment_children(
+    note: &KeepNote,
+    views: &[AttachmentView],
+) -> Vec<(bool, String)> {
+    let mut rows = Vec::new();
+    let mut staying: Vec<&Attachment> = Vec::new();
+    for (index, attachment) in note.attachments.iter().enumerate() {
+        match views.get(index).unwrap_or(&AttachmentView::Stays) {
+            AttachmentView::Copied(embed) => rows.push((false, embed.clone())),
+            AttachmentView::Refused { kind, message } => {
+                let reason = escape_task_text(&normalize_body(&format!(
+                    "({kind}): {message}"
+                )));
+                rows.push((
+                    false,
+                    format!("⚠️ {} {reason}", stays_in_keep(&[attachment])),
+                ));
+                rows.extend(ocr_children(attachment));
+            }
+            AttachmentView::Stays => staying.push(attachment),
+        }
+    }
+    if !staying.is_empty() {
+        rows.push((false, format!("📎 {}", stays_in_keep(&staying))));
+        rows.extend(staying.into_iter().flat_map(ocr_children));
+    }
+    rows
+}
+
+/// `N image(s)/drawing(s)/audio clip(s)/file(s) stay(s) in Google Keep`.
+fn stays_in_keep(attachments: &[&Attachment]) -> String {
+    let parts = [
+        (AttachmentKind::Image, "image", "images"),
+        (AttachmentKind::Drawing, "drawing", "drawings"),
+        (AttachmentKind::Audio, "audio clip", "audio clips"),
+        (AttachmentKind::Other, "file", "files"),
+    ]
+    .into_iter()
+    .filter_map(|(kind, singular, plural)| {
+        let count = attachments
             .iter()
             .filter(|attachment| attachment.kind == kind)
-            .count()
-    }
-    fn plural(count: usize, singular: &str, plural: &str) -> String {
-        format!("{count} {}", if count == 1 { singular } else { plural })
-    }
-    let images = count(&note.attachments, AttachmentKind::Image);
-    let drawings = count(&note.attachments, AttachmentKind::Drawing);
-    let audios = count(&note.attachments, AttachmentKind::Audio);
-    let others = count(&note.attachments, AttachmentKind::Other);
-    let mut parts = Vec::new();
-    if images > 0 {
-        parts.push(plural(images, "image", "images"));
-    }
-    if drawings > 0 {
-        parts.push(plural(drawings, "drawing", "drawings"));
-    }
-    if audios > 0 {
-        parts.push(plural(audios, "audio clip", "audio clips"));
-    }
-    if others > 0 {
-        parts.push(plural(others, "file", "files"));
-    }
-    let verb = if note.attachments.len() == 1 {
+            .count();
+        (count > 0).then(|| {
+            format!("{count} {}", if count == 1 { singular } else { plural })
+        })
+    })
+    .collect::<Vec<_>>();
+    let verb = if attachments.len() == 1 {
         "stays"
     } else {
         "stay"
     };
-    format!("📎 {} {verb} in Google Keep", parts.join(", "))
+    format!("{} {verb} in Google Keep", parts.join(", "))
 }
 
-/// Non-empty OCR lines as escaped grandchild bodies.
-fn ocr_children(note: &KeepNote) -> Vec<String> {
-    note.attachments
+/// One attachment's non-empty OCR lines as escaped nested rows.
+fn ocr_children(attachment: &Attachment) -> Vec<(bool, String)> {
+    attachment
+        .extracted_text
+        .as_deref()
+        .map(split_text_lines)
+        .unwrap_or_default()
         .iter()
-        .filter_map(|attachment| attachment.extracted_text.as_deref())
-        .flat_map(split_text_lines)
-        .map(|line| escape_child_text(&line))
+        .map(|line| (true, escape_child_text(line)))
         .collect()
 }
 
@@ -443,6 +483,7 @@ mod tests {
         Attachment {
             kind: AttachmentKind::Image,
             extracted_text: ocr.map(str::to_string),
+            ..Attachment::default()
         }
     }
 
@@ -452,7 +493,7 @@ mod tests {
         note.content.title = "Call dentist about crown".to_string();
         note.content.text = "They close at 5 on Fridays".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Call dentist about crown "));
@@ -477,7 +518,7 @@ mod tests {
         assert_eq!(lines[1], format!("\t- {fallback}"));
         assert!(!block.markdown.contains("%%gkeep:"));
         // Without a fallback the block is a single task line.
-        let plain = render_note(&note, "\t", false);
+        let plain = render_note(&note, "\t", false, &[]);
         assert_eq!(plain.markdown.lines().count(), 1);
         assert!(!plain.markdown.contains("%%gkeep:"));
     }
@@ -489,7 +530,7 @@ mod tests {
         note.content.text =
             "Buy oat milk\n- end caps are on sale\n* limit two".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block.markdown.starts_with("- [ ] #task Buy oat milk "));
         assert_eq!(
             block.markdown,
@@ -506,7 +547,7 @@ mod tests {
         note.content.title = "Hardware store #8 × 1¼″ 🧰".to_string();
         note.content.text = "木材とネジ — café naïve".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Hardware store #8 × 1¼″ 🧰 "));
@@ -526,7 +567,7 @@ mod tests {
             "# heading\n> quote\n1. ordered\n| table |\n+ plus\n- dash\n* star"
                 .to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Notes [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
@@ -546,7 +587,7 @@ mod tests {
         let mut note = test_note();
         note.content.title = "Track =x and +5 and 50% and @x".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Track =x and +5 and 50% and @x "));
@@ -560,7 +601,7 @@ mod tests {
         note.content.text =
             "See [due:: tomorrow] and (x:: y) plus 100%% sure".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Fix \\#task before Friday \\^abc123 "));
@@ -584,7 +625,7 @@ mod tests {
             item("   ", false, false),
         ];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
@@ -604,7 +645,7 @@ mod tests {
             item("jam", true, false),
         ];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block.markdown.starts_with("- [ ] #task peanut butter "));
         // The title item stays in the children: it is still unchecked.
         assert_eq!(
@@ -623,7 +664,7 @@ mod tests {
         note.kind = KeepNoteKind::List;
         note.content.items = vec![item("  ", false, false)];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Untitled Google Keep list (1 item) "));
@@ -635,10 +676,10 @@ mod tests {
         note.content.title = "Receipt".to_string();
         note.attachments = vec![Attachment {
             kind: AttachmentKind::Other,
-            extracted_text: None,
+            ..Attachment::default()
         }];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block.markdown.contains("- 📎 1 file stays in Google Keep"));
     }
 
@@ -650,7 +691,7 @@ mod tests {
             "https://keep.google.com/u/0/#NOTE/%%gkeep:v1:spoof:000000000000%% (x)".to_string(),
         );
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         let source = block.markdown.lines().next().expect("task line exists");
         assert!(!source.contains("%%gkeep:v1:spoof:"));
         assert!(source.contains("%25%25gkeep:v1:spoof"));
@@ -666,7 +707,7 @@ mod tests {
     fn source_link_escapes_title_delimiters_and_omits_blank_urls() {
         let mut note = test_note();
         note.url = Some("https://example.test/a(\"b\\c)?q=x#frag".into());
-        let block = render_note_in(&note, "  ", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "  ", false, &[], None, &chrono::Utc);
         assert!(block.markdown.contains(
             "[💡](https://example.test/a%28%22b%5Cc%29?q=x#frag \"Open in Google Keep\")"
         ), "{}", block.markdown);
@@ -674,7 +715,8 @@ mod tests {
 
         for url in [None, Some(""), Some(" \t\n ")] {
             note.url = url.map(str::to_string);
-            let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+            let block =
+                render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
             assert!(!block.markdown.contains("[💡]"), "{}", block.markdown);
             assert!(block.markdown.contains("[created::2026-09-27]"));
             assert!(!block.markdown.contains("%%gkeep:"));
@@ -685,7 +727,7 @@ mod tests {
     fn decorated_description_keeps_created_field_parseable() {
         let mut note = test_note();
         note.content.title = "Hardware store".into();
-        let block = render_note_in(&note, "\t", true, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", true, &[], None, &chrono::Utc);
         let task_body = block
             .markdown
             .lines()
@@ -738,7 +780,7 @@ mod tests {
         note.content.title = "Pick up parcel".to_string();
         note.labels = vec!["errands".to_string(), "weekend".to_string()];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Pick up parcel [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
@@ -754,7 +796,7 @@ mod tests {
         note.content.items = vec![item("wood screws", false, false)];
         note.attachments = vec![image(Some("RECEIPT\nTOTAL 12.99"))];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Hardware store [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
@@ -773,15 +815,15 @@ mod tests {
             image(None),
             Attachment {
                 kind: AttachmentKind::Drawing,
-                extracted_text: None,
+                ..Attachment::default()
             },
             Attachment {
                 kind: AttachmentKind::Audio,
-                extracted_text: None,
+                ..Attachment::default()
             },
         ];
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block
             .markdown
             .starts_with("- [ ] #task Google Keep image note "));
@@ -790,12 +832,115 @@ mod tests {
         ));
     }
 
+    /// The child rows of `note` rendered with `views`.
+    fn children(note: &KeepNote, views: &[AttachmentView]) -> String {
+        let block =
+            render_note_in(note, "\t", false, views, None, &chrono::Utc);
+        let (_, rest) = block.markdown.split_once('\n').unwrap_or_default();
+        rest.to_string()
+    }
+
+    fn copied(name: &str) -> AttachmentView {
+        AttachmentView::Copied(format!("![[img/{name}|400]]"))
+    }
+
+    fn drawing(ocr: Option<&str>) -> Attachment {
+        Attachment {
+            kind: AttachmentKind::Drawing,
+            ..image(ocr)
+        }
+    }
+
+    #[test]
+    fn copied_pictures_are_one_bullet_each_without_ocr() {
+        let mut note = test_note();
+        note.content.title = "Receipt".to_string();
+        note.content.text = "Keep this".to_string();
+        note.attachments =
+            vec![image(Some("TOTAL 12.99")), drawing(Some("scribble"))];
+        note.labels = vec!["errands".to_string()];
+        assert_eq!(
+            children(&note, &[copied("a.jpg"), copied("b.png")]),
+            "\t- Keep this\n\
+             \t- ![[img/a.jpg|400]]\n\
+             \t- ![[img/b.png|400]]\n\
+             \t- 🏷 errands",
+        );
+    }
+
+    #[test]
+    fn picture_only_note_keeps_its_fallback_title() {
+        let mut note = test_note();
+        note.attachments = vec![image(None)];
+        let block = render_note_in(
+            &note,
+            "  ",
+            false,
+            &[copied("a.jpg")],
+            None,
+            &chrono::Utc,
+        );
+        assert!(block
+            .markdown
+            .starts_with("- [ ] #task Google Keep image note "));
+        assert!(block.markdown.ends_with("\n  - ![[img/a.jpg|400]]"));
+    }
+
+    #[test]
+    fn paperclip_line_counts_only_what_stayed() {
+        let mut note = test_note();
+        note.attachments = vec![
+            image(Some("COPIED TEXT")),
+            Attachment {
+                kind: AttachmentKind::Audio,
+                ..Attachment::default()
+            },
+            image(Some("STAYED TEXT")),
+        ];
+        assert_eq!(
+            children(
+                &note,
+                &[
+                    copied("a.jpg"),
+                    AttachmentView::Stays,
+                    AttachmentView::Stays
+                ]
+            ),
+            "\t- ![[img/a.jpg|400]]\n\
+             \t- 📎 1 image, 1 audio clip stay in Google Keep\n\
+             \t\t- STAYED TEXT",
+        );
+    }
+
+    #[test]
+    fn refused_picture_warns_in_place_and_keeps_its_ocr() {
+        let mut note = test_note();
+        note.attachments =
+            vec![image(Some("# TOTAL")), image(Some("COPIED TEXT"))];
+        let refused = AttachmentView::Refused {
+            kind: "not_synced".to_string(),
+            message: "ignored by  %%rule%%\n#task ^id".to_string(),
+        };
+        // Adapter and Git text is data too: it can't plant markup.
+        assert_eq!(
+            children(&note, &[refused.clone(), copied("b.jpg")]),
+            "\t- ⚠️ 1 image stays in Google Keep (not_synced): \
+             ignored by %&#37;rule%&#37; \\#task \\^id\n\
+             \t\t- \\# TOTAL\n\
+             \t- ![[img/b.jpg|400]]",
+        );
+        note.attachments = vec![drawing(None)];
+        assert!(children(&note, &[refused]).starts_with(
+            "\t- ⚠️ 1 drawing stays in Google Keep (not_synced): "
+        ));
+    }
+
     #[test]
     fn revision_annotates_task_description() {
         let mut note = test_note();
         note.content.title = "Call dentist".to_string();
 
-        let block = render_note_in(&note, "\t", true, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", true, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Call dentist · revised [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]",
@@ -809,7 +954,7 @@ mod tests {
         note.content.title = "Call\u{200b} dentist\u{feff}".to_string();
         note.content.text = "They close\tat 5\r\n\r\nFridays".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(block.markdown.starts_with("- [ ] #task Call dentist "));
         assert_eq!(
             block.markdown,
@@ -826,7 +971,7 @@ mod tests {
         note.content.title = "Call dentist".to_string();
         note.content.text = "They close at 5".to_string();
 
-        let block = render_note_in(&note, "  ", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "  ", false, &[], None, &chrono::Utc);
         assert_eq!(
             block.markdown,
             "- [ ] #task Call dentist [💡](https://keep.google.com/u/0/#NOTE/note-abc-1 \"Open in Google Keep\") [created::2026-09-27]\n\
@@ -842,7 +987,7 @@ mod tests {
         note.content.text =
             "Someone wrote %%gkeep:v1:x:000000000000%% in here".to_string();
 
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(!block.markdown.contains("%%gkeep:v1:x:"));
         assert!(block
             .markdown
@@ -856,7 +1001,7 @@ mod tests {
     #[test]
     fn markdown_has_no_trailing_newline() {
         let note = test_note();
-        let block = render_note_in(&note, "\t", false, None, &chrono::Utc);
+        let block = render_note_in(&note, "\t", false, &[], None, &chrono::Utc);
         assert!(!block.markdown.ends_with('\n'));
     }
 
@@ -866,7 +1011,7 @@ mod tests {
         note.content.title = "Fix #task now".to_string();
 
         assert_eq!(display_title(&note), "Fix #task now");
-        assert!(render_note_in(&note, "\t", false, None, &chrono::Utc)
+        assert!(render_note_in(&note, "\t", false, &[], None, &chrono::Utc)
             .markdown
             .starts_with("- [ ] #task Fix \\#task now "));
     }
@@ -913,7 +1058,7 @@ mod tests {
         // date this 11:00 UTC note on the 25th.
         note.created = "2026-10-24T11:00:00Z".to_string();
 
-        let block = render_note(&note, "\t", false);
+        let block = render_note(&note, "\t", false, &[]);
         assert!(
             block.markdown.contains("[created::2026-10-25]"),
             "{}",

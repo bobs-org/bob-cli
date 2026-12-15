@@ -72,14 +72,16 @@ attachment:
 ```
 
 - `source`: the absolute path `%c` resolved (it handles quotes,
-  `file://`, and `~/`), or the canonical Gmail thread URL when
-  `via: "gmail"`.
+  `file://`, and `~/`), the canonical Gmail thread URL when
+  `via: "gmail"`, or the Google Keep note URL when `via: "gkeep"`.
 - `display`: `source` with the writer's home-directory prefix written
   as `~` for local paths (otherwise identical to `source`).
 - `sha256`: hash of the copied bytes.
 - `via`: `capture` for `%c`, otherwise the import command's `--via`
   value (default `cli`; the viewer passes `zoom`). Gmail imports use
   `gmail` and record a Gmail thread URL as an external origin.
+  `bob gkeep pull` uses `gkeep` and records the Keep note URL the same
+  way, one event per copied picture; a note without a URL gets none.
 
 Reused destinations still get an event, because the new source is still
 this embed's origin. Snippet files (`file/clip-*.md`) get none, because
@@ -102,7 +104,8 @@ P. If P does not exist, it fails with `not_found`.
    - Source missing → `missing`.
    - Source bytes differ from the event's `sha256` → `changed`.
    - Otherwise → `present`.
-   - Gmail thread URL → `external` (the URL is never probed as a local path).
+   - Gmail thread or Google Keep note URL (`via` is `gmail` or `gkeep`)
+     → `external` (the URL is never probed as a local path, on any host).
 
 ## `bob attachments`
 

@@ -11,6 +11,8 @@ Ops:
   dependency versions.
 - ``snapshot``: list Home notes (plus Archive when ``include_archived``),
   authenticated with ``email`` / ``master_token`` / ``device_id``.
+- ``media``: download note pictures into a directory Rust owns, one result
+  per attachment; one failure never fails the batch.
 - ``archive``: archive notes whose current content still matches the
   ``expect`` object Rust sent back, in one guarded transaction.
 - ``exchange``: trade a Google sign-in cookie for a Keep master token.
@@ -29,6 +31,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -37,6 +40,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.parse
 
 PROTOCOL_VERSION = 1
 
@@ -194,6 +198,62 @@ def _patch_gkeepapi_429_retries() -> None:
     gkeepapi_patch_error = None
 
 
+#: Blob node ids the server explicitly called not uploaded yet.
+_PENDING_UPLOADS: set[str] = set()
+
+#: Where ``_PENDING_UPLOADS`` rides in the cached state. gkeepapi ignores
+#: keys it does not know.
+_PENDING_UPLOADS_KEY = "bob_pending_uploads"
+
+
+def _note_upload_state(raw: object) -> None:
+    """Record an explicit ``is_uploaded`` from one raw blob node.
+
+    gkeepapi 0.17.1 loads ``is_uploaded`` but never dumps it, so after a
+    restore from the cached state every picture reads as not uploaded.
+    Only a value the server really sent counts; an absent one changes
+    nothing.
+    """
+    if not isinstance(raw, dict) or not raw.get("id"):
+        return
+    inner = raw.get("blob")
+    if not isinstance(inner, dict):
+        return
+    uploaded = inner.get("is_uploaded")
+    if uploaded is None:
+        drawing = inner.get("drawingInfo")
+        snapshot = (
+            drawing.get("snapshotData") if isinstance(drawing, dict) else None
+        )
+        if isinstance(snapshot, dict):
+            uploaded = snapshot.get("is_uploaded")
+    if uploaded is None:
+        return
+    if uploaded:
+        _PENDING_UPLOADS.discard(raw["id"])
+    else:
+        _PENDING_UPLOADS.add(raw["id"])
+
+
+def _patch_gkeepapi_upload_state() -> None:
+    """Watch blob loads so a half-uploaded picture is recognisable.
+
+    Skipped, like the 429 patch, when gkeepapi is missing or not the pinned
+    version; a refused download then keeps its plain HTTP meaning.
+    """
+    if gkeepapi_patch_error is not None:
+        return
+    from gkeepapi import node as gkeep_node
+
+    original = gkeep_node.Blob._load
+
+    def watched_load(self, raw):  # type: ignore[no-untyped-def]
+        original(self, raw)
+        _note_upload_state(raw)
+
+    gkeep_node.Blob._load = watched_load  # type: ignore[method-assign]
+
+
 def classify_error(exc: BaseException) -> tuple[str, str]:
     """Map an exception to an ``(error kind, message)`` pair."""
     if isinstance(exc, ImportError):
@@ -258,17 +318,29 @@ def content_of(note: object) -> dict:
     return {"title": title, "text": getattr(note, "text", "") or "", "items": []}
 
 
+def live_blobs(note: object) -> list:
+    """A note's attachments in the order Keep returns them, minus deleted."""
+    return [
+        blob
+        for blob in getattr(note, "blobs", []) or []
+        if not getattr(blob, "deleted", False)
+    ]
+
+
 def decide_archive(
     note: object | None,
     expect: dict,
     expect_attachments: int | None = None,
+    expect_attachment_ids: list[str] | None = None,
 ) -> tuple[str, bool]:
     """Decide one note's archive outcome before syncing.
 
     Returns ``(status, should_archive)`` where ``status`` is ``"proceed"``
     when the note is ready to archive, else a final per-note status.
     When ``expect_attachments`` is not ``None``, a live blob count that
-    differs also refuses the archive with ``"changed"``.
+    differs also refuses the archive with ``"changed"``. So does a different
+    set of attachment ids when ``expect_attachment_ids`` is given: a picture
+    swapped for another mid-pull leaves the count alone.
     """
     if note is None:
         return ("missing", False)
@@ -279,8 +351,13 @@ def decide_archive(
     if content_of(note) != expect:
         return ("changed", False)
     if expect_attachments is not None:
-        live = len(getattr(note, "blobs", []) or [])
-        if live != expect_attachments:
+        if len(live_blobs(note)) != expect_attachments:
+            return ("changed", False)
+    if expect_attachment_ids is not None:
+        live_ids = sorted(
+            str(getattr(blob, "id", "")) for blob in live_blobs(note)
+        )
+        if live_ids != sorted(expect_attachment_ids):
             return ("changed", False)
     return ("proceed", True)
 
@@ -332,6 +409,43 @@ def _attachment_kind(blob: object) -> str:
     return "other"
 
 
+def _whole_number(value: object) -> int | None:
+    """A positive whole number, or ``None`` when Keep did not say."""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = int(value)  # type: ignore[call-overload]
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def serialize_attachment(blob: object) -> dict:
+    """Serialize one blob node to the ``Attachment`` protocol shape.
+
+    A drawing keeps its size on its rendered snapshot. A created time of
+    zero is Keep's way of saying it has none.
+    """
+    inner = getattr(blob, "blob", None)
+    drawing = getattr(inner, "_drawing_info", None)
+    sized = getattr(drawing, "snapshot", None) or inner
+    created = getattr(getattr(blob, "timestamps", None), "created", None)
+    if getattr(created, "year", 0) <= 1970:
+        created = None
+    return {
+        "kind": _attachment_kind(inner),
+        "extracted_text": getattr(inner, "extracted_text", None) or None,
+        "id": getattr(blob, "id", None) or None,
+        "mimetype": getattr(inner, "_mimetype", None)
+        or getattr(sized, "_mimetype", None)
+        or None,
+        "width": _whole_number(getattr(sized, "width", None)),
+        "height": _whole_number(getattr(sized, "height", None)),
+        "byte_size": _whole_number(getattr(sized, "byte_size", None)),
+        "created": _iso(created),
+    }
+
+
 def serialize_note(note: object) -> dict:
     """Serialize a gkeepapi note to the ``KeepNote`` protocol shape."""
     stamps = getattr(note, "timestamps", None)
@@ -348,13 +462,7 @@ def serialize_note(note: object) -> dict:
         shared = len(collaborators) > 0 if collaborators is not None else False
     except TypeError:
         shared = False
-    attachments = []
-    for blob in getattr(note, "blobs", []) or []:
-        inner = getattr(blob, "blob", None)
-        text = getattr(inner, "extracted_text", None) or None
-        attachments.append(
-            {"kind": _attachment_kind(inner), "extracted_text": text}
-        )
+    attachments = [serialize_attachment(blob) for blob in live_blobs(note)]
     return {
         "id": getattr(note, "id", ""),
         "server_id": getattr(note, "server_id", None),
@@ -391,6 +499,11 @@ def save_state(keep: object, path: str) -> None:
             os.chmod(parent, STATE_DIR_MODE)
         except OSError:
             pass
+    dump = keep.dump()  # type: ignore[union-attr]
+    known = {node.get("id") for node in dump.get("nodes", [])}
+    pending = sorted(_PENDING_UPLOADS & known)
+    if pending:
+        dump[_PENDING_UPLOADS_KEY] = pending
     target_dir = parent or "."
     fd, tmp = tempfile.mkstemp(
         dir=target_dir, prefix=".state-", suffix=".tmp"
@@ -398,7 +511,7 @@ def save_state(keep: object, path: str) -> None:
     try:
         os.fchmod(fd, STATE_FILE_MODE)
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(keep.dump(), handle)  # type: ignore[union-attr]
+            json.dump(dump, handle)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -432,6 +545,8 @@ def connect(auth: dict) -> tuple[object, list[str]]:
     secrets = [token]
 
     state = load_state(state_path)
+    _PENDING_UPLOADS.clear()
+    _PENDING_UPLOADS.update((state or {}).get(_PENDING_UPLOADS_KEY) or [])
     keep = gkeepapi.Keep()
     try:
         keep.authenticate(
@@ -444,6 +559,7 @@ def connect(auth: dict) -> tuple[object, list[str]]:
         kind, _message = classify_error(first)
         if kind in ("auth", "network", "rate_limit") or state is None:
             raise
+        _PENDING_UPLOADS.clear()
         keep = gkeepapi.Keep()
         keep.authenticate(
             email, token, state=None, sync=True, device_id=device_id
@@ -488,6 +604,7 @@ def _package_version(name: str) -> str:
 
 
 _patch_gkeepapi_429_retries()
+_patch_gkeepapi_upload_state()
 
 
 def op_ping(request: dict) -> dict:
@@ -535,6 +652,349 @@ def op_snapshot(request: dict) -> dict:
     return {"ok": True, "account": auth["email"], "notes": notes}
 
 
+#: Connect and read timeouts, in seconds, for one media request.
+_MEDIA_TIMEOUT_SECS = (10.0, 60.0)
+
+#: Redirects followed from the media endpoint before giving up.
+_MEDIA_MAX_HOPS = 5
+
+_MEDIA_CHUNK_BYTES = 64 * 1024
+
+_MEDIA_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+
+class MediaFail(Exception):
+    """One picture's failure. ``message`` must never hold a signed link."""
+
+    def __init__(self, kind: str, message: str, retryable: bool) -> None:
+        super().__init__(message)
+        self.kind = kind
+        self.message = message
+        self.retryable = retryable
+
+
+def _is_id_list(value: object) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(entry, str) and entry for entry in value
+    )
+
+
+def _media_failure(exc: BaseException) -> MediaFail:
+    """Map any exception to a ``MediaFail``, worded from its type alone.
+
+    ``requests`` puts the full URL, signature included, into its messages,
+    so ``str(exc)`` is never used here.
+    """
+    if isinstance(exc, MediaFail):
+        return exc
+    name = type(exc).__name__
+    module = type(exc).__module__ or ""
+    if name in ("ConnectTimeout", "ReadTimeout", "Timeout"):
+        return MediaFail("timeout", "Google did not answer in time", True)
+    if name in ("ChunkedEncodingError", "ContentDecodingError"):
+        return MediaFail("incomplete", "the download stopped early", True)
+    if _auth_error(exc):
+        return MediaFail("auth", "Google rejected the sign-in", True)
+    # ``requests`` errors are ``OSError`` too: test for them first.
+    if (
+        module.startswith(("requests", "urllib3"))
+        or name in _NETWORK_ERROR_NAMES
+    ):
+        return MediaFail("network", "could not reach Google", True)
+    if isinstance(exc, OSError):
+        return MediaFail("io", "could not write the download", True)
+    return MediaFail("internal", f"unexpected {name}", True)
+
+
+def _media_status_failure(response: object) -> MediaFail:
+    """The failure behind a final response that is not a 200."""
+    code = response.status_code  # type: ignore[attr-defined]
+    if code == 401:
+        return MediaFail(
+            "auth", "Google rejected the sign-in (HTTP 401)", True
+        )
+    limited = code == 429
+    if code == 403:
+        # Google also throttles with a 403 that names its reason.
+        body = next(iter(response.iter_content(4096)), b"")  # type: ignore[attr-defined]
+        flat = body.decode("utf-8", "replace").lower()
+        for sep in (" ", "_", "-"):
+            flat = flat.replace(sep, "")
+        limited = "ratelimit" in flat
+    if limited:
+        return MediaFail(
+            "rate_limit", f"Google asked bob to slow down (HTTP {code})", True
+        )
+    return MediaFail(
+        "http_status",
+        f"Google answered HTTP {code}",
+        code == 408 or code >= 500,
+    )
+
+
+def _media_url(api: object, blob: object) -> str:
+    """The media endpoint URL, built as gkeepapi's ``MediaAPI.get`` does."""
+    parent_id = getattr(getattr(blob, "parent", None), "server_id", None)
+    server_id = getattr(blob, "server_id", None)
+    if not parent_id or not server_id:
+        raise MediaFail(
+            "not_uploaded", "Google Keep has not finished uploading it", True
+        )
+    url = f"{api._base_url}{parent_id}/{server_id}"  # type: ignore[attr-defined]
+    inner = getattr(blob, "blob", None)
+    if _attachment_kind(inner) == "drawing":
+        drawing = getattr(inner, "_drawing_info", None)
+        drawing_id = getattr(drawing, "drawing_id", None)
+        if not drawing_id:
+            raise MediaFail(
+                "unsupported", "the drawing carries no picture", False
+            )
+        url += f"/{drawing_id}"
+    return url
+
+
+def _media_retry_429(send: object) -> object:
+    """Call ``send`` under the adapter's bounded 429 rule."""
+    attempts = 0
+    while True:
+        response = send()  # type: ignore[operator]
+        attempts += 1
+        if (
+            response.status_code != 429
+            or attempts >= _GKEEPAPI_429_MAX_ATTEMPTS
+        ):
+            return response
+        response.close()
+        time.sleep(_GKEEPAPI_429_SLEEP_SECS[attempts - 1])
+
+
+class MediaFetcher:
+    """Downloads pictures one at a time for a single ``media`` request.
+
+    ``plain`` is a separate session for the signed links Google redirects
+    to. It never carries the Keep token. The one token refresh is shared by
+    the whole request, and a rate limit or a rejected sign-in stops the rest
+    of the batch instead of repeating the same refusal for every picture.
+    """
+
+    def __init__(
+        self,
+        keep: object,
+        plain: object,
+        max_bytes: int,
+        deadline: float | None = None,
+    ) -> None:
+        self._api = keep._media_api  # type: ignore[attr-defined]
+        self._plain = plain
+        self._max_bytes = max_bytes
+        self._deadline = deadline
+        self._refreshed = False
+        self._halt: MediaFail | None = None
+
+    def fetch(self, blob: object, path: str) -> tuple[int, str]:
+        """Save ``blob`` to ``path``; return its byte count and SHA-256."""
+        if self._halt is not None:
+            raise self._halt
+        try:
+            self._check_deadline()
+            response = self._open(blob)
+            try:
+                return self._save(response, path)
+            finally:
+                response.close()
+        except Exception as exc:  # noqa: BLE001 - classified below
+            failure = _media_failure(exc)
+            if failure.kind in ("auth", "rate_limit"):
+                self._halt = failure
+            elif (
+                failure.kind == "http_status"
+                and not failure.retryable
+                and getattr(blob, "id", None) in _PENDING_UPLOADS
+            ):
+                failure = MediaFail(
+                    "not_uploaded",
+                    "Google Keep has not finished uploading it",
+                    True,
+                )
+            raise failure from None
+
+    def _check_deadline(self) -> None:
+        if self._deadline is not None and time.monotonic() > self._deadline:
+            raise MediaFail(
+                "timeout", "this pull ran out of time for downloads", True
+            )
+
+    def _ask_keep(self, url: str) -> object:
+        # ``_send`` adds the Keep token. Redirects stay unfollowed here, so
+        # the token never reaches another host.
+        return self._api._send(
+            url=url,
+            method="GET",
+            allow_redirects=False,
+            stream=True,
+            timeout=_MEDIA_TIMEOUT_SECS,
+        )
+
+    def _open(self, blob: object) -> object:
+        """The 200 response that holds the picture's bytes."""
+        url = _media_url(self._api, blob)
+        response = _media_retry_429(lambda: self._ask_keep(url))
+        if response.status_code == 401 and not self._refreshed:
+            response.close()
+            self._refreshed = True
+            self._api.getAuth().refresh()
+            response = _media_retry_429(lambda: self._ask_keep(url))
+        hops = 0
+        while response.status_code in _MEDIA_REDIRECTS:
+            location = response.headers.get("location")
+            response.close()
+            hops += 1
+            if not location or hops > _MEDIA_MAX_HOPS:
+                raise MediaFail(
+                    "protocol", "Google sent a redirect bob can't follow", True
+                )
+            url = urllib.parse.urljoin(url, location)
+            target = urllib.parse.urlsplit(url)
+            if target.scheme != "https":
+                raise MediaFail(
+                    "protocol", "Google sent a link that is not https", True
+                )
+            if target.hostname == "accounts.google.com":
+                # A sign-in page is not the picture.
+                raise MediaFail("auth", "Google asked to sign in again", True)
+            response = _media_retry_429(
+                lambda target_url=url: self._plain.get(  # type: ignore[misc]
+                    target_url,
+                    allow_redirects=False,
+                    stream=True,
+                    timeout=_MEDIA_TIMEOUT_SECS,
+                )
+            )
+        if response.status_code != 200:
+            try:
+                raise _media_status_failure(response)
+            finally:
+                response.close()
+        return response
+
+    def _too_large(self) -> MediaFail:
+        limit = self._max_bytes // (1024 * 1024)
+        return MediaFail(
+            "too_large",
+            f"it is {limit} MiB or more, which vault sync refuses",
+            False,
+        )
+
+    def _save(self, response: object, path: str) -> tuple[int, str]:
+        headers = response.headers  # type: ignore[attr-defined]
+        expected = None
+        # An encoded body's length counts encoded bytes, not these.
+        if headers.get("content-encoding", "identity") == "identity":
+            expected = _whole_number(headers.get("content-length"))
+        if expected is not None and expected >= self._max_bytes:
+            raise self._too_large()
+        digest = hashlib.sha256()
+        size = 0
+        fd = os.open(
+            path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, STATE_FILE_MODE
+        )
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                for chunk in response.iter_content(_MEDIA_CHUNK_BYTES):  # type: ignore[attr-defined]
+                    size += len(chunk)
+                    if size >= self._max_bytes:
+                        raise self._too_large()
+                    self._check_deadline()
+                    handle.write(chunk)
+                    digest.update(chunk)
+            if size == 0 or (expected is not None and size != expected):
+                raise MediaFail("incomplete", "the download came up short", True)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+            raise
+        return (size, digest.hexdigest())
+
+
+def _media_rows(
+    keep: object, rows: list[dict], fetcher: MediaFetcher, out_dir: str
+) -> list[dict]:
+    """One result per requested attachment, in request order."""
+    results = []
+    for row in rows:
+        note = keep.get(row["note_id"])  # type: ignore[attr-defined]
+        blobs = {
+            getattr(blob, "id", None): blob
+            for blob in (live_blobs(note) if note is not None else [])
+        }
+        for attachment_id in row["attachment_ids"]:
+            result = {"note_id": row["note_id"], "attachment_id": attachment_id}
+            # Ids never become path components.
+            name = f"{len(results)}.part"
+            try:
+                blob = blobs.get(attachment_id)
+                if blob is None:
+                    raise MediaFail(
+                        "gone", "it left the note during the pull", True
+                    )
+                size, digest = fetcher.fetch(blob, os.path.join(out_dir, name))
+                result.update(file=name, bytes=size, sha256=digest)
+            except MediaFail as fail:
+                result["error"] = {
+                    "kind": fail.kind,
+                    "message": fail.message,
+                    "retryable": fail.retryable,
+                }
+            results.append(result)
+    return results
+
+
+def op_media(request: dict) -> dict:
+    """Download the named pictures into ``out_dir``, one result each."""
+    started = time.monotonic()
+    auth = require_auth(request)
+    rows = request.get("notes")
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict)
+        and isinstance(row.get("note_id"), str)
+        and row["note_id"]
+        and _is_id_list(row.get("attachment_ids"))
+        for row in rows
+    ):
+        raise AdapterFail(
+            "protocol", "each media row needs a note_id and attachment_ids"
+        )
+    out_dir = request.get("out_dir")
+    if not isinstance(out_dir, str) or not os.path.isdir(out_dir):
+        raise AdapterFail("protocol", "media request needs an existing out_dir")
+    max_bytes = _whole_number(request.get("max_bytes"))
+    if max_bytes is None:
+        raise AdapterFail("protocol", "media request needs a max_bytes limit")
+    budget = _whole_number(request.get("budget_secs"))
+    try:
+        keep, secrets = connect(auth)
+        try:
+            import requests
+
+            with requests.Session() as plain:
+                plain.headers["Accept-Encoding"] = "identity"
+                fetcher = MediaFetcher(
+                    keep,
+                    plain,
+                    max_bytes,
+                    None if budget is None else started + budget,
+                )
+                results = _media_rows(keep, rows, fetcher, out_dir)
+        except Exception as exc:  # noqa: BLE001 - classified below
+            raise _report_internal(exc, secrets) from exc
+    except AdapterFail:
+        raise
+    except Exception as exc:  # noqa: BLE001 - classified below
+        raise _report_internal(exc, [auth["master_token"]]) from exc
+    return {"ok": True, "results": results}
+
+
+
 def op_archive(request: dict) -> dict:
     """Archive notes whose content still matches, guarded per note."""
     auth = require_auth(request)
@@ -561,6 +1021,12 @@ def op_archive(request: dict) -> dict:
                 "protocol",
                 "expect_attachments must be a non-negative integer",
             )
+        expect_ids = target.get("expect_attachment_ids")
+        if expect_ids is not None and not _is_id_list(expect_ids):
+            raise AdapterFail(
+                "protocol",
+                "expect_attachment_ids must be a list of attachment ids",
+            )
     try:
         keep, secrets = connect(auth)
         try:
@@ -569,7 +1035,10 @@ def op_archive(request: dict) -> dict:
             for target in targets:
                 note = keep.get(target["id"])  # type: ignore[union-attr]
                 status, proceed = decide_archive(
-                    note, target["expect"], target.get("expect_attachments")
+                    note,
+                    target["expect"],
+                    target.get("expect_attachments"),
+                    target.get("expect_attachment_ids"),
                 )
                 if proceed:
                     note.archived = True  # type: ignore[union-attr]
@@ -635,6 +1104,7 @@ def op_exchange(request: dict) -> dict:
 OPS = {
     "ping": op_ping,
     "snapshot": op_snapshot,
+    "media": op_media,
     "archive": op_archive,
     "exchange": op_exchange,
 }
@@ -713,6 +1183,482 @@ def validate_request(data: object) -> dict:
 def dispatch(data: dict) -> dict:
     """Run one validated request and return its response object."""
     return OPS[data["op"]](data)
+
+
+def _self_test_media(check) -> None:  # type: ignore[no-untyped-def]
+    """Every ``media`` branch, with stubs: no network and no account."""
+    token = "keep-token-secret"
+    signed = "https://lh3.example.test/pic?sig=signed-secret"
+    body = b"picture bytes"
+
+    class Response:
+        def __init__(self, status=200, headers=None, chunks=(body,)):
+            self.status_code = status
+            self.headers = headers or {}
+            self.chunks = chunks
+
+        def iter_content(self, _size):
+            for chunk in self.chunks:
+                if isinstance(chunk, Exception):
+                    raise chunk
+                yield chunk
+
+        def close(self):
+            pass
+
+    def redirect(location=signed, status=302):
+        headers = {} if location is None else {"location": location}
+        return Response(status, headers)
+
+    class Auth:
+        def __init__(self, fails=False):
+            self.refreshes = 0
+            self.fails = fails
+
+        def refresh(self):
+            self.refreshes += 1
+            if self.fails:
+                raise type("LoginException", (Exception,), {})("bad")
+
+    class Script:
+        """Answers requests in order; an exception entry is raised."""
+
+        def __init__(self, entries):
+            self.entries = list(entries)
+            self.calls = []
+
+        def take(self, url, kwargs):
+            self.calls.append((url, kwargs))
+            entry = self.entries.pop(0)
+            if isinstance(entry, Exception):
+                raise entry
+            return entry
+
+    class Api:
+        _base_url = "https://keep.example.test/media/v2/"
+
+        def __init__(self, entries, auth_fails=False):
+            self.script = Script(entries)
+            self.auth = Auth(auth_fails)
+
+        def getAuth(self):
+            return self.auth
+
+        def _send(self, **kwargs):
+            return self.script.take(kwargs.pop("url"), kwargs)
+
+    class Plain:
+        def __init__(self, entries):
+            self.script = Script(entries)
+
+        def get(self, url, **kwargs):
+            return self.script.take(url, kwargs)
+
+    class Thing:
+        def __init__(self, **fields):
+            self.__dict__.update(fields)
+
+    NodeImage = type("NodeImage", (Thing,), {})
+    NodeDrawing = type("NodeDrawing", (Thing,), {})
+
+    def blob(blob_id="b1", inner=None, **fields):
+        fields.setdefault("server_id", f"s-{blob_id}")
+        fields.setdefault("parent", Thing(server_id="s-note"))
+        return Thing(id=blob_id, blob=inner or NodeImage(), **fields)
+
+    def run(keep_script, plain_script=(), blobs=None, limit=1000, **options):
+        """Run one batch; returns ``(results, api, plain, out_dir)``."""
+        blobs = [blob()] if blobs is None else blobs
+        api = Api(keep_script, options.pop("auth_fails", False))
+        plain = Plain(plain_script)
+        note = Thing(blobs=options.pop("live", blobs))
+        keep = Thing(_media_api=api, get=lambda _id: note)
+        out_dir = tempfile.mkdtemp()
+        fetcher = MediaFetcher(keep, plain, limit, options.pop("deadline", None))
+        rows = [{"note_id": "n1", "attachment_ids": [b.id for b in blobs]}]
+        return (_media_rows(keep, rows, fetcher, out_dir), api, plain, out_dir)
+
+    def outcome(results, index=0):
+        error = results[index].get("error")
+        return ("ok",) if error is None else (error["kind"], error["retryable"])
+
+    slept: list[float] = []
+    real_sleep = time.sleep
+    time.sleep = slept.append  # type: ignore[assignment]
+    try:
+        length = {"content-length": str(len(body))}
+        results, api, plain, out_dir = run(
+            [redirect()], [Response(headers=length)]
+        )
+        digest = hashlib.sha256(body).hexdigest()
+        check(
+            "media saves a redirected picture",
+            results
+            == [
+                {
+                    "note_id": "n1",
+                    "attachment_id": "b1",
+                    "file": "0.part",
+                    "bytes": len(body),
+                    "sha256": digest,
+                }
+            ],
+        )
+        with open(os.path.join(out_dir, "0.part"), "rb") as handle:
+            check("media writes the bytes", handle.read() == body)
+        sent_url, sent = api.script.calls[0]
+        check(
+            "media asks without following redirects",
+            sent_url == "https://keep.example.test/media/v2/s-note/s-b1"
+            and sent["allow_redirects"] is False
+            and sent["timeout"] == _MEDIA_TIMEOUT_SECS,
+        )
+        fetched_url, fetched = plain.script.calls[0]
+        check(
+            "media fetches the link with no Keep credentials",
+            fetched_url == signed
+            and "headers" not in fetched
+            and fetched["allow_redirects"] is False,
+        )
+
+        check(
+            "media accepts a direct body",
+            outcome(run([Response()])[0]) == ("ok",),
+        )
+        drawing = NodeDrawing(_drawing_info=Thing(drawing_id="d1", snapshot=None))
+        results, api, _plain, _out = run([Response()], blobs=[blob("b2", drawing)])
+        check(
+            "media names the drawing",
+            outcome(results) == ("ok",)
+            and api.script.calls[0][0].endswith("/s-note/s-b2/d1"),
+        )
+        check(
+            "media refuses an empty drawing",
+            outcome(run([], blobs=[blob("b2", NodeDrawing(_drawing_info=None))])[0])
+            == ("unsupported", False),
+        )
+
+        results, api, _plain, _out = run([Response(401), Response()])
+        check(
+            "media refreshes the token once",
+            outcome(results) == ("ok",) and api.auth.refreshes == 1,
+        )
+        pair = [blob("b1"), blob("b2")]
+        results, api, _plain, _out = run(
+            [Response(401), Response(401)], blobs=pair
+        )
+        check(
+            "media stops the batch on a rejected sign-in",
+            [outcome(results, i) for i in (0, 1)] == [("auth", True)] * 2
+            and api.auth.refreshes == 1
+            and len(api.script.calls) == 2,
+        )
+        check(
+            "media maps a failed refresh to auth",
+            outcome(run([Response(401)], auth_fails=True)[0]) == ("auth", True),
+        )
+
+        slept.clear()
+        check(
+            "media retries 429",
+            outcome(run([Response(429), Response()])[0]) == ("ok",)
+            and slept == [2.0],
+        )
+        slept.clear()
+        results, api, _plain, _out = run([Response(429)] * 3, blobs=pair)
+        check(
+            "media bounds 429 and stops the batch",
+            [outcome(results, i) for i in (0, 1)] == [("rate_limit", True)] * 2
+            and slept == [2.0, 4.0]
+            and len(api.script.calls) == 3,
+        )
+        throttled = Response(403, chunks=(b'{"reason":"rateLimitExceeded"}',))
+        check(
+            "media reads a throttling 403",
+            outcome(run([throttled])[0]) == ("rate_limit", True),
+        )
+
+        for status, retryable in (
+            (400, False),
+            (403, False),
+            (404, False),
+            (408, True),
+            (410, False),
+            (500, True),
+            (503, True),
+        ):
+            check(
+                f"media HTTP {status}",
+                outcome(run([Response(status)])[0]) == ("http_status", retryable),
+            )
+        results, _api, _plain, _out = run(
+            [Response(404), Response()], blobs=pair
+        )
+        check(
+            "media isolates one failure",
+            [outcome(results, i) for i in (0, 1)]
+            == [("http_status", False), ("ok",)],
+        )
+
+        _PENDING_UPLOADS.add("b1")
+        check(
+            "media holds a half-uploaded picture",
+            outcome(run([Response(404)])[0]) == ("not_uploaded", True),
+        )
+        check(
+            "media still tries a half-uploaded picture",
+            outcome(run([Response()])[0]) == ("ok",),
+        )
+        _PENDING_UPLOADS.clear()
+        check(
+            "media holds a blob with no server id",
+            outcome(run([], blobs=[blob(server_id=None)])[0])
+            == ("not_uploaded", True),
+        )
+        check(
+            "media holds a picture that left the note",
+            outcome(run([], live=[])[0]) == ("gone", True)
+            and outcome(run([], live=[blob(deleted=True)])[0]) == ("gone", True),
+        )
+
+        for label, location in (
+            ("plain http", "http://lh3.example.test/pic"),
+            ("no location", None),
+        ):
+            check(
+                f"media refuses a redirect with {label}",
+                outcome(run([redirect(location)])[0]) == ("protocol", True),
+            )
+        check(
+            "media refuses a downgrade on a later hop",
+            outcome(
+                run([redirect()], [redirect("http://lh3.example.test/x")])[0]
+            )
+            == ("protocol", True),
+        )
+        check(
+            "media bounds redirects",
+            outcome(run([redirect()], [redirect()] * _MEDIA_MAX_HOPS)[0])
+            == ("protocol", True),
+        )
+        check(
+            "media treats a sign-in page as auth",
+            outcome(run([redirect("https://accounts.google.com/x")])[0])
+            == ("auth", True),
+        )
+
+        wrong = {"content-length": str(len(body) + 1)}
+        results, _api, _plain, out_dir = run([Response(headers=wrong)])
+        check(
+            "media refuses a short download",
+            outcome(results) == ("incomplete", True)
+            and os.listdir(out_dir) == [],
+        )
+        check(
+            "media refuses an empty download",
+            outcome(run([Response(chunks=())])[0]) == ("incomplete", True),
+        )
+        encoded = {"content-length": "3", "content-encoding": "gzip"}
+        check(
+            "media ignores an encoded length",
+            outcome(run([Response(headers=encoded)])[0]) == ("ok",),
+        )
+        check(
+            "media refuses a declared oversize",
+            outcome(run([Response(headers=length)], limit=len(body))[0])
+            == ("too_large", False),
+        )
+        results, _api, _plain, out_dir = run(
+            [Response(chunks=(body, body))], limit=len(body) + 1
+        )
+        check(
+            "media stops at the size limit",
+            outcome(results) == ("too_large", False)
+            and os.listdir(out_dir) == [],
+        )
+        check(
+            "media stops at the time budget",
+            outcome(run([], deadline=time.monotonic() - 1)[0])
+            == ("timeout", True),
+        )
+
+        def raised(name, module="requests.exceptions"):
+            kind = type(name, (OSError,), {"__module__": module})
+            return kind(f"Max retries exceeded with url: {signed} {token}")
+
+        for error, expected in (
+            (raised("ConnectionError"), "network"),
+            (raised("ReadTimeout"), "timeout"),
+            (raised("ChunkedEncodingError"), "incomplete"),
+            (raised("DiskFull", "builtins"), "io"),
+            (ValueError(signed), "internal"),
+        ):
+            results = run([redirect()], [Response(chunks=(body, error))])[0]
+            check(
+                f"media maps {type(error).__name__}",
+                outcome(results) == (expected, True),
+            )
+            check(
+                f"media hides the link from {type(error).__name__}",
+                "signed-secret" not in json.dumps(results)
+                and token not in json.dumps(results),
+            )
+    finally:
+        time.sleep = real_sleep
+        _PENDING_UPLOADS.clear()
+
+    swapped = Thing(title="t", text="", blobs=[blob("b1")])
+    expect = content_of(swapped)
+    check(
+        "decide_archive attachment ids match",
+        decide_archive(swapped, expect, 1, ["b1"]) == ("proceed", True),
+    )
+    check(
+        "decide_archive refuses a swapped picture",
+        decide_archive(swapped, expect, 1, ["b2"]) == ("changed", False),
+    )
+
+    request = {
+        "protocol": 1,
+        "op": "media",
+        "email": "t@example.com",
+        "master_token": token,
+        "device_id": "d",
+        "state_path": "/nonexistent/state.json",
+        "out_dir": tempfile.gettempdir(),
+        "max_bytes": 10,
+        "notes": [{"note_id": "n1", "attachment_ids": ["b1"]}],
+    }
+    for label, change in (
+        ("rows", {"notes": [{"note_id": "n1"}]}),
+        ("out_dir", {"out_dir": "/nonexistent/dir"}),
+        ("max_bytes", {"max_bytes": 0}),
+    ):
+        try:
+            op_media({**request, **change})
+            check(f"media rejects bad {label}", False)
+        except AdapterFail as exc:
+            check(f"media rejects bad {label}", exc.kind == "protocol")
+
+
+def _self_test_gkeepapi_blobs(check) -> None:  # type: ignore[no-untyped-def]
+    """Blob fields and upload state against the real gkeepapi nodes."""
+    import gkeepapi
+
+    stamps = {
+        "kind": "notes#timestamps",
+        "created": "2026-12-14T21:30:12.000000Z",
+        "updated": "2026-12-14T21:30:12.000000Z",
+    }
+
+    def node(node_id, kind, parent, **fields):
+        return {
+            "id": node_id,
+            "serverId": f"s-{node_id}",
+            "kind": "notes#node",
+            "type": kind,
+            "parentId": parent,
+            "timestamps": stamps,
+            "nodeSettings": {
+                "newListItemPlacement": "BOTTOM",
+                "graveyardState": "EXPANDED",
+                "checkedListItemsPolicy": "GRAVEYARD",
+            },
+            "annotationsGroup": {"kind": "notes#annotationsGroup"},
+            **fields,
+        }
+
+    def picture(node_id, uploaded):
+        raw = {
+            "kind": "notes#blob",
+            "type": "IMAGE",
+            "mimetype": "image/jpeg",
+            "width": 4032,
+            "height": 3024,
+            "byte_size": 2048,
+            "extracted_text": "TOTAL",
+        }
+        if uploaded is not None:
+            raw["is_uploaded"] = uploaded
+        return node(node_id, "BLOB", "n1", blob=raw)
+
+    drawing = node(
+        "b3",
+        "BLOB",
+        "n1",
+        blob={
+            "kind": "notes#blob",
+            "type": "DRAWING",
+            "drawingInfo": {
+                "drawingId": "d1",
+                "snapshotData": {
+                    "kind": "notes#blob",
+                    "type": "IMAGE",
+                    "mimetype": "image/png",
+                    "width": 800,
+                    "height": 600,
+                    "is_uploaded": False,
+                },
+            },
+        },
+    )
+    _PENDING_UPLOADS.clear()
+    keep = gkeepapi.Keep()
+    keep._parseNodes(
+        [
+            node("n1", "NOTE", "root", title="Receipt"),
+            picture("b1", True),
+            picture("b2", False),
+            drawing,
+        ]
+    )
+    check("upload state is recorded", _PENDING_UPLOADS == {"b2", "b3"})
+
+    note = keep.get("n1")
+    rows = serialize_note(note)["attachments"]
+    check(
+        "serialize_note image fields",
+        rows[0]
+        == {
+            "kind": "image",
+            "extracted_text": "TOTAL",
+            "id": "b1",
+            "mimetype": "image/jpeg",
+            "width": 4032,
+            "height": 3024,
+            "byte_size": 2048,
+            "created": "2026-12-14T21:30:12Z",
+        },
+    )
+    check(
+        "serialize_note drawing fields",
+        (rows[2]["kind"], rows[2]["width"], rows[2]["mimetype"])
+        == ("drawing", 800, "image/png"),
+    )
+    check(
+        "media url matches gkeepapi",
+        _media_url(keep._media_api, note.blobs[2])
+        == "https://keep.google.com/media/v2/s-n1/s-b3/d1",
+    )
+
+    # The cached state must survive the round trip gkeepapi itself loses.
+    path = os.path.join(tempfile.mkdtemp(), "state.json")
+    save_state(keep, path)
+    state = load_state(path) or {}
+    check(
+        "upload state is cached",
+        state.get(_PENDING_UPLOADS_KEY) == ["b2", "b3"],
+    )
+    restored = gkeepapi.Keep()
+    restored.restore(state)
+    check(
+        "restoring the cache keeps upload state",
+        _PENDING_UPLOADS == {"b2", "b3"}
+        and len(live_blobs(restored.get("n1"))) == 3,
+    )
+    restored._parseNodes([picture("b2", True), picture("b1", None)])
+    check("a finished upload is cleared", _PENDING_UPLOADS == {"b3"})
+    _PENDING_UPLOADS.clear()
 
 
 def self_test() -> int:
@@ -944,6 +1890,10 @@ def self_test() -> int:
             "internal stderr is not empty",
             "ValueError" in captured or "Traceback" in captured,
         )
+
+    _self_test_media(check)
+    if gkeepapi_patch_error is None:
+        _self_test_gkeepapi_blobs(check)
 
     check("_parent_alive self", _parent_alive(os.getpid()) is True)
     import subprocess

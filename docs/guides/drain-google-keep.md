@@ -73,7 +73,9 @@ bob gkeep pull -d -b /path/to/vault
 ```
 
 The dry run prints the exact Markdown a pull would write and changes
-nothing. It still snapshots Keep. Confirm the previewed task text.
+nothing. It still snapshots Keep, and it downloads each note's pictures to a
+temporary directory to preview their embeds, then discards them. Confirm the
+previewed task text.
 
 ```bash
 bob gkeep pull -n -b /path/to/vault
@@ -89,8 +91,10 @@ bob gkeep pull -b /path/to/vault
 ```
 
 Confirm the command exits 0 and `bob gkeep` reports `✓ Keep inbox is clear`
-(pinned or shared notes may remain). A Git vault also gets a scoped commit of
-the target note plus import receipts. A URL-only Keep note clips into the
+(pinned or shared notes may remain). Pictures and drawings land in `img/`
+as `- ![[img/YYYYMMDD_HHMMSS_keep.jpg|400]]` bullets under their task; press
+`Z` on one to open it. A Git vault also gets a scoped commit of
+the target note, its pictures, and import receipts. A URL-only Keep note clips into the
 reading queue during this pull instead of becoming a task; see
 [Save a link to your reading queue](save-link-to-reading-queue.md).
 
@@ -107,7 +111,10 @@ attended. See the [`bob gkeep status` contract](../gkeep.md#status).
 Exit 2 is setup: missing config, no token, unknown `-i`, or a missing target
 note. Run `bob gkeep doctor` and `bob gkeep login`. Exit 1 is a runtime
 failure (auth, network, adapter, lock, verify, or commit). Notes edited in
-Keep during the pull stay in Keep. Retry after the reported step is fixed;
+Keep during the pull stay in Keep. A note whose picture would not download
+stays in Keep too (`image download failed (network) · left in Keep for the
+next pull`); the next pull tries again, and `bob gkeep pull -I` writes it now
+with the picture left in Keep. Retry after the reported step is fixed;
 leave any receipts from the failed attempt in place. Pass `-i REF` from
 `bob gkeep list` to pull one note.
 

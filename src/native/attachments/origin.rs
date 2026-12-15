@@ -8,7 +8,8 @@
 //! source is present, else the newest candidate overall. States:
 //! `present` (source on this host, bytes match), `missing` (source gone),
 //! `changed` (source bytes differ), `elsewhere` (another host recorded
-//! it; never probed).
+//! it; never probed), `external` (the source is a Gmail or Google Keep
+//! link, not a path; never probed).
 
 use std::{fs, io, path::Path};
 
@@ -138,7 +139,9 @@ fn pick_candidate<'a>(
         .iter()
         .rev()
         .find(|event| {
-            event.host == current_host && fs::metadata(&event.source).is_ok()
+            event.host == current_host
+                && !is_external(event)
+                && fs::metadata(&event.source).is_ok()
         })
         .copied()
     {
@@ -147,8 +150,13 @@ fn pick_candidate<'a>(
     candidates.last().copied()
 }
 
+/// Whether the source is a web link, which is never a local path.
+fn is_external(event: &OriginEvent) -> bool {
+    matches!(event.via.as_str(), "gmail" | "gkeep")
+}
+
 fn report_for(event: &OriginEvent, current_host: &str) -> OriginReport {
-    let state = if event.via == "gmail" {
+    let state = if is_external(event) {
         OriginState::External
     } else if event.host != current_host {
         OriginState::Elsewhere

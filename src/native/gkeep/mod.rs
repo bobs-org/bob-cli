@@ -7,6 +7,7 @@ mod adapter;
 pub(crate) mod cli;
 mod config;
 mod doctor;
+mod images;
 mod imports;
 mod indicator;
 mod ledger;

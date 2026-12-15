@@ -39,6 +39,6 @@ pub(crate) use plan::plan_with_limits;
 #[cfg(test)]
 pub(crate) use plan::{plan, plan_history};
 pub(crate) use plan::{
-    plan_explicit_paths, plan_history_with_reservations,
+    plan_attachment_file, plan_explicit_paths, plan_history_with_reservations,
     plan_with_reservations, ExplicitPathError,
 };

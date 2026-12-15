@@ -75,6 +75,14 @@ pub(crate) struct KeepNote {
 }
 
 impl KeepNote {
+    /// Every attachment's Keep id, or `None` when any is unknown.
+    pub(crate) fn attachment_ids(&self) -> Option<Vec<String>> {
+        self.attachments
+            .iter()
+            .map(|attachment| attachment.id.clone())
+            .collect()
+    }
+
     /// The Keep `created` timestamp rendered in local time.
     pub(crate) fn created_local(&self) -> Option<DateTime<Local>> {
         parse_keep_time(&self.created)
@@ -105,22 +113,54 @@ pub(crate) struct KeepLink {
 }
 
 /// A Keep attachment; its OCR text never feeds the fingerprint.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// Everything past `extracted_text` is optional: without an `id` the
+/// attachment can't be fetched, so it stays in Keep.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Attachment {
     pub(crate) kind: AttachmentKind,
     #[serde(default)]
     pub(crate) extracted_text: Option<String>,
+    #[serde(default)]
+    pub(crate) id: Option<String>,
+    #[serde(default)]
+    pub(crate) mimetype: Option<String>,
+    /// The original's pixel size, which Keep may not serve.
+    #[serde(default)]
+    pub(crate) width: Option<u32>,
+    #[serde(default)]
+    pub(crate) height: Option<u32>,
+    #[serde(default)]
+    pub(crate) byte_size: Option<u64>,
+    /// When the attachment was added to Keep.
+    #[serde(default)]
+    pub(crate) created: Option<String>,
 }
 
 /// Attachment media kinds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize,
+)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AttachmentKind {
     Image,
     Drawing,
     Audio,
+    #[default]
     #[serde(other)]
     Other,
+}
+
+impl AttachmentKind {
+    /// The wire string for JSON output.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Image => "image",
+            Self::Drawing => "drawing",
+            Self::Audio => "audio",
+            Self::Other => "other",
+        }
+    }
 }
 
 /// The Keep credentials every adapter request but `ping` carries.
@@ -165,12 +205,49 @@ pub(crate) struct SnapshotRequest {
 }
 
 /// One note the adapter should archive, guarded by expected content
-/// plus the live attachment count.
+/// plus the live attachment count and, when all are known, their ids.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ArchiveTarget {
     pub(crate) id: String,
     pub(crate) expect: KeepContent,
     pub(crate) expect_attachments: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) expect_attachment_ids: Option<Vec<String>>,
+}
+
+impl ArchiveTarget {
+    /// Guard `note` with exactly what this pull saw.
+    pub(crate) fn for_note(note: &KeepNote) -> Self {
+        Self {
+            id: note.id.clone(),
+            expect: note.content.clone(),
+            expect_attachments: note.attachments.len(),
+            expect_attachment_ids: note.attachment_ids(),
+        }
+    }
+}
+
+/// The pictures to download from one note.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct MediaRow {
+    pub(crate) note_id: String,
+    pub(crate) attachment_ids: Vec<String>,
+}
+
+/// A `media` request: download pictures into `out_dir`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct MediaRequest {
+    pub(crate) protocol: u8,
+    pub(crate) op: &'static str,
+    #[serde(flatten)]
+    pub(crate) auth: AdapterAuth,
+    pub(crate) out_dir: String,
+    /// Refuse a picture of this many bytes or more.
+    pub(crate) max_bytes: u64,
+    /// Start no download after this long, so a slow batch still returns
+    /// what it finished instead of being killed at the adapter deadline.
+    pub(crate) budget_secs: u64,
+    pub(crate) notes: Vec<MediaRow>,
 }
 
 /// An `archive` request: archive notes whose content still matches.
@@ -227,6 +304,37 @@ pub(crate) struct ArchiveResponse {
     pub(crate) ok: bool,
     #[serde(default)]
     pub(crate) results: Vec<ArchiveResult>,
+}
+
+/// One attachment's download: a file in `out_dir`, or an error.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct MediaResult {
+    pub(crate) note_id: String,
+    pub(crate) attachment_id: String,
+    #[serde(default)]
+    pub(crate) file: Option<String>,
+    #[serde(default)]
+    pub(crate) bytes: u64,
+    #[serde(default)]
+    pub(crate) sha256: String,
+    #[serde(default)]
+    pub(crate) error: Option<MediaError>,
+}
+
+/// Why one attachment was not downloaded.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct MediaError {
+    pub(crate) kind: String,
+    pub(crate) message: String,
+    pub(crate) retryable: bool,
+}
+
+/// A `media` success response.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub(crate) struct MediaResponse {
+    pub(crate) ok: bool,
+    #[serde(default)]
+    pub(crate) results: Vec<MediaResult>,
 }
 
 /// An `exchange` success response.
@@ -354,6 +462,7 @@ mod tests {
                 id: "n1".to_string(),
                 expect: sample_content(),
                 expect_attachments: 0,
+                expect_attachment_ids: None,
             }],
         };
         let json = serde_json::to_value(&archive).expect("json");
@@ -361,6 +470,7 @@ mod tests {
             json["notes"][0]["expect"]["title"],
             serde_json::json!("Call dentist")
         );
+        assert!(json["notes"][0].get("expect_attachment_ids").is_none());
 
         let exchange = ExchangeRequest {
             protocol: ADAPTER_PROTOCOL_VERSION,
@@ -424,5 +534,24 @@ mod tests {
         .expect("note with unknown attachment kind parses");
         assert_eq!(note.attachments.len(), 1);
         assert_eq!(note.attachments[0].kind, AttachmentKind::Other);
+        // An older adapter names no attachment: the guard falls back to the
+        // count instead of claiming to know the ids.
+        assert_eq!(note.attachment_ids(), None);
+        assert_eq!(ArchiveTarget::for_note(&note).expect_attachment_ids, None);
+    }
+
+    #[test]
+    fn attachment_fields_parse_and_guard_the_archive_by_id() {
+        let note: KeepNote = serde_json::from_str(
+            r#"{"id":"n1","kind":"note","content":{"title":"t","text":"","items":[]},"attachments":[{"kind":"image","id":"b1","mimetype":"image/jpeg","width":4032,"height":3024,"byte_size":2048,"created":"2026-12-14T21:30:12Z"},{"kind":"audio","id":"b2","width":null}],"created":"2026-09-27T21:14:03Z","edited":"2026-09-27T21:14:03Z"}"#,
+        )
+        .expect("note with attachments parses");
+        assert_eq!(note.attachments[0].width, Some(4032));
+        let target = ArchiveTarget::for_note(&note);
+        assert_eq!(target.expect_attachments, 2);
+        assert_eq!(
+            target.expect_attachment_ids,
+            Some(vec!["b1".to_string(), "b2".to_string()])
+        );
     }
 }
