@@ -214,9 +214,22 @@ repair a companion.
 
 Writers that emit companions: none yet.
 
-Readers in place: the Rust resolver and placement helper, and Rust
-freshness placement (freshness vectors P21–P26 and UB20). Later changes
-append their writers, lints, tidy repair, and JSON here.
+Readers in place:
+
+- Rust: the resolver and placement helper, and freshness placement
+  (freshness vectors P21–P26 and UB20).
+- bob-plugins: the bob-ledger-tools `taskInstants` twin, published as the
+  `api.taskInstants` namespace (v1, `resolve` / `parseMinute` / `place` /
+  `remove`), which runs every vector here; and freshness placement
+  (`stampLine`, `keepLine`, `setRefreshLine`, `markUnblockedLine`), which
+  runs P21–P26 and UB20. Chip, tooltip, owner-name, and snippet title
+  cleaners drop both companions, and Navigation Hotkeys' end-append
+  property writers refuse them.
+
+A host that has not run `bob plugins sync` since then still runs the old
+JavaScript stamper, which writes the stale-host order (P22) that every
+reader accepts. Later changes append their writers, lints, tidy repair,
+and JSON here.
 
 ## Vectors
 
