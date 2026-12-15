@@ -7,6 +7,7 @@ reserved for later native parity phases.
 The fixture covers:
 
 - scalar, array, object, null, missing, date, datetime, duration, and link fields
+- `YYYY-MM-DDTHH:MM` task minute companions beside date-only Tasks fields
 - aliases, tags, subtags, inline fields, wikilinks, incoming links, and outgoing links
 - folder, file, daily-note, task, nested-task, and task-metadata scenarios
 - overlapping folder/file source names such as `ref.md` and `ref/`

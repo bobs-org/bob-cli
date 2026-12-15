@@ -1,7 +1,7 @@
 //! Date, duration, currency, and by-key aggregation builtins.
 
 use super::super::*;
-use chrono::{DateTime, NaiveDate, NaiveDateTime, Utc};
+use chrono::{Datelike, NaiveDateTime, Timelike};
 use regex::Regex;
 use std::{cmp::Ordering, collections::BTreeMap};
 
@@ -43,15 +43,12 @@ pub(in crate::native::dataview) fn evaluate_dateformat_call(
 }
 
 pub(in crate::native::dataview) struct DateComponents {
-    year: i32,
-    month: u32,
-    day: u32,
-    hour: u32,
-    minute: u32,
-    second: u32,
-    timestamp_millis: Option<i64>,
+    local: NaiveDateTime,
+    instant: DataviewInstant,
 }
 
+/// Reads a date's own wall-clock fields, as Dataview formats a Luxon
+/// `DateTime` in its zone; `x` prints the epoch milliseconds.
 pub(in crate::native::dataview) fn date_components(
     value: &DataviewValue,
 ) -> Option<DateComponents> {
@@ -61,81 +58,8 @@ pub(in crate::native::dataview) fn date_components(
         | DataviewValue::String(value) => value.as_str(),
         _ => return None,
     };
-    if let Ok(datetime) = DateTime::parse_from_rfc3339(value) {
-        let datetime = datetime.with_timezone(&Utc);
-        return Some(DateComponents {
-            year: datetime
-                .naive_utc()
-                .date()
-                .format("%Y")
-                .to_string()
-                .parse()
-                .ok()?,
-            month: datetime
-                .naive_utc()
-                .date()
-                .format("%m")
-                .to_string()
-                .parse()
-                .ok()?,
-            day: datetime
-                .naive_utc()
-                .date()
-                .format("%d")
-                .to_string()
-                .parse()
-                .ok()?,
-            hour: datetime
-                .naive_utc()
-                .time()
-                .format("%H")
-                .to_string()
-                .parse()
-                .ok()?,
-            minute: datetime
-                .naive_utc()
-                .time()
-                .format("%M")
-                .to_string()
-                .parse()
-                .ok()?,
-            second: datetime
-                .naive_utc()
-                .time()
-                .format("%S")
-                .to_string()
-                .parse()
-                .ok()?,
-            timestamp_millis: Some(datetime.timestamp_millis()),
-        });
-    }
-    if let Ok(datetime) =
-        NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S")
-    {
-        return Some(DateComponents {
-            year: datetime.date().format("%Y").to_string().parse().ok()?,
-            month: datetime.date().format("%m").to_string().parse().ok()?,
-            day: datetime.date().format("%d").to_string().parse().ok()?,
-            hour: datetime.time().format("%H").to_string().parse().ok()?,
-            minute: datetime.time().format("%M").to_string().parse().ok()?,
-            second: datetime.time().format("%S").to_string().parse().ok()?,
-            timestamp_millis: Some(datetime.and_utc().timestamp_millis()),
-        });
-    }
-    if let Ok(date) = NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-        return Some(DateComponents {
-            year: date.format("%Y").to_string().parse().ok()?,
-            month: date.format("%m").to_string().parse().ok()?,
-            day: date.format("%d").to_string().parse().ok()?,
-            hour: 0,
-            minute: 0,
-            second: 0,
-            timestamp_millis: date
-                .and_hms_opt(0, 0, 0)
-                .map(|datetime| datetime.and_utc().timestamp_millis()),
-        });
-    }
-    None
+    date_text_fields(value)
+        .map(|(local, instant)| DateComponents { local, instant })
 }
 
 pub(in crate::native::dataview) fn format_date(
@@ -148,31 +72,31 @@ pub(in crate::native::dataview) fn format_date(
         let rest = &format[index..];
         let (replacement, width) =
             if rest.starts_with("yyyy") || rest.starts_with("YYYY") {
-                (format!("{:04}", date.year), 4)
+                (format!("{:04}", date.local.year()), 4)
             } else if rest.starts_with("yy") || rest.starts_with("YY") {
-                (format!("{:02}", date.year.rem_euclid(100)), 2)
+                (format!("{:02}", date.local.year().rem_euclid(100)), 2)
             } else if rest.starts_with("MM") {
-                (format!("{:02}", date.month), 2)
+                (format!("{:02}", date.local.month()), 2)
             } else if rest.starts_with('M') {
-                (date.month.to_string(), 1)
+                (date.local.month().to_string(), 1)
             } else if rest.starts_with("dd") || rest.starts_with("DD") {
-                (format!("{:02}", date.day), 2)
+                (format!("{:02}", date.local.day()), 2)
             } else if rest.starts_with('d') || rest.starts_with('D') {
-                (date.day.to_string(), 1)
+                (date.local.day().to_string(), 1)
             } else if rest.starts_with("HH") {
-                (format!("{:02}", date.hour), 2)
+                (format!("{:02}", date.local.hour()), 2)
             } else if rest.starts_with('H') {
-                (date.hour.to_string(), 1)
+                (date.local.hour().to_string(), 1)
             } else if rest.starts_with("mm") {
-                (format!("{:02}", date.minute), 2)
+                (format!("{:02}", date.local.minute()), 2)
             } else if rest.starts_with('m') {
-                (date.minute.to_string(), 1)
+                (date.local.minute().to_string(), 1)
             } else if rest.starts_with("ss") {
-                (format!("{:02}", date.second), 2)
+                (format!("{:02}", date.local.second()), 2)
             } else if rest.starts_with('s') {
-                (date.second.to_string(), 1)
+                (date.local.second().to_string(), 1)
             } else if rest.starts_with('x') {
-                (date.timestamp_millis.unwrap_or_default().to_string(), 1)
+                (instant_epoch_millis(date.instant).to_string(), 1)
             } else {
                 let ch = rest.chars().next().expect("non-empty format rest");
                 output.push(ch);

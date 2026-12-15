@@ -820,12 +820,13 @@ impl NativeVault {
                 .resolve_link(value)
                 .map(|index| self.page_field_value(index, field))
                 .unwrap_or(DataviewValue::Null),
+            DataviewValue::Date(_) | DataviewValue::DateTime(_) => {
+                date_member(value, field)
+            }
+            DataviewValue::Duration(_) => duration_member(value, field),
             DataviewValue::Null
             | DataviewValue::Bool(_)
-            | DataviewValue::Number(_)
-            | DataviewValue::Date(_)
-            | DataviewValue::DateTime(_)
-            | DataviewValue::Duration(_) => DataviewValue::Null,
+            | DataviewValue::Number(_) => DataviewValue::Null,
         }
     }
 

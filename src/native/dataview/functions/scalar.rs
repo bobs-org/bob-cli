@@ -67,7 +67,8 @@ pub(in crate::native::dataview) fn date_from_text(
             Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
         ));
     }
-    if DateTime::parse_from_rfc3339(trimmed).is_ok()
+    if is_dataview_datetime_literal(trimmed)
+        || DateTime::parse_from_rfc3339(trimmed).is_ok()
         || NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%dT%H:%M:%S").is_ok()
     {
         return Some(DataviewValue::DateTime(trimmed.to_string()));

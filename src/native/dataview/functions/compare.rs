@@ -60,6 +60,11 @@ pub(in crate::native::dataview) fn values_equal(
     left: &DataviewValue,
     right: &DataviewValue,
 ) -> bool {
+    if let Some(order) = compare_date_values(left, right)
+        .or_else(|| compare_duration_values(left, right))
+    {
+        return order == Ordering::Equal;
+    }
     match (left, right) {
         (DataviewValue::Number(left), DataviewValue::Number(right)) => {
             left.as_f64() == right.as_f64()
@@ -95,7 +100,9 @@ pub(in crate::native::dataview) fn compare_values(
         (DataviewValue::Array(left), DataviewValue::Array(right)) => {
             left.len().cmp(&right.len())
         }
-        _ => value_text(left).cmp(&value_text(right)),
+        _ => compare_date_values(left, right)
+            .or_else(|| compare_duration_values(left, right))
+            .unwrap_or_else(|| value_text(left).cmp(&value_text(right))),
     }
 }
 
@@ -104,6 +111,16 @@ pub(in crate::native::dataview) fn arithmetic_value(
     left: DataviewValue,
     right: DataviewValue,
 ) -> DataviewValue {
+    let temporal = match op {
+        NativeBinaryOp::Add => temporal_add(&left, &right),
+        NativeBinaryOp::Subtract => temporal_subtract(&left, &right),
+        NativeBinaryOp::Multiply => temporal_multiply(&left, &right),
+        NativeBinaryOp::Divide => temporal_divide(&left, &right),
+        _ => None,
+    };
+    if let Some(value) = temporal {
+        return value;
+    }
     match op {
         NativeBinaryOp::Add => add_value(left, right),
         NativeBinaryOp::Subtract => {

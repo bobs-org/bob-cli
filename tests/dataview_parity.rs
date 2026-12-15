@@ -70,6 +70,7 @@ fn dataview_parity_fixture_vault_covers_contract_surface() {
         "People/Ada Lovelace.md",
         "People/Grace Hopper.md",
         "Tasks/Nested.md",
+        "Instants/Companions.md",
         "ai_ref.md",
         "ref.md",
         "ref/Alpha.md",
@@ -103,6 +104,17 @@ fn dataview_parity_fixture_vault_covers_contract_surface() {
     let origin = fs::read_to_string(vault.join("Origins/Origin.md"))
         .expect("read origin");
     assert!(origin.contains("current_project:"), "{origin}");
+
+    let instants = fs::read_to_string(vault.join("Instants/Companions.md"))
+        .expect("read instants");
+    assert!(
+        instants.contains("[created_at:: 2026-12-14T19:15]"),
+        "{instants}"
+    );
+    assert!(
+        instants.contains("[closed_at:: 2026-12-15T01:10]"),
+        "{instants}"
+    );
 }
 
 #[test]
@@ -334,6 +346,129 @@ fn dataview_native_index_builds_task_and_list_objects() {
     assert_eq!(
         sibling["link"],
         dataview_link("Tasks/Nested.md#^sibling-task", None)
+    );
+}
+
+#[test]
+fn dataview_native_minute_companions_behave_as_datetimes() {
+    // Expectations match Dataview 0.5.68 (Luxon 3.4.3): a
+    // `YYYY-MM-DDTHH:MM` inline value is a date, its members read the wall
+    // clock, and date minus date is a normalized ISO duration.
+    let output = run_native_fixture(&[
+        "--format",
+        "json",
+        "--query",
+        r#"
+TABLE T.blockId, typeof(T.created_at), T.created_at.hour,
+  T.created_at.minute, T.created_at.day, T.closed_at - T.created_at,
+  (T.closed_at - T.created_at).minutes, T.created_at > T.created,
+  striptime(T.created_at) = T.created,
+  T.closed_at - T.created_at > dur("1 hour")
+FROM "Instants"
+FLATTEN file.tasks AS T
+WHERE T.created_at
+SORT T.created_at ASC
+"#,
+    ]);
+
+    assert_success(&output);
+    assert!(stderr(&output).is_empty(), "{}", format_output(&output));
+    let json = json_stdout(&output);
+    let rows = json["result"]["values"]
+        .as_array()
+        .expect("table values")
+        .iter()
+        .map(|row| row.as_array().expect("row")[1..].to_vec())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rows,
+        vec![
+            json!([
+                "gym", "date", 21, 5, 13, "PT11H15M", 675, true, true, true
+            ])
+            .as_array()
+            .expect("gym")
+            .clone(),
+            json!(["water", "date", 8, 3, 14, null, null, true, true, false])
+                .as_array()
+                .expect("water")
+                .clone(),
+            json!([
+                "dentist", "date", 19, 15, 14, "PT27M", 27, true, true, false
+            ])
+            .as_array()
+            .expect("dentist")
+            .clone(),
+            json!([
+                "late", "date", 23, 50, 14, "PT1H20M", 80, true, true, true
+            ])
+            .as_array()
+            .expect("late")
+            .clone(),
+        ],
+        "{}",
+        format_output(&output)
+    );
+}
+
+#[test]
+fn dataview_native_minute_companions_sort_and_compare_with_dates() {
+    let descending = run_native_fixture(&[
+        "--format",
+        "json",
+        "--query",
+        r#"
+TABLE T.blockId
+FROM "Instants"
+FLATTEN file.tasks AS T
+WHERE T.created_at >= date("2026-12-14")
+  AND T.created_at < date("2026-12-14T20:00")
+SORT T.created_at DESC
+"#,
+    ]);
+    assert_success(&descending);
+    let ids = json_stdout(&descending)["result"]["values"]
+        .as_array()
+        .expect("table values")
+        .iter()
+        .map(|row| row[1].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, vec![json!("dentist"), json!("water")]);
+
+    // Companions order and compare against plain Tasks dates as instants:
+    // a date equals the same day's `T00:00`, which text comparison misses.
+    let mixed = run_native_fixture(&[
+        "--format",
+        "json",
+        "--query",
+        r#"
+TABLE sort(list(T.closed_at, T.completion, T.created_at, T.created)),
+  max(T.created_at, T.created),
+  T.created = date(dateformat(T.created_at, "yyyy-MM-dd") + "T00:00"),
+  T.created_at - dur("23 hours") < T.created
+FROM "Instants/Companions.md"
+FLATTEN file.tasks AS T
+WHERE T.blockId = "late"
+"#,
+    ]);
+    assert_success(&mixed);
+    assert_eq!(
+        json_stdout(&mixed)["result"]["values"][0]
+            .as_array()
+            .expect("late row")[1..],
+        [
+            json!([
+                "2026-12-14",
+                "2026-12-14T23:50",
+                "2026-12-15",
+                "2026-12-15T01:10"
+            ]),
+            json!("2026-12-14T23:50"),
+            json!(true),
+            json!(false),
+        ],
+        "{}",
+        format_output(&mixed)
     );
 }
 

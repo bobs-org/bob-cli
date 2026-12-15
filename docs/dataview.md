@@ -395,6 +395,36 @@ interactive task checking, or every plugin setting. Quoted native sources
 resolve an exact note path first and otherwise act as folder sources; use a
 more specific folder path when a vault contains both `Name.md` and `Name/...`.
 
+### Dates and durations
+
+Native mode types dates the way Dataview 0.5.68 does. A field value written as
+`YYYY-MM-DD`, `YYYY-MM-DDTHH`, `YYYY-MM-DDTHH:MM`, or `YYYY-MM-DDTHH:MM:SS`
+(optionally with `.SSS` and then `Z` or a `±HH:MM` offset) is a date, so
+`typeof(T.created_at)` is `"date"` for `[created_at:: 2026-12-14T19:15]`. JSON
+output still prints the value as written. Dates and datetimes compare and sort
+as instants, so `date("2026-12-14") = date("2026-12-14T00:00")` is true and a
+datetime orders correctly against plain Tasks dates.
+
+Date members read the wall clock: `year`, `month`, `day`, `hour`, `minute`,
+`second`, `millisecond`, `weekday` (Monday is 1), `weekyear` (the ISO week
+number), and `week` (`floor(day / 7) + 1`). Date minus date is a duration, and
+dates and durations support Dataview's `+`, `-`, `*`, and `/` rows:
+
+```dataview
+TABLE T.closed_at - T.created_at AS Open, (T.closed_at - T.created_at).minutes AS Minutes
+FROM "Projects"
+FLATTEN file.tasks AS T
+WHERE T.closed_at
+```
+
+A computed duration prints Luxon's normalized ISO text, as the Obsidian engine
+does (`PT27M`, `PT1H20M`, `P1W3D`). Duration members (`years`, `months`,
+`weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, and the
+singular forms except `week`) give the whole length in that unit. Durations
+compare by length. Values without an offset are Bob-local: they use the
+configured `timezone`, or the host zone when none is set, so a difference
+across a daylight-saving change counts elapsed hours like Dataview.
+
 ## Live Obsidian engine
 
 Use `--engine obsidian` when a query needs the exact installed Dataview plugin.

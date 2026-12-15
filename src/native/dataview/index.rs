@@ -10,6 +10,7 @@ use chrono::{DateTime, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use regex::Regex;
 use serde_json::Number;
 
+use super::temporal::is_dataview_datetime_literal;
 use super::value::{DataviewLink, DataviewValue};
 use super::{
     collect_native_markdown_paths, native_frontmatter_block,
@@ -612,7 +613,8 @@ fn is_date(value: &str) -> bool {
 }
 
 fn is_datetime(value: &str) -> bool {
-    DateTime::parse_from_rfc3339(value).is_ok()
+    is_dataview_datetime_literal(value)
+        || DateTime::parse_from_rfc3339(value).is_ok()
         || NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S").is_ok()
 }
 
