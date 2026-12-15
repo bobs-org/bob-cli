@@ -53,6 +53,7 @@ pub(crate) fn vault_lines(
         Kind::ProseSnapshotVersion => {
             Some(prose_snapshot_versions(&context.bob_dir))
         }
+        Kind::SnapshotVersion => Some(snapshot_versions(&context.bob_dir)),
         Kind::NotebookRoot => Some(notebook_roots(&context.bob_dir)),
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
@@ -791,6 +792,38 @@ fn prose_snapshot_versions(bob_dir: &Path) -> Vec<String> {
             let ordinal = format!("v{}", version.ordinal);
             candidates
                 .entry(ordinal)
+                .or_insert_with(|| format!("version {}", version.ordinal));
+        }
+    }
+    candidates
+        .into_iter()
+        .filter_map(|(value, help)| {
+            protocol::candidate_line(
+                OsStr::new(&value),
+                &help,
+                "snapshot versions",
+                false,
+            )
+        })
+        .collect()
+}
+
+/// Version ids and ordinal aliases from every `bob snapshots` history.
+/// `text not kept` rows have no bytes to show, so they are left out.
+fn snapshot_versions(bob_dir: &Path) -> Vec<String> {
+    let Ok(histories) = crate::native::snapshots::history::all(bob_dir) else {
+        return Vec::new();
+    };
+    let mut candidates = BTreeMap::new();
+    candidates.insert("latest".to_string(), "latest kept version".to_string());
+    for history in histories {
+        for version in history.versions.iter().filter(|row| row.is_version()) {
+            candidates.insert(
+                version.id.clone(),
+                format!("{} · v{}", history.subject, version.ordinal),
+            );
+            candidates
+                .entry(format!("v{}", version.ordinal))
                 .or_insert_with(|| format!("version {}", version.ordinal));
         }
     }

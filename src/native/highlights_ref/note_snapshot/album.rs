@@ -54,7 +54,10 @@ use crate::native::{
 };
 
 use super::{
-    album_bundle::{discover_album_bundle, kept_album_bundle, AlbumBundle},
+    album_bundle::{
+        discover_album_bundle, kept_album_bundle, live_drift_bundle,
+        AlbumBundle,
+    },
     classify::{sha256_hex, ContentRole, SourceRead, SourceStore},
 };
 
@@ -354,6 +357,18 @@ pub(crate) fn load_album_edition_from_bundle<L: SourceLoader>(
         include_legacy_sources,
         show_hidden,
     )
+}
+
+/// Load an album's live edition for drift without the album registry walk
+/// (see `live_drift_bundle`): the same members, sources, and track model a
+/// live print assembles, read from the album note and its record folder.
+pub(crate) fn load_live_album_edition<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    album_relative: &Path,
+    snapshot_date: NaiveDate,
+) -> Result<AlbumEdition, AlbumEditionError> {
+    let bundle = live_drift_bundle(store, album_relative)?;
+    assemble_album_edition(&bundle, snapshot_date, false, false)
 }
 
 /// The album declaration and its record type, or the refusal `bob ref

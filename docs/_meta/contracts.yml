@@ -227,6 +227,9 @@ groups:
       - stem: props
         summary: "Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON"
         order: 57
+      - stem: snapshots
+        summary: "Note snapshots: eligibility and teaching refusals, derived per-subject history, reading-copy joins, live drift per print target, `bob snapshots list` / `show` / `check`, and `snapshots_v1` JSON"
+        order: 68
       - stem: agents
         summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, and `bob agents` JSON"
         order: 67

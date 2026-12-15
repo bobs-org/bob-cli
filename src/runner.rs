@@ -837,6 +837,45 @@ Examples:
 See docs/notebooks.md for the notebook contract.
 Run 'bob notebooks <command> --help' for more information on a command.";
 
+const SNAPSHOTS_MEMBERS: &[Member] = &[
+    Member {
+        name: "check",
+        about: "Check the snapshot stores for damage and leftovers",
+        leaf: Leaf {
+            native_command: NativeCommand::SnapshotsCheck,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "list",
+        about: "List kept versions and their reading copies (default)",
+        leaf: Leaf {
+            native_command: NativeCommand::SnapshotsList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "show",
+        about: "Print one kept version's exact bytes",
+        leaf: Leaf {
+            native_command: NativeCommand::SnapshotsShow,
+            script_command: None,
+        },
+    },
+];
+
+const SNAPSHOTS_AFTER_HELP: &str = "\
+Bare `bob snapshots` runs the read-only list of every subject with history.
+
+Examples:
+  bob snapshots                               Every subject with history
+  bob snapshots list sase_blog_contents       One note's versions and drift
+  bob snapshots show sase_blog_contents v2    Print v2's exact kept bytes
+  bob snapshots check                         Check both stores for damage
+
+See docs/snapshots.md for the snapshot contract.
+Run 'bob snapshots <command> --help' for more information on a command.";
+
 const RELATIONS_MEMBERS: &[Member] = &[
     Member {
         name: "hide",
@@ -1577,6 +1616,20 @@ const SUBCOMMANDS: &[Subcommand] = &[
         target: Target::Leaf(Leaf {
             native_command: NativeCommand::Highlights,
             script_command: None,
+        }),
+    },
+    Subcommand {
+        name: "snapshots",
+        about: "List, show, and check a note's kept versions and reading copies",
+        section: Section::Vault,
+        target: Target::Group(Group {
+            members: SNAPSHOTS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some(
+                "A snapshot is the exact bytes a note's print reads, kept write-once before a reading copy is printed from them. Its membership rule: a note's kept versions and the reading copies printed from them. Bare `bob snapshots` runs the read-only list of every subject with history; `list NOTE` reads one note's history and live drift (an album, its track pages, and its records share one history). `show` prints a kept version's exact bytes. `check` reports damaged versions, unattached versions, interrupted keeps, and missing vault Git rules.",
+            ),
+            after_help: SNAPSHOTS_AFTER_HELP,
+            usage: "bob snapshots [COMMAND]",
         }),
     },
     Subcommand {
@@ -3163,6 +3216,9 @@ mod tests {
             NativeCommand::RecordsShow,
             NativeCommand::RecordsTidy,
             NativeCommand::RecordsUpdate,
+            NativeCommand::SnapshotsCheck,
+            NativeCommand::SnapshotsList,
+            NativeCommand::SnapshotsShow,
             NativeCommand::Stats,
             NativeCommand::StatsMetrics,
             NativeCommand::StatsShow,

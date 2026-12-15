@@ -29,7 +29,6 @@ pub(crate) enum Layout {
 }
 
 impl Layout {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const ALL: [Self; 2] = [Self::Prose, Self::Notes];
 
     /// The store's folder, relative to the vault.
@@ -59,7 +58,7 @@ impl Layout {
     }
 
     /// How `bob ref doctor` names this store.
-    pub(super) fn doctor_label(self) -> &'static str {
+    pub(crate) fn doctor_label(self) -> &'static str {
         match self {
             Self::Prose => "prose snapshots",
             Self::Notes => "snapshots",

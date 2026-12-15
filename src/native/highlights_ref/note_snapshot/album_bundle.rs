@@ -143,6 +143,39 @@ pub(super) fn discover_album_bundle<L: SourceLoader>(
     })
 }
 
+/// An album's live bundle read without the album registry: the album note
+/// at `album_relative`, one listing of its record folder, and one read per
+/// record. Live drift compares records and track scopes with it, and must
+/// stay cheap enough for a card to ask, so it skips the vault-wide registry
+/// walk. It binds no story note and no parent crumb: neither is part of the
+/// edition's sources or its track model.
+pub(super) fn live_drift_bundle<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    album_relative: &Path,
+) -> Result<AlbumBundle, AlbumEditionError> {
+    let shown = album_relative.to_string_lossy().replace('\\', "/");
+    let stem = confined_stem(shown.strip_suffix(".md").unwrap_or(&shown))?;
+    let (_, album_bytes) = store
+        .read_vault_relative(album_relative, SourceRead::SUBJECT)
+        .map_err(|message| {
+            AlbumEditionError::new(
+                format!("album {stem} could not be read: {message}"),
+                Some(PLAIN_HINT.to_owned()),
+            )
+        })?;
+    let members = discover_members(store, &stem)?;
+    Ok(AlbumBundle {
+        stem,
+        album: BundleNote {
+            relative_path: album_relative.to_path_buf(),
+            bytes: album_bytes,
+        },
+        members,
+        story: None,
+        parent_crumb: String::new(),
+    })
+}
+
 /// The registry entry of a valid, usable album, or the refusal that names
 /// why the album can't print as an edition.
 fn registry_entry(

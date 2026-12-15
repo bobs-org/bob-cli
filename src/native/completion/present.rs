@@ -561,6 +561,7 @@ impl<'a> Walk<'a> {
             | Kind::AlbumStem
             | Kind::ProseNote
             | Kind::ProseSnapshotVersion
+            | Kind::SnapshotVersion
             | Kind::GapPhrase => {
                 // Vault slots read the words before the cursor for
                 // `--bob-dir`, `--route`, `--task`, and `--repo`, so

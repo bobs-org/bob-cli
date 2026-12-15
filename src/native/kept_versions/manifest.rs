@@ -293,9 +293,8 @@ fn album_edition_digest(
     album::edition_digest(&album::edition_sources(stem, album_sha256, members))
 }
 
-// The notes-layout writer is wired by `bob snapshots keep` (bob-cli-z0.8)
-// and its history by `bob snapshots` (bob-cli-z0.6); until then tests are
-// the only caller.
+// The notes-layout writer is wired by `bob snapshots keep` (bob-cli-z0.8);
+// until then tests are the only caller.
 
 /// One file of a frozen source set: its vault path, role, and exact bytes.
 #[cfg_attr(not(test), allow(dead_code))]

@@ -538,7 +538,7 @@ pub(crate) use scan::{
     frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
     frontmatter_is_prose, frontmatter_scalar, frontmatter_type_names,
     frontmatter_value, is_excluded_directory, is_markdown_file,
-    is_prose_type_name, list_item_content, parse_frontmatter,
+    is_prose_type_name, list_item_content, open_task_count, parse_frontmatter,
     parse_offclock_types, project_is_finished, project_name_aliases,
     trim_yaml_scalar, walk_typed_notes, wikilink_path_target,
     wikilink_spans_in_line, FrontmatterScalar, OffclockTypesParsed,

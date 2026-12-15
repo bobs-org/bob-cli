@@ -159,6 +159,7 @@ plugins:
           - notebooks.md
           - bank.md
           - props.md
+          - snapshots.md
           - agents.md
 
 markdown_extensions:
@@ -282,6 +283,7 @@ nav:
               - "bob query": reference/cli/query.md
               - "bob records": reference/cli/records.md
               - "bob ref": reference/cli/ref.md
+              - "bob snapshots": reference/cli/snapshots.md
               - "bob tick": reference/cli/tick.md
               - "bob vault-sync": reference/cli/vault-sync.md
           - "Integrations":
@@ -418,4 +420,5 @@ nav:
               - "Bank": bank.md
               - "Note properties": props.md
               - "Agent notes": agents.md
+              - "Note snapshots": snapshots.md
           # END GENERATED: contracts nav

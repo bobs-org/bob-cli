@@ -489,7 +489,9 @@ current prose note with snapshot or reading-copy history. A reading copy joins a
 version by its recorded source-note digest; a PDF without a matching kept version still
 appears as `text not kept`. Rows sort by capture time and id. `v1` through `vN` are
 positions in that history and can change when another host syncs an older version;
-programs should keep the stable version id.
+programs should keep the stable version id. [`bob snapshots`](snapshots.md) reads the
+same history for every eligible note kind; for a prose note it lists exactly these
+versions.
 
 ```bash
 bob prose snapshots sase_blog_contents

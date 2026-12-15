@@ -260,6 +260,15 @@ impl NativeCommand {
             NativeCommand::RecordsUpdate => {
                 crate::native::records::cli::build_cli_update()
             }
+            NativeCommand::SnapshotsCheck => {
+                crate::native::snapshots::build_cli_check()
+            }
+            NativeCommand::SnapshotsList => {
+                crate::native::snapshots::build_cli_list()
+            }
+            NativeCommand::SnapshotsShow => {
+                crate::native::snapshots::build_cli_show()
+            }
             NativeCommand::NotebooksCheck => {
                 crate::native::notebooks::build_cli_check()
             }

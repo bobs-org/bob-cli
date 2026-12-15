@@ -1230,7 +1230,7 @@ fn under_dir(relative: &Path, dir: &Path) -> bool {
 
 /// `YYYY/YYYYMMDD.md` under a top-level four-digit directory with a
 /// valid calendar date.
-fn is_daily(relative: &Path) -> bool {
+pub(crate) fn is_daily(relative: &Path) -> bool {
     daily_date(relative).is_some()
 }
 
@@ -1269,13 +1269,13 @@ fn is_inbox_file(relative: &Path) -> bool {
 /// A bob period note (week, quarter, year, all time), or any other
 /// note whose frontmatter type is `[[day]]` (legacy monthly and zorg
 /// notes).
-fn is_period_note(stem: &str, is_day_type: bool) -> bool {
+pub(crate) fn is_period_note(stem: &str, is_day_type: bool) -> bool {
     PeriodId::parse(stem).is_ok() || is_day_type
 }
 
 /// The bank hub (`bank.md` at the vault root) or a bank month note
 /// (`bank/YYYY-MM.md`), named by the bank scan's own month parser.
-fn is_bank_note(relative: &Path) -> bool {
+pub(crate) fn is_bank_note(relative: &Path) -> bool {
     if relative == Path::new("bank.md") {
         return true;
     }

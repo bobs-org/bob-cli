@@ -147,6 +147,7 @@ mod saved_note;
 // Row-model contracts for bob-cli-q5.1.1 (row-model phase). Production
 // wiring (mutation planners, CLI, readers) lands in later phases of the
 // same child epic; tests are the only caller until then.
+pub(crate) mod snapshots;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod snooze;
 mod spinner;
@@ -338,6 +339,9 @@ pub(crate) enum NativeCommand {
     RecordsShow,
     RecordsTidy,
     RecordsUpdate,
+    SnapshotsCheck,
+    SnapshotsList,
+    SnapshotsShow,
     TmuxPomodoro,
     VaultSync,
     Walks,
@@ -475,6 +479,9 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::RecordsShow => records::cli::run_show(args),
         NativeCommand::RecordsTidy => records::tidy::run_tidy(args),
         NativeCommand::RecordsUpdate => records::cli::run_update(args),
+        NativeCommand::SnapshotsCheck => snapshots::run_check(args),
+        NativeCommand::SnapshotsList => snapshots::run_list(args),
+        NativeCommand::SnapshotsShow => snapshots::run_show(args),
         NativeCommand::ThemesColor => pomodoro_themes::run_color(args),
         NativeCommand::ThemesHide => pomodoro_themes::run_hide(args),
         NativeCommand::ThemesList => pomodoro_themes::run_list(args),

@@ -3,6 +3,8 @@
 
 use std::{fs, path::Path};
 
+use serde::Serialize;
+
 use super::{
     forward,
     layout::{is_staging, Layout},
@@ -10,7 +12,7 @@ use super::{
 };
 
 /// Kept versions that no current note claims, as the subject's history
-/// decides. Only the legacy prose store resolves subjects so far.
+/// decides.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Unresolved {
     pub(crate) unattached: Vec<String>,
@@ -151,6 +153,34 @@ pub(crate) fn append_doctor_rows(bob_dir: &Path, warnings: &mut Vec<String>) {
             Layout::Notes.root()
         ));
     }
+    let unresolved = notes
+        .versions
+        .as_deref()
+        .map(|versions| {
+            crate::native::snapshots::history::unresolved_notes(
+                bob_dir, versions,
+            )
+        })
+        .unwrap_or_default();
+    if !unresolved.unattached.is_empty() {
+        warnings.push(format!(
+            "{label}: {} unattached version(s): {}",
+            unresolved.unattached.len(),
+            unresolved.unattached.join(", ")
+        ));
+    }
+    if !unresolved.ambiguous.is_empty() {
+        warnings.push(format!(
+            "{label}: {} ambiguous version(s): {}",
+            unresolved.ambiguous.len(),
+            unresolved
+                .ambiguous
+                .iter()
+                .map(|(id, paths)| format!("{id} → {}", paths.join(" / ")))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
     push_staging(label, &notes.staging, warnings);
     if bob_dir.join(Layout::Notes.root()).exists() {
         push_rules(bob_dir, Layout::Notes, warnings);
@@ -190,4 +220,125 @@ pub(crate) fn missing_git_rules(bob_dir: &Path, layout: Layout) -> Vec<String> {
         .filter(|(file, rule)| !has_line(file, rule))
         .map(|(file, rule)| format!("missing vault {file} line `{rule}`"))
         .collect()
+}
+
+/// One problem `bob snapshots check` reports. Nothing is ever repaired.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Finding {
+    pub(crate) store: Layout,
+    /// `damaged`, `unattached`, `ambiguous`, `staging`, `missing-git-rule`,
+    /// or `unreadable`.
+    pub(crate) code: &'static str,
+    /// The version or staging folder, or the rule's file, vault-relative.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) path: Option<String>,
+    pub(crate) message: String,
+}
+
+impl Finding {
+    pub(crate) fn store_label(&self) -> &'static str {
+        self.store.doctor_label()
+    }
+}
+
+/// Every problem in both stores: damaged versions, versions no live note
+/// claims, interrupted publishes, and missing vault Git rules. A store's
+/// rules are checked once the store exists.
+pub(crate) fn findings(bob_dir: &Path) -> Vec<Finding> {
+    let mut findings = Vec::new();
+    for layout in Layout::ALL {
+        let health = inspect(bob_dir, layout);
+        let folder = |version: &KeptVersion| {
+            forward(
+                version
+                    .directory
+                    .strip_prefix(bob_dir)
+                    .unwrap_or(&version.directory),
+            )
+        };
+        let Some(versions) = health.versions.as_deref() else {
+            findings.push(Finding {
+                store: layout,
+                code: "unreadable",
+                path: Some(layout.root().to_string()),
+                message: format!("{} could not be read", layout.root()),
+            });
+            continue;
+        };
+        for version in health.damaged() {
+            findings.push(Finding {
+                store: layout,
+                code: "damaged",
+                path: Some(folder(version)),
+                message: version
+                    .damage
+                    .clone()
+                    .unwrap_or_else(|| "damaged".to_string()),
+            });
+        }
+        let unresolved = match layout {
+            Layout::Prose => {
+                crate::native::prose::snapshots::unresolved(bob_dir, versions)
+            }
+            Layout::Notes => {
+                crate::native::snapshots::history::unresolved_notes(
+                    bob_dir, versions,
+                )
+            }
+        };
+        let path_of = |id: &str| {
+            versions
+                .iter()
+                .find(|version| version.id == id)
+                .map(&folder)
+        };
+        for id in &unresolved.unattached {
+            findings.push(Finding {
+                store: layout,
+                code: "unattached",
+                path: path_of(id),
+                message: format!(
+                    "version {id} belongs to no live note: its note moved or was deleted and no single note has its created stamp"
+                ),
+            });
+        }
+        for (id, paths) in &unresolved.ambiguous {
+            findings.push(Finding {
+                store: layout,
+                code: "ambiguous",
+                path: path_of(id),
+                message: format!(
+                    "version {id} could belong to {}; they share its created stamp",
+                    paths.join(" / ")
+                ),
+            });
+        }
+        for staging in &health.staging {
+            findings.push(Finding {
+                store: layout,
+                code: "staging",
+                path: Some(staging.clone()),
+                message: "an interrupted keep left this half-published folder"
+                    .to_string(),
+            });
+        }
+        if bob_dir.join(layout.root()).exists() {
+            for (file, rule) in layout.git_rules() {
+                let present = fs::read_to_string(bob_dir.join(file)).is_ok_and(
+                    |contents| contents.lines().any(|line| line.trim() == rule),
+                );
+                if !present {
+                    findings.push(Finding {
+                        store: layout,
+                        code: "missing-git-rule",
+                        path: Some(file.to_string()),
+                        message: format!(
+                            "missing vault {file} line `{rule}`; versions stay on this host or change in Git until it is added"
+                        ),
+                    });
+                }
+            }
+        }
+    }
+    findings
 }

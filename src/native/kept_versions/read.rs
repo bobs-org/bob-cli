@@ -101,9 +101,6 @@ impl KeptVersion {
     }
 }
 
-// History across both layouts is derived by `bob snapshots` (bob-cli-z0.6);
-// until then tests are the only caller.
-
 /// Every version in both layouts, in capture order.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn read_all(bob_dir: &Path) -> Result<Vec<KeptVersion>, String> {

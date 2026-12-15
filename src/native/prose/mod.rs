@@ -47,6 +47,21 @@ pub(crate) use sections::{
     heading_identity, heading_label, heading_plain_identity, heading_words,
 };
 
+/// A note's word count exactly as the Prose Card shows it. `bob snapshots`
+/// measures prose, notebook, plain-note, and record versions with it.
+pub(crate) fn note_words(text: &str) -> usize {
+    outline::document_words(&scan::classify(text))
+}
+
+/// Resolve NOTE (a vault-relative path, route, or unique stem) to one vault
+/// Markdown note, as every `bob prose` command does.
+pub(crate) fn resolve_vault_note(
+    root: &std::path::Path,
+    note: &str,
+) -> Result<std::path::PathBuf, String> {
+    vault::resolve_note(root, note)
+}
+
 pub(crate) fn run(args: Vec<std::ffi::OsString>) -> i32 {
     cli::run(args)
 }

@@ -712,7 +712,16 @@ fn doctor_asks_for_the_notes_rules_only_once_the_store_exists() {
     .unwrap();
     assert!(notes_rules(&doctor(temp.path())).is_empty());
     assert!(missing_git_rules(temp.path(), Layout::Notes).is_empty());
-    // A healthy store adds no other rows.
+    // A healthy store adds no other rows once its note is in the vault;
+    // until then its version belongs to no live note.
+    assert!(
+        doctor(temp.path())
+            .iter()
+            .any(|row| row.starts_with("snapshots:")
+                && row.contains("unattached"))
+    );
+    fs::create_dir_all(temp.path().join("projects")).unwrap();
+    fs::write(temp.path().join("projects/sase_blog.md"), "# Blog\n").unwrap();
     assert!(doctor(temp.path())
         .iter()
         .all(|row| !row.starts_with("snapshots:")));

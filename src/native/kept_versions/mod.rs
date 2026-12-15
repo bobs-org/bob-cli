@@ -21,7 +21,9 @@ mod manifest;
 mod publish;
 mod read;
 
-pub(crate) use health::{append_doctor_rows, missing_git_rules, Unresolved};
+pub(crate) use health::{
+    append_doctor_rows, findings, missing_git_rules, Finding, Unresolved,
+};
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use layout::version_id;
 pub(crate) use layout::Layout;
@@ -39,7 +41,7 @@ pub(crate) use publish::publish_notes;
 pub(crate) use publish::{publish_prose, Published};
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use read::read_all;
-pub(crate) use read::{read_store, KeptVersion, TextState};
+pub(crate) use read::{read_store, KeptFile, KeptVersion, TextState};
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime};
 use sha2::{Digest, Sha256};

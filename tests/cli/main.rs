@@ -57,6 +57,7 @@ mod relations_rename;
 mod relations_reverse;
 mod run_env;
 mod settle_acceptance;
+mod snapshots;
 mod snooze;
 mod snooze_writer_audit;
 mod stats;

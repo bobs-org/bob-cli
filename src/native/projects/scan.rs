@@ -135,11 +135,11 @@ pub(super) fn parse_project_core(
             mark: task.mark,
             hide_tag_count: tag_spans(task.text, HIDE_TAG).len(),
             is_prj,
-            is_open_task: contains_task_tag(task.text) && task.status.is_open(),
+            is_open_task: is_counted_open_task(task.text, task.status),
             scheduled_field_count: scheduled_fields.len(),
             scheduled_date,
         });
-        if !contains_task_tag(task.text) || !task.status.is_open() {
+        if !is_counted_open_task(task.text, task.status) {
             continue;
         }
 
@@ -187,6 +187,35 @@ pub(super) fn parse_project_core(
         prj_flush_with_frontmatter,
         dash_candidates,
     })
+}
+
+/// Whether a task line counts toward a note's open tasks: an open
+/// checkbox carrying `#task`. The project scan and [`open_task_count`]
+/// share this one rule.
+fn is_counted_open_task(text: &str, status: TaskStatus) -> bool {
+    contains_task_tag(text) && status.is_open()
+}
+
+/// A note's open tasks, counted exactly as the project scan counts a
+/// project's (`bob projects` `open`, the Project Card's count): open
+/// `#task` checkboxes in the body, outside fenced code. Areas use the same
+/// count. A note without frontmatter is counted from its first line.
+pub(crate) fn open_task_count(contents: &str) -> usize {
+    let body_start_line = parse_frontmatter(contents)
+        .map(|frontmatter| frontmatter.body_start_line)
+        .unwrap_or(0);
+    let mut fence = None;
+    line_spans(contents)
+        .iter()
+        .filter(|span| span.line_number > body_start_line)
+        .filter(|span| {
+            let line = trim_cr(&contents[span.start..span.end]);
+            !markdown_fence_line(line, &mut fence)
+                && parse_task_line(line).is_some_and(|task| {
+                    is_counted_open_task(task.text, task.status)
+                })
+        })
+        .count()
 }
 
 pub(super) fn parse_project_schedule(

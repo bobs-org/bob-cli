@@ -1095,6 +1095,46 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        slots: &[("NOTE", "text"), ("note", "text")],
+        ..reads(
+            "snapshots-list",
+            &["snapshots", "list"],
+            "Snapshot history",
+            &["snapshots", "versions", "history", "reading copies", "kept"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        slots: &[
+            ("NOTE", "text"),
+            ("VERSION", "snapshot-version"),
+            ("note", "text"),
+            ("version", "snapshot-version"),
+            ("file", "text"),
+        ],
+        ..reads(
+            "snapshots-show",
+            &["snapshots", "show"],
+            "Show a kept version",
+            &["snapshots", "show", "version", "kept", "text"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
+        ..reads(
+            "snapshots-check",
+            &["snapshots", "check"],
+            "Check snapshot stores",
+            &["snapshots", "check", "doctor", "damaged", "health"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
         invalidates: &["tasks", "references", "gkeep", "stats"],
         network: true,
         ..syncs(

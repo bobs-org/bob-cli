@@ -122,6 +122,10 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob records tidy`](records.md#bob-records-tidy) | Remove empty `## Notes` sections from Record Notes |
 | [`bob records update`](records.md#bob-records-update) | Update one existing Record Note in place |
 | [`bob ref`](ref.md) | Find, list, read, rename, and plan references for today; sync Highlights PDFs into them |
+| [`bob snapshots`](snapshots.md) | List, show, and check a note's kept versions and reading copies |
+| [`bob snapshots check`](snapshots.md#bob-snapshots-check) | Check the snapshot stores for damage and leftovers |
+| [`bob snapshots list`](snapshots.md#bob-snapshots-list) | List kept versions and their reading copies (default) |
+| [`bob snapshots show`](snapshots.md#bob-snapshots-show) | Print one kept version's exact bytes |
 | [`bob tick`](tick.md) | Run Bob's due background work in order: snooze, gcal, gmail, gkeep, refs, projects, tasks |
 | [`bob vault-sync`](vault-sync.md) | Reconcile the vault through Git (default: run) or show status |
 
@@ -223,6 +227,7 @@ Vault:
   records      List, inspect, check, create, update, and tidy Record Notes
   ref          Find, list, read, rename, and plan references for today; sync
                Highlights PDFs into them
+  snapshots    List, show, and check a note's kept versions and reading copies
   tick         Run Bob's due background work in order: snooze, gcal, gmail,
                gkeep, refs, projects, tasks
   vault-sync   Reconcile the vault through Git (default: run) or show status

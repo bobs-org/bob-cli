@@ -2385,7 +2385,7 @@ fn route_and_fragment(uri: &str) -> Option<(String, Option<String>)> {
 use chrono::Datelike;
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(crate) mod tests {
     use std::{fs, path::PathBuf};
 
     use super::*;
@@ -2417,7 +2417,7 @@ pub(super) mod tests {
             .to_string()
     }
 
-    pub(in crate::native::highlights_ref::note_snapshot) fn record(
+    pub(crate) fn record(
         title: &str,
         section: &str,
         status: Option<&str>,
@@ -5073,8 +5073,7 @@ pub(super) mod tests {
     }
 
     /// The nested fixture with its stored parent and leaf track pages.
-    pub(in crate::native::highlights_ref::note_snapshot) fn nested_track_files(
-    ) -> Vec<(String, String)> {
+    pub(crate) fn nested_track_files() -> Vec<(String, String)> {
         let mut files = nested_files();
         files.push((
             "eat/tracks/section/what.md".to_string(),

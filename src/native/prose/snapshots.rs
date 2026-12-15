@@ -5,12 +5,11 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File},
-    io::{BufRead, BufReader},
+    fs,
     path::{Path, PathBuf},
 };
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::native::kept_versions::{
     self, parse_timestamp, time_key, KeptVersion, Layout, Unresolved,
@@ -20,8 +19,11 @@ pub(crate) use crate::native::kept_versions::{
     ProseManifest as SnapshotManifest, Published, SnapshotMode,
     StoreLock as SnapshotLock, TextState,
 };
-
-const SOURCE_STORE_ROOT: &str = ".bob/ref-sources/";
+pub(crate) use crate::native::snapshots::readings::note_created;
+use crate::native::snapshots::readings::{
+    self as reading_copies, normalize_route as normalize_note_route,
+    read_catalog, JoinVersion, ReadingCopy, SOURCE_STORE_ROOT,
+};
 
 /// Why a kept version that was sent to print has no reading copy here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -99,14 +101,6 @@ pub(crate) struct SnapshotData {
 pub(crate) struct SnapshotHistory {
     pub(crate) note: String,
     pub(crate) versions: Vec<SnapshotVersion>,
-}
-
-#[derive(Debug, Clone)]
-struct ReadingCopy {
-    path: String,
-    source_note: Option<String>,
-    sha256: Option<String>,
-    captured: String,
 }
 
 #[derive(Debug, Clone)]
@@ -203,9 +197,17 @@ pub(crate) fn publish(
 pub(crate) fn histories(
     bob_dir: &Path,
 ) -> Result<Vec<SnapshotHistory>, String> {
+    histories_from(bob_dir, &reading_copies::scan(bob_dir))
+}
+
+/// [`histories`] over reading copies the caller already scanned, so
+/// `bob snapshots` reads the ref directory once for every kind.
+pub(crate) fn histories_from(
+    bob_dir: &Path,
+    readings: &[ReadingCopy],
+) -> Result<Vec<SnapshotHistory>, String> {
     let notes = current_prose_notes(bob_dir)?;
     let stored = scan_stored_versions(bob_dir)?;
-    let readings = scan_reading_copies(bob_dir);
     let mut by_note: BTreeMap<String, Vec<StoredVersion>> = BTreeMap::new();
     let mut unresolved = Vec::new();
     for version in stored {
@@ -361,10 +363,18 @@ fn scan_current(
     bob_dir: &Path,
     current: CurrentNote,
 ) -> Result<NoteScan, String> {
+    scan_current_with(bob_dir, current, reading_copies::scan(bob_dir))
+}
+
+fn scan_current_with(
+    bob_dir: &Path,
+    current: CurrentNote,
+    readings: Vec<ReadingCopy>,
+) -> Result<NoteScan, String> {
     let stored =
         versions_of_note(bob_dir, &current, scan_stored_versions(bob_dir)?)?;
     let aliases = note_aliases(&current.path, &stored);
-    let readings = scan_reading_copies(bob_dir)
+    let readings = readings
         .into_iter()
         .filter(|reading| {
             aliases
@@ -434,6 +444,30 @@ fn versions_of_note(
     Ok(mine)
 }
 
+/// [`history_for_note`] over reading copies the caller already scanned.
+pub(crate) fn history_for_note_from(
+    bob_dir: &Path,
+    note_path: &Path,
+    note_text: &str,
+    readings: &[ReadingCopy],
+) -> Result<SnapshotHistory, String> {
+    if !super::post_outline::is_prose_note(note_path, note_text) {
+        return Err(format!("{} is not a prose note", note_path.display()));
+    }
+    let scan = scan_current_with(
+        bob_dir,
+        CurrentNote {
+            path: forward(note_path),
+            created: note_created(note_text),
+        },
+        readings.to_vec(),
+    )?;
+    Ok(SnapshotHistory {
+        versions: with_pending(bob_dir, scan.rows()),
+        note: scan.note,
+    })
+}
+
 pub(crate) fn history_for_note(
     bob_dir: &Path,
     note_path: &Path,
@@ -484,7 +518,7 @@ pub(crate) fn pending_reading(
 /// queue is small and its PDFs name their source-store entries, so it is
 /// searched instead of the store. A queued PDF that a later print replaced
 /// no longer matches its entry's digest.
-fn is_queued(bob_dir: &Path, source_note_sha256: &str) -> bool {
+pub(crate) fn is_queued(bob_dir: &Path, source_note_sha256: &str) -> bool {
     let queue =
         crate::native::highlights_ref::Config::for_vault(bob_dir).xlib_dir;
     let directories = |path: &Path| -> Vec<PathBuf> {
@@ -528,34 +562,6 @@ fn is_queued(bob_dir: &Path, source_note_sha256: &str) -> bool {
                 })
         })
     })
-}
-
-/// The few fields of a reference's `code.json` that say which text it
-/// printed. The rest of the catalog is skipped, not decoded: a prose plan
-/// reads one of these for every printed note in the vault.
-#[derive(Deserialize)]
-struct ReadingCatalog {
-    version: u32,
-    captured_at: String,
-    source: ReadingCatalogSource,
-    pdf: ReadingCatalogPdf,
-}
-
-#[derive(Deserialize)]
-struct ReadingCatalogPdf {
-    sha256: String,
-}
-
-#[derive(Deserialize)]
-struct ReadingCatalogSource {
-    #[serde(default)]
-    source_note: Option<String>,
-    #[serde(default)]
-    source_note_sha256: Option<String>,
-}
-
-fn read_catalog(path: &Path) -> Option<ReadingCatalog> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
 /// The row a freshly published manifest reads back as.
@@ -754,163 +760,25 @@ impl StoredVersion {
     }
 }
 
-/// Fewer reference notes than this are read on the calling thread.
-const PARALLEL_READING_THRESHOLD: usize = 64;
-
-fn scan_reading_copies(bob_dir: &Path) -> Vec<ReadingCopy> {
-    let ref_dir = crate::native::ref_library::configured_ref_dir(bob_dir);
-    let mut paths = Vec::new();
-    walk_markdown(&ref_dir, &mut paths);
-    let read = |paths: &[PathBuf]| {
-        paths
-            .iter()
-            .filter_map(|path| read_reading_copy(bob_dir, path))
-            .collect::<Vec<_>>()
-    };
-    let mut readings = if paths.len() < PARALLEL_READING_THRESHOLD {
-        read(&paths)
-    } else {
-        let workers = crate::native::worker_threads::available(1).clamp(1, 8);
-        std::thread::scope(|scope| {
-            let handles = paths
-                .chunks(paths.len().div_ceil(workers))
-                .map(|chunk| scope.spawn(move || read(chunk)))
-                .collect::<Vec<_>>();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().expect("reading copy worker"))
-                .collect()
-        })
-    };
-    readings.sort_by(|left, right| {
-        time_key(&left.captured)
-            .cmp(&time_key(&right.captured))
-            .then_with(|| left.path.cmp(&right.path))
-    });
-    readings
-}
-
-/// The reading copy a reference note describes, or `None` when the note was
-/// not printed from a vault note.
-fn read_reading_copy(bob_dir: &Path, path: &Path) -> Option<ReadingCopy> {
-    let header = read_frontmatter_text(path)?;
-    // Most references are web pages and papers. Only a header with one of
-    // these keys can name a source note, so the others skip the YAML parser.
-    if !header.contains("source_note") && !header.contains("source_markdown") {
-        return None;
-    }
-    let front = parse_frontmatter(&header)?;
-    let note_from_front = mapping_text(&front, "source_note");
-    let pointer = mapping_text(&front, "source_markdown");
-    let created = mapping_text(&front, "created")
-        .or_else(|| mapping_text(&front, "captured"));
-    let catalog = pointer
-        .as_deref()
-        .filter(|pointer| {
-            pointer.starts_with(SOURCE_STORE_ROOT) && !pointer.contains("..")
-        })
-        .and_then(|pointer| {
-            read_catalog(&bob_dir.join(pointer).with_file_name("code.json"))
-        })
-        .filter(|catalog| {
-            catalog.version == 1
-                && catalog
-                    .source
-                    .source_note_sha256
-                    .as_deref()
-                    .is_some_and(valid_sha256)
-        });
-    let source_note = catalog
-        .as_ref()
-        .and_then(|catalog| catalog.source.source_note.clone())
-        .or(note_from_front)?;
-    Some(ReadingCopy {
-        path: path
-            .strip_prefix(bob_dir)
-            .map(forward)
-            .unwrap_or_else(|_| forward(path)),
-        source_note: Some(source_note),
-        sha256: catalog
-            .as_ref()
-            .and_then(|catalog| catalog.source.source_note_sha256.clone()),
-        captured: catalog
-            .map(|catalog| catalog.captured_at)
-            .or(created)
-            .unwrap_or_default(),
-    })
-}
-
-fn walk_markdown(directory: &Path, paths: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(directory) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if kind.is_dir() {
-            if !crate::native::is_always_excluded_note_directory_name(
-                &entry.file_name(),
-            ) {
-                walk_markdown(&path, paths);
-            }
-        } else if kind.is_file()
-            && path.extension().is_some_and(|ext| ext == "md")
-        {
-            paths.push(path);
-        }
-    }
-}
-
 fn combine_history(
     mut versions: Vec<StoredVersion>,
     readings: Vec<ReadingCopy>,
 ) -> Vec<SnapshotVersion> {
     versions.sort_by(|left, right| row_order(&left.row, &right.row));
+    let joined = versions
+        .iter()
+        .map(|version| JoinVersion {
+            id: &version.row.id,
+            captured: &version.row.captured,
+            digest: (version.row.is_snapshot
+                && version.row.text == TextState::Kept)
+                .then_some(version.row.sha256.as_deref())
+                .flatten(),
+        })
+        .collect::<Vec<_>>();
+    let attached = reading_copies::attach(&joined, &readings);
     let mut unattached = Vec::new();
-    for reading in &readings {
-        if reading.sha256.is_none() || reading.source_note.is_none() {
-            unattached.push(reading.clone());
-            continue;
-        }
-        let hash = reading.sha256.as_deref().unwrap_or_default();
-        let candidates = versions
-            .iter()
-            .enumerate()
-            .filter(|(_, version)| {
-                version.row.is_snapshot
-                    && version.row.sha256.as_deref() == Some(hash)
-                    && version.row.text == TextState::Kept
-            })
-            .map(|(index, version)| (index, &version.row))
-            .collect::<Vec<_>>();
-        let reading_time = time_key(&reading.captured);
-        let preceding = candidates
-            .iter()
-            .filter(|(_, version)| time_key(&version.captured) <= reading_time)
-            .max_by(|(_, left), (_, right)| row_order(left, right))
-            .map(|(index, _)| *index);
-        let attached_index = preceding.or_else(|| {
-            let next = candidates
-                .iter()
-                .filter(|(_, version)| {
-                    time_key(&version.captured) > reading_time
-                })
-                .min_by(|(_, left), (_, right)| row_order(left, right))
-                .map(|(index, _)| *index)?;
-            let next_time = time_key(&versions[next].row.captured);
-            let intervening_version = versions.iter().any(|version| {
-                version.row.is_snapshot
-                    && time_key(&version.row.captured) > reading_time
-                    && time_key(&version.row.captured) < next_time
-            }) || readings.iter().any(|other| {
-                other.path != reading.path
-                    && time_key(&other.captured) > reading_time
-                    && time_key(&other.captured) < next_time
-            });
-            (!intervening_version).then_some(next)
-        });
+    for (reading, attached_index) in readings.iter().zip(attached) {
         if let Some(index) = attached_index {
             versions[index].row.readings.push(SnapshotReading {
                 path: reading.path.clone(),
@@ -979,19 +847,6 @@ fn note_aliases(note: &str, versions: &[StoredVersion]) -> BTreeSet<String> {
     aliases
 }
 
-fn normalize_note_route(route: &str) -> String {
-    route
-        .trim()
-        .trim_start_matches("[[")
-        .trim_end_matches("]]")
-        .split('|')
-        .next()
-        .unwrap_or(route)
-        .trim()
-        .trim_end_matches(".md")
-        .replace('\\', "/")
-}
-
 fn row_order(
     left: &SnapshotVersion,
     right: &SnapshotVersion,
@@ -999,82 +854,6 @@ fn row_order(
     time_key(&left.captured)
         .cmp(&time_key(&right.captured))
         .then_with(|| left.id.cmp(&right.id))
-}
-
-pub(crate) fn note_created(text: &str) -> Option<String> {
-    mapping_text(&yaml_frontmatter(text)?, "created")
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-}
-
-fn mapping_text(mapping: &serde_yaml::Mapping, key: &str) -> Option<String> {
-    mapping
-        .get(serde_yaml::Value::String(key.to_string()))
-        .and_then(yaml_scalar)
-}
-
-/// The YAML between a note's opening and closing fences. Reads no further.
-fn read_frontmatter_text(path: &Path) -> Option<String> {
-    let mut reader = BufReader::new(File::open(path).ok()?);
-    let mut line = String::new();
-    reader.read_line(&mut line).ok()?;
-    if line.trim_start_matches('\u{feff}').trim() != "---" {
-        return None;
-    }
-    let mut body = String::new();
-    loop {
-        line.clear();
-        if reader.read_line(&mut line).ok()? == 0 {
-            return None;
-        }
-        if matches!(line.trim(), "---" | "...") {
-            return Some(body);
-        }
-        body.push_str(&line);
-    }
-}
-
-fn parse_frontmatter(body: &str) -> Option<serde_yaml::Mapping> {
-    serde_yaml::from_str::<serde_yaml::Value>(body)
-        .ok()?
-        .as_mapping()
-        .cloned()
-}
-
-fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn yaml_frontmatter(text: &str) -> Option<serde_yaml::Mapping> {
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let mut lines = text.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
-    }
-    let mut body = String::new();
-    for line in lines {
-        if matches!(line.trim(), "---" | "...") {
-            return serde_yaml::from_str::<serde_yaml::Value>(&body)
-                .ok()?
-                .as_mapping()
-                .cloned();
-        }
-        body.push_str(line);
-        body.push('\n');
-    }
-    None
-}
-
-fn yaml_scalar(value: &serde_yaml::Value) -> Option<String> {
-    match value {
-        serde_yaml::Value::String(value) => Some(value.clone()),
-        serde_yaml::Value::Number(value) => Some(value.to_string()),
-        serde_yaml::Value::Sequence(values) if values.len() == 1 => {
-            yaml_scalar(&values[0]).map(|value| format!("[[{value}]]"))
-        }
-        serde_yaml::Value::Tagged(value) => yaml_scalar(&value.value),
-        _ => None,
-    }
 }
 
 fn forward(path: &Path) -> String {
@@ -1168,6 +947,7 @@ mod tests {
             source_note: Some("post".to_string()),
             sha256: Some(sha256_hex(a)),
             captured: "2026-12-13T10:30-0400".to_string(),
+            ..ReadingCopy::default()
         };
         let first = combine_history(
             vec![
@@ -1206,6 +986,7 @@ mod tests {
             source_note: Some("post".to_string()),
             sha256: Some(sha256_hex(text)),
             captured: "2026-12-13T09:00-0400".to_string(),
+            ..ReadingCopy::default()
         };
         let attached = combine_history(
             vec![stored_from_manifest(&future, text)],
@@ -1232,6 +1013,7 @@ mod tests {
             source_note: Some("post".to_string()),
             sha256: Some(sha256_hex(b"middle")),
             captured: "2026-12-13T09:30-0400".to_string(),
+            ..ReadingCopy::default()
         };
         let detached = combine_history(
             vec![stored_from_manifest(&future, text)],
