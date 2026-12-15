@@ -536,6 +536,10 @@ bob prose diff sase_blog_contents v1 v3
 cat draft.md | bob prose diff sase_blog_contents v2 -s
 ```
 
+[`bob snapshots diff`](snapshots.md#comparing-versions) runs this engine for a prose
+note with identical human output, and compares every other eligible note kind its own
+way.
+
 ### Recovering old reading copies
 
 `bob prose snapshot NOTE -r` finds reading copies marked `text not kept`, walks the

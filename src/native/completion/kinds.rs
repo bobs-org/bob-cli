@@ -327,6 +327,21 @@ const TABLE: &[Entry] = &[
         kind: Kind::RecordType,
     },
     Entry {
+        path: &["snapshots", "diff"],
+        arg: "from",
+        kind: Kind::SnapshotVersion,
+    },
+    Entry {
+        path: &["snapshots", "diff"],
+        arg: "note",
+        kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["snapshots", "diff"],
+        arg: "to",
+        kind: Kind::SnapshotVersion,
+    },
+    Entry {
         path: &["snapshots", "list"],
         arg: "note",
         kind: Kind::VaultNote,

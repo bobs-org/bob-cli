@@ -26,23 +26,23 @@ use crate::native::{
     prose::snapshots::PendingReading,
 };
 
-const INNER: &str = "eat/tracks/section/what/macros/inner";
-const WHAT: &str = "eat/tracks/section/what";
+pub(super) const INNER: &str = "eat/tracks/section/what/macros/inner";
+pub(super) const WHAT: &str = "eat/tracks/section/what";
 
 /// A scratch vault: its own directory, never the live one.
-struct Vault {
+pub(super) struct Vault {
     _temp: tempfile::TempDir,
-    root: PathBuf,
+    pub(super) root: PathBuf,
 }
 
 impl Vault {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         Self { _temp: temp, root }
     }
 
-    fn album() -> Self {
+    pub(super) fn album() -> Self {
         let vault = Self::new();
         for (path, text) in nested_track_files() {
             vault.write(&path, &text);
@@ -50,13 +50,13 @@ impl Vault {
         vault
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let path = self.root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn eligible(&self, note: &str) -> Eligible {
+    pub(super) fn eligible(&self, note: &str) -> Eligible {
         eligibility::resolve(&self.root, note).unwrap()
     }
 
@@ -66,7 +66,7 @@ impl Vault {
 
     /// Keep NOTE's live source set the way `bob snapshots keep` will, and
     /// return the version id and digest.
-    fn keep(
+    pub(super) fn keep(
         &self,
         note: &str,
         captured: &str,
@@ -130,7 +130,7 @@ impl Vault {
 
     /// A reading copy of TARGET, printed from the version with DIGEST.
     /// Without a digest it is a print from before the catalog.
-    fn reading(
+    pub(super) fn reading(
         &self,
         name: &str,
         target: &str,

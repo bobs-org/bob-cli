@@ -117,7 +117,7 @@ pub(crate) fn run_check(args: Vec<OsString>) -> i32 {
     parse(build_cli_check(), args).map_or_else(|code| code, |m| check(&m))
 }
 
-fn parse(
+pub(super) fn parse(
     mut command: ClapCommand,
     args: Vec<OsString>,
 ) -> Result<ArgMatches, i32> {
@@ -536,18 +536,18 @@ fn check(matches: &ArgMatches) -> i32 {
     code
 }
 
-fn print_json<T: Serialize>(value: &T) {
+pub(super) fn print_json<T: Serialize>(value: &T) {
     match serde_json::to_string(value) {
         Ok(text) => println!("{text}"),
         Err(error) => eprintln!("{COMMAND_NAME}: serialize JSON: {error}"),
     }
 }
 
-fn is_json(matches: &ArgMatches) -> bool {
+pub(super) fn is_json(matches: &ArgMatches) -> bool {
     matches.get_one::<String>("format").map(String::as_str) == Some("json")
 }
 
-fn vault_from(matches: &ArgMatches) -> PathBuf {
+pub(super) fn vault_from(matches: &ArgMatches) -> PathBuf {
     matches
         .get_one::<OsString>("bob-dir")
         .map(PathBuf::from)
@@ -555,7 +555,7 @@ fn vault_from(matches: &ArgMatches) -> PathBuf {
         .unwrap_or_else(bob_env::bob_dir)
 }
 
-fn bob_dir_arg() -> Arg {
+pub(super) fn bob_dir_arg() -> Arg {
     Arg::new("bob-dir")
         .short('b')
         .long("bob-dir")
@@ -564,7 +564,7 @@ fn bob_dir_arg() -> Arg {
         .help("Bob vault root; defaults to BOB_DIR or ~/bob")
 }
 
-fn format_arg() -> Arg {
+pub(super) fn format_arg() -> Arg {
     Arg::new("format")
         .short('f')
         .long("format")
@@ -574,7 +574,7 @@ fn format_arg() -> Arg {
         .help("Output format: human or json")
 }
 
-fn help_arg() -> Arg {
+pub(super) fn help_arg() -> Arg {
     Arg::new("help")
         .short('h')
         .long("help")
@@ -582,14 +582,14 @@ fn help_arg() -> Arg {
         .help("Show help")
 }
 
-fn note_arg() -> Arg {
+pub(super) fn note_arg() -> Arg {
     Arg::new("note")
         .value_name("NOTE")
         .value_parser(NonEmptyStringValueParser::new())
         .value_hint(clap::ValueHint::Other)
 }
 
-fn print_clap_error(error: clap::Error) -> i32 {
+pub(super) fn print_clap_error(error: clap::Error) -> i32 {
     let code = error.exit_code();
     if let Err(print_error) = error.print()
         && print_error.kind() != io::ErrorKind::BrokenPipe

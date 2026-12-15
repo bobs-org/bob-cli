@@ -1095,6 +1095,25 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        slots: &[
+            ("NOTE", "text"),
+            ("FROM", "snapshot-version"),
+            ("TO", "snapshot-version"),
+            ("note", "text"),
+            ("from", "snapshot-version"),
+            ("to", "snapshot-version"),
+        ],
+        ..reads(
+            "snapshots-diff",
+            &["snapshots", "diff"],
+            "Compare snapshot versions",
+            &["snapshots", "diff", "compare", "changes", "versions"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
         slots: &[("NOTE", "text"), ("note", "text")],
         ..reads(
             "snapshots-list",

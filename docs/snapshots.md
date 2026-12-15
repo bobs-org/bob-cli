@@ -7,9 +7,9 @@ kind. `bob snapshots` reads that history: one list per **subject**, its kept
 **versions**, and the **reading copies** printed from them.
 
 This page grows with the epic. It covers eligibility, history, live drift, and the
-read-only commands `bob snapshots list`, `show`, and `check`. Keeping a version from
-the CLI is `bob prose snapshot` for prose notes today; the shared `bob snapshots keep`
-writer and version comparison come later.
+read-only commands `bob snapshots list`, `show`, `diff`, and `check`. Keeping a version
+from the CLI is `bob prose snapshot` for prose notes today; the shared
+`bob snapshots keep` writer comes later.
 
 ## Subject, version, reading copy
 
@@ -32,16 +32,16 @@ writer and version comparison come later.
 
 NOTE is a vault-relative path, a route, or a unique stem.
 
-| Kind                      | Subject → target   | Measure                     |
-| ------------------------- | ------------------ | --------------------------- |
-| Prose                     | note → note        | words (the Prose Card's)    |
-| Album                     | album → album      | records                     |
-| Track page                | album → track page | records                     |
-| Record                    | album → record     | records                     |
-| Project, terminal project | note → note        | open tasks (the Project Card's) |
-| Area                      | note → note        | open tasks                  |
-| Notebook                  | note → note        | words                       |
-| Ordinary untyped note     | note → note        | words                       |
+| Kind                      | Subject → target   | Measure                         | `diff` engine                       |
+| ------------------------- | ------------------ | ------------------------------- | ----------------------------------- |
+| Prose                     | note → note        | words (the Prose Card's)        | `prose`: the `bob prose diff` engine |
+| Album                     | album → album      | records                         | `records`                           |
+| Track page                | album → track page | records                         | `records`, filtered to the track    |
+| Record                    | album → record     | records                         | `records`, filtered to the record   |
+| Project, terminal project | note → note        | open tasks (the Project Card's) | `text`: labelled line diff          |
+| Area                      | note → note        | open tasks                      | `text`: labelled line diff          |
+| Notebook                  | note → note        | words                           | `words`                             |
+| Ordinary untyped note     | note → note        | words                           | `words`                             |
 
 A version's measure is its subject's: an album version counts its records whichever
 page you named. A record or track page whose album does not resolve is an ordinary
@@ -141,6 +141,7 @@ shows, with the same ids, ordinals, capture times, and reading copies.
 | `bob snapshots`                          | List every subject with history (bare runs `list`).                          |
 | `bob snapshots list [NOTE]`              | One subject's history and live drift; without NOTE, every subject.           |
 | `bob snapshots show NOTE VERSION [-F PATH]` | Print one kept version's exact bytes.                                      |
+| `bob snapshots diff NOTE [FROM] [TO]`    | Compare two versions, or one with the live note, the way the kind reads best. |
 | `bob snapshots check`                    | Report damage, unattached versions, interrupted keeps, and missing Git rules. |
 
 Every command is read-only.
@@ -152,6 +153,9 @@ bob snapshots list sase_blog_zettel/tracks/section/close   # the album's history
 bob snapshots list -f json                                 # snapshots_v1 JSON
 bob snapshots show sase_blog_contents v2 > draft.md        # exact kept bytes
 bob snapshots show sase_blog_zettel v3 -F sase_blog_zettel/monorepo_tools_are_trending.md
+bob snapshots diff sase_blog_contents                      # latest version → live note
+bob snapshots diff sase_blog_zettel v1 v3                  # record-level album changes
+bob snapshots diff sase_blog_zettel/tracks/section/close   # only what Close prints
 bob snapshots check -f json
 ```
 
@@ -162,6 +166,51 @@ VERSION is `vN`, `latest` (the newest version whose bytes verified), or the stab
 subject note. `-F PATH` names any other kept file, such as an album record or an
 embedded note. Bytes come only from the kept version, verified against its manifest;
 they are never rebuilt from live files or a PDF.
+
+### Comparing versions
+
+`bob snapshots diff NOTE [FROM] [TO]` compares two texts of NOTE's subject. FROM is a
+kept version and defaults to `latest`; TO is another kept version or, by default, the
+live note. Both accept `vN`, `latest`, or a stable id. `-s/--stdin` makes TO the text on
+stdin instead of the saved note (an editor's unsaved buffer); it works for single-file
+subjects only and conflicts with TO.
+
+Each kind has one engine:
+
+- **`prose`** — the `bob prose diff` engine: a word diff grouped by section, where
+  section identity uses heading words, so bob's own numbering is never a change, and a
+  moved, renamed, or split section stays one section. The human output is byte for
+  byte the output of `bob prose diff`.
+- **`words`** — ordinary notes, notebooks, and records that print on their own: the
+  same section engine with headings left as written (nothing is numbered), and the
+  frontmatter as a leading `Properties` section, so a changed field is a change.
+- **`text`** — projects and areas: a line diff in unified hunks with three lines of
+  context, headed `Text diff · archived tasks appear as removed`. A task that was
+  closed and archived out of the note reads as removed even though nothing was lost.
+- **`records`** — the album family: a record-level summary in edition order. Records
+  pair by path, the way history counts member changes: the same path with new bytes is
+  `edited`, the same bytes at a new path `moved`, and anything else `added` or
+  `removed`. Rows follow TO's edition order; removed records come last, in FROM's
+  order. Each edited record expands into its word diff (the `words` engine), and an
+  edited album note is compared first.
+
+A track page or record NOTE compares only its print target's content set — the album
+note plus the records in the target's scope, from each side's own track model — so a
+`diff` of Close shows exactly what made `list` say Close changed, and nothing an
+unrelated record did. Every other file the version kept (an embedded note, an album's
+story note) is compared by path; TO's copy of each is read again at its path, and one
+that is gone is `removed`. A track or record comparison leaves them out, as its drift
+does.
+
+Human output starts with `<subject> <FROM> → <TO>`, then the engine's comparison.
+Insertions are `**bold**` and green, deletions `~~struck~~` and red, so the change reads
+without color too. Unchanged prose and word sections fold into one `Unchanged:` line,
+and unchanged records into the summary line's count. Other kept files that changed
+follow under `Other kept files`.
+
+A version without verified text — damaged, or a `text not kept` row — is refused with
+`text-unavailable`; its text is never rebuilt from live files or a PDF. The command is
+read-only.
 
 ### `check`
 
@@ -185,6 +234,7 @@ Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 | ------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------------ |
 | `list`  | history listed    | —                    | unknown or refused NOTE, or a store could not be read                                      |
 | `show`  | bytes written     | —                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, or a file not kept       |
+| `diff`  | comparison printed | —                   | unknown or refused NOTE, unknown VERSION, damaged or unkept text, `--stdin` on an album, or usage error |
 | `check` | no findings       | at least one finding | usage error                                                                                |
 
 ## JSON
@@ -195,7 +245,7 @@ Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 {
   "schema_version": 1,
   "command": "snapshots.list",
-  "capabilities": ["snapshots_v1"],
+  "capabilities": ["snapshots_v1", "snapshot_diff_v1"],
   "note": "sase_blog_zettel/tracks/section/close.md",
   "target": "sase_blog_zettel/tracks/section/close",
   "subjects": [
@@ -242,8 +292,8 @@ Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 ```
 
 - `note` and `target` appear only with NOTE: the page named and its route.
-- `capabilities` lists `snapshots_v1` now; `snapshot_write_v1` and `snapshot_diff_v1`
-  join it when those commands ship. Clients gate on them.
+- `capabilities` lists `snapshots_v1` and `snapshot_diff_v1` now; `snapshot_write_v1`
+  joins them when `keep` ships. Clients gate on them.
 - `kind` is `prose`, `album`, `project`, `area`, `notebook`, or `note`.
 - A version row has `id`, `ordinal`, `captured`, and `text` (`kept`, `damaged`, or
   `not_kept`). `label`, `mode` (`reading` or `markdown_only`), `store` (`prose` or
@@ -260,3 +310,90 @@ Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 
 `bob snapshots check -f json` prints
 `{"schema_version": 1, "command": "snapshots.check", "ok": …, "findings": [{"store", "code", "path", "message"}]}`.
+
+### `snapshot_diff_v1`
+
+`bob snapshots diff NOTE [FROM] [TO] -f json` prints one object. Every engine shares the
+envelope; `engine` names which fields follow.
+
+```json
+{
+  "schema_version": 1,
+  "command": "snapshots.diff",
+  "capabilities": ["snapshots_v1", "snapshot_diff_v1"],
+  "subject": "sase_blog_zettel.md",
+  "kind": "album",
+  "note": "sase_blog_zettel/tracks/section/close.md",
+  "target": "sase_blog_zettel/tracks/section/close",
+  "from": {
+    "kind": "version",
+    "id": "2026-12-13_2012--1f0c9b2e7d41",
+    "ordinal": 6,
+    "captured": "2026-12-13T20:12:00-05:00",
+    "label": "before the cut"
+  },
+  "to": {"kind": "live"},
+  "changed": true,
+  "engine": "records",
+  "scope": "track",
+  "summary": {"from": 9, "to": 9, "added": 0, "edited": 1, "moved": 0, "removed": 0, "unchanged": 8},
+  "album": {"path": "sase_blog_zettel.md", "title": "SASE Blog Zettel", "state": "unchanged"},
+  "records": [
+    {
+      "state": "edited",
+      "path": "sase_blog_zettel/close_the_loop.md",
+      "title": "Close the loop",
+      "group": ["Section", "Close"],
+      "words": {"inserted": 4, "deleted": 1},
+      "sections": [
+        {
+          "state": "changed",
+          "title": "Opening",
+          "words": {"from": 40, "to": 43, "inserted": 4, "deleted": 1, "equal": 39},
+          "from_index": 0,
+          "to_index": 0,
+          "runs": [
+            {"tag": "equal", "text": "Every loop "},
+            {"tag": "delete", "text": "ends"},
+            {"tag": "insert", "text": "closes with one shipped change"},
+            {"tag": "equal", "text": ".\n"}
+          ]
+        }
+      ]
+    },
+    {"state": "unchanged", "path": "sase_blog_zettel/ship_it.md", "title": "Ship it", "group": ["Section", "Close"]}
+  ]
+}
+```
+
+- `subject` is the note that owns the history; `note` and `target` are the page NOTE
+  named and its route. `kind` is as in `snapshots_v1`.
+- `from` and `to` have `kind` (`version`, `live`, or `stdin`); a version side adds `id`,
+  `ordinal`, `captured`, and `label` when it has one.
+- `changed` is true when the compared bytes differ: the subject, an in-scope record, or
+  another kept file. A whitespace-only edit is a change with no changed words.
+- `engine: "prose"` and `engine: "words"` add `sections[]` and `unchanged[]` in the
+  `prose_diff_v1` shape (see [Prose](prose.md)): each section has `state` (`unchanged`,
+  `changed`, `added`, `deleted`, `moved`, `renamed`, or `split`), `title`, `words`
+  (`from`, `to`, `inserted`, `deleted`, `equal`), and `runs[]` of `{tag, text}` with
+  `tag` = `equal`, `insert`, or `delete`. The `words` engine's frontmatter section is
+  titled `Properties`.
+- `engine: "text"` adds `label`, `lines` (`from`, `to`, `inserted`, `deleted`), and
+  `hunks[]`: `from_start`, `from_count`, `to_start`, `to_count` (1-based, as `diff -u`
+  numbers them) and `lines[]` of `{tag, text}` without line endings.
+- `engine: "records"` adds `scope` (`album`, `track`, or `record`), `summary` (record
+  counts `from` and `to` in scope, and how many were `added`, `edited`, `moved`,
+  `removed`, and `unchanged`), `album` (`path`, `title`, `state` = `edited` or
+  `unchanged`, and an edited note's `sections`), and `records[]`. A record has `state`
+  (`added`, `edited`, `moved`, `removed`, or `unchanged`), `path` (FROM's for a removed
+  record), `from_path` (a moved record's old path), `title`, `group` (its group labels,
+  outline root first), and on an edited record `words` (`inserted`, `deleted`) and
+  `sections` from the `words` engine.
+- `files[]` lists every other kept file when there are any and the comparison is not
+  scoped to a track or record: `path`, `role` (`embed` or `story`), `state` (`added`,
+  `edited`, `removed`, or `unchanged`), and an edited file's `sections`.
+- On failure, exit 2 with `schema_version`, `command`, `capabilities`, and `error`
+  (`code`, `message`). `code` is `note-not-found`,
+  `not-eligible` (with `kind`), `unreadable`, `history-unreadable`,
+  `version-not-found`, `text-unavailable`, `album-invalid` (with the album's own
+  `hint`), `not-a-target`, or `stdin-unsupported`.

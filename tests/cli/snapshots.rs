@@ -62,7 +62,10 @@ fn lists_what_prose_snapshots_lists_and_prints_only_kept_bytes() {
     let value = report(&empty);
     assert_eq!(value["schema_version"], 1);
     assert_eq!(value["command"], "snapshots.list");
-    assert_eq!(value["capabilities"], serde_json::json!(["snapshots_v1"]));
+    assert_eq!(
+        value["capabilities"],
+        serde_json::json!(["snapshots_v1", "snapshot_diff_v1"])
+    );
     assert_eq!(value["subjects"], serde_json::json!([]));
 
     let kept = bob(
@@ -188,4 +191,133 @@ fn check_reports_missing_git_rules_until_they_are_added() {
     );
     let output = bob(&fixture, &["snapshots", "check"]);
     assert_success(&output);
+}
+
+fn kept_text() -> String {
+    format!("{NOTE}\n# Keep\n\nStays the same.\n")
+}
+
+#[test]
+fn diff_of_a_prose_note_is_the_prose_diff() {
+    let fixture = fixture();
+    write_file(&fixture.vault.join("post.md"), &kept_text());
+    let kept = bob(&fixture, &["prose", "snapshot", "post", "-m", "-w"]);
+    assert_success(&kept);
+    write_file(
+        &fixture.vault.join("post.md"),
+        "---\ntype: \"[[prose]]\"\ncreated: 2026-10-01\n---\n\n# Draft\n\nOne two four.\n\n# Keep\n\nStays the same.\n\n# Added\n\nFresh words.\n",
+    );
+
+    for extra in [&[][..], &["v1"][..]] {
+        let mut prose_args = vec!["prose", "diff", "post"];
+        prose_args.extend_from_slice(extra);
+        let mut snapshot_args = vec!["snapshots", "diff", "post"];
+        snapshot_args.extend_from_slice(extra);
+        let prose = bob(&fixture, &prose_args);
+        assert_success(&prose);
+        let snapshot = bob(&fixture, &snapshot_args);
+        assert_success(&snapshot);
+        assert_eq!(
+            stdout(&snapshot),
+            stdout(&prose),
+            "the human output is byte-identical"
+        );
+    }
+
+    let prose = bob(&fixture, &["prose", "diff", "post", "-f", "json"]);
+    assert_success(&prose);
+    let prose = report(&prose);
+    let output = bob(&fixture, &["snapshots", "diff", "post", "-f", "json"]);
+    assert_success(&output);
+    let value = report(&output);
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["command"], "snapshots.diff");
+    assert_eq!(
+        value["capabilities"],
+        serde_json::json!(["snapshots_v1", "snapshot_diff_v1"])
+    );
+    assert_eq!(value["engine"], "prose");
+    assert_eq!(value["kind"], "prose");
+    assert_eq!(value["subject"], "post.md");
+    assert_eq!(value["target"], "post");
+    assert_eq!(value["changed"], true);
+    assert_eq!(value["from"]["id"], prose["from"]["id"]);
+    assert_eq!(value["from"]["ordinal"], 1);
+    assert_eq!(value["to"]["kind"], "live");
+    assert_eq!(value["sections"], prose["sections"]);
+    assert_eq!(value["unchanged"], prose["unchanged"]);
+
+    let piped = bob_command()
+        .args(["snapshots", "diff", "post", "-s", "-f", "json"])
+        .env("BOB_DIR", &fixture.vault)
+        .env("BOB_NOW", NOW)
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            use std::io::Write;
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(kept_text().as_bytes())?;
+            child.wait_with_output()
+        })
+        .expect("run bob with stdin");
+    assert_success(&piped);
+    let value = report(&piped);
+    assert_eq!(value["to"]["kind"], "stdin");
+    assert_eq!(value["changed"], false, "{value}");
+}
+
+#[test]
+fn diff_refuses_what_it_cannot_compare() {
+    let fixture = fixture();
+    let none = bob(&fixture, &["snapshots", "diff", "post", "-f", "json"]);
+    assert_eq!(none.status.code(), Some(2), "{}", format_output(&none));
+    let value = report(&none);
+    assert_eq!(value["command"], "snapshots.diff");
+    assert_eq!(value["error"]["code"], "version-not-found");
+
+    let kept = bob(&fixture, &["prose", "snapshot", "post", "-m", "-w"]);
+    assert_success(&kept);
+    let missing = bob(&fixture, &["snapshots", "diff", "post", "v9"]);
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(missing.stdout.is_empty());
+    assert!(
+        stderr(&missing).contains("\"v9\" is not a version of post.md"),
+        "{}",
+        format_output(&missing)
+    );
+
+    write_file(
+        &fixture.vault.join("ref/notes/printed.md"),
+        "---\ntype: \"[[ref]]\"\nref_type: notes\n---\n# Printed\n",
+    );
+    let refused = bob(
+        &fixture,
+        &["snapshots", "diff", "ref/notes/printed.md", "-f", "json"],
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    let value = report(&refused);
+    assert_eq!(value["error"]["code"], "not-eligible");
+    assert_eq!(value["error"]["kind"], "reference");
+
+    let conflict =
+        bob(&fixture, &["snapshots", "diff", "post", "v1", "v1", "-s"]);
+    assert_eq!(
+        conflict.status.code(),
+        Some(2),
+        "{}",
+        format_output(&conflict)
+    );
+
+    let help = bob(&fixture, &["snapshots", "diff", "-h"]);
+    assert_success(&help);
+    let text = stdout(&help);
+    for needle in ["--bob-dir", "--format", "--stdin", "[FROM]", "[TO]"] {
+        assert!(text.contains(needle), "{needle}: {text}");
+    }
 }

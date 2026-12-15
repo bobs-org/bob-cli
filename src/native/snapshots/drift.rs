@@ -308,7 +308,7 @@ fn scope_of_kept(files: &[KeptFile]) -> Scope {
 
 /// A kept version's files as a kept-universe store seeds them. `None`
 /// when any file has no verified bytes.
-fn source_files(files: &[KeptFile]) -> Option<Vec<SourceFile>> {
+pub(super) fn source_files(files: &[KeptFile]) -> Option<Vec<SourceFile>> {
     files
         .iter()
         .map(|file| {

@@ -7,7 +7,7 @@ mod align;
 pub(crate) mod cli;
 pub(crate) mod convert;
 mod cues;
-mod diff;
+pub(crate) mod diff;
 mod findings;
 mod inbound;
 mod layout;

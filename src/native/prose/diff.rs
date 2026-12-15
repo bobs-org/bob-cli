@@ -56,7 +56,7 @@ struct Side {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum SectionState {
+pub(crate) enum SectionState {
     Unchanged,
     Changed,
     Added,
@@ -66,36 +66,37 @@ enum SectionState {
     Split,
 }
 
+/// One section of a word-level comparison.
 #[derive(Debug, Serialize)]
-struct SectionDiff {
-    state: SectionState,
-    title: String,
+pub(crate) struct SectionDiff {
+    pub(crate) state: SectionState,
+    pub(crate) title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     from_title: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     to_titles: Vec<String>,
-    words: WordCounts,
+    pub(crate) words: WordCounts,
     #[serde(skip_serializing_if = "Option::is_none")]
     from_index: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     to_index: Option<usize>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    runs: Vec<Run>,
+    pub(crate) runs: Vec<Run>,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct WordCounts {
-    from: usize,
-    to: usize,
-    inserted: usize,
-    deleted: usize,
-    equal: usize,
+pub(crate) struct WordCounts {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) inserted: usize,
+    pub(crate) deleted: usize,
+    pub(crate) equal: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
-struct Run {
-    tag: &'static str,
-    text: String,
+pub(crate) struct Run {
+    pub(crate) tag: &'static str,
+    pub(crate) text: String,
 }
 
 #[derive(Debug, Clone)]
@@ -176,11 +177,7 @@ fn compare(request: &Request<'_>) -> Result<Report, Failure> {
     let from = resolve_from(&history, request.from)?;
     let to = resolve_to(request, &history, &live)?;
     let sections = diff_documents(&from.text, &to.text);
-    let unchanged = sections
-        .iter()
-        .filter(|section| section.state == SectionState::Unchanged)
-        .map(|section| section.title.clone())
-        .collect();
+    let unchanged = unchanged_titles(&sections);
     Ok(Report {
         schema_version: 1,
         command: "prose.diff",
@@ -311,15 +308,47 @@ fn read_note(bob_dir: &Path, path: &Path) -> Result<String, Failure> {
     )
 }
 
-fn diff_documents(from: &str, to: &str) -> Vec<SectionDiff> {
+/// Compare two prose texts by section, numbering headings the way the
+/// prose note's own options do.
+pub(crate) fn diff_documents(from: &str, to: &str) -> Vec<SectionDiff> {
     align(&parse_sections(from), &parse_sections(to))
 }
 
+/// Compare two texts of any note by section. Headings keep their written
+/// titles (nothing is numbered), and the frontmatter is its own
+/// `Properties` section, so a changed field is a change.
+pub(crate) fn diff_note_documents(from: &str, to: &str) -> Vec<SectionDiff> {
+    align(&parse_note_sections(from), &parse_note_sections(to))
+}
+
+/// The titles of the sections a comparison left unchanged, in order.
+pub(crate) fn unchanged_titles(sections: &[SectionDiff]) -> Vec<String> {
+    sections
+        .iter()
+        .filter(|section| section.state == SectionState::Unchanged)
+        .map(|section| section.title.clone())
+        .collect()
+}
+
 fn parse_sections(text: &str) -> Vec<Section> {
-    let document = scan::classify(text);
     let options = marker::parse_options(text);
-    let numbering = sections::plan_headings(&document.lines, options.numbering);
+    sections_of(text, options.numbering, false)
+}
+
+fn parse_note_sections(text: &str) -> Vec<Section> {
+    sections_of(text, false, true)
+}
+
+/// The title of the frontmatter section in [`diff_note_documents`].
+const PROPERTIES: &str = "Properties";
+
+fn sections_of(text: &str, numbering: bool, properties: bool) -> Vec<Section> {
+    let document = scan::classify(text);
+    let numbering = sections::plan_headings(&document.lines, numbering);
     let mut sections = Vec::new();
+    if properties && let Some(section) = properties_section(&document) {
+        sections.push(section);
+    }
     let first = numbering
         .headings
         .first()
@@ -342,6 +371,31 @@ fn parse_sections(text: &str) -> Vec<Section> {
         });
     }
     sections
+}
+
+/// The frontmatter's fields as one section, without its `---` fences.
+fn properties_section(document: &scan::Document<'_>) -> Option<Section> {
+    let mut text = String::new();
+    for line in document
+        .lines
+        .iter()
+        .take_while(|line| line.region == scan::Region::Frontmatter)
+    {
+        if line.content.trim_end() == "---" {
+            continue;
+        }
+        text.push_str(line.content);
+        text.push('\n');
+    }
+    let words = text.split_whitespace().count();
+    (words > 0).then(|| Section {
+        // Heading identities never start with a NUL, so the properties
+        // never pair with a heading titled "Properties".
+        identity: "\u{0}properties".to_string(),
+        title: PROPERTIES.to_string(),
+        text,
+        words,
+    })
 }
 
 fn preamble_section(
@@ -841,27 +895,32 @@ fn similarity(left: &str, right: &str) -> f64 {
 fn print_human(report: &Report, styler: &Styler) {
     let from = side_label(&report.from);
     let to = side_label(&report.to);
-    let _ =
-        writeln!(io::stdout(), "{} {from} → {to}", styler.bold(&report.note));
-    for section in report
-        .sections
+    let mut out = io::stdout().lock();
+    let _ = writeln!(out, "{} {from} → {to}", styler.bold(&report.note));
+    write_sections(&mut out, &report.sections, &report.unchanged, styler);
+}
+
+/// Print every changed section, then the unchanged titles (or `No
+/// changes.`), exactly as `bob prose diff` prints them under its header.
+pub(crate) fn write_sections(
+    out: &mut dyn Write,
+    sections: &[SectionDiff],
+    unchanged: &[String],
+    styler: &Styler,
+) {
+    for section in sections
         .iter()
         .filter(|section| section.state != SectionState::Unchanged)
     {
-        print_section(section, styler);
+        print_section(out, section, styler);
     }
-    if !report.unchanged.is_empty() {
-        let _ = writeln!(
-            io::stdout(),
-            "\nUnchanged: {}",
-            report.unchanged.join(" · ")
-        );
-    } else if report
-        .sections
+    if !unchanged.is_empty() {
+        let _ = writeln!(out, "\nUnchanged: {}", unchanged.join(" · "));
+    } else if sections
         .iter()
         .all(|section| section.state == SectionState::Unchanged)
     {
-        let _ = writeln!(io::stdout(), "No changes.");
+        let _ = writeln!(out, "No changes.");
     }
 }
 
@@ -874,37 +933,17 @@ fn side_label(side: &Side) -> String {
     }
 }
 
-fn print_section(section: &SectionDiff, styler: &Styler) {
+fn print_section(out: &mut dyn Write, section: &SectionDiff, styler: &Styler) {
     let delta =
         format!("+{}  −{}", section.words.inserted, section.words.deleted);
-    let extra = match section.state {
-        SectionState::Moved => section
-            .from_index
-            .map(|index| format!("  (moved from {})", index + 1))
-            .unwrap_or_default(),
-        SectionState::Renamed => section
-            .from_title
-            .as_deref()
-            .map(|title| format!("  (was {title})"))
-            .unwrap_or_default(),
-        SectionState::Split => {
-            if section.to_titles.len() > 1 {
-                format!("  (split into {})", section.to_titles.join(" · "))
-            } else {
-                "  (split)".to_string()
-            }
-        }
-        SectionState::Added => "  (added)".to_string(),
-        SectionState::Deleted => "  (deleted)".to_string(),
-        _ => String::new(),
-    };
+    let extra = section.state_note();
     let heading = if section.title.is_empty() {
         section.state_label().to_string()
     } else {
         format!("## {}", section.title)
     };
     let _ = writeln!(
-        io::stdout(),
+        out,
         "\n{}{extra}  {}",
         styler.bold(&heading),
         styler.dim(&delta)
@@ -914,12 +953,38 @@ fn print_section(section: &SectionDiff, styler: &Styler) {
     }
     let rendered = render_runs(&section.runs, styler);
     if !rendered.trim().is_empty() {
-        let _ = writeln!(io::stdout(), "{rendered}");
+        let _ = writeln!(out, "{rendered}");
     }
 }
 
 impl SectionDiff {
-    fn state_label(&self) -> &'static str {
+    /// What happened to the section beyond its words, for a heading line:
+    /// `  (moved from 2)`, `  (was Memory)`, `  (added)`, or nothing.
+    pub(crate) fn state_note(&self) -> String {
+        match self.state {
+            SectionState::Moved => self
+                .from_index
+                .map(|index| format!("  (moved from {})", index + 1))
+                .unwrap_or_default(),
+            SectionState::Renamed => self
+                .from_title
+                .as_deref()
+                .map(|title| format!("  (was {title})"))
+                .unwrap_or_default(),
+            SectionState::Split => {
+                if self.to_titles.len() > 1 {
+                    format!("  (split into {})", self.to_titles.join(" · "))
+                } else {
+                    "  (split)".to_string()
+                }
+            }
+            SectionState::Added => "  (added)".to_string(),
+            SectionState::Deleted => "  (deleted)".to_string(),
+            _ => String::new(),
+        }
+    }
+
+    pub(crate) fn state_label(&self) -> &'static str {
         match self.state {
             SectionState::Unchanged => "unchanged",
             SectionState::Changed => "changed",
@@ -932,7 +997,9 @@ impl SectionDiff {
     }
 }
 
-fn render_runs(runs: &[Run], styler: &Styler) -> String {
+/// Word runs as marked-up text: deletions `~~struck~~` in red, insertions
+/// `**bold**` in green, so the change reads without color too.
+pub(crate) fn render_runs(runs: &[Run], styler: &Styler) -> String {
     let mut out = String::new();
     for run in runs {
         match run.tag {

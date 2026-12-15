@@ -5,10 +5,12 @@
 //! ([`crate::native::kept_versions`]); this module decides which notes
 //! keep snapshots ([`eligibility`]), derives each subject's history on read
 //! ([`history`]), measures versions in their kind's unit ([`measure`]), and
-//! compares the live note with its latest version ([`drift`]). Nothing here
-//! writes. See docs/snapshots.md for the contract.
+//! compares the live note with its latest version ([`drift`]), and
+//! compares any two texts of a subject ([`diff`]). Nothing here writes.
+//! See docs/snapshots.md for the contract.
 
 mod cli;
+mod diff;
 pub(crate) mod drift;
 pub(crate) mod eligibility;
 pub(crate) mod history;
@@ -21,8 +23,10 @@ pub(crate) use cli::{
     build_cli_check, build_cli_list, build_cli_show, run_check, run_list,
     run_show,
 };
+pub(crate) use diff::{build_cli_diff, run_diff};
 
-/// The JSON capabilities this bob's `bob snapshots` advertises. Each later
-/// command adds its own (`snapshot_write_v1`, `snapshot_diff_v1`); a client
-/// gates every feature on the capability that names it.
-pub(crate) const CAPABILITIES: &[&str] = &["snapshots_v1"];
+/// The JSON capabilities this bob's `bob snapshots` advertises. Each
+/// command adds its own (`snapshot_diff_v1` with `diff`; the writer adds
+/// `snapshot_write_v1`); a client gates every feature on the capability
+/// that names it.
+pub(crate) const CAPABILITIES: &[&str] = &["snapshots_v1", "snapshot_diff_v1"];
