@@ -4,9 +4,12 @@
 //! other markers between the token and that edge. The lexer is the sole
 //! recognizer of `%` spellings: item directives (`%c` / `%c<N>`, `%n`,
 //! `%t`, `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
-//! `%z<when>`, `%f` / `%f0`, `%o`, `%a`). Every other `%…` token at an edge
+//! `%z<when>`, `%f` / `%f0`, `%o:<tag>`). Every other `%…` token at an edge
 //! is unknown, and a bare `%` is incomplete. Task occurrences never enter
 //! item-wide [`resolve`].
+//!
+//! The lexer stays config-free: `%o:<tag>` yields the raw typed name, and
+//! the line layer resolves it against the task-tag catalog.
 
 use super::dependencies::{
     is_trailing_transparent, protected_ranges, scan_line_blocked_tasks,
@@ -100,16 +103,9 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
     },
     DirectiveSpec {
         token: "%o",
-        name: "Off-clock",
-        summary: "Tag this task #off",
-        duplicate_label: "directive (%o)",
-        scope: DirectiveScope::Task,
-    },
-    DirectiveSpec {
-        token: "%a",
-        name: "Agent",
-        summary: "Tag this task #agent",
-        duplicate_label: "directive (%a)",
+        name: "Tag",
+        summary: "Add a tag to this task",
+        duplicate_label: "directive (%o:<tag>)",
         scope: DirectiveScope::Task,
     },
 ];
@@ -127,7 +123,7 @@ fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
                         && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })
         }
-        "%s" | "%p" | "%z" | "%f" | "%o" | "%a" => {
+        "%s" | "%p" | "%z" | "%f" | "%o" => {
             token == spec.token || token.starts_with(spec.token)
         }
         _ => token == spec.token,
@@ -160,6 +156,9 @@ pub(crate) enum DirectiveOccurrence {
         raw: String,
         message: String,
         rewrite: Option<String>,
+        /// Diagnostic code: `unknown_directive` for malformed spellings,
+        /// `retired_agent_marker` for the retired `%a`.
+        code: &'static str,
     },
     Escaped {
         span: Range<usize>,
@@ -167,18 +166,34 @@ pub(crate) enum DirectiveOccurrence {
 }
 
 /// `TaskTag` writes `#<name>` onto the new task its line creates. Grammar
-/// 49 spells two: `%o` names `off`, `%a` names `agent`.
+/// 50 spells it `%o:<name>`; `name` is the raw typed name, resolved against
+/// the task-tag catalog by the line layer. `name: None` is the incomplete
+/// form: bare `%o` (`bare: true`, which gets the `%o:off` transition
+/// rewrite) or `%o:` (`bare: false`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DirectiveKind {
-    Clip { count: NonZeroUsize },
+    Clip {
+        count: NonZeroUsize,
+    },
     Note,
     Template,
     Listen,
-    Schedule { offset: u64 },
-    Priority { level: u64 },
-    Snooze { raw: String },
-    Fresh { ready: bool },
-    TaskTag { name: TaskTagName },
+    Schedule {
+        offset: u64,
+    },
+    Priority {
+        level: u64,
+    },
+    Snooze {
+        raw: String,
+    },
+    Fresh {
+        ready: bool,
+    },
+    TaskTag {
+        name: Option<TaskTagName>,
+        bare: bool,
+    },
 }
 
 impl DirectiveOccurrence {
@@ -227,7 +242,10 @@ pub(crate) fn unknown_directive_error(token: &str) -> String {
 fn directive_list() -> String {
     registry()
         .iter()
-        .map(|spec| format!("`{}`", spec.token))
+        .map(|spec| match spec.token {
+            BARE_TASK_TAG_TOKEN => format!("`{TASK_TAG_PREFIX}<tag>`"),
+            token => format!("`{token}`"),
+        })
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -424,8 +442,17 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
                 token.strip_prefix("%f").unwrap_or(""),
                 span,
             ),
-            "%o" | "%a" => classify_task_tag_letter(token, spec.token, span),
+            "%o" => classify_task_tag(token, span),
             _ => unreachable!("registry token has a classifier"),
+        };
+    }
+    if token == RETIRED_AGENT_TOKEN {
+        return DirectiveOccurrence::Invalid {
+            span,
+            raw: token.to_string(),
+            message: retired_agent_marker_error(),
+            rewrite: Some(task_tag_token(task_tags::AGENT)),
+            code: RETIRED_AGENT_MARKER_CODE,
         };
     }
     DirectiveOccurrence::Unknown {
@@ -442,6 +469,8 @@ pub(crate) fn classify_completion_token(token: &str) -> DirectiveOccurrence {
 
 /// Semantic family of one shared-lexer result. Completion uses this to keep
 /// duplicate explanations local to the physical line under the cursor.
+/// Task tags have no directive family: several distinct tags compose, and
+/// the resolver keys their conflicts off catalog groups.
 pub(crate) fn occurrence_family(
     occurrence: &DirectiveOccurrence,
 ) -> Option<&'static str> {
@@ -451,7 +480,6 @@ pub(crate) fn occurrence_family(
             DirectiveKind::Schedule { .. } => Some("schedule"),
             DirectiveKind::Snooze { .. } => Some("snooze"),
             DirectiveKind::Priority { .. } => Some("priority"),
-            DirectiveKind::TaskTag { name } => task_tag_family(name.as_str()),
             _ => None,
         },
         DirectiveOccurrence::Invalid { raw, .. }
@@ -478,12 +506,8 @@ pub(crate) fn has_other_task_family_on_line(
 }
 
 /// The task-directive family a typed token belongs to, matched by prefix so
-/// malformed spellings (`%s:3`, `%ox`) still find theirs. Task-tag
-/// directives key off their tag's conflict group (`clock`, `agent`).
+/// malformed spellings (`%s:3`) still find theirs. `%o:<tag>` has none.
 pub(crate) fn task_directive_family(token: &str) -> Option<&'static str> {
-    if let Some((_, name)) = task_tag_letter_of(token) {
-        return task_tag_family(name);
-    }
     [
         ("%f", "fresh"),
         ("%s", "schedule"),
@@ -494,10 +518,6 @@ pub(crate) fn task_directive_family(token: &str) -> Option<&'static str> {
     .find_map(|(prefix, family)| token.starts_with(prefix).then_some(family))
 }
 
-fn task_tag_family(name: &str) -> Option<&'static str> {
-    task_tags::builtin(name).map(|entry| entry.group.as_str())
-}
-
 /// Capture's duplicate-marker teaching copy for a repeated task directive
 /// family, shared with the completion menu's disabled rows.
 pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
@@ -506,58 +526,161 @@ pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
         "schedule" => "%s",
         "snooze" => "%z",
         "priority" => "%p",
-        group => TASK_TAG_LETTERS.iter().find_map(|(letter, name)| {
-            (task_tag_family(name) == Some(group)).then_some(*letter)
-        })?,
+        _ => return None,
     };
     Some(super::line::duplicate_marker_error(
         duplicate_label_for_token(token),
     ))
 }
 
-/// Grammar 49's one-letter task-tag directives and the built-in each
-/// writes.
-const TASK_TAG_LETTERS: [(&str, &str); 2] =
-    [("%o", task_tags::OFF), ("%a", task_tags::AGENT)];
-
-/// The letter directive a token is spelled with, and the tag it names,
-/// matched by prefix so malformed spellings (`%ox`, `%a1`) keep their
-/// directive.
-pub(crate) fn task_tag_letter_of(
-    token: &str,
-) -> Option<(&'static str, &'static str)> {
-    TASK_TAG_LETTERS
-        .iter()
-        .find(|(letter, _)| token.starts_with(letter))
-        .copied()
-}
-
-/// The directive token that writes `name`: its grammar 49 letter (`%o`,
-/// `%a`). Grammar 49 lexes no other name; anything else spells as
-/// `%o:<name>`.
-pub(crate) fn task_tag_token(name: &str) -> String {
-    TASK_TAG_LETTERS
-        .iter()
-        .find(|(_, tag)| *tag == name)
-        .map_or_else(|| format!("%o:{name}"), |(letter, _)| letter.to_string())
-}
-
-/// The editor span kind a task-tag conflict group paints with. Grammar 49
-/// keeps one wire kind per group: `off_clock` and `agent_request`.
-pub(crate) fn task_tag_group_span_kind(
-    group: task_tags::TaskTagGroup,
-) -> SpanKind {
-    match group {
-        task_tags::TaskTagGroup::Clock => SpanKind::OffClock,
-        task_tags::TaskTagGroup::Agent => SpanKind::AgentRequest,
+/// The resolver code for a strict task-tag refusal message. The line layer
+/// reports strict refusals as plain messages, so capture recovers their
+/// codes from the copy this module and `task_tag_policy` own.
+pub(crate) fn task_tag_code_for_message(message: &str) -> Option<&'static str> {
+    if message.starts_with(&format!("`{RETIRED_AGENT_TOKEN}` is now ")) {
+        Some(RETIRED_AGENT_MARKER_CODE)
+    } else if message.contains(" needs a tag — write `%o:<tag>`") {
+        Some(INCOMPLETE_TASK_TAG_CODE)
+    } else if message.contains(" is not a configured tag — ") {
+        Some(TAG_NOT_CONFIGURED_CODE)
+    } else if message.contains(" names a tag Bob owns — ")
+        || message.contains(" names a deprecated tag — ")
+    {
+        Some(TAG_BOB_OWNED_CODE)
+    } else if message.starts_with("`%o:")
+        && (message.contains(" tags — keep one")
+            || message.contains(" already has the agent tag ")
+            || message.contains(" keeps it on the clock — keep one")
+            || message.contains(" makes it off-clock — keep one"))
+    {
+        Some(TAG_CONFLICT_CODE)
+    } else {
+        None
     }
 }
 
-/// The span kind of a reserved built-in tag name, config-free for
-/// lexer-level classification. Catalog-aware callers map the resolved
-/// entry's group through [`task_tag_group_span_kind`].
-pub(crate) fn task_tag_span_kind(name: &str) -> Option<SpanKind> {
-    task_tags::builtin(name).map(|entry| task_tag_group_span_kind(entry.group))
+/// The task-tag directive prefix: `%o:` then the tag name.
+pub(crate) const TASK_TAG_PREFIX: &str = "%o:";
+
+/// The bare grammar-49 spelling grammar 50 retires: `%o` alone is
+/// incomplete and rewrites to `%o:off`.
+const BARE_TASK_TAG_TOKEN: &str = "%o";
+
+/// The retired grammar-49 agent directive.
+const RETIRED_AGENT_TOKEN: &str = "%a";
+
+/// Refusal code for the retired `%a`.
+pub(crate) const RETIRED_AGENT_MARKER_CODE: &str = "retired_agent_marker";
+
+/// Code for `%o` / `%o:` with no tag name: an editor need, a strict
+/// refusal.
+pub(crate) const INCOMPLETE_TASK_TAG_CODE: &str = "incomplete_task_tag";
+
+/// Code for a `%o:<name>` the catalog does not list.
+pub(crate) const TAG_NOT_CONFIGURED_CODE: &str = "tag_not_configured";
+
+/// Code for a `%o:<name>` naming a tag Bob's own writers own.
+pub(crate) const TAG_BOB_OWNED_CODE: &str = "tag_bob_owned";
+
+/// Code for two tags from one conflict group on a line.
+pub(crate) const TAG_CONFLICT_CODE: &str = "tag_conflict";
+
+/// The directive token that writes `name`: `%o:<name>`.
+pub(crate) fn task_tag_token(name: &str) -> String {
+    format!("{TASK_TAG_PREFIX}{name}")
+}
+
+fn retired_agent_marker_error() -> String {
+    format!(
+        "`{RETIRED_AGENT_TOKEN}` is now `{}` — write `{}` to tag this task #agent",
+        task_tag_token(task_tags::AGENT),
+        task_tag_token(task_tags::AGENT),
+    )
+}
+
+/// Strict refusal copy for an incomplete task tag. Bare `%o` names the
+/// grammar-49 meaning it lost.
+pub(crate) fn incomplete_task_tag_error(token: &str) -> String {
+    format!(
+        "`{token}` needs a tag — write `{TASK_TAG_PREFIX}<tag>` (`{}` keeps a task off the clock)",
+        task_tag_token(task_tags::OFF)
+    )
+}
+
+/// Editor copy for bare `%o`: an info diagnostic whose rewrite is the
+/// one-click `%o:off` transition fix.
+pub(crate) fn bare_task_tag_info() -> String {
+    format!(
+        "`{BARE_TASK_TAG_TOKEN}` needs a tag now — `{}` writes #off",
+        task_tag_token(task_tags::OFF)
+    )
+}
+
+/// The transition rewrite for bare `%o`.
+pub(crate) fn bare_task_tag_rewrite() -> String {
+    task_tag_token(task_tags::OFF)
+}
+
+/// The tag-name remainder of a malformed `%o` spelling, syntactically:
+/// `%o<rest>` with no colon and `%o:#<rest>`. The resolver offers the
+/// `%o:<tag>` rewrite only when the remainder names a catalog tag.
+pub(crate) fn malformed_task_tag_remainder(raw: &str) -> Option<&str> {
+    let rest = raw.strip_prefix(BARE_TASK_TAG_TOKEN)?;
+    let rest = match rest.strip_prefix(':') {
+        Some(after_colon) => after_colon.strip_prefix('#')?,
+        None if rest.starts_with(';') => return None,
+        None => rest,
+    };
+    (!rest.is_empty()).then_some(rest)
+}
+
+/// Teaching copy and rewrite for a malformed `%o` spelling whose remainder
+/// names a catalog tag (`%oagent`, `%o:#agent`).
+pub(crate) fn malformed_task_tag_teaching(
+    raw: &str,
+    catalog: &task_tags::TaskTagCatalog,
+) -> Option<(String, String)> {
+    let entry = catalog.lookup(malformed_task_tag_remainder(raw)?)?;
+    let replacement = task_tag_token(&entry.name);
+    Some((
+        format!("`{raw}` is invalid: write `{replacement}`"),
+        replacement,
+    ))
+}
+
+/// Teaching copy and rewrite for an unclaimed `%<word>` whose word names a
+/// catalog tag (`%hide`, `%agent_plan`): the tag directive is `%o:<tag>`.
+pub(crate) fn unknown_task_tag_teaching(
+    raw: &str,
+    catalog: &task_tags::TaskTagCatalog,
+) -> Option<(String, String)> {
+    let entry = catalog.lookup(raw.strip_prefix('%')?)?;
+    Some(tag_word_teaching(raw, &entry.name))
+}
+
+fn tag_word_teaching(raw: &str, name: &str) -> (String, String) {
+    let replacement = task_tag_token(name);
+    (
+        format!(
+            "`{raw}` is not a capture directive — write `{replacement}` to tag this task"
+        ),
+        replacement,
+    )
+}
+
+/// The teaching for an item-scoped unknown-directive refusal at `span`,
+/// when its token names a catalog tag: `(message, rewrite)`.
+pub(crate) fn taught_unknown_directive(
+    occurrences: &[DirectiveOccurrence],
+    span: &Range<usize>,
+    catalog: &task_tags::TaskTagCatalog,
+) -> Option<(String, String)> {
+    occurrences.iter().find_map(|occurrence| match occurrence {
+        DirectiveOccurrence::Unknown { span: found, raw } if found == span => {
+            unknown_task_tag_teaching(raw, catalog)
+        }
+        _ => None,
+    })
 }
 
 fn classify_clip(
@@ -585,6 +708,7 @@ fn classify_clip(
             raw: token.to_string(),
             message: invalid_clip_count_error(token),
             rewrite: None,
+            code: "unknown_directive",
         };
     }
     match rest.parse::<usize>().ok().and_then(NonZeroUsize::new) {
@@ -597,6 +721,7 @@ fn classify_clip(
             raw: token.to_string(),
             message: invalid_clip_count_error(token),
             rewrite: None,
+            code: "unknown_directive",
         },
     }
 }
@@ -778,42 +903,74 @@ fn classify_fresh(
     )
 }
 
-fn classify_task_tag_letter(
-    token: &str,
-    letter: &str,
-    span: Range<usize>,
-) -> DirectiveOccurrence {
-    let Some((_, name)) = task_tag_letter_of(letter) else {
-        return DirectiveOccurrence::Unknown {
-            span,
-            raw: token.to_string(),
-        };
-    };
-    if token == letter {
+/// Classify the `%o` family. Config-free: a complete form carries the raw
+/// typed name; incomplete and malformed forms are syntactic.
+fn classify_task_tag(token: &str, span: Range<usize>) -> DirectiveOccurrence {
+    if token == BARE_TASK_TAG_TOKEN {
         return DirectiveOccurrence::Complete {
             kind: DirectiveKind::TaskTag {
-                name: TaskTagName::new(name),
+                name: None,
+                bare: true,
             },
             span,
         };
     }
-    if token == "%on" {
+    // `%off` / `%on` read as the two clock tags.
+    if let Some(name) = [task_tags::OFF, task_tags::ON]
+        .into_iter()
+        .find(|name| token == format!("%{name}"))
+    {
+        let (message, rewrite) = tag_word_teaching(token, name);
+        return invalid_directive(token, span, message, Some(rewrite));
+    }
+    let rest = &token[BARE_TASK_TAG_TOKEN.len()..];
+    if let Some(name) = rest.strip_prefix(';') {
+        let replacement = task_tag_token(name);
         return invalid_directive(
             token,
             span,
-            "`%on` is not a capture directive: `%o` tags a new task `#off`; write `#on` to keep a task on the clock".to_string(),
+            colon_typo_error(token, &replacement),
+            Some(replacement),
+        );
+    }
+    let Some(name) = rest.strip_prefix(':') else {
+        return invalid_directive(
+            token,
+            span,
+            malformed_task_tag_error(token),
+            None,
+        );
+    };
+    if name.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag {
+                name: None,
+                bare: false,
+            },
+            span,
+        };
+    }
+    if name.starts_with('#') {
+        return invalid_directive(
+            token,
+            span,
+            format!(
+                "`{token}` is invalid: write the tag without `#` (`{TASK_TAG_PREFIX}<tag>`)"
+            ),
             None,
         );
     }
-    let tag = task_tags::builtin(name).map_or(name, |entry| entry.tag);
-    invalid_directive(
-        token,
+    DirectiveOccurrence::Complete {
+        kind: DirectiveKind::TaskTag {
+            name: Some(TaskTagName::new(name)),
+            bare: false,
+        },
         span,
-        format!(
-            "`{token}` is invalid: `{letter}` takes no argument and writes `{tag}`"
-        ),
-        Some(letter.to_string()),
-    )
+    }
+}
+
+fn malformed_task_tag_error(token: &str) -> String {
+    format!("`{token}` is invalid: write `{TASK_TAG_PREFIX}<tag>`")
 }
 
 /// Line-level task-tag error: the child-line refusal, plus duplicate and
@@ -828,7 +985,10 @@ pub(crate) fn task_tag_line_error(
     catalog: &task_tags::TaskTagCatalog,
 ) -> Option<LineTaskError> {
     let DirectiveOccurrence::Complete {
-        kind: DirectiveKind::TaskTag { name },
+        kind:
+            DirectiveKind::TaskTag {
+                name: Some(name), ..
+            },
         span,
     } = occurrence
     else {
@@ -851,6 +1011,71 @@ pub(crate) fn task_tag_line_error(
             span: span.clone(),
             rewrite: None,
         }
+    })
+}
+
+/// The editor spans of one `%o` family occurrence: `task_tag_sigil` over
+/// `%o:` (or the whole incomplete / malformed token) and `task_tag` over a
+/// typed name. Other occurrences have none.
+pub(crate) fn task_tag_spans(
+    occurrence: &DirectiveOccurrence,
+) -> Vec<(SpanKind, usize, usize)> {
+    match occurrence {
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag { name: Some(_), .. },
+            span,
+        } => {
+            let sigil_end = span.start + TASK_TAG_PREFIX.len();
+            vec![
+                (SpanKind::TaskTagSigil, span.start, sigil_end),
+                (SpanKind::TaskTag, sigil_end, span.end),
+            ]
+        }
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag { name: None, .. },
+            span,
+        } => vec![(SpanKind::TaskTagSigil, span.start, span.end)],
+        DirectiveOccurrence::Invalid { raw, span, .. }
+            if raw.starts_with(BARE_TASK_TAG_TOKEN) =>
+        {
+            vec![(SpanKind::TaskTagSigil, span.start, span.end)]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Resolve a typed `%o:<name>` against `catalog` (the resolver's second
+/// question). Lookup ignores ASCII case; the entry carries the canonical
+/// spelling Bob writes. A miss refuses: Bob-owned names (and the
+/// deprecated clock aliases, which rewrite to `%o:off`) with
+/// `tag_bob_owned`, anything else with `tag_not_configured` and up to two
+/// near names.
+pub(crate) fn resolve_task_tag<'c>(
+    name: &str,
+    span: &Range<usize>,
+    catalog: &'c task_tags::TaskTagCatalog,
+) -> Result<&'c task_tags::TaskTagEntry, LineTaskError> {
+    if let Some(entry) = catalog.lookup(name) {
+        return Ok(entry);
+    }
+    let token = task_tag_token(name);
+    if let Some(owned) = task_tags::bob_owned_tag(name) {
+        return Err(LineTaskError {
+            message: task_tag_policy::bob_owned_error(&token, &owned),
+            code: TAG_BOB_OWNED_CODE,
+            span: span.clone(),
+            rewrite: owned.rewrite.map(task_tag_token),
+        });
+    }
+    let near = catalog.near_names(name, 2);
+    Err(LineTaskError {
+        message: task_tag_policy::not_configured_error(&token, &near, catalog),
+        code: TAG_NOT_CONFIGURED_CODE,
+        span: span.clone(),
+        rewrite: match near.as_slice() {
+            [only] => Some(task_tag_token(only)),
+            _ => None,
+        },
     })
 }
 
@@ -890,6 +1115,7 @@ fn invalid_directive(
         raw: token.to_string(),
         message,
         rewrite,
+        code: "unknown_directive",
     }
 }
 
@@ -932,7 +1158,7 @@ pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
         DirectiveKind::Priority { .. } => Some(SpanKind::Priority),
         DirectiveKind::Snooze { .. } => Some(SpanKind::Snooze),
         DirectiveKind::Fresh { .. } => Some(SpanKind::Fresh),
-        DirectiveKind::TaskTag { name } => task_tag_span_kind(name.as_str()),
+        DirectiveKind::TaskTag { .. } => Some(SpanKind::TaskTagSigil),
         _ => None,
     }
 }
@@ -942,10 +1168,12 @@ pub(crate) fn is_task_occurrence(occurrence: &DirectiveOccurrence) -> bool {
         DirectiveOccurrence::Complete { kind, .. } => {
             task_span_kind(kind).is_some()
         }
-        DirectiveOccurrence::Invalid { raw, .. } => {
-            registry().iter().any(|spec| {
-                spec.scope == DirectiveScope::Task && token_matches(spec, raw)
-            })
+        DirectiveOccurrence::Invalid { raw, code, .. } => {
+            *code == RETIRED_AGENT_MARKER_CODE
+                || registry().iter().any(|spec| {
+                    spec.scope == DirectiveScope::Task
+                        && token_matches(spec, raw)
+                })
         }
         _ => false,
     }
@@ -994,7 +1222,17 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
                     "%f".to_string()
                 }
             }
-            DirectiveKind::TaskTag { name } => task_tag_token(name.as_str()),
+            DirectiveKind::TaskTag {
+                name: Some(name), ..
+            } => task_tag_token(name.as_str()),
+            DirectiveKind::TaskTag {
+                name: None,
+                bare: true,
+            } => BARE_TASK_TAG_TOKEN.to_string(),
+            DirectiveKind::TaskTag {
+                name: None,
+                bare: false,
+            } => TASK_TAG_PREFIX.to_string(),
             DirectiveKind::Clip { count } if count.get() == 1 => {
                 "%c".to_string()
             }
@@ -1032,12 +1270,20 @@ impl LineTaskError {
     }
 }
 
-/// Project complete `%s` / `%p` / `%z` / `%f` / `%o` / `%a` occurrences
-/// on one physical line onto [`TerminalMarkers`]. Invalid tokens and
+/// Project complete `%s` / `%p` / `%z` / `%f` / `%o:<tag>` occurrences on
+/// one physical line onto [`TerminalMarkers`]. Invalid tokens and
 /// same-family duplicates become [`LineTaskError`]s; child-line `%z` and
 /// task-tag directives always refuse. `%f` conflicts with `%s` / `%p` / `%z`
 /// are validated after gathering the whole line so token order cannot
-/// change the result. Task tags resolve against `catalog`.
+/// change the result.
+///
+/// Task tags run the shared resolver in typed order, asking its questions
+/// in turn: was a name typed (else `incomplete_task_tag`, which the editor
+/// reports as a need), is it in `catalog`, is this the task's own line, and
+/// does it repeat or conflict with an earlier tag on the line (same tag:
+/// `duplicate_capture_marker`; same group: `tag_conflict`). The line's
+/// typed tags are checked by [`task_tag_line_error`] once the body is
+/// known.
 pub(crate) fn apply_line_task_directives(
     markers: &mut TerminalMarkers,
     occurrences: &[DirectiveOccurrence],
@@ -1123,7 +1369,26 @@ pub(crate) fn apply_line_task_directives(
                     markers.fresh = Some(intent);
                     spans.push((SpanKind::Fresh, span.start, span.end));
                 }
-                DirectiveKind::TaskTag { name } => {
+                DirectiveKind::TaskTag { name: None, bare } => {
+                    let token = display_token(occurrence);
+                    errors.push(LineTaskError {
+                        message: incomplete_task_tag_error(&token),
+                        code: INCOMPLETE_TASK_TAG_CODE,
+                        span: span.clone(),
+                        rewrite: bare.then(bare_task_tag_rewrite),
+                    });
+                }
+                DirectiveKind::TaskTag {
+                    name: Some(name), ..
+                } => {
+                    let entry =
+                        match resolve_task_tag(name.as_str(), span, catalog) {
+                            Ok(entry) => entry,
+                            Err(error) => {
+                                errors.push(error);
+                                continue;
+                            }
+                        };
                     let token = task_tag_token(name.as_str());
                     if child_line {
                         errors.push(LineTaskError {
@@ -1134,21 +1399,42 @@ pub(crate) fn apply_line_task_directives(
                         });
                         continue;
                     }
-                    if markers.task_tags.iter().any(|seen| seen.name == *name) {
-                        errors.push(duplicate_task_error(&token, span.clone()));
+                    if markers
+                        .task_tags
+                        .iter()
+                        .any(|seen| seen.name.as_str() == entry.name)
+                    {
+                        errors.push(duplicate_task_tag_error(
+                            &token,
+                            span.clone(),
+                        ));
+                        continue;
+                    }
+                    if let Some(group) = entry.group
+                        && let Some(seen) =
+                            markers.task_tags.iter().find(|seen| {
+                                seen.entry(catalog).is_some_and(|seen| {
+                                    seen.group == Some(group)
+                                })
+                            })
+                    {
+                        errors.push(LineTaskError {
+                            message: task_tag_policy::group_conflict_error(
+                                &token,
+                                &seen.token(),
+                                group,
+                            ),
+                            code: TAG_CONFLICT_CODE,
+                            span: span.clone(),
+                            rewrite: None,
+                        });
                         continue;
                     }
                     markers.task_tags.push(TaskTagIntent::new(
-                        name.clone(),
+                        TaskTagName::new(entry.name.clone()),
                         Some((span.start, span.end)),
                     ));
-                    if let Some(kind) = catalog
-                        .lookup(name.as_str())
-                        .and_then(|entry| entry.group)
-                        .map(task_tag_group_span_kind)
-                    {
-                        spans.push((kind, span.start, span.end));
-                    }
+                    spans.extend(task_tag_spans(occurrence));
                 }
                 _ => {}
             },
@@ -1157,6 +1443,7 @@ pub(crate) fn apply_line_task_directives(
                 raw,
                 message,
                 rewrite,
+                code,
             } => {
                 if !is_task_occurrence(occurrence) {
                     continue;
@@ -1170,21 +1457,18 @@ pub(crate) fn apply_line_task_directives(
                     });
                     continue;
                 }
-                if child_line && let Some((letter, _)) = task_tag_letter_of(raw)
-                {
-                    errors.push(LineTaskError {
-                        message: task_tag_policy::child_line_error(letter),
-                        code: "unknown_directive",
-                        span: span.clone(),
-                        rewrite: None,
-                    });
-                    continue;
-                }
+                // A malformed `%o` spelling whose remainder names a
+                // catalog tag teaches the `%o:<tag>` it meant.
+                let (message, rewrite) =
+                    match malformed_task_tag_teaching(raw, catalog) {
+                        Some((message, rewrite)) => (message, Some(rewrite)),
+                        None => (message.clone(), rewrite.clone()),
+                    };
                 errors.push(LineTaskError {
-                    message: message.clone(),
-                    code: "unknown_directive",
+                    message,
+                    code,
                     span: span.clone(),
-                    rewrite: rewrite.clone(),
+                    rewrite,
                 });
             }
             _ => {}
@@ -1227,6 +1511,25 @@ pub(crate) fn apply_line_task_directives(
         }
     }
     (spans, errors)
+}
+
+/// The same tag twice on one line: grammar-49 duplicate copy, labeled
+/// with the typed `%o:<tag>` token.
+fn duplicate_task_tag_error(token: &str, span: Range<usize>) -> LineTaskError {
+    LineTaskError {
+        message: super::line::duplicate_marker_error(
+            &task_tag_duplicate_label(token),
+        ),
+        code: "duplicate_capture_marker",
+        span,
+        rewrite: None,
+    }
+}
+
+/// Duplicate-marker label for one task-tag directive (`directive
+/// (%o:off)`).
+pub(crate) fn task_tag_duplicate_label(token: &str) -> String {
+    format!("directive ({token})")
 }
 
 fn duplicate_task_error(token: &str, span: Range<usize>) -> LineTaskError {
@@ -1478,8 +1781,8 @@ pub(crate) fn resolve_item_scoped(
             DirectiveOccurrence::Unknown { raw, .. } => {
                 (unknown_directive_error(raw), "unknown_directive")
             }
-            DirectiveOccurrence::Invalid { message, .. } => {
-                (message.clone(), "unknown_directive")
+            DirectiveOccurrence::Invalid { message, code, .. } => {
+                (message.clone(), *code)
             }
             _ => unreachable!("escaped markers are filtered out"),
         };
@@ -1520,12 +1823,13 @@ pub(crate) fn resolve_item_scoped(
                     span.clone(),
                 ));
             }
-            DirectiveOccurrence::Invalid { span, message, .. } => {
-                return Err((
-                    message.clone(),
-                    "unknown_directive",
-                    span.clone(),
-                ));
+            DirectiveOccurrence::Invalid {
+                span,
+                message,
+                code,
+                ..
+            } => {
+                return Err((message.clone(), *code, span.clone()));
             }
             DirectiveOccurrence::Escaped { .. } => {}
         }
@@ -1633,7 +1937,7 @@ mod registry_tests {
     fn directive_registry_drives_classification_and_error_copy() {
         assert_eq!(
             registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
-            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f", "%o", "%a"],
+            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f", "%o"],
         );
         assert!(matches!(
             classify_token("%n", 0..2),
@@ -1663,8 +1967,195 @@ mod registry_tests {
                 ..
             }
         ));
-        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, `%a`), or write `\\%` to keep a literal `%`");
-        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, `%a`, or `\\%x` to keep the text");
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o:<tag>`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o:<tag>`, or `\\%x` to keep the text");
+        let tag = registry().iter().find(|spec| spec.token == "%o").unwrap();
+        assert_eq!((tag.name, tag.summary), ("Tag", "Add a tag to this task"));
+    }
+
+    fn task_tag(name: Option<&str>, bare: bool) -> DirectiveKind {
+        DirectiveKind::TaskTag {
+            name: name.map(TaskTagName::new),
+            bare,
+        }
+    }
+
+    fn invalid(token: &str) -> (String, Option<String>, &'static str) {
+        match classify_token(token, 0..token.len()) {
+            DirectiveOccurrence::Invalid {
+                message,
+                rewrite,
+                code,
+                ..
+            } => (message, rewrite, code),
+            other => panic!("{token}: expected invalid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn percent_o_family_lexes_without_config() {
+        for (token, kind) in [
+            ("%o", task_tag(None, true)),
+            ("%o:", task_tag(None, false)),
+            ("%o:agent", task_tag(Some("agent"), false)),
+            ("%o:AGENT", task_tag(Some("AGENT"), false)),
+            ("%o:area/sub-tag", task_tag(Some("area/sub-tag"), false)),
+            ("%o:agnet", task_tag(Some("agnet"), false)),
+        ] {
+            assert_eq!(
+                classify_token(token, 0..token.len()),
+                DirectiveOccurrence::Complete {
+                    kind,
+                    span: 0..token.len()
+                },
+                "{token}"
+            );
+        }
+        assert_eq!(
+            invalid("%o;agent"),
+            (
+                "`%o;agent` is invalid: write `%o:agent`".to_string(),
+                Some("%o:agent".to_string()),
+                "unknown_directive"
+            )
+        );
+        assert_eq!(invalid("%o;").1.as_deref(), Some("%o:"));
+        for (token, rewrite) in [("%off", "%o:off"), ("%on", "%o:on")] {
+            let (message, found, code) = invalid(token);
+            assert_eq!(
+                message,
+                format!(
+                    "`{token}` is not a capture directive — write `{rewrite}` to tag this task"
+                )
+            );
+            assert_eq!(found.as_deref(), Some(rewrite));
+            assert_eq!(code, "unknown_directive");
+        }
+        // Malformed remainders get no lexer rewrite: only the resolver
+        // knows whether they name a catalog tag.
+        assert_eq!(invalid("%oagent").1, None);
+        assert_eq!(invalid("%o:#agent").1, None);
+        assert_eq!(
+            invalid("%a"),
+            (
+                "`%a` is now `%o:agent` — write `%o:agent` to tag this task #agent".to_string(),
+                Some("%o:agent".to_string()),
+                RETIRED_AGENT_MARKER_CODE
+            )
+        );
+        for token in ["%agent", "%apple", "%A", "%hide", "%O"] {
+            assert!(
+                matches!(
+                    classify_token(token, 0..token.len()),
+                    DirectiveOccurrence::Unknown { .. }
+                ),
+                "{token}"
+            );
+        }
+        assert!(is_task_occurrence(&classify_token("%a", 0..2)));
+        assert!(!is_task_occurrence(&classify_token("%agent", 0..6)));
+    }
+
+    #[test]
+    fn resolver_teaches_malformed_and_unclaimed_tag_spellings() {
+        let catalog = task_tags::TaskTagCatalog::builtin_ref();
+        assert_eq!(malformed_task_tag_remainder("%oagent"), Some("agent"));
+        assert_eq!(malformed_task_tag_remainder("%o:#agent"), Some("agent"));
+        assert_eq!(malformed_task_tag_remainder("%o:agent"), None);
+        assert_eq!(malformed_task_tag_remainder("%o;agent"), None);
+        assert_eq!(malformed_task_tag_remainder("%o"), None);
+        assert_eq!(
+            malformed_task_tag_teaching("%oAgent", catalog),
+            Some((
+                "`%oAgent` is invalid: write `%o:agent`".to_string(),
+                "%o:agent".to_string()
+            ))
+        );
+        assert_eq!(malformed_task_tag_teaching("%oapple", catalog), None);
+        assert_eq!(
+            unknown_task_tag_teaching("%agent_plan", catalog),
+            Some((
+                "`%agent_plan` is not a capture directive — write `%o:agent_plan` to tag this task".to_string(),
+                "%o:agent_plan".to_string()
+            ))
+        );
+        assert_eq!(
+            unknown_task_tag_teaching("%Hide", catalog).map(|found| found.1),
+            Some("%o:hide".to_string())
+        );
+        assert_eq!(unknown_task_tag_teaching("%apple", catalog), None);
+    }
+
+    #[test]
+    fn line_resolver_asks_its_questions_in_typed_order() {
+        let catalog = task_tags::TaskTagCatalog::builtin_ref();
+        let resolve = |line: &str, child: bool| {
+            let occurrences = scan_line(line, 0);
+            let mut markers = TerminalMarkers::default();
+            let (spans, errors) = apply_line_task_directives(
+                &mut markers,
+                &occurrences,
+                0,
+                line.len(),
+                child,
+                catalog,
+            );
+            let names = markers
+                .task_tags
+                .iter()
+                .map(|intent| intent.name.as_str().to_string())
+                .collect::<Vec<_>>();
+            let errors = errors
+                .into_iter()
+                .map(|error| (error.code, error.rewrite))
+                .collect::<Vec<_>>();
+            (names, spans, errors)
+        };
+        let (names, spans, errors) = resolve("Fix %o:AGENT %o:off", false);
+        assert_eq!(names, ["agent", "off"]);
+        assert!(errors.is_empty());
+        assert_eq!(
+            spans,
+            [
+                (SpanKind::TaskTagSigil, 4, 7),
+                (SpanKind::TaskTag, 7, 12),
+                (SpanKind::TaskTagSigil, 13, 16),
+                (SpanKind::TaskTag, 16, 19),
+            ]
+        );
+        for (line, code, rewrite) in [
+            ("Fix %o", INCOMPLETE_TASK_TAG_CODE, Some("%o:off")),
+            ("Fix %o:", INCOMPLETE_TASK_TAG_CODE, None),
+            ("Fix %o:agnet", TAG_NOT_CONFIGURED_CODE, Some("%o:agent")),
+            ("Fix %o:of", TAG_NOT_CONFIGURED_CODE, None),
+            ("Fix %o:ref", TAG_BOB_OWNED_CODE, None),
+            ("Fix %o:untracked", TAG_BOB_OWNED_CODE, Some("%o:off")),
+            ("Fix %oagent", "unknown_directive", Some("%o:agent")),
+            ("Fix %oapple", "unknown_directive", None),
+            ("Fix %a", RETIRED_AGENT_MARKER_CODE, Some("%o:agent")),
+        ] {
+            let (names, _, errors) = resolve(line, false);
+            assert!(names.is_empty(), "{line}");
+            assert_eq!(errors, [(code, rewrite.map(str::to_string))], "{line}");
+        }
+        // Same tag twice: a duplicate; same group: a conflict on the later
+        // typed tag, whichever group member came first.
+        let (names, _, errors) = resolve("Fix %o:hide %o:HIDE", false);
+        assert_eq!(names, ["hide"]);
+        assert_eq!(errors, [("duplicate_capture_marker", None)]);
+        let (names, _, errors) = resolve("Fix %o:on %o:off", false);
+        assert_eq!(names, ["on"]);
+        assert_eq!(errors, [(TAG_CONFLICT_CODE, None)]);
+        let (names, _, errors) =
+            resolve("Fix %o:agent_research %o:agent %o:hide", false);
+        assert_eq!(names, ["agent_research", "hide"]);
+        assert_eq!(errors, [(TAG_CONFLICT_CODE, None)]);
+        // Child lines refuse a resolved tag; an unresolved name reports
+        // its catalog refusal first.
+        let (_, _, errors) = resolve("note %o:off", true);
+        assert_eq!(errors, [("unknown_directive", None)]);
+        let (_, _, errors) = resolve("note %o:nope", true);
+        assert_eq!(errors[0].0, TAG_NOT_CONFIGURED_CODE);
     }
 
     #[test]

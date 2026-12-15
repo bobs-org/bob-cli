@@ -93,8 +93,7 @@ pub(super) fn candidates(
         Some(b'f') => fresh_candidates(&request),
         Some(b's') => schedule_candidates(&request),
         Some(b'p') => priority_candidates(&request),
-        Some(b'o') => offclock_candidates(&request),
-        Some(b'a') => agent_request_candidates(&request),
+        Some(b'o') => task_tag_candidates(&request),
         _ => Ok(stage_one_candidates(&request)),
     }
 }
@@ -377,143 +376,127 @@ fn stage_one_candidates(
                 "Set priority and schedule",
                 priority_stage_one_detail(request),
             ),
-            offclock_stage_one_row(request),
-            agent_request_stage_one_row(request),
+            task_tag_stage_one_row(request),
         ]);
     }
     rows
 }
 
-/// One stage-one-only task directive that writes a tag onto the new task:
-/// `%o` writes `#off` and `%a` writes `#agent`. Neither has a Stage 2.
-struct TagDirectiveRow {
-    token: &'static str,
-    /// The built-in task tag the directive writes, without `#`.
-    tag: &'static str,
-    name: &'static str,
-    summary: &'static str,
-    row_kind: &'static str,
-    detail: &'static str,
-}
+/// The Stage-1 Tag row's kind on the wire.
+const TASK_TAG_ROW_KIND: &str = "task_tag";
 
-const OFF_CLOCK_ROW: TagDirectiveRow = TagDirectiveRow {
-    token: "%o",
-    tag: crate::native::task_tags::OFF,
-    name: "Off-clock",
-    summary: "Tag this task #off",
-    row_kind: "off_clock",
-    detail: "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock",
-};
+/// How many listed catalog tags the Tag row's detail previews.
+const TAG_ROW_PREVIEW: usize = 3;
 
-const AGENT_REQUEST_ROW: TagDirectiveRow = TagDirectiveRow {
-    token: "%a",
-    tag: crate::native::task_tags::AGENT,
-    name: "Agent",
-    summary: "Tag this task #agent",
-    row_kind: "agent_request",
-    detail: "Writes `#agent` after the task text — asks Bob to hand this task to a SASE agent",
-};
-
-fn offclock_stage_one_row(
+/// The Stage-1 Tag row: one Task-group row for the `%o:<tag>` directive.
+/// Accepting it inserts `%o:` with no trailing space and the cursor at its
+/// end, ready for a tag name. Its detail previews the first listed catalog
+/// tags; its disabled reason is the resolver's shape step.
+fn task_tag_stage_one_row(
     request: &DirectiveRequest<'_>,
 ) -> DirectiveCandidate {
-    tag_directive_row(request, &OFF_CLOCK_ROW)
-}
-
-fn agent_request_stage_one_row(
-    request: &DirectiveRequest<'_>,
-) -> DirectiveCandidate {
-    tag_directive_row(request, &AGENT_REQUEST_ROW)
-}
-
-fn offclock_candidates(
-    request: &DirectiveRequest<'_>,
-) -> Result<Vec<DirectiveCandidate>, CompleteError> {
-    tag_directive_candidates(request, &OFF_CLOCK_ROW)
-}
-
-fn agent_request_candidates(
-    request: &DirectiveRequest<'_>,
-) -> Result<Vec<DirectiveCandidate>, CompleteError> {
-    tag_directive_candidates(request, &AGENT_REQUEST_ROW)
-}
-
-fn tag_directive_candidates(
-    request: &DirectiveRequest<'_>,
-    spec: &TagDirectiveRow,
-) -> Result<Vec<DirectiveCandidate>, CompleteError> {
-    let typed = current_token(request);
-    let parsed = capture_language::classify_completion_token(&typed);
-    if !matches!(
-        &parsed,
-        capture_language::DirectiveOccurrence::Complete {
-            kind: capture_language::DirectiveKind::TaskTag { name },
-            ..
-        } if name.as_str() == spec.tag
-    ) {
-        let reason = occurrence_error(&parsed).unwrap_or_else(|| {
-            format!("`{typed}` is not an {} directive", spec.name)
-        });
-        return Ok(vec![disabled_directive(
-            request,
-            &typed,
-            spec.name,
-            spec.summary,
-            spec.row_kind,
-            reason,
-        )]);
-    }
-    let mut row = tag_directive_row(request, spec);
-    // Surface the exact refusal copy when the probed item would refuse.
-    if row.disabled_reason.is_none()
-        && let Some(reason) = task_directive_refusal(request, spec.token)
-    {
-        row.disabled_reason = Some(reason.clone());
-        row.detail = Some(reason);
-        row.replacement = String::new();
-        row.cursor_after = request.field.replacement.0;
-    }
-    Ok(vec![row])
-}
-
-fn tag_directive_row(
-    request: &DirectiveRequest<'_>,
-    spec: &TagDirectiveRow,
-) -> DirectiveCandidate {
-    let disabled = task_directive_refusal(request, spec.token);
-    let mut replacement = if disabled.is_some() {
+    let spec = tag_spec();
+    let disabled = tag_row_refusal(request);
+    let replacement = if disabled.is_some() {
         String::new()
     } else {
-        spec.token.to_string()
+        capture_language::TASK_TAG_PREFIX.to_string()
     };
-    if !replacement.is_empty()
-        && leading_marker(request.raw_text, request.field)
-        && !request
-            .raw_text
-            .get(request.field.replacement.1..)
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(char::is_whitespace)
-    {
-        replacement.push(' ');
-    }
-    // A tag directive has no continuation: there is no Stage 2.
-    let cursor_after = if replacement.is_empty() {
-        request.field.replacement.0
-    } else {
-        request.field.replacement.0 + replacement.len()
-    };
+    let cursor_after = request.field.replacement.0 + replacement.len();
     candidate(
         spec.token,
         spec.name.to_string(),
         spec.summary.to_string(),
         Some("task"),
-        Some(spec.row_kind),
-        Some(spec.detail.to_string()),
+        Some(TASK_TAG_ROW_KIND),
+        Some(tag_row_detail(request)),
         disabled,
         replacement,
         None,
         cursor_after,
     )
+}
+
+fn tag_spec() -> &'static capture_language::DirectiveSpec {
+    capture_language::directive_registry()
+        .iter()
+        .find(|spec| spec.token == "%o")
+        .expect("registered tag directive")
+}
+
+/// "Writes a tag after the task text — #agent, #agent_plan,
+/// #agent_research, …": the first few listed catalog tags.
+fn tag_row_detail(request: &DirectiveRequest<'_>) -> String {
+    let listed = request
+        .options
+        .task_tag_catalog()
+        .entries()
+        .iter()
+        .filter(|entry| entry.listed)
+        .collect::<Vec<_>>();
+    let mut preview = listed
+        .iter()
+        .take(TAG_ROW_PREVIEW)
+        .map(|entry| entry.tag.as_str())
+        .collect::<Vec<_>>();
+    if listed.len() > TAG_ROW_PREVIEW {
+        preview.push("…");
+    }
+    if preview.is_empty() {
+        return "Writes a tag after the task text".to_string();
+    }
+    format!("Writes a tag after the task text — {}", preview.join(", "))
+}
+
+/// The Tag row's disabled reason: the resolver's shape step, asked of the
+/// item without the `%o` token. Only the task's own line takes a tag.
+fn tag_row_refusal(request: &DirectiveRequest<'_>) -> Option<String> {
+    let token = capture_language::TASK_TAG_PREFIX;
+    let Some(item) = candidate_item(request, "") else {
+        return Some(
+            "Complete the capture item before choosing a task directive."
+                .to_string(),
+        );
+    };
+    if let Some(line) = request.line
+        && line.start > item.start
+    {
+        return Some(crate::native::task_tag_policy::child_line_error(token));
+    }
+    crate::native::task_tag_policy::reject_editor_shape(&item, token, None)
+}
+
+/// Directive-stage rows for a typed `%o…` token. Exact `%o` filters to the
+/// Tag row. At `%o:` and `%o:<partial>` there are no rows yet (the TAGS
+/// menu arrives later); type the full tag name. A malformed spelling shows
+/// the Tag row disabled with its refusal.
+fn task_tag_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    if typed == "%o" {
+        return Ok(vec![task_tag_stage_one_row(request)]);
+    }
+    if typed.starts_with(capture_language::TASK_TAG_PREFIX) {
+        return Ok(Vec::new());
+    }
+    let parsed = capture_language::classify_completion_token(&typed);
+    let reason = capture_language::malformed_task_tag_teaching(
+        &typed,
+        request.options.task_tag_catalog(),
+    )
+    .map(|(message, _)| message)
+    .or_else(|| occurrence_error(&parsed))
+    .unwrap_or_else(|| format!("`{typed}` is not a tag directive"));
+    let spec = tag_spec();
+    Ok(vec![disabled_directive(
+        request,
+        &typed,
+        spec.name,
+        spec.summary,
+        TASK_TAG_ROW_KIND,
+        reason,
+    )])
 }
 
 fn task_stage_one_row(
@@ -1147,27 +1130,6 @@ fn task_directive_refusal(
         && let Some(reason) = snooze_target_refusal(request, &item)
     {
         return Some(reason);
-    }
-    if let Some((letter, name)) = capture_language::task_tag_letter_of(token)
-        && let Some(tag) = request.options.task_tag_catalog().lookup(name)
-    {
-        if let Some(reason) =
-            crate::native::task_tag_policy::reject_editor_shape(
-                &item, letter, tag,
-            )
-        {
-            return Some(reason);
-        }
-        // Disabled when the line already carries the tag, a duplicate
-        // spelling, or a conflicting tag, using the duplicate or conflict
-        // copy.
-        let line_text =
-            request.line.map(|line| line.text).unwrap_or(&item.body);
-        if let Some(conflict) = crate::native::task_tag_policy::line_conflict(
-            letter, tag, line_text,
-        ) {
-            return Some(conflict.message);
-        }
     }
     None
 }

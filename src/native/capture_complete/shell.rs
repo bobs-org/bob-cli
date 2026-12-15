@@ -928,7 +928,9 @@ pub(crate) fn shell_completion(
                     continue;
                 }
                 rows.push(ShellRow {
-                    nospace: item.continuation.is_some(),
+                    // The Tag row's `%o:` waits for a tag name.
+                    nospace: item.continuation.is_some()
+                        || item.replacement.ends_with(':'),
                     full: item.replacement.trim_end().to_string(),
                     description: item
                         .detail

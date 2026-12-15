@@ -126,7 +126,13 @@ mod type_marker;
 /// `#agent` onto the new task its line creates (previously `%a` was an
 /// unknown directive), and reserves the exact `#agent`, `#agent_plan`, and
 /// `#agent_research` edge tags as task tags, never type markers.
-pub(crate) const GRAMMAR_REVISION: u32 = 49;
+/// Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` directive over the
+/// task-tag catalog, written after the title in typed order. Bare `%o` and
+/// `%o:` are incomplete (the editor needs `task_tag`; strict capture
+/// refuses, bare `%o` with a `%o:off` rewrite), `%a` is a retired marker
+/// that rewrites to `%o:agent`, and the `off_clock` / `agent_request` span
+/// kinds become `task_tag_sigil` plus `task_tag`.
+pub(crate) const GRAMMAR_REVISION: u32 = 50;
 
 #[cfg(test)]
 mod tests;
@@ -173,7 +179,10 @@ pub(crate) use self::directive::has_other_task_family_on_line;
 pub(crate) use self::directive::incomplete_directive_error;
 pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::task_directive_family;
-pub(crate) use self::directive::task_tag_letter_of;
+pub(crate) use self::directive::{
+    malformed_task_tag_teaching, DirectiveSpec, TAG_CONFLICT_CODE,
+    TASK_TAG_PREFIX,
+};
 pub(crate) use self::directive::{DirectiveKind, DirectiveOccurrence};
 pub(crate) use self::draft::detect_list_header;
 #[cfg(test)]
@@ -247,7 +256,6 @@ pub(crate) use self::markers::unused_project_note_pomodoro_error;
 pub(crate) use self::markers::POMODORO_CLOSE_INTERNAL_BULLETS_ERROR;
 pub(crate) use self::markers::POMODORO_START_FORCED_ERROR;
 pub(crate) use self::model::close_selection_is_explicit;
-pub(crate) use self::model::task_tags_in_group_order;
 pub(crate) use self::model::tokenize_with_spans;
 pub(crate) use self::model::AuthoredDepth;
 pub(crate) use self::model::AuthoredSubBullet;

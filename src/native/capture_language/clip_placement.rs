@@ -120,7 +120,7 @@ pub(crate) struct ClipDescriptor<'a> {
     pub(crate) scheduled_offset: Option<u64>,
     pub(crate) priority_level: Option<u64>,
     pub(crate) fresh_present: bool,
-    /// Typed task-tag intents (`%o`, `%a`), in typed order.
+    /// Typed `%o:<tag>` task-tag intents, in typed order.
     pub(crate) task_tags: &'a [super::model::TaskTagIntent],
     /// The catalog `task_tags` resolve against, for refusal copy.
     pub(crate) task_tag_catalog: &'a crate::native::task_tags::TaskTagCatalog,

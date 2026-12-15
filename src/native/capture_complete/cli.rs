@@ -289,7 +289,10 @@ candidate with `type_not_configured` and near-name suggestions; shell completion
 never inserts it. The response includes the subject's \
 `theme_suggestion`, and zsh groups the rows as `task types`. \
 A bare `%` opens the `directive` context with Bob-authored Clip, Pomodoro \
-note, and Template rows; bare-URL items also offer Listen. A typed letter \
+note, and Template rows; bare-URL items also offer Listen. On a task item, \
+the Fresh, Schedule, Snooze, Priority, and Tag rows follow; the Tag row \
+(kind `task_tag`) inserts `%o:` with the cursor at its end, and `%o:` itself \
+offers no rows yet, so type the full tag name. A typed letter \
 filters the rows, and opening the menu never reads the clipboard. The Clip \
 row's detail names where `%c` would land on the caret's line, in the `%n` \
 row's wording (`→ under “Fix parser” · requirement`, `into **Screenshots**`, \
@@ -323,7 +326,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 49` while `schema_version` stays 1. At a first-level record \
+`grammar: 50` while `schema_version` stays 1. At a first-level record \
 bullet, `#` opens `record_section` completion over the current record's H2s \
 (updates only), `Notes`, a create row, and the `#hide` utility row. Accepting \
 a section row inserts the whole-bold section form and a nested bullet when \

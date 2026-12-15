@@ -1,5 +1,6 @@
 //! The reserved agent request family (`#agent`, `#agent_plan`,
-//! `#agent_research`), the `%a` directive, and the agent-signature refusal.
+//! `#agent_research`), the `%o:agent` directive, and the agent-signature
+//! refusal.
 //!
 //! Agent tests list the test-only `BOB_TEST_AGENT_NAME` and set or remove it
 //! explicitly, so ambient `SASE_AGENT_NAME` in the runner never leaks in.
@@ -256,29 +257,39 @@ fn assert_parity(with_directive: &str, typed: &str) {
 }
 
 #[test]
-fn percent_a_writes_agent_like_a_typed_tag() {
-    assert_parity("Fix the build %a", "Fix the build #agent");
-    assert_parity("%a Fix the build", "Fix the build #agent");
-    assert_parity("Fix the build %a @work", "Fix the build #agent @work");
-    assert_parity("Fix the build %o %a", "Fix the build #off #agent");
-    assert_parity("Fix the build %a %s3", "Fix the build #agent %s3");
+fn percent_o_agent_writes_agent_like_a_typed_tag() {
+    assert_parity("Fix the build %o:agent", "Fix the build #agent");
+    assert_parity("%o:agent Fix the build", "Fix the build #agent");
+    assert_parity("Fix the build %o:agent @work", "Fix the build #agent @work");
+    assert_parity("Fix the build %o:off %o:agent", "Fix the build #off #agent");
+    assert_parity("Fix the build %o:agent %s3", "Fix the build #agent %s3");
+    assert_parity("Plan it %o:agent_plan", "Plan it #agent_plan");
+    assert_parity(
+        "Research it %o:AGENT_RESEARCH",
+        "Research it #agent_research",
+    );
 }
 
 #[test]
-fn percent_a_refuses_ineligible_shapes_and_duplicates() {
+fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
     let fixture = fixture("bob-cli-agent-tags-refuse", "");
-    let out = fail(&fixture, "@cash:bench %a");
-    assert!(out.contains("%a") && out.contains("existing task"), "{out}");
-    let out = fail(&fixture, "@work#notes Note text %a");
-    assert!(out.contains("%a"), "{out}");
-    let out = fail(&fixture, "@work\n- parent task\n  - child note %a");
+    let out = fail(&fixture, "@cash:bench %o:agent");
+    assert!(
+        out.contains("%o:agent") && out.contains("existing task"),
+        "{out}"
+    );
+    let out = fail(&fixture, "@work#notes Note text %o:agent");
+    assert!(out.contains("%o:agent"), "{out}");
+    let out = fail(&fixture, "@work\n- parent task\n  - child note %o:agent");
     assert!(out.contains("task's line"), "{out}");
-    let out = fail(&fixture, "Fix it %a %a");
-    assert!(out.contains("directive (%a)"), "{out}");
+    let out = fail(&fixture, "Fix it %o:agent %o:agent");
+    assert!(out.contains("directive (%o:agent)"), "{out}");
+    let out = fail(&fixture, "Fix it %o:agent %o:agent_plan");
+    assert!(out.contains("are both agent tags — keep one"), "{out}");
     for draft in [
-        "Fix it #agent %a",
-        "%a Fix it #agent",
-        "Fix it #agent_plan %a",
+        "Fix it #agent %o:agent",
+        "%o:agent Fix it #agent",
+        "Fix it #agent_plan %o:agent",
     ] {
         let out = fail(&fixture, draft);
         assert!(out.contains("keep one"), "{draft}: {out}");
@@ -286,27 +297,51 @@ fn percent_a_refuses_ineligible_shapes_and_duplicates() {
 }
 
 #[test]
-fn percent_a_grammar_spans_rewrites_and_menu() {
-    let value = parse_json("Fix the build %a");
-    assert_eq!(value["grammar"], 49);
-    let spans = value["spans"].as_array().expect("spans");
-    assert!(
-        spans.iter().any(|s| s["kind"] == "agent_request"),
+fn percent_o_agent_grammar_spans_rewrites_and_menu() {
+    let value = parse_json("Fix the build %o:agent");
+    assert_eq!(value["grammar"], 50);
+    assert_eq!(
+        value["spans"],
+        serde_json::json!([
+            {"start": 14, "end": 17, "kind": "task_tag_sigil"},
+            {
+                "start": 17,
+                "end": 22,
+                "kind": "task_tag",
+                "hue": "violet",
+                "tag": "#agent",
+            },
+        ]),
         "{value}"
     );
     assert_eq!(value["body"], "Fix the build");
 
-    for token in ["%a1", "%agent", "%ax"] {
+    // The retired `%a` and spellings that name an agent tag teach
+    // `%o:<tag>`; other `%a…` words are unknown directives.
+    for (token, code, replacement) in [
+        ("%a", "retired_agent_marker", "%o:agent"),
+        ("%agent", "unknown_directive", "%o:agent"),
+        ("%agent_plan", "unknown_directive", "%o:agent_plan"),
+        ("%oagent", "unknown_directive", "%o:agent"),
+        ("%o:#agent", "unknown_directive", "%o:agent"),
+        ("%o;agent", "unknown_directive", "%o:agent"),
+        ("%o:agnet", "tag_not_configured", "%o:agent"),
+    ] {
         let value = parse_json(&format!("Fix it {token}"));
-        let diags =
-            value["diagnostics"].as_array().cloned().unwrap_or_default();
-        let rewrite = diags
-            .iter()
-            .find_map(|d| d["rewrite"].as_object())
-            .unwrap_or_else(|| panic!("{token} rewrite: {value}"));
-        assert_eq!(rewrite["replacement"], "%a", "{token}: {value}");
+        let diagnostic = &value["diagnostics"][0];
+        assert_eq!(diagnostic["code"], code, "{token}: {value}");
+        assert_eq!(
+            diagnostic["rewrite"]["replacement"], replacement,
+            "{token}: {value}"
+        );
     }
-    let value = parse_json("Fix it #agent %a");
+    for token in ["%a1", "%ax", "%A"] {
+        let value = parse_json(&format!("Fix it {token}"));
+        let diagnostic = &value["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "unknown_directive", "{value}");
+        assert!(diagnostic.get("rewrite").is_none(), "{value}");
+    }
+    let value = parse_json("Fix it #agent %o:agent");
     let diags = value["diagnostics"].as_array().cloned().unwrap_or_default();
     assert!(
         diags
@@ -314,25 +349,21 @@ fn percent_a_grammar_spans_rewrites_and_menu() {
             .any(|d| d["code"] == "duplicate_capture_marker"),
         "{value}"
     );
+    let value = parse_json("Fix it #agent_plan %o:agent");
+    assert_eq!(value["diagnostics"][0]["code"], "tag_conflict", "{value}");
 
+    // One Tag row replaces the Agent row.
     let fixture = fixture("bob-cli-agent-tags-menu", "");
     let menu = complete_end(&fixture, "Fix it %");
-    let agent = menu["candidates"]
-        .as_array()
-        .expect("rows")
+    let rows = menu["candidates"].as_array().expect("rows");
+    assert!(!rows.iter().any(|row| row["token"] == "%a"), "{menu}");
+    let tag = rows
         .iter()
-        .find(|row| row["token"] == "%a")
-        .unwrap_or_else(|| panic!("%a row: {menu}"));
-    assert_eq!(agent["kind"], "agent_request", "{menu}");
-    assert_eq!(agent["group"], "task", "{menu}");
-    let typed = complete_end(&fixture, "Fix it #agent %a");
-    let row = &typed["candidates"][0];
-    assert!(
-        row["disabled_reason"]
-            .as_str()
-            .is_some_and(|reason| reason.contains("keep one")),
-        "{typed}"
-    );
+        .find(|row| row["token"] == "%o")
+        .unwrap_or_else(|| panic!("%o row: {menu}"));
+    assert_eq!(tag["kind"], "task_tag", "{menu}");
+    assert_eq!(tag["group"], "task", "{menu}");
+    assert_eq!(tag["replacement"], "%o:", "{menu}");
 }
 
 const AGENT_CONFIG: &str = "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n";
@@ -353,7 +384,8 @@ fn agents_cannot_request_agents_through_capture() {
     let fixture = fixture("bob-cli-agent-tags-signed", AGENT_CONFIG);
     for draft in [
         "Fix the build #agent",
-        "Fix the build %a",
+        "Fix the build %o:agent",
+        "Plan the move %o:agent_plan",
         "Plan the move #agent_plan",
         "@work\n- first\n- second #agent_research",
     ] {
@@ -385,7 +417,7 @@ fn agents_cannot_request_agents_through_capture() {
     // Agents still capture untagged tasks, and Bryan still captures tags.
     let output = capture(&fixture, "Fix the build", false, Some("worker.7"));
     assert_success(&output);
-    let output = capture(&fixture, "Fix the build %a", false, None);
+    let output = capture(&fixture, "Fix the build %o:agent", false, None);
     assert_success(&output);
     let json: Value =
         serde_json::from_str(stdout(&output).trim()).expect("JSON");

@@ -80,7 +80,7 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
     assert!(rows[..3].iter().all(|row| row.group == Some("item")));
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
@@ -101,7 +101,7 @@ fn non_task_items_omit_the_task_group_from_the_bare_percent_menu() {
     );
     assert!(rows.iter().all(|row| row.group == Some("item")));
     assert!(rows.iter().all(|row| {
-        !["%f", "%s", "%z", "%p", "%o", "%a"].contains(&row.token.as_str())
+        !["%f", "%s", "%z", "%p", "%o"].contains(&row.token.as_str())
     }));
 }
 
@@ -131,22 +131,23 @@ fn task_directive_menu_groups_rows_and_carries_continuation_metadata() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
     assert!(rows[..3].iter().all(|row| row.group == Some("item")));
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
     for row in &rows[3..] {
-        if row.token == "%o" || row.token == "%a" {
-            let kind = if row.token == "%o" {
-                "off_clock"
-            } else {
-                "agent_request"
-            };
-            assert_eq!(row.kind, Some(kind));
+        if row.token == "%o" {
+            // The Tag row is new-task only: this item links an existing
+            // task, so the resolver's shape step disables it.
+            assert_eq!(row.kind, Some("task_tag"));
             assert!(row.continuation.is_none());
-            if row.disabled_reason.is_none() {
-                assert_eq!(row.replacement, row.token);
-            }
+            assert_eq!(
+                row.disabled_reason.as_deref(),
+                Some(
+                    "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+                )
+            );
+            assert!(row.replacement.is_empty());
             continue;
         }
         assert_eq!(row.kind, Some("directive"));
@@ -387,11 +388,12 @@ fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
             .iter()
             .map(|row| row.full.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%t", "%f", "%s", "%z", "%o", "%a"]
+        ["%c", "%t", "%f", "%s", "%z", "%o:"]
     );
     assert!(shell.rows.iter().all(|row| row.group == "directives"));
     for row in &shell.rows {
-        let task_token = ["%f", "%s", "%z"].contains(&row.full.as_str());
+        // Stage-2 rows and the Tag row's `%o:` keep typing.
+        let task_token = ["%f", "%s", "%z", "%o:"].contains(&row.full.as_str());
         assert_eq!(row.nospace, task_token, "{row:?}");
     }
     assert!(shell.rows[0].description.contains("clipboard"));
@@ -609,4 +611,54 @@ fn directive_containing_menu_does_not_preselect_a_row() {
         .unwrap()
         .contains("template"));
     assert!(clip.replacement.is_empty());
+}
+
+#[test]
+fn tag_row_inserts_the_directive_prefix_and_previews_the_catalog() {
+    let temp = TempDir::new("bob-cli-capture-complete-tag-row");
+    for raw in ["Fix the build %", "Fix the build %o"] {
+        let rows = directive_rows(temp.path(), raw);
+        let row = rows
+            .iter()
+            .find(|row| row.token == "%o")
+            .unwrap_or_else(|| panic!("{raw}: Tag row"));
+        assert_eq!(row.name, "Tag");
+        assert_eq!(row.summary, "Add a tag to this task");
+        assert_eq!(row.group, Some("task"));
+        assert_eq!(row.kind, Some("task_tag"));
+        assert_eq!(row.replacement, "%o:");
+        assert_eq!(row.cursor_after, "Fix the build ".len() + 3);
+        assert!(row.continuation.is_none());
+        assert!(row.disabled_reason.is_none());
+        assert_eq!(
+            row.detail.as_deref(),
+            Some(
+                "Writes a tag after the task text — #agent, #agent_plan, #agent_research, …"
+            )
+        );
+    }
+    assert_eq!(
+        directive_rows(temp.path(), "Fix the build %o")
+            .iter()
+            .map(|row| row.token.as_str())
+            .collect::<Vec<_>>(),
+        ["%o"]
+    );
+    // `%o:` and a partial name offer nothing until the TAGS menu lands.
+    for raw in ["Fix the build %o:", "Fix the build %o:ag"] {
+        let value = result(temp.path(), raw, raw.len());
+        assert_eq!(value.context, Some(CompletionContext::Directive), "{raw}");
+        let Candidates::Directive(rows) = value.candidates else {
+            panic!("{raw}: expected directive candidates");
+        };
+        assert!(rows.is_empty(), "{raw}: {rows:?}");
+    }
+    // A malformed spelling keeps the Tag row, disabled with its teaching.
+    let rows = directive_rows(temp.path(), "Fix the build %oagent");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].disabled_reason.as_deref(),
+        Some("`%oagent` is invalid: write `%o:agent`")
+    );
+    assert!(rows[0].replacement.is_empty());
 }

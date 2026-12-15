@@ -14,9 +14,7 @@
 //! `bob agents bind` consumes the tag from inside a launch's macro steps.
 
 use crate::native::agent_signature;
-use crate::native::clock_tags::{
-    is_tag_right_boundary, mask_code_and_markdown_links,
-};
+use crate::native::clock_tags::{is_tag_right_boundary, live_hash_tokens};
 
 /// One reserved request tag and the request mode it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,7 +25,7 @@ pub(crate) struct AgentRequestTag {
     pub(crate) mode: &'static str,
 }
 
-/// The canonical tag `%a` writes.
+/// The canonical tag `%o:agent` writes.
 pub(crate) const AGENT_TAG: &str = "#agent";
 
 /// The planning-agent request tag.
@@ -109,26 +107,13 @@ pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
 pub(crate) fn line_tag_spans(
     line: &str,
 ) -> Vec<(usize, usize, &'static AgentRequestTag)> {
-    let masked = mask_code_and_markdown_links(line);
-    let mut found = Vec::new();
-    let mut index = 0;
-    while let Some(relative) = masked[index..].find('#') {
-        let start = index + relative;
-        let left_ok = masked[..start]
-            .chars()
-            .next_back()
-            .is_none_or(char::is_whitespace);
-        let token_end = masked[start..]
-            .find(char::is_whitespace)
-            .map_or(masked.len(), |end| start + end);
-        if left_ok
-            && let Some(entry) = tag_at_token_start(&masked[start..token_end])
-        {
-            found.push((start, start + entry.tag.len(), entry));
-        }
-        index = start + 1;
-    }
-    found
+    live_hash_tokens(line)
+        .into_iter()
+        .filter_map(|(start, end)| {
+            tag_at_token_start(&line[start..end])
+                .map(|entry| (start, start + entry.tag.len(), entry))
+        })
+        .collect()
 }
 
 /// Family tag counts for one Markdown file, per tag in

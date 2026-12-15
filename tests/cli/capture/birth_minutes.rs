@@ -257,9 +257,9 @@ fn fresh_births_read_fresh_then_created_at_then_created() {
 #[test]
 fn trailing_tags_from_directives_sit_in_the_tasks_suffix() {
     let f = Fixture::new("bob-cli-birth-offclock");
-    // `%o` appends `#off`; a trailing tag opens the Tasks suffix, so the
-    // companion lands left of it (docs/freshness.md §3).
-    let json = f.capture("Walk the dog %o");
+    // `%o:off` appends `#off`; a trailing tag opens the Tasks suffix, so
+    // the companion lands left of it (docs/freshness.md §3).
+    let json = f.capture("Walk the dog %o:off");
     let line = "- [ ] #task Walk the dog [created_at:: 2026-12-14T19:15] \
                 #off [created::2026-12-14]";
     assert_eq!(f.read("mac_inbox.md"), format!("{line}\n"));

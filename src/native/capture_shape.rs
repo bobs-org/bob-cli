@@ -1,6 +1,6 @@
 //! Directive-neutral capture shape helper: which writer a capture item is.
 //!
-//! Owned here so the `%f` freshness policy and the `%o` off-clock policy
+//! Owned here so the `%f` freshness policy and the `%o:<tag>` task-tag policy
 //! share one `CaptureKind`/`EditorMode` mapping and cannot drift.
 
 use crate::native::capture_language::{CaptureKind, EditorMode};

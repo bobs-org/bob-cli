@@ -3437,21 +3437,16 @@ fn plan_capture_item_inner(
             }
         }
     }
-    // Task-tag splice: each `%o` / `%a` writes its canonical tag (`#off`,
-    // `#agent`) after the new task's text, byte-identical to a typed
-    // trailing tag. Grammar 49 handles clock tags before agent tags
-    // whatever the typed order, so `#off` always lands before `#agent`.
-    // For each tag in turn: refuse an ineligible shape, refuse a duplicate
-    // or conflicting tag already on the owning line (as the vault reads
-    // it), then rewrite the body once, so every downstream writer and the
-    // next tag's check see the typed-tag text. Parity holds by
-    // construction. An agent's own `%a` refuses later with every other
-    // added request tag (`agent_tags`).
+    // Task-tag splice: each `%o:<tag>` writes its canonical tag (`#off`,
+    // `#agent`) after the new task's text in typed order, byte-identical to
+    // a typed trailing tag. For each tag in turn: refuse an ineligible
+    // shape, refuse a duplicate or conflicting tag already on the owning
+    // line (as the vault reads it), then rewrite the body once, so every
+    // downstream writer, body-dependent freshness check, and the next tag's
+    // check see the typed-tag text. An agent's own `%o:agent` refuses later
+    // with every other added request tag (`agent_tags`).
     let task_tags = parsed_item.parsed.task_tags.clone();
-    for intent in crate::native::capture_language::task_tags_in_group_order(
-        &task_tags,
-        task_tag_catalog,
-    ) {
+    for intent in &task_tags {
         let token = intent.token();
         let Some(tag) = intent.entry(task_tag_catalog) else {
             return Err(CaptureError::usage(format!(
@@ -3470,7 +3465,10 @@ fn plan_capture_item_inner(
             tag,
             &parsed_item.parsed.body,
         ) {
-            return Err(CaptureError::usage(conflict.message));
+            return Err(CaptureError::usage_code(
+                conflict.message,
+                conflict.code,
+            ));
         }
         let trimmed = parsed_item.parsed.body.trim_end().to_string();
         parsed_item.parsed.body = format!("{trimmed} {}", tag.tag);

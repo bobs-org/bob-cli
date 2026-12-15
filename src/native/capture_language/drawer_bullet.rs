@@ -371,8 +371,8 @@ pub(crate) fn multi_note_priority_error_for(
 }
 
 /// The first item-wide single-note marker a multi-note item refuses, in
-/// the parser's order: a schedule, a priority, `%f`, then task tags (`%o`
-/// before `%a`). `%c` is line-owned and never refuses here.
+/// the parser's order: a schedule, a priority, `%f`, then the first typed
+/// task tag. `%c` is line-owned and never refuses here.
 pub(crate) fn multi_note_marker_message(
     route: Option<&str>,
     scheduled_offset: Option<u64>,

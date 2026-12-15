@@ -90,6 +90,8 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
             anchor: span.anchor,
             state: span.state,
             path: span.path.clone(),
+            hue: span.hue,
+            tag: span.tag.clone(),
         })
         .collect();
     TemplateProtocolParse { route, spans }
@@ -228,8 +230,12 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 49` for the capture-language revision while \
-`schema_version` stays 1. A first-level record `- #selector` with nested \
+Success JSON reports `grammar: 50` for the capture-language revision while \
+`schema_version` stays 1. A `%o:<tag>` directive reports a `task_tag_sigil` \
+span over `%o:` and a `task_tag` span over the name, which adds the \
+canonical `tag` and its `hue` when the name is a catalog tag; bare `%o` and \
+`%o:` report `needs: [\"task_tag\"]`, and bare `%o` adds an info \
+`incomplete_task_tag` diagnostic rewriting to `%o:off`. A first-level record `- #selector` with nested \
 bullets selects or creates that record's matching H2 and reports a \
 `record_section` span; `- #hide` remains a hidden-note root. Whole-draft `/` \
 opens Go To Tasks, and `//` opens Go To Notes; \
@@ -1236,6 +1242,15 @@ pub(crate) struct CaptureParseSpan {
     /// Resolved record path on a `record_ref` span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) path: Option<String>,
+    /// Draft hue on a `task_tag` span whose name resolves to a catalog tag
+    /// with one. Omitted for muted tags (`#off`, `#hide`) and every other
+    /// span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) hue: Option<super::pomodoro_homes::Hue>,
+    /// Canonical spelling (`#agent`) on a `task_tag` span whose name
+    /// resolves. Omitted on every other span.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) tag: Option<String>,
 }
 
 fn attach_caret_goto(
@@ -1530,6 +1545,7 @@ impl CaptureParseResult {
         ));
         stamp_req_marker_depths(&mut spans, &parse.items);
         stamp_directive_spans(&mut spans, &input);
+        stamp_task_tag_spans(&mut spans, &input, options.task_tag_catalog());
         stamp_clip_span_anchors(&mut spans, &parse.items);
         stamp_record_ref_spans(&mut spans, &record_plans);
         stamp_record_ref_from_diagnostics(&mut spans, &parse.diagnostics);
@@ -2007,6 +2023,7 @@ impl CaptureParseResult {
         );
         spans.extend(wire_spans(row_record_spans));
         stamp_req_marker_depths(&mut spans, &parsed.items);
+        stamp_task_tag_spans(&mut spans, &input, options.task_tag_catalog());
         spans.sort_by_key(|span| (span.start, span.end, span.kind.label()));
         spans.dedup_by(|left, right| {
             left.start == right.start
@@ -2499,6 +2516,28 @@ fn stamp_clip_span_anchors(
     }
 }
 
+/// Stamp each `task_tag` span whose typed name resolves in `catalog` with
+/// the tag's canonical `#name` and its draft hue.
+fn stamp_task_tag_spans(
+    spans: &mut [CaptureParseSpan],
+    input: &str,
+    catalog: &super::task_tags::TaskTagCatalog,
+) {
+    for span in spans
+        .iter_mut()
+        .filter(|span| span.kind == super::capture_language::SpanKind::TaskTag)
+    {
+        let Some(entry) = input
+            .get(span.start..span.end)
+            .and_then(|name| catalog.lookup(name))
+        else {
+            continue;
+        };
+        span.hue = entry.hue;
+        span.tag = Some(entry.tag.clone());
+    }
+}
+
 /// Stamp each `req_marker` span with the depth its item recorded.
 fn stamp_req_marker_depths(
     spans: &mut [CaptureParseSpan],
@@ -2541,6 +2580,8 @@ fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
             anchor: None,
             state: None,
             path: None,
+            hue: None,
+            tag: None,
         })
         .collect()
 }
@@ -2589,6 +2630,8 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     anchor: None,
                     state: None,
                     path: None,
+                    hue: None,
+                    tag: None,
                 });
             }
             cursor = cursor.max(end);
@@ -2620,6 +2663,8 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 anchor: None,
                 state: None,
                 path: None,
+                hue: None,
+                tag: None,
             });
         }
         spans.append(&mut additions);
@@ -2730,6 +2775,8 @@ fn template_spans(
                     anchor: None,
                     state: None,
                     path: None,
+                    hue: None,
+                    tag: None,
                 });
             }
             cursor = cursor.max(placeholder.range.end);
@@ -2758,6 +2805,8 @@ fn template_spans(
                 anchor: None,
                 state: None,
                 path: None,
+                hue: None,
+                tag: None,
             });
         }
     }
@@ -2786,6 +2835,8 @@ fn template_spans(
             anchor: None,
             state: None,
             path: None,
+            hue: None,
+            tag: None,
         });
     }
     result.extend(analysis.placeholders.iter().map(|placeholder| {
@@ -2812,6 +2863,8 @@ fn template_spans(
             anchor: None,
             state: None,
             path: None,
+            hue: None,
+            tag: None,
         }
     }));
     result.extend(rows.iter().flat_map(|row| {
@@ -2838,6 +2891,8 @@ fn template_spans(
             anchor: None,
             state: None,
             path: None,
+            hue: None,
+            tag: None,
         })
     }));
     result.sort_by_key(|span| (span.start, span.end));
@@ -5621,7 +5676,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 49);
+        assert_eq!(value["grammar"], 50);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5692,7 +5747,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 49);
+        assert_eq!(value["grammar"], 50);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6551,7 +6606,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 49);
+        assert_eq!(value["grammar"], 50);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

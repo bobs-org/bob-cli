@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 49);
+    assert_eq!(json["grammar"], 50);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -58,8 +58,15 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
+    let tag = rows.iter().find(|row| row["token"] == "%o").unwrap();
+    assert_eq!(tag["kind"], "task_tag");
+    assert_eq!(
+        tag["disabled_reason"],
+        "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+    );
+    assert_eq!(tag["replacement"], "");
     let snooze = rows.iter().find(|row| row["token"] == "%z").unwrap();
     assert_eq!(snooze["group"], "task");
     assert_eq!(snooze["kind"], "directive");
@@ -140,7 +147,7 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
     );
     for token in ["%f", "%s", "%z", "%p"] {
         let row = rows.iter().find(|row| row["token"] == token).unwrap();
@@ -153,21 +160,21 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         );
         assert_eq!(row["continuation"]["next_missing_field"], false);
     }
-    let off = rows.iter().find(|row| row["token"] == "%o").unwrap();
-    assert!(off.get("disabled_reason").is_none(), "off: {off}");
-    assert_eq!(off["group"], "task");
-    assert_eq!(off["kind"], "off_clock");
-    assert!(
-        off.get("continuation").is_none() || off["continuation"].is_null(),
-        "off: {off}"
+    let tag = rows.iter().find(|row| row["token"] == "%o").unwrap();
+    assert!(tag.get("disabled_reason").is_none(), "tag: {tag}");
+    assert_eq!(tag["group"], "task");
+    assert_eq!(tag["kind"], "task_tag");
+    assert_eq!(tag["name"], "Tag");
+    assert_eq!(tag["summary"], "Add a tag to this task");
+    assert_eq!(tag["replacement"], "%o:");
+    assert_eq!(
+        tag["cursor_after"].as_u64(),
+        Some(json["replacement"]["start"].as_u64().unwrap() + 3),
+        "tag: {tag}"
     );
-    let agent = rows.iter().find(|row| row["token"] == "%a").unwrap();
-    assert!(agent.get("disabled_reason").is_none(), "agent: {agent}");
-    assert_eq!(agent["group"], "task");
-    assert_eq!(agent["kind"], "agent_request");
     assert!(
-        agent.get("continuation").is_none() || agent["continuation"].is_null(),
-        "agent: {agent}"
+        tag.get("continuation").is_none() || tag["continuation"].is_null(),
+        "tag: {tag}"
     );
 }
 
@@ -217,27 +224,27 @@ fn new_task_bare_percent_enables_task_directive_rows() {
             "{token} should be nospace: {line}"
         );
     }
-    // %o lists without nospace (no continuation).
-    let off_line = out
+    // The Tag row's `%o:` keeps typing: the tag name follows.
+    let tag_line = out
         .lines()
-        .find(|line| line.split('\t').next() == Some("%o"))
-        .unwrap_or_else(|| panic!("missing %o in {out}"));
+        .find(|line| line.split('\t').next() == Some("%o:"))
+        .unwrap_or_else(|| panic!("missing %o: in {out}"));
     assert!(
-        !off_line.ends_with("\tnospace")
-            && off_line.split('\t').nth(3) != Some("nospace"),
-        "%o should not be nospace: {off_line}"
+        tag_line.ends_with("\tnospace")
+            || tag_line.split('\t').nth(3) == Some("nospace"),
+        "%o: should be nospace: {tag_line}"
     );
 }
 
 #[test]
-fn offclock_query_and_disabled_rows_cover_refusals_and_accept() {
-    let temp = TempDir::new("bob-cli-capture-complete-offclock");
+fn tag_query_and_disabled_rows_cover_refusals_and_accept() {
+    let temp = TempDir::new("bob-cli-capture-complete-tag-row");
     let vault = temp.path().join("vault");
     write_task_target(&vault);
     let config = vault.join("completion-config.yml");
     write_priority_config(&config);
 
-    // Query `o` on a new task offers one enabled %o row, no continuation.
+    // Query `o` on a new task offers the one enabled Tag row.
     let raw = "Walk the dog %o";
     let json = complete_json(&vault, &config, raw, raw.len());
     assert_eq!(json["schema_version"], 1);
@@ -246,47 +253,43 @@ fn offclock_query_and_disabled_rows_cover_refusals_and_accept() {
     let row = &rows[0];
     assert_eq!(row["token"], "%o");
     assert_eq!(row["group"], "task");
-    assert_eq!(row["kind"], "off_clock");
+    assert_eq!(row["kind"], "task_tag");
     assert!(row.get("disabled_reason").is_none(), "{row}");
-    assert_eq!(row["replacement"], "%o");
+    assert_eq!(row["replacement"], "%o:");
+    assert_eq!(row["cursor_after"], "Walk the dog %o:".len());
     assert!(
         row.get("continuation").is_none() || row["continuation"].is_null(),
         "{row}"
     );
 
-    // Existing-task item disables %o with the registry copy.
+    // `%o:` and a partial name offer no rows yet.
+    for raw in ["Walk the dog %o:", "Walk the dog %o:of"] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert_eq!(json["context"], "directive", "{raw}: {json}");
+        assert_eq!(json["candidates"], serde_json::json!([]), "{raw}");
+    }
+
+    // Existing-task item disables the Tag row with the shape copy.
     let eraw = "@jobs:later %o";
     let existing = complete_json(&vault, &config, eraw, eraw.len());
     let erows = existing["candidates"].as_array().expect("rows");
     let erow = erows.iter().find(|r| r["token"] == "%o").expect("%o row");
     let reason = erow["disabled_reason"].as_str().unwrap_or("");
     assert!(
-        reason.contains("existing task") && reason.contains("%o"),
+        reason.contains("existing task") && reason.contains("%o:"),
         "{erow}"
     );
 
-    // Line already carries %o, #off, or #on disables with duplicate/conflict.
-    for (raw, needle) in [
-        ("Walk %o %o", "directive (%o)"),
-        ("Walk #off %o", "#off"),
-        ("Walk #on %o", "#on"),
-    ] {
-        let cursor = raw.len();
-        let value = complete_json(&vault, &config, raw, cursor);
-        let found = value["candidates"]
-            .as_array()
-            .expect("rows")
-            .iter()
-            .find(|r| r["token"] == "%o")
-            .unwrap_or_else(|| panic!("%o row missing for {raw}: {value}"))
-            .clone();
-        let msg = found["disabled_reason"].as_str().unwrap_or("");
-        assert!(msg.contains(needle), "{raw}: {found}");
-    }
+    // Several distinct tags compose, so a tagged line keeps the row open.
+    let tagged = "Walk %o:off %o";
+    let value = complete_json(&vault, &config, tagged, tagged.len());
+    let row = &value["candidates"][0];
+    assert!(row.get("disabled_reason").is_none(), "{row}");
 
-    // Leading-edge %o on a multibyte draft inserts "%o " with UTF-8-safe cursor.
-    let multi = "é Fix sink %o";
-    let value = complete_json(&vault, &config, multi, multi.len());
+    // Leading-edge `%o` on a multibyte draft inserts `%o:` with no
+    // trailing space and a UTF-8-safe cursor.
+    let multi = "%o é Fix sink";
+    let value = complete_json(&vault, &config, multi, 2);
     let mrow = value["candidates"]
         .as_array()
         .expect("rows")
@@ -295,12 +298,6 @@ fn offclock_query_and_disabled_rows_cover_refusals_and_accept() {
         .expect("%o row")
         .clone();
     assert!(mrow.get("disabled_reason").is_none(), "{mrow}");
-    assert!(
-        mrow["replacement"].as_str().unwrap().starts_with("%o"),
-        "{mrow}"
-    );
-    assert!(
-        mrow["cursor_after"].as_u64().unwrap() as usize <= multi.len() + 1,
-        "{mrow}"
-    );
+    assert_eq!(mrow["replacement"], "%o:", "{mrow}");
+    assert_eq!(mrow["cursor_after"], 3, "{mrow}");
 }

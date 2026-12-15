@@ -739,7 +739,10 @@ pub(super) fn parse_capture_item<'a>(
         && !list_clip_slot
         && !parent_has_clip
     {
-        return Err(directive_only_error(&directive_occurrences));
+        return Err(directive_only_error(
+            &directive_occurrences,
+            options.task_tag_catalog(),
+        ));
     }
 
     let resolved =
@@ -883,7 +886,10 @@ pub(super) fn parse_capture_item<'a>(
             if error == missing_text_error()
                 && directive_occurrences.iter().any(|item| item.is_marker())
             {
-                return Err(directive_only_error(&directive_occurrences));
+                return Err(directive_only_error(
+                    &directive_occurrences,
+                    options.task_tag_catalog(),
+                ));
             }
             if error == super::tokens::INCOMPLETE_SECTION_ERROR {
                 return Err(CaptureItemParseError::coded(
@@ -911,6 +917,11 @@ pub(super) fn parse_capture_item<'a>(
                 ));
             }
             if let Some(code) = super::drawer_bullet::code_for_message(&error) {
+                return Err(CaptureItemParseError::coded(code, error));
+            }
+            if let Some(code) =
+                super::directive::task_tag_code_for_message(&error)
+            {
                 return Err(CaptureItemParseError::coded(code, error));
             }
             if let Some(code) = super::req_bullets::code_for_message(&error) {
@@ -982,7 +993,7 @@ pub(super) fn parse_capture_item<'a>(
         }
     };
 
-    apply_directives(&directive_occurrences)?;
+    apply_directives(&directive_occurrences, options.task_tag_catalog())?;
     // Line-owned refusals, including permanent context refusals, run
     // in `finish_clip_ownership`.
 
@@ -2286,6 +2297,7 @@ fn remap_type_marker_declarations<'a>(
 
 fn apply_directives(
     occurrences: &[super::directive::DirectiveOccurrence],
+    tag_catalog: &TaskTagCatalog,
 ) -> Result<(), CaptureItemParseError> {
     let resolved = super::directive::resolve_item_scoped(occurrences);
     match resolved {
@@ -2301,10 +2313,24 @@ fn apply_directives(
             }
             Ok(())
         }
-        Err((message, code, _)) => {
-            Err(CaptureItemParseError::coded(code, message))
-        }
+        Err(error) => Err(item_scoped_error(occurrences, error, tag_catalog)),
     }
+}
+
+/// An item-scoped directive refusal, with an unclaimed `%<word>` that names
+/// a catalog tag taught as its `%o:<tag>` directive.
+fn item_scoped_error(
+    occurrences: &[super::directive::DirectiveOccurrence],
+    (message, code, span): (String, &'static str, std::ops::Range<usize>),
+    tag_catalog: &TaskTagCatalog,
+) -> CaptureItemParseError {
+    let message = super::directive::taught_unknown_directive(
+        occurrences,
+        &span,
+        tag_catalog,
+    )
+    .map_or(message, |(taught, _)| taught);
+    CaptureItemParseError::coded(code, message)
 }
 
 pub(crate) fn parent_is_clip_list_header(item: &CaptureItem<'_>) -> bool {
@@ -2469,9 +2495,10 @@ fn apply_parent_close_clip(
 
 fn directive_only_error(
     occurrences: &[super::directive::DirectiveOccurrence],
+    tag_catalog: &TaskTagCatalog,
 ) -> CaptureItemParseError {
     match super::directive::resolve_item_scoped(occurrences) {
-        Err((message, code, _)) => CaptureItemParseError::coded(code, message),
+        Err(error) => item_scoped_error(occurrences, error, tag_catalog),
         Ok(directives) if directives.clip.is_some() => {
             CaptureItemParseError::generic(missing_text_error())
         }

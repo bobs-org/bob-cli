@@ -13,9 +13,9 @@
 //! through the parse options; a `None` options field means
 //! [`TaskTagCatalog::builtin_ref`].
 //!
-//! Grammar 49 reaches two built-ins through one-letter capture directives
-//! (`%o` writes `#off`, `%a` writes `#agent`); the capture language owns
-//! those spellings, and `task_tag_policy` owns their refusals.
+//! Grammar 50 writes any catalog tag through one capture directive,
+//! `%o:<tag>`; the capture language owns that spelling, and
+//! `task_tag_policy` owns the resolver's refusals.
 
 use std::sync::LazyLock;
 
@@ -26,15 +26,16 @@ use crate::native::clock_tags::{OFF_TAG, ON_TAG};
 use crate::native::note_tasks::bounded_levenshtein;
 use crate::native::pomodoro_homes::Hue;
 
-/// The built-in `%o` writes.
+/// The built-in clock tag `%o:off` writes.
 pub(crate) const OFF: &str = "off";
 
-/// The built-in `%a` writes.
+/// The built-in clock tag `%o:on` writes.
+pub(crate) const ON: &str = "on";
+
+/// The built-in agent request tag `%o:agent` writes.
 pub(crate) const AGENT: &str = "agent";
 
-/// A conflict group. The order is grammar 49's fixed handling order: clock
-/// tags are checked and written before agent tags, whatever order the
-/// directives were typed in.
+/// A conflict group: a task holds at most one tag from each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum TaskTagGroup {
     /// `#off` / `#on`: at most one per task.
@@ -98,7 +99,7 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
         description: "Keep Pomodoros linked only to this task off the work clock",
     },
     BuiltinTaskTag {
-        name: "on",
+        name: ON,
         tag: ON_TAG,
         group: TaskTagGroup::Clock,
         hue: Some(Hue::Green),
@@ -106,13 +107,6 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
             "Keep this task on the work clock where its note or type defaults off",
     },
 ];
-
-/// The reserved built-in named exactly `name` (no `#`), if any. The lexer
-/// and the directive registry read this config-free table; resolution
-/// against the configured vocabulary goes through [`TaskTagCatalog`].
-pub(crate) fn builtin(name: &str) -> Option<&'static BuiltinTaskTag> {
-    BUILTIN_TASK_TAGS.iter().find(|entry| entry.name == name)
-}
 
 /// Whether `name` (no `#`) is one of the five reserved built-ins, which
 /// always parse whatever the configured catalog lists. Membership in
@@ -173,11 +167,9 @@ pub(crate) struct TaskTagEntry {
     /// duplicate conflicts.
     pub(crate) group: Option<TaskTagGroup>,
     /// Draft hue; `None` paints the muted tag ink.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) hue: Option<Hue>,
     /// Menu membership. Unlisted entries still parse but are never an
     /// expansion target.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) listed: bool,
 }
 
@@ -238,7 +230,6 @@ impl TaskTagCatalog {
     }
 
     /// Entries in catalog (menu) order.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn entries(&self) -> &[TaskTagEntry] {
         &self.entries
     }
@@ -255,7 +246,6 @@ impl TaskTagCatalog {
     /// (ignoring ASCII case), nearest first, then in catalog order. An
     /// exact match is not "near". Short inputs allow one edit; longer ones
     /// two, so `agnet` still finds `agent`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn near_names(&self, raw: &str, limit: usize) -> Vec<&str> {
         let query = raw.to_ascii_lowercase();
         let bound = if query.len() <= SHORT_NEAR_NAME_LEN {
@@ -362,7 +352,6 @@ const BOB_OWNED_TAGS: [BobOwnedTag; 11] = [
 ];
 
 /// The Bob-owned tag named `name` (no `#`), ignoring ASCII case.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn bob_owned_tag(name: &str) -> Option<BobOwnedTag> {
     BOB_OWNED_TAGS
         .iter()
@@ -396,7 +385,6 @@ mod tests {
             assert_eq!(entry.tag, format!("#{}", entry.name));
             assert!(reserved_tags::is_reserved_type_name(entry.name));
             assert!(!entry.description.is_empty());
-            assert_eq!(builtin(entry.name), Some(entry));
         }
         let agent_family = BUILTIN_TASK_TAGS
             .iter()
@@ -416,21 +404,22 @@ mod tests {
             .map(|entry| entry.tag)
             .collect::<Vec<_>>();
         assert_eq!(clock, [clock_tags::OFF_TAG, clock_tags::ON_TAG]);
-        assert_eq!(builtin("Agent"), None);
-        assert_eq!(builtin("#agent"), None);
     }
 
     #[test]
     fn hues_follow_the_palette_mutes() {
-        assert_eq!(builtin(OFF).and_then(|entry| entry.hue), None);
-        assert_eq!(builtin("on").and_then(|entry| entry.hue), Some(Hue::Green));
+        let hue = |name: &str| {
+            TaskTagCatalog::builtin_ref()
+                .lookup(name)
+                .expect("built-in")
+                .hue
+        };
+        assert_eq!(hue(OFF), None);
+        assert_eq!(hue("hide"), None);
+        assert_eq!(hue(ON), Some(Hue::Green));
         for name in [AGENT, "agent_plan", "agent_research"] {
-            assert_eq!(
-                builtin(name).and_then(|entry| entry.hue),
-                Some(Hue::Violet)
-            );
+            assert_eq!(hue(name), Some(Hue::Violet));
         }
-        assert!(TaskTagGroup::Clock < TaskTagGroup::Agent);
         assert_eq!(TaskTagGroup::Clock.as_str(), "clock");
         assert_eq!(TaskTagGroup::Agent.as_str(), "agent");
     }

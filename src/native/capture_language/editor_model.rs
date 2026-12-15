@@ -66,10 +66,12 @@ pub(crate) enum SpanKind {
     Priority,
     /// A whole `%f` / `%f0` fresh directive token.
     Fresh,
-    /// A whole `%o` off-clock directive token.
-    OffClock,
-    /// A whole `%a` agent request directive token.
-    AgentRequest,
+    /// A task-tag directive's sigil: `%o:` before a typed name, or the
+    /// whole incomplete (`%o`, `%o:`) or malformed `%o` token.
+    TaskTagSigil,
+    /// A task-tag directive's typed name (after `%o:`). The wire span adds
+    /// the tag's `hue` and canonical `tag` when the name resolves.
+    TaskTag,
     /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, bare `%`).
     Directive,
     DependencySigil,
@@ -188,8 +190,8 @@ impl SpanKind {
             Self::Snooze => "snooze",
             Self::Priority => "priority",
             Self::Fresh => "fresh",
-            Self::OffClock => "off_clock",
-            Self::AgentRequest => "agent_request",
+            Self::TaskTagSigil => "task_tag_sigil",
+            Self::TaskTag => "task_tag",
             Self::Directive => "directive",
             Self::DependencySigil => "dependency_sigil",
             Self::DependencyNote => "dependency_note",
@@ -404,6 +406,8 @@ pub(crate) enum Need {
     TaskType,
     /// A `%` marker is still open: name the directive to finish it.
     Directive,
+    /// A `%o` / `%o:` task-tag directive is still open: name the tag.
+    TaskTag,
     Task,
     Drawer,
     DrawerText,
@@ -470,6 +474,7 @@ impl Need {
             Self::PomodoroName => "pomodoro_name",
             Self::TaskType => "task_type",
             Self::Directive => "directive",
+            Self::TaskTag => "task_tag",
             Self::Task => "task",
             Self::Drawer => "drawer",
             Self::DrawerText => "drawer_text",

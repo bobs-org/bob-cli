@@ -240,6 +240,54 @@ fn is_tag_trailing_punctuation(ch: char) -> bool {
     matches!(ch, ']' | ')' | '}' | ':' | '.' | ',' | ';' | '!' | '?')
 }
 
+/// The live `#` tokens on one line, as `(start, end)` byte spans: each
+/// opens at a `#` with whitespace (or the line start) on its left, outside
+/// code spans and Markdown links, and runs to the next whitespace. The
+/// shared boundary-aware reader behind [`line_tag_spelling`] and
+/// `agent_tags::line_tag_spans`; callers match tag names against
+/// `&line[start..end]`.
+pub(crate) fn live_hash_tokens(line: &str) -> Vec<(usize, usize)> {
+    let masked = mask_code_and_markdown_links(line);
+    let mut found = Vec::new();
+    let mut index = 0;
+    while let Some(relative) = masked[index..].find('#') {
+        let start = index + relative;
+        let left_ok = masked[..start]
+            .chars()
+            .next_back()
+            .is_none_or(char::is_whitespace);
+        let end = masked[start..]
+            .find(char::is_whitespace)
+            .map_or(masked.len(), |end| start + end);
+        if left_ok {
+            found.push((start, end));
+        }
+        index = start + 1;
+    }
+    found
+}
+
+/// The first live occurrence of `tag` (`#` included) on one line, in the
+/// spelling the line uses. Matching follows the vault read for clock tags:
+/// ASCII case-insensitive, whitespace on the left, whitespace or closing
+/// punctuation on the right, and code spans and Markdown links ignored, so
+/// `#hidden` and `#hide/x` never match `#hide`.
+pub(crate) fn line_tag_spelling<'a>(
+    line: &'a str,
+    tag: &str,
+) -> Option<&'a str> {
+    live_hash_tokens(line).into_iter().find_map(|(start, end)| {
+        let token = &line[start..end];
+        let matched = token.get(..tag.len())?;
+        (matched.eq_ignore_ascii_case(tag)
+            && token[tag.len()..]
+                .chars()
+                .next()
+                .is_none_or(is_tag_right_boundary))
+        .then_some(matched)
+    })
+}
+
 pub(crate) fn mask_code_and_markdown_links(line: &str) -> String {
     let mut out = line.as_bytes().to_vec();
     let mut index = 0;

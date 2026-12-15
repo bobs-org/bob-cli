@@ -144,7 +144,7 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// route grammar byte-for-byte.
     pub(crate) route_scopes:
         Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
-    /// Task-tag vocabulary `%o` / `%a` resolve against. `None` means the
+    /// Task-tag vocabulary `%o:<tag>` resolves against. `None` means the
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
@@ -229,7 +229,7 @@ pub(crate) struct EditorParseOptions<'a> {
     /// route grammar byte-for-byte.
     pub(crate) route_scopes:
         Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
-    /// Task-tag vocabulary `%o` / `%a` resolve against. `None` means the
+    /// Task-tag vocabulary `%o:<tag>` resolves against. `None` means the
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
@@ -1032,7 +1032,7 @@ pub(crate) struct ParsedCaptureText {
     /// `None` for every input without the gesture, preserving existing
     /// behavior in its absence.
     pub(crate) fresh: Option<FreshIntent>,
-    /// Typed task-tag intents (`%o` writes `#off`, `%a` writes `#agent`)
+    /// Typed `%o:<tag>` task-tag intents (canonical catalog names)
     /// with their source spans, in typed order, at most one per tag. Empty
     /// for every input without the gesture.
     pub(crate) task_tags: Vec<TaskTagIntent>,
@@ -1412,8 +1412,9 @@ impl FreshIntent {
     }
 }
 
-/// The tag a task-tag directive names, without `#`. Grammar 49's lexer
-/// names only built-ins: `%o` names `off` and `%a` names `agent`.
+/// The tag a task-tag directive names, without `#`. The lexer carries the
+/// raw typed name; a resolved [`TaskTagIntent`] carries the catalog's
+/// canonical spelling.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TaskTagName(String);
 
@@ -1427,8 +1428,9 @@ impl TaskTagName {
     }
 }
 
-/// A typed task-tag intent: the directive tags the new task `#<name>`.
-/// `span` covers the full token in UTF-8 bytes.
+/// A resolved task-tag intent: `%o:<name>` tags the new task `#<name>`.
+/// `name` is the catalog's canonical spelling. `span` covers the full
+/// token in UTF-8 bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskTagIntent {
     pub(crate) name: TaskTagName,
@@ -1440,8 +1442,8 @@ impl TaskTagIntent {
         Self { name, span }
     }
 
-    /// The catalog entry this intent writes. Every name grammar 49 lexes
-    /// is a reserved built-in, which every catalog carries.
+    /// The catalog entry this intent writes. The line layer only records
+    /// names the catalog resolved.
     pub(crate) fn entry<'c>(
         &self,
         catalog: &'c crate::native::task_tags::TaskTagCatalog,
@@ -1449,28 +1451,10 @@ impl TaskTagIntent {
         catalog.lookup(self.name.as_str())
     }
 
-    /// The directive token that wrote this intent (`%o`, `%a`).
+    /// The directive token for this intent (`%o:off`), for refusal copy.
     pub(crate) fn token(&self) -> String {
         super::directive::task_tag_token(self.name.as_str())
     }
-}
-
-/// `tags` in grammar 49's fixed handling order: clock tags before agent
-/// tags, whatever order the directives were typed in. Duplicate checks,
-/// refusal precedence, and the writer's splice all read this order. Names
-/// outside the catalog's groups sort last, in typed order.
-pub(crate) fn task_tags_in_group_order<'t>(
-    tags: &'t [TaskTagIntent],
-    catalog: &crate::native::task_tags::TaskTagCatalog,
-) -> Vec<&'t TaskTagIntent> {
-    let mut ordered = tags.iter().collect::<Vec<_>>();
-    ordered.sort_by_key(|intent| {
-        intent
-            .entry(catalog)
-            .and_then(|entry| entry.group)
-            .map_or(u8::MAX, |group| group as u8)
-    });
-    ordered
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1485,7 +1469,7 @@ pub(crate) struct TerminalMarkers {
     /// Optional fresh intent (`%f` Next or `%f0` Ready) plus its source
     /// span. `None` for every older input.
     pub(crate) fresh: Option<FreshIntent>,
-    /// Task-tag intents (`%o`, `%a`) plus their source spans, in typed
+    /// Task-tag intents (`%o:<tag>`) plus their source spans, in typed
     /// order. Empty for every older input.
     pub(crate) task_tags: Vec<TaskTagIntent>,
     /// Retired trailing `s:<N>`, `$<N>`/`p:<N>`, or `z:<when>` tokens.

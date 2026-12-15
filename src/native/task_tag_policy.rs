@@ -1,12 +1,13 @@
-//! Task-tag capture policy: which new-task shapes may take a task-tag
-//! directive (`%o` writes `#off`, `%a` writes `#agent`), and how a typed tag
-//! clashes with the tags its owning line already carries.
+//! Task-tag capture policy: the shared resolver behind `%o:<tag>`.
 //!
-//! Owned here so capture, `capture-parse` diagnostics, and completion share
-//! one decision and one message table. Every refusal is parameterized by
-//! the typed directive token and the catalog entry it writes. The lexer
-//! stays in `capture_language::directive`; shape mapping lives in the
-//! directive-neutral `capture_shape` helper alongside the `%f` policy.
+//! `capture-parse`, completion's disabled rows, `capture --dry-run`, and
+//! commit ask the same questions in the same order: was a name typed, is it
+//! in the catalog, is this a new-task line, and does it repeat or conflict
+//! with a tag the line already carries. The lexer stays in
+//! `capture_language::directive` and the line layer asks the first two
+//! questions there; this module owns the shape refusals, the line-tag
+//! conflicts, and one message table for all of them. Shape mapping lives in
+//! the directive-neutral `capture_shape` helper alongside the `%f` policy.
 
 use crate::native::capture_language::{
     EditorItemParse, ParsedCaptureText, TaskTagIntent,
@@ -15,7 +16,7 @@ use crate::native::capture_shape::{
     shape_of_editor, shape_of_kind, CaptureShape,
 };
 use crate::native::task_tags::{
-    TaskTagCatalog, TaskTagEntry, TaskTagGroup, OFF,
+    BobOwnedTag, TaskTagCatalog, TaskTagEntry, TaskTagGroup, OFF,
 };
 use crate::native::{agent_tags, clock_tags};
 
@@ -31,49 +32,50 @@ pub(crate) fn reject_shape(
     tag: &TaskTagEntry,
 ) -> Option<String> {
     let shape = shape_of_kind(&parsed.kind, parsed.body.trim().is_empty());
-    refuse_shape(shape, token, tag)
+    refuse_shape(shape, token, Some(tag))
 }
 
 /// The completion probe has editor semantics rather than a strict capture
 /// value. Keep its shape copy in this shared policy so it cannot drift from
-/// the writer's refusal wording.
+/// the writer's refusal wording. `tag` is `None` for the Stage-1 Tag row,
+/// which names no tag yet.
 pub(crate) fn reject_editor_shape(
     item: &EditorItemParse,
     token: &str,
-    tag: &TaskTagEntry,
+    tag: Option<&TaskTagEntry>,
 ) -> Option<String> {
     let Some(shape) = shape_of_editor(item.mode, item.body.trim().is_empty())
     else {
-        return Some(format!(
-            "complete the task marker before choosing an {} directive",
-            directive_name(token)
-        ));
+        return Some(
+            "complete the task marker before adding a tag".to_string(),
+        );
     };
     refuse_shape(shape, token, tag)
 }
 
 /// Existing-task refusal copy: a task-tag directive creates, never edits.
-pub(crate) fn existing_task_error(token: &str, tag: &TaskTagEntry) -> String {
+pub(crate) fn existing_task_error(
+    token: &str,
+    tag: Option<&TaskTagEntry>,
+) -> String {
     format!(
         "`{token}` {}; this item edits an existing task — edit the task line to add {}",
         tags_a_new_task(tag),
-        tag.tag
+        tag_text(tag)
     )
 }
 
-/// The existing-task refusal for the first of `tags` in grammar 49's fixed
-/// order (clock before agent), or `None` when no tag was typed.
+/// The existing-task refusal for the first typed of `tags`, or `None` when
+/// no tag was typed.
 pub(crate) fn first_existing_task_error(
     tags: &[TaskTagIntent],
     catalog: &TaskTagCatalog,
 ) -> Option<String> {
-    crate::native::capture_language::task_tags_in_group_order(tags, catalog)
-        .into_iter()
-        .find_map(|intent| {
-            intent
-                .entry(catalog)
-                .map(|tag| existing_task_error(&intent.token(), tag))
-        })
+    tags.iter().find_map(|intent| {
+        intent
+            .entry(catalog)
+            .map(|tag| existing_task_error(&intent.token(), Some(tag)))
+    })
 }
 
 /// Child-line refusal copy: a task-tag directive tags the task its own
@@ -81,6 +83,61 @@ pub(crate) fn first_existing_task_error(
 pub(crate) fn child_line_error(token: &str) -> String {
     format!(
         "`{token}` tags the task its own line writes — put it on the task's line"
+    )
+}
+
+/// Refusal copy for a `%o:<name>` naming a tag Bob's own writers own. The
+/// deprecated clock spellings also name the tag to write instead.
+pub(crate) fn bob_owned_error(token: &str, owned: &BobOwnedTag) -> String {
+    match owned.rewrite {
+        Some(rewrite) => format!(
+            "`{token}` names a deprecated tag — {}; write `%o:{rewrite}`",
+            owned.owner
+        ),
+        None => format!(
+            "`{token}` names a tag Bob owns — {}, so capture never writes it",
+            owned.owner
+        ),
+    }
+}
+
+/// Refusal copy for a `%o:<name>` the catalog does not list: the near
+/// names when there are any, else the listed catalog.
+pub(crate) fn not_configured_error(
+    token: &str,
+    near: &[&str],
+    catalog: &TaskTagCatalog,
+) -> String {
+    if near.is_empty() {
+        let listed = catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.listed)
+            .map(|entry| entry.tag.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        return format!(
+            "`{token}` is not a configured tag — the tags are {listed}"
+        );
+    }
+    let near = near
+        .iter()
+        .map(|name| format!("`%o:{name}`"))
+        .collect::<Vec<_>>()
+        .join(" or ");
+    format!("`{token}` is not a configured tag — did you mean {near}?")
+}
+
+/// Two typed tags from one conflict group on a line: a task holds at most
+/// one clock tag and one agent mode.
+pub(crate) fn group_conflict_error(
+    token: &str,
+    earlier: &str,
+    group: TaskTagGroup,
+) -> String {
+    format!(
+        "`{token}` and `{earlier}` are both {} tags — keep one",
+        group.as_str()
     )
 }
 
@@ -92,16 +149,19 @@ pub(crate) struct TagLineConflict {
 }
 
 /// Duplicate and conflict check against the owning line's writable text,
-/// read the way the vault reads it: `clock_tags::line_clock_tag` for the
-/// clock group and `agent_tags::line_tags` for the agent group (code spans
-/// and Markdown links ignored). Ungrouped entries have no line check.
+/// read the way the vault reads it (code spans and Markdown links
+/// ignored): `clock_tags::line_clock_tag` for the clock group,
+/// `agent_tags::line_tags` for the agent group, and the shared
+/// boundary-aware tag reader for ungrouped tags. The same tag is a
+/// `duplicate_capture_marker`; another tag from the same group is a
+/// `tag_conflict`.
 pub(crate) fn line_conflict(
     token: &str,
     tag: &TaskTagEntry,
     body: &str,
 ) -> Option<TagLineConflict> {
-    match tag.group? {
-        TaskTagGroup::Clock => {
+    match tag.group {
+        Some(TaskTagGroup::Clock) => {
             let writes_off = tag.name == OFF;
             match clock_tags::line_clock_tag(body) {
                 clock_tags::ClockTag::None => None,
@@ -117,13 +177,28 @@ pub(crate) fn line_conflict(
                 // The other clock tag, or both (`#on` wins the vault read).
                 _ => Some(TagLineConflict {
                     message: clock_conflict_error(token, tag),
-                    code: "off_clock_conflict",
+                    code: crate::native::capture_language::TAG_CONFLICT_CODE,
                 }),
             }
         }
-        TaskTagGroup::Agent => {
-            existing_agent_tag(body).map(|found| duplicate(token, tag, &found))
+        Some(TaskTagGroup::Agent) => {
+            let (start, end, _) =
+                agent_tags::line_tag_spans(body).into_iter().next()?;
+            let found = &body[start..end];
+            if found.eq_ignore_ascii_case(&tag.tag) {
+                Some(duplicate(token, tag, found))
+            } else {
+                Some(TagLineConflict {
+                    message: format!(
+                        "`{token}` writes `{}`, but this line already has the agent tag `{found}` — keep one",
+                        tag.tag
+                    ),
+                    code: crate::native::capture_language::TAG_CONFLICT_CODE,
+                })
+            }
         }
+        None => clock_tags::line_tag_spelling(body, &tag.tag)
+            .map(|found| duplicate(token, tag, found)),
     }
 }
 
@@ -151,27 +226,10 @@ fn clock_conflict_error(token: &str, tag: &TaskTagEntry) -> String {
     }
 }
 
-/// The first agent-family tag already on a line's writable text, in the
-/// spelling the line uses, as the vault reads it.
-fn existing_agent_tag(body: &str) -> Option<String> {
-    agent_tags::line_tags(body).first().map(|entry| {
-        let lower = entry.tag;
-        body.split_whitespace()
-            .map(|token| {
-                token.trim_end_matches([
-                    ']', ')', '}', ':', '.', ',', ';', '!', '?',
-                ])
-            })
-            .find(|token| token.eq_ignore_ascii_case(lower))
-            .unwrap_or(lower)
-            .to_string()
-    })
-}
-
 fn refuse_shape(
     shape: CaptureShape,
     token: &str,
-    tag: &TaskTagEntry,
+    tag: Option<&TaskTagEntry>,
 ) -> Option<String> {
     let writes = match shape {
         CaptureShape::NewTask => return None,
@@ -181,7 +239,7 @@ fn refuse_shape(
         CaptureShape::Project => project_hint(tag),
         CaptureShape::SubBullet => format!(
             "files under an existing task — edit the task line to add {}",
-            tag.tag
+            tag_text(tag)
         ),
         CaptureShape::Bullet => "files a note bullet, not a task".to_string(),
         CaptureShape::Transfer => {
@@ -201,38 +259,35 @@ fn refuse_shape(
 }
 
 /// What a task-tag directive does, for refusal copy.
-fn tags_a_new_task(tag: &TaskTagEntry) -> String {
-    if tag.name == OFF {
-        "tags a new task off-clock".to_string()
-    } else {
-        format!("tags a new task {}", tag.tag)
+fn tags_a_new_task(tag: Option<&TaskTagEntry>) -> String {
+    match tag {
+        Some(tag) if tag.name == OFF => "tags a new task off-clock".to_string(),
+        Some(tag) => format!("tags a new task {}", tag.tag),
+        None => "tags a new task".to_string(),
     }
+}
+
+/// The tag a refusal tells the user to add by hand.
+fn tag_text(tag: Option<&TaskTagEntry>) -> &str {
+    tag.map_or("the tag", |tag| tag.tag.as_str())
 }
 
 /// The new-project refusal tail: where the tag belongs instead.
-fn project_hint(tag: &TaskTagEntry) -> String {
-    if tag.name == OFF {
-        "creates a project — set `offclock: true` in the new project note to default its tasks off-clock".to_string()
-    } else {
-        format!(
+fn project_hint(tag: Option<&TaskTagEntry>) -> String {
+    match tag {
+        Some(tag) if tag.name == OFF => "creates a project — set `offclock: true` in the new project note to default its tasks off-clock".to_string(),
+        tag => format!(
             "creates a project — add {} to a task in the new project note",
-            tag.tag
-        )
+            tag_text(tag)
+        ),
     }
-}
-
-/// The registry's display name for a directive token (`Off-clock`).
-fn directive_name(token: &str) -> &'static str {
-    crate::native::capture_language::directive_registry()
-        .iter()
-        .find(|spec| spec.token == token)
-        .map_or("task-tag", |spec| spec.name)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::task_tags::AGENT;
+    use crate::native::capture_language::{TaskTagName, TAG_CONFLICT_CODE};
+    use crate::native::task_tags::{bob_owned_tag, AGENT};
 
     fn entry(name: &str) -> &'static TaskTagEntry {
         TaskTagCatalog::builtin_ref()
@@ -252,128 +307,200 @@ mod tests {
         CaptureShape::NotePull,
     ];
 
-    /// Grammar 49's exact `%o` copy, one entry per shape in [`SHAPES`].
-    const PERCENT_O: [&str; 9] = [
-        "`%o` tags a new task off-clock; this item edits an existing task — edit the task line to add #off",
-        "`%o` tags a new task off-clock; this item creates a project — set `offclock: true` in the new project note to default its tasks off-clock",
-        "`%o` tags a new task off-clock; this item files under an existing task — edit the task line to add #off",
-        "`%o` tags a new task off-clock; this item files a note bullet, not a task",
-        "`%o` tags a new task off-clock; this item moves tasks, it does not create one",
-        "`%o` tags a new task off-clock; this item files a reference, not a task",
-        "`%o` tags a new task off-clock; this item writes a record, not a task",
-        "`%o` tags a new task off-clock; this item writes a note, not a task",
-        "`%o` tags a new task off-clock; this item pulls tasks, it does not create one",
+    /// `%o:off` copy, one entry per shape in [`SHAPES`].
+    const PERCENT_O_OFF: [&str; 9] = [
+        "`%o:off` tags a new task off-clock; this item edits an existing task — edit the task line to add #off",
+        "`%o:off` tags a new task off-clock; this item creates a project — set `offclock: true` in the new project note to default its tasks off-clock",
+        "`%o:off` tags a new task off-clock; this item files under an existing task — edit the task line to add #off",
+        "`%o:off` tags a new task off-clock; this item files a note bullet, not a task",
+        "`%o:off` tags a new task off-clock; this item moves tasks, it does not create one",
+        "`%o:off` tags a new task off-clock; this item files a reference, not a task",
+        "`%o:off` tags a new task off-clock; this item writes a record, not a task",
+        "`%o:off` tags a new task off-clock; this item writes a note, not a task",
+        "`%o:off` tags a new task off-clock; this item pulls tasks, it does not create one",
     ];
 
-    /// Grammar 49's exact `%a` copy, one entry per shape in [`SHAPES`].
-    const PERCENT_A: [&str; 9] = [
-        "`%a` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
-        "`%a` tags a new task #agent; this item creates a project — add #agent to a task in the new project note",
-        "`%a` tags a new task #agent; this item files under an existing task — edit the task line to add #agent",
-        "`%a` tags a new task #agent; this item files a note bullet, not a task",
-        "`%a` tags a new task #agent; this item moves tasks, it does not create one",
-        "`%a` tags a new task #agent; this item files a reference, not a task",
-        "`%a` tags a new task #agent; this item writes a record, not a task",
-        "`%a` tags a new task #agent; this item writes a note, not a task",
-        "`%a` tags a new task #agent; this item pulls tasks, it does not create one",
+    /// `%o:agent` copy, one entry per shape in [`SHAPES`].
+    const PERCENT_O_AGENT: [&str; 9] = [
+        "`%o:agent` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
+        "`%o:agent` tags a new task #agent; this item creates a project — add #agent to a task in the new project note",
+        "`%o:agent` tags a new task #agent; this item files under an existing task — edit the task line to add #agent",
+        "`%o:agent` tags a new task #agent; this item files a note bullet, not a task",
+        "`%o:agent` tags a new task #agent; this item moves tasks, it does not create one",
+        "`%o:agent` tags a new task #agent; this item files a reference, not a task",
+        "`%o:agent` tags a new task #agent; this item writes a record, not a task",
+        "`%o:agent` tags a new task #agent; this item writes a note, not a task",
+        "`%o:agent` tags a new task #agent; this item pulls tasks, it does not create one",
     ];
 
     #[test]
-    fn only_new_tasks_take_task_tags_with_grammar_49_copy() {
+    fn only_new_tasks_take_task_tags() {
         let off = entry(OFF);
         let agent = entry(AGENT);
-        assert_eq!(refuse_shape(CaptureShape::NewTask, "%o", off), None);
-        assert_eq!(refuse_shape(CaptureShape::NewTask, "%a", agent), None);
+        assert_eq!(
+            refuse_shape(CaptureShape::NewTask, "%o:off", Some(off)),
+            None
+        );
+        assert_eq!(refuse_shape(CaptureShape::NewTask, "%o:", None), None);
         for (index, shape) in SHAPES.into_iter().enumerate() {
             assert_eq!(
-                refuse_shape(shape, "%o", off).as_deref(),
-                Some(PERCENT_O[index])
+                refuse_shape(shape, "%o:off", Some(off)).as_deref(),
+                Some(PERCENT_O_OFF[index])
             );
             assert_eq!(
-                refuse_shape(shape, "%a", agent).as_deref(),
-                Some(PERCENT_A[index])
+                refuse_shape(shape, "%o:agent", Some(agent)).as_deref(),
+                Some(PERCENT_O_AGENT[index])
             );
         }
-        assert_eq!(existing_task_error("%o", off), PERCENT_O[0]);
-        assert_eq!(existing_task_error("%a", agent), PERCENT_A[0]);
+        // The Stage-1 Tag row names no tag yet.
         assert_eq!(
-            directive_name("%o"),
-            "Off-clock",
-            "the incomplete-item copy names the registry directive"
+            refuse_shape(CaptureShape::ExistingTask, "%o:", None).as_deref(),
+            Some(
+                "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+            )
         );
-        assert_eq!(directive_name("%a"), "Agent");
+        assert_eq!(
+            refuse_shape(CaptureShape::Project, "%o:", None).as_deref(),
+            Some(
+                "`%o:` tags a new task; this item creates a project — add the tag to a task in the new project note"
+            )
+        );
+        assert_eq!(
+            existing_task_error("%o:hide", Some(entry("hide"))),
+            "`%o:hide` tags a new task #hide; this item edits an existing task — edit the task line to add #hide"
+        );
     }
 
     #[test]
-    fn refusal_precedence_puts_clock_before_agent() {
-        use crate::native::capture_language::TaskTagIntent;
-        let intent = |name: &str| {
-            TaskTagIntent::new(
-                crate::native::capture_language::TaskTagName::new(name),
-                None,
-            )
-        };
+    fn existing_task_refusal_reports_the_first_typed_tag() {
+        let intent =
+            |name: &str| TaskTagIntent::new(TaskTagName::new(name), None);
         let catalog = TaskTagCatalog::builtin_ref();
         assert_eq!(first_existing_task_error(&[], catalog), None);
         assert_eq!(
             first_existing_task_error(&[intent(AGENT), intent(OFF)], catalog)
                 .as_deref(),
-            Some(PERCENT_O[0])
+            Some(PERCENT_O_AGENT[0])
         );
         assert_eq!(
-            first_existing_task_error(&[intent(AGENT)], catalog).as_deref(),
-            Some(PERCENT_A[0])
+            first_existing_task_error(&[intent(OFF), intent(AGENT)], catalog)
+                .as_deref(),
+            Some(PERCENT_O_OFF[0])
         );
-        let typed = [intent("hide"), intent(AGENT), intent(OFF)];
-        let ordered =
-            crate::native::capture_language::task_tags_in_group_order(
-                &typed, catalog,
-            )
-            .into_iter()
-            .map(|intent| intent.name.as_str())
-            .collect::<Vec<_>>();
-        assert_eq!(ordered, [OFF, AGENT, "hide"]);
     }
 
     #[test]
-    fn line_conflicts_keep_grammar_49_copy() {
-        let off = entry(OFF);
-        let agent = entry(AGENT);
+    fn resolver_copy_names_owners_near_names_and_groups() {
+        let catalog = TaskTagCatalog::builtin_ref();
         assert_eq!(
-            child_line_error("%o"),
-            "`%o` tags the task its own line writes — put it on the task's line"
+            bob_owned_error("%o:ref", &bob_owned_tag("ref").expect("owned")),
+            "`%o:ref` names a tag Bob owns — Bob writes `#ref` on reference tasks, so capture never writes it"
         );
-        let conflict = |tag, body| line_conflict("%o", tag, body);
+        assert_eq!(
+            bob_owned_error(
+                "%o:offclock",
+                &bob_owned_tag("offclock").expect("owned")
+            ),
+            "`%o:offclock` names a deprecated tag — `#offclock` is a deprecated spelling of `#off`; write `%o:off`"
+        );
+        assert_eq!(
+            not_configured_error("%o:agnet", &["agent"], catalog),
+            "`%o:agnet` is not a configured tag — did you mean `%o:agent`?"
+        );
+        assert_eq!(
+            not_configured_error("%o:of", &["off", "on"], catalog),
+            "`%o:of` is not a configured tag — did you mean `%o:off` or `%o:on`?"
+        );
+        assert_eq!(
+            not_configured_error("%o:zzz", &[], catalog),
+            "`%o:zzz` is not a configured tag — the tags are #agent, #agent_plan, #agent_research, #off, #on, #hide"
+        );
+        assert_eq!(
+            group_conflict_error("%o:on", "%o:off", TaskTagGroup::Clock),
+            "`%o:on` and `%o:off` are both clock tags — keep one"
+        );
+        assert_eq!(
+            group_conflict_error(
+                "%o:agent_plan",
+                "%o:agent",
+                TaskTagGroup::Agent
+            ),
+            "`%o:agent_plan` and `%o:agent` are both agent tags — keep one"
+        );
+    }
+
+    #[test]
+    fn line_conflicts_read_the_line_like_the_vault() {
+        let off = entry(OFF);
+        let on = entry("on");
+        let agent = entry(AGENT);
+        let hide = entry("hide");
+        assert_eq!(
+            child_line_error("%o:off"),
+            "`%o:off` tags the task its own line writes — put it on the task's line"
+        );
+        let conflict = |tag, body| line_conflict("%o:off", tag, body);
         assert_eq!(conflict(off, "Fix it"), None);
         assert_eq!(
             conflict(off, "Fix it #off"),
             Some(TagLineConflict {
-                message: "`%o` writes `#off`, but this line already has `#off` — keep one".to_string(),
+                message: "`%o:off` writes `#off`, but this line already has `#off` — keep one".to_string(),
                 code: "duplicate_capture_marker",
             })
         );
         assert_eq!(
             conflict(off, "Fix it #offclock").map(|found| found.message),
             Some(
-                "`%o` writes `#off`, but this line already has `#offclock` — keep one"
+                "`%o:off` writes `#off`, but this line already has `#offclock` — keep one"
                     .to_string()
             )
         );
         let on_conflict = Some(TagLineConflict {
-            message: "`%o` makes this task off-clock, but `#on` keeps it on the clock — keep one".to_string(),
-            code: "off_clock_conflict",
+            message: "`%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one".to_string(),
+            code: TAG_CONFLICT_CODE,
         });
         assert_eq!(conflict(off, "Fix it #on"), on_conflict);
         assert_eq!(conflict(off, "Fix it #on #off"), on_conflict);
         assert_eq!(conflict(off, "Fix it `#on`"), None);
-        assert_eq!(line_conflict("%a", agent, "Fix it #off"), None);
         assert_eq!(
-            line_conflict("%a", agent, "Fix it #Agent_Plan."),
+            line_conflict("%o:on", on, "Fix it #untracked"),
             Some(TagLineConflict {
-                message: "`%a` writes `#agent`, but this line already has `#Agent_Plan` — keep one".to_string(),
+                message: "`%o:on` keeps this task on the clock, but `#off` makes it off-clock — keep one".to_string(),
+                code: TAG_CONFLICT_CODE,
+            })
+        );
+        assert_eq!(line_conflict("%o:agent", agent, "Fix it #off"), None);
+        assert_eq!(
+            line_conflict("%o:agent", agent, "Fix it #Agent."),
+            Some(TagLineConflict {
+                message: "`%o:agent` writes `#agent`, but this line already has `#Agent` — keep one".to_string(),
                 code: "duplicate_capture_marker",
             })
         );
-        assert_eq!(line_conflict("%a", agent, "Fix it `#agent`"), None);
+        assert_eq!(
+            line_conflict("%o:agent", agent, "Fix it #Agent_Plan."),
+            Some(TagLineConflict {
+                message: "`%o:agent` writes `#agent`, but this line already has the agent tag `#Agent_Plan` — keep one".to_string(),
+                code: TAG_CONFLICT_CODE,
+            })
+        );
+        assert_eq!(line_conflict("%o:agent", agent, "Fix it `#agent`"), None);
+        // Ungrouped tags conflict only with themselves, read boundary-aware.
+        assert_eq!(
+            line_conflict("%o:hide", hide, "Fix #hide it"),
+            Some(TagLineConflict {
+                message: "`%o:hide` writes `#hide`, but this line already has `#hide` — keep one".to_string(),
+                code: "duplicate_capture_marker",
+            })
+        );
+        for body in [
+            "Fix #hidden it",
+            "Fix #hide/x it",
+            "Fix `#hide` it",
+            "see [x #hide](https://example.com)",
+            "page#hide",
+        ] {
+            assert_eq!(line_conflict("%o:hide", hide, body), None, "{body}");
+        }
     }
 }

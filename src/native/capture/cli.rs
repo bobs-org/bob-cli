@@ -71,7 +71,7 @@ requirements on a new task, list task, Pomodoro-created task, or \
 project-note row land in the reqs zone with their subtrees, and that \
 owner's loose notes file into NOTES (created only when a note lands). \
 Every recognized \
-terminal '%f', '%s', '%p', '%z', '%o', '%a', '%...', and '@route' marker configures only its own \
+terminal '%f', '%s', '%p', '%z', '%o:<tag>', '%...', and '@route' marker configures only its own \
 capture item and is stripped from the rendered line it was typed on; a second \
 line in the same item resolving the same marker is ambiguous and fails before \
 anything is written. Only an item's first line keeps the established leading \
@@ -145,23 +145,29 @@ refuses; `%F` is unknown. `%f` and `%f0` refuse with `%s`, `%p`, or `%z` \
 on the same line. A new-task `@route:id` or list ` :id` is written as \
 `@route^id` with no Task Link; `#<pomodoro>`, `=<X>`, and `=x` on that \
 link refuse.\n\n\
-Append a `%o` directive at either edge of any physical line to tag the new \
-task it creates `#off`, byte-identical to typing a trailing `#off`. The tag \
-lands after the task text (trailing whitespace trimmed) and before \
-`[created::]`, priority, `[scheduled::]`, the fresh stamp, and the block ID. \
-`%o` takes no argument: `%off`, `%offclock`, `%o1`, `%ox`, and any other \
-`%o<suffix>` refuse (except `%on`, which teaches `#on`), and `%O` is \
-unknown. `%o` is new-task only: it refuses on items that edit an existing \
-task, write no task, or create a project (set `offclock: true` in the new \
-project note to default its tasks off-clock). It refuses with an existing \
-clock tag on its line (`#off`, `#offclock`, `#off-clock`, `#untracked`, or \
-`#on`) and with a duplicate `%o`.\n\n\
-Append a `%a` directive at either edge of any physical line to tag the new \
-task it creates `#agent`, byte-identical to typing a trailing `#agent`; the \
-tag lands after the task text and after any `%o` tag. `%a` takes no argument \
-(`%a1`, `%agent`, and any other `%a<suffix>` refuse) and `%A` is unknown. \
-Like `%o`, `%a` is new-task only and refuses with a duplicate `%a` or a \
-request tag already on its line. The exact edge tags `#agent`, \
+Append a `%o:<tag>` directive at either edge of any physical line to tag \
+the new task it creates with a tag from the task-tag catalog, byte-identical \
+to typing that tag at the end of the task text. The built-in catalog is \
+`#agent`, `#agent_plan`, `#agent_research`, `#off`, `#on`, and `#hide`; the \
+name matches ignoring case and Bob writes the catalog spelling (`%o:AGENT` \
+writes `#agent`). Tags land after the task text (trailing whitespace \
+trimmed), in the order typed, and before `[created::]`, priority, \
+`[scheduled::]`, the fresh stamp, and the block ID. Several distinct tags \
+compose (`%o:off %o:agent` writes `#off #agent`). `%o:<tag>` is new-task \
+only: it refuses on items that edit an existing task, write no task, or \
+create a project (set `offclock: true` in the new project note to default \
+its tasks off-clock). It refuses a tag repeated on its line and a second tag \
+from the same group: one clock tag (`#off` or `#on`, including a typed \
+`#on`, `#offclock`, `#off-clock`, or `#untracked`) and one agent mode \
+(`#agent`, `#agent_plan`, or `#agent_research`) per task (`tag_conflict`). \
+A name outside the catalog refuses `tag_not_configured` with near names; \
+tags Bob writes itself (`#task`, `#prj`, `#ref`, `#chapter`, \
+`#awaiting_reply`, `#unacked`, …) refuse `tag_bob_owned`, and the \
+deprecated clock spellings rewrite to `%o:off`. Bare `%o` and `%o:` are \
+incomplete (`incomplete_task_tag`; `%o:off` keeps a task off the clock). \
+`%a` is retired (`retired_agent_marker`): write `%o:agent`. Malformed \
+spellings (`%oagent`, `%o:#agent`, `%o;agent`, `%off`, `%hide`) refuse and \
+teach the `%o:<tag>` they meant. The exact edge tags `#agent`, \
 `#agent_plan`, and `#agent_research` are reserved agent request tags, never \
 types, like the clock tags; capture refuses them on items that select an \
 existing task. While `agent.name_env` names an agent, any capture that would \
@@ -187,7 +193,7 @@ used only when its newest entry matches the live clipboard within a 1.5-second \
 wait, and otherwise the capture refuses. `%n` files the item as a Pomodoro note (see below) and \
 composes with `%c`. `%l` on a parent-named URL item queues the reference with companion audio \
 (see below); a bare URL without a parent refuses, and anywhere else it refuses. `%n`, `%t`, and `%l` appear at most once \
-per item; `%c` at most once per physical line. `%c` composes with %f, %s, %p, %o, %a, #<type>, and every route kind. \
+per item; `%c` at most once per physical line. `%c` composes with %f, %s, %p, %o:<tag>, #<type>, and every route kind. \
 On a note-less `@route+id` (or `@route+id#drawer`), `%c` files the clipboard lines as notes directly \
 under that task (or drawer). Each clipboard value is classified separately: \
 small text stays inline; 2-10 flat text lines and 1-10 flat unordered Markdown \
@@ -242,7 +248,7 @@ Capture a whole item '@<route>:<block-id>[=<X>[#<pomodoro>]]' to link an \
 existing task into today's Pomodoro ledger instead of creating one, as in \
 `bob capture '@sase:deep-fix'` or `bob capture '@sase:deep-fix=bugs3'`. \
 The marker must be the entire item: no body text, authored children, '%c', \
-'%f', '%s', '%p', '%o', '%a', or forced destination flags. Ready and Blocked tasks \
+'%f', '%s', '%p', '%o:<tag>', or forced destination flags. Ready and Blocked tasks \
 become Next (a valid future schedule is retired with a pull-forward log \
 entry); Next and In Progress tasks keep their status. With '#<pomodoro>' \
 the link moves to that named entry (creating it when needed); without a \

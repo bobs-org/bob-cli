@@ -126,7 +126,11 @@ fn diagnose_empty_child_task_directives(
         true,
         tag_catalog,
     );
-    for error in &errors {
+    // An incomplete `%o` / `%o:` is a need, which the item-level directive
+    // pass reports; it still claims the line, so no empty-child error.
+    for error in errors.iter().filter(|error| {
+        error.code != super::directive::INCOMPLETE_TASK_TAG_CODE
+    }) {
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: error.code,
@@ -235,6 +239,11 @@ pub(super) fn parse_editor_line_with<'a>(
     let mut diagnostics = Vec::new();
     diagnostics.extend(retired_marker_diagnostics(&markers));
     for error in task_errors {
+        // An incomplete `%o` / `%o:` is an editor need, not an error: the
+        // item-level directive pass reports it.
+        if error.code == super::directive::INCOMPLETE_TASK_TAG_CODE {
+            continue;
+        }
         let rewrite = error.rewrite();
         diagnostics.push(Diagnostic {
             severity: Severity::Error,
@@ -298,11 +307,12 @@ pub(super) fn parse_editor_line_with<'a>(
         .collect::<Vec<_>>()
         .join(" ");
 
-    // `%o` clock-tag and `%a` request-tag refusals use the owning line's
-    // writable body, matching the vault read (code spans and Markdown links
-    // ignored, child lines never count). Child-line and same-line duplicates
-    // already reported via `apply_line_task_directives`; only report the
-    // line's existing tags here.
+    // `%o:<tag>` duplicate and conflict refusals against the tags the
+    // owning line already carries use its writable body, matching the vault
+    // read (code spans and Markdown links ignored, child lines never
+    // count). Child-line and same-line directive duplicates already
+    // reported via `apply_line_task_directives`; only report the line's
+    // existing tags here.
     if !child_line {
         for occurrence in occurrences.iter() {
             let span = occurrence.span();
@@ -372,9 +382,8 @@ pub(super) struct SeenMarkers {
     pub(super) type_marker: bool,
     pub(super) snooze: bool,
     pub(super) fresh: bool,
-    /// Span kinds of task-tag directives already seen (`off_clock`,
-    /// `agent_request`).
-    pub(super) task_tags: Vec<SpanKind>,
+    /// Lowercased names of task-tag directives already seen.
+    pub(super) task_tags: Vec<String>,
     directives: Vec<bool>,
 }
 
@@ -415,17 +424,22 @@ impl SeenMarkers {
                 self.directives[index] = true;
                 continue;
             }
-            if matches!(span.kind, SpanKind::OffClock | SpanKind::AgentRequest)
-            {
-                if self.task_tags.contains(&span.kind) {
+            if span.kind == SpanKind::TaskTag {
+                let Some(name) = source.get(span.start..span.end) else {
+                    continue;
+                };
+                let name = name.to_ascii_lowercase();
+                if self.task_tags.contains(&name) {
                     diagnostics.push(duplicate_capture_marker_diagnostic(
-                        duplicate_marker_error(terminal_marker_label(
-                            span.kind,
-                        )),
+                        duplicate_marker_error(
+                            &super::directive::task_tag_duplicate_label(
+                                &super::directive::task_tag_token(&name),
+                            ),
+                        ),
                         (span.start, span.end),
                     ));
                 } else {
-                    self.task_tags.push(span.kind);
+                    self.task_tags.push(name);
                 }
                 continue;
             }
@@ -484,8 +498,6 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
         SpanKind::Schedule => "directive (%s)",
         SpanKind::Priority => "directive (%p)",
         SpanKind::Fresh => "directive (%f)",
-        SpanKind::OffClock => "directive (%o)",
-        SpanKind::AgentRequest => "directive (%a)",
         SpanKind::Snooze => super::snooze::SNOOZE_MARKER_LABEL,
         SpanKind::Directive => "directive (%c)",
         _ => "capture marker",
@@ -3685,7 +3697,11 @@ fn parse_editor_item_singleton_with_target_run<'a>(
         apply_note_directive(&mut outcome.item);
     }
     attach_type_marker_metadata(&mut outcome.item, &occurrences, has_clip);
-    attach_directive_metadata(&mut outcome.item, &directive_occurrences);
+    attach_directive_metadata(
+        &mut outcome.item,
+        &directive_occurrences,
+        options.task_tag_catalog(),
+    );
     if has_listen {
         apply_listen_directive(&mut outcome.item);
     }
@@ -4619,6 +4635,7 @@ fn attach_drawer_bullet_metadata(
 fn attach_directive_metadata(
     parsed: &mut EditorItemParse,
     occurrences: &[super::directive::DirectiveOccurrence],
+    tag_catalog: &TaskTagCatalog,
 ) {
     let markers = occurrences
         .iter()
@@ -4628,6 +4645,28 @@ fn attach_directive_metadata(
         return;
     }
     for marker in &markers {
+        let tag_spans = super::directive::task_tag_spans(marker);
+        if !tag_spans.is_empty() {
+            for (kind, start, end) in tag_spans {
+                if !parsed.spans.iter().any(|existing| {
+                    existing.start == start
+                        && existing.end == end
+                        && existing.kind == kind
+                }) {
+                    parsed.spans.push(Span {
+                        start,
+                        end,
+                        kind,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                }
+            }
+            attach_incomplete_task_tag(parsed, marker);
+            continue;
+        }
         let span = marker.span();
         let kind = match marker {
             super::directive::DirectiveOccurrence::Complete {
@@ -4676,17 +4715,71 @@ fn attach_directive_metadata(
                 }
                 parsed.mode = EditorMode::Incomplete;
             } else {
+                // An unclaimed `%<word>` naming a catalog tag teaches the
+                // `%o:<tag>` directive, with a one-click rewrite.
+                let taught = super::directive::taught_unknown_directive(
+                    occurrences,
+                    &span,
+                    tag_catalog,
+                );
+                let (message, rewrite) = match taught {
+                    Some((message, replacement)) => (
+                        message,
+                        Some(DiagnosticRewrite {
+                            start: span.start,
+                            end: span.end,
+                            label: format!("use {replacement}"),
+                            replacement,
+                        }),
+                    ),
+                    None => (message, None),
+                };
                 parsed.diagnostics.push(Diagnostic {
                     severity: Severity::Error,
                     code,
                     message,
                     range: Some((span.start, span.end)),
-                    rewrite: None,
+                    rewrite,
                 });
             }
         }
     }
     parsed.spans.sort_by_key(|span| (span.start, span.end));
+}
+
+/// An incomplete `%o` / `%o:` keeps the item open: the editor needs a tag
+/// name, never an error. Bare `%o` also gets an info diagnostic whose
+/// rewrite is the one-click `%o:off` transition fix.
+fn attach_incomplete_task_tag(
+    parsed: &mut EditorItemParse,
+    occurrence: &super::directive::DirectiveOccurrence,
+) {
+    let super::directive::DirectiveOccurrence::Complete {
+        kind: super::directive::DirectiveKind::TaskTag { name: None, bare },
+        span,
+    } = occurrence
+    else {
+        return;
+    };
+    if !parsed.needs.contains(&Need::TaskTag) {
+        parsed.needs.push(Need::TaskTag);
+    }
+    parsed.mode = EditorMode::Incomplete;
+    if *bare {
+        let replacement = super::directive::bare_task_tag_rewrite();
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Info,
+            code: super::directive::INCOMPLETE_TASK_TAG_CODE,
+            message: super::directive::bare_task_tag_info(),
+            range: Some((span.start, span.end)),
+            rewrite: Some(DiagnosticRewrite {
+                start: span.start,
+                end: span.end,
+                label: format!("use {replacement}"),
+                replacement,
+            }),
+        });
+    }
 }
 
 fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
@@ -4698,9 +4791,10 @@ fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
         Some(SpanKind::Snooze)
     } else if raw.starts_with("%f") {
         Some(SpanKind::Fresh)
+    } else if raw.starts_with("%o") {
+        Some(SpanKind::TaskTagSigil)
     } else {
-        super::directive::task_tag_letter_of(raw)
-            .and_then(|(_, name)| super::directive::task_tag_span_kind(name))
+        None
     }
 }
 

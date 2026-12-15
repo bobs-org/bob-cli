@@ -1,4 +1,5 @@
-//! Capture `%o`: tag a new task off-clock, byte-identical to trailing `#off`.
+//! Capture `%o:off`: tag a new task off-clock, byte-identical to a trailing
+//! `#off`.
 
 use crate::support::*;
 use std::fs;
@@ -151,25 +152,25 @@ fn assert_parity(draft_off: &str, draft_hash: &str) {
 
 #[test]
 fn offclock_parity_plain_and_edges() {
-    assert_parity("Walk the dog %o", "Walk the dog #off");
-    assert_parity("%o Walk the dog", "Walk the dog #off");
-    assert_parity("Walk the dog %o @work", "Walk the dog #off @work");
-    assert_parity("%o Lunch @love^lunch %s2", "Lunch #off @love^lunch %s2");
+    assert_parity("Walk the dog %o:off", "Walk the dog #off");
+    assert_parity("%o:off Walk the dog", "Walk the dog #off");
+    assert_parity("Walk the dog %o:off @work", "Walk the dog #off @work");
+    assert_parity("%o:off Lunch @love^lunch %s2", "Lunch #off @love^lunch %s2");
 }
 
 #[test]
 fn offclock_parity_markers_and_modifiers() {
-    assert_parity("Fix sink %o @work^id", "Fix sink #off @work^id");
+    assert_parity("Fix sink %o:off @work^id", "Fix sink #off @work^id");
     // Trailing #off after another directive breaks that directive's edge;
-    // put #off/%o before it so both parse.
-    assert_parity("File taxes %o %s3", "File taxes #off %s3");
-    assert_parity("Later %o %z1530", "Later #off %z1530");
-    assert_parity("Fresh %o %f", "Fresh #off %f");
-    assert_parity("Ready %o %f0", "Ready #off %f0");
-    assert_parity("Blocked %o &cash:bench", "Blocked #off &cash:bench");
-    assert_parity("Target %o *cash:bench", "Target #off *cash:bench");
-    assert_parity("Rel %o ~cash:bench", "Rel #off ~cash:bench");
-    assert_parity("%o New target @inbox", "New target #off @inbox");
+    // put #off/%o:off before it so both parse.
+    assert_parity("File taxes %o:off %s3", "File taxes #off %s3");
+    assert_parity("Later %o:off %z1530", "Later #off %z1530");
+    assert_parity("Fresh %o:off %f", "Fresh #off %f");
+    assert_parity("Ready %o:off %f0", "Ready #off %f0");
+    assert_parity("Blocked %o:off &cash:bench", "Blocked #off &cash:bench");
+    assert_parity("Target %o:off *cash:bench", "Target #off *cash:bench");
+    assert_parity("Rel %o:off ~cash:bench", "Rel #off ~cash:bench");
+    assert_parity("%o:off New target @inbox", "New target #off @inbox");
 }
 
 #[test]
@@ -208,7 +209,7 @@ fn offclock_parity_priority_needs_config() {
         )
         .expect("json")
     };
-    let a = run("Urgent %o %p2");
+    let a = run("Urgent %o:off %p2");
     let b = run("Urgent #off %p2");
     assert_eq!(a["text"], b["text"]);
     let at = normalize_dates(a["task_line"].as_str().unwrap());
@@ -243,7 +244,7 @@ fn offclock_parity_type_marker_needs_config() {
         )
         .expect("json")
     };
-    let a = run("Fix it #fix %o");
+    let a = run("Fix it #fix %o:off");
     let b = run("Fix it #fix #off");
     assert_eq!(a["task_line"], b["task_line"]);
     assert_eq!(a["text"], b["text"]);
@@ -259,14 +260,14 @@ fn offclock_parity_pomodoro_link_and_template() {
         "## Pomodoros\n- [ ] () — WORK\n",
     )
     .expect("day note");
-    let a = dry_json(&vp, &["Walk the dog %o @dev:walk"]);
+    let a = dry_json(&vp, &["Walk the dog %o:off @dev:walk"]);
     // Typed #off before the route parses; trailing #off would swallow it.
     let b = dry_json(&vp, &["Walk the dog #off @dev:walk"]);
     assert_eq!(a["task_line"], b["task_line"]);
     assert_eq!(a["text"], b["text"]);
     // List bullets: only the marked bullet gains #off.
     let (_temp, vault) = offclock_vault("bob-cli-offclock-list");
-    let json = dry_json(&vault, &["@work\n- first %o\n- second"]);
+    let json = dry_json(&vault, &["@work\n- first %o:off\n- second"]);
     let captures = json["captures"].as_array().expect("captures");
     assert_eq!(captures.len(), 2);
     // A trailing tag opens the Tasks suffix, so the birth companion lands
@@ -283,7 +284,7 @@ fn offclock_parity_pomodoro_link_and_template() {
     );
     // Template rows share the tag.
     let (_t2, v2) = offclock_vault("bob-cli-offclock-template");
-    let tpl = dry_json(&v2, &["Fix {0} %t %o\n\nsink\ndoor"]);
+    let tpl = dry_json(&v2, &["Fix {0} %t %o:off\n\nsink\ndoor"]);
     assert!(tpl["ok"].as_bool().unwrap_or(false), "{tpl}");
 }
 
@@ -291,13 +292,16 @@ fn offclock_parity_pomodoro_link_and_template() {
 fn offclock_refusals_shape_and_project() {
     let (_temp, vault) = offclock_vault("bob-cli-offclock-refuse");
     // Existing-task item.
-    let out = fail(&vault, &["@cash:bench %o"]);
-    assert!(out.contains("%o") && out.contains("existing task"), "{out}");
+    let out = fail(&vault, &["@cash:bench %o:off"]);
+    assert!(
+        out.contains("%o:off") && out.contains("existing task"),
+        "{out}"
+    );
     // Note bullet with text refuses as a non-task writer.
-    let out = fail(&vault, &["@work#notes Note text %o"]);
-    assert!(out.contains("%o"), "{out}");
-    // Transfer refuses (generic transfer copy, not %o-specific).
-    let out = fail(&vault, &["@a+x > @b %o"]);
+    let out = fail(&vault, &["@work#notes Note text %o:off"]);
+    assert!(out.contains("%o:off"), "{out}");
+    // Transfer refuses (generic transfer copy, not %o:off-specific).
+    let out = fail(&vault, &["@a+x > @b %o:off"]);
     assert!(!out.is_empty(), "transfer should refuse");
     // New-project capture refuses with project copy (via stdin, like
     // real project creation, with a parent area and day file).
@@ -313,7 +317,7 @@ fn offclock_refusals_shape_and_project() {
             "---\ntype: \"[[area]]\"\n---\n",
         );
         let input =
-            "%o Finish the exit packet @cash:goog-exit@\n- Draft the memo\n";
+            "%o:off Finish the exit packet @cash:goog-exit@\n- Draft the memo\n";
         let mut cmd = crate::support::bob_command();
         cmd.arg("capture")
             .arg("-b")
@@ -324,15 +328,18 @@ fn offclock_refusals_shape_and_project() {
             .env("BOB_DAY_FILE", &day)
             .env("BOB_NOW", "2026-11-30 10:00:00");
         let output = crate::support::run_with_stdin(&mut cmd, input);
-        assert!(!output.status.success(), "project with %o should refuse");
+        assert!(
+            !output.status.success(),
+            "project with %o:off should refuse"
+        );
         let text = crate::support::format_output(&output);
         assert!(text.contains("offclock: true"), "{text}");
     }
-    // Child note line (nested child with %o refuses).
-    let out = fail(&vault, &["@work\n- parent task\n  - child note %o"]);
+    // Child note line (nested child with %o:off refuses).
+    let out = fail(&vault, &["@work\n- parent task\n  - child note %o:off"]);
     assert!(out.contains("task's line"), "{out}");
     // List header.
-    let out = fail(&vault, &["@work %o\n- a\n- b"]);
+    let out = fail(&vault, &["@work %o:off\n- a\n- b"]);
     assert!(!out.is_empty(), "list header should refuse");
 }
 
@@ -340,21 +347,21 @@ fn offclock_refusals_shape_and_project() {
 fn offclock_refusals_duplicates_and_conflicts() {
     let (_temp, vault) = offclock_vault("bob-cli-offclock-dup");
     // Same-line duplicate uses the duplicate-marker copy.
-    let out = fail(&vault, &["Walk %o %o"]);
-    assert!(out.contains("directive (%o)"), "{out}");
-    for draft in ["Walk #off %o", "%o Walk #off"] {
+    let out = fail(&vault, &["Walk %o:off %o:off"]);
+    assert!(out.contains("directive (%o:off)"), "{out}");
+    for draft in ["Walk #off %o:off", "%o:off Walk #off"] {
         let out = fail(&vault, &[draft]);
         assert!(out.contains("keep one"), "{draft}: {out}");
     }
     for draft in [
-        "Walk #offclock %o",
-        "%o Walk #off-clock",
-        "Walk #untracked %o",
+        "Walk #offclock %o:off",
+        "%o:off Walk #off-clock",
+        "Walk #untracked %o:off",
     ] {
         let out = fail(&vault, &[draft]);
         assert!(out.contains("keep one"), "{draft}: {out}");
     }
-    for draft in ["Walk #on %o", "%o Walk #on"] {
+    for draft in ["Walk #on %o:off", "%o:off Walk #on"] {
         let out = fail(&vault, &[draft]);
         assert!(
             out.contains("#on") && out.contains("keep one"),
@@ -365,70 +372,91 @@ fn offclock_refusals_duplicates_and_conflicts() {
 
 #[test]
 fn offclock_malformed_forms_refuse_with_rewrite() {
-    for token in ["%off", "%offclock", "%o1", "%ox"] {
+    // Malformed spellings of `%o:off` teach the directive with a rewrite.
+    for (token, code) in [
+        ("%off", "unknown_directive"),
+        ("%oOff", "unknown_directive"),
+        ("%o:#off", "unknown_directive"),
+        ("%o;off", "unknown_directive"),
+        ("%o:offclock", "tag_bob_owned"),
+        ("%o:off-clock", "tag_bob_owned"),
+        ("%o:untracked", "tag_bob_owned"),
+    ] {
         let value = parse_json(&format!("Walk {token}"));
         let diags =
             value["diagnostics"].as_array().cloned().unwrap_or_default();
-        assert!(
-            diags.iter().any(|d| d["code"] == "unknown_directive"),
-            "{token}: {value}"
-        );
+        assert!(diags.iter().any(|d| d["code"] == code), "{token}: {value}");
         let rewrite = diags
             .iter()
             .find_map(|d| d["rewrite"].as_object())
             .expect("rewrite");
-        assert_eq!(rewrite["replacement"], "%o", "{token}: {value}");
+        assert_eq!(rewrite["replacement"], "%o:off", "{token}: {value}");
         let spans = value["spans"].as_array().cloned().unwrap_or_default();
         assert!(
-            spans.iter().any(|s| s["kind"] == "off_clock"),
+            spans.iter().any(|s| s["kind"] == "task_tag_sigil"),
             "{token}: {value}"
         );
     }
-    // %on teaches #on with no rewrite.
+    // `%on` teaches `%o:on`; `%o1` and `%ox` name no tag, so no rewrite.
     let value = parse_json("Walk %on");
-    let diags = value["diagnostics"].as_array().cloned().unwrap_or_default();
-    assert!(
-        diags.iter().any(|d| d["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("write `#on`")),
+    assert_eq!(
+        value["diagnostics"][0]["rewrite"]["replacement"], "%o:on",
         "{value}"
     );
+    for token in ["%o1", "%ox"] {
+        let value = parse_json(&format!("Walk {token}"));
+        assert_eq!(
+            value["diagnostics"][0]["message"],
+            format!("`{token}` is invalid: write `%o:<tag>`"),
+            "{value}"
+        );
+        assert!(value["diagnostics"][0].get("rewrite").is_none(), "{value}");
+    }
     // %O is unknown.
     let value = parse_json("Walk %O");
-    assert_eq!(value["grammar"], 49);
-    // \%o stays literal, mid-line stays prose, %o alone errors.
+    assert_eq!(value["grammar"], 50);
+    assert_eq!(value["diagnostics"][0]["code"], "unknown_directive");
+    // \%o:off stays literal, mid-line stays prose, %o:off alone errors.
     let lit =
-        dry_json(&offclock_vault("bob-cli-offclock-lit").1, &["Fix \\%o"]);
-    assert!(lit["task_line"].as_str().unwrap().contains("%o"), "{lit}");
+        dry_json(&offclock_vault("bob-cli-offclock-lit").1, &["Fix \\%o:off"]);
+    assert!(
+        lit["task_line"].as_str().unwrap().contains("%o:off"),
+        "{lit}"
+    );
     let (_t, v) = offclock_vault("bob-cli-offclock-mid");
-    let mid = dry_json(&v, &["Walk %o the dog"]);
+    let mid = dry_json(&v, &["Walk %o:off the dog"]);
     assert!(
         !mid["task_line"].as_str().unwrap().contains("#off"),
         "{mid}"
     );
     let (_t2, v2) = offclock_vault("bob-cli-offclock-alone");
-    let out = fail(&v2, &["%o"]);
-    assert!(!out.is_empty(), "bare %o should refuse");
+    let out = fail(&v2, &["%o:off"]);
+    assert!(!out.is_empty(), "a lone %o:off should refuse");
 }
 
 #[test]
 fn offclock_grammar_and_spans() {
-    let value = parse_json("Walk the dog %o");
-    assert_eq!(value["grammar"], 49);
+    let value = parse_json("Walk the dog %o:off");
+    assert_eq!(value["grammar"], 50);
     assert_eq!(value["schema_version"], 1);
-    let spans = value["spans"].as_array().expect("spans");
-    assert!(spans.iter().any(|s| s["kind"] == "off_clock"), "{value}");
+    assert_eq!(
+        value["spans"],
+        serde_json::json!([
+            {"start": 13, "end": 16, "kind": "task_tag_sigil"},
+            {"start": 16, "end": 19, "kind": "task_tag", "tag": "#off"},
+        ]),
+        "{value}"
+    );
     assert_eq!(value["body"], "Walk the dog");
-    // Registry copy lists %o.
+    // Registry copy lists %o:<tag>.
     let (_t, v) = offclock_vault("bob-cli-offclock-reg");
     let out = fail(&v, &["Walk %x"]);
-    assert!(out.contains("%o"), "{out}");
+    assert!(out.contains("`%o:<tag>`"), "{out}");
 }
 
 #[test]
 fn offclock_clock_effect_tag_wins_note_default() {
-    // In an offclock:false area the %o task still resolves off-clock by tag.
+    // In an offclock:false area the %o:off task still resolves off-clock by tag.
     let (_temp, vault) = offclock_vault("bob-cli-offclock-area");
     fs::create_dir_all(vault.join("areas")).expect("areas");
     fs::write(
@@ -436,12 +464,12 @@ fn offclock_clock_effect_tag_wins_note_default() {
         "---\noffclock: false\n---\n# Gym\n",
     )
     .expect("area note");
-    let json = dry_json(&vault, &["Work out @gym %o"]);
+    let json = dry_json(&vault, &["Work out @gym %o:off"]);
     assert!(
         json["task_line"].as_str().unwrap().contains("#off"),
         "{json}"
     );
-    // Pomodoro-linked %o task carries #off so its session stays off the clock.
+    // Pomodoro-linked %o:off task carries #off so its session stays off the clock.
     let (_t2, v2) = offclock_vault("bob-cli-offclock-pomo");
     fs::create_dir_all(v2.join("2026")).expect("2026 dir");
     fs::write(
@@ -449,7 +477,7 @@ fn offclock_clock_effect_tag_wins_note_default() {
         "## Pomodoros\n- [ ] () — WORK\n",
     )
     .expect("day note");
-    let linked = dry_json(&v2, &["Walk the dog %o @dev:walk"]);
+    let linked = dry_json(&v2, &["Walk the dog %o:off @dev:walk"]);
     assert!(
         linked["task_line"].as_str().unwrap().contains("#off"),
         "{linked}"
