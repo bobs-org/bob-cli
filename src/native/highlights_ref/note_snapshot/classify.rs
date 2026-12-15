@@ -21,7 +21,7 @@
 //! it is documented at this API rather than left as a misleading stub.
 
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     ffi::OsStr,
     fmt, fs, io,
     path::{Component, Path, PathBuf},
@@ -330,6 +330,8 @@ impl From<SourceReadError> for String {
 struct KeptUniverse {
     /// Vault-root-joined paths of every kept file.
     paths: HashSet<PathBuf>,
+    /// Every kept file's `/`-joined vault-relative path and kept role.
+    roles: BTreeMap<String, ContentRole>,
     /// The same files for link resolution.
     notes: Arc<KeptNotes>,
 }
@@ -395,6 +397,7 @@ impl<L: SourceLoader> SourceStore<L> {
     ) -> io::Result<Self> {
         let mut store = Self::with_loader(vault_root, loader)?;
         let mut paths = HashSet::new();
+        let mut roles = BTreeMap::new();
         let mut relatives = Vec::new();
         for file in files {
             let relative = kept_relative_path(&file.path)?;
@@ -415,10 +418,15 @@ impl<L: SourceLoader> SourceStore<L> {
                 ));
             }
             store.cache.insert(joined, Ok(file.bytes.clone()));
+            roles.insert(
+                relative.to_string_lossy().replace('\\', "/"),
+                file.role,
+            );
             relatives.push(relative);
         }
         store.kept = Some(KeptUniverse {
             paths,
+            roles,
             notes: Arc::new(KeptNotes::new(relatives)),
         });
         Ok(store)
@@ -434,6 +442,14 @@ impl<L: SourceLoader> SourceStore<L> {
 
     pub(crate) fn loader(&self) -> &L {
         &self.loader
+    }
+
+    /// The kept files of a store built by [`SourceStore::from_kept`], keyed
+    /// by `/`-joined vault-relative path with their kept roles; `None` for a
+    /// store that reads the live vault. An album bundle is rebuilt from
+    /// these alone, never from a vault walk.
+    pub(crate) fn kept_roles(&self) -> Option<&BTreeMap<String, ContentRole>> {
+        self.kept.as_ref().map(|kept| &kept.roles)
     }
 
     /// Seed the canonical root source with bytes that have already been
@@ -1065,7 +1081,7 @@ fn cached_parent_link(contents: &str) -> Option<String> {
 /// album, then continues the ordinary parent-chain walk. This keeps
 /// generated pages out of album membership while still filing their reading
 /// task under the album's owner.
-fn cached_track_album_link(contents: &str) -> Option<String> {
+pub(super) fn cached_track_album_link(contents: &str) -> Option<String> {
     let frontmatter = parse_frontmatter(contents)?;
     if !frontmatter_has_type(&frontmatter, "[[track]]") {
         return None;

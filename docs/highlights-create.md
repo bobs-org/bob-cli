@@ -297,9 +297,12 @@ Creation fails closed: an invalid album, an unreadable member, a damaged
 Records region, or a clipped page refuses before anything is installed. After
 the render, a coverage check requires every record destination in the PDF and
 refuses with `album edition lost N records (<first 5>)` when any are missing.
-The snapshot `source_note_sha256` is the composite edition digest. A same-day
-repeat overwrites in place with `-f overwrite` (see Recapture); a new day
-mints a fresh dated edition.
+The snapshot `source_note_sha256` is the composite edition digest over the
+album note and every record; track pages never enter it. A prose album's
+bound story note decides whether story order applies, but it stays outside
+the digest, so an edition can change order under the same digest when that
+note stops being prose. A same-day repeat overwrites in place with
+`-f overwrite` (see Recapture); a new day mints a fresh dated edition.
 
 ```bash
 bob ref create sase_blog_zettel -d

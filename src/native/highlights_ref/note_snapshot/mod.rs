@@ -11,6 +11,7 @@ mod plan;
 pub(crate) mod profile;
 
 pub(crate) mod album;
+pub(crate) mod album_bundle;
 pub(crate) mod album_projection;
 mod bob;
 mod classify;
@@ -28,7 +29,13 @@ pub(crate) mod tests;
 // These crate-visible exports are the integration seam for later snapshot phases;
 // their production callers are intentionally added by the create-wiring phase.
 #[allow(unused_imports)]
-pub(crate) use album::{edition_dry_run_omitted, edition_masthead_omitted};
+pub(crate) use album::{
+    edition_digest, edition_dry_run_omitted, edition_masthead_omitted,
+};
+#[allow(unused_imports)]
+pub(crate) use album_bundle::{
+    album_family_digest, resolve_subject, target_sources, SnapshotSubject,
+};
 #[allow(unused_imports)]
 pub(crate) use bob::{apply_bob_task_rows, BobTaskContext};
 #[cfg(test)]
@@ -63,8 +70,9 @@ pub(crate) use resolve::{
 pub(crate) use serialize::serialize_projected_markdown;
 #[allow(unused_imports)]
 pub(crate) use source_set::{
-    capture_source_set, verify_rendered_from, AttachmentDigest,
-    RenderedFromError, SourceSet, SourceSetError,
+    capture_source_set, verify_album_rendered_from, verify_rendered_from,
+    AttachmentDigest, DigestScheme, RenderedFromError, SourceSet,
+    SourceSetError,
 };
 #[allow(unused_imports)]
 pub(crate) use transclusion::{

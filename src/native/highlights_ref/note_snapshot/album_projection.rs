@@ -1183,6 +1183,46 @@ fn resolve_track_scope(
     })
 }
 
+/// The member routes the track page at `page` (vault-relative) prints: its
+/// own records, then each non-empty subtrack's, from the edition's own track
+/// model. `None` when `page` is no canonical track page of `edition`.
+pub(super) fn track_page_routes(
+    edition: &AlbumEdition,
+    page: &str,
+) -> Option<Vec<String>> {
+    let declaration = &edition.track_model.declaration;
+    let memberships = &edition.track_model.memberships;
+    let membership = memberships.iter().find(|membership| {
+        let ancestors =
+            track_ancestors(declaration, &membership.field, &membership.value);
+        track_path(
+            &declaration.stem,
+            &membership.field,
+            &ancestors,
+            &membership.value,
+        ) == Path::new(page)
+    })?;
+    let field = edition.track_model.record_type.field(&membership.field)?;
+    let outline = if field.list {
+        None
+    } else {
+        declaration.effective_outline(&membership.field)
+    };
+    let tracks = memberships
+        .iter()
+        .filter(|track| track.field == membership.field)
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut routes = Vec::new();
+    append_track_routes(membership, outline, &tracks, &mut routes);
+    Some(
+        routes
+            .iter()
+            .map(|route| relative_member_route(route))
+            .collect(),
+    )
+}
+
 /// Gives a printed track the numbers its stored page shows.
 struct TrackNumbering<'a> {
     field: &'a str,
@@ -2345,7 +2385,7 @@ fn route_and_fragment(uri: &str) -> Option<(String, Option<String>)> {
 use chrono::Datelike;
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{fs, path::PathBuf};
 
     use super::*;
@@ -2377,7 +2417,7 @@ mod tests {
             .to_string()
     }
 
-    fn record(
+    pub(in crate::native::highlights_ref::note_snapshot) fn record(
         title: &str,
         section: &str,
         status: Option<&str>,
@@ -2397,7 +2437,11 @@ mod tests {
         format!("{frontmatter}{body}")
     }
 
-    fn track_page(field: &str, value: &str, summary: &str) -> String {
+    pub(in crate::native::highlights_ref::note_snapshot) fn track_page(
+        field: &str,
+        value: &str,
+        summary: &str,
+    ) -> String {
         format!(
             "---\ntype: [[track]]\nparent: [[eat]]\nalbum: [[eat]]\ntrack_field: {field}\ntrack_value: {value}\ntitle: \"Stored {value}\"\nsummary: \"{summary}\"\n---\n# Stored {value}\n"
         )
@@ -2570,7 +2614,8 @@ mod tests {
         )
     }
 
-    fn synthetic_files() -> Vec<(String, String)> {
+    pub(in crate::native::highlights_ref::note_snapshot) fn synthetic_files(
+    ) -> Vec<(String, String)> {
         let long_claim = "A careful claim contains a literal \\< sign and remains readable after the field serializer escapes it exactly once."
             .to_string();
         let r1_base = record(
@@ -4909,7 +4954,9 @@ mod tests {
 
     /// The story fixture `tests/cli/albums_story.rs` syncs, with or without
     /// its `prose:` block.
-    fn story_files(bound: bool) -> Vec<(String, String)> {
+    pub(in crate::native::highlights_ref::note_snapshot) fn story_files(
+        bound: bool,
+    ) -> Vec<(String, String)> {
         fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
             for entry in fs::read_dir(dir).expect("fixture folder") {
                 let path = entry.expect("fixture entry").path();
@@ -5006,6 +5053,61 @@ mod tests {
         };
         assert_eq!(labels("retry"), ["Cue", "Claim"]);
         assert_eq!(labels("jobs"), ["Claim"]);
+    }
+
+    /// The stored track pages `bob albums sync` wrote for the bound story
+    /// fixture, keyed by vault path.
+    pub(in crate::native::highlights_ref::note_snapshot) fn story_track_pages(
+    ) -> Vec<(String, String)> {
+        let golden = fs::read_to_string(story_dir().join("bound.golden.md"))
+            .expect("golden");
+        golden
+            .split("==> ")
+            .filter_map(|part| part.split_once(" <==\n"))
+            .filter(|(path, _)| path.starts_with("z/tracks/"))
+            .map(|(path, text)| {
+                let text = format!("{}\n", text.trim_end_matches('\n'));
+                (path.to_owned(), text)
+            })
+            .collect()
+    }
+
+    /// The nested fixture with its stored parent and leaf track pages.
+    pub(in crate::native::highlights_ref::note_snapshot) fn nested_track_files(
+    ) -> Vec<(String, String)> {
+        let mut files = nested_files();
+        files.push((
+            "eat/tracks/section/what.md".to_string(),
+            track_page("section", "what", "Stored summary."),
+        ));
+        files.push((
+            "eat/tracks/section/what/macros/inner.md".to_string(),
+            track_page("section", "inner", "Stored summary."),
+        ));
+        files
+    }
+
+    /// Byte goldens for every album-family print the kept-universe loader
+    /// must reproduce: a parent track, a leaf track, and a bound story
+    /// album's track.
+    #[test]
+    fn track_edition_projection_goldens() {
+        let files = nested_track_files();
+        let (parent, plan) =
+            project_fixture(files.clone(), "eat/tracks/section/what.md");
+        assert_eq!(plan.album.kind, EditionKind::Track);
+        assert_golden(&parent, "track-parent");
+        let (leaf, plan) =
+            project_fixture(files, "eat/tracks/section/what/macros/inner.md");
+        assert_eq!(plan.album.kind, EditionKind::Track);
+        assert_golden(&leaf, "track-leaf");
+
+        let mut story = story_files(true);
+        story.extend(story_track_pages());
+        let (memory, plan) =
+            project_fixture(story, "z/tracks/section/parts/memory.md");
+        assert_eq!(plan.album.kind, EditionKind::Track);
+        assert_golden(&memory, "track-story-memory");
     }
 
     /// Every printed track agrees with the page `bob albums sync` stored:

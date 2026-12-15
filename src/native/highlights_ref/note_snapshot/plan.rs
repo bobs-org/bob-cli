@@ -5,8 +5,10 @@ use serde_yaml::Value as YamlValue;
 
 use super::{
     album_projection::{project_album_snapshot, AlbumProjectionError},
-    classify::{ClassifiedNote, NoteKind, SourceLoader, SourceStore},
-    obsidian::{project_obsidian_syntax, SnapshotSettings},
+    classify::{
+        ClassifiedNote, NoteKind, SourceLoader, SourceRead, SourceStore,
+    },
+    obsidian::{project_obsidian_syntax_as, SnapshotSettings},
     resolve::AttachmentIndex,
     serialize::serialize_projected_markdown,
     transclusion::{
@@ -112,11 +114,20 @@ pub(crate) fn plan_projection<L: SourceLoader>(
 ) -> Result<SnapshotPlan, String> {
     let mut attachments =
         AttachmentIndex::new(store.vault_root().to_path_buf());
-    let syntax = project_obsidian_syntax(
+    // A track page is `bob albums sync` output, never a source: its edition
+    // prints from the album and its records, so the page itself is only
+    // looked up. `-M` prints the page as written, which makes it content.
+    let host_read = if note.kind == NoteKind::Track && !plain {
+        SourceRead::Lookup
+    } else {
+        SourceRead::SUBJECT
+    };
+    let syntax = project_obsidian_syntax_as(
         store,
         &mut attachments,
         &note.identity,
         settings,
+        host_read,
     )?;
 
     let source_stem = note

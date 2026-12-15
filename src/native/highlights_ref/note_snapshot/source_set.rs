@@ -14,10 +14,18 @@
 //! to [`STABILITY_RETRIES`] times, then refuses with `text-moving`. A single
 //! file keeps the prose rule: one read, guarded by the caller's `-e`.
 //!
+//! An album, a track page, and a record share one subject, the album
+//! ([`resolve_subject`]). Their source set is the album bundle: the album
+//! note, every record, the bound story note when story order applies, and
+//! the notes those embed. It is captured from one whole-album projection, so
+//! a track page is never kept, and the version digest is the existing
+//! `bob-album-edition-v1` composite.
+//!
 //! Printing from a kept version uses [`SourceStore::from_kept`].
 //! [`verify_rendered_from`] then proves the renderer read exactly the kept
 //! files and nothing else, which turns "printed from the kept text" from a
-//! promise into an invariant.
+//! promise into an invariant. [`verify_album_rendered_from`] is the album
+//! family's check.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -26,9 +34,10 @@ use std::{
 };
 
 use super::{
+    album_bundle::{album_family_digest, resolve_subject},
     classify::{
-        classify_member_note, sha256_hex, ClassifiedNote, SourceFile,
-        SourceLoader, SourceStore,
+        classify_member_note, sha256_hex, ClassifiedNote, ContentRole,
+        SourceFile, SourceLoader, SourceStore,
     },
     obsidian::SnapshotSettings,
     plan::{plan_projection, SnapshotPlan},
@@ -46,15 +55,42 @@ pub(crate) struct AttachmentDigest {
     pub sha256: String,
 }
 
+/// How a version digest is computed from its source set.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DigestScheme {
+    /// The plain SHA-256 of a single-note subject.
+    Sha256,
+    /// The album composite over the album note and every record.
+    AlbumEdition,
+}
+
+#[allow(dead_code)] // The version store records this in its manifest.
+impl DigestScheme {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Sha256 => "sha256",
+            Self::AlbumEdition => "bob-album-edition-v1",
+        }
+    }
+}
+
 /// Everything one print of a note reads, captured at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceSet {
-    /// The subject, classified from the captured bytes.
+    /// The subject, classified from the captured bytes: the album for an
+    /// album, a track page, or a record.
     pub note: ClassifiedNote,
+    /// The page the capture started from (the subject itself, a track page,
+    /// or a record).
+    pub target: ClassifiedNote,
     /// Content files sorted by path; the subject is always present.
     pub files: Vec<SourceFile>,
     /// Attachments the print shows, sorted by path.
     pub attachments: Vec<AttachmentDigest>,
+    pub scheme: DigestScheme,
+    /// The version digest, as `source_note_sha256` records it for every
+    /// reading copy: the subject's SHA-256, or the album edition digest.
+    pub digest: String,
 }
 
 #[allow(dead_code)] // The snapshot keep and reading-copy phases consume this.
@@ -67,10 +103,9 @@ impl SourceSet {
             .expect("capture always keeps the subject")
     }
 
-    /// The version digest of a single-note subject: the plain SHA-256 of
-    /// the note, as `source_note_sha256` records it for every reading copy.
+    /// The version digest.
     pub(crate) fn digest(&self) -> &str {
-        &self.subject().sha256
+        &self.digest
     }
 }
 
@@ -129,6 +164,8 @@ pub(crate) enum RenderedFromError {
         /// Content the renderer read that was never kept.
         unexpected: Vec<String>,
     },
+    /// The digest recomputed from what printed is not the version digest.
+    DigestMismatch { expected: String, printed: String },
 }
 
 #[allow(dead_code)] // The reading-copy phase reports these codes.
@@ -136,7 +173,9 @@ impl RenderedFromError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
             Self::OutsideKeptSet { .. } => "outside-kept-set",
-            Self::SourceMismatch { .. } => "source-mismatch",
+            Self::SourceMismatch { .. } | Self::DigestMismatch { .. } => {
+                "source-mismatch"
+            }
         }
     }
 }
@@ -168,6 +207,10 @@ impl fmt::Display for RenderedFromError {
                 }
                 Ok(())
             }
+            Self::DigestMismatch { expected, printed } => write!(
+                formatter,
+                "the print's digest {printed} is not the version digest {expected}"
+            ),
         }
     }
 }
@@ -203,7 +246,8 @@ impl<W: Fn()> SourceLoader for SavedNoteLoader<W> {
 
 /// Capture the source set of the vault note at `note` (vault-relative):
 /// the subject and every file its print reads for content, with the
-/// attachments it shows by digest.
+/// attachments it shows by digest. A track page or a record captures its
+/// album's whole bundle.
 #[allow(dead_code)] // The snapshot keep phase is the first production caller.
 pub(crate) fn capture_source_set(
     bob_dir: &Path,
@@ -246,8 +290,10 @@ fn capture_source_set_with<L: SourceLoader>(
     })
 }
 
-/// One capture pass: classify, project with every option that widens what
-/// prints (closed tasks and `#hide` notes), and keep the content reads.
+/// One capture pass: classify, resolve the subject, project it with every
+/// option that widens what prints (closed tasks, legacy Source sections, and
+/// `#hide` notes), and keep the content reads. The album family projects the
+/// whole album, so every record and every embed any target prints is kept.
 fn capture_once<L: SourceLoader>(
     bob_dir: &Path,
     note: &Path,
@@ -277,10 +323,13 @@ fn capture_once<L: SourceLoader>(
         .map_err(|_| not_found())?;
     let classified = classify_member_note(&mut store, &canonical, &display)
         .map_err(|_| not_found())?;
+    let subject = resolve_subject(&mut store, &classified);
+    let album_family = subject.is_album_family();
+    let note = subject.subject;
     let settings = SnapshotSettings::read(store.vault_root());
     let plan = plan_projection(
         &mut store,
-        classified.clone(),
+        note.clone(),
         &settings,
         bob_env::current_datetime().date(),
         None,
@@ -293,16 +342,40 @@ fn capture_once<L: SourceLoader>(
     let files = store.content_sources();
     if !files
         .iter()
-        .any(|file| file.path == classified.identity.vault_relative_path)
+        .any(|file| file.path == note.identity.vault_relative_path)
     {
         return Err(SourceSetError::Unreadable {
-            message: format!("{display} printed without reading its own text"),
+            message: format!(
+                "{} printed without reading its own text",
+                note.identity.vault_relative_path
+            ),
         });
     }
+    // The plan's digest is the one every reading copy records. An album's
+    // must also be the digest of the kept files, or a reprint from them
+    // could never join this version.
+    let scheme = if album_family {
+        if album_family_digest(&files).as_deref()
+            != Some(plan.source_digest.as_str())
+        {
+            return Err(SourceSetError::Unreadable {
+                message: format!(
+                    "album {} printed from files its digest does not cover",
+                    note.identity.route
+                ),
+            });
+        }
+        DigestScheme::AlbumEdition
+    } else {
+        DigestScheme::Sha256
+    };
     let set = SourceSet {
-        note: classified,
+        note,
+        target: subject.target,
         files,
         attachments: attachment_digests(&plan),
+        scheme,
+        digest: plan.source_digest.clone(),
     };
     Ok((set, store.vault_root().to_path_buf()))
 }
@@ -339,6 +412,40 @@ pub(crate) fn verify_rendered_from<L: SourceLoader>(
     kept: &[SourceFile],
     store: &SourceStore<L>,
 ) -> Result<(), RenderedFromError> {
+    check_rendered_from(kept, store, |_| true)
+}
+
+/// The post-render check for an album version. Nothing outside `kept` was
+/// read for content, everything read has its kept bytes, the album, every
+/// record, and the story note were all read, and the album edition digest
+/// recomputed from them is `digest`. A kept embed may go unread: a track or
+/// a record prints only its own records' bodies, and `-C`/`-U` decide which
+/// embedding passages print.
+#[allow(dead_code)] // The reading-copy phase is the first production caller.
+pub(crate) fn verify_album_rendered_from<L: SourceLoader>(
+    kept: &[SourceFile],
+    digest: &str,
+    store: &SourceStore<L>,
+) -> Result<(), RenderedFromError> {
+    check_rendered_from(kept, store, |file| file.role != ContentRole::Embed)?;
+    let printed = album_family_digest(kept).unwrap_or_default();
+    if printed == digest {
+        Ok(())
+    } else {
+        Err(RenderedFromError::DigestMismatch {
+            expected: digest.to_string(),
+            printed,
+        })
+    }
+}
+
+/// The shared post-render check; `must_read` names the kept files whose
+/// absence from the print is a mismatch.
+fn check_rendered_from<L: SourceLoader>(
+    kept: &[SourceFile],
+    store: &SourceStore<L>,
+    must_read: impl Fn(&SourceFile) -> bool,
+) -> Result<(), RenderedFromError> {
     let outside = store
         .outside_kept_reads()
         .into_iter()
@@ -359,14 +466,17 @@ pub(crate) fn verify_rendered_from<L: SourceLoader>(
         .collect::<BTreeMap<_, _>>();
     let kept = kept
         .iter()
-        .map(|file| (file.path.as_str(), file.sha256.as_str()))
+        .map(|file| (file.path.as_str(), file))
         .collect::<BTreeMap<_, _>>();
     let mut unread = Vec::new();
     let mut changed = Vec::new();
-    for (path, sha256) in &kept {
+    for (path, file) in &kept {
         match rendered.get(*path) {
-            None => unread.push((*path).to_string()),
-            Some(read) if read != sha256 => changed.push((*path).to_string()),
+            None if must_read(file) => unread.push((*path).to_string()),
+            None => {}
+            Some(read) if *read != file.sha256 => {
+                changed.push((*path).to_string());
+            }
             Some(_) => {}
         }
     }

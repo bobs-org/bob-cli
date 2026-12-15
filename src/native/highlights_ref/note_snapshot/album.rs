@@ -1,11 +1,13 @@
 //! Engine-neutral album edition model: membership, grouping, typed fields.
 //!
-//! One [`AlbumEdition`] is built from a single read of the album note and
-//! each member through the caller's [`SourceStore`]. Every ordering and
-//! grouping rule reuses the same `albums` and `records` code as `bob albums`
-//! and the `[!records]` index, so the edition can never disagree with them.
-//! This module performs no rendering and is not yet wired into
-//! `plan_snapshot`; `bob ref create` behaviour is unchanged.
+//! One [`AlbumEdition`] is assembled from one [`AlbumBundle`]: a single read
+//! of the album note and each member through the caller's [`SourceStore`].
+//! A live store discovers the bundle from the vault; a store built from a
+//! kept version rebuilds it from the kept files (see
+//! [`album_bundle`](super::album_bundle)). Assembly itself is pure. Every
+//! ordering and grouping rule reuses the same `albums` and `records` code as
+//! `bob albums` and the `[!records]` index, so the edition can never disagree
+//! with them. This module performs no rendering.
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -31,18 +33,18 @@ use crate::native::{
             frontmatter_line_count, record_chrome,
         },
         prose_story::Story,
-        registry::{AlbumRegistry, DiscoveryHealth, RouteResolution},
         report::{resolved_plural, resolved_singular},
         tracks::{
             effective_track_fields, project_track_membership, TrackMembership,
         },
         walk::is_walk_or_nav_line,
+        AlbumDeclaration,
     },
     highlights_ref::note_snapshot::classify::SourceLoader,
     host_catalog::owned_regions,
     markdown::{closes_fence, fence_marker},
     records::{
-        catalog::{list_folder_candidates, staged_record, IndexedRecord},
+        catalog::{staged_record, IndexedRecord},
         choice_outline::ChoiceOutline,
         schema::{
             effective_description, FieldKind, RecordChoice, RecordField,
@@ -51,7 +53,10 @@ use crate::native::{
     },
 };
 
-use super::classify::{sha256_hex, ContentRole, SourceRead, SourceStore};
+use super::{
+    album_bundle::{discover_album_bundle, kept_album_bundle, AlbumBundle},
+    classify::{sha256_hex, ContentRole, SourceRead, SourceStore},
+};
 
 pub(crate) use crate::native::albums::projection::{
     AlbumDensity, AlbumField, FieldDisplay,
@@ -65,14 +70,17 @@ pub(crate) struct AlbumEditionError {
 }
 
 impl AlbumEditionError {
-    fn new(message: impl Into<String>, hint: Option<String>) -> Self {
+    pub(super) fn new(
+        message: impl Into<String>,
+        hint: Option<String>,
+    ) -> Self {
         Self {
             message: message.into(),
             hint,
         }
     }
 
-    fn refuse(message: impl Into<String>) -> Self {
+    pub(super) fn refuse(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
             hint: None,
@@ -298,7 +306,11 @@ impl RecordEdition {
 }
 
 /// Load one album edition from a single read of the album and each member.
-#[allow(clippy::too_many_arguments)]
+///
+/// A live store discovers the bundle from the vault (the album registry, then
+/// the record folder). A store built from a kept version rebuilds it from the
+/// kept files alone ([`load_album_edition_from_bundle`]), so a record added,
+/// edited, or deleted after the keep never changes what prints.
 pub(crate) fn load_album_edition<L: SourceLoader>(
     store: &mut SourceStore<L>,
     bob_dir: &Path,
@@ -307,119 +319,58 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
     include_legacy_sources: bool,
     show_hidden: bool,
 ) -> Result<AlbumEdition, AlbumEditionError> {
-    let stem = confined_album_route(album_route).ok_or_else(|| {
-        AlbumEditionError::refuse(format!(
-            "album route {album_route:?} must be a vault-root capture stem"
-        ))
-    })?;
-    let registry = AlbumRegistry::discover_read_only(bob_dir);
-    let resolution = registry.resolve_route(&stem);
-    let record_type = match resolution {
-        RouteResolution::AlbumValid { record_type, .. } => {
-            record_type.record_type.clone()
-        }
-        RouteResolution::AlbumInvalid {
-            paths, findings, ..
-        } => {
-            let first = findings.first().map_or_else(
-                || "album is invalid".to_owned(),
-                |finding| finding.message.clone(),
-            );
-            return Err(AlbumEditionError::new(
-                format!("album {stem} is invalid: {first}"),
-                Some(format!(
-                    "run `bob albums list {stem}` for details, or `-M` to print the note as written (paths: {})",
-                    paths.join(", ")
-                )),
-            ));
-        }
-        RouteResolution::DiscoveryIncomplete { errors } => {
-            let first = errors
-                .first()
-                .cloned()
-                .unwrap_or_else(|| "album discovery is incomplete".to_owned());
-            return Err(AlbumEditionError::new(
-                format!("album {stem} discovery is incomplete: {first}"),
-                Some(format!(
-                    "run `bob albums list {stem}` for details, or `-M` to print the note as written"
-                )),
-            ));
-        }
-        RouteResolution::Unclaimed { health } => {
-            if matches!(health, DiscoveryHealth::Partial(_)) {
-                return Err(AlbumEditionError::new(
-                    format!("album {stem} discovery is incomplete"),
-                    Some(format!(
-                        "run `bob albums list {stem}` for details, or `-M` to print the note as written"
-                    )),
-                ));
-            }
-            return Err(AlbumEditionError::new(
-                format!("{stem} is not an album"),
-                Some("`-M` prints the note as written".to_owned()),
-            ));
-        }
-    };
-    let entry = registry
-        .albums
-        .iter()
-        .find(|candidate| {
-            candidate.declaration.stem.eq_ignore_ascii_case(&stem)
-        })
-        .cloned();
-    let Some(entry) = entry else {
-        return Err(AlbumEditionError::new(
-            format!("{stem} is not an album"),
-            Some("`-M` prints the note as written".to_owned()),
-        ));
-    };
-    if entry.usable_type.is_none() {
-        let first = entry.findings.first().map_or_else(
-            || "album has no usable record type".to_owned(),
-            |finding| finding.message.clone(),
+    if store.kept_roles().is_some() {
+        return load_album_edition_from_bundle(
+            store,
+            album_route,
+            snapshot_date,
+            include_legacy_sources,
+            show_hidden,
         );
-        return Err(AlbumEditionError::new(
-            format!("album {stem} is invalid: {first}"),
-            Some(format!(
-                "run `bob albums list {stem}` for details, or `-M` to print the note as written"
-            )),
-        ));
     }
+    let bundle = discover_album_bundle(store, bob_dir, album_route)?;
+    assemble_album_edition(
+        &bundle,
+        snapshot_date,
+        include_legacy_sources,
+        show_hidden,
+    )
+}
 
-    // One read of the album through the shared store.
-    let album_relative = PathBuf::from(entry.declaration.path.clone());
-    let (album_canonical, album_bytes) = store
-        .read_vault_relative(&album_relative, SourceRead::SUBJECT)
-        .map_err(|message| {
-            AlbumEditionError::new(
-                format!("album {stem} could not be read: {message}"),
-                Some("`-M` prints the note as written".to_owned()),
-            )
-        })?;
-    let album_text = String::from_utf8_lossy(&album_bytes).into_owned();
-    if let Some(expected) = entry.contents.as_deref()
-        && expected != album_text
-    {
-        // One re-read through the backing loader before refusing, covering a
-        // rename or write race. The store cache stays immutable.
-        let reread = store
-            .loader()
-            .load(&album_canonical)
-            .ok()
-            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
-        let _ = reread;
-        return Err(AlbumEditionError::refuse(
-            "album changed while reading; rerun",
-        ));
-    }
-    let declaration = parse_album_declaration(&album_relative, &album_text)
+/// Load one album edition from a kept version's files only. It never walks
+/// the album's record folder or the album registry: membership is exactly
+/// the kept members.
+pub(crate) fn load_album_edition_from_bundle<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    album_route: &str,
+    snapshot_date: NaiveDate,
+    include_legacy_sources: bool,
+    show_hidden: bool,
+) -> Result<AlbumEdition, AlbumEditionError> {
+    let bundle = kept_album_bundle(store, album_route)?;
+    assemble_album_edition(
+        &bundle,
+        snapshot_date,
+        include_legacy_sources,
+        show_hidden,
+    )
+}
+
+/// The album declaration and its record type, or the refusal `bob ref
+/// create` prints for an album note that no longer declares one.
+pub(super) fn parse_bundle_declaration(
+    stem: &str,
+    album_relative: &Path,
+    album_text: &str,
+) -> Result<(AlbumDeclaration, RecordType), AlbumEditionError> {
+    let declaration = parse_album_declaration(album_relative, album_text)
         .ok_or_else(|| {
             AlbumEditionError::new(
                 format!("{stem} is not an album"),
                 Some("`-M` prints the note as written".to_owned()),
             )
         })?;
-    let Some(schema_type) = declaration.record_type.clone() else {
+    let Some(record_type) = declaration.record_type.clone() else {
         let detail = declaration.schema_diagnostic.as_ref().map_or_else(
             || "invalid record schema".to_owned(),
             |d| d.message.clone(),
@@ -431,145 +382,69 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
             )),
         ));
     };
-    // Prefer the registry-resolved type so the edition matches `bob albums`;
-    // the store-derived declaration supplies titles and nouns.
-    let _ = record_type;
-    let record_type = schema_type;
+    Ok((declaration, record_type))
+}
 
+/// Assemble one album edition from a bundle. Pure: every byte comes from the
+/// bundle, so a live discovery and a kept version holding the same files
+/// assemble the same edition under the same digest.
+pub(crate) fn assemble_album_edition(
+    bundle: &AlbumBundle,
+    snapshot_date: NaiveDate,
+    include_legacy_sources: bool,
+    show_hidden: bool,
+) -> Result<AlbumEdition, AlbumEditionError> {
+    let stem = bundle.stem.as_str();
+    let album_relative = bundle.album.relative_path.as_path();
+    let album_text = String::from_utf8_lossy(&bundle.album.bytes).into_owned();
+    // The declaration supplies titles, nouns, and the record type, so the
+    // edition matches `bob albums`.
+    let (declaration, record_type) =
+        parse_bundle_declaration(stem, album_relative, &album_text)?;
     let plural = resolved_plural(&declaration);
     let singular = resolved_singular(&declaration);
-    let parent_crumb = parent_display_crumb(store, &entry, &declaration);
-
-    // Membership: one shared listing, then one store read per member.
-    let listing = list_folder_candidates(store.vault_root(), &stem);
-    if !listing.present {
-        let message = listing
-            .unusable_message
-            .clone()
-            .unwrap_or_else(|| format!("record folder {stem:?} is missing"));
-        return Err(AlbumEditionError::new(
-            format!("album {stem} folder could not be read: {message}"),
-            Some("`-M` prints the note as written".to_owned()),
-        ));
-    }
-    if !listing.diagnostics.is_empty() || listing.create_refusal.is_some() {
-        let first = listing.diagnostics.first().map_or_else(
-            || {
-                listing.create_refusal.clone().unwrap_or_else(|| {
-                    "record folder could not be read".to_owned()
-                })
-            },
-            |d| d.message.clone(),
-        );
-        return Err(AlbumEditionError::new(
-            format!("album {stem} folder could not be read: {first}"),
-            Some("`-M` prints the note as written".to_owned()),
-        ));
-    }
 
     let mut indexed: Vec<IndexedRecord> = Vec::new();
     let mut member_texts: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut member_sha: BTreeMap<PathBuf, String> = BTreeMap::new();
     let mut invalid_frontmatter = 0usize;
     let mut warnings: Vec<String> = Vec::new();
-    for candidate in &listing.candidates {
-        let relative = candidate.relative_path.clone();
-        let read = store.read_vault_relative(
-            &relative,
-            SourceRead::Content(ContentRole::Member),
-        );
-        let bytes = match read {
-            Ok((_, bytes)) => bytes,
-            Err(_) => {
-                // One re-list covers a rename race.
-                let relisted =
-                    list_folder_candidates(store.vault_root(), &stem);
-                let still_listed = relisted
-                    .candidates
-                    .iter()
-                    .any(|item| item.relative_path == relative);
-                if !still_listed {
-                    return Err(AlbumEditionError::refuse(format!(
-                        "album {stem} changed while reading; rerun"
-                    )));
-                }
-                match store.read_vault_relative(
-                    &relative,
-                    SourceRead::Content(ContentRole::Member),
-                ) {
-                    Ok((_, bytes)) => bytes,
-                    Err(message) => {
-                        return Err(AlbumEditionError::new(
-                            format!(
-                                "album {stem} member {} could not be read: {message}",
-                                relative.display()
-                            ),
-                            Some(
-                                "`-M` prints the note as written".to_owned(),
-                            ),
-                        ));
-                    }
-                }
-            }
-        };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        member_sha.insert(relative.clone(), sha256_hex(&bytes));
-        let stem_of_member = candidate.stem.clone();
+    for member in &bundle.members {
+        let relative = member.note.relative_path.clone();
+        let text = String::from_utf8_lossy(&member.note.bytes).into_owned();
+        member_sha.insert(relative.clone(), sha256_hex(&member.note.bytes));
         let record =
-            staged_record(relative.clone(), stem_of_member.clone(), &text);
-        let is_invalid_yaml = record
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("could not parse YAML"));
-        let has_title = record.title.is_some();
-        if is_invalid_yaml || !has_title {
-            // Keep the member with a humanized-stem title fallback, matching
-            // GroupingRecord::from_indexed.
-            invalid_frontmatter += usize::from(is_invalid_yaml);
-            if is_invalid_yaml {
-                warnings.push(format!(
-                    "{} has invalid frontmatter; kept with a stem title",
-                    relative.display()
-                ));
-            }
+            staged_record(relative.clone(), member.stem.clone(), &text);
+        // Invalid frontmatter keeps the member with a humanized-stem title,
+        // matching GroupingRecord::from_indexed. A member whose file type
+        // could not be inspected stays a structural member, unreported.
+        if !member.uninspected
+            && record
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("could not parse YAML"))
+        {
+            invalid_frontmatter += 1;
+            warnings.push(format!(
+                "{} has invalid frontmatter; kept with a stem title",
+                relative.display()
+            ));
         }
         member_texts.insert(relative, text);
         indexed.push(record);
     }
-    // Members the folder listing could not decode as files stay visible as
-    // structural members through the unreadable path.
-    for note in listing.unreadable {
-        let relative = note.relative_path.clone();
-        let Ok((_, bytes)) = store.read_vault_relative(
-            &relative,
-            SourceRead::Content(ContentRole::Member),
-        ) else {
-            return Err(AlbumEditionError::new(
-                format!(
-                    "album {stem} member {} could not be read",
-                    relative.display()
-                ),
-                Some("`-M` prints the note as written".to_owned()),
-            ));
-        };
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        member_sha.insert(relative.clone(), sha256_hex(&bytes));
-        member_texts.insert(relative.clone(), text.clone());
-        let staged = staged_record(relative.clone(), note.stem.clone(), &text);
-        indexed.push(staged);
-    }
 
     build_edition(
-        &stem,
+        stem,
         &declaration,
         &record_type,
         &plural,
         &singular,
-        &parent_crumb,
+        &bundle.parent_crumb,
         &album_text,
-        &album_relative,
-        &album_bytes,
-        entry.prose_ready(),
+        album_relative,
+        &bundle.album.bytes,
+        bundle.story.is_some(),
         indexed,
         member_texts,
         member_sha,
@@ -579,115 +454,6 @@ pub(crate) fn load_album_edition<L: SourceLoader>(
         include_legacy_sources,
         show_hidden,
     )
-}
-
-fn parent_stem(
-    entry: &crate::native::albums::registry::AlbumEntry,
-    declaration: &crate::native::albums::AlbumDeclaration,
-) -> String {
-    if entry.breadcrumb.len() >= 2 {
-        return entry.breadcrumb[entry.breadcrumb.len() - 2].clone();
-    }
-    if let Some(raw) = declaration.parent.as_deref() {
-        let trimmed = raw.trim().trim_matches('"');
-        let inner = trimmed
-            .strip_prefix("[[")
-            .and_then(|rest| rest.strip_suffix("]]"))
-            .unwrap_or(trimmed);
-        let (target, _) = inner.split_once('|').unwrap_or((inner, ""));
-        let base = target.split('/').next_back().unwrap_or(target);
-        let base = base.split('#').next().unwrap_or(base);
-        if !base.trim().is_empty() {
-            return base.trim().to_owned();
-        }
-    }
-    entry.owner.clone().unwrap_or_default()
-}
-
-fn parent_display_crumb<
-    L: crate::native::highlights_ref::note_snapshot::classify::SourceLoader,
->(
-    store: &mut crate::native::highlights_ref::note_snapshot::classify::SourceStore<
-        L,
-    >,
-    entry: &crate::native::albums::registry::AlbumEntry,
-    declaration: &crate::native::albums::AlbumDeclaration,
-) -> String {
-    let stem = parent_stem(entry, declaration);
-    if stem.trim().is_empty() {
-        return stem;
-    }
-    // When the crumb is an area or project, use that note's display title.
-    // Reuse the title rule that area and project snapshots already use
-    // (frontmatter `title`, then first H1, then humanized stem).
-    let relative = std::path::PathBuf::from(format!(
-        "{}.md",
-        stem.trim().trim_matches(|ch| ch == '[' || ch == ']')
-    ));
-    let Ok((_, bytes)) =
-        store.read_vault_relative(&relative, SourceRead::Lookup)
-    else {
-        return humanized_parent_title(&stem);
-    };
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    if let Some(title) = parent_frontmatter_title(&text)
-        && !title.trim().is_empty()
-    {
-        return title;
-    }
-    if let Some(heading) = parent_first_h1(&text) {
-        return heading;
-    }
-    humanized_parent_title(&stem)
-}
-
-fn humanized_parent_title(stem: &str) -> String {
-    let base = stem
-        .rsplit('/')
-        .next()
-        .unwrap_or(stem)
-        .split('#')
-        .next()
-        .unwrap_or(stem);
-    crate::native::ref_library::migrate_zorg::titleize_id(base.trim())
-}
-
-fn parent_frontmatter_title(text: &str) -> Option<String> {
-    use crate::native::projects::{frontmatter_value, parse_frontmatter};
-    let frontmatter = parse_frontmatter(text)?;
-    let raw = frontmatter_value(&frontmatter, "title")?;
-    let trimmed = raw.trim().trim_matches('"').trim_matches('\'').trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(trimmed.to_string())
-}
-
-fn parent_first_h1(text: &str) -> Option<String> {
-    use crate::native::albums::projection::frontmatter_line_count;
-    let lines: Vec<&str> = text.lines().collect();
-    let skip = frontmatter_line_count(&lines);
-    let mut in_fence: Option<crate::native::markdown::MarkdownFence> = None;
-    for line in lines.iter().skip(skip) {
-        if let Some(marker) = in_fence {
-            if crate::native::markdown::closes_fence(line, marker) {
-                in_fence = None;
-            }
-            continue;
-        }
-        if let Some(marker) = crate::native::markdown::fence_marker(line) {
-            in_fence = Some(marker);
-            continue;
-        }
-        let trimmed = line.trim_start();
-        if trimmed.starts_with("# ") {
-            let title = trimmed[2..].trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-    None
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1316,8 +1082,9 @@ fn collect_group_refs<'a>(
 }
 
 /// The provenance an album edition hashes: the album note first, then every
-/// member sorted by its vault-relative path. The version store recomputes a
-/// kept album's digest from this same list.
+/// member sorted by its vault-relative path. The one rule for a live
+/// discovery and a kept version's files; the version store recomputes a kept
+/// album's digest from this same list.
 pub(crate) fn edition_sources(
     stem: &str,
     album_sha256: &str,
@@ -1343,7 +1110,8 @@ pub(crate) fn edition_sources(
     sources
 }
 
-/// The `bob-album-edition-v1` composite digest over [`edition_sources`].
+/// The `bob-album-edition-v1` composite digest over [`edition_sources`], as
+/// every album, track, and record reading copy records `source_note_sha256`.
 pub(crate) fn edition_digest(sources: &[AlbumSource]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"bob-album-edition-v1\n");
@@ -1870,7 +1638,7 @@ fn record_route_to_relative(route: &str) -> PathBuf {
     PathBuf::from(relative)
 }
 
-fn record_parent_stem(record_text: &str) -> Option<String> {
+pub(super) fn record_parent_stem(record_text: &str) -> Option<String> {
     use crate::native::projects::{frontmatter_value, parse_frontmatter};
     let frontmatter = parse_frontmatter(record_text)?;
     let raw = frontmatter_value(&frontmatter, "parent")?;
