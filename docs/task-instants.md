@@ -298,6 +298,24 @@ Writers that emit companions:
   The `O` line and the snippet are fixed templates in canonical order;
   promote, Task Split, and project seed check or place through the
   resolver.
+- bob-plugins local close writers (`closed_at`): the cycler's local
+  status write (the fallback when Obsidian Tasks cannot run its command,
+  which also serves counted ranges), transcluded closes, and
+  `completeTaskLineText`, which serves complete labels, relation complete,
+  and the successor-offer Done; and Navigation Hotkeys' cancel batch,
+  which serves counted and link-picker cancels, the decay picker's Cancel
+  and Drop, relation cancel, the recommended roll's cancel, and the
+  offer-close `cancel` API. All of them write through the shared
+  close-field twin (`taskCloseSet`), which strips every `closed_at` first,
+  then places `[closed_at:: M]` through the resolver's `place` only when M
+  falls on the close date the gesture writes and the line is not
+  recurring. The cycler samples one clock per gesture; a gesture that
+  already stamps a log (the cancel batch's Cancel Log, a decay Drop's
+  shared Rotten and Cancel stamp, the offer close, the relation edit)
+  uses that stamp's minute. Every reopen through the twin
+  (`taskCloseClear`) strips `closed_at`. Without bob-ledger-tools, on
+  another day, or on a recurring line the close is date-only, byte for
+  byte as before.
 
 Readers in place:
 

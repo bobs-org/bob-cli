@@ -1924,7 +1924,11 @@ new field is omitted when it does not apply, so output with no
     `rewriteTaskLineForLocalFallback`, which writes `[completion::]`
     through the shared close-field twin (`taskCloseSet`), and a Rust
     test proves `complete_task_tree`'s root rewrite writes the same
-    bytes.
+    bytes. The vectors are date-only: generated with no close minute or
+    placer, the twin writes the date alone. A live complete passes the
+    gesture stamp's minute to `completeTaskLineText`, which adds
+    `[closed_at::]` beside that date (see
+    [Task birth and close minutes](task-instants.md#witness-rule)).
   - `rule`, `key`, and `config` are hand-authored from this section.
 - **Atomicity, stated honestly:**
   - Capture is one staged, preimage-checked batch.
