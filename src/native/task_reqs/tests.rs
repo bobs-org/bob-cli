@@ -298,6 +298,50 @@ fn check_vector_case(case: &serde_json::Value, settings: &NoteTaskSettings) {
         keys.dedup();
         assert_eq!(keys.len(), forest.len(), "{id} distinct row keys");
     }
+    if let Some(row_keys) = expected.get("row_keys") {
+        let owner_key = expected["owner_key"].as_str().expect("owner key");
+        for row in row_keys.as_array().cloned().unwrap_or_default() {
+            let line = row["line"].as_u64().expect("row line") as usize;
+            let node = forest
+                .iter()
+                .find(|node| node.line_index + 1 == line)
+                .unwrap_or_else(|| panic!("{id} has a req at line {line}"));
+            assert_eq!(
+                req_key_text(&node.text),
+                row["key_text"].as_str().expect("key text"),
+                "{id} key text at line {line}"
+            );
+            assert_eq!(
+                req_row_key(owner_key, &node.path, &node.text),
+                row["key"].as_str().expect("row key"),
+                "{id} row key at line {line}"
+            );
+        }
+    }
+}
+
+#[test]
+fn req_key_text_peels_only_a_canonical_note_lead() {
+    for (text, expected) in [
+        ("Plain requirement", "Plain requirement"),
+        ("*2026-12-15 12:24* — Handles CRLF", "Handles CRLF"),
+        ("*2026-12-15 12:25 · 🤖 research.91.grk* — Signed", "Signed"),
+        // Date-colon and malformed leads are what the line says.
+        ("2026-12-14: Backdated", "2026-12-14: Backdated"),
+        ("*2026-12-15* — Date only", "*2026-12-15* — Date only"),
+        (
+            "*2026-12-15 25:00* — Bad clock",
+            "*2026-12-15 25:00* — Bad clock",
+        ),
+    ] {
+        assert_eq!(req_key_text(text), expected, "{text}");
+    }
+    // The row key hashes the semantic text, so a stamped req and its
+    // plain twin at the same path share one key.
+    assert_eq!(
+        req_row_key("o", &[1], "*2026-12-15 12:24* — Handles CRLF"),
+        req_row_key("o", &[1], "Handles CRLF"),
+    );
 }
 
 fn strip_req_heads(contents: &str, settings: &NoteTaskSettings) -> String {

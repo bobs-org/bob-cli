@@ -367,7 +367,11 @@ fn req_line(
 ) -> Option<usize> {
     let mut matches = task_reqs::req_forest(contents, task, settings)
         .into_iter()
-        .filter(|node| task_reqs::req_path(node) == path && node.text == text);
+        .filter(|node| {
+            task_reqs::req_path(node) == path
+                && task_reqs::req_key_text(&node.text)
+                    == task_reqs::req_key_text(text)
+        });
     let node = matches.next()?;
     if matches.next().is_some() {
         return None;

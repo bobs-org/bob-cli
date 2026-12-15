@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ25`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ28`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -20,6 +20,9 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - checkboxes below direct Gmail wires, which remain ordinary checklists.
 - a checkbox nested under a REOPEN LOG entry, which is not a req.
 - a link-only mail bullet under a req, which is a wire rather than a req note.
+- semantic row keys (`RQ26`–`RQ28`): a req converted from a stamped note, a
+  plain and an anchored req, and duplicate titles (one behind a note stamp)
+  each key by one semantic text, so close card and carry agree.
 
 Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
 change edits the contract and this fixture together.
@@ -46,6 +49,12 @@ change edits the contract and this fixture together.
 - `expect.assert_distinct_keys` (optional): every node row key (built with
   `owner_key`) must be distinct and shaped
   `<owner_key>/req/<path>~<8 hex>`.
+- `expect.row_keys[]` (optional, with `owner_key`): `line` (1-based),
+  `key_text` (the semantic req text, `task_reqs::req_key_text`: the node
+  `text` without a canonical note-stamp lead), and the exact `key`
+  (`<owner_key>/req/<path>~<first 8 hex of sha256(key_text)>`). bob-cli also
+  round-trips each keyed req close card → carry with that key and checks
+  that a one-minute owner edit still refuses as `req_close_stale`.
 
 # Layout and writer vectors
 

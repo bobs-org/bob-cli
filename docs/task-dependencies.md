@@ -4214,8 +4214,16 @@ preview and submit processes cannot alias:
 ```text
 task_key = existing canonical note/task identity
 owner.key = task_key + "@" + sha256(exact pre-close owner-block bytes)
-row.key = owner.key + "/req/" + sibling_path + "~" + sha256(clean_text)[0..8]
+row.key = owner.key + "/req/" + sibling_path + "~" + sha256(semantic_text)[0..8]
 ```
+
+`semantic_text` is the req's text without its checkbox, its trailing
+`^anchor`, and a canonical note-stamp lead (`*YYYY-MM-DD HH:MM* — `, signed
+or not), so a req that `Ctrl+]` made from a stamped note keys the same on
+the card, in its writes and landing, and in carry. Date-colon and malformed
+leads stay part of the text. The owner key still binds the exact owner-block
+bytes, so any edit inside the block, a stamp or minute included, refuses as
+`req_close_stale`.
 
 The owner object also carries `task_key`, note path, block ID when
 present, 1-based source line, and display text. An idless owner's

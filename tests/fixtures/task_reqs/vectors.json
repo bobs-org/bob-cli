@@ -1167,6 +1167,76 @@
           {"line": 4, "owner": null, "is_req": false}
         ]
       }
+    },
+    {
+      "id": "RQ26",
+      "title": "a req converted from a stamped note keys by its semantic text",
+      "source_lines": [
+        "- [ ] #task Owner task [created_at:: 2026-12-15T12:12] [created:: 2026-12-15] ^owner",
+        "  - [ ] *2026-12-15 12:24* — Handles CRLF",
+        "  - [ ] *2026-12-15 12:25 · 🤖 research.91.grk* — Signed by an agent ^signed",
+        "  - [ ] 2026-12-14: Backdated lead stays"
+      ],
+      "expect": {
+        "nodes": [
+          {"line": 2, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "*2026-12-15 12:24* — Handles CRLF", "anchor": null, "path": "1", "subtree_end": 2, "notes": []},
+          {"line": 3, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "*2026-12-15 12:25 · 🤖 research.91.grk* — Signed by an agent", "anchor": "signed", "path": "2", "subtree_end": 3, "notes": []},
+          {"line": 4, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "2026-12-14: Backdated lead stays", "anchor": null, "path": "3", "subtree_end": 4, "notes": []}
+        ],
+        "owner_key": "Stamped.md#^owner",
+        "row_keys": [
+          {"line": 2, "key_text": "Handles CRLF", "key": "Stamped.md#^owner/req/1~520312c1"},
+          {"line": 3, "key_text": "Signed by an agent", "key": "Stamped.md#^owner/req/2~21e41aa8"},
+          {"line": 4, "key_text": "2026-12-14: Backdated lead stays", "key": "Stamped.md#^owner/req/3~fd938437"}
+        ]
+      }
+    },
+    {
+      "id": "RQ27",
+      "title": "a plain req keys by its text, an anchored one without its anchor",
+      "source_lines": [
+        "- [ ] #task Plain owner [created_at:: 2026-12-15T12:12] [created:: 2026-12-15] ^plain-owner",
+        "  - [ ] Plain requirement",
+        "  - [ ] Anchored requirement ^anchored"
+      ],
+      "expect": {
+        "nodes": [
+          {"line": 2, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "Plain requirement", "anchor": null, "path": "1", "subtree_end": 2, "notes": []},
+          {"line": 3, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "Anchored requirement", "anchor": "anchored", "path": "2", "subtree_end": 3, "notes": []}
+        ],
+        "owner_key": "Plain.md#^plain-owner",
+        "row_keys": [
+          {"line": 2, "key_text": "Plain requirement", "key": "Plain.md#^plain-owner/req/1~6bf8aec8"},
+          {"line": 3, "key_text": "Anchored requirement", "key": "Plain.md#^plain-owner/req/2~34ca3642"}
+        ]
+      }
+    },
+    {
+      "id": "RQ28",
+      "title": "duplicate titles, one behind a note stamp, keep distinct keys by path",
+      "source_lines": [
+        "- [ ] #task Dupe owner [created_at:: 2026-12-15T12:12] [created:: 2026-12-15] ^dupe-owner",
+        "  - [ ] Handles Windows files",
+        "    - [ ] Preserves CRLF",
+        "  - [ ] Handles Windows files",
+        "  - [ ] *2026-12-15 12:24* — Handles Windows files"
+      ],
+      "expect": {
+        "nodes": [
+          {"line": 2, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "Handles Windows files", "anchor": null, "path": "1", "subtree_end": 3, "notes": []},
+          {"line": 3, "depth": 2, "parent": 2, "owner": 1, "mark": "open", "state": "pending", "text": "Preserves CRLF", "anchor": null, "path": "1.1", "subtree_end": 3, "notes": []},
+          {"line": 4, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "Handles Windows files", "anchor": null, "path": "2", "subtree_end": 4, "notes": []},
+          {"line": 5, "depth": 1, "parent": null, "owner": 1, "mark": "open", "state": "pending", "text": "*2026-12-15 12:24* — Handles Windows files", "anchor": null, "path": "3", "subtree_end": 5, "notes": []}
+        ],
+        "assert_distinct_keys": true,
+        "owner_key": "Dupes.md#^dupe-owner",
+        "row_keys": [
+          {"line": 2, "key_text": "Handles Windows files", "key": "Dupes.md#^dupe-owner/req/1~11514ecf"},
+          {"line": 3, "key_text": "Preserves CRLF", "key": "Dupes.md#^dupe-owner/req/1.1~ec98ff88"},
+          {"line": 4, "key_text": "Handles Windows files", "key": "Dupes.md#^dupe-owner/req/2~11514ecf"},
+          {"line": 5, "key_text": "Handles Windows files", "key": "Dupes.md#^dupe-owner/req/3~11514ecf"}
+        ]
+      }
     }
   ]
 }

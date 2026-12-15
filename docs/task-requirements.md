@@ -673,7 +673,11 @@ requirement side lives in `task_split/carry.rs`.
   with it.
 - **Library entry.** `carry_req(snapshot, owner, row_key | line_digest)`
   carries one req named by its close-card row key (only the
-  `/req/<path>~<8-hex>` suffix is matched) or by a line and its digest. It
+  `/req/<path>~<8-hex>` suffix is matched) or by a line and its digest.
+  Carry and the close card hash the same semantic req text (the text
+  without a canonical note-stamp lead; see [row
+  identity](task-dependencies.md#1225-requirements-on-the-successor-card)),
+  so a card key always names the row carry finds. It
   returns the created task's path, line, and block ID, the whole split
   plan, and a **move map** from old descendant lines (the owner's note,
   before) to new ones (the new task's note, after), which the close card's
@@ -752,7 +756,8 @@ and `vault-migration` phases.)
 - **RQ** (`tests/fixtures/task_reqs/vectors.json`): the recognizer — owner
   and depth, every mark under open/done/cancelled owners, excluded
   descendants, the depth bound, anchors, whole-token `#task` matching, row
-  keys, subtree ends, and note ranges.
+  keys (including semantic keys for stamped, anchored, and duplicate-titled
+  reqs, `RQ26`–`RQ28`), subtree ends, and note ranges.
 - **RL** (`tests/fixtures/task_reqs/layout.json`): insertion slots,
   violations, tidy before/after, and note homes (§3.1–§3.2): Cancel Log,
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a

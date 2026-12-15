@@ -35,6 +35,7 @@ use super::{
         parse_managed_task_log_marker,
     },
     capture_drawers, collect_done, markdown,
+    note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_dependencies, task_relations,
 };
@@ -411,20 +412,35 @@ fn apply_ancestor_rule(
     }
 }
 
+/// The semantic req text: what a requirement says, without the bytes Bob
+/// writes around it. Every req row key and row match reads this one text,
+/// so the close card, its writes, its landing, and a carry agree on which
+/// row a key names (`docs/task-dependencies.md` §12.25).
+///
+/// Takes [`ReqNode::text`], whose trailing `^anchor` the recognizer has
+/// already peeled, and peels a canonical note-stamp lead (a stamped note
+/// that `Ctrl+]` turned into a req keeps its lead). Date-colon and
+/// malformed leads stay: they are what the line says.
+pub(crate) fn req_key_text(text: &str) -> &str {
+    strip_note_stamp(text)
+}
+
 /// Stable row identity bound to the owner block's preimage: sibling ordinals
-/// from the owner plus the sha256 of the clean text, so duplicate labels in
-/// different branches never share a key.
+/// from the owner plus the sha256 of the semantic text ([`req_key_text`]),
+/// so duplicate labels in different branches never share a key. Callers
+/// pass the node text; the key text is derived here so no caller can hash
+/// a different one.
 pub(crate) fn req_row_key(
     owner_key: &str,
     path: &[usize],
-    clean_text: &str,
+    text: &str,
 ) -> String {
     let dotted = path
         .iter()
         .map(usize::to_string)
         .collect::<Vec<_>>()
         .join(".");
-    let digest = Sha256::digest(clean_text.as_bytes());
+    let digest = Sha256::digest(req_key_text(text).as_bytes());
     let hex = hex::encode(digest);
     format!("{owner_key}/req/{dotted}~{}", &hex[..8])
 }

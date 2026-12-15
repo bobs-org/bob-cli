@@ -19,7 +19,6 @@ use super::plan::{
 };
 use crate::native::{
     capture::{line_spans, list_item_body, nearest_shallower_list_item_parent},
-    note_stamp::strip_note_stamp,
     note_tasks::NoteTaskSettings,
     task_block_layout::{
         find_task, insertion_offset, plan_tidy, ChildKind, TaskBlock,
@@ -41,9 +40,10 @@ pub(super) struct ReqCandidate {
     pub(super) path: Vec<usize>,
     /// The structural parent req's line, `None` at depth 1.
     pub(super) parent_req: Option<usize>,
-    /// The text its close-card row key hashes. The candidate's title also
-    /// drops inline fields, so the key keeps its own copy.
-    key_text: String,
+    /// The req's node text, which its close-card row key hashes through
+    /// [`task_reqs::req_key_text`]. The candidate's title also drops inline
+    /// fields, so the key keeps its own copy.
+    row_text: String,
 }
 
 impl ReqCandidate {
@@ -54,13 +54,13 @@ impl ReqCandidate {
             state: node.state,
             path: node.path.clone(),
             parent_req: node.parent,
-            key_text: strip_note_stamp(&node.text).to_string(),
+            row_text: node.text.clone(),
         }
     }
 
     /// The close-card row-key suffix (`/req/<path>~<8-hex>`) for this req.
     pub(super) fn row_key_suffix(&self) -> String {
-        task_reqs::req_row_key("", &self.path, &self.key_text)
+        task_reqs::req_row_key("", &self.path, &self.row_text)
     }
 }
 

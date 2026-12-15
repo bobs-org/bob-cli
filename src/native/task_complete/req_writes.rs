@@ -470,7 +470,8 @@ fn find_pending_node(
         .into_iter()
         .filter(|node| {
             still_open(node)
-                && node.text == text
+                && task_reqs::req_key_text(&node.text)
+                    == task_reqs::req_key_text(text)
                 && node.depth == depth
                 && task_reqs::req_path(node) == path
                 && row_suffix(&task_reqs::req_row_key(
