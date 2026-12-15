@@ -408,6 +408,39 @@ fn snapshot_holds_title_reqs_stamped_notes_and_images() {
 }
 
 #[test]
+fn snapshot_reqs_show_semantic_text_and_an_optional_birth_minute() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Ship it #agent [created:: 2026-12-01] ^ship\n  \
+           - [ ] born with it\n  \
+           - [ ] added later [created_at:: 2026-12-14T09:05] ^later\n  \
+           - [ ] *2026-12-14 18:33* — converted note\n  \
+           - [ ] broken [created_at:: soon]\n",
+    );
+    let request = vault.one("work:ship");
+    let reqs: Vec<(&str, Option<&str>)> = request
+        .snapshot
+        .reqs
+        .iter()
+        .map(|req| (req.text.as_str(), req.created_at.as_deref()))
+        .collect();
+    assert_eq!(
+        reqs,
+        [
+            ("born with it", None),
+            ("added later", Some("2026-12-14T09:05")),
+            ("converted note", None),
+            ("broken [created_at:: soon]", None),
+        ]
+    );
+    let json = serde_json::to_value(&request.snapshot).expect("snapshot json");
+    assert!(json["reqs"][0].get("created_at").is_none(), "{json}");
+    assert_eq!(json["reqs"][1]["created_at"], "2026-12-14T09:05", "{json}");
+    assert_eq!(json["reqs"][1]["text"], "added later", "{json}");
+}
+
+#[test]
 fn titles_strip_tags_and_agent_links_only() {
     assert_eq!(
         snapshot_title(

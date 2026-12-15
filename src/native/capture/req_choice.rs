@@ -8,6 +8,7 @@
 //! requirements at Met.
 
 use super::*;
+use crate::native::req_instants::req_birth_suffix;
 use crate::native::task_complete::{
     req_close::{self, groups_from_owners, ReqCloseGroup, ReqCloseOwner},
     req_verdicts::{
@@ -17,6 +18,9 @@ use crate::native::task_complete::{
     },
     req_writes::ReqWritePlan,
     CompletedTask,
+};
+use crate::native::task_fields::{
+    format_local_minute, parse_strict_local_minute,
 };
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -552,7 +556,13 @@ pub(super) struct PullInReqDetailJson {
     pub(super) depth: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) parent_key: Option<String>,
+    /// The semantic req text: never a birth-minute field, anchor, or
+    /// converted note lead.
     pub(super) text: String,
+    /// The req's valid birth minute (`YYYY-MM-DDTHH:MM`), omitted when it
+    /// has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) created_at: Option<String>,
     pub(super) line: usize,
     pub(super) state: &'static str,
     pub(super) pending_descendants: usize,
@@ -718,6 +728,9 @@ fn req_groups_json(
                             depth: row.depth,
                             parent_key: row.parent_key.clone(),
                             text: row.text.clone(),
+                            created_at: row
+                                .created_at
+                                .map(format_local_minute),
                             line: row.line,
                             state: row.state,
                             pending_descendants: row.pending_descendants,
@@ -906,6 +919,9 @@ pub(super) fn print_human_req_card(
     dry_run: bool,
     styler: &Styler,
 ) {
+    // Req birth-minute labels read from the current Bob day, like the
+    // Obsidian date marks.
+    let today = crate::native::env::current_datetime().date();
     for group in groups.iter().filter(|group| group.group == "requirements") {
         println!("  {}", group.copy.title);
         if let Some(scope) = group.copy.scope.as_deref() {
@@ -924,9 +940,18 @@ pub(super) fn print_human_req_card(
                 crate::native::task_reqs::EffectiveReqState::Pending,
             );
             println!(
-                "{indent}{run} {} {}",
+                "{indent}{run} {} {}{}",
                 styler.cyan(&row.offer.n.to_string()),
-                row.req.text
+                row.req.text,
+                req_birth_suffix(
+                    row.req
+                        .created_at
+                        .as_deref()
+                        .and_then(parse_strict_local_minute),
+                    today,
+                )
+                .map(|added| styler.dim(&added))
+                .unwrap_or_default(),
             );
         }
         if let Some(hint) = group.copy.hint.as_deref() {

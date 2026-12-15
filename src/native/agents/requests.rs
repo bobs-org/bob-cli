@@ -137,7 +137,13 @@ pub(crate) struct SnapshotReq {
     pub(crate) path: String,
     pub(crate) depth: usize,
     pub(crate) state: &'static str,
+    /// The semantic req text: never a birth-minute field, anchor, or
+    /// converted note lead.
     pub(crate) text: String,
+    /// The req's valid birth minute (`YYYY-MM-DDTHH:MM`), omitted when it
+    /// has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) created_at: Option<String>,
 }
 
 /// One note bullet owned by the task.
@@ -1170,7 +1176,8 @@ fn snapshot_reqs(note: &NoteView<'_>, task: &NoteTask) -> Vec<SnapshotReq> {
             path: task_reqs::req_path(node),
             depth: node.depth,
             state: node.state.name(),
-            text: node.text.clone(),
+            text: node.semantic_text().to_string(),
+            created_at: node.created_at_wire(),
         })
         .collect()
 }

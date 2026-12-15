@@ -201,3 +201,100 @@ fn a_one_minute_owner_edit_still_refuses_as_stale() {
         );
     }
 }
+
+/// A req's birth minute (`docs/task-instants.md` §Requirements) never
+/// reaches a card `text`, receipt, or row key; it rides beside the text as
+/// `created_at`, and the write pass still finds the row by that text.
+#[test]
+fn a_req_birth_minute_rides_beside_clean_card_text() {
+    let note = "sase.md";
+    let contents = concat!(
+        "- [ ] #task Ship [created_at:: 2026-12-15T12:12] [created:: 2026-12-15] ^ship\n",
+        "  - [ ] Plain req\n",
+        "  - [ ] Added later [created_at:: 2026-12-15T12:24] ^later\n",
+        "  - [ ] *2026-12-15 12:30* — Converted [created_at:: 2026-12-15T12:30]\n",
+        "  - [ ] Broken [created_at:: soon]\n",
+    );
+    let owner = card_owner(note, contents);
+    let rows: Vec<(&str, Option<String>)> = owner
+        .nodes
+        .iter()
+        .map(|node| {
+            (
+                node.text.as_str(),
+                node.created_at
+                    .map(crate::native::task_fields::format_local_minute),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Plain req", None),
+            ("Added later", Some("2026-12-15T12:24".to_string())),
+            ("Converted", Some("2026-12-15T12:30".to_string())),
+            // An invalid field is what the line says.
+            ("Broken [created_at:: soon]", None),
+        ]
+    );
+    let group = owner.group().expect("pending rows");
+    let later = &group.rows[1];
+    assert_eq!(later.text, "Added later");
+    assert_eq!(later.consequences.drop, "⊘ Dropped “Added later”");
+    assert_eq!(
+        later.consequences.carry,
+        "→ “Added later” is its own task now"
+    );
+    // The key is the plain req's key at that path: a valid field never
+    // re-keys a row.
+    let plain_twin = card_owner(
+        note,
+        &contents.replace(" [created_at:: 2026-12-15T12:24] ^later", " ^later"),
+    );
+    assert_eq!(
+        suffix(&owner.nodes[1].key),
+        suffix(&plain_twin.nodes[1].key)
+    );
+
+    let settings = task_settings();
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from(note),
+        contents.to_string(),
+    )]);
+    for (index, verdict) in [(1, ReqVerdict::Drop), (2, ReqVerdict::Carry)] {
+        let key = owner.nodes[index].key.clone();
+        let selection = resolve_verdicts(
+            std::slice::from_ref(&owner),
+            &[],
+            &[ReqVerdictRequest {
+                selector: key.clone(),
+                verdict,
+                reason: None,
+            }],
+            None,
+        )
+        .expect("verdict resolves");
+        let plan = plan_req_writes(
+            &snapshot,
+            std::slice::from_ref(&owner),
+            &selection,
+            "2026-12-15",
+            None,
+            NaiveDate::from_ymd_opt(2026, 12, 15).expect("date"),
+            "2026-12-15 12:40",
+            &split_settings(),
+            &settings,
+        )
+        .unwrap_or_else(|error| panic!("{verdict:?} plans: {}", error.code()));
+        assert_eq!(plan.outcomes.len(), 1, "{verdict:?}");
+        let outcome = &plan.outcomes[0];
+        assert_eq!(outcome.row_key, key, "{verdict:?}");
+        assert_eq!(outcome.text, owner.nodes[index].text, "{verdict:?}");
+        assert!(
+            !outcome.receipt.contains("created_at"),
+            "{}",
+            outcome.receipt
+        );
+        assert!(!outcome.receipt.contains('*'), "{}", outcome.receipt);
+    }
+}

@@ -16,8 +16,10 @@ use crate::native::{
     collect_done::link_repair_markdown_files,
     config, env as bob_env,
     note_tasks::{self, BlockIdLookup},
+    req_instants::req_birth_suffix,
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
+    task_fields::parse_strict_local_minute,
     task_move::VaultSnapshot,
     task_reqs,
     task_status_hooks_write::{
@@ -662,6 +664,8 @@ fn print_report(report: &Report) {
     }
     let styler = Styler::detect();
     if !report.candidates.is_empty() {
+        // Req birth-minute labels read from the current Bob day.
+        let today = bob_env::current_datetime().date();
         println!("{}", styler.bold("Split candidates"));
         for candidate in &report.candidates {
             let title = match (&candidate.req, &candidate.drawer) {
@@ -676,8 +680,16 @@ fn print_report(report: &Report) {
                         };
                         format!(" {}", styler.dim(&format!("· {label}")))
                     };
+                    let added = req_birth_suffix(
+                        req.created_at
+                            .as_deref()
+                            .and_then(parse_strict_local_minute),
+                        today,
+                    )
+                    .map(|added| styler.dim(&added))
+                    .unwrap_or_default();
                     format!(
-                        "{}{} {}{state}",
+                        "{}{} {}{added}{state}",
                         "  ".repeat(req.depth.saturating_sub(1)),
                         styler.cyan(task_reqs::req_glyph(
                             task_reqs::EffectiveReqState::Pending

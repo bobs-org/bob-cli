@@ -25,6 +25,7 @@ use crate::native::{
         TidyPolicy,
     },
     task_children::TaskChildKind,
+    task_fields::format_local_minute,
     task_move::VaultSnapshot,
     task_relations,
     task_reqs::{self, EffectiveReqState, ReqExcludeCause, ReqMark, ReqNode},
@@ -40,6 +41,8 @@ pub(super) struct ReqCandidate {
     pub(super) path: Vec<usize>,
     /// The structural parent req's line, `None` at depth 1.
     pub(super) parent_req: Option<usize>,
+    /// The head line's valid req birth minute, when it has one.
+    pub(super) created_at: Option<NaiveDateTime>,
     /// The req's node text, which its close-card row key hashes through
     /// [`task_reqs::req_key_text`]. The candidate's title also drops inline
     /// fields, so the key keeps its own copy.
@@ -54,6 +57,7 @@ impl ReqCandidate {
             state: node.state,
             path: node.path.clone(),
             parent_req: node.parent,
+            created_at: node.created_at,
             row_text: node.text.clone(),
         }
     }
@@ -77,6 +81,10 @@ pub(crate) struct SplitCandidateReq {
     /// False when selecting it refuses (dropped, carried, checked, or
     /// excluded by an ancestor).
     pub(crate) carriable: bool,
+    /// The req's valid birth minute (`YYYY-MM-DDTHH:MM`), omitted when it
+    /// has none. The candidate's `title` never carries the field.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) created_at: Option<String>,
 }
 
 impl From<&ReqCandidate> for SplitCandidateReq {
@@ -86,6 +94,7 @@ impl From<&ReqCandidate> for SplitCandidateReq {
             mark: req.mark.name(),
             state: req.state.name(),
             carriable: req_refusal(req).is_none(),
+            created_at: req.created_at.map(format_local_minute),
         }
     }
 }

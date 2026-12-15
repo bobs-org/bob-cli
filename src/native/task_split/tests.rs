@@ -846,6 +846,41 @@ fn req_candidates_list_every_depth_with_their_state() {
 }
 
 #[test]
+fn req_candidates_carry_a_birth_minute_beside_a_clean_title() {
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export
+  - [ ] Handles supported inputs
+  - [ ] Handles CRLF [created_at:: 2026-12-14T09:05] ^crlf
+  - [ ] Handles BOM [created_at:: soon]
+"
+        .to_string(),
+    )]);
+    let candidates = super::plan::list_task_split_candidates(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("db.md"),
+            owner_line: 1,
+            selection: SplitSelection::Cursor { line: 0 },
+        },
+        &task_settings(),
+    )
+    .unwrap();
+    let rows: Vec<Value> = candidates
+        .iter()
+        .map(|candidate| serde_json::to_value(candidate).unwrap())
+        .collect();
+    assert_eq!(rows[0]["title"], "Handles supported inputs");
+    assert!(rows[0]["req"].get("created_at").is_none(), "{}", rows[0]);
+    assert_eq!(rows[1]["title"], "Handles CRLF");
+    assert_eq!(rows[1]["req"]["created_at"], "2026-12-14T09:05");
+    // An invalid field never reaches the wire as a minute; split titles
+    // drop every inline field, as they always have.
+    assert_eq!(rows[2]["title"], "Handles BOM");
+    assert!(rows[2]["req"].get("created_at").is_none(), "{}", rows[2]);
+}
+
+#[test]
 fn command_settle_leaves_split_with_nothing_note_local() {
     // Fixture proof for phase command-settle: the settled split postimages
     // (source owner plus the new inbox task) are a settle fixed point, so a

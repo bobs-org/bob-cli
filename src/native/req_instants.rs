@@ -17,15 +17,18 @@
 //! it can never produce a field the resolver rejects, and
 //! [`req_birth_stamp`] is the one write gate every req writer shares.
 
-use chrono::NaiveDateTime;
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 
 use super::{
     collect_done::trailing_block_id_in_line,
     note_stamp::is_birth_minute,
-    task_fields::{format_local_minute, parse_strict_local_minute},
+    task_fields::{
+        all_inline_fields, format_local_minute, parse_strict_local_minute,
+    },
     task_instants::{
         canonical_field, gate_count, mask_inline_code, remove_instant,
-        InstantKey, CLOSED_AT_KEY, CREATED_AT_KEY, CREATED_KEY,
+        self_contained, without_companions, InstantKey, InstantRepairAction,
+        CLOSED_AT_KEY, CREATED_AT_KEY, CREATED_KEY,
     },
     task_reqs::{req_head_rest, ReqNode},
 };
@@ -276,6 +279,122 @@ pub(crate) fn req_effective_birth(
     let node = forest.iter().find(|node| node.line_index == line_index)?;
     node.created_at
         .or_else(|| req_reference_minute(forest, owner_birth, node.parent))
+}
+
+/// The date-mark label for a req birth minute on `today`
+/// (`docs/date-marks.md` §Requirement marks): the §Label grammar with the
+/// minutes rule, so `12:24` on the day the req was added, then `yesterday`, then
+/// `Dec 12` (`Dec 12, 2025` across years). The coming six days read as a
+/// weekday, exactly like the task marks. Human CLI cards print it after the
+/// req's text as `+ {label}`.
+pub(crate) fn req_birth_label(
+    minute: NaiveDateTime,
+    today: NaiveDate,
+) -> String {
+    let date = minute.date();
+    match (date - today).num_days() {
+        0 => format!("{:02}:{:02}", minute.hour(), minute.minute()),
+        1 => "tomorrow".to_string(),
+        -1 => "yesterday".to_string(),
+        2..=6 => date.format("%a").to_string(),
+        _ if date.year() == today.year() => date.format("%b %-d").to_string(),
+        _ => date.format("%b %-d, %Y").to_string(),
+    }
+}
+
+/// The ` + {label}` suffix a human CLI card prints after a req's text, or
+/// `None` for a req without a valid birth minute.
+pub(crate) fn req_birth_suffix(
+    minute: Option<NaiveDateTime>,
+    today: NaiveDate,
+) -> Option<String> {
+    minute.map(|minute| format!(" + {}", req_birth_label(minute, today)))
+}
+
+/// One `created_at` field [`repair_req_birth`] changed on a req line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReqBirthFix {
+    /// The resolver's issue for the field before the repair.
+    pub(crate) code: ReqBirthIssue,
+    pub(crate) action: InstantRepairAction,
+}
+
+/// The repaired req line and what changed on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReqBirthRepair {
+    pub(crate) line: String,
+    pub(crate) fix: ReqBirthFix,
+}
+
+/// Repair an invalid `created_at` on one req line of an **open** owner, the
+/// `bob task tidy` rule in `docs/task-instants.md` §Requirement repair:
+///
+/// - a `req_time_misplaced` field, or `req_time_duplicate` copies that all
+///   carry one strict minute, is placed again in the trailing slot when the
+///   resolver accepts the result;
+/// - any other invalid field (malformed, duplicates with different
+///   minutes, beside `created` or `closed_at`, or one that cannot be placed)
+///   is dropped.
+///
+/// Only `created_at` fields and the spacing around them ever change: a
+/// field that cannot be removed exactly (another key spelling, a field
+/// straddling inline code, or a value holding a bracket) stays, and so does
+/// every other field. The caller decides that the line is a req of an open
+/// owner. Returns `None` when the field is valid or absent, or when nothing
+/// can be repaired. One trailing `\n` or `\r\n` is preserved.
+pub(crate) fn repair_req_birth(line: &str) -> Option<ReqBirthRepair> {
+    let (body, eol) = split_eol(line);
+    let code = req_birth(body).err()?;
+    let placed =
+        matches!(code, ReqBirthIssue::Misplaced | ReqBirthIssue::Duplicate)
+            .then(|| shared_minute(body))
+            .flatten()
+            .and_then(|minute| {
+                let placement = place_req_birth(body, minute);
+                placement
+                    .refused
+                    .is_none()
+                    .then_some((placement.line, InstantRepairAction::Placed))
+            });
+    let (mut repaired, action) = placed.or_else(|| {
+        if !self_contained(body, InstantKey::CreatedAt) {
+            return None;
+        }
+        let removed = remove_req_birth(body);
+        (req_birth(&removed) == Ok(None))
+            .then_some((removed, InstantRepairAction::Dropped))
+    })?;
+    if repaired == body
+        || without_companions(&repaired) != without_companions(body)
+    {
+        return None;
+    }
+    repaired.push_str(eol);
+    Some(ReqBirthRepair {
+        line: repaired,
+        fix: ReqBirthFix { code, action },
+    })
+}
+
+/// The one strict minute every gated `created_at` occurrence on `line`
+/// carries, or `None` when an occurrence is not a parsable field or two
+/// minutes differ.
+fn shared_minute(line: &str) -> Option<NaiveDateTime> {
+    let masked = mask_inline_code(line);
+    let values: Vec<String> = all_inline_fields(&masked)
+        .into_iter()
+        .filter(|field| field.key == CREATED_AT_KEY)
+        .map(|field| field.value)
+        .collect();
+    if values.is_empty() || values.len() != gate_count(&masked, CREATED_AT_KEY)
+    {
+        return None;
+    }
+    let minute = parse_strict_local_minute(&values[0])?;
+    values
+        .iter()
+        .all(|value| parse_strict_local_minute(value) == Some(minute))
+        .then_some(minute)
 }
 
 /// A valid field's opening-bracket offset and minute.

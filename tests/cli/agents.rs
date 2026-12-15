@@ -544,6 +544,32 @@ fn requests_task_reports_one_task_tagged_or_not() {
 }
 
 #[test]
+fn requests_detail_labels_a_req_birth_minute_from_today() {
+    let vault = TempDir::new("bob-cli-agents-requests-req-birth");
+    write_note(
+        vault.path(),
+        "work.md",
+        concat!(
+            "- [ ] #task Ship it #agent ^ship\n",
+            "  - [ ] Handles empty input\n",
+            "  - [ ] Handles CRLF [created_at:: 2026-12-12T09:05] ^crlf\n",
+            "  - [-] Handles BOM [created_at:: 2026-12-14T18:40]\n",
+        ),
+    );
+    let output = agents(vault.path(), &["requests", "-t", "work:ship"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    assert!(lines.contains(&"1. Handles empty input"), "{text}");
+    assert!(lines.contains(&"2. Handles CRLF + Dec 12"), "{text}");
+    assert!(
+        lines.contains(&"3. Handles BOM + 18:40 (dropped)"),
+        "{text}"
+    );
+    assert!(!text.contains("created_at"), "{text}");
+}
+
+#[test]
 fn requests_is_empty_without_tagged_tasks() {
     let vault = TempDir::new("bob-cli-agents-requests-empty");
     write_note(vault.path(), "work.md", "- [ ] #task Untagged ^plain\n");

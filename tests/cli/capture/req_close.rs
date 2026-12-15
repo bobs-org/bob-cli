@@ -882,3 +882,92 @@ fn human_preview_prints_requirements_first() {
         .expect("met receipt");
     assert!(req_at < met_at, "rows print before receipts:\n{text}");
 }
+
+fn stamped_ship_vault(
+    name: &str,
+) -> (TempDir, std::path::PathBuf, std::path::PathBuf) {
+    let (temp, vault, day_file) = vault(name);
+    write_file(
+        &vault.join("sase.md"),
+        concat!(
+            "- [ ] #task Ship parser [id:: ship] ^ship\n",
+            "\t- [ ] Handles empty input\n",
+            "\t- [ ] Handles CRLF [created_at:: 2026-10-04T09:05] ^crlf\n",
+            "\t- [ ] Handles BOM [created_at:: 2026-10-05T09:12]\n",
+            "\t- [ ] Handles tabs [created_at:: later]\n",
+        ),
+    );
+    write_file(
+        &day_file,
+        "## Pomodoros\n- [ ] (**0920-0950**) — CAPTURE\n- [ ] () — FIX\n  - [[sase#^ship]]\n",
+    );
+    (temp, vault, day_file)
+}
+
+#[test]
+fn req_birth_minutes_ride_beside_clean_card_text() {
+    let (_temp, vault, day_file) =
+        stamped_ship_vault("bob-cli-req-close-birth-json");
+    let json = capture_json(
+        &vault,
+        &day_file,
+        &["--dry-run", "-X", "2"],
+        "!sase:ship",
+    );
+    let rows = req_rows(&json);
+    let reqs: Vec<(&str, Option<&str>)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row["req"]["text"].as_str().expect("text"),
+                row["req"]
+                    .get("created_at")
+                    .and_then(|value| value.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reqs,
+        [
+            ("Handles empty input", None),
+            ("Handles CRLF", Some("2026-10-04T09:05")),
+            ("Handles BOM", Some("2026-10-05T09:12")),
+            // An invalid field is what the line says; no minute is sent.
+            ("Handles tabs [created_at:: later]", None),
+        ],
+        "{json}"
+    );
+    assert_eq!(
+        rows[1]["consequences"]["drop"], "⊘ Dropped “Handles CRLF”",
+        "{json}"
+    );
+    let drop = json["req_outcomes"]
+        .as_array()
+        .expect("outcomes")
+        .iter()
+        .find(|row| row["verdict"] == "drop")
+        .expect("drop");
+    assert_eq!(drop["text"], "Handles CRLF", "{json}");
+    assert_eq!(drop["message"], "would drop “Handles CRLF”", "{json}");
+}
+
+#[test]
+fn human_card_labels_a_req_birth_minute_from_today() {
+    let (_temp, vault, day_file) =
+        stamped_ship_vault("bob-cli-req-close-birth-human");
+    let output = capture_output(&vault, &day_file, &[], "!sase:ship", true);
+    assert_success(&output);
+    let text = stdout(&output);
+    let row = |needle: &str| {
+        text.lines()
+            .find(|line| line.contains(needle))
+            .unwrap_or_else(|| panic!("no row {needle:?}:\n{text}"))
+            .trim()
+            .to_string()
+    };
+    assert_eq!(row("Handles empty input"), "◇ 1 Handles empty input");
+    assert_eq!(row("Handles CRLF"), "◇ 2 Handles CRLF + yesterday");
+    assert_eq!(row("Handles BOM"), "◇ 3 Handles BOM + 09:12");
+    assert_eq!(row("Handles tabs"), "◇ 4 Handles tabs [created_at:: later]");
+    assert!(!text.contains("2026-10-04T09:05"), "{text}");
+}

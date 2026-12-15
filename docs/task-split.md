@@ -201,7 +201,11 @@ text.
     raw checkbox (`open`, `dropped`, `carried`, `legacy-met`, `unknown`),
     `state` the derived state from
     [Task requirements](task-requirements.md) §2, and `carriable` is false
-    when selecting the row refuses.
+    when selecting the row refuses. A req with a valid
+    [birth minute](task-instants.md#requirement-readers) adds
+    `req.created_at` (`YYYY-MM-DDTHH:MM`); the `title` never carries the
+    field, and the human list prints it as a dim `+ {label}` after the
+    title.
   - **`splits[]`**:
     - `owner{path, line, block_id, minted_id}`;
     - `tasks[{path, line, block_id, title, anchor_reused, child_lines}]`,

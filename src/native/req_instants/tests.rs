@@ -8,9 +8,9 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
 use super::{
-    peel_req_birth, place_req_birth, remove_req_birth, req_birth,
-    req_birth_stamp, req_effective_birth, req_reference_minute, ReqBirth,
-    ReqBirthIssue,
+    peel_req_birth, place_req_birth, remove_req_birth, repair_req_birth,
+    req_birth, req_birth_label, req_birth_stamp, req_birth_suffix,
+    req_effective_birth, req_reference_minute, ReqBirth, ReqBirthIssue,
 };
 use crate::native::{
     note_stamp::task_birth_minute,
@@ -361,4 +361,141 @@ fn every_issue_has_a_code_and_a_message() {
         assert!(issue.as_str().starts_with("req_time_"), "{issue:?}");
         assert!(issue.message().contains("created_at"), "{issue:?}");
     }
+}
+
+fn strict(raw: &str) -> NaiveDateTime {
+    parse_strict_local_minute(raw).expect("strict minute")
+}
+
+#[test]
+fn labels_follow_the_task_date_mark_grammar_with_minutes() {
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 15).expect("date");
+    for (minute, label) in [
+        ("2026-12-15T12:24", "12:24"),
+        ("2026-12-15T00:00", "00:00"),
+        ("2026-12-14T23:59", "yesterday"),
+        ("2026-12-16T08:00", "tomorrow"),
+        ("2026-12-17T08:00", "Thu"),
+        ("2026-12-21T08:00", "Mon"),
+        ("2026-12-22T08:00", "Dec 22"),
+        ("2026-12-13T08:00", "Dec 13"),
+        ("2026-01-01T08:00", "Jan 1"),
+        ("2025-12-18T08:00", "Dec 18, 2025"),
+    ] {
+        assert_eq!(req_birth_label(strict(minute), today), label, "{minute}");
+    }
+    // The weekday rule wins over the year rule, like the task marks.
+    let eve = chrono::NaiveDate::from_ymd_opt(2026, 12, 30).expect("date");
+    assert_eq!(req_birth_label(strict("2027-01-01T09:00"), eve), "Fri");
+    assert_eq!(
+        req_birth_suffix(Some(strict("2026-12-14T09:05")), today).as_deref(),
+        Some(" + yesterday")
+    );
+    assert_eq!(req_birth_suffix(None, today), None);
+}
+
+#[test]
+fn repair_places_a_misplaced_or_duplicated_minute_and_drops_the_rest() {
+    let placed = |line: &str, expected: &str, code: ReqBirthIssue| {
+        let repair = repair_req_birth(line)
+            .unwrap_or_else(|| panic!("{line:?} needs a repair"));
+        assert_eq!(repair.line, expected, "{line:?}");
+        assert_eq!(repair.fix.code, code, "{line:?}");
+        assert_eq!(repair.fix.action.as_str(), "placed", "{line:?}");
+        assert_eq!(
+            req_birth(&repair.line),
+            Ok(Some(strict("2026-12-15T12:24")))
+        );
+        // A second pass has nothing left to do.
+        assert_eq!(repair_req_birth(&repair.line), None, "{line:?}");
+    };
+    placed(
+        "  - [ ] Added [created_at:: 2026-12-15T12:24] later",
+        "  - [ ] Added later [created_at:: 2026-12-15T12:24]",
+        ReqBirthIssue::Misplaced,
+    );
+    placed(
+        "  - [ ] Anchored ^a1 [created_at:: 2026-12-15T12:24]",
+        "  - [ ] Anchored [created_at:: 2026-12-15T12:24] ^a1",
+        ReqBirthIssue::Misplaced,
+    );
+    placed(
+        "  - [ ] Twice [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]",
+        "  - [ ] Twice [created_at:: 2026-12-15T12:24]",
+        ReqBirthIssue::Duplicate,
+    );
+    let dropped = |line: &str, expected: &str, code: ReqBirthIssue| {
+        let repair = repair_req_birth(line)
+            .unwrap_or_else(|| panic!("{line:?} needs a repair"));
+        assert_eq!(repair.line, expected, "{line:?}");
+        assert_eq!(repair.fix.code, code, "{line:?}");
+        assert_eq!(repair.fix.action.as_str(), "dropped", "{line:?}");
+        assert_eq!(req_birth(&repair.line), Ok(None), "{line:?}");
+        assert_eq!(repair_req_birth(&repair.line), None, "{line:?}");
+    };
+    dropped(
+        "  - [ ] Two minutes [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:25]",
+        "  - [ ] Two minutes",
+        ReqBirthIssue::Duplicate,
+    );
+    dropped(
+        "  - [ ] Spaced [created_at:: 2026-12-15 12:24]",
+        "  - [ ] Spaced",
+        ReqBirthIssue::Malformed,
+    );
+    dropped(
+        "  - [ ] Paren (created_at:: 2026-12-15T12:24) ^p1",
+        "  - [ ] Paren ^p1",
+        ReqBirthIssue::Malformed,
+    );
+    dropped(
+        "  - [ ] Closed [closed_at:: 2026-12-15T13:00] [created_at:: 2026-12-15T12:24]",
+        "  - [ ] Closed [closed_at:: 2026-12-15T13:00]",
+        ReqBirthIssue::WithClosedAt,
+    );
+    dropped(
+        "  - [ ] Dated [created:: 2026-12-15] [created_at:: 2026-12-15T12:24]",
+        "  - [ ] Dated [created:: 2026-12-15]",
+        ReqBirthIssue::WithCreated,
+    );
+    // A misplaced field that cannot be placed (a created partner refuses
+    // it) is dropped with its first issue.
+    dropped(
+        "  - [ ] Mid [created_at:: 2026-12-15T12:24] [created:: 2026-12-15]",
+        "  - [ ] Mid [created:: 2026-12-15]",
+        ReqBirthIssue::Misplaced,
+    );
+}
+
+#[test]
+fn repair_leaves_valid_absent_and_unremovable_fields_alone() {
+    for line in [
+        "  - [ ] Plain",
+        "  - [ ] Valid [created_at:: 2026-12-15T12:24]",
+        "  - [ ] Valid anchored [created_at:: 2026-12-15T12:24] ^v1",
+        // Inside inline code it is not a field at all.
+        "  - [ ] Code `[created_at:: nope]`",
+        // Another key spelling is not this key: the gate counts it, but
+        // nothing can remove it exactly.
+        "  - [ ] Upper [Created_At:: 2026-12-15T12:24]",
+        // A value holding a bracket could swallow a neighbour.
+        "  - [ ] Bracket [created_at:: (soon)]",
+    ] {
+        assert_eq!(repair_req_birth(line), None, "{line:?}");
+    }
+}
+
+#[test]
+fn repair_keeps_the_line_ending() {
+    let repair = repair_req_birth(
+        "  - [ ] Crlf [created_at:: 2026-12-15T12:24] later\r\n",
+    )
+    .expect("misplaced");
+    assert_eq!(
+        repair.line,
+        "  - [ ] Crlf later [created_at:: 2026-12-15T12:24]\r\n"
+    );
+    let repair =
+        repair_req_birth("  - [ ] Lf [created_at:: bad]\n").expect("malformed");
+    assert_eq!(repair.line, "  - [ ] Lf\n");
 }

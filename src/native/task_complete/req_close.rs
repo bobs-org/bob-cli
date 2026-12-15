@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+use chrono::NaiveDateTime;
 use sha2::{Digest, Sha256};
 
 use super::super::{
@@ -182,7 +183,10 @@ pub(crate) struct ReqCloseRow {
     pub(crate) path: String,
     pub(crate) depth: usize,
     pub(crate) parent_key: Option<String>,
+    /// The semantic req text ([`ReqNode::semantic_text`]).
     pub(crate) text: String,
+    /// The head line's valid req birth minute, when it has one.
+    pub(crate) created_at: Option<NaiveDateTime>,
     pub(crate) line: usize,
     pub(crate) state: &'static str,
     pub(crate) pending_descendants: usize,
@@ -242,7 +246,11 @@ pub(crate) struct ReqCloseNode {
     pub(crate) path: String,
     pub(crate) depth: usize,
     pub(crate) parent_key: Option<String>,
+    /// The semantic req text ([`ReqNode::semantic_text`]): no anchor, valid
+    /// birth minute, or converted note lead. Row keys hash the same text.
     pub(crate) text: String,
+    /// The head line's valid req birth minute, when it has one.
+    pub(crate) created_at: Option<NaiveDateTime>,
     pub(crate) line: usize,
     pub(crate) state: &'static str,
     pub(crate) mark: &'static str,
@@ -331,6 +339,7 @@ impl ReqCloseOwner {
                 depth: node.depth,
                 parent_key: node.parent_key.clone(),
                 text: node.text.clone(),
+                created_at: node.created_at,
                 line: node.line,
                 state: node.state,
                 pending_descendants: node.pending_descendants,
@@ -497,7 +506,8 @@ pub(crate) fn collect_owner(
             path: req_path(node),
             depth: node.depth,
             parent_key: node.parent.and_then(key_for),
-            text: node.text.clone(),
+            text: node.semantic_text().to_string(),
+            created_at: node.created_at,
             line: node.line_index + 1,
             state: node.state.name(),
             mark: node.mark.name(),

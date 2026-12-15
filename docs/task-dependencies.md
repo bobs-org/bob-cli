@@ -4299,7 +4299,8 @@ Group discriminator: `group: "requirements"` with
 | `req.path` | string | 1-based sibling path (`"1"`, `"1.2"`) |
 | `req.depth` | integer | exact depth, 1 for a direct child |
 | `req.parent_key` | string, `null` at depth 1 | the parent row's key |
-| `req.text` | string | clean row text |
+| `req.text` | string | the row's `semantic_text`: no anchor, valid birth minute, or converted note lead |
+| `req.created_at` | string, omitted when absent | the req's valid [birth minute](task-instants.md#requirement-readers) (`YYYY-MM-DDTHH:MM`) |
 | `req.line` | integer | 1-based pre-close source line |
 | `req.state` | string const | always `"pending"` on a listed row |
 | `req.pending_descendants` | integer | Pending count below this row |
@@ -4310,7 +4311,8 @@ Group discriminator: `group: "requirements"` with
 
 `req_outcomes[]` rows carry `n` (the row's card number; a Met receipt
 uses its group's first row number), `key` (the row key, or the owner key
-for a Met receipt), `owner_key`, `owner_task_key`, `path`, `text`,
+for a Met receipt), `owner_key`, `owner_task_key`, `path`, `text` (the
+row's `semantic_text`, or the owner's display text for a Met receipt),
 `verdict` (`"met"`, `"drop"`, `"carry"`, or `"carry_pulled"`), `reason`
 (present only on a drop with a nonblank, whitespace-collapsed reason),
 `carried` (present only on a carry: `path`, `block_id`, 1-based `line`

@@ -21,7 +21,11 @@ use super::{
     },
     store::AgentsError,
 };
-use crate::native::style::{pad_right, terminal_width, truncate, Styler};
+use crate::native::{
+    req_instants::req_birth_suffix,
+    style::{pad_right, terminal_width, truncate, Styler},
+    task_fields::parse_strict_local_minute,
+};
 
 pub(crate) const COMMAND_REQUESTS: &str = "bob agents requests";
 
@@ -349,6 +353,8 @@ fn detail_text(
     }
     let snapshot = &request.snapshot;
     if !snapshot.reqs.is_empty() {
+        // Req birth-minute labels read from the current Bob day.
+        let today = crate::native::env::current_datetime().date();
         out.push_str(&format!("{}\n", styler.bold("Requirements")));
         for req in &snapshot.reqs {
             let indent = "  ".repeat(req.depth);
@@ -357,7 +363,18 @@ fn detail_text(
             } else {
                 styler.dim(&format!(" ({})", req.state))
             };
-            out.push_str(&format!("{indent}{}. {}{state}\n", req.n, req.text));
+            let added = req_birth_suffix(
+                req.created_at
+                    .as_deref()
+                    .and_then(parse_strict_local_minute),
+                today,
+            )
+            .map(|added| styler.dim(&added))
+            .unwrap_or_default();
+            out.push_str(&format!(
+                "{indent}{}. {}{added}{state}\n",
+                req.n, req.text
+            ));
         }
     }
     if !snapshot.notes.is_empty() {

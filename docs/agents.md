@@ -310,7 +310,7 @@ Each record carries:
 | `eligible` | The lane allows dispatch |
 | `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
-| `snapshot` | `title` (tags, agent links, and fields stripped), `reqs[]` as `{n, path, depth, state, text}`, `notes[]` (the task's note bullets) as `{stamp, signer, depth, text}`, and vault-relative `images[]` |
+| `snapshot` | `title` (tags, agent links, and fields stripped), `reqs[]` as `{n, path, depth, state, text}` (`text` is the [semantic req text](task-instants.md#semantic-req-text); a req with a valid birth minute adds `created_at`, and `--task` prints it as `+ {label}`), `notes[]` (the task's note bullets) as `{stamp, signer, depth, text}`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
 

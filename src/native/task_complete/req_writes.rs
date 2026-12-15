@@ -455,7 +455,9 @@ fn row_suffix(full_key: &str) -> &str {
 /// closed owner derives as Met rather than Pending, and the post-close
 /// card still writes it. Rows are scoped to the frozen owner before any
 /// other test, so a same-path, same-text req of another owner in the same
-/// note is never taken; two candidate owners refuse as stale.
+/// note is never taken; two candidate owners refuse as stale. `text` is
+/// the row's semantic text (the card's `text`), compared exactly with
+/// [`task_reqs::ReqNode::semantic_text`].
 fn find_pending_node(
     contents: &str,
     settings: &NoteTaskSettings,
@@ -470,8 +472,7 @@ fn find_pending_node(
         .into_iter()
         .filter(|node| {
             still_open(node)
-                && task_reqs::req_key_text(&node.text)
-                    == task_reqs::req_key_text(text)
+                && node.semantic_text() == text
                 && node.depth == depth
                 && task_reqs::req_path(node) == path
                 && row_suffix(&task_reqs::req_row_key(

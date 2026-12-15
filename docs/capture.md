@@ -9943,6 +9943,9 @@ Field rules:
   `carried`, or `excluded`). Unchanged, added, and changed rows use the
   after-write snapshot; removed rows use the before-write snapshot, so
   owner-done → `met` and owner-cancelled → `moot` follow automatically.
+  A req with a valid [birth minute](task-instants.md#requirements) adds
+  `req.created_at` (`YYYY-MM-DDTHH:MM`), omitted otherwise; the row's
+  `text` stays the verbatim line.
   Notes, drawers, and the task line itself omit `req`. The same object
   appears on `section_blocks[].lines[]` and `note_files[].lines[]` when
   those lines are requirements. Clients draw the diamond from `req` and
@@ -12690,8 +12693,13 @@ lines the line without indentation), relative `depth`, `kind` (`bullet`,
 `work`/`schedule`/`rotten` `log` tag on managed log markers and their subtrees.
 Requirement rows add the same optional `req: {depth, state}` object as
 capture preview block lines (`depth` is the recognizer depth; `state` is
-`pending` / `met` / `moot` / `dropped` / `carried` / `excluded`). `kind`
-and `text` stay unchanged for older clients. The idle agenda draws the
+`pending` / `met` / `moot` / `dropped` / `carried` / `excluded`), plus
+`req.created_at` when the req has a valid
+[birth minute](task-instants.md#requirement-readers). `kind` stays
+unchanged for older clients, and `text` keeps the `[c] ` lead before the
+[semantic req text](task-instants.md#semantic-req-text), so a req's
+`created_at` field, trailing `^anchor`, and converted note lead never
+reach it. The idle agenda draws the
 diamond from this annotation and never infers a requirement from `[ ]`.
 
 With `--tasks`, the top level also includes `snoozed`, with `rows` and

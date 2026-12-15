@@ -16,7 +16,10 @@
 //! companions (`created_at` / `closed_at`, `docs/task-instants.md`) with
 //! [`repair_open_instants`] before planning its block: a companion out of
 //! canonical order or misplaced moves to its slot, and an invalid one is
-//! dropped. The task line is the only line that repair rewrites.
+//! dropped. It then repairs the invalid req birth minutes of that open
+//! owner's requirements ([`repair_req_birth`], `docs/task-instants.md`
+//! §Requirement repair) the same way. Those are the only lines a minute
+//! repair rewrites, and only their `created_at` / `closed_at` fields change.
 //!
 //! The command shell (scope, the dry-run report, and the one-commit apply)
 //! lives in [`command`].
@@ -26,11 +29,13 @@ use std::collections::BTreeMap;
 use super::{
     capture::line_spans,
     note_tasks::{self, NoteTask, NoteTaskSettings},
+    req_instants::{repair_req_birth, ReqBirthFix},
     task_block_layout::{
         block_last_line, find_task, line_offset, plan_tidy, TidyPolicy,
         NOTES_SECTION_TITLE, NOTES_TITLE,
     },
     task_instants::{repair_open_instants, without_companions, InstantFix},
+    task_reqs,
 };
 
 mod command;
@@ -57,6 +62,9 @@ pub(crate) struct TaskRepair {
     pub(crate) notes_created: bool,
     /// The task line's companion repair, when its minutes needed one.
     pub(crate) instants: Option<LineRepair>,
+    /// The owner's req lines whose birth minute needed a repair, in
+    /// document order.
+    pub(crate) req_minutes: Vec<ReqLineRepair>,
     /// The task block before the repair, without line endings.
     pub(crate) before: Vec<String>,
     /// The task block after the repair, without line endings.
@@ -69,6 +77,38 @@ impl TaskRepair {
         self.instants
             .as_ref()
             .map_or(&[], |repair| repair.fixes.as_slice())
+    }
+
+    /// Minute fields this repair placed or dropped: the task line's
+    /// companions plus its reqs' birth minutes.
+    pub(crate) fn minutes_repaired(&self) -> usize {
+        self.instant_fixes().len() + self.req_minutes.len()
+    }
+}
+
+/// One req line whose birth minute ([`repair_req_birth`]) was placed again
+/// or dropped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReqLineRepair {
+    /// 0-based line of the req before the pass. A minute repair never moves
+    /// a line, but the block repair that follows may.
+    pub(crate) line_index: usize,
+    /// The req's semantic text after the repair.
+    pub(crate) text: String,
+    /// The req line before, without its line ending.
+    pub(crate) before: String,
+    /// The req line after, without its line ending.
+    pub(crate) after: String,
+    pub(crate) fix: ReqBirthFix,
+}
+
+impl ReqLineRepair {
+    fn line_repair(&self) -> LineRepair {
+        LineRepair {
+            before: self.before.clone(),
+            after: self.after.clone(),
+            fixes: Vec::new(),
+        }
     }
 }
 
@@ -99,12 +139,16 @@ impl NoteTidy {
             .count()
     }
 
-    /// Every task line the pass rewrote in place, for
+    /// Every task and req line the pass rewrote in place, for
     /// [`content_preserved`].
     pub(crate) fn line_repairs(&self) -> Vec<LineRepair> {
         self.repairs
             .iter()
-            .filter_map(|repair| repair.instants.clone())
+            .flat_map(|repair| {
+                repair.instants.iter().cloned().chain(
+                    repair.req_minutes.iter().map(ReqLineRepair::line_repair),
+                )
+            })
             .collect()
     }
 }
@@ -140,8 +184,15 @@ pub(crate) fn tidy_note(
                 Some((text, repaired, _)) => (text.as_str(), repaired),
                 None => (current.as_str(), task),
             };
+            // Then the open owner's req birth minutes, still before the
+            // block plan, which may move the req lines.
+            let reqs = repair_req_lines(base, base_task, settings);
+            let (base, base_task) = match &reqs {
+                Some((text, repaired, _)) => (text.as_str(), repaired),
+                None => (base, base_task),
+            };
             let plan = plan_tidy(base, base_task, &policy);
-            if plan.is_none() && instants.is_none() {
+            if plan.is_none() && instants.is_none() && reqs.is_none() {
                 continue;
             }
             let (updated, moves, notes_filed, notes_created) = match plan {
@@ -164,6 +215,9 @@ pub(crate) fn tidy_note(
                 notes_filed,
                 notes_created,
                 instants: instants.map(|(_, _, repair)| repair),
+                req_minutes: reqs
+                    .map(|(_, _, repairs)| repairs)
+                    .unwrap_or_default(),
                 before: block_excerpt(&current, task),
                 after,
             });
@@ -208,6 +262,52 @@ fn repair_task_line(
     ))
 }
 
+/// Repair the req birth minutes under the open owner `task` with
+/// [`repair_req_birth`]: the repaired note, the task rescanned there, and
+/// each req line repair in document order. `None` when no req line needs
+/// one or the rescan cannot find the task again. Every req of the owner is
+/// repaired, whatever its own mark; nested tasks own their own reqs.
+fn repair_req_lines(
+    contents: &str,
+    task: &NoteTask,
+    settings: &NoteTaskSettings,
+) -> Option<(String, NoteTask, Vec<ReqLineRepair>)> {
+    let lines = line_spans(contents);
+    let mut updated = contents.to_string();
+    let mut repairs = Vec::new();
+    // Bottom-up, so each in-place rewrite leaves the offsets above it valid.
+    for node in task_reqs::req_forest(contents, task, settings).iter().rev() {
+        let Some(line) = lines.get(node.line_index).map(|line| line.text)
+        else {
+            continue;
+        };
+        let Some(repair) = repair_req_birth(line) else {
+            continue;
+        };
+        let start = line_offset(&lines, node.line_index);
+        updated.replace_range(start..start + line.len(), &repair.line);
+        let text =
+            task_reqs::req_head_rest(&repair.line, &settings.global_filter)
+                .map_or_else(
+                    || node.semantic_text().to_string(),
+                    task_reqs::req_semantic_text_of_rest,
+                );
+        repairs.push(ReqLineRepair {
+            line_index: node.line_index,
+            text,
+            before: line.to_string(),
+            after: repair.line,
+            fix: repair.fix,
+        });
+    }
+    if repairs.is_empty() {
+        return None;
+    }
+    repairs.reverse();
+    let repaired = find_task(&updated, task.line_index, settings)?;
+    Some((updated, repaired, repairs))
+}
+
 /// The task block's lines without endings, trailing blank lines dropped.
 fn block_excerpt(contents: &str, task: &NoteTask) -> Vec<String> {
     let lines = line_spans(contents);
@@ -239,13 +339,13 @@ fn is_created_notes_header(line: &str) -> bool {
 }
 
 /// Check that a tidy only moved, re-indented, and filed lines, and
-/// rewrote task lines' companions: every nonblank line of `before` survives
-/// exactly once (indentation aside) except each `line_repairs` line, which
-/// becomes its repaired twin; and the only new lines are those twins and the
-/// `drawers_created` notes headers (`- **Notes**` or, on a `^prj` owner,
-/// `## Notes`). A repaired twin may differ from its line only in
-/// `created_at` / `closed_at` fields and the spacing around them. Blank
-/// separator lines are ignored.
+/// rewrote task lines' companions and req lines' birth minutes: every
+/// nonblank line of `before` survives exactly once (indentation aside)
+/// except each `line_repairs` line, which becomes its repaired twin; and the
+/// only new lines are those twins and the `drawers_created` notes headers
+/// (`- **Notes**` or, on a `^prj` owner, `## Notes`). A repaired twin may
+/// differ from its line only in `created_at` / `closed_at` fields and the
+/// spacing around them. Blank separator lines are ignored.
 pub(crate) fn content_preserved(
     before: &str,
     after: &str,

@@ -559,7 +559,11 @@ mod tests {
     }
 
     fn req(depth: usize, state: &'static str) -> ReqLineJson {
-        ReqLineJson { depth, state }
+        ReqLineJson {
+            depth,
+            state,
+            created_at: None,
+        }
     }
 
     fn drawer(

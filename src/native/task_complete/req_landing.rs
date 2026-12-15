@@ -357,7 +357,8 @@ fn rebased_path(path: &str, ancestor_path: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_string())
 }
 
-/// 0-based line of the req at `path` with clean `text` under `task`.
+/// 0-based line of the req at `path` whose semantic text is `text` under
+/// `task`.
 fn req_line(
     contents: &str,
     task: &NoteTask,
@@ -368,9 +369,7 @@ fn req_line(
     let mut matches = task_reqs::req_forest(contents, task, settings)
         .into_iter()
         .filter(|node| {
-            task_reqs::req_path(node) == path
-                && task_reqs::req_key_text(&node.text)
-                    == task_reqs::req_key_text(text)
+            task_reqs::req_path(node) == path && node.semantic_text() == text
         });
     let node = matches.next()?;
     if matches.next().is_some() {

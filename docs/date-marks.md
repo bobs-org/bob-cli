@@ -288,6 +288,10 @@ task's own `+` mark. Today is `2026-12-15`:
 - **Resting ink.** The mark follows the row's `[data-bob-req-state]`, so it
   quiets with met, moot, excluded, and dropped rows like the req's text.
   It is never struck through.
+- **CLI cards.** Bob's human CLI cards print the same label after the
+  req's text, computed from the current Bob day: `◇ 2 Handles CRLF + Dec 18`.
+  JSON clients get the minute as `created_at`
+  ([Requirement readers](task-instants.md#requirement-readers)).
 - **Always shown.** A req mark is never hidden because its label matches
   its owner's or its parent's mark: presence is the signal.
 - **Reveal and copy.** Moving the caret onto the mark reveals the raw

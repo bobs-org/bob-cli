@@ -477,3 +477,110 @@ fn content_check_accepts_only_minute_field_rewrites() {
     .unwrap_err()
     .contains("minute fields"));
 }
+
+#[test]
+fn open_owners_repair_their_req_birth_minutes() {
+    let contents = note(&[
+        "- [ ] #task Ship [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^ship",
+        "\t- [ ] Valid [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] Moved ^m1 [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] Twice [created_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:30]",
+        "\t\t- [ ] Nested [created_at:: soon]",
+        "\t- [-] Dropped [closed_at:: 2026-12-15T13:00] [created_at:: 2026-12-15T12:40]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Ship [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^ship",
+                "\t- [ ] Valid [created_at:: 2026-12-15T12:24]",
+                "\t- [ ] Moved [created_at:: 2026-12-15T12:24] ^m1",
+                "\t- [ ] Twice [created_at:: 2026-12-15T12:30]",
+                "\t\t- [ ] Nested",
+                "\t- [-] Dropped [closed_at:: 2026-12-15T13:00]",
+            ])
+            .as_str()
+        )
+    );
+    assert_eq!(pass.repairs.len(), 1);
+    let repair = &pass.repairs[0];
+    assert!(repair.instant_fixes().is_empty());
+    assert_eq!(repair.minutes_repaired(), 4);
+    let reqs: Vec<(usize, &str, &str, &str)> = repair
+        .req_minutes
+        .iter()
+        .map(|req| {
+            (
+                req.line_index,
+                req.text.as_str(),
+                req.fix.code.as_str(),
+                req.fix.action.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reqs,
+        [
+            (2, "Moved", "req_time_misplaced", "placed"),
+            (3, "Twice", "req_time_duplicate", "placed"),
+            (4, "Nested", "req_time_malformed", "dropped"),
+            (
+                5,
+                "Dropped [closed_at:: 2026-12-15T13:00]",
+                "req_time_with_closed_at",
+                "dropped"
+            ),
+        ]
+    );
+    assert_eq!(
+        repair.req_minutes[0].before,
+        "\t- [ ] Moved ^m1 [created_at:: 2026-12-15T12:24]"
+    );
+    assert_eq!(
+        repair.req_minutes[0].after,
+        "\t- [ ] Moved [created_at:: 2026-12-15T12:24] ^m1"
+    );
+}
+
+#[test]
+fn closed_owners_keep_their_req_birth_minutes() {
+    let contents = note(&[
+        "- [x] #task Done [created::2026-12-14] [completion:: 2026-12-15]",
+        "\t- [ ] Moved ^m1 [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] Broken [created_at:: soon]",
+        "- [-] #task Cancelled [cancelled:: 2026-12-15]",
+        "\t- [ ] Twice [created_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:31]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(pass.open_tasks, 0);
+    assert_eq!(pass.updated, None, "history is never rewritten");
+}
+
+#[test]
+fn req_repair_and_block_order_repair_land_in_one_pass() {
+    let contents = note(&[
+        "- [ ] #task Ship [created::2026-12-14] ^ship",
+        "\t- Morgan reported the original issue.",
+        "\t- [ ] Handles CRLF ^crlf [created_at:: 2026-12-15T12:24]",
+        "\t- note-like [created_at:: soon]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Ship [created::2026-12-14] ^ship",
+                "\t- [ ] Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf",
+                "\t- **Notes**",
+                "\t\t- Morgan reported the original issue.",
+                "\t\t- note-like [created_at:: soon]",
+            ])
+            .as_str()
+        )
+    );
+    let repair = &pass.repairs[0];
+    assert_eq!(repair.notes_filed, 2);
+    assert_eq!(repair.req_minutes.len(), 1, "a note bullet is never a req");
+    assert_eq!(repair.req_minutes[0].line_index, 2);
+}

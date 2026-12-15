@@ -240,7 +240,8 @@ companions and the spacing around them, so a repair never moves, adds, or
 removes any other byte of the line. Tidy's JSON lists each change per task
 as `minutes: [{key, code, action}]`, where `action` is `placed` or `dropped`
 and `code` is `null` for a valid companion that only moved; `counts` adds
-`minutes_repaired`.
+`minutes_repaired`. An open owner's reqs get their own
+[requirement repair](#requirement-repair) in the same pass.
 
 ## JSON
 
@@ -422,6 +423,62 @@ field before any writer does; writers append their rows to the
 [witness table](#witness-rule) as they ship. The req vectors live in
 `tests/fixtures/req_instants/` ([Vectors](#vectors)).
 
+### Requirement readers
+
+Every Rust reader shows the [semantic req text](#semantic-req-text), never
+the field's bytes, and reports a valid minute as an optional sibling. The
+key is the `YYYY-MM-DDTHH:MM` minute. It is omitted when the req has no
+field or an invalid one, so a req without one keeps its bytes, and a
+client decodes it only if present
+(`decisions:mac-capture-is-a-thin-client`).
+
+| Surface | Text | Minute |
+| --- | --- | --- |
+| Capture preview block lines (`lines[]`, `section_blocks[].lines[]`, `note_files[].lines[]`) | raw bytes (the diff) | `req.created_at` |
+| `bob capture-pomodoros --tasks` agenda `lines[]` | `[c] ` plus the semantic text | `req.created_at` |
+| Capture successor card requirement rows (`pull_in.groups[].rows[].req`) | `req.text` | `req.created_at` |
+| Capture `req_outcomes[]` and receipts | `text`, `message` | — |
+| `bob task split` candidates (`candidates[].req`) | `title` | `req.created_at` |
+| `bob agents requests` snapshots (`snapshot.reqs[]`) | `text` | `created_at` |
+
+Capture dry-run diffs keep the raw bytes, because they show the write. An
+agenda req row keeps its `[c] ` lead so clients still strip it and draw the
+diamond from `req`; the rest of the row is the semantic text, so it loses
+the field, the trailing `^anchor`, and a converted note lead.
+
+The human CLI cards (the capture requirement card, `bob task split`
+candidates, and `bob agents requests --task`) print a valid minute after
+the req's text as a dim `+ {label}`, for example `◇ 2 Handles CRLF + Dec 18`.
+The label is the [req mark](date-marks.md#requirement-marks) grammar from
+the current Bob day (`BOB_NOW` overrides it): `+ 12:24` on the day the req
+was added, then `+ yesterday`, then `+ Dec 18`.
+
+### Requirement repair
+
+`bob task tidy` repairs req birth minutes under **open** owners only, after
+the owner's own [tidy repair](#tidy-repair) and before the block's order
+repair. Closed owners and `done/` notes are history: their reqs keep every
+byte. Each req of an open owner is judged with the resolver, whatever its
+own mark, and an invalid field is repaired by its issue code:
+
+1. A `req_time_misplaced` field, or `req_time_duplicate` copies that all
+   carry one strict minute, is placed again in the trailing slot with
+   `place_req_birth` when the resolver accepts the result. A field after the
+   `^anchor` or inside the text moves before the anchor with its minute.
+2. Any other invalid field is dropped: `req_time_malformed`, duplicates
+   with different minutes, `req_time_with_created`, `req_time_with_closed_at`,
+   and a misplaced field the resolver refuses to place.
+
+Only the req's `created_at` fields and the spacing around them change: the
+`created` or `closed_at` beside a dropped field stays. A field spelled with
+another key case, straddling inline code, or holding a bracket in its value
+stays as written. Tidy's JSON lists each change per task as
+`req_minutes: [{line, text, key, code, action}]` (`line` is the req's
+1-based line before the pass, `text` its semantic text after it, and `key`
+is always `created_at`), and `counts.minutes_repaired` counts these with the
+task-line companions. The human preview names each as
+`req created_at placed (req_time_misplaced)`.
+
 ## Never on
 
 Companions belong to `#task` lines, plus the one narrower mode for
@@ -588,8 +645,11 @@ Rust surfaces in place: the [lints](#lints) in `bob freshness` warnings,
 pickers. Every Rust reopen and re-close strips `closed_at` through the
 close pair ([Placement helper](#placement-helper)), and the Highlights PDF
 dirty guard reads a stamped close (its `closed_at` beside the date or left
-of `#hide`) as a checkbox-only change. Later changes append their writers
-here.
+of `#hide`) as a checkbox-only change. Req birth minutes ship readers
+first: the additive [requirement JSON](#requirement-readers), clean req
+text on every Rust surface, the human `+ {label}`, and the
+[requirement repair](#requirement-repair) in `bob task tidy`. Later changes
+append their writers here.
 
 ## Vectors
 

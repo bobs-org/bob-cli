@@ -578,3 +578,74 @@ fn open_lines_repair_minute_companions_and_closed_lines_stay() {
     let rerun = run(&vault, &temp, &["minutes", "-f", "json"]);
     assert_eq!(json_of(&rerun)["changes"], json!([]));
 }
+
+/// Req birth minutes (`docs/task-instants.md` §Requirement repair): an
+/// open owner's misplaced req minute moves to its slot and a malformed one
+/// is dropped; a closed owner's reqs stay as history.
+const REQ_MINUTES: &str = "\
+- [ ] #task Ship [created::2026-11-20] ^ship
+\t- [ ] Handles CRLF ^crlf [created_at:: 2026-11-21T09:05]
+\t- [ ] Handles BOM [created_at:: soon]
+- [x] #task Closed [completion:: 2026-11-20]
+\t- [ ] Kept ^kept [created_at:: 2026-11-21T09:05]
+";
+
+const REQ_MINUTES_TIDY: &str = "\
+- [ ] #task Ship [created::2026-11-20] ^ship
+\t- [ ] Handles CRLF [created_at:: 2026-11-21T09:05] ^crlf
+\t- [ ] Handles BOM
+- [x] #task Closed [completion:: 2026-11-20]
+\t- [ ] Kept ^kept [created_at:: 2026-11-21T09:05]
+";
+
+#[test]
+fn open_owners_repair_req_birth_minutes_and_closed_owners_stay() {
+    let temp = TempDir::new("task-tidy-req-minutes");
+    let vault = fixture(&temp);
+    write(&vault, "reqs.md", REQ_MINUTES);
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "req minutes fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let dry = run(&vault, &temp, &["reqs", "-f", "json"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", format_output(&dry));
+    let payload = json_of(&dry);
+    assert_eq!(payload["counts"]["tasks_changed"], 1, "{payload}");
+    assert_eq!(payload["counts"]["minutes_repaired"], 2, "{payload}");
+    let task = &payload["changes"][0]["tasks"][0];
+    assert_eq!(task["minutes"], json!([]), "{payload}");
+    assert_eq!(
+        task["req_minutes"],
+        json!([
+            {"line": 2, "text": "Handles CRLF", "key": "created_at", "code": "req_time_misplaced", "action": "placed"},
+            {"line": 3, "text": "Handles BOM", "key": "created_at", "code": "req_time_malformed", "action": "dropped"},
+        ]),
+        "{payload}"
+    );
+    assert_eq!(read(&vault, "reqs.md"), REQ_MINUTES);
+
+    let human = run(&vault, &temp, &["reqs"]);
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(
+        text.contains("reqs.md (1 task · 0 moves · 0 notes filed · 2 minute fields repaired)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "L1 Ship · req created_at placed (req_time_misplaced) · req created_at dropped (req_time_malformed)"
+        ),
+        "{text}"
+    );
+
+    let applied = run(&vault, &temp, &["reqs", "-a", "-f", "json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        format_output(&applied)
+    );
+    assert_eq!(read(&vault, "reqs.md"), REQ_MINUTES_TIDY);
+    let rerun = run(&vault, &temp, &["reqs", "-f", "json"]);
+    assert_eq!(json_of(&rerun)["changes"], json!([]));
+}

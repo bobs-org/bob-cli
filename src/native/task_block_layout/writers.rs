@@ -437,7 +437,7 @@ fn req_to_note(
             "req_has_nested",
             format!(
                 "“{}” has {nested} nested requirement{} — carry it or toggle them first",
-                node.text,
+                node.semantic_text(),
                 if nested == 1 { "" } else { "s" },
             ),
         ));

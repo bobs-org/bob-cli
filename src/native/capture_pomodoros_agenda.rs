@@ -1908,8 +1908,20 @@ fn build_one_line(
             let is_task = task_filter.is_empty()
                 || after.split_whitespace().any(|token| token == task_filter);
             if !is_task {
+                // A requirement row keeps its `[c] ` lead (clients strip
+                // it to draw the diamond) and shows the semantic req
+                // text after it: no birth-minute field, anchor, or
+                // converted note lead leaks into the agenda.
+                let text = match req {
+                    Some(_) => format!(
+                        "{}{}",
+                        &body[..body.len() - after.len()],
+                        super::task_reqs::req_semantic_text_of_rest(after)
+                    ),
+                    None => body.to_string(),
+                };
                 return Some(AgendaLine {
-                    text: body.to_string(),
+                    text,
                     depth,
                     kind: AgendaLineKind::Bullet,
                     status_symbol: None,
@@ -2544,6 +2556,74 @@ mod tests {
             texts.contains(&("Nested", AgendaLineKind::Task, Some(' '))),
             "nested #task must stay a task: {texts:?}"
         );
+    }
+
+    #[test]
+    fn requirement_rows_show_semantic_text_and_an_optional_birth_minute() {
+        let temp = TempDir::new("bob-cli-agenda-req-birth");
+        let vault = temp.path().to_path_buf();
+        write_settings(&vault);
+        write_file(
+            &vault.join("tasks.md"),
+            concat!(
+                "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created:: 2026-12-15] ^owner\n",
+                "  - [ ] Born with the task\n",
+                "  - [ ] Added later [created_at:: 2026-12-15T12:24]\n",
+                "  - [-] Anchored [created_at:: 2026-12-14T09:05] ^anchored\n",
+                "  - [ ] Broken [created_at:: 2026-12-15 12:24]\n",
+                "  - plain [created_at:: 2026-12-15T12:24]\n",
+            ),
+        );
+        let day = concat!(
+            "## Pomodoros\n",
+            "- [ ] (0900-0930) — FIX\n",
+            "\t- ![[tasks#^owner]]\n",
+        );
+        let (_, entries) = agenda_for(&vault, day);
+        let lines = &entries[0].items[0].lines;
+        let row = |text: &str| {
+            lines
+                .iter()
+                .find(|line| line.text == text)
+                .unwrap_or_else(|| panic!("no agenda line {text:?}: {lines:?}"))
+        };
+        let plain = row("[ ] Born with the task");
+        assert_eq!(
+            plain.req.as_ref().and_then(|req| req.created_at.clone()),
+            None
+        );
+        let added = row("[ ] Added later");
+        assert_eq!(
+            added.req.as_ref().and_then(|req| req.created_at.as_deref()),
+            Some("2026-12-15T12:24")
+        );
+        let anchored = row("[-] Anchored");
+        assert_eq!(
+            anchored
+                .req
+                .as_ref()
+                .and_then(|req| req.created_at.as_deref()),
+            Some("2026-12-14T09:05")
+        );
+        // An invalid field is what the line says: it stays in the text and
+        // never reaches the wire as a minute.
+        let broken = row("[ ] Broken [created_at:: 2026-12-15 12:24]");
+        assert_eq!(
+            broken.req.as_ref().map(|req| req.created_at.clone()),
+            Some(None)
+        );
+        // A note bullet is not a req: its bytes stay as written.
+        let note = row("plain [created_at:: 2026-12-15T12:24]");
+        assert!(note.req.is_none());
+        // The wire key is omitted on a plain req and present on a stamped one.
+        let plain_json = serde_json::to_value(plain).expect("plain json");
+        assert!(
+            plain_json["req"].get("created_at").is_none(),
+            "{plain_json}"
+        );
+        let added_json = serde_json::to_value(added).expect("added json");
+        assert_eq!(added_json["req"]["created_at"], "2026-12-15T12:24");
+        assert_eq!(added_json["text"], "[ ] Added later");
     }
 
     #[test]

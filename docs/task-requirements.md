@@ -330,6 +330,13 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
   canonical order or misplaced moves to its slot just left of the Tasks
   fields, and an invalid one is dropped. The task line is the only line this
   rewrites; closed lines keep their companions as history.
+- **Req birth minutes.** Under an open owner, tidy also repairs each req's
+  `created_at` ([Requirement repair](task-instants.md#requirement-repair)):
+  a misplaced field, or duplicates with one minute, moves to the trailing
+  slot before any `^anchor`, and any other invalid field is dropped. Only the
+  req's own `created_at` bytes change. Reqs of closed owners keep every byte,
+  and each fix is listed per task as `req_minutes` and counted in
+  `minutes_repaired`.
 - **One pass per note.** Tasks are planned top to bottom. A repair rewrites
   only lines inside its own block, so the pass rescans after each repair and
   resumes just below that task line; a nested subtask moved by its parent is
@@ -551,6 +558,16 @@ line equals the met receipt (`✓ {n} requirements met with “{S}”`). The
 teaching line is `Met when this task closes. Drop it or make it a task if
 the scope changes.` Capture preview block lines and idle-agenda lines add
 optional `req: {depth, state}` on requirement rows, omitted otherwise.
+
+**Birth minutes on the card.** A row's `req.text`, its consequence copy,
+and every receipt use the
+[semantic req text](task-instants.md#semantic-req-text), so a req's
+`created_at` field, anchor, or converted note lead never reaches them. A
+req with a valid birth minute adds `req.created_at`
+(`YYYY-MM-DDTHH:MM`), and the preview and agenda `req` objects add the same
+optional `created_at`. The human card prints it after the text as
+`◇ 2 Handles CRLF + Dec 18`, labeled from the current day. See
+[Requirement readers](task-instants.md#requirement-readers).
 
 ## 5. Authoring
 

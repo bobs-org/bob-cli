@@ -37,7 +37,9 @@ use super::{
     capture_drawers, collect_done, markdown,
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTask, NoteTaskSettings},
-    req_instants, task_dependencies, task_relations,
+    req_instants, task_dependencies,
+    task_fields::format_local_minute,
+    task_relations,
 };
 
 /// Safety bound for req nesting. Depth above this is reported with
@@ -176,15 +178,21 @@ impl EffectiveReqState {
     }
 }
 
-/// Additive `req: {depth, state}` on a preview or idle-agenda line.
+/// Additive `req: {depth, state, created_at?}` on a preview or idle-agenda
+/// line.
 ///
 /// `depth` is the recognizer depth (1 is a direct child of the owner).
-/// `state` is [`EffectiveReqState::as_str`]. Omitted on non-requirement
-/// lines so unrelated JSON stays byte-identical.
+/// `state` is [`EffectiveReqState::as_str`]. `created_at` is the head
+/// line's valid req birth minute (`YYYY-MM-DDTHH:MM`,
+/// `docs/task-instants.md` §Requirements), omitted when the line has none
+/// or an invalid one. The whole object is omitted on non-requirement lines
+/// so unrelated JSON stays byte-identical.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct ReqLineJson {
     pub(crate) depth: usize,
     pub(crate) state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) created_at: Option<String>,
 }
 
 /// Map of 0-based note line index → requirement annotation, built from
@@ -201,6 +209,7 @@ pub(crate) fn req_line_map(
                 ReqLineJson {
                     depth: node.depth,
                     state: node.state.as_str(),
+                    created_at: node.created_at_wire(),
                 },
             )
         })
@@ -243,6 +252,31 @@ pub(crate) struct ReqNode {
     /// `docs/task-instants.md` §Requirements), or `None` when the line has
     /// none or an invalid one.
     pub(crate) created_at: Option<chrono::NaiveDateTime>,
+}
+
+impl ReqNode {
+    /// The semantic req text ([`req_key_text`]): what every JSON and human
+    /// `text`, receipt, and label shows. Row keys hash it too, through
+    /// [`req_row_key`], which takes the node text itself.
+    pub(crate) fn semantic_text(&self) -> &str {
+        req_key_text(&self.text)
+    }
+
+    /// The valid birth minute in its wire form (`YYYY-MM-DDTHH:MM`), for
+    /// the additive `created_at` key on req JSON rows.
+    pub(crate) fn created_at_wire(&self) -> Option<String> {
+        self.created_at.map(format_local_minute)
+    }
+}
+
+/// The semantic req text of a req-shaped line's text after its checkbox
+/// (`rest`, trailing `^anchor` included): the anchor is peeled the way the
+/// recognizer peels it, then [`req_key_text`]. Readers that walk raw lines
+/// (the idle agenda) use it so they show exactly what [`ReqNode::semantic_text`]
+/// shows.
+pub(crate) fn req_semantic_text_of_rest(rest: &str) -> String {
+    let (text, _) = clean_req_text(rest);
+    req_key_text(&text).to_string()
 }
 
 /// Owner lifecycle as seen by the state model.

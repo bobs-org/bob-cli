@@ -365,7 +365,7 @@ pub(crate) fn without_companions(line: &str) -> Vec<String> {
 /// Whether every exact-key `key` field [`remove_instant`] would remove
 /// has a bracket-free value, so removing it cannot take a neighbouring
 /// field with it.
-fn self_contained(line: &str, key: InstantKey) -> bool {
+pub(super) fn self_contained(line: &str, key: InstantKey) -> bool {
     all_inline_fields(&mask_inline_code(line))
         .iter()
         .filter(|field| field.key == key.as_str())
