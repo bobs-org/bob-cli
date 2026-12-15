@@ -464,7 +464,7 @@ Pomodoro.
 bob capture 'Write an outline @work:outline#focus'
 ```
 
-```text { .no-copy title="Output (excerpt)" }
+```text { .no-copy title="Output (excerpt, FOCUS already open)" }
 ✓ captured  work.md
   - [*] #task Write an outline [created_at:: 2026-10-20T12:00] [created::2026-10-20] ^outline
   → under FOCUS (named)
@@ -1637,7 +1637,7 @@ bob capture --no-clip 'Fix the parser #fix @sase'
 ```text { .no-copy title="Output" }
 ✓ captured  sase.md
   - [ ] #task Fix the parser [type:: FIX] [created_at:: 2026-10-20T12:00] [created::2026-10-20]
-  type   → FIX · from sase suggests WRITE
+  type  → FIX · sase suggests WRITE
 ```
 
 Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).

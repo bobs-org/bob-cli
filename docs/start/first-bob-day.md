@@ -71,7 +71,8 @@ bob capture 'Water the seedlings @garden^seedlings'
 ```
 
 The route writes to `garden.md`; the ID makes the task easy to link from the
-daily ledger. New unstamped tasks enter review even when they live in an area.
+daily ledger. New tasks without a review stamp enter review even when they
+live in an area.
 
 ## 4. Inspect the plan
 

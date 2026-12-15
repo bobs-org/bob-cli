@@ -15,7 +15,8 @@ named existing task depends on the captured one.
 ## Before you start
 
 Install the CLI and point it at your vault. Have an existing open task with
-a stable block id, for example `Prep the bench @workshop^prep`. Mac Capture
+a stable block id, for example one captured with
+`bob capture 'Prep the bench @workshop^prep'`. Mac Capture
 submits the same draft through `bob capture`.
 
 ## 1. Preview a dependent capture

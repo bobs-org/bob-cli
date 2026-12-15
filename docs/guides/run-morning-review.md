@@ -50,8 +50,9 @@ bob freshness - Tue 2026-10-20 - every 7d - pending 1d - next 1d - keeps 3
 
 Confirm the `REVIEW N due` total and the tier groups. The walk order is PRE
 → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST.
-Empty tiers are omitted. `bob freshness list --limit 10` shortens the printed
-rows; counts still cover the whole vault.
+Empty tiers keep a `0` on the REVIEW line but get no group.
+`bob freshness list --limit 10` shortens the printed rows; counts still
+cover the whole vault.
 
 ## 1a. Order PRE and POST with stages
 

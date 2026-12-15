@@ -29,8 +29,8 @@ decision pages that stay in lockstep with the tools.
 - [Day and period notes](../periods.md) for intentions, summaries, reflection, and agent briefs.
 - [Areas](../areas.md) for the area tree, nested catalogs, and `bob areas` list/check.
 - [Notebooks](../notebooks.md) for task-free notes, capture, and catalogs.
-- [Agent notes](../agents.md) for agent notes, `#agent` request tags, and `bob agents`.
-- [Prose notes](../prose.md) for formatting, section numbering, adoption, snapshots, and version diffs.
+- [Agent notes](../agents.md) for delegated agent runs, `#agent` request tags, and `bob agents`.
+- [Prose notes](../prose.md) for formatting, section numbering, adopting an existing note, snapshots, and version diffs.
 - [Albums and record notes](../records.md) for album schemas, collections, and field validation.
 - [Task archives](../task-archive.md) for retention, link repair, and restore.
 - [Reference imports](../highlights-create.md) for Markdown, PDFs, web pages,
