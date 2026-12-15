@@ -1,0 +1,2 @@
+- [ ] #task #ref [[ref/notes/draft_261215|Draft · 2026-12-15]] [created_at:: 2026-12-15T11:30] [created::2026-12-15] ^ref-draft-261215
+  - ⚠️ parent '[[Harbor]]' is not an open area or project · refile me with Ctrl+Shift+M
