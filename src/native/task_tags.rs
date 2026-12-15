@@ -223,6 +223,14 @@ impl TaskTagCatalog {
         Self { entries }
     }
 
+    /// A catalog of exactly `entries`, in order. Tests build configured
+    /// vocabularies (nested `/` names) with it until `capture.tags` loads
+    /// one.
+    #[cfg(test)]
+    pub(crate) fn from_entries(entries: Vec<TaskTagEntry>) -> Self {
+        Self { entries }
+    }
+
     /// The shared built-in default, for options that leave the catalog
     /// unset.
     pub(crate) fn builtin_ref() -> &'static Self {

@@ -3160,18 +3160,14 @@ fn map_instance_rewrite(
             {
                 continue;
             }
-            if segment.source.len() == segment.expanded.len() {
-                let offset_start =
-                    overlap_start.saturating_sub(segment.expanded.start);
-                let offset_end =
-                    overlap_end.saturating_sub(segment.expanded.start);
-                mapped.push((
-                    segment.source.start + offset_start,
-                    segment.source.start + offset_end,
-                ));
-            } else {
-                mapped.push((segment.source.start, segment.source.end));
-            }
+            // A field typed with escapes has no exact splice: drop the
+            // rewrite rather than splice over the whole typed field.
+            let source_start = exact_segment_source_start(segment, fields)?;
+            let offset_start =
+                overlap_start.saturating_sub(segment.expanded.start);
+            let offset_end = overlap_end.saturating_sub(segment.expanded.start);
+            mapped
+                .push((source_start + offset_start, source_start + offset_end));
         }
         if mapped.is_empty() {
             return None;
@@ -3188,13 +3184,38 @@ fn map_instance_rewrite(
         }
         (start, end)
     };
-    let _ = (fields, row_range);
+    let _ = row_range;
     Some(DiagnosticRewrite {
         start: mapped_start,
         end: mapped_end,
         replacement: rewrite.replacement.clone(),
         label: rewrite.label.clone(),
     })
+}
+
+/// Where `segment`'s expanded bytes start in the typed draft, when they
+/// sit there byte for byte: literal text and plain fields map directly, and
+/// a quoted field (`"..."` or `“...”`) whose value needs no escapes sits
+/// just inside its quotes. `None` for an escaped field.
+fn exact_segment_source_start(
+    segment: &capture_language::template::TemplateSourceSegment,
+    fields: &[capture_language::template::TemplateField],
+) -> Option<usize> {
+    let extra = segment.source.len().checked_sub(segment.expanded.len())?;
+    if extra == 0 {
+        return Some(segment.source.start);
+    }
+    let field = fields
+        .iter()
+        .find(|field| Some(field.field) == segment.field)?;
+    let quote_len = match extra {
+        2 => '"'.len_utf8(),
+        6 => '“'.len_utf8(),
+        _ => return None,
+    };
+    (field.range == segment.source
+        && !field.value.contains(['"', '\\', '“', '”']))
+    .then_some(segment.source.start + quote_len)
 }
 
 fn offset_diagnostic_lines(message: &str, offset: usize) -> String {
@@ -4894,6 +4915,86 @@ mod tests {
 
     fn json(input: &str) -> serde_json::Value {
         serde_json::from_str(&success_json(&parse(input))).expect("json")
+    }
+
+    #[test]
+    fn task_tag_spans_stamp_a_configured_nested_tag() {
+        use crate::native::task_tags::{
+            TaskTagCatalog, TaskTagEntry, TaskTagOrigin,
+        };
+        let mut entries = TaskTagCatalog::builtin().entries().to_vec();
+        entries.push(TaskTagEntry {
+            name: "area/sub-tag".to_string(),
+            tag: "#area/sub-tag".to_string(),
+            description: "A nested area tag".to_string(),
+            accelerator: None,
+            origin: TaskTagOrigin::Config,
+            group: None,
+            hue: None,
+            listed: true,
+        });
+        let catalog = TaskTagCatalog::from_entries(entries);
+        let options = EditorParseOptions {
+            task_tags: Some(&catalog),
+            ..EditorParseOptions::routing_off()
+        };
+        let result = CaptureParseResult::new(
+            "Fix it %o:Area/Sub-Tag %o:agent".to_string(),
+            &options,
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&success_json(&result)).expect("json");
+        assert_eq!(
+            value["spans"],
+            serde_json::json!([
+                {"start": 7, "end": 10, "kind": "task_tag_sigil"},
+                {
+                    "start": 10,
+                    "end": 22,
+                    "kind": "task_tag",
+                    "tag": "#area/sub-tag",
+                },
+                {"start": 23, "end": 26, "kind": "task_tag_sigil"},
+                {
+                    "start": 26,
+                    "end": 31,
+                    "kind": "task_tag",
+                    "hue": "violet",
+                    "tag": "#agent",
+                },
+            ])
+        );
+        assert_eq!(value["diagnostics"], serde_json::json!([]));
+        // The default options never see the configured tag.
+        let value = json("Fix it %o:area/sub-tag");
+        assert_eq!(value["diagnostics"][0]["code"], "tag_not_configured");
+        assert!(value["spans"][1].get("tag").is_none(), "{value}");
+    }
+
+    #[test]
+    fn template_row_rewrites_splice_inside_quoted_fields() {
+        // A quoted field's value sits just inside its quotes, so the
+        // rewrite lands on the typed token, never the whole field.
+        for (draft, token) in [
+            ("{0} %t\n\n\"Fix the door %o;agent\"", "%o;agent"),
+            (
+                "{0} %t\n\n\u{201c}Fix the door %o;agent\u{201d}",
+                "%o;agent",
+            ),
+            ("{0} %t\n\n\"Fix the door %o:on #off\"", "%o:on #off"),
+            ("{0} %t\n\nFix_the_door %o;agent", "%o;agent"),
+            ("Fix {0} %o;agent %t\n\nsink", "%o;agent"),
+        ] {
+            let value = json(draft);
+            let rewrite = &value["diagnostics"][0]["rewrite"];
+            let start = rewrite["start"].as_u64().expect("start") as usize;
+            let end = rewrite["end"].as_u64().expect("end") as usize;
+            assert_eq!(&draft[start..end], token, "{draft:?}: {value}");
+        }
+        // An escaped field has no exact splice: the error keeps no rewrite.
+        let value = json("{0} %t\n\n\"Fix \\\"the\\\" door %o;agent\"");
+        assert_eq!(value["diagnostics"][0]["code"], "unknown_directive");
+        assert!(value["diagnostics"][0].get("rewrite").is_none(), "{value}");
     }
 
     #[test]

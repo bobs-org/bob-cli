@@ -437,3 +437,598 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         ])
     );
 }
+
+/// The successful dry-run JSON for `draft`.
+fn dry(draft: &str) -> Value {
+    let fixture = fixture("bob-cli-task-tags-dry");
+    let output = capture(&fixture, draft, true);
+    assert_success(&output);
+    json(&output)
+}
+
+/// Every file under `root` with its bytes, for before/after compares.
+fn vault_files(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).expect("read vault dir") {
+            let path = entry.expect("vault entry").path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                let bytes = fs::read(&path).expect("vault file");
+                files.push((path, bytes));
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Splice a `capture-parse` rewrite into `draft`.
+fn apply_rewrite(draft: &str, rewrite: &Value) -> String {
+    let start = rewrite["start"].as_u64().expect("rewrite start") as usize;
+    let end = rewrite["end"].as_u64().expect("rewrite end") as usize;
+    let replacement = rewrite["replacement"].as_str().expect("replacement");
+    format!("{}{replacement}{}", &draft[..start], &draft[end..])
+}
+
+/// `capture-parse` payload for `Fix it <token>`, one row per token-table
+/// form: mode, needs, spans (with `hue`/`tag`), and every diagnostic with
+/// its rewrite. Strict capture agrees: complete rows write their tag,
+/// incomplete rows refuse `incomplete_task_tag`, and every editor error is
+/// the strict refusal's message.
+#[test]
+fn capture_parse_snapshots_every_token_table_row() {
+    use serde_json::json;
+    let sigil =
+        |end: usize| json!({"start": 7, "end": end, "kind": "task_tag_sigil"});
+    let name =
+        |end: usize| json!({"start": 10, "end": end, "kind": "task_tag"});
+    let directive =
+        |end: usize| json!({"start": 7, "end": end, "kind": "directive"});
+    let error =
+        |code: &str, message: &str, end: usize, rewrite: Option<&str>| {
+            let mut diagnostic = json!({
+                "severity": "error",
+                "code": code,
+                "message": message,
+                "range": [7, end],
+            });
+            if let Some(replacement) = rewrite {
+                diagnostic["rewrite"] = json!({
+                    "start": 7,
+                    "end": end,
+                    "replacement": replacement,
+                    "label": format!("use {replacement}"),
+                });
+            }
+            diagnostic
+        };
+    let unknown = |token: &str| {
+        format!(
+            "`{token}` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o:<tag>`, or `\\{token}` to keep the text"
+        )
+    };
+    let listed = "#agent, #agent_plan, #agent_research, #off, #on, #hide";
+    let rows: Vec<(&str, &str, Value, Value)> = vec![
+        // Complete names: canonical tag, plus the hue when the tag has one.
+        ("%o:off", "task", json!([sigil(10), {"start": 10, "end": 13, "kind": "task_tag", "tag": "#off"}]), json!([])),
+        ("%o:AGENT", "task", json!([sigil(10), {"start": 10, "end": 15, "kind": "task_tag", "hue": "violet", "tag": "#agent"}]), json!([])),
+        ("%o:on", "task", json!([sigil(10), {"start": 10, "end": 12, "kind": "task_tag", "hue": "green", "tag": "#on"}]), json!([])),
+        ("%o:hide", "task", json!([sigil(10), {"start": 10, "end": 14, "kind": "task_tag", "tag": "#hide"}]), json!([])),
+        // Incomplete: a need; bare `%o` adds the `%o:off` transition fix.
+        ("%o", "incomplete", json!([sigil(9)]), json!([{
+            "severity": "info",
+            "code": "incomplete_task_tag",
+            "message": "`%o` needs a tag now — `%o:off` writes #off",
+            "range": [7, 9],
+            "rewrite": {"start": 7, "end": 9, "replacement": "%o:off", "label": "use %o:off"},
+        }])),
+        ("%o:", "incomplete", json!([sigil(10)]), json!([])),
+        // Malformed spellings keep a sigil span and teach `%o:<tag>`.
+        ("%o;agent", "task", json!([sigil(15)]), json!([error("unknown_directive", "`%o;agent` is invalid: write `%o:agent`", 15, Some("%o:agent"))])),
+        ("%o;", "task", json!([sigil(10)]), json!([error("unknown_directive", "`%o;` is invalid: write `%o:`", 10, Some("%o:"))])),
+        ("%oagent", "task", json!([sigil(14)]), json!([error("unknown_directive", "`%oagent` is invalid: write `%o:agent`", 14, Some("%o:agent"))])),
+        ("%o1", "task", json!([sigil(10)]), json!([error("unknown_directive", "`%o1` is invalid: write `%o:<tag>`", 10, None)])),
+        ("%o:#agent", "task", json!([sigil(16)]), json!([error("unknown_directive", "`%o:#agent` is invalid: write `%o:agent`", 16, Some("%o:agent"))])),
+        ("%o:#nope", "task", json!([sigil(15)]), json!([error("unknown_directive", "`%o:#nope` is invalid: write the tag without `#` (`%o:<tag>`)", 15, None)])),
+        ("%off", "task", json!([sigil(11)]), json!([error("unknown_directive", "`%off` is not a capture directive — write `%o:off` to tag this task", 11, Some("%o:off"))])),
+        ("%on", "task", json!([sigil(10)]), json!([error("unknown_directive", "`%on` is not a capture directive — write `%o:on` to tag this task", 10, Some("%o:on"))])),
+        // Catalog misses: deprecated clock spellings and Bob-owned tags.
+        ("%o:offclock", "task", json!([sigil(10), name(18)]), json!([error("tag_bob_owned", "`%o:offclock` names a deprecated tag — `#offclock` is a deprecated spelling of `#off`; write `%o:off`", 18, Some("%o:off"))])),
+        ("%o:off-clock", "task", json!([sigil(10), name(19)]), json!([error("tag_bob_owned", "`%o:off-clock` names a deprecated tag — `#off-clock` is a deprecated spelling of `#off`; write `%o:off`", 19, Some("%o:off"))])),
+        ("%o:untracked", "task", json!([sigil(10), name(19)]), json!([error("tag_bob_owned", "`%o:untracked` names a deprecated tag — `#untracked` is a deprecated spelling of `#off`; write `%o:off`", 19, Some("%o:off"))])),
+        ("%o:ref", "task", json!([sigil(10), name(13)]), json!([error("tag_bob_owned", "`%o:ref` names a tag Bob owns — Bob writes `#ref` on reference tasks, so capture never writes it", 13, None)])),
+        ("%o:task", "task", json!([sigil(10), name(14)]), json!([error("tag_bob_owned", "`%o:task` names a tag Bob owns — capture writes `#task` on every task, so capture never writes it", 14, None)])),
+        ("%o:agnet", "task", json!([sigil(10), name(15)]), json!([error("tag_not_configured", "`%o:agnet` is not a configured tag — did you mean `%o:agent`?", 15, Some("%o:agent"))])),
+        ("%o:nope", "task", json!([sigil(10), name(14)]), json!([error("tag_not_configured", &format!("`%o:nope` is not a configured tag — the tags are {listed}"), 14, None)])),
+        // Retired and unclaimed `%<word>` spellings.
+        ("%a", "task", json!([directive(9)]), json!([error("retired_agent_marker", "`%a` is now `%o:agent` — write `%o:agent` to tag this task #agent", 9, Some("%o:agent"))])),
+        ("%agent_plan", "task", json!([directive(18)]), json!([error("unknown_directive", "`%agent_plan` is not a capture directive — write `%o:agent_plan` to tag this task", 18, Some("%o:agent_plan"))])),
+        ("%hide", "task", json!([directive(12)]), json!([error("unknown_directive", "`%hide` is not a capture directive — write `%o:hide` to tag this task", 12, Some("%o:hide"))])),
+        ("%apple", "task", json!([directive(13)]), json!([error("unknown_directive", &unknown("%apple"), 13, None)])),
+        ("%A", "task", json!([directive(9)]), json!([error("unknown_directive", &unknown("%A"), 9, None)])),
+    ];
+    for (token, mode, spans, diagnostics) in rows {
+        let draft = format!("Fix it {token}");
+        let value = parse(&draft);
+        assert_eq!(value["grammar"], 50, "{draft}");
+        assert_eq!(value["body"], "Fix it", "{draft}");
+        assert_eq!(value["mode"], mode, "{draft}: {value}");
+        assert_eq!(value["spans"], spans, "{draft}: {value}");
+        assert_eq!(value["diagnostics"], diagnostics, "{draft}: {value}");
+        let incomplete = mode == "incomplete";
+        assert_eq!(
+            value["needs"],
+            if incomplete {
+                json!(["task_tag"])
+            } else {
+                json!([])
+            },
+            "{draft}"
+        );
+        let editor_error = diagnostics
+            .as_array()
+            .and_then(|all| all.iter().find(|d| d["severity"] == "error"));
+        match editor_error {
+            Some(diagnostic) => {
+                let (code, message) = strict(&draft);
+                assert_eq!(message, diagnostic["message"], "{draft}");
+                if diagnostic["code"] != "unknown_directive" {
+                    assert_eq!(code, diagnostic["code"], "{draft}");
+                }
+            }
+            None if incomplete => {
+                assert_eq!(strict(&draft).0, "incomplete_task_tag", "{draft}");
+            }
+            None => {
+                let tag = spans[1]["tag"].as_str().expect("resolved tag");
+                assert_eq!(
+                    dry(&draft)["text"],
+                    format!("Fix it {tag}"),
+                    "{draft}"
+                );
+            }
+        }
+    }
+}
+
+/// Span offsets are UTF-8 bytes, so a multibyte title shifts them by its
+/// byte width; the guard's range and rewrite count the same way.
+#[test]
+fn task_tag_offsets_count_utf8_bytes_after_multibyte_titles() {
+    // `🎉` is four bytes: the sigil starts at 4 + len(" Ship it ") = 13.
+    let value = parse("🎉 Ship it %o:agent");
+    assert_eq!(
+        value["spans"],
+        serde_json::json!([
+            {"start": 13, "end": 16, "kind": "task_tag_sigil"},
+            {"start": 16, "end": 21, "kind": "task_tag", "hue": "violet", "tag": "#agent"},
+        ])
+    );
+    assert_eq!(dry("🎉 Ship it %o:agent")["text"], "🎉 Ship it #agent");
+    // `é` is two bytes.
+    let value = parse("Café run %o:off");
+    assert_eq!(
+        value["spans"],
+        serde_json::json!([
+            {"start": 10, "end": 13, "kind": "task_tag_sigil"},
+            {"start": 13, "end": 16, "kind": "task_tag", "tag": "#off"},
+        ])
+    );
+    let draft = "🎉 Party %o:agent #off";
+    let value = parse(draft);
+    let diagnostic = &value["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "misplaced_task_tag", "{value}");
+    assert_eq!(diagnostic["range"], serde_json::json!([11, 19]));
+    assert_eq!(&draft[11..19], "%o:agent");
+    assert_eq!(
+        apply_rewrite(draft, &diagnostic["rewrite"]),
+        "🎉 Party #off %o:agent"
+    );
+}
+
+/// CRLF line endings stay out of spans and written lines, and each line's
+/// tags stay on that line's task.
+#[test]
+fn crlf_items_keep_task_tags_on_their_own_lines() {
+    let value = parse("Fix it %o:agent\r\n");
+    assert_eq!(
+        value["spans"],
+        serde_json::json!([
+            {"start": 7, "end": 10, "kind": "task_tag_sigil"},
+            {"start": 10, "end": 15, "kind": "task_tag", "hue": "violet", "tag": "#agent"},
+        ])
+    );
+    let line = |text: &str, tags: &str| {
+        format!(
+            "- [ ] #task {text} [created_at:: 2026-11-30T10:00] {tags} [created::2026-11-30]"
+        )
+    };
+    let (file, _) = written("Fix it %o:agent\r\n");
+    assert_eq!(file, format!("{}\n", line("Fix it", "#agent")));
+    // List bullets: each bullet's own tags.
+    let value = dry("@work\r\n- first %o:off\r\n- second %o:agent %o:hide");
+    let captures = value["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2, "{value}");
+    assert_eq!(captures[0]["task_line"], line("first", "#off"));
+    assert_eq!(captures[1]["task_line"], line("second", "#agent #hide"));
+    // Blank-line-separated items.
+    let value = dry("Fix one %o:off\r\n\r\nFix two %o:agent");
+    let captures = value["captures"].as_array().expect("captures");
+    assert_eq!(captures.len(), 2, "{value}");
+    assert_eq!(captures[0]["text"], "Fix one #off");
+    assert_eq!(captures[1]["text"], "Fix two #agent");
+    // The guard reads CRLF lines too.
+    assert_eq!(
+        parse("Review %o:agent #off\r\n")["diagnostics"][0]["rewrite"]["end"],
+        20
+    );
+}
+
+/// Escaped, mid-line, glued, and code-span `%o:` forms are task text:
+/// no task-tag spans, no diagnostics, and no tag written.
+#[test]
+fn escaped_mid_line_and_code_span_task_tags_stay_literal() {
+    for (draft, text) in [
+        ("Fix \\%o:agent", "Fix %o:agent"),
+        ("Fix it 50%o:x", "Fix it 50%o:x"),
+        ("Fix `%o:agent`", "Fix `%o:agent`"),
+        ("Fix %o:agent now", "Fix %o:agent now"),
+        ("Fix %o:off the dog", "Fix %o:off the dog"),
+    ] {
+        let value = parse(draft);
+        assert_eq!(value["diagnostics"], serde_json::json!([]), "{draft}");
+        let spans = value["spans"].as_array().expect("spans");
+        assert!(
+            !spans.iter().any(|span| span["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("task_tag"))),
+            "{draft}: {value}"
+        );
+        assert_eq!(dry(draft)["text"], text, "{draft}");
+    }
+}
+
+/// One refused `%o:<tag>` template row leaves every row unwritten.
+#[test]
+fn a_refused_template_row_leaves_the_whole_batch_unwritten() {
+    for (row, code, message) in [
+        (
+            "\"Fix the door %o:nope\"",
+            "tag_not_configured",
+            "template row 2 (line 4): `%o:nope` is not a configured tag — the tags are #agent, #agent_plan, #agent_research, #off, #on, #hide",
+        ),
+        (
+            "\"Fix the door %o:on #off\"",
+            "misplaced_task_tag",
+            "template row 2 (line 4): `%o:on` stays task text because `#off` follows it — put the tag directive last",
+        ),
+        (
+            "\"Fix the door #on %o:off\"",
+            "tag_conflict",
+            "template row 2 (line 4): `%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one",
+        ),
+    ] {
+        let draft = format!("{{0}} %t\n\n\"Fix the sink %o:off\"\n{row}");
+        let fixture = fixture("bob-cli-task-tags-template");
+        let before = vault_files(&fixture.vault);
+        for dry_run in [true, false] {
+            let output = capture(&fixture, &draft, dry_run);
+            assert!(!output.status.success(), "{draft}: {}", format_output(&output));
+            let value = json(&output);
+            assert_eq!(value["code"], code, "{draft}: {value}");
+            assert_eq!(value["error"], message, "{draft}");
+        }
+        assert_eq!(vault_files(&fixture.vault), before, "{draft} wrote");
+    }
+    // Control: both rows pass and each writes its own tags.
+    let value =
+        dry("{0} %t\n\n\"Fix the sink %o:off\"\n\"Fix the door %o:agent\"");
+    let captures = value["captures"].as_array().expect("captures");
+    assert_eq!(captures[0]["text"], "Fix the sink #off");
+    assert_eq!(captures[1]["text"], "Fix the door #agent");
+}
+
+/// Every `%o:<tag>` against every kind of tag already typed on its line:
+/// a repeat is `duplicate_capture_marker`, a same-group tag is
+/// `tag_conflict`, and code spans, Markdown links, longer names, and other
+/// groups never count. Editor and strict agree.
+#[test]
+fn conflict_matrix_against_typed_line_tags() {
+    for (draft, code) in [
+        // Clock group, including the deprecated `#off` spellings and case.
+        ("Fix #off it %o:off", Some("duplicate_capture_marker")),
+        ("Fix #OFF it %o:off", Some("duplicate_capture_marker")),
+        ("Fix #on it %o:on", Some("duplicate_capture_marker")),
+        ("Fix #on it %o:off", Some("tag_conflict")),
+        ("Fix #off it %o:on", Some("tag_conflict")),
+        ("Fix #offclock it %o:off", Some("duplicate_capture_marker")),
+        ("Fix #off-clock it %o:off", Some("duplicate_capture_marker")),
+        ("Fix #untracked it %o:off", Some("duplicate_capture_marker")),
+        ("Fix #untracked it %o:on", Some("tag_conflict")),
+        // Agent group.
+        ("Fix #agent it %o:agent", Some("duplicate_capture_marker")),
+        ("Fix #agent. it %o:agent", Some("duplicate_capture_marker")),
+        ("Fix #agent_plan it %o:agent", Some("tag_conflict")),
+        ("Fix #agent it %o:agent_research", Some("tag_conflict")),
+        // Ungrouped `#hide`: only an exact repeat.
+        ("Fix #hide it %o:hide", Some("duplicate_capture_marker")),
+        ("Fix #Hide it %o:hide", Some("duplicate_capture_marker")),
+        // Other groups compose.
+        ("Fix #agent it %o:off", None),
+        ("Fix #off it %o:agent", None),
+        ("Fix #hide it %o:on", None),
+        ("Fix #on it %o:hide", None),
+        // Code spans, links, and longer names are not the tag.
+        ("Fix `#off` it %o:off", None),
+        ("Fix [#off](https://example.com) it %o:off", None),
+        ("Fix [[#off]] it %o:on", None),
+        ("Fix #offline it %o:off", None),
+        ("Fix #agents it %o:agent", None),
+        ("Fix #hidden it %o:hide", None),
+        ("Fix #hide/x it %o:hide", None),
+    ] {
+        let value = parse(draft);
+        let first_error = value["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .find(|diagnostic| diagnostic["severity"] == "error")
+            .cloned();
+        match code {
+            Some(code) => {
+                let diagnostic =
+                    first_error.unwrap_or_else(|| panic!("{draft}: {value}"));
+                assert_eq!(diagnostic["code"], code, "{draft}: {value}");
+                let (strict_code, message) = strict(draft);
+                assert_eq!(strict_code, code, "{draft}");
+                assert_eq!(message, diagnostic["message"], "{draft}");
+            }
+            None => {
+                assert_eq!(first_error, None, "{draft}: {value}");
+                let body = value["body"].as_str().expect("body");
+                let tag = value["spans"]
+                    .as_array()
+                    .expect("spans")
+                    .iter()
+                    .find_map(|span| span["tag"].as_str())
+                    .expect("resolved tag");
+                assert_eq!(
+                    dry(draft)["text"],
+                    format!("{body} {tag}"),
+                    "{draft}"
+                );
+            }
+        }
+    }
+}
+
+/// `%o:<tag>` only tags the new task its own line writes: existing-task
+/// items and child lines refuse, naming the typed tag.
+#[test]
+fn existing_task_and_child_line_refusals_name_the_typed_tag() {
+    for (draft, message) in [
+        (
+            "^cash:bench %o:agent",
+            "`%o:agent` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
+        ),
+        (
+            "@cash:bench %o:hide",
+            "`%o:hide` tags a new task #hide; this item edits an existing task — edit the task line to add #hide",
+        ),
+        (
+            "@cash+bench Note %o:agent",
+            "`%o:agent` tags a new task #agent; this item files under an existing task — edit the task line to add #agent",
+        ),
+    ] {
+        assert_eq!(refusal(draft), message, "{draft}");
+    }
+    for (draft, token, range) in [
+        ("Fix it\n- child %o:off", "%o:off", [15, 21]),
+        ("Fix it %o:agent\n- child %o:hide", "%o:hide", [24, 31]),
+        (
+            "@work\n- parent task\n  - child note %o:agent",
+            "%o:agent",
+            [35, 43],
+        ),
+    ] {
+        let message = format!(
+            "`{token}` tags the task its own line writes — put it on the task's line"
+        );
+        let value = parse(draft);
+        let diagnostic = value["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .find(|diagnostic| diagnostic["message"] == message.as_str())
+            .unwrap_or_else(|| panic!("{draft}: {value}"));
+        assert_eq!(diagnostic["range"], serde_json::json!(range), "{draft}");
+        assert_eq!(&draft[range[0]..range[1]], token);
+        assert_eq!(refusal(draft), message, "{draft}");
+    }
+}
+
+/// The mixed-order guard: a `%o:` token that stays task text only because
+/// raw reserved tags follow it refuses `misplaced_task_tag` on every
+/// surface, and its rewrite moves the directive past them.
+#[test]
+fn mixed_order_guard_moves_the_tag_directive_last() {
+    let message = "`%o:agent` stays task text because `#off` follows it — put the tag directive last";
+    assert_eq!(
+        parse("Review %o:agent #off"),
+        serde_json::json!({
+            "ok": true,
+            "schema_version": 1,
+            "grammar": 50,
+            "input": "Review %o:agent #off",
+            "body": "Review %o:agent #off",
+            "mode": "task",
+            "route": null,
+            "section": null,
+            "block_id": null,
+            "needs": [],
+            "spans": [],
+            "diagnostics": [{
+                "severity": "error",
+                "code": "misplaced_task_tag",
+                "message": message,
+                "range": [7, 15],
+                "rewrite": {
+                    "start": 7,
+                    "end": 20,
+                    "replacement": "#off %o:agent",
+                    "label": "put %o:agent last",
+                },
+            }],
+        })
+    );
+    // Dry run and commit refuse alike, with the token's span, and write
+    // nothing.
+    let guarded = fixture("bob-cli-task-tags-guard");
+    let before = vault_files(&guarded.vault);
+    for dry_run in [true, false] {
+        let output = capture(&guarded, "Review %o:agent #off", dry_run);
+        assert!(!output.status.success(), "{}", format_output(&output));
+        let value = json(&output);
+        assert_eq!(value["code"], "misplaced_task_tag", "{value}");
+        assert_eq!(
+            value["error"],
+            format!("capture item 1 starting on line 1: {message}")
+        );
+        assert_eq!(value["span"], serde_json::json!({"start": 7, "end": 15}));
+    }
+    assert_eq!(vault_files(&guarded.vault), before);
+
+    // Each rewrite yields a draft whose tag directives sit at the edge.
+    for (draft, ranges, fixed, text) in [
+        (
+            "Review %o:agent #off",
+            vec![[7, 15]],
+            "Review #off %o:agent",
+            "Review #off #agent",
+        ),
+        (
+            "Review %o:agent #off @work",
+            vec![[7, 15]],
+            "Review #off %o:agent @work",
+            "Review #off #agent",
+        ),
+        (
+            "Review %o:hide #Agent_Plan.",
+            vec![[7, 14]],
+            "Review #Agent_Plan. %o:hide",
+            "Review #Agent_Plan. #hide",
+        ),
+        (
+            "Review %o:on #off-clock",
+            vec![[7, 12]],
+            "Review #off-clock %o:on",
+            "",
+        ),
+        // Two misplaced tokens share one rewrite that keeps typed order.
+        (
+            "Review %o:agent  %o:hide   #on",
+            vec![[7, 15], [17, 24]],
+            "Review #on %o:agent %o:hide",
+            "Review #on #agent #hide",
+        ),
+        // An edge directive after the reserved tags stays put.
+        (
+            "Review %o:agent #off %o:hide",
+            vec![[7, 15]],
+            "Review #off %o:agent %o:hide",
+            "Review #off #agent #hide",
+        ),
+        // A task-type marker in the run is crossed and kept.
+        (
+            "Review %o:agent #bug #off",
+            vec![[7, 15]],
+            "Review #bug #off %o:agent",
+            "",
+        ),
+        // Child lines too; the fixed line then gets the child-line refusal.
+        (
+            "Fix it\n- child %o:off #agent",
+            vec![[15, 21]],
+            "Fix it\n- child #agent %o:off",
+            "",
+        ),
+    ] {
+        let value = parse(draft);
+        let guard = value["diagnostics"]
+            .as_array()
+            .expect("diagnostics")
+            .iter()
+            .filter(|diagnostic| diagnostic["code"] == "misplaced_task_tag")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            guard.iter().map(|d| d["range"].clone()).collect::<Vec<_>>(),
+            ranges
+                .iter()
+                .map(|range| serde_json::json!(range))
+                .collect::<Vec<_>>(),
+            "{draft}: {value}"
+        );
+        assert!(
+            guard.iter().all(|d| d["rewrite"] == guard[0]["rewrite"]),
+            "{draft}: {value}"
+        );
+        assert_eq!(
+            apply_rewrite(draft, &guard[0]["rewrite"]),
+            fixed,
+            "{draft}"
+        );
+        let (code, _) = strict(draft);
+        assert_eq!(code, "misplaced_task_tag", "{draft}");
+        let after = parse(fixed);
+        assert!(
+            !after["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|d| d["code"] == "misplaced_task_tag"),
+            "{fixed}: {after}"
+        );
+        if !text.is_empty() {
+            assert_eq!(dry(fixed)["text"], text, "{fixed}");
+        }
+    }
+
+    // A quoted template row's rewrite splices inside its quotes.
+    let draft = "{0} %t\n\n\"Fix the door %o:agent #off\"";
+    let rewrite = &parse(draft)["diagnostics"][0]["rewrite"];
+    assert_eq!(
+        apply_rewrite(draft, rewrite),
+        "{0} %t\n\n\"Fix the door #off %o:agent\""
+    );
+
+    // Not misplaced: other prose in the run, protected text, escapes, a
+    // leading edge, tags that are not reserved, and `%<word>` tokens.
+    for draft in [
+        "Review %o:agent #off today",
+        "Review `%o:agent #off`",
+        "Review \\%o:agent #off",
+        "#off %o:agent Review",
+        "Review %o:agent [#off](https://example.com)",
+        "Review %o:agent #offline",
+        "Review %agent #off",
+        "Review %o:agent",
+    ] {
+        let value = parse(draft);
+        assert!(
+            !value["diagnostics"]
+                .as_array()
+                .expect("diagnostics")
+                .iter()
+                .any(|d| d["code"] == "misplaced_task_tag"),
+            "{draft}: {value}"
+        );
+        let fixture = fixture("bob-cli-task-tags-guard-none");
+        let output = capture(&fixture, draft, true);
+        if !output.status.success() {
+            assert_ne!(json(&output)["code"], "misplaced_task_tag", "{draft}");
+        }
+    }
+}

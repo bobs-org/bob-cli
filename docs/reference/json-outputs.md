@@ -181,16 +181,18 @@ Execution reports resolved geometry and `window`. See
 bob capture-parse -f json -- 'Fix it %o:agent'
 bob capture-parse -f json -- 'Fix it %o'
 bob capture-complete -c 9 -f json -- 'Fix it %o'
+bob capture-parse -f json -- 'Review %o:agent #off'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
 {"ok":true,"schema_version":1,"grammar":50,"input":"Fix it %o:agent","body":"Fix it","mode":"task","needs":[],"spans":[{"start":7,"end":10,"kind":"task_tag_sigil"},{"start":10,"end":15,"kind":"task_tag","hue":"violet","tag":"#agent"}],"diagnostics":[]}
 {"ok":true,"schema_version":1,"grammar":50,"input":"Fix it %o","body":"Fix it","mode":"incomplete","needs":["task_tag"],"spans":[{"start":7,"end":9,"kind":"task_tag_sigil"}],"diagnostics":[{"severity":"info","code":"incomplete_task_tag","message":"`%o` needs a tag now — `%o:off` writes #off","range":[7,9],"rewrite":{"start":7,"end":9,"replacement":"%o:off","label":"use %o:off"}}]}
 {"ok":true,"schema_version":1,"grammar":50,"cursor":9,"replacement":{"start":7,"end":9},"context":"directive","candidates":[{"token":"%o","name":"Tag","group":"task","kind":"task_tag","replacement":"%o:","cursor_after":10}]}
+{"ok":true,"schema_version":1,"grammar":50,"input":"Review %o:agent #off","body":"Review %o:agent #off","mode":"task","needs":[],"spans":[],"diagnostics":[{"severity":"error","code":"misplaced_task_tag","message":"`%o:agent` stays task text because `#off` follows it — put the tag directive last","range":[7,15],"rewrite":{"start":7,"end":20,"replacement":"#off %o:agent","label":"put %o:agent last"}}]}
 ```
 
 Grammar 50 drops `off_clock`/`agent_request` spans; adds codes
-`tag_not_configured`/`tag_bob_owned`/`retired_agent_marker`/`tag_conflict`
+`tag_not_configured`/`tag_bob_owned`/`retired_agent_marker`/`misplaced_task_tag`/`tag_conflict`
 (groups `clock`/`agent`).
 
 `relation_label` rows include `label`, `key`, `count`, `replacement`,

@@ -157,6 +157,7 @@ mod section_bullet;
 mod sized_close;
 mod snooze_completion;
 mod target_runs;
+mod task_tags;
 mod template;
 mod transfer;
 mod type_marker;

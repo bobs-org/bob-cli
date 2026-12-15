@@ -1205,6 +1205,7 @@ pub(crate) fn parse_capture_text_with_options(
         if let Some(token) = task_goto_query_token(item) {
             return Err(task_goto_picker_error(token.text));
         }
+        refuse_misplaced_task_tag(item).map_err(|error| error.message)?;
         if let Some(outcomes) = super::notebook::claim_notebook_members(
             item,
             forced_route,
@@ -1811,6 +1812,25 @@ fn capture_item_error_at(
     }
 }
 
+/// The mixed-order guard's strict refusal: the first `%o:` token that
+/// stays task text only because raw reserved tags follow it. The editor
+/// reports every such token with the same message and a move rewrite.
+fn refuse_misplaced_task_tag(
+    item: &CaptureItem<'_>,
+) -> Result<(), CaptureItemParseError> {
+    match super::directive::misplaced_task_tags_in_raw_item(item)
+        .into_iter()
+        .next()
+    {
+        Some(misplaced) => Err(CaptureItemParseError::coded_at(
+            super::directive::MISPLACED_TASK_TAG_CODE,
+            misplaced.message,
+            Some((misplaced.span.start, misplaced.span.end)),
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Parse a selected run by reusing the ordinary singleton parser for each
 /// byte-preserving member view. Every emitted item retains the source item's
 /// identity and receives its own fanout context.
@@ -1829,6 +1849,7 @@ fn parse_capture_item_members<'a>(
     if let Some(token) = task_goto_query_token(item) {
         return Err(super::markers::task_goto_picker_error(token.text).into());
     }
+    refuse_misplaced_task_tag(item)?;
     if let Some(outcomes) = super::notebook::claim_notebook_members(
         item,
         forced_route,

@@ -293,103 +293,136 @@ fn scan_line_inner(
     base: usize,
     child_cap: Option<u8>,
 ) -> Vec<DirectiveOccurrence> {
-    let (body_start, body) = match child_cap {
-        Some(max_level) => authored_body(line, max_level),
-        None => (0, line),
-    };
-    let protected = protected_ranges(body);
-    let dependency_scans = scan_line_dependencies(body, 0)
-        .into_iter()
-        .chain(scan_line_blocked_tasks(body, 0))
-        .collect::<Vec<_>>();
-    let relation_scans = scan_line_relations(body, 0);
-    let modifier_protected = dependency_scans
-        .iter()
-        .map(|scan| scan.start()..scan.end())
-        .chain(relation_scans.iter().map(|scan| scan.start()..scan.end()))
-        .collect::<Vec<_>>();
-
-    let mut candidates = Vec::new();
-    for (start, end) in whitespace_tokens(body) {
-        let token = &body[start..end];
-        if !is_directive_token(token)
-            || protected.iter().any(|(protected_start, protected_end)| {
-                *protected_start < end && start < *protected_end
-            })
-            || modifier_protected
-                .iter()
-                .any(|span| span.start < end && start < span.end)
-        {
-            continue;
-        }
-        candidates.push(Candidate {
-            occurrence: classify_token(token, start..end),
-            edge_start: start,
-            edge_end: end,
-        });
-    }
-
-    let mut allowed = Vec::<Range<usize>>::new();
-    for candidate in &candidates {
-        allowed.push(candidate.edge_start..candidate.edge_end);
-    }
-    for (start, end) in whitespace_tokens(body) {
-        if is_trailing_transparent(&body[start..end]) {
-            allowed.push(start..end);
-        }
-    }
-    for found in &dependency_scans {
-        match found {
-            ScannedDependency::Complete(entry) => {
-                allowed.push(entry.start..entry.end)
-            }
-            ScannedDependency::Partial { start, end, .. } => {
-                allowed.push(*start..*end)
-            }
-            _ => {}
-        }
-    }
-    for found in &relation_scans {
-        match found {
-            ScannedRelation::Complete(entry) => {
-                allowed.push(entry.start..entry.end)
-            }
-            ScannedRelation::PartialTarget { start, end, .. }
-            | ScannedRelation::PartialLabel { start, end, .. } => {
-                allowed.push(*start..*end)
-            }
-            ScannedRelation::Invalid(_) | ScannedRelation::Escaped { .. } => {}
-        }
-    }
-
+    let scan = LineEdgeScan::new(line, child_cap);
+    let shift = base + scan.body_start;
+    let LineEdgeScan {
+        body,
+        candidates,
+        allowed,
+        ..
+    } = scan;
     candidates
         .into_iter()
         .filter_map(|mut candidate| {
-            let leading = edge_run_is_transparent(
-                body,
-                0,
-                candidate.edge_start,
-                &allowed,
-            );
-            let trailing = edge_run_is_transparent(
-                body,
-                candidate.edge_end,
-                body.len(),
-                &allowed,
-            );
-            if !leading && !trailing {
+            if !candidate.is_at_edge(body, &allowed) {
                 return None;
             }
-            shift_occurrence(&mut candidate.occurrence, base + body_start);
+            shift_occurrence(&mut candidate.occurrence, shift);
             Some(candidate.occurrence)
         })
         .collect()
+}
+
+/// One physical line's edge scan, shared by the lexer and the mixed-order
+/// guard: the line's body (child bullet prefix excluded), its `%`
+/// candidates in line order, and every range an edge run may cross.
+/// Offsets are body-relative.
+struct LineEdgeScan<'l> {
+    body_start: usize,
+    body: &'l str,
+    protected: Vec<(usize, usize)>,
+    candidates: Vec<Candidate>,
+    allowed: Vec<Range<usize>>,
+}
+
+impl<'l> LineEdgeScan<'l> {
+    fn new(line: &'l str, child_cap: Option<u8>) -> Self {
+        let (body_start, body) = match child_cap {
+            Some(max_level) => authored_body(line, max_level),
+            None => (0, line),
+        };
+        let protected = protected_ranges(body);
+        let dependency_scans = scan_line_dependencies(body, 0)
+            .into_iter()
+            .chain(scan_line_blocked_tasks(body, 0))
+            .collect::<Vec<_>>();
+        let relation_scans = scan_line_relations(body, 0);
+        let modifier_protected = dependency_scans
+            .iter()
+            .map(|scan| scan.start()..scan.end())
+            .chain(relation_scans.iter().map(|scan| scan.start()..scan.end()))
+            .collect::<Vec<_>>();
+
+        let mut candidates = Vec::new();
+        for (start, end) in whitespace_tokens(body) {
+            let token = &body[start..end];
+            if !is_directive_token(token)
+                || overlaps_any(&protected, start, end)
+                || modifier_protected
+                    .iter()
+                    .any(|span| span.start < end && start < span.end)
+            {
+                continue;
+            }
+            candidates.push(Candidate {
+                occurrence: classify_token(token, start..end),
+                edge_start: start,
+                edge_end: end,
+            });
+        }
+
+        let mut allowed = Vec::<Range<usize>>::new();
+        for candidate in &candidates {
+            allowed.push(candidate.edge_start..candidate.edge_end);
+        }
+        for (start, end) in whitespace_tokens(body) {
+            if is_trailing_transparent(&body[start..end]) {
+                allowed.push(start..end);
+            }
+        }
+        for found in &dependency_scans {
+            match found {
+                ScannedDependency::Complete(entry) => {
+                    allowed.push(entry.start..entry.end)
+                }
+                ScannedDependency::Partial { start, end, .. } => {
+                    allowed.push(*start..*end)
+                }
+                _ => {}
+            }
+        }
+        for found in &relation_scans {
+            match found {
+                ScannedRelation::Complete(entry) => {
+                    allowed.push(entry.start..entry.end)
+                }
+                ScannedRelation::PartialTarget { start, end, .. }
+                | ScannedRelation::PartialLabel { start, end, .. } => {
+                    allowed.push(*start..*end)
+                }
+                ScannedRelation::Invalid(_)
+                | ScannedRelation::Escaped { .. } => {}
+            }
+        }
+        Self {
+            body_start,
+            body,
+            protected,
+            candidates,
+            allowed,
+        }
+    }
+}
+
+fn overlaps_any(ranges: &[(usize, usize)], start: usize, end: usize) -> bool {
+    ranges.iter().any(|(range_start, range_end)| {
+        *range_start < end && start < *range_end
+    })
 }
 
 struct Candidate {
     occurrence: DirectiveOccurrence,
     edge_start: usize,
     edge_end: usize,
+}
+
+impl Candidate {
+    /// Whether only `allowed` ranges sit between this token and either
+    /// edge of `body`.
+    fn is_at_edge(&self, body: &str, allowed: &[Range<usize>]) -> bool {
+        edge_run_is_transparent(body, 0, self.edge_start, allowed)
+            || edge_run_is_transparent(body, self.edge_end, body.len(), allowed)
+    }
 }
 
 fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
@@ -1610,6 +1643,194 @@ pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
     found.sort_by_key(|occurrence| occurrence.span().start);
     found.dedup_by(|left, right| left.span() == right.span());
     found
+}
+
+/// Code for a `%o:` token that stays task text only because raw reserved
+/// tags sit between it and the end of its line.
+pub(crate) const MISPLACED_TASK_TAG_CODE: &str = "misplaced_task_tag";
+
+/// One `%o:` token the mixed-order guard catches: it would be a trailing
+/// directive if the raw reserved tags after it (`#off`, `#on`, the
+/// deprecated clock spellings, the agent request family) were not in the
+/// way, as in `Review %o:agent #off`. The guard is diagnostics only: the
+/// edge rule ([`is_trailing_transparent`]) is unchanged, and the rewrite
+/// moves every such token on the line past the last reserved tag, in typed
+/// order, so the fixed line reads `Review #off %o:agent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MisplacedTaskTag {
+    /// The `%o:` token, as absolute UTF-8 byte offsets.
+    pub(crate) span: Range<usize>,
+    pub(crate) message: String,
+    /// Shared by every misplaced token on one line.
+    pub(crate) rewrite: DiagnosticRewrite,
+}
+
+/// The `%o:` tokens on a raw item's lines that the mixed-order guard
+/// catches, in source order. Task-type markers are masked first, exactly
+/// as they are before the lexer runs, so they stay transparent; the
+/// rewrite still copies the raw text. `capture-parse`, dry run, and commit
+/// all call this. Lines without both `%o:` and `#` skip the scan.
+pub(crate) fn misplaced_task_tags_in_raw_item(
+    item: &CaptureItem<'_>,
+) -> Vec<MisplacedTaskTag> {
+    let scanned =
+        |text: &str| text.contains(TASK_TAG_PREFIX) && text.contains('#');
+    if !item.lines.iter().any(|line| scanned(line.raw.text)) {
+        return Vec::new();
+    }
+    let occurrences = super::type_marker::collect_item(item);
+    let source = super::type_marker::masked_source(item, &occurrences);
+    let masked = super::type_marker::masked_item(item, &source);
+    let first_line_start = item
+        .lines
+        .first()
+        .map(|line| line.raw.start)
+        .unwrap_or(item.start);
+    let mut found = Vec::new();
+    let mut admitted = None;
+    for (index, (raw_line, masked_line)) in
+        item.lines.iter().zip(&masked.lines).enumerate()
+    {
+        if !scanned(raw_line.raw.text) {
+            continue;
+        }
+        let child = (raw_line.raw.start > first_line_start).then(|| {
+            let admitted = admitted.get_or_insert_with(|| {
+                super::req_bullets::admitted_authored_lines(item)
+            });
+            super::req_bullets::child_bullet_cap(admitted[index].is_some())
+        });
+        found.extend(
+            misplaced_in_line(
+                masked_line.raw.text,
+                raw_line.raw.text,
+                raw_line.raw.start,
+                child,
+            )
+            .into_iter()
+            .filter(|misplaced| {
+                misplaced.span.start >= item.start
+                    && misplaced.span.end <= item.end
+            }),
+        );
+    }
+    found
+}
+
+/// `masked` is the type-masked copy of `raw` (same length, same
+/// offsets): the scan reads `masked`, and the rewrite and copy read `raw`.
+fn misplaced_in_line(
+    masked: &str,
+    raw: &str,
+    base: usize,
+    child_cap: Option<u8>,
+) -> Vec<MisplacedTaskTag> {
+    let scan = LineEdgeScan::new(masked, child_cap);
+    let body = scan.body;
+    let raw_body = &raw[scan.body_start..];
+    let reserved = whitespace_tokens(body)
+        .into_iter()
+        .filter(|(start, end)| {
+            !overlaps_any(&scan.protected, *start, *end)
+                && crate::native::reserved_tags::capture_edge_tag(
+                    &body[*start..*end],
+                    0,
+                )
+                .is_some()
+        })
+        .map(|(start, end)| start..end)
+        .collect::<Vec<_>>();
+    if reserved.is_empty() {
+        return Vec::new();
+    }
+    let crossable = scan
+        .allowed
+        .iter()
+        .cloned()
+        .chain(reserved.iter().cloned())
+        .collect::<Vec<_>>();
+    let misplaced = scan
+        .candidates
+        .iter()
+        .filter(|candidate| {
+            body[candidate.edge_start..candidate.edge_end]
+                .starts_with(TASK_TAG_PREFIX)
+                && !candidate.is_at_edge(body, &scan.allowed)
+                && edge_run_is_transparent(
+                    body,
+                    candidate.edge_end,
+                    body.len(),
+                    &crossable,
+                )
+        })
+        .map(|candidate| candidate.edge_start..candidate.edge_end)
+        .collect::<Vec<_>>();
+    let Some(first) = misplaced.first() else {
+        return Vec::new();
+    };
+    // Every misplaced token precedes the last reserved tag (a token past
+    // it would already sit at the edge), so the rewrite spans the first
+    // misplaced token through that tag.
+    let Some(last_reserved_end) = reserved
+        .iter()
+        .filter(|range| range.start > first.start)
+        .map(|range| range.end)
+        .max()
+    else {
+        return Vec::new();
+    };
+    let mut kept = String::new();
+    let mut cursor = first.start;
+    for range in &misplaced {
+        kept.push_str(&raw_body[cursor..range.start]);
+        cursor = range.end;
+        while cursor < last_reserved_end
+            && raw_body[cursor..]
+                .chars()
+                .next()
+                .is_some_and(char::is_whitespace)
+        {
+            cursor +=
+                raw_body[cursor..].chars().next().map_or(1, char::len_utf8);
+        }
+    }
+    kept.push_str(&raw_body[cursor..last_reserved_end]);
+    let tokens = misplaced
+        .iter()
+        .map(|range| &raw_body[range.clone()])
+        .collect::<Vec<_>>();
+    let shift = base + scan.body_start;
+    let rewrite = DiagnosticRewrite {
+        start: shift + first.start,
+        end: shift + last_reserved_end,
+        replacement: format!("{} {}", kept.trim_end(), tokens.join(" ")),
+        label: format!("put {} last", tokens.join(" ")),
+    };
+    misplaced
+        .iter()
+        .map(|range| {
+            let blocker = reserved
+                .iter()
+                .find(|tag| tag.start > range.start)
+                .map_or("", |tag| &raw_body[tag.clone()]);
+            MisplacedTaskTag {
+                span: shift + range.start..shift + range.end,
+                message: misplaced_task_tag_error(
+                    &raw_body[range.clone()],
+                    blocker,
+                ),
+                rewrite: rewrite.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Mixed-order guard copy: `%o:<tag>` reads as a directive only at a line
+/// edge, and a raw reserved tag after it keeps it task text.
+pub(crate) fn misplaced_task_tag_error(token: &str, blocker: &str) -> String {
+    format!(
+        "`{token}` stays task text because `{blocker}` follows it — put the tag directive last"
+    )
 }
 
 /// Same-length line copy with directive tokens blanked. Escapes lose only

@@ -504,6 +504,25 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
     }
 }
 
+/// The mixed-order guard: a `%o:` token that stays task text only because
+/// raw reserved tags follow it (`Review %o:agent #off`) gets an error whose
+/// rewrite moves it past them. Strict capture refuses the same tokens.
+fn attach_misplaced_task_tag_diagnostics(
+    raw_item: &CaptureItem<'_>,
+    parsed: &mut EditorItemParse,
+) {
+    for misplaced in super::directive::misplaced_task_tags_in_raw_item(raw_item)
+    {
+        parsed.diagnostics.push(Diagnostic {
+            severity: Severity::Error,
+            code: super::directive::MISPLACED_TASK_TAG_CODE,
+            message: misplaced.message,
+            range: Some((misplaced.span.start, misplaced.span.end)),
+            rewrite: Some(misplaced.rewrite),
+        });
+    }
+}
+
 fn retarget_line_owned_editor_clip_duplicates(
     item: &CaptureItem<'_>,
     parsed: &mut EditorItemParse,
@@ -935,6 +954,7 @@ pub(crate) fn parse_for_editor_with(
     {
         retarget_line_owned_editor_clip_duplicates(raw_item, &mut outcome.item);
         attach_line_owned_clip_site_diagnostics(raw_item, &mut outcome.item);
+        attach_misplaced_task_tag_diagnostics(raw_item, &mut outcome.item);
     }
     if template_draft {
         for (raw_item, outcome) in
