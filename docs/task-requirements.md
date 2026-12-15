@@ -646,7 +646,9 @@ requirement side lives in `task_split/carry.rs`.
   unchecked note instead`). An Excluded req gets `split_req_excluded`: `Its
   parent requirement was dropped — restore it first` (or `… was carried
   into its own task — it goes with it`).
-- **The new task.** It is `- [ ] #task <text> [created:: today] ^<id>`. A
+- **The new task.** It is `- [ ] #task <text> [created:: today] ^<id>`
+  (the Navigation Hotkeys carry adds its witnessed `[created_at:: M]`
+  before `created`; see [birth minutes](task-instants.md#witness-rule)). A
   trailing `^anchor` is reused as the ID. It goes **after the owner's
   block**, at the owner's indentation; a daily-note owner uses Task Split's
   daily-note rules (its `[root::]` note's `## Tasks`, else the inbox).

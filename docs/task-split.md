@@ -60,6 +60,12 @@ These are never splittable, and each gets a teaching notice or code:
 - **The new task.** `- [ ] #task <bullet text> [created:: today] ^<id>`,
   which is exactly the line capture writes for a new task with a minted ID.
   It therefore enters the NEW tier.
+  - The Navigation Hotkeys gesture (and the requirement carry) also writes
+    the task's [birth minute](task-instants.md#witness-rule) from its one
+    clock sample: `- [ ] #task <bullet text> [created_at:: M] [created:: today] ^<id>`,
+    kept only when the bob-ledger-tools `taskInstants` resolver reads M
+    back. Without bob-ledger-tools, or with no minute input, the bytes are
+    unchanged.
   - An existing trailing `^anchor` on the bullet **becomes** the task ID, so
     links to it now resolve to a task. Otherwise the ID is minted with
     `mint_block_id` against the destination note's used IDs.

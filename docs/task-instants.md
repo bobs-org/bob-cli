@@ -255,11 +255,11 @@ newest minute first, with rows that carry no minute after the timed ones.
 
 | Writer | `created_at` | `closed_at` |
 | --- | --- | --- |
-| Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (both directions), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
+| Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (child bullets and req seeds), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
 | Bob closes: `=x`, Ctrl+Enter, Close Card, complete label, successor-offer close, decay Drop, project-cancel cascade (one shared minute), mail close, `bob task complete` / cancel, `bob ref` checkbox flips | — | yes, iff the close date equals the wall-clock date |
 | `[repeat::]` lines | **never** | on the closed occurrence only, added after Tasks (or Bob's settle) spawns the next occurrence |
-| Reconstructions: gmail/gcal sync, born-done and past-day event closes, Highlights annotation and PDF checkbox sync, ref-library migration, template copies | no | no |
+| Reconstructions: gmail/gcal sync, born-done and past-day event closes, Highlights annotation and PDF checkbox sync, ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
 | Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, JS cycler un-toggle) | — | stripped by the same pair helper |
 | Raw Tasks checkbox click or Tasks edit modal (no Bob code) | no | no; the mark shows the plain day (`✓ today`) |
 
@@ -282,7 +282,22 @@ repair a companion.
 
 ## Rollout
 
-Writers that emit companions: none yet.
+Writers that emit companions:
+
+- bob-plugins birth writers (`created_at`): the `O` open-line task
+  (`- [ ] #task  [created_at:: M] [created::D]`, caret after `#task `),
+  promote (Ctrl+Shift+] on a bullet, when it adds `created` itself), the
+  bob-ledger-tools `#task` snippet, Task Split and the requirement carry,
+  and project seed (child bullets and requirements that become tasks).
+  Each samples one clock per gesture from the Obsidian host's local clock,
+  the same clock as the `created` date it partners, and writes the minute
+  only when it falls on that date and the bob-ledger-tools `taskInstants`
+  resolver (`api.taskInstants` v1) reads it back. Without bob-ledger-tools,
+  on a recurring line, beside a date the gesture keeps, or where the
+  resolver refuses, the line is written date-only, byte for byte as before.
+  The `O` line and the snippet are fixed templates in canonical order;
+  promote, Task Split, and project seed check or place through the
+  resolver.
 
 Readers in place:
 
