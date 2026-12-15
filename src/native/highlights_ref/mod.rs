@@ -454,6 +454,7 @@ fn run_scan(matches: &ArgMatches, no_hooks: bool) -> i32 {
         prefer: None,
         ignore_unannotated_sidecar: false,
         book_birth: None,
+        birth_minute: None,
     };
     let scope = match resolve_scan_scope(&config, matches) {
         Ok(scope) => scope,
@@ -582,6 +583,7 @@ fn run_sync(matches: &ArgMatches) -> i32 {
         prefer: prefer_from_matches(matches),
         ignore_unannotated_sidecar: false,
         book_birth: None,
+        birth_minute: None,
     };
 
     report_result(sync_pdf(&config, &pdf, options))

@@ -304,6 +304,11 @@ pub(super) struct CreateOptions {
     /// True only when the user passed `-k`; disabled ingest is tracked
     /// separately because a filed overwrite cannot be queued.
     pub(super) keep_intake: bool,
+    /// The run's one clock sample: the witnessed birth minute of the
+    /// reading task or book this create files now
+    /// (`docs/task-instants.md` §Witness rule). A kept or later-drained
+    /// PDF does not carry it.
+    pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -499,6 +504,9 @@ pub(crate) fn create_prose_reading_copy(
         capture: CaptureOutcome::Fresh,
         book_birth: None,
         keep_intake: false,
+        // A prose reading copy files its reading task now, through the
+        // create route: one clock sample per copy.
+        birth_minute: Some(bob_env::current_datetime()),
     };
     if dry_run {
         // A preview reports where the task would go and whether the text
@@ -933,6 +941,7 @@ pub(super) fn finish_create_intake(
     keep_reason: Option<&str>,
     expected_source_pointer: Option<&str>,
     book_birth: Option<&crate::native::books::BookBirthRequest>,
+    birth_minute: Option<chrono::NaiveDateTime>,
 ) -> Result<()> {
     let outcome = finish_create_intake_outcome(
         config,
@@ -940,6 +949,7 @@ pub(super) fn finish_create_intake(
         keep_reason,
         expected_source_pointer,
         book_birth,
+        birth_minute,
     );
     super::intake::print_outcome(config, plan, outcome)
 }
@@ -950,6 +960,7 @@ fn finish_create_intake_outcome(
     keep_reason: Option<&str>,
     expected_source_pointer: Option<&str>,
     book_birth: Option<&crate::native::books::BookBirthRequest>,
+    birth_minute: Option<chrono::NaiveDateTime>,
 ) -> super::intake::IntakeOutcome {
     let unit = match &plan.workflow {
         TargetWorkflow::Intake {
@@ -981,6 +992,7 @@ fn finish_create_intake_outcome(
             event_root_edit: None,
             occurrence_guard: None,
             book_birth: book_birth.cloned(),
+            birth_minute,
         },
     )
 }
@@ -1465,6 +1477,9 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         capture,
         keep_intake: matches.get_flag("keep-intake"),
         book_birth,
+        // One clock sample per run: the minute this create files its
+        // reading task or book (`docs/task-instants.md` §Witness rule).
+        birth_minute: Some(bob_env::current_datetime()),
     };
 
     match create_pdf(&config, &target_os, &mut prepared, &options) {
@@ -3497,6 +3512,7 @@ fn create_article_route(
             prose_words: table_prose_words,
         },
         reread: options.reread().cloned(),
+        birth_minute: options.birth_minute,
     };
     // `-i` is accepted and is a no-op: the clip engine always stamps `id`.
     // (`-L` conflicts with `-a` at the CLI, so both can never be set.)
@@ -4127,6 +4143,7 @@ fn create_snapshot_plan(
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
+        options.birth_minute,
     );
     if !options.quiet {
         super::intake::print_outcome(
@@ -5636,6 +5653,7 @@ fn create_markdown_plan(
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     Ok(())
 }
@@ -5887,6 +5905,7 @@ fn create_local_pdf_route(
         options.keep_intake_reason.as_deref(),
         None,
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     Ok(())
 }
@@ -6264,6 +6283,7 @@ fn create_pdf_url_route(
         options.keep_intake_reason.as_deref(),
         None,
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     Ok(())
 }
@@ -6723,6 +6743,7 @@ fn create_arxiv_route(
         options.keep_intake_reason.as_deref(),
         None,
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     Ok(())
 }
@@ -6929,6 +6950,7 @@ fn print_book_birth_for_manuscript(
         candidate,
         &options.parent,
         &options.status,
+        options.birth_minute,
     )?;
     print_human_book_birth(&preview);
     Ok(())
@@ -6993,6 +7015,7 @@ fn print_pdf_dry_run(
             pdf_outline.as_ref(),
             &options.parent,
             &options.status,
+            options.birth_minute,
         )?)
     } else {
         None
@@ -8106,6 +8129,7 @@ mod tests {
             capture: CaptureOutcome::Fresh,
             keep_intake: false,
             book_birth: None,
+            birth_minute: None,
         }
     }
 

@@ -79,6 +79,20 @@ create exits successfully and reports `queued: ... (<reason>) · next: bob ref
 scan`; the PDF stays in `xlib/`. `--dry-run` prints the intended intake line
 without taking locks or syncing.
 
+A filed create is the reading task's birth, so the new line carries its
+minute: create samples one clock per run, dates the task from it, and
+writes `[created_at:: YYYY-MM-DDTHH:MM]` directly left of `[created::]`
+(`- [ ] #task #ref [[ref/<type>/<stem>|<Title>]] [created_at:: 2026-12-14T19:15]
+[created::2026-12-14] ^ref-<stem>`). A born-closed reading (`-s read` or
+`abandoned`) keeps the companion beside its date-only close field and
+never gets `closed_at`. The same clock stamps a book birth's `^prj` owner
+and first chapter (see [Book births](#book-births)), a reread's new
+reading, a collection, a meeting filing, and a `bob prose snapshot`
+reading copy. A kept or queued PDF filed later by `bob ref scan`, a
+`--listen` attach that files an earlier capture, a capture ref job or
+Keep import, an overwrite, and a reopen are not the birth moment and stay
+date-only. See [Task birth and close minutes](task-instants.md#witness-rule).
+
 ## Vault note targets
 
 A target may be an exact vault-relative route, a unique case-insensitive note
@@ -1276,9 +1290,14 @@ Without the flags, birth prefers first-party Audible chapters, then a
 confident source PDF outline, then a confident Markdown or vault-note
 heading outline, and otherwise files an empty project — no placeholder
 task, unhidden `^prj` — with exactly one recovery warning naming
-`bob ref create … -c FILE -f overwrite`. A dry run previews the full
-birth plan and previews the same collision and parent refusals a write
-would report; dry runs leave the vault, queue intent, and chapter store
+`bob ref create … -c FILE -f overwrite`. A filed birth stamps the
+`^prj` owner and the first chapter (the two lines born with `[created::]`)
+with the create's minute, `[created_at:: M] [created::D]`; a book drained
+later by `bob ref scan` stays date-only. An untouched `-f overwrite`
+regenerates the first chapter with the minute it was born with, never the
+overwrite's clock. A dry run previews the full
+birth plan, with the same stamped bytes, and previews the same collision
+and parent refusals a write would report; dry runs leave the vault, queue intent, and chapter store
 untouched. `-k` and busy-lock retries keep an explicit `-c`/`-W` choice
 in a versioned host-local record after the source file or process is
 gone, and a later `bob ref scan` drains it under the same identity;

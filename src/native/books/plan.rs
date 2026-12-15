@@ -32,6 +32,7 @@ use crate::native::ref_tasks::{reading_task_alias, sanitize_title_alias};
 use crate::native::task_dependencies::{
     blocks::format_blocks_line, dependency_id, format::format_dependency_line,
 };
+use crate::native::task_instants::stamp_birth;
 use crate::native::task_status_hooks::set_task_fields;
 use crate::native::vault_links::NoteIndex;
 
@@ -64,6 +65,14 @@ pub(crate) struct BookBirthPlanInput<'a> {
     pub(crate) created_date: &'a str,
     /// Full `created` frontmatter timestamp.
     pub(crate) created_timestamp: &'a str,
+    /// Witnessed birth minute for the lines that carry `[created::]` (the
+    /// `^prj` owner and the first chapter): the producer's one clock on a
+    /// synchronous `bob ref create`, or the first chapter's carried
+    /// minute when overwrite regenerates it. `None` keeps both
+    /// date-only. Placed through
+    /// [`crate::native::task_instants::stamp_birth`], so a refused
+    /// placement (another day, no `created`) is a no-op.
+    pub(crate) birth_minute: Option<chrono::NaiveDateTime>,
     /// True when an ancestor (or the requested status) blocks the birth.
     pub(crate) ancestor_blocked: bool,
     /// True for a terminal create/import: never manufacture open work.
@@ -238,6 +247,7 @@ pub(crate) fn plan_book_birth(
     } else {
         raw_project_task_line
     };
+    let project_task_line = stamp_birth(&project_task_line, input.birth_minute);
 
     // Canonical vault-wide ids for the chain: every chapter with a
     // dependent projects its id, every dependent projects its predecessor.
@@ -303,6 +313,13 @@ pub(crate) fn plan_book_birth(
             } else {
                 stamped
             }
+        };
+        // Only the first chapter carries `[created::]`, so only it can
+        // take the birth minute; `stamp_birth` leaves the others alone.
+        let task_line = if index == 0 {
+            stamp_birth(&task_line, input.birth_minute)
+        } else {
+            task_line
         };
         let depends_on_line = if terminal_mark || index == 0 {
             None
@@ -721,6 +738,7 @@ mod tests {
             reading_type: "READ",
             created_date: "2026-12-09",
             created_timestamp: "2026-12-09T10:00:00-0500",
+            birth_minute: None,
             ancestor_blocked,
             terminal,
             effective_outline: outline,
@@ -930,6 +948,118 @@ mod tests {
         // a creation stamp at birth.
         assert!(!plan.chapters[1].task_line.contains("[created::"));
         assert!(plan.chapters[0].task_line.contains("[created::2026-12-09]"));
+    }
+
+    fn birth_minute() -> chrono::NaiveDateTime {
+        chrono::NaiveDateTime::parse_from_str(
+            "2026-12-09 19:15:42",
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .expect("birth minute")
+    }
+
+    #[test]
+    fn birth_minute_stamps_the_owner_and_first_chapter_only() {
+        let many = outline(vec![
+            chapter("Chapter 1", None, None),
+            chapter("Chapter 2", None, None),
+            chapter("Chapter 3", None, None),
+        ]);
+        let mut stamped = input(&many, false, false);
+        stamped.birth_minute = Some(birth_minute());
+        let plan = plan_book_birth(&stamped).expect("plan");
+        let date_only =
+            plan_book_birth(&input(&many, false, false)).expect("plan");
+        // The `[created::D] #hide ^prj` tail takes the companion left of
+        // `created`, the way the resolver reads it back.
+        assert_eq!(
+            plan.project_task_line,
+            "- [ ] Read [[ref/books/four_thousand_weeks|Four Thousand Weeks]]! #task #prj #ref [type:: READ] [created_at:: 2026-12-09T19:15] [created::2026-12-09] #hide ^prj"
+        );
+        assert_eq!(
+            crate::native::task_instants::task_instants(
+                &plan.project_task_line
+            )
+            .created
+            .and_then(|created| created.minute),
+            Some(
+                chrono::NaiveDateTime::parse_from_str(
+                    "2026-12-09 19:15",
+                    "%Y-%m-%d %H:%M",
+                )
+                .unwrap()
+            )
+        );
+        assert_eq!(
+            plan.chapters[0].task_line,
+            date_only.chapters[0].task_line.replace(
+                "[created::2026-12-09]",
+                "[created_at:: 2026-12-09T19:15] [created::2026-12-09]"
+            )
+        );
+        for (later, plain) in
+            plan.chapters.iter().zip(&date_only.chapters).skip(1)
+        {
+            assert_eq!(later.task_line, plain.task_line);
+        }
+        assert!(plan.project_contents.contains(&plan.chapters[0].task_line));
+        assert!(plan.project_contents.contains(&plan.project_task_line));
+    }
+
+    #[test]
+    fn birth_minute_rides_blocked_and_terminal_births() {
+        let many = outline(vec![
+            chapter("Chapter 1", None, None),
+            chapter("Chapter 2", None, None),
+        ]);
+        let mut blocked = input(&many, true, false);
+        blocked.birth_minute = Some(birth_minute());
+        let plan = plan_book_birth(&blocked).expect("plan");
+        assert!(
+            plan.project_task_line.contains(
+                "[created_at:: 2026-12-09T19:15] [created::2026-12-09]"
+            ),
+            "{}",
+            plan.project_task_line
+        );
+        assert!(
+            plan.chapters[0].task_line.contains(
+                "[created_at:: 2026-12-09T19:15] [created::2026-12-09]"
+            ),
+            "{}",
+            plan.chapters[0].task_line
+        );
+        assert!(!plan.chapters[1].task_line.contains("created_at"));
+
+        // A terminal birth's owner keeps its `created`, so it is stamped;
+        // its chapters carry no `created` and so no companion.
+        let mut terminal = input(&many, false, true);
+        terminal.birth_minute = Some(birth_minute());
+        let plan = plan_book_birth(&terminal).expect("plan");
+        assert!(
+            plan.project_task_line.contains(
+                "[created_at:: 2026-12-09T19:15] [created::2026-12-09]"
+            ),
+            "{}",
+            plan.project_task_line
+        );
+        assert!(!plan.project_task_line.contains("closed_at"));
+        for chapter in &plan.chapters {
+            assert!(!chapter.task_line.contains("created_at"));
+        }
+
+        // A minute on another day than `created` is refused: date-only.
+        let mut other_day = input(&many, false, false);
+        other_day.birth_minute = Some(
+            chrono::NaiveDateTime::parse_from_str(
+                "2026-12-10 08:00:00",
+                "%Y-%m-%d %H:%M:%S",
+            )
+            .unwrap(),
+        );
+        let plan = plan_book_birth(&other_day).expect("plan");
+        assert!(!plan.project_task_line.contains("created_at"));
+        assert!(!plan.chapters[0].task_line.contains("created_at"));
     }
 
     #[test]

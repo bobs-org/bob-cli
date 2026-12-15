@@ -532,6 +532,9 @@ Note:
             line.contains(&format!("[created::{created}]")),
             "missing created date: {line}"
         );
+        // Annotation tasks are Highlights reconstructions: date-only
+        // (docs/task-instants.md §Witness rule).
+        assert!(!line.contains("created_at"), "{line}");
     }
 
     // The link resolves to annotation-level h-... blocks. The two standalone

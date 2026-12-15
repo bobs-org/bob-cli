@@ -2407,6 +2407,13 @@ above). Births carry no `#hide` or `[fresh::]`
 tags, and a birth at a closed status stamps its close date like any
 generated close. A repeated run after a successful sync is a no-op.
 
+A birth filed by a synchronous `bob ref create` also carries the create's
+minute, `[created_at:: YYYY-MM-DDTHH:MM]`, directly left of `[created::]`;
+its `created` date comes from the same clock. A scan, an intake drain,
+and a reopen insert are not the birth moment and write the date alone,
+as do annotation tasks. No reading-task insert writes `closed_at`. See
+[Task birth and close minutes](task-instants.md#witness-rule).
+
 The reference note renders frontmatter `parent` from the task's
 residence, while stored sync bases and hashes exclude `parent`, so
 refiling the task repoints the parent without reading as a two-sided

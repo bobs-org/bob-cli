@@ -63,6 +63,9 @@ pub(super) struct ReadingInsertInputs<'a> {
     pub title_raw: &'a str,
     /// Invocation date (`YYYY-MM-DD`) for `[created::]` and close stamps.
     pub created: &'a str,
+    /// The witnessed birth minute `created` was read from (a synchronous
+    /// `bob ref create` birth), or `None` for a date-only line.
+    pub birth: Option<chrono::NaiveDateTime>,
     pub mark: char,
     /// Already-formatted warning text, indented as a child bullet here.
     pub warning_child: Option<String>,
@@ -89,6 +92,7 @@ pub(super) fn execute_reading_insert(
         inputs.ref_target,
         inputs.title_raw,
         inputs.created,
+        inputs.birth,
         &birth_preview_id(inputs.ref_stem, inputs.reading.as_ref()),
         reading_number,
     );

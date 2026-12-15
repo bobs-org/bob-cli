@@ -357,6 +357,17 @@ Writers that emit companions:
   `onCompletion` delete, or a missing bob-ledger-tools leaves Tasks' bytes.
   A raw checkbox click or the Tasks edit modal runs no Bob code, so it
   still writes no minute and the mark shows the plain day.
+- `bob ref create` reading tasks and book births (`created_at`): one
+  clock per create run dates and stamps the reading-task birth insert,
+  including a born-closed one (its close field stays date-only), and a
+  book birth's `^prj` owner and first chapter. Every route of the create
+  pipeline carries it: local files, URLs, rereads, collections, meeting
+  filings, and `bob prose snapshot` reading copies. A scan, an `xlib/`
+  intake drain (a kept or queued create, a `--listen` attach), a capture
+  ref job, a Keep import, an overwrite, a reopen insert, Highlights
+  annotation tasks, promotion, and migration stay date-only. An untouched
+  book overwrite regenerates the first chapter with the minute it was
+  born with. See [Book births](highlights-create.md#book-births).
 
 Readers in place:
 

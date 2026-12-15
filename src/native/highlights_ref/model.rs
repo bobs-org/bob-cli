@@ -39,6 +39,12 @@ pub(super) struct SyncOptions {
     /// Explicit book-birth request from the current producer. `None`
     /// reads host-local pending intent, then automatic selection.
     pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
+    /// The witnessed birth minute: the one clock a synchronous
+    /// `bob ref create` run samples. Only that producer sets it; scans,
+    /// drains, rename, reparent, overwrite, and reference mutations pass
+    /// `None`, so their reading-task and book births stay date-only
+    /// (`docs/task-instants.md` §Witness rule).
+    pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
 /// Scoped-scan selector: full library or only the named library PDFs.
@@ -761,6 +767,9 @@ pub(super) struct PdfSyncPlan {
     pub(super) observations: PlanDependencyObservations,
     pub(super) meeting_birth: Option<super::meeting_birth::MeetingBirth>,
     pub(super) book_birth: Option<super::book_birth::BookBirth>,
+    /// [`SyncOptions::birth_minute`]: set only for a synchronous
+    /// `bob ref create`, whose reading-task birth insert it stamps.
+    pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
 /// A v2 scan that overwrote a present frontmatter parent with residence.

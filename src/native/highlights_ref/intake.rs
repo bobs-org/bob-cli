@@ -180,6 +180,10 @@ pub(super) struct IntakeRequest<'a> {
     /// Explicit book-birth request. `None` means automatic selection;
     /// queued non-automatic intent is written before reporting queued.
     pub(super) book_birth: Option<crate::native::books::BookBirthRequest>,
+    /// The witnessed birth minute of a synchronous `bob ref create` run,
+    /// carried into [`SyncOptions::birth_minute`]. Every other producer,
+    /// a queued unit's later drain, and a kept install pass `None`.
+    pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
 #[derive(Debug, Clone)]
@@ -365,6 +369,7 @@ fn file_unit(
         request.event_root_edit.as_ref(),
         request.occurrence_guard.as_ref(),
         request.book_birth.clone(),
+        request.birth_minute,
     ) {
         Ok(mut ingested) => {
             ingested.sync_status = session.post_sync();
@@ -492,6 +497,7 @@ impl IntakeSession {
         event_root_edit: Option<&EventRootEdit>,
         occurrence_guard: Option<&MeetingOccurrenceGuard>,
         book_birth: Option<crate::native::books::BookBirthRequest>,
+        birth_minute: Option<chrono::NaiveDateTime>,
     ) -> std::result::Result<Ingested, IngestFailure> {
         // Locked reread recheck before any move/task/note mutation: when
         // another host filed the whole-bundle name after queue time,
@@ -532,6 +538,7 @@ impl IntakeSession {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth,
+                birth_minute,
             },
         ) {
             Ok(plan) => plan,
@@ -1847,6 +1854,9 @@ fn drain_queue(
                 None,
                 None,
                 None,
+                // A drain files an earlier create's queued PDF: not the
+                // create moment, so its births stay date-only.
+                None,
             ) {
                 Ok(ingested) => {
                     for path in &ingested.ignored_paths {
@@ -1915,6 +1925,7 @@ pub(super) fn scan_intake_only(config: &Config, dry_run: bool) -> i32 {
                         prefer: None,
                         ignore_unannotated_sidecar: false,
                         book_birth: None,
+                        birth_minute: None,
                     },
                     mode,
                     None,

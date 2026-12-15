@@ -102,6 +102,9 @@ pub(super) struct ClipOptions {
     /// ordinary captures). Carries the allocated `<root>__vN` stem and
     /// family defaults so the article engine never re-derives them.
     pub(super) reread: Option<super::recapture::RereadPreflight>,
+    /// Create's one clock sample, the filed reading task's birth minute
+    /// ([`super::create::CreateOptions::birth_minute`]).
+    pub(super) birth_minute: Option<chrono::NaiveDateTime>,
 }
 
 /// Companion audio for an article capture: none, an explicit `--audio`
@@ -828,6 +831,7 @@ pub(super) fn capture_article(
         // The web-article engine never births books: create refuses the
         // book flags on the article route before reaching this engine.
         None,
+        options.birth_minute,
     )
     .map_err(ClipError::from)?;
     print_warnings(&styler, &response.warnings);

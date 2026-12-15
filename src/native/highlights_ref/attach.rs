@@ -411,6 +411,9 @@ pub(super) fn run_attach(
             event_root_edit: None,
             occurrence_guard: None,
             book_birth: None,
+            // Attach files an earlier create's queued PDF (or only the
+            // episode): that reading was not born now, so date-only.
+            birth_minute: None,
         },
     );
     match outcome {

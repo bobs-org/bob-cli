@@ -393,11 +393,19 @@ pub(crate) fn managed_embed_line(residence: &str, block_id: &str) -> String {
 /// `Title (vN)`; ordinary births keep the plain title. Terminal marks add
 /// `[completion:: DATE]` (`x`/`X`) or `[cancelled:: DATE]` (`-`)
 /// immediately before the block ID, using the creation date.
+///
+/// `birth` is the witnessed birth minute (a synchronous `bob ref create`
+/// birth); `None` (a reopen, scan, or drain) keeps the line date-only.
+/// The companion is placed last, through
+/// [`crate::native::task_instants::stamp_birth`], so a born-closed line
+/// reads `[created_at:: M] [created::D] [completion:: D] ^id`. This
+/// writer never adds `closed_at`.
 pub(crate) fn render_ref_task_line(
     mark: char,
     ref_target: &str,
     title_raw: &str,
     created: &str,
+    birth: Option<chrono::NaiveDateTime>,
     block_id: &str,
     reading: Option<u32>,
 ) -> String {
@@ -407,12 +415,13 @@ pub(crate) fn render_ref_task_line(
     );
     let block_id_start = head.len();
     let line = format!("{head}^{block_id}");
-    match CloseStatus::from_mark(mark) {
+    let line = match CloseStatus::from_mark(mark) {
         Some(status) => {
             insert_close_at(&line, status, created, None, block_id_start)
         }
         None => line,
-    }
+    };
+    crate::native::task_instants::stamp_birth(&line, birth)
 }
 
 /// Stamp a close date before any trailing valid `^id` (generalized from the

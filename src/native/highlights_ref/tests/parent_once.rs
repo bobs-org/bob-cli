@@ -16,6 +16,7 @@ fn note_opts() -> SyncOptions {
         prefer: None,
         ignore_unannotated_sidecar: false,
         book_birth: None,
+        birth_minute: None,
     }
 }
 

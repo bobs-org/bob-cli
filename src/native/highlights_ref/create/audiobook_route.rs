@@ -202,6 +202,7 @@ pub(super) fn create_audiobook_route(
         options.keep_intake_reason.as_deref(),
         source_pointer.as_deref(),
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     print_adapter_warnings(&styler, &rendered);
     Ok(())
@@ -457,6 +458,7 @@ fn print_dry_run(
             None,
             &options.parent,
             &options.status,
+            options.birth_minute,
         )?)
     } else {
         None

@@ -756,6 +756,8 @@ pub(super) fn plan_pdf_sync(
         },
         meeting_birth: None,
         book_birth: None,
+        // A v1 note never takes a v2 birth insert.
+        birth_minute: None,
     })
 }
 
@@ -807,6 +809,7 @@ fn plan_pdf_sync_v2(
     ref_note_rel: String,
     candidates: Vec<ref_tasks_mod::LocatedRefTask>,
 ) -> Result<PdfSyncPlan> {
+    let birth_minute = options.birth_minute;
     let v1_hits = ref_tasks_mod::find_trackers(&note.body);
     let frontmatter_input = note.synced_projection_with_normalization()?;
     let parent_projection = if note.exists() {
@@ -1514,6 +1517,7 @@ fn plan_pdf_sync_v2(
         },
         meeting_birth,
         book_birth,
+        birth_minute,
     })
 }
 
@@ -2849,6 +2853,10 @@ fn execute_v2_reading_action(
     plan: &PdfSyncPlan,
 ) -> Result<V2ReadingOutcome> {
     let reading = plan.reading_task_plan.as_ref().expect("v2 plan");
+    // Only a birth insert is witnessed; a reopen insert is not.
+    let witnessed_birth = plan
+        .birth_minute
+        .filter(|_| reading.kind == ReadingTaskKind::Birth);
     let blank = V2ReadingOutcome {
         execution: None,
         residence: plan.v2_residence.clone(),
@@ -2906,9 +2914,14 @@ fn execute_v2_reading_action(
                 .unwrap_or("ref")
                 .to_string();
             let title = note_title(&plan.pdf, &plan.synced_projection);
-            // Birth dates honor `BOB_NOW` so fixed-clock fixtures stay
+            // A synchronous create's birth reads `created` and its minute
+            // from the producer's one clock. A reopen, a scan, or a drain
+            // has no producer minute and keeps the date-only line. Birth
+            // dates honor `BOB_NOW` so fixed-clock fixtures stay
             // deterministic; the annotation-task clock is unchanged.
-            let created = bob_env::current_datetime()
+            let birth = witnessed_birth;
+            let created = birth
+                .unwrap_or_else(bob_env::current_datetime)
                 .date()
                 .format("%Y-%m-%d")
                 .to_string();
@@ -2928,6 +2941,7 @@ fn execute_v2_reading_action(
                 reading: reading.clone(),
                 title_raw: &title,
                 created: &created,
+                birth,
                 mark: *mark,
                 warning_child: warning_child.clone(),
                 extra_children,

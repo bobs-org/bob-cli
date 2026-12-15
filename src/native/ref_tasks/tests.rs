@@ -718,6 +718,7 @@ fn render_sanitizes_collapses_and_truncates_title() {
         "ref/papers/harness_engineering",
         "Harness [Engineering] | #1",
         "2026-10-09",
+        None,
         "ref-harness-engineering",
         None,
     );
@@ -737,6 +738,7 @@ fn slug_ascii_empty_length_and_numeric_collisions() {
             "ref/papers/x",
             "T",
             "2026-10-09",
+            None,
             "ref-reading",
             None,
         ),
@@ -760,12 +762,55 @@ fn slug_ascii_empty_length_and_numeric_collisions() {
 }
 
 #[test]
+fn birth_minute_stamps_the_reading_line_left_of_created() {
+    let minute = chrono::NaiveDateTime::parse_from_str(
+        "2026-10-09 19:15:42",
+        "%Y-%m-%d %H:%M:%S",
+    )
+    .unwrap();
+    let render = |mark: char, birth| {
+        render_ref_task_line(
+            mark,
+            "ref/papers/x",
+            "Title",
+            "2026-10-09",
+            birth,
+            "ref-x",
+            None,
+        )
+    };
+    assert_eq!(
+        render(' ', Some(minute)),
+        "- [ ] #task #ref [[ref/papers/x|Title]] [created_at:: 2026-10-09T19:15] [created::2026-10-09] ^ref-x"
+    );
+    // Born closed: the close date stays date-only; no `closed_at`.
+    assert_eq!(
+        render('x', Some(minute)),
+        "- [x] #task #ref [[ref/papers/x|Title]] [created_at:: 2026-10-09T19:15] [created::2026-10-09] [completion:: 2026-10-09] ^ref-x"
+    );
+    assert_eq!(
+        render('-', Some(minute)),
+        "- [-] #task #ref [[ref/papers/x|Title]] [created_at:: 2026-10-09T19:15] [created::2026-10-09] [cancelled:: 2026-10-09] ^ref-x"
+    );
+    // `None`, or a minute on another day than `created`, is date-only.
+    assert_eq!(
+        render(' ', None),
+        "- [ ] #task #ref [[ref/papers/x|Title]] [created::2026-10-09] ^ref-x"
+    );
+    assert_eq!(
+        render(' ', Some(minute + chrono::Duration::days(1))),
+        render(' ', None)
+    );
+}
+
+#[test]
 fn closed_at_birth_carries_completion_or_cancelled_stamp() {
     let read = render_ref_task_line(
         'x',
         "ref/papers/x",
         "Title",
         "2026-10-09",
+        None,
         "ref-x",
         None,
     );
@@ -778,6 +823,7 @@ fn closed_at_birth_carries_completion_or_cancelled_stamp() {
         "ref/papers/x",
         "Title",
         "2026-10-09",
+        None,
         "ref-x",
         None,
     );
@@ -899,6 +945,7 @@ fn reading_alias_appends_version_and_fits_long_titles() {
         "ref/papers/alpha__v2",
         "Alpha Paper",
         "2026-10-09",
+        None,
         "ref-alpha-v2",
         Some(2),
     );

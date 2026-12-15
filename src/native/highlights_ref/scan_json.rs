@@ -1154,6 +1154,7 @@ pub(super) fn scan_intake_only_json(config: &Config, dry_run: bool) -> i32 {
         prefer: None,
         ignore_unannotated_sidecar: false,
         book_birth: None,
+        birth_minute: None,
     };
     let mut progress = |line: &str| eprintln!("{line}");
     let outcome = intake::run_intake_only_tracked(

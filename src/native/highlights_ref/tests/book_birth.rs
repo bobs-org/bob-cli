@@ -18,6 +18,7 @@ fn note_opts() -> SyncOptions {
         prefer: None,
         ignore_unannotated_sidecar: false,
         book_birth: None,
+        birth_minute: None,
     }
 }
 
@@ -28,6 +29,7 @@ fn opts_with(request: BookBirthRequest) -> SyncOptions {
         prefer: None,
         ignore_unannotated_sidecar: false,
         book_birth: Some(request),
+        birth_minute: None,
     }
 }
 

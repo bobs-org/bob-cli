@@ -20,6 +20,7 @@ fn insert_inputs<'a>(
         reading: None,
         title_raw: "Stem",
         created: "2026-10-09",
+        birth: None,
         mark,
         warning_child: None,
         extra_children: Vec::new(),

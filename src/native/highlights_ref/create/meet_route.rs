@@ -193,6 +193,9 @@ pub(in crate::native::highlights_ref) fn file_meeting(
             event_root_edit: root_edit.clone(),
             occurrence_guard,
             book_birth: None,
+            // Filing a meeting's notes is a synchronous create: its
+            // reading task is born now, on this filing's one clock.
+            birth_minute: Some(crate::native::env::current_datetime()),
         },
     );
     warnings.extend(progress_warnings.into_inner());

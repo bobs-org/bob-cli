@@ -1666,6 +1666,7 @@ fn apply_and_verify(
             prefer: None,
             ignore_unannotated_sidecar: false,
             book_birth: None,
+            birth_minute: None,
         },
     )?;
     ensure_sync_writes_are_scoped(config, &sync_plan, manifest)?;
@@ -1700,6 +1701,7 @@ fn apply_and_verify(
             prefer: None,
             ignore_unannotated_sidecar: false,
             book_birth: None,
+            birth_minute: None,
         },
     )?;
     if verification.stable_note_action != "none"
@@ -3604,6 +3606,7 @@ mod tests {
                 book_birth: (ref_type == "books").then_some(
                     crate::native::books::BookBirthRequest::WholeBook,
                 ),
+                birth_minute: None,
             },
         )
         .unwrap_or_else(|error| panic!("file reference via sync: {error}"));
@@ -4654,6 +4657,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: None,
+                birth_minute: None,
             },
         )
         .expect("sync chapter progress");
@@ -5024,6 +5028,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: None,
+                birth_minute: None,
             },
         )
         .expect("sync presenter save before retry");
@@ -5943,6 +5948,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: None,
+                birth_minute: None,
             },
         )
         .unwrap_or_else(|error| panic!("sync identity sidecar: {error}"));

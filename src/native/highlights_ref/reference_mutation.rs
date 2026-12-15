@@ -394,6 +394,7 @@ fn is_in_sync_with(
             prefer: None,
             ignore_unannotated_sidecar,
             book_birth: None,
+            birth_minute: None,
         },
         &ctx,
     ) else {

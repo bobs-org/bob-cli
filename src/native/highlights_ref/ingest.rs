@@ -1349,6 +1349,9 @@ fn apply_intake(
             event_root_edit: None,
             occurrence_guard: None,
             book_birth: None,
+            // Capture ref jobs and Keep ingest asynchronously, after the
+            // gesture: not the create moment, so date-only.
+            birth_minute: None,
         },
     );
     Ok(map_created_intake(

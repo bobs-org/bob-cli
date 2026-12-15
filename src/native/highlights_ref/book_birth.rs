@@ -182,7 +182,11 @@ pub(super) fn overlay_book_birth(
     };
     let (chapters_pointer, chapters_bytes) =
         plan_chapters_store(stem, &effective).map_err(CommandError::new)?;
-    let created = bob_env::current_datetime();
+    // A synchronous create's one clock dates and stamps the birth; a
+    // scan or drain has no producer minute and stays date-only.
+    let created = options
+        .birth_minute
+        .unwrap_or_else(bob_env::current_datetime);
     let created_date = created.date().format("%Y-%m-%d").to_string();
     let created_timestamp =
         crate::native::capture_project_note::format_created_timestamp(
@@ -206,6 +210,7 @@ pub(super) fn overlay_book_birth(
         reading_type: &reading_type(),
         created_date: &created_date,
         created_timestamp: &created_timestamp,
+        birth_minute: options.birth_minute,
         ancestor_blocked,
         terminal,
         effective_outline: &effective,
@@ -591,6 +596,7 @@ pub(super) fn preview_book_birth_for_create(
     pdf: Option<&crate::native::books::BookOutline>,
     parent_route: &str,
     status: &str,
+    birth_minute: Option<chrono::NaiveDateTime>,
 ) -> Result<BookBirthPreview> {
     let request = request.cloned().unwrap_or(BookBirthRequest::Automatic);
     request.validate().map_err(CommandError::new)?;
@@ -607,7 +613,9 @@ pub(super) fn preview_book_birth_for_create(
     })?;
     let (chapters_pointer, _) =
         plan_chapters_store(stem, &effective).map_err(CommandError::new)?;
-    let created = bob_env::current_datetime();
+    // The preview shares the create's one clock, so it shows the bytes
+    // the write would stamp.
+    let created = birth_minute.unwrap_or_else(bob_env::current_datetime);
     let created_date = created.date().format("%Y-%m-%d").to_string();
     let created_timestamp =
         crate::native::capture_project_note::format_created_timestamp(
@@ -625,6 +633,7 @@ pub(super) fn preview_book_birth_for_create(
         reading_type: &reading,
         created_date: &created_date,
         created_timestamp: &created_timestamp,
+        birth_minute,
         ancestor_blocked,
         terminal,
         effective_outline: &effective,

@@ -961,6 +961,7 @@ fn write_id_marker_with_saved(
             prefer: None,
             ignore_unannotated_sidecar: false,
             book_birth: None,
+            birth_minute: None,
         },
         &context,
     )
@@ -3085,6 +3086,7 @@ mod tests {
                     prefer: None,
                     ignore_unannotated_sidecar: false,
                     book_birth: None,
+                    birth_minute: None,
                 },
             )
             .expect("plan initial sync");

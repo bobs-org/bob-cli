@@ -40,8 +40,8 @@ always the `^prj`.
 
 ### Born shape
 
-A book filed under `sase` from an authored outline with a part, page
-locators, and an index entry:
+A book `bob ref create` files under `sase` at 12:00, from an authored
+outline with a part, page locators, and an index entry:
 
 ```markdown
 ---
@@ -54,12 +54,12 @@ archive_keep: off
 created: 2026-11-06T12:00:00-0500
 ---
 
-- [ ] Read [[ref/books/ideas|Ideas]]! #task #prj #ref [type:: READ] [created::2026-11-06] #hide ^prj
+- [ ] Read [[ref/books/ideas|Ideas]]! #task #prj #ref [type:: READ] [created_at:: 2026-11-06T12:00] [created::2026-11-06] #hide ^prj
 
 ## Tasks
 [`⚪ 1 open`](#Tasks) · `🔵 0 next/wip` · [`🔴 3 blocked`](#Tasks#Blocked) · `🟢 0 done/canceled`
 
-- [ ] Introduction: In the Long Run · 12 pp #task #chapter [type:: READ] [created::2026-11-06] [id:: book_ideas__ch-intro] ^ch-intro
+- [ ] Introduction: In the Long Run · 12 pp #task #chapter [type:: READ] [created_at:: 2026-11-06T12:00] [created::2026-11-06] [id:: book_ideas__ch-intro] ^ch-intro
 	- 🧱 **BLOCKS:** [[#^ch-01]]
 
 ### Blocked
@@ -111,7 +111,13 @@ scoped commit.
   with no migration.
 - **Chapters.** The first chapter is born Ready with `[created::]`. Every
   later chapter is born Blocked `[?]`, unstamped, and depends only on the
-  chapter before it. The task text is the title verbatim plus
+  chapter before it.
+- **Birth minute.** A book filed by `bob ref create` stamps the two lines
+  born with `[created::]`, the `^prj` and the first chapter, with the
+  create's minute: `[created_at:: M] [created::D]`, left of `#hide` and
+  the ids (see [Task birth and close minutes](task-instants.md#witness-rule)).
+  A book born by `bob ref scan` from a kept or queued PDF is not the
+  create moment, so both lines stay date-only, as in older books. The task text is the title verbatim plus
   ` · <length>`: whole minutes for audio, `N pp` for pages, and nothing
   when the source gives no length.
 - **Block ids.** Numbered chapters get `^ch-NN` (zero-padded). Unnumbered
@@ -262,7 +268,12 @@ classic book promotes its `^ref-<id>` reading task into the new `^prj`,
 keeping its dates, relations, and inbound links. On a book project with
 untouched chapters, it replaces the chapter set; once any chapter has
 progress, it keeps every chapter task and reports the outline
-differences. An explicit `-s` that differs from the chapter-derived
+differences. The regenerated first chapter keeps the `created_at` it was
+born with (an overwrite is not a birth), and the `^prj` keeps its bytes.
+Exactly one valid `created_at` on the first chapter, on its `created`
+date, is generated; any other `created_at` (on a later chapter,
+duplicated, malformed, or on another day) counts as authored work and
+keeps the chapters. An explicit `-s` that differs from the chapter-derived
 status (`book_chapters:<read>/<total>`) refuses with exit 2
 (`book_status_derived`): a chaptered book's status follows its chapters
 and `^prj`, so drop `-s` or pass the derived status. See

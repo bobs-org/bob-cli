@@ -93,7 +93,7 @@ directory):
   "attempts": 0,
   "fallback": {
     "relative_target": "mac_inbox.md",
-    "task_line": "- [ ] #task https://example.com/post?utm_source=x [created::2026-10-07]"
+    "task_line": "- [ ] #task https://example.com/post?utm_source=x [created_at:: 2026-10-07T14:30] [created::2026-10-07]"
   }
 }
 ```
@@ -118,7 +118,10 @@ older jobs keep their exact shape; jobs written by an older `bob` omit it
 and the worker never upgrades them).
 
 `fallback.task_line` is the exact line capture would have written for
-the item with routing off, so its `created` date is the capture day.
+the item with routing off, so its `created` date and `created_at` minute
+are the capture's. The reading task the worker files when the clip
+succeeds is written later than the capture, so it is date-only (see
+[Task birth and close minutes](task-instants.md#witness-rule)).
 
 **`done.jsonl` record:**
 

@@ -2715,6 +2715,7 @@ mod tests {
             observations: PlanDependencyObservations::default(),
             meeting_birth: None,
             book_birth: None,
+            birth_minute: None,
         }
     }
 
@@ -3221,6 +3222,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: None,
+                birth_minute: None,
             },
             1,
             None,
@@ -3353,6 +3355,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: None,
+                birth_minute: None,
             },
             &[],
             &members,

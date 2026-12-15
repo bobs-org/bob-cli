@@ -540,6 +540,9 @@ fn plan_classic_promotion(
         reading_type: &reading,
         created_date: &created_date,
         created_timestamp: &created_timestamp,
+        // Promotion rebuilds a classic reading task's book from its old
+        // `created`: a reconstruction, never a witnessed birth.
+        birth_minute: None,
         ancestor_blocked,
         terminal,
         effective_outline: &effective,
@@ -1041,6 +1044,11 @@ fn plan_reconciliation(
         });
     let created_date = existing_owner_created_date(&existing)
         .unwrap_or_else(|| input.planned_date.to_string());
+    // An untouched overwrite regenerates the first chapter with the
+    // minute it was born with: carried, never this run's clock.
+    let carried_minute = chapters.first().and_then(|chapter| {
+        first_chapter_birth_minute(&chapter.task_line, &created_date)
+    });
     let parent_route = existing_parent_route(&parsed_existing)
         .unwrap_or_else(|| route_for_path(&input.task.path));
     let reading =
@@ -1082,6 +1090,7 @@ fn plan_reconciliation(
             &chapters_path,
             &created_timestamp,
             &created_date,
+            carried_minute,
             &parent_route,
             &reading,
             outline_diff,
@@ -1523,6 +1532,22 @@ fn classify_protected(
     None
 }
 
+/// The first chapter's valid birth minute when it falls on
+/// `expected_created`: the companion `bob ref create` stamps at birth.
+/// Anything else (no companion, duplicated, misplaced, invalid, or on
+/// another day) is `None`, so the line reads as authored work.
+fn first_chapter_birth_minute(
+    task_line: &str,
+    expected_created: &str,
+) -> Option<chrono::NaiveDateTime> {
+    let minute = crate::native::task_instants::task_instants(task_line)
+        .created?
+        .minute?;
+    let want =
+        NaiveDate::parse_from_str(expected_created.trim(), "%Y-%m-%d").ok()?;
+    (minute.date() == want).then_some(minute)
+}
+
 fn has_custom_fields(
     task_line: &str,
     expected_reading: &str,
@@ -1532,11 +1557,23 @@ fn has_custom_fields(
 ) -> bool {
     let mut seen_type = false;
     let mut seen_created = false;
+    let mut seen_created_at = false;
     let mut seen_id = false;
     let mut seen_depends = false;
+    // The first chapter is born with a `created_at`; exactly one valid
+    // companion on its `created` date is generated, not authored.
+    let birth_minute = expected_created
+        .and_then(|want| first_chapter_birth_minute(task_line, want));
     for field in all_inline_fields(task_line) {
         let key = field.key.to_ascii_lowercase();
         match key.as_str() {
+            "created_at"
+                if field.key == "created_at"
+                    && birth_minute.is_some()
+                    && !seen_created_at =>
+            {
+                seen_created_at = true;
+            }
             "type" => {
                 seen_type = true;
                 if field.value.trim() != expected_reading {
@@ -2111,6 +2148,7 @@ fn plan_untouched_reconciliation(
     chapters_path: &Path,
     created_timestamp: &str,
     created_date: &str,
+    carried_minute: Option<chrono::NaiveDateTime>,
     parent_route: &str,
     reading: &str,
     outline_diff: Vec<String>,
@@ -2126,6 +2164,9 @@ fn plan_untouched_reconciliation(
         reading_type: reading,
         created_date,
         created_timestamp,
+        // Only the first chapter is spliced back with it; the owner line
+        // is kept byte for byte.
+        birth_minute: carried_minute,
         ancestor_blocked,
         terminal,
         effective_outline: effective,
@@ -4331,6 +4372,7 @@ mod tests {
                 prefer: None,
                 ignore_unannotated_sidecar: false,
                 book_birth: Some(BookBirthRequest::WholeBook),
+                birth_minute: None,
             },
         )
         .unwrap_or_else(|error| panic!("file reference: {error}"));
@@ -4423,6 +4465,7 @@ mod tests {
             reading_type: "READ",
             created_date: "2026-01-01",
             created_timestamp: "2026-01-01T10:00:00-0500",
+            birth_minute: None,
             ancestor_blocked: false,
             terminal: false,
             effective_outline: &outline,
@@ -4548,6 +4591,7 @@ mod tests {
             reading_type: "READ",
             created_date: "2026-01-01",
             created_timestamp: "2026-01-01T10:00:00-0500",
+            birth_minute: None,
             ancestor_blocked: false,
             terminal: false,
             effective_outline: &empty_outline,
@@ -4621,6 +4665,195 @@ mod tests {
         assert!(issues.is_empty(), "{issues:?}");
     }
 
+    const CHAPTER_ONE_MINUTE: &str = "[created_at:: 2026-01-01T09:30]";
+
+    /// Rewrite each `book_ideas.md` line `edit` returns `Some` for.
+    fn edit_project_lines(
+        config: &Config,
+        edit: impl Fn(&str) -> Option<String>,
+    ) -> String {
+        let path = config.bob_dir.join("book_ideas.md");
+        let project = fs::read_to_string(&path).unwrap();
+        let edited: String = project
+            .split_inclusive('\n')
+            .map(|line| {
+                let logical = line.trim_end_matches('\n');
+                match edit(logical) {
+                    Some(replacement) => format!("{replacement}\n"),
+                    None => line.to_string(),
+                }
+            })
+            .collect();
+        write(&path, &edited);
+        edited
+    }
+
+    /// A book `bob ref create` stamped at birth: the owner and the first
+    /// chapter carry the birth minute.
+    fn stamp_born_book(config: &Config) -> String {
+        let minute = chrono::NaiveDateTime::parse_from_str(
+            "2026-01-01 09:30:12",
+            "%Y-%m-%d %H:%M:%S",
+        )
+        .unwrap();
+        edit_project_lines(config, |line| {
+            (line.ends_with(" ^prj") || line.ends_with(" ^ch-01")).then(|| {
+                crate::native::task_instants::stamp_birth(line, Some(minute))
+            })
+        })
+    }
+
+    fn project_line<'a>(contents: &'a str, suffix: &str) -> &'a str {
+        contents
+            .lines()
+            .find(|line| line.ends_with(suffix))
+            .unwrap_or_else(|| panic!("no {suffix}:\n{contents}"))
+    }
+
+    #[test]
+    fn reconcile_untouched_carries_the_first_chapter_birth_minute() {
+        let (_temp, config) = temp_vault("reconcile-birth-minute");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let stamped = stamp_born_book(&config);
+        assert!(
+            project_line(&stamped, " ^ch-01").contains(&format!(
+                "{CHAPTER_ONE_MINUTE} [created::2026-01-01]"
+            )),
+            "{stamped}"
+        );
+
+        // An identical rerun regenerates chapter 1 with its carried
+        // minute, so the stamped project stays byte-identical.
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\n").expect("same"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        assert!(
+            overlay.postimages.get(Path::new("book_ideas.md")).is_none(),
+            "{:?}",
+            overlay.postimages.get(Path::new("book_ideas.md"))
+        );
+
+        // A changed outline regenerates the chapters: chapter 1 keeps the
+        // birth minute (not the overwrite's clock), later chapters get
+        // none, and the owner line stays byte for byte.
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("project replacement");
+        assert!(dest.contains("Chapter 3"), "{dest}");
+        assert_eq!(
+            project_line(dest, " ^prj"),
+            project_line(&stamped, " ^prj")
+        );
+        assert!(
+            project_line(dest, " ^ch-01").contains(&format!(
+                "{CHAPTER_ONE_MINUTE} [created::2026-01-01]"
+            )),
+            "{dest}"
+        );
+        assert_eq!(dest.matches("[created_at::").count(), 2, "{dest}");
+    }
+
+    #[test]
+    fn reconcile_legacy_unstamped_book_stays_date_only() {
+        let (_temp, config) = temp_vault("reconcile-birth-minute-legacy");
+        seed_settled(&config, "Chapter 1\nChapter 2\n");
+        let overlay = plan_reconcile_for(
+            &config,
+            BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                .expect("fresh"),
+        )
+        .expect("plan")
+        .expect("reconciliation overlay");
+        assert_eq!(overlay.mode, BookOverwriteMode::ReconcileUntouched);
+        let dest = overlay
+            .postimages
+            .get(Path::new("book_ideas.md"))
+            .expect("project replacement");
+        assert!(!dest.contains("created_at"), "{dest}");
+    }
+
+    #[test]
+    fn reconcile_authored_or_invalid_companions_protect() {
+        let cases: [(&str, fn(&str) -> Option<String>); 4] = [
+            // On a later chapter, which is born without `created`.
+            ("later", |line| {
+                line.ends_with(" ^ch-02").then(|| {
+                    line.replace(
+                        " ^ch-02",
+                        " [created_at:: 2026-01-01T09:30] ^ch-02",
+                    )
+                })
+            }),
+            // On chapter 1 but on another day than its `created`.
+            ("other-day", |line| {
+                line.ends_with(" ^ch-01").then(|| {
+                    line.replace(
+                        "[created::2026-01-01]",
+                        "[created_at:: 2026-01-02T09:30] [created::2026-01-01]",
+                    )
+                })
+            }),
+            // Duplicated on chapter 1.
+            ("duplicate", |line| {
+                line.ends_with(" ^ch-01").then(|| {
+                    line.replace(
+                        "[created::2026-01-01]",
+                        "[created_at:: 2026-01-01T09:30] [created_at:: 2026-01-01T09:30] [created::2026-01-01]",
+                    )
+                })
+            }),
+            // Malformed value on chapter 1.
+            ("malformed", |line| {
+                line.ends_with(" ^ch-01").then(|| {
+                    line.replace(
+                        "[created::2026-01-01]",
+                        "[created_at:: 2026-01-01 09:30] [created::2026-01-01]",
+                    )
+                })
+            }),
+        ];
+        for (tag, edit) in cases {
+            let (_temp, config) =
+                temp_vault(&format!("reconcile-birth-minute-{tag}"));
+            seed_settled(&config, "Chapter 1\nChapter 2\n");
+            let before = edit_project_lines(&config, edit);
+            assert!(before.contains("created_at"), "{tag}: {before}");
+            let overlay = plan_reconcile_for(
+                &config,
+                BookBirthRequest::authored("Chapter 1\nChapter 2\nChapter 3\n")
+                    .expect("fresh"),
+            )
+            .expect("plan")
+            .expect("reconciliation overlay");
+            assert_eq!(
+                overlay.mode,
+                BookOverwriteMode::ReconcileProtected,
+                "{tag}: {before}"
+            );
+            assert!(
+                overlay
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("custom fields")),
+                "{tag}: {:?}",
+                overlay.warnings
+            );
+        }
+    }
+
     #[test]
     fn reconcile_missing_bundle_preserves() {
         let (_temp, config) = temp_vault("reconcile-missing");
@@ -4639,6 +4872,7 @@ mod tests {
             reading_type: "READ",
             created_date: "2026-01-01",
             created_timestamp: "2026-01-01T10:00:00-0500",
+            birth_minute: None,
             ancestor_blocked: false,
             terminal: false,
             effective_outline: &outline,

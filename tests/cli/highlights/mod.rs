@@ -6,6 +6,7 @@ mod audible;
 pub(crate) mod audible_fake;
 mod audible_search;
 mod audiobook_create;
+mod birth_minutes;
 mod book_birth;
 mod book_state;
 mod books_outline;

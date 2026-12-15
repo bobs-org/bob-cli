@@ -570,6 +570,8 @@ fn plan_reread_collection(
         capture: super::recapture::CaptureOutcome::Reread(preflight),
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
+        // A reread files a new reading now: this run's one clock sample.
+        birth_minute: Some(crate::native::env::current_datetime()),
     };
     Ok(PreparedCollection {
         urls: urls.to_vec(),
@@ -665,6 +667,8 @@ fn plan_overwrite_collection(
         capture: super::recapture::CaptureOutcome::Overwrite(selection),
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
+        // An overwrite keeps its reading task: not a birth.
+        birth_minute: None,
     };
     let selected = options
         .overwrite()
@@ -938,6 +942,8 @@ fn options_without_parent_for_attach(
         capture: super::recapture::CaptureOutcome::Fresh,
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
+        // Attach files an earlier create's queued reading: not a birth.
+        birth_minute: None,
     })
 }
 
@@ -1004,6 +1010,9 @@ fn options_from_matches(
         capture: super::recapture::CaptureOutcome::Fresh,
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
+        // This run's one clock sample: the minute the collection's
+        // reading task is filed.
+        birth_minute: Some(crate::native::env::current_datetime()),
     })
 }
 
@@ -2002,6 +2011,7 @@ fn print_success(
         // Collections refuse the book flags in run_preflight, so this is
         // always None; threaded for uniformity with the other routes.
         options.book_birth.as_ref(),
+        options.birth_minute,
     )?;
     print_part_warnings(styler, parts);
     print_warnings(styler, &compose.warnings);
