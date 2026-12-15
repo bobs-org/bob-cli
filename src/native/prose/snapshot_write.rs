@@ -21,7 +21,11 @@ use super::{
     snapshots::{NoteScan, SnapshotMode, SnapshotVersion},
     vault,
 };
-use crate::native::{ob, style::Styler};
+use crate::native::{
+    kept_versions::{self, Layout},
+    ob,
+    style::Styler,
+};
 
 const COMMAND: &str = "bob prose snapshot";
 
@@ -209,7 +213,7 @@ impl ReadingReport {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum SyncState {
+pub(crate) enum SyncState {
     /// Nothing was published.
     None,
     Committed,
@@ -747,7 +751,7 @@ fn commit_message(note: &Path, ordinal: usize) -> String {
 }
 
 /// The vault's Git state, as far as a version cares.
-pub(super) struct VaultGit<'a> {
+pub(crate) struct VaultGit<'a> {
     bob_dir: &'a Path,
     child_env: ob::ChildEnv,
     root: Result<ob::VaultGitRoot, String>,
@@ -756,8 +760,18 @@ pub(super) struct VaultGit<'a> {
 
 impl<'a> VaultGit<'a> {
     /// Look at the vault, adding a warning that names each missing line.
-    pub(super) fn inspect(
+    pub(crate) fn inspect(
         bob_dir: &'a Path,
+        warnings: &mut Vec<String>,
+    ) -> Self {
+        Self::inspect_store(bob_dir, Layout::Prose, warnings)
+    }
+
+    /// [`Self::inspect`] for the store a version is published in: each
+    /// store has its own vault Git rules.
+    pub(crate) fn inspect_store(
+        bob_dir: &'a Path,
+        layout: Layout,
         warnings: &mut Vec<String>,
     ) -> Self {
         let child_env = ob::child_env();
@@ -765,7 +779,7 @@ impl<'a> VaultGit<'a> {
             .map_err(|error| format!("failed to run git rev-parse: {error}"));
         let mut missing_rules = false;
         if matches!(root, Ok(ob::VaultGitRoot::Root)) {
-            let missing = snapshots::missing_git_rules(bob_dir);
+            let missing = kept_versions::missing_git_rules(bob_dir, layout);
             missing_rules = !missing.is_empty();
             warnings.extend(missing);
         }
@@ -847,7 +861,7 @@ impl<'a> VaultGit<'a> {
     }
 
     /// Commit already-published snapshot files, unless vault sync is running.
-    pub(super) fn commit_paths(
+    pub(crate) fn commit_paths(
         &self,
         message: &str,
         paths: &[PathBuf],

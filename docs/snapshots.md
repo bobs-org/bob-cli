@@ -7,10 +7,11 @@ kind. `bob snapshots` reads that history: one list per **subject**, its kept
 **versions**, and the **reading copies** printed from them.
 
 This page grows with the epic. It covers eligibility, history, live drift, how a
-reading copy is printed from a kept version, and the read-only commands
-`bob snapshots list`, `show`, `diff`, and `check`. Keeping a version from the CLI is
-`bob prose snapshot` for prose notes today; the shared `bob snapshots keep` writer comes
-later.
+reading copy is printed from a kept version, the read-only commands
+`bob snapshots list`, `show`, `diff`, and `check`, and
+[recovering old reading copies](#recovering-old-reading-copies) from vault Git with
+`bob snapshots recover`. Keeping a version from the CLI is `bob prose snapshot` for
+prose notes today; the shared `bob snapshots keep` writer comes later.
 
 ## Subject, version, reading copy
 
@@ -185,8 +186,9 @@ album version prints the album, any of its track pages, or any of its records.
 | `bob snapshots show NOTE VERSION [-F PATH]` | Print one kept version's exact bytes.                                      |
 | `bob snapshots diff NOTE [FROM] [TO]`    | Compare two versions, or one with the live note, the way the kind reads best. |
 | `bob snapshots check`                    | Report damage, unattached versions, interrupted keeps, and missing Git rules. |
+| `bob snapshots recover NOTE [-w]`        | Keep old reading copies' text from exact vault Git matches; previews until `-w`. |
 
-Every command is read-only.
+Every command except `recover -w` is read-only.
 
 ```bash
 bob snapshots                                              # every subject with history
@@ -199,6 +201,8 @@ bob snapshots diff sase_blog_contents                      # latest version → 
 bob snapshots diff sase_blog_zettel v1 v3                  # record-level album changes
 bob snapshots diff sase_blog_zettel/tracks/section/close   # only what Close prints
 bob snapshots check -f json
+bob snapshots recover sase_blog_zettel                     # preview what vault Git holds
+bob snapshots recover sase_blog_zettel -w                  # keep it
 ```
 
 ### `show`
@@ -270,14 +274,70 @@ Each finding names its store (`prose snapshots` or `snapshots` in the human outp
 
 Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 
+### Recovering old reading copies
+
+A reading copy printed before its text was kept is a `text not kept` row. It still
+records the digest of the text it printed, so `bob snapshots recover NOTE` looks for
+bytes in vault Git history that give exactly that digest:
+
+- **A single note** (project, area, notebook, or ordinary note) needs one version of the
+  note, following renames, whose SHA-256 is the recorded digest.
+- **The album family** needs every file the reading's preserved source records. Each
+  album, track, and record print's `.bob/ref-sources/…/source.md` lists the album note
+  and every record under `bob-edition.sources[]`, each with its SHA-256. Recover first
+  checks that the list adds up to the printed `bob-album-edition-v1` digest. It then
+  finds each file in the history of the album note and its folder by its own SHA-256,
+  and recomputes the digest from the bytes it found.
+- **A prose note** recovers exactly as `bob prose snapshot -r` does (see
+  [Recovering old reading copies](prose.md#recovering-old-reading-copies)), into the
+  prose store, so a host on an older bob still sees the version.
+
+A miss skips that reading copy and says why. Recover never guesses, never reads live
+files, and never rebuilds text from a PDF:
+
+| Code                | Reason                                                                     |
+| ------------------- | -------------------------------------------------------------------------- |
+| `no-digest`         | The reading predates source catalogs and records no digest.               |
+| `not-in-git`        | No vault Git version of the note has the digest.                          |
+| `no-sources`        | An album-family reading names no preserved per-record list.               |
+| `sources-mismatch`  | The recorded list, or the bytes found, do not give the printed digest.    |
+| `members-not-found` | Some files are not in vault Git, for example `2 members not found in vault Git`. |
+| `no-vault-git`      | The vault is not its own Git repository, or its history can't be read.    |
+
+NOTE naming an album recovers every reading copy in the family. NOTE naming a track page
+or record recovers only that page's reading copies.
+
+Without `-w`, recover previews and writes nothing. With `-w`, each recovered version is
+published write-once like any other version. Readings that printed the same text share
+one version, captured at the earliest of their capture times, so every one of them joins
+it. The manifest records `recovered: <commit>`: the commit that holds the note's bytes,
+or for an album the newest commit that supplied one of its files. A recovered version
+keeps only the files the reading recorded. A single note keeps the note, and an album
+keeps its note and records, because embeds and a story note recorded no digest. All the
+new versions go into one vault Git commit, `snapshots: recover <stem> (N versions)`,
+through the same guard as every snapshot commit. A vault nested in another repository
+reads no history and commits nothing. A missing vault Git rule keeps the versions
+locally, names the line, and commits nothing. Running recover again is safe: a recovered
+reading is no longer `text not kept`.
+
+```text
+Would recover 2 versions · sase_blog_zettel.md
+  v1 · 51 records · ref/notes/sase_blog_zettel_261203.md · 8f9acc543
+  v5 · 74 records · sase_blog_zettel/tracks/section/close · ref/notes/sase_blog_zettel_section_close_261209.md · 6383f0509
+  Preview. Add -w to keep these versions.
+Not recoverable
+  ref/notes/sase_blog_261016.md · no recorded source digest
+```
+
 ### Exit codes
 
-| Command | 0                 | 1                    | 2                                                                                          |
-| ------- | ----------------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| `list`  | history listed    | —                    | unknown or refused NOTE, or a store could not be read                                      |
-| `show`  | bytes written     | —                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, or a file not kept       |
-| `diff`  | comparison printed | —                   | unknown or refused NOTE, unknown VERSION, damaged or unkept text, `--stdin` on an album, or usage error |
-| `check` | no findings       | at least one finding | usage error                                                                                |
+| Command   | 0                                                                              | 1                                                    | 2                                                                                                       |
+| --------- | ------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `list`    | history listed                                                                 | —                                                    | unknown or refused NOTE, or a store could not be read                                                   |
+| `show`    | bytes written                                                                  | —                                                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, or a file not kept                    |
+| `diff`    | comparison printed                                                             | —                                                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, `--stdin` on an album, or usage error |
+| `check`   | no findings                                                                    | at least one finding                                 | usage error                                                                                             |
+| `recover` | previewed, recovered, or nothing to recover; misses are reported, not failures | some versions were kept, then keeping another failed | unknown or refused NOTE, a busy store, unreadable history, or nothing kept before a failure             |
 
 ## JSON
 
@@ -352,6 +412,53 @@ Nothing is repaired. `bob ref doctor` reports the same problems as warnings.
 
 `bob snapshots check -f json` prints
 `{"schema_version": 1, "command": "snapshots.check", "ok": …, "findings": [{"store", "code", "path", "message"}]}`.
+
+`bob snapshots recover NOTE -f json`:
+
+```json
+{
+  "schema_version": 1,
+  "command": "snapshots.recover",
+  "written": true,
+  "note": "sase_blog_zettel/tracks/section/close.md",
+  "subject": "sase_blog_zettel.md",
+  "target": "sase_blog_zettel/tracks/section/close",
+  "kind": "album",
+  "recover": {
+    "matched": [
+      {
+        "reference": "ref/notes/sase_blog_zettel_section_close_261209.md",
+        "target": "sase_blog_zettel/tracks/section/close",
+        "digest": "d00d6f115909e58ebb93be4b1e32b0e78617cbf024203666ba7587e244b5a6c6",
+        "commit": "6383f0509594f9540eb3d158ec4290c02272c5c8",
+        "id": "2026-12-09_1834--d00d6f115909",
+        "ordinal": 5,
+        "captured": "2026-12-09T18:34:21+0000",
+        "created": true,
+        "store": "notes",
+        "measure": {"unit": "records", "value": 74}
+      }
+    ],
+    "unmatched": []
+  },
+  "sync": "committed",
+  "warnings": [],
+  "error": null
+}
+```
+
+- `matched[]` has one row per recovered reading copy; readings that share a version share
+  its `id`. `created` is whether this run published the version, and `store` is `prose`
+  for a prose note. `ordinal` is the version's place in the history once recovery
+  publishes it.
+- `unmatched[]` rows have `reference`, `target`, `digest` (when the reading recorded
+  one), `code` (see the table above), and `reason`.
+- `sync` is `none` (nothing published), `committed`, `pending` (a missing Git rule, a
+  running vault sync, or a Git error; see `warnings`), or `not_git`.
+- On a refusal, `recover` is empty and `error` has `code` (`note-not-found`,
+  `not-eligible`, `unreadable`, `history-unreadable`, `store-busy`, or `not-kept`),
+  `message`, and, for `not-eligible`, `kind`. When keeping fails partway, `error` names
+  the failure and the versions already kept stay in `matched` with `created: true`.
 
 ### `snapshot_diff_v1`
 

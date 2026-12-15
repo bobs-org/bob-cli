@@ -547,7 +547,9 @@ note's vault Git history (following renames), and matches SHA-256 exactly. Each 
 is archived at that reading copy's own time, with the git commit recorded on the
 manifest. There is no nearest guess: an unmatched copy is reported and left alone.
 Preview is the default; `-w` writes. Running it twice is safe. `-r` combines only with
-`-b`, `-f`, and `-w`.
+`-b`, `-f`, and `-w`. [`bob snapshots recover`](snapshots.md#recovering-old-reading-copies)
+runs this same recovery for a prose note and recovers every other eligible kind,
+including albums.
 
 ```bash
 bob prose snapshot sase_blog_contents -r

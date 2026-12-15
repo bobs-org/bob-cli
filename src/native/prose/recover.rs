@@ -8,14 +8,13 @@ use std::{
 
 use chrono::{DateTime, FixedOffset, NaiveDateTime};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use super::{
     outline, scan, snapshot_write,
     snapshots::{self, SnapshotMode, TextState},
     vault,
 };
-use crate::native::{ob, style::Styler};
+use crate::native::{snapshots::git_blobs, style::Styler};
 
 const COMMAND: &str = "bob prose snapshot";
 
@@ -46,23 +45,67 @@ struct RecoverReport {
     unmatched: Vec<Unmatched>,
 }
 
+/// One reading copy whose text a vault Git blob matched exactly.
 #[derive(Debug, Serialize)]
-struct Matched {
-    reference: String,
-    sha256: String,
-    commit: String,
-    id: String,
-    ordinal: usize,
-    created: bool,
-    words: usize,
+pub(crate) struct Matched {
+    pub(crate) reference: String,
+    pub(crate) sha256: String,
+    pub(crate) commit: String,
+    pub(crate) id: String,
+    pub(crate) ordinal: usize,
+    pub(crate) created: bool,
+    pub(crate) words: usize,
+    /// The recovered version's capture time: its earliest reading's.
+    #[serde(skip)]
+    pub(crate) captured: String,
 }
 
+/// One reading copy no vault Git blob matched, and why.
 #[derive(Debug, Serialize)]
-struct Unmatched {
-    reference: String,
+pub(crate) struct Unmatched {
+    pub(crate) reference: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    sha256: Option<String>,
-    reason: String,
+    pub(crate) sha256: Option<String>,
+    pub(crate) reason: String,
+    /// `no-digest`, `not-in-git`, or `no-vault-git`, for
+    /// `bob snapshots recover`.
+    #[serde(skip)]
+    pub(crate) code: &'static str,
+}
+
+/// A prose note's recovery, kept in the legacy prose store, as
+/// `bob snapshots recover` reports it.
+pub(crate) struct ProseRecovery {
+    pub(crate) written: bool,
+    pub(crate) matched: Vec<Matched>,
+    pub(crate) unmatched: Vec<Unmatched>,
+    pub(crate) sync: snapshot_write::SyncState,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Recover a prose note exactly as `bob prose snapshot -r` does, so every
+/// host, even one on an older bob, sees the versions.
+pub(crate) fn recover_prose(
+    bob_dir: &Path,
+    note: &str,
+    write: bool,
+) -> Result<ProseRecovery, super::plan::Refusal> {
+    let request = Request {
+        bob_dir,
+        note,
+        write,
+        json: true,
+    };
+    match recover(&request) {
+        Ok(report) => Ok(ProseRecovery {
+            written: report.written,
+            matched: report.recover.matched,
+            unmatched: report.recover.unmatched,
+            sync: report.sync,
+            warnings: report.warnings,
+        }),
+        Err(failure) => Err(failure.refusal),
+    }
 }
 
 struct Failure {
@@ -187,7 +230,7 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
         });
     }
 
-    let blobs = match note_blobs(request.bob_dir, &path) {
+    let blobs = match git_blobs::note_blobs(request.bob_dir, &path) {
         Ok(blobs) => blobs,
         Err(reason) => {
             drop(lock);
@@ -205,6 +248,7 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
                 reference: copy.path,
                 sha256: None,
                 reason: "no recorded source digest".to_string(),
+                code: "no-digest",
             }),
         }
     }
@@ -222,6 +266,7 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
                     reference: copy.path.clone(),
                     sha256: Some(hash.clone()),
                     reason: "no git blob matches".to_string(),
+                    code: "not-in-git",
                 });
             }
             continue;
@@ -231,7 +276,7 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
         let mut manifest = snapshots::new_manifest(
             &path,
             snapshots::note_created(&text),
-            captured,
+            captured.clone(),
             None,
             words,
             snapshots::host_name(),
@@ -265,6 +310,7 @@ fn recover(request: &Request<'_>) -> Result<Report, Failure> {
                 ordinal: 0,
                 created,
                 words,
+                captured: captured.clone(),
             });
         }
     }
@@ -333,6 +379,7 @@ fn unmatched_all(
                     reference: copy.path.clone(),
                     sha256: copy.sha256.clone(),
                     reason: reason.to_string(),
+                    code: "no-vault-git",
                 })
                 .collect(),
         },
@@ -340,83 +387,6 @@ fn unmatched_all(
         warnings,
         error: None,
     }
-}
-
-struct GitBlob {
-    commit: String,
-    bytes: Vec<u8>,
-}
-
-fn note_blobs(
-    bob_dir: &Path,
-    note: &Path,
-) -> Result<BTreeMap<String, GitBlob>, String> {
-    let child_env = ob::child_env();
-    match ob::detect_git_worktree(bob_dir, &child_env) {
-        Ok(true) => {}
-        Ok(false) => return Err("vault is not a git repository".to_string()),
-        Err(error) => return Err(error),
-    }
-    let shown = note.to_string_lossy().replace('\\', "/");
-    let mut command = ob::git_command_literal(bob_dir, &child_env);
-    command.args([
-        "log",
-        "--follow",
-        "--pretty=format:%H",
-        "--name-only",
-        "--",
-        &shown,
-    ]);
-    let output = command
-        .output()
-        .map_err(|error| format!("could not run git log: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("git log --follow failed: {}", stderr.trim()));
-    }
-    let records = parse_follow_log(&String::from_utf8_lossy(&output.stdout));
-    let mut blobs = BTreeMap::new();
-    for (commit, path) in records {
-        let Some(bytes) = blob_at(bob_dir, &child_env, &commit, &path) else {
-            continue;
-        };
-        let hash = hex::encode(Sha256::digest(&bytes));
-        blobs.entry(hash).or_insert(GitBlob { commit, bytes });
-    }
-    Ok(blobs)
-}
-
-fn parse_follow_log(text: &str) -> Vec<(String, String)> {
-    let mut records = Vec::new();
-    let mut commit = None;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if line.len() == 40 && line.bytes().all(|byte| byte.is_ascii_hexdigit())
-        {
-            commit = Some(line.to_string());
-            continue;
-        }
-        if let Some(hash) = commit.take() {
-            records.push((hash, line.to_string()));
-        }
-    }
-    records
-}
-
-fn blob_at(
-    bob_dir: &Path,
-    child_env: &ob::ChildEnv,
-    commit: &str,
-    path: &str,
-) -> Option<Vec<u8>> {
-    let spec = format!("{commit}:{path}");
-    let mut command = ob::git_command_literal(bob_dir, child_env);
-    command.args(["cat-file", "blob", &spec]);
-    let output = command.output().ok()?;
-    output.status.success().then_some(output.stdout)
 }
 
 fn earliest_captured(group: &[snapshots::RecoverableCopy]) -> String {
@@ -427,7 +397,9 @@ fn earliest_captured(group: &[snapshots::RecoverableCopy]) -> String {
         .unwrap_or_else(snapshots::captured_now)
 }
 
-fn snapshot_captured(raw: &str) -> String {
+/// A reading's capture stamp as a recovered version's `captured`: to the
+/// second with its own offset, or unchanged when it can't be read.
+pub(crate) fn snapshot_captured(raw: &str) -> String {
     DateTime::parse_from_rfc3339(raw)
         .ok()
         .or_else(|| DateTime::parse_from_str(raw, "%Y-%m-%dT%H:%M:%S%z").ok())
@@ -555,35 +527,5 @@ fn print_human(report: &Report, styler: &Styler) {
     let warning = Styler::detect_stderr().warning_prefix();
     for message in &report.warnings {
         eprintln!("{warning}: {message}");
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::parse_follow_log;
-
-    #[test]
-    fn follow_log_pairs_commit_and_path() {
-        let text = "\
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-
-post.md
-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
-
-old/post.md
-";
-        assert_eq!(
-            parse_follow_log(text),
-            vec![
-                (
-                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_string(),
-                    "post.md".to_string()
-                ),
-                (
-                    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".to_string(),
-                    "old/post.md".to_string()
-                ),
-            ]
-        );
     }
 }

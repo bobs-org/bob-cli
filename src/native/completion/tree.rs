@@ -269,6 +269,9 @@ impl NativeCommand {
             NativeCommand::SnapshotsList => {
                 crate::native::snapshots::build_cli_list()
             }
+            NativeCommand::SnapshotsRecover => {
+                crate::native::snapshots::build_cli_recover()
+            }
             NativeCommand::SnapshotsShow => {
                 crate::native::snapshots::build_cli_show()
             }

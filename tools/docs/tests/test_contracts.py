@@ -10,7 +10,7 @@ from bob_docs.gen_contracts import check_or_generate, generate_contracts
 from bob_docs.yaml_tools import dump_yaml, load_yaml
 
 ROOT = Path(__file__).resolve().parents[3]
-README_TABLE_SHA256 = "423643a61ccdf4ffb44ab42e7ad7136100a36ce3a3e126601145801be3ca2761"
+README_TABLE_SHA256 = "9a5583032031e3606726a9cffbefb18d82dcaff35dbdbe6f7d836d9339c3a66f"
 
 
 def _generated_region(text: str, name: str) -> str:

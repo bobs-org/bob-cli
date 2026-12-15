@@ -347,6 +347,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::VaultNote,
     },
     Entry {
+        path: &["snapshots", "recover"],
+        arg: "note",
+        kind: Kind::VaultNote,
+    },
+    Entry {
         path: &["snapshots", "show"],
         arg: "file",
         kind: Kind::VaultNote,

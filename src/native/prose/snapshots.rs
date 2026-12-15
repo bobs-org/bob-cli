@@ -849,11 +849,6 @@ pub(crate) fn unresolved(
     result
 }
 
-/// The prose store's missing vault Git rules, each naming the exact line.
-pub(crate) fn missing_git_rules(bob_dir: &Path) -> Vec<String> {
-    kept_versions::missing_git_rules(bob_dir, Layout::Prose)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -16,7 +16,7 @@ mod marker;
 mod outline;
 mod plan;
 mod post_outline;
-mod recover;
+pub(crate) mod recover;
 #[allow(dead_code)] // The extract and inline planners consume link relocation.
 mod relocate;
 mod render;
@@ -27,7 +27,7 @@ mod sections;
 mod snapshot_write;
 pub(crate) mod snapshots;
 
-pub(crate) use snapshot_write::archive_reference_text;
+pub(crate) use snapshot_write::{archive_reference_text, SyncState, VaultGit};
 mod summary;
 mod vault;
 mod verify;

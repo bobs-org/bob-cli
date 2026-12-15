@@ -36,6 +36,10 @@ pub(crate) struct ReadingCopy {
     /// The reference note's `ref_type:`; `notes` marks a print of a vault
     /// note, including the ones made before source catalogs existed.
     pub(crate) ref_type: Option<String>,
+    /// The preserved Markdown the print rendered (`source.md` in the
+    /// reference source store), vault-relative, when the reference points
+    /// to one.
+    pub(crate) source_markdown: Option<String>,
 }
 
 impl ReadingCopy {
@@ -198,6 +202,12 @@ pub(crate) fn scan(bob_dir: &Path) -> Vec<ReadingCopy> {
     readings
 }
 
+/// The reading copy one reference note describes, or `None` when it was not
+/// printed from a vault note. `path` is the reference note's full path.
+pub(crate) fn read_one(bob_dir: &Path, path: &Path) -> Option<ReadingCopy> {
+    read_reading_copy(bob_dir, path)
+}
+
 /// The reading copy a reference note describes, or `None` when the note was
 /// not printed from a vault note.
 fn read_reading_copy(bob_dir: &Path, path: &Path) -> Option<ReadingCopy> {
@@ -209,14 +219,13 @@ fn read_reading_copy(bob_dir: &Path, path: &Path) -> Option<ReadingCopy> {
     }
     let front = parse_frontmatter(&header)?;
     let note_from_front = mapping_text(&front, "source_note");
-    let pointer = mapping_text(&front, "source_markdown");
+    let pointer = mapping_text(&front, "source_markdown").filter(|pointer| {
+        pointer.starts_with(SOURCE_STORE_ROOT) && !pointer.contains("..")
+    });
     let created = mapping_text(&front, "created")
         .or_else(|| mapping_text(&front, "captured"));
     let catalog = pointer
         .as_deref()
-        .filter(|pointer| {
-            pointer.starts_with(SOURCE_STORE_ROOT) && !pointer.contains("..")
-        })
         .and_then(|pointer| {
             read_catalog(&bob_dir.join(pointer).with_file_name("code.json"))
         })
@@ -257,6 +266,7 @@ fn read_reading_copy(bob_dir: &Path, path: &Path) -> Option<ReadingCopy> {
         options,
         ref_type: mapping_text(&front, "ref_type")
             .map(|value| value.trim().to_string()),
+        source_markdown: pointer,
     })
 }
 
