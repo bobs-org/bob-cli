@@ -286,6 +286,7 @@ newest minute first, with rows that carry no minute after the timed ones.
 | --- | --- | --- |
 | Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (child bullets and req seeds), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
+| Requirement heads added after the owner's creation session: Obsidian `o` / `O` req scaffolds and the `- [` assist | yes — the scaffold flush's clock, through the [req write gate](#write-gate) | — |
 | Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), task merge retirement, mail close | — | yes, iff the close date equals the wall-clock date |
 | `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
 | Reconstructions: gmail/gcal sync, born-done and past-day event closes, the tasks a past Pomodoro recording completes (it closes an earlier session), reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
@@ -418,8 +419,9 @@ matches. Notes under a stamped req still gate against the owner task's
   line is gated, and every later byte is kept. Writers never string-append
   the field.
 
-No writer emits a req `created_at` yet. The Obsidian date marks render the
-field before any writer does; writers append their rows to the
+The Obsidian `o` / `O` req scaffolds and the `- [` assist are the first
+writers ([Rollout](#rollout)). The Obsidian date marks rendered the field
+before any writer emitted it; writers append their rows to the
 [witness table](#witness-rule) as they ship. The req vectors live in
 `tests/fixtures/req_instants/` ([Vectors](#vectors)).
 
@@ -533,6 +535,18 @@ Writers that emit companions:
   The `O` line and the snippet are fixed templates in canonical order;
   promote, Task Split, and project seed check or place through the
   resolver.
+- bob-plugins requirement writers (a req's `created_at`): the Task Status
+  Cycler's `o` / `O` req scaffolds and the `- [` typing assist. When the
+  scaffold flushes (leaving insert, blur, or a leaf switch), each new req
+  head it wrote is gated once with one flush minute through the
+  bob-ledger-tools `api.reqInstants` v1 `gate`; children written under a
+  new head stay plain. The Obsidian creation session is the unbroken `O`,
+  `Ctrl+[`, `o` chain on the new task: it ends on blur, a leaf or file
+  switch, leaving the task block, any other cycler command or open-line
+  gesture, or two idle minutes. Without bob-ledger-tools no req is
+  stamped, unlike notes, because a client that cannot validate the field
+  never writes it. See
+  [Task Status Cycler](reference/plugins/task-status-cycler.md#o-and-o-continuation).
 - bob-plugins local close writers (`closed_at`): the cycler's local
   status write (the fallback when Obsidian Tasks cannot run its command,
   which also serves counted ranges), transcluded closes, and

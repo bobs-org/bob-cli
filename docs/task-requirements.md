@@ -640,8 +640,8 @@ as one undo step; a refusal writes nothing and shows its copy:
 
 `o` on the owner task's headline opens a new req at the end of the reqs zone.
 On a task's first req it runs the first-req scoop in the same undo step. `O`
-continues reqs only from a req line.
-| Typing `- [` then space | Expands to `- [ ] ` on any list-item start (autopair on or off, Vim insert included); a `]` typed right after the expansion is absorbed, and so is a space typed right after that `]`; Backspace right after a bullet-start `[ ] ` removes the whole marker; one Undo returns the plain-space bytes |
+continues reqs only from a req line. A req it writes on an existing task gets its [birth minute](task-instants.md#write-gate) when you leave insert; reqs written in the new task's `O`, `Ctrl+[`, `o` creation session stay plain.
+| Typing `- [` then space | Expands to `- [ ] ` on any list-item start (autopair on or off, Vim insert included); a `]` typed right after the expansion is absorbed, and so is a space typed right after that `]`; Backspace right after a bullet-start `[ ] ` removes the whole marker; one Undo returns the plain-space bytes; the typed req takes its birth minute like an `o` req |
 
 A line that changed under an open prompt refuses with `The line changed —
 try again`. In Obsidian, Ctrl+Shift+T on a requirement carries it now through
