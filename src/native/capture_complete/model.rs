@@ -1057,6 +1057,34 @@ pub(super) struct DirectiveCandidate {
     pub(super) continuation: Option<CandidateContinuation>,
 }
 
+/// One row of the `task_tag` completion context: the TAGS menu. Rows come
+/// from the task-tag catalog only, never the vault. `replacement` is the
+/// whole `%o:<name>` token (empty on a disabled row, which keeps its
+/// `disabled_reason`), and `cursor_after` lands at its end.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TaskTagCandidate {
+    /// Canonical Obsidian spelling, `#` included (`#agent`).
+    pub(super) tag: String,
+    /// Canonical name, without `#`; the spelling Bob writes.
+    pub(super) name: String,
+    /// One-line row summary: "Tag this task #agent".
+    pub(super) summary: String,
+    /// The catalog entry's one-line description.
+    pub(super) description: String,
+    /// `builtin` or `config`.
+    pub(super) origin: &'static str,
+    /// The letter this tag claims for instant expansion, if any.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) accelerator: Option<String>,
+    /// Draft hue; absent paints the muted tag ink.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) hue: Option<crate::native::pomodoro_homes::Hue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) disabled_reason: Option<String>,
+    pub(super) replacement: String,
+    pub(super) cursor_after: usize,
+}
+
 /// A valid same-day snooze time. `replacement` is the full `%zHHMM` token
 /// to insert; `label` explains its source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1284,6 +1312,7 @@ pub(super) enum Candidates {
     TaskType(Vec<TaskTypeCandidate>),
     Directive(Vec<DirectiveCandidate>),
     Snooze(Vec<SnoozeCandidate>),
+    TaskTag(Vec<TaskTagCandidate>),
     WikilinkNote(Vec<WikilinkNoteCandidate>),
     WikilinkHeading(Vec<WikilinkHeadingCandidate>),
     WikilinkBlock(Vec<WikilinkBlockCandidate>),
@@ -1375,6 +1404,7 @@ impl Candidates {
             Self::TaskType(items) => items.len(),
             Self::Directive(items) => items.len(),
             Self::Snooze(items) => items.len(),
+            Self::TaskTag(items) => items.len(),
             Self::WikilinkNote(items) => items.len(),
             Self::WikilinkHeading(items) => items.len(),
             Self::WikilinkBlock(items) => items.len(),

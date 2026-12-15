@@ -726,6 +726,16 @@ pub(super) fn candidate_lines(
                 )
             })
             .collect(),
+        Candidates::TaskTag(items) => items
+            .iter()
+            .map(|item| {
+                let detail = item
+                    .disabled_reason
+                    .as_deref()
+                    .unwrap_or(item.description.as_str());
+                (item.tag.clone(), format!("{} · {detail}", item.summary))
+            })
+            .collect(),
         Candidates::PomodoroName(items) => items
             .iter()
             .map(|item| {
@@ -939,6 +949,7 @@ pub(super) fn context_label(context: CompletionContext) -> &'static str {
         CompletionContext::PomodoroMergeDest => "pomodoro_merge_dest",
         CompletionContext::TaskType => "task_type",
         CompletionContext::Directive => "directive",
+        CompletionContext::TaskTag => "task_tag",
         CompletionContext::WikilinkNote => "wikilink_note",
         CompletionContext::WikilinkHeading => "wikilink_heading",
         CompletionContext::WikilinkBlock => "wikilink_block",

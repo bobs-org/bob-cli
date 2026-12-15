@@ -172,10 +172,9 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         Some(json["replacement"]["start"].as_u64().unwrap() + 3),
         "tag: {tag}"
     );
-    assert!(
-        tag.get("continuation").is_none() || tag["continuation"].is_null(),
-        "tag: {tag}"
-    );
+    // Accepting the Tag row chains into the TAGS menu at the new cursor.
+    assert_eq!(tag["continuation"]["cursor"], tag["cursor_after"], "{tag}");
+    assert_eq!(tag["continuation"]["next_missing_field"], false, "{tag}");
 }
 
 #[test]
@@ -237,67 +236,225 @@ fn new_task_bare_percent_enables_task_directive_rows() {
 }
 
 #[test]
-fn tag_query_and_disabled_rows_cover_refusals_and_accept() {
-    let temp = TempDir::new("bob-cli-capture-complete-tag-row");
+fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
+    let temp = TempDir::new("bob-cli-capture-complete-tags-menu");
     let vault = temp.path().join("vault");
     write_task_target(&vault);
     let config = vault.join("completion-config.yml");
     write_priority_config(&config);
+    let names = |json: &serde_json::Value| {
+        json["candidates"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
 
-    // Query `o` on a new task offers the one enabled Tag row.
-    let raw = "Walk the dog %o";
-    let json = complete_json(&vault, &config, raw, raw.len());
-    assert_eq!(json["schema_version"], 1);
-    let rows = json["candidates"].as_array().expect("rows");
-    assert_eq!(rows.len(), 1);
-    let row = &rows[0];
-    assert_eq!(row["token"], "%o");
-    assert_eq!(row["group"], "task");
-    assert_eq!(row["kind"], "task_tag");
-    assert!(row.get("disabled_reason").is_none(), "{row}");
-    assert_eq!(row["replacement"], "%o:");
-    assert_eq!(row["cursor_after"], "Walk the dog %o:".len());
-    assert!(
-        row.get("continuation").is_none() || row["continuation"].is_null(),
-        "{row}"
-    );
-
-    // `%o:` and a partial name offer no rows yet.
-    for raw in ["Walk the dog %o:", "Walk the dog %o:of"] {
+    // `%o`, `%o:`, and the `%o;` typo open the TAGS menu in catalog order
+    // with nothing selected; each row replaces the whole token.
+    for raw in ["Walk the dog %o", "Walk the dog %o:", "Walk the dog %o;"] {
         let json = complete_json(&vault, &config, raw, raw.len());
-        assert_eq!(json["context"], "directive", "{raw}: {json}");
-        assert_eq!(json["candidates"], serde_json::json!([]), "{raw}");
+        assert_eq!(json["schema_version"], 1, "{raw}");
+        assert_eq!(json["context"], "task_tag", "{raw}: {json}");
+        assert_eq!(json["initial_selection"], "none", "{raw}");
+        assert_eq!(json["query"], "", "{raw}");
+        assert_eq!(json["replacement"]["start"], 13, "{raw}");
+        assert_eq!(json["replacement"]["end"], raw.len(), "{raw}");
+        assert_eq!(
+            names(&json),
+            ["agent", "agent_plan", "agent_research", "off", "on", "hide"],
+            "{raw}"
+        );
+    }
+    let json = complete_json(&vault, &config, "Walk the dog %o", 15);
+    let agent = &json["candidates"][0];
+    assert_eq!(
+        agent,
+        &serde_json::json!({
+            "tag": "#agent",
+            "name": "agent",
+            "summary": "Tag this task #agent",
+            "description": "Ask Bob to hand this task to a SASE agent",
+            "origin": "builtin",
+            "accelerator": "a",
+            "hue": "violet",
+            "replacement": "%o:agent",
+            "cursor_after": "Walk the dog %o:agent".len(),
+        })
+    );
+    // `#off` and `#hide` paint the muted tag ink: no hue on the wire.
+    let off = &json["candidates"][3];
+    assert_eq!(off["tag"], "#off");
+    assert!(off.get("hue").is_none(), "{off}");
+    assert!(off.get("accelerator").is_none(), "{off}");
+
+    // A typed query ranks accelerator, exact, prefix, segment, substring,
+    // and preselects the best row.
+    let raw = "Walk the dog %o:a";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(names(&json), ["agent", "agent_plan", "agent_research"]);
+    assert!(json.get("initial_selection").is_none(), "{json}");
+    assert_eq!(json["query"], "a");
+    let raw = "Walk the dog %o:res";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(names(&json), ["agent_research"]);
+    assert_eq!(json["candidates"][0]["replacement"], "%o:agent_research");
+
+    // An exact complete tag at the token end selects nothing, so Return
+    // submits, even when it prefixes longer names.
+    for raw in ["Walk the dog %o:on", "Walk the dog %o:agent"] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert_eq!(json["initial_selection"], "none", "{raw}: {json}");
     }
 
-    // Existing-task item disables the Tag row with the shape copy.
-    let eraw = "@jobs:later %o";
-    let existing = complete_json(&vault, &config, eraw, eraw.len());
-    let erows = existing["candidates"].as_array().expect("rows");
-    let erow = erows.iter().find(|r| r["token"] == "%o").expect("%o row");
-    let reason = erow["disabled_reason"].as_str().unwrap_or("");
-    assert!(
-        reason.contains("existing task") && reason.contains("%o:"),
-        "{erow}"
+    // Disabled rows stay visible with the resolver's reason.
+    let raw = "Walk the dog %o:off %o:";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    let rows = json["candidates"].as_array().expect("rows");
+    let reason = |name: &str| {
+        rows.iter()
+            .find(|row| row["name"] == name)
+            .and_then(|row| row["disabled_reason"].as_str())
+            .map(str::to_string)
+    };
+    assert_eq!(
+        reason("on").as_deref(),
+        Some("`%o:on` and `%o:off` are both clock tags — keep one")
+    );
+    assert!(reason("off").is_some_and(|reason| reason.contains("(%o:off)")));
+    assert_eq!(reason("hide"), None);
+    let on = rows.iter().find(|row| row["name"] == "on").unwrap();
+    assert_eq!(on["replacement"], "", "{on}");
+
+    let raw = "Walk the dog #on %o:";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    let off = &json["candidates"][3];
+    assert_eq!(
+        off["disabled_reason"],
+        "`%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one"
     );
 
-    // Several distinct tags compose, so a tagged line keeps the row open.
-    let tagged = "Walk %o:off %o";
-    let value = complete_json(&vault, &config, tagged, tagged.len());
-    let row = &value["candidates"][0];
-    assert!(row.get("disabled_reason").is_none(), "{row}");
+    // Existing-task items refuse every tag with the shape copy.
+    let raw = "@jobs:later %o:";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    let rows = json["candidates"].as_array().expect("rows");
+    assert_eq!(rows.len(), 6);
+    assert!(rows.iter().all(|row| row["disabled_reason"]
+        .as_str()
+        .is_some_and(
+            |reason| reason.contains("this item edits an existing task")
+        )));
+    assert_eq!(json["initial_selection"], "none", "{json}");
 
-    // Leading-edge `%o` on a multibyte draft inserts `%o:` with no
-    // trailing space and a UTF-8-safe cursor.
-    let multi = "%o é Fix sink";
-    let value = complete_json(&vault, &config, multi, 2);
-    let mrow = value["candidates"]
+    // Malformed spellings keep the directive menu's teaching row.
+    let raw = "Walk the dog %oagent";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(json["context"], "directive");
+    assert_eq!(
+        json["candidates"][0]["disabled_reason"],
+        "`%oagent` is invalid: write `%o:agent`"
+    );
+
+    // Leading-edge `%o:` on a multibyte draft keeps UTF-8-safe offsets and
+    // adds no trailing space.
+    let multi = "%o: é Fix sink";
+    let value = complete_json(&vault, &config, multi, 3);
+    assert_eq!(value["context"], "task_tag", "{value}");
+    let hide = value["candidates"]
         .as_array()
         .expect("rows")
         .iter()
-        .find(|r| r["token"] == "%o")
-        .expect("%o row")
+        .find(|r| r["name"] == "hide")
+        .expect("hide row")
         .clone();
-    assert!(mrow.get("disabled_reason").is_none(), "{mrow}");
-    assert_eq!(mrow["replacement"], "%o:", "{mrow}");
-    assert_eq!(mrow["cursor_after"], 3, "{mrow}");
+    assert_eq!(hide["replacement"], "%o:hide", "{hide}");
+    assert_eq!(hide["cursor_after"], 7, "{hide}");
+}
+
+#[test]
+fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
+    let temp = TempDir::new("bob-cli-capture-complete-tags-agent");
+    let vault = temp.path().join("vault");
+    write_task_target(&vault);
+    let config = vault.join("completion-config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    let raw = "Walk the dog %o:";
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-c")
+        .arg(raw.len().to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", "2026-11-30 12:00:00")
+        .env("BOB_TEST_AGENT_NAME", "tester")
+        .output()
+        .expect("run agent TAGS completion");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("completion JSON");
+    let rows = json["candidates"].as_array().expect("rows");
+    for row in &rows[..3] {
+        assert_eq!(
+            row["disabled_reason"],
+            format!(
+                "agents cannot request agents — ask Bryan to add `{}`",
+                row["tag"].as_str().unwrap()
+            ),
+            "{row}"
+        );
+    }
+    assert!(rows[3..]
+        .iter()
+        .all(|row| row.get("disabled_reason").is_none()));
+    // Without a signer the same rows are enabled.
+    let unsigned = complete_json(&vault, &config, raw, raw.len());
+    assert!(unsigned["candidates"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .all(|row| row.get("disabled_reason").is_none()));
+}
+
+#[test]
+fn tags_shell_group_completes_whole_tag_tokens() {
+    let temp = TempDir::new("bob-cli-capture-complete-tags-shell");
+    let vault = temp.path().join("vault");
+    write_task_target(&vault);
+    let config = vault.join("completion-config.yml");
+    write_priority_config(&config);
+    let shell = bob_completion_command()
+        .arg("__complete")
+        .arg("zsh")
+        .arg("--protocol")
+        .arg("1")
+        .arg("--")
+        .arg("bob")
+        .arg("capture")
+        .arg("Fix")
+        .arg("sink")
+        .arg("%o:a")
+        .env("BOB_DIR", &vault)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_NOW", "2026-11-30 12:00:00")
+        .output()
+        .expect("run TAGS shell completion");
+    assert_success(&shell);
+    let out = stdout(&shell);
+    let tokens = out
+        .lines()
+        .filter(|line| !line.starts_with('!'))
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert!(fields.contains(&"tags"), "{line}");
+            assert!(!fields.contains(&"nospace"), "{line}");
+            fields[0].to_string()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(tokens, ["%o:agent", "%o:agent_plan", "%o:agent_research"]);
 }

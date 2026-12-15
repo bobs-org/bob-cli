@@ -291,8 +291,16 @@ never inserts it. The response includes the subject's \
 A bare `%` opens the `directive` context with Bob-authored Clip, Pomodoro \
 note, and Template rows; bare-URL items also offer Listen. On a task item, \
 the Fresh, Schedule, Snooze, Priority, and Tag rows follow; the Tag row \
-(kind `task_tag`) inserts `%o:` with the cursor at its end, and `%o:` itself \
-offers no rows yet, so type the full tag name. A typed letter \
+(kind `task_tag`) inserts `%o:` with the cursor at its end and a \
+`continuation` there. `%o`, `%o:`, `%o:<partial>`, and the `%o;` typo open \
+the `task_tag` context (the TAGS menu): one row per listed catalog tag with \
+`tag`, `name`, `summary`, `description`, `origin`, optional `accelerator` \
+and `hue`, `replacement` (the whole `%o:<tag>` token), and `cursor_after`. \
+An empty query lists the catalog in order with no row preselected; a typed \
+query ranks accelerator, exact, prefix, segment, then substring matches, \
+and an exact complete tag at the token end also preselects nothing so \
+Return submits. Rows the capture would refuse stay visible with their \
+`disabled_reason`; zsh groups the rows as `tags`. A typed letter \
 filters the rows, and opening the menu never reads the clipboard. The Clip \
 row's detail names where `%c` would land on the caret's line, in the `%n` \
 row's wording (`→ under “Fix parser” · requirement`, `into **Screenshots**`, \

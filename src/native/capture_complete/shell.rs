@@ -63,9 +63,15 @@ pub(crate) fn shell_completion(
     if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
         return Ok(None);
     }
-    let directive_owns_cursor =
-        capture_language::completion_field_at(raw_text, cursor)
-            .is_some_and(|field| field.context == CompletionContext::Directive);
+    let directive_owns_cursor = capture_language::completion_field_at(
+        raw_text, cursor,
+    )
+    .is_some_and(|field| {
+        matches!(
+            field.context,
+            CompletionContext::Directive | CompletionContext::TaskTag
+        )
+    });
     if template && !directive_owns_cursor {
         return Ok(None);
     }
@@ -937,6 +943,31 @@ pub(crate) fn shell_completion(
                         .map(|detail| format!("{} · {detail}", item.summary))
                         .unwrap_or_else(|| item.summary.to_string()),
                     group: "directives".to_string(),
+                });
+            }
+            return Ok(Some(ShellCompletion { marker_start, rows }));
+        }
+        CompletionContext::TaskTag => {
+            // A complete `%o:<tag>` ends the token, so the shell adds its
+            // usual space; the `%o:` directive row above is the `nospace`
+            // continuation into this group.
+            let catalog = crate::native::task_tags::TaskTagCatalog::builtin();
+            for item in super::directives::task_tag_rows(
+                bob_dir,
+                raw_text,
+                &field,
+                capture_language::editor_item_at(raw_text, cursor).as_ref(),
+                &catalog,
+            ) {
+                if item.disabled_reason.is_some() || item.replacement.is_empty()
+                {
+                    continue;
+                }
+                rows.push(ShellRow {
+                    nospace: false,
+                    full: format!("{marker_prefix}{}", item.replacement),
+                    description: format!("{} · {}", item.tag, item.description),
+                    group: "tags".to_string(),
                 });
             }
             return Ok(Some(ShellCompletion { marker_start, rows }));

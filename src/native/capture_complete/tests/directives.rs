@@ -614,45 +614,49 @@ fn directive_containing_menu_does_not_preselect_a_row() {
 }
 
 #[test]
-fn tag_row_inserts_the_directive_prefix_and_previews_the_catalog() {
+fn tag_row_inserts_the_directive_prefix_and_chains_into_the_tags_menu() {
     let temp = TempDir::new("bob-cli-capture-complete-tag-row");
-    for raw in ["Fix the build %", "Fix the build %o"] {
-        let rows = directive_rows(temp.path(), raw);
-        let row = rows
-            .iter()
-            .find(|row| row.token == "%o")
-            .unwrap_or_else(|| panic!("{raw}: Tag row"));
-        assert_eq!(row.name, "Tag");
-        assert_eq!(row.summary, "Add a tag to this task");
-        assert_eq!(row.group, Some("task"));
-        assert_eq!(row.kind, Some("task_tag"));
-        assert_eq!(row.replacement, "%o:");
-        assert_eq!(row.cursor_after, "Fix the build ".len() + 3);
-        assert!(row.continuation.is_none());
-        assert!(row.disabled_reason.is_none());
-        assert_eq!(
-            row.detail.as_deref(),
-            Some(
-                "Writes a tag after the task text — #agent, #agent_plan, #agent_research, …"
-            )
-        );
-    }
+    let raw = "Fix the build %";
+    let rows = directive_rows(temp.path(), raw);
+    let row = rows.iter().find(|row| row.token == "%o").expect("Tag row");
+    assert_eq!(row.name, "Tag");
+    assert_eq!(row.summary, "Add a tag to this task");
+    assert_eq!(row.group, Some("task"));
+    assert_eq!(row.kind, Some("task_tag"));
+    assert_eq!(row.replacement, "%o:");
+    assert_eq!(row.cursor_after, "Fix the build ".len() + 3);
+    assert!(row.disabled_reason.is_none());
     assert_eq!(
-        directive_rows(temp.path(), "Fix the build %o")
-            .iter()
-            .map(|row| row.token.as_str())
-            .collect::<Vec<_>>(),
-        ["%o"]
+        row.detail.as_deref(),
+        Some(
+            "Writes a tag after the task text — #agent, #agent_plan, #agent_research, …"
+        )
     );
-    // `%o:` and a partial name offer nothing until the TAGS menu lands.
-    for raw in ["Fix the build %o:", "Fix the build %o:ag"] {
-        let value = result(temp.path(), raw, raw.len());
-        assert_eq!(value.context, Some(CompletionContext::Directive), "{raw}");
-        let Candidates::Directive(rows) = value.candidates else {
-            panic!("{raw}: expected directive candidates");
-        };
-        assert!(rows.is_empty(), "{raw}: {rows:?}");
-    }
+    // Accepting it continues at the end of `%o:`, where the next
+    // completion call opens the TAGS menu.
+    let continuation = row.continuation.as_ref().expect("Tag continuation");
+    assert_eq!(continuation.cursor, row.cursor_after);
+    assert!(!continuation.next_missing_field);
+    let mut accepted = raw.to_string();
+    accepted.replace_range("Fix the build ".len()..raw.len(), &row.replacement);
+    let chained = result(temp.path(), &accepted, continuation.cursor);
+    assert_eq!(chained.context, Some(CompletionContext::TaskTag));
+    assert_eq!(chained.initial_selection, Some("none"));
+    let Candidates::TaskTag(tags) = chained.candidates else {
+        panic!("expected TAGS rows");
+    };
+    assert_eq!(
+        tags.iter().map(|tag| tag.tag.as_str()).collect::<Vec<_>>(),
+        [
+            "#agent",
+            "#agent_plan",
+            "#agent_research",
+            "#off",
+            "#on",
+            "#hide"
+        ]
+    );
+
     // A malformed spelling keeps the Tag row, disabled with its teaching.
     let rows = directive_rows(temp.path(), "Fix the build %oagent");
     assert_eq!(rows.len(), 1);
@@ -661,4 +665,9 @@ fn tag_row_inserts_the_directive_prefix_and_previews_the_catalog() {
         Some("`%oagent` is invalid: write `%o:agent`")
     );
     assert!(rows[0].replacement.is_empty());
+    let rows = directive_rows(temp.path(), "Fix the build %o:#agent");
+    assert_eq!(
+        rows[0].disabled_reason.as_deref(),
+        Some("`%o:#agent` is invalid: write `%o:agent`")
+    );
 }

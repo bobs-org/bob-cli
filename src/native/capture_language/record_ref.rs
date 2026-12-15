@@ -553,7 +553,11 @@ pub(crate) fn record_completion_at(
     }
     if let Some(field) =
         super::completion::completion_field_at(raw_text, cursor)
-        && field.context == super::completion::CompletionContext::Directive
+        && matches!(
+            field.context,
+            super::completion::CompletionContext::Directive
+                | super::completion::CompletionContext::TaskTag
+        )
         && !super::record::in_record_field_value(
             raw_text,
             field.replacement.0,

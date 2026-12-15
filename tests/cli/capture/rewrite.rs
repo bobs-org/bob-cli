@@ -1981,6 +1981,7 @@ fn capture_rewrite_json_stamps_the_alias_on_forward_sigil_aliases() {
         (";", "task_link_item", ";", ":"),
         ("@cash^goog-exit@\n- .", "move_bullet_caret", ".", "^"),
         ("@cash:goog-exit@\n- ;", "move_bullet_colon", ";", ":"),
+        ("Fix sink %o;", "task_tag_colon", ";", ":"),
         ("@cash^goog-exit@\n- ^.", "move_choice", ".", "^"),
         ("@cash,", "parent_task", ",", "+"),
         ("@cash+goog-exit,", "next_parent", ",", "+"),

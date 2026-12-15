@@ -18,6 +18,7 @@ mod shell;
 mod snooze;
 mod successor;
 mod support;
+mod task_tags;
 mod task_types;
 #[cfg(test)]
 mod tests;

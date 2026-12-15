@@ -4,7 +4,9 @@ use std::{fs, path::Path};
 
 use chrono::{Days, NaiveDate};
 
-use super::model::{CandidateContinuation, CompleteError, DirectiveCandidate};
+use super::model::{
+    CandidateContinuation, CompleteError, DirectiveCandidate, TaskTagCandidate,
+};
 use crate::native::{
     capture::{
         select_default_pomodoro_line, DefaultPomodoroBranch,
@@ -164,6 +166,92 @@ pub(super) fn snooze_refusal(
         today,
     };
     task_directive_refusal(&request, token)
+}
+
+/// The TAGS menu for a `task_tag` field: listed catalog rows with the
+/// resolver's disabled reasons. The owning item is parsed once without the
+/// token under the cursor (the shape step, exactly as the Stage-1 Tag row
+/// asks it), and the token's line is scanned for sibling `%o:` directives.
+/// It reads only the config and route policies the directive menu already
+/// loads; rows carry no vault data.
+pub(super) fn task_tag_rows(
+    bob_dir: &Path,
+    raw_text: &str,
+    field: &CompletionField,
+    item: Option<&EditorItemParse>,
+    catalog: &crate::native::task_tags::TaskTagCatalog,
+) -> Vec<TaskTagCandidate> {
+    let highlights =
+        config::load_highlights_config(&config::config_path()).ok();
+    let reference_policy =
+        highlights.as_ref().map(UrlRoutingPolicy::from_highlights);
+    let record_policy = crate::native::capture_record::record_policy_for_draft(
+        bob_dir, raw_text,
+    );
+    let notebook_policy =
+        crate::native::capture_notebooks::notebook_policy_for_draft(
+            bob_dir, raw_text,
+        );
+    let route_scope_config =
+        config::load_route_scopes_config(&config::config_path());
+    let options = capture_language::EditorParseOptions {
+        url_routing: reference_policy.as_ref(),
+        has_global_destination: false,
+        record_policy: Some(&record_policy),
+        notebook_policy: Some(&notebook_policy),
+        known_drawer_keys: None,
+        global_route: None,
+        priority_level_count: config::loaded_priority_level_count(),
+        route_scopes: Some(&route_scope_config.scopes),
+        task_tags: Some(catalog),
+    };
+    let template = capture_language::template::analyze_for_capture(
+        raw_text,
+        Some(&record_policy),
+    );
+    let line = physical_line(raw_text, field);
+    let request = DirectiveRequest {
+        bob_dir,
+        raw_text,
+        field,
+        options,
+        item_index: item.map_or(0, |item| item.index),
+        item: None,
+        line,
+        reference_policy: reference_policy.as_ref(),
+        template: &template,
+        priority: None,
+        priority_error: None,
+        freshness: None,
+        freshness_error: None,
+        today: env::current_datetime().date(),
+    };
+    let probe_item = candidate_item(&request, "");
+    let child_line = line
+        .zip(probe_item.as_ref())
+        .is_some_and(|(line, item)| line.start > item.start);
+    let sibling_names = line
+        .map(|line| {
+            capture_language::other_task_tag_names_on_line(
+                line.text,
+                line.start,
+                &(field.replacement.0..field.replacement.1),
+            )
+        })
+        .unwrap_or_default();
+    let probe = super::task_tags::TagMenuProbe {
+        item: probe_item,
+        child_line,
+        sibling_names,
+    };
+    super::task_tags::rows(catalog, field, &probe, || {
+        let (signature, warnings) =
+            crate::native::agent_signature::resolve_agent_for_request();
+        crate::native::agent_signature::agent_present(
+            signature.as_ref(),
+            &warnings,
+        )
+    })
 }
 
 struct DirectiveRequest<'a> {
@@ -390,8 +478,10 @@ const TAG_ROW_PREVIEW: usize = 3;
 
 /// The Stage-1 Tag row: one Task-group row for the `%o:<tag>` directive.
 /// Accepting it inserts `%o:` with no trailing space and the cursor at its
-/// end, ready for a tag name. Its detail previews the first listed catalog
-/// tags; its disabled reason is the resolver's shape step.
+/// end; its `continuation` asks the client to complete again there, which
+/// opens the TAGS menu (the `task_tag` context), like the other Task rows
+/// chain into their value menus. Its detail previews the first listed
+/// catalog tags; its disabled reason is the resolver's shape step.
 fn task_tag_stage_one_row(
     request: &DirectiveRequest<'_>,
 ) -> DirectiveCandidate {
@@ -403,6 +493,10 @@ fn task_tag_stage_one_row(
         capture_language::TASK_TAG_PREFIX.to_string()
     };
     let cursor_after = request.field.replacement.0 + replacement.len();
+    let continuation = disabled.is_none().then_some(CandidateContinuation {
+        cursor: cursor_after,
+        next_missing_field: false,
+    });
     candidate(
         spec.token,
         spec.name.to_string(),
@@ -412,7 +506,7 @@ fn task_tag_stage_one_row(
         Some(tag_row_detail(request)),
         disabled,
         replacement,
-        None,
+        continuation,
         cursor_after,
     )
 }
@@ -466,10 +560,12 @@ fn tag_row_refusal(request: &DirectiveRequest<'_>) -> Option<String> {
     crate::native::task_tag_policy::reject_editor_shape(&item, token, None)
 }
 
-/// Directive-stage rows for a typed `%o…` token. Exact `%o` filters to the
-/// Tag row. At `%o:` and `%o:<partial>` there are no rows yet (the TAGS
-/// menu arrives later); type the full tag name. A malformed spelling shows
-/// the Tag row disabled with its refusal.
+/// Directive-stage rows for a typed `%o…` token. `%o`, `%o:`, `%o:<name>`,
+/// and `%o;` open the TAGS menu (the `task_tag` context) instead, so this
+/// sees them only where that menu does not open (Work Log text): exact
+/// `%o` filters to the Tag row, and a complete `%o:` form has no rows. A
+/// malformed spelling (`%oagent`, `%o:#agent`, `%off`) shows the Tag row
+/// disabled with its teaching.
 fn task_tag_candidates(
     request: &DirectiveRequest<'_>,
 ) -> Result<Vec<DirectiveCandidate>, CompleteError> {
@@ -477,10 +573,16 @@ fn task_tag_candidates(
     if typed == "%o" {
         return Ok(vec![task_tag_stage_one_row(request)]);
     }
-    if typed.starts_with(capture_language::TASK_TAG_PREFIX) {
+    let parsed = capture_language::classify_completion_token(&typed);
+    if matches!(
+        parsed,
+        capture_language::DirectiveOccurrence::Complete {
+            kind: capture_language::DirectiveKind::TaskTag { .. },
+            ..
+        }
+    ) {
         return Ok(Vec::new());
     }
-    let parsed = capture_language::classify_completion_token(&typed);
     let reason = capture_language::malformed_task_tag_teaching(
         &typed,
         request.options.task_tag_catalog(),

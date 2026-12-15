@@ -1,0 +1,223 @@
+//! The TAGS menu: the `task_tag` completion context's rows, ranking,
+//! initial selection, and resolver-backed disabled reasons.
+
+use super::{
+    super::model::{Candidates, CaptureCompleteResult, TaskTagCandidate},
+    result, TempDir,
+};
+use crate::native::capture_language::{self, CompletionContext, Severity};
+
+fn tags_at(raw: &str, cursor: usize) -> CaptureCompleteResult {
+    let temp = TempDir::new("bob-cli-capture-complete-tags");
+    result(temp.path(), raw, cursor)
+}
+
+fn rows_of(value: &CaptureCompleteResult) -> &[TaskTagCandidate] {
+    assert_eq!(value.context, Some(CompletionContext::TaskTag), "{value:?}");
+    let Candidates::TaskTag(rows) = &value.candidates else {
+        panic!("expected TAGS rows: {value:?}");
+    };
+    rows
+}
+
+fn reason<'a>(rows: &'a [TaskTagCandidate], name: &str) -> Option<&'a str> {
+    rows.iter()
+        .find(|row| row.name == name)
+        .unwrap_or_else(|| panic!("{name} row"))
+        .disabled_reason
+        .as_deref()
+}
+
+#[test]
+fn every_tag_prefix_spelling_opens_the_tags_menu_over_the_whole_token() {
+    for (raw, cursor, query, replacement) in [
+        ("Fix sink %o", 11, "", (9, 11)),
+        ("Fix sink %o:", 12, "", (9, 12)),
+        ("Fix sink %o;", 12, "", (9, 12)),
+        ("Fix sink %o:ag", 14, "ag", (9, 14)),
+        ("Fix sink %o;agent", 17, "agent", (9, 17)),
+        // A caret inside the prefix refetches the whole list.
+        ("Fix sink %o:ag", 10, "", (9, 14)),
+        ("%o: Fix sink", 3, "", (0, 3)),
+    ] {
+        let value = tags_at(raw, cursor);
+        assert_eq!(value.context, Some(CompletionContext::TaskTag), "{raw:?}");
+        assert_eq!(value.query.as_deref(), Some(query), "{raw:?}");
+        assert_eq!(
+            (value.replacement.start, value.replacement.end),
+            replacement,
+            "{raw:?}"
+        );
+        for row in rows_of(&value) {
+            assert_eq!(row.replacement, format!("%o:{}", row.name), "{raw:?}");
+            assert_eq!(
+                row.cursor_after,
+                replacement.0 + row.replacement.len(),
+                "{raw:?}"
+            );
+        }
+    }
+    // Escaped and mid-line spellings are prose.
+    for raw in ["Fix sink \\%o:", "Fix 50%o: sink"] {
+        let cursor = raw.find(':').unwrap() + 1;
+        let value = tags_at(raw, cursor);
+        assert_ne!(value.context, Some(CompletionContext::TaskTag), "{raw:?}");
+    }
+}
+
+#[test]
+fn rows_carry_the_catalog_fields() {
+    let value = tags_at("Fix sink %o:", 12);
+    let rows = rows_of(&value);
+    let on = rows.iter().find(|row| row.name == "on").unwrap();
+    assert_eq!(on.tag, "#on");
+    assert_eq!(on.summary, "Tag this task #on");
+    assert_eq!(
+        on.description,
+        "Keep this task on the work clock where its note or type defaults off"
+    );
+    assert_eq!(on.origin, "builtin");
+    assert_eq!(on.hue, Some(crate::native::pomodoro_homes::Hue::Green));
+    assert_eq!(on.accelerator, None);
+    let agent = &rows[0];
+    assert_eq!(agent.accelerator.as_deref(), Some("a"));
+    let hide = rows.iter().find(|row| row.name == "hide").unwrap();
+    assert_eq!(hide.hue, None);
+}
+
+#[test]
+fn initial_selection_is_none_for_empty_exact_or_all_disabled_menus() {
+    // Empty query.
+    assert_eq!(tags_at("Fix sink %o:", 12).initial_selection, Some("none"));
+    assert_eq!(tags_at("Fix sink %o", 11).initial_selection, Some("none"));
+    // A typed partial preselects the best row.
+    assert_eq!(tags_at("Fix sink %o:of", 14).initial_selection, None);
+    // An exact complete tag at the token end selects nothing, even when it
+    // prefixes longer names, and matching ignores case.
+    for raw in ["Fix sink %o:on", "Fix sink %o:agent", "Fix sink %o:HIDE"] {
+        assert_eq!(
+            tags_at(raw, raw.len()).initial_selection,
+            Some("none"),
+            "{raw:?}"
+        );
+    }
+    // The same name with the caret mid-token is still a partial query.
+    let raw = "Fix sink %o:on";
+    let value = tags_at(raw, raw.len() - 1);
+    assert_eq!(value.query.as_deref(), Some("o"));
+    assert_eq!(value.initial_selection, None);
+    // No enabled row.
+    let raw = "Fix sink\n- note %o:of";
+    assert_eq!(tags_at(raw, raw.len()).initial_selection, Some("none"));
+}
+
+#[test]
+fn disabled_rows_explain_shape_and_conflict_refusals() {
+    // A child line writes no task.
+    let raw = "Fix sink\n- note %o:";
+    let value = tags_at(raw, raw.len());
+    for row in rows_of(&value) {
+        assert_eq!(
+            row.disabled_reason.as_deref(),
+            Some(
+                format!(
+                    "`%o:{}` tags the task its own line writes — put it on the task's line",
+                    row.name
+                )
+                .as_str()
+            )
+        );
+        assert!(row.replacement.is_empty());
+        assert_eq!(row.cursor_after, value.replacement.start);
+    }
+
+    // No capture item without the token.
+    let value = tags_at("%o:", 3);
+    assert_eq!(
+        reason(rows_of(&value), "hide"),
+        Some("Complete the capture item before choosing a task directive.")
+    );
+
+    // Sibling directives, whichever side of the caret they sit on.
+    for (raw, cursor) in [
+        ("Fix sink %o:off %o:", 19),
+        ("Fix sink %o: %o:off", 12),
+        ("%o: Fix sink %o:off", 3),
+    ] {
+        let value = tags_at(raw, cursor);
+        let rows = rows_of(&value);
+        assert_eq!(
+            reason(rows, "on"),
+            Some("`%o:on` and `%o:off` are both clock tags — keep one"),
+            "{raw:?}"
+        );
+        assert_eq!(
+            reason(rows, "off"),
+            Some(
+                capture_language::duplicate_task_tag_message("%o:off").as_str()
+            ),
+            "{raw:?}"
+        );
+        assert_eq!(reason(rows, "hide"), None, "{raw:?}");
+        assert_eq!(reason(rows, "agent"), None, "{raw:?}");
+    }
+    let value = tags_at("Fix sink %o:agent_plan %o:", 26);
+    assert_eq!(
+        reason(rows_of(&value), "agent_research"),
+        Some(
+            "`%o:agent_research` and `%o:agent_plan` are both agent tags — keep one"
+        )
+    );
+
+    // Tags the line's text already carries.
+    let value = tags_at("Fix #hide sink #agent_plan %o:", 30);
+    let rows = rows_of(&value);
+    assert_eq!(
+        reason(rows, "hide"),
+        Some("`%o:hide` writes `#hide`, but this line already has `#hide` — keep one")
+    );
+    assert_eq!(
+        reason(rows, "agent"),
+        Some(
+            "`%o:agent` writes `#agent`, but this line already has the agent tag `#agent_plan` — keep one"
+        )
+    );
+    assert_eq!(reason(rows, "off"), None);
+    // Code spans do not count, the way the vault reads the line.
+    let value = tags_at("Fix `#hide` sink %o:", 20);
+    assert_eq!(reason(rows_of(&value), "hide"), None);
+}
+
+#[test]
+fn enabled_rows_reparse_clean_and_disabled_rows_reparse_with_an_error() {
+    // One resolver, two surfaces: accepting a row and reparsing the draft
+    // adds an error exactly when the menu disabled that row.
+    for (raw, cursor) in [
+        ("Fix sink %o:", 12),
+        ("Fix sink %o:off %o:", 19),
+        ("Fix sink %o: %o:agent", 12),
+        ("Fix #hide sink #on %o:", 22),
+        ("Fix sink\n- note %o:", 19),
+        ("%o: Fix sink #agent", 3),
+    ] {
+        let value = tags_at(raw, cursor);
+        let (start, end) = (value.replacement.start, value.replacement.end);
+        for row in rows_of(&value) {
+            let mut accepted = raw.to_string();
+            accepted.replace_range(start..end, &format!("%o:{}", row.name));
+            let errors = capture_language::parse_for_editor(&accepted)
+                .items
+                .into_iter()
+                .flat_map(|item| item.diagnostics)
+                .filter(|diagnostic| diagnostic.severity == Severity::Error)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                row.disabled_reason.is_some(),
+                !errors.is_empty(),
+                "{raw:?} + {}: {:?} vs {errors:?}",
+                row.name,
+                row.disabled_reason
+            );
+        }
+    }
+}

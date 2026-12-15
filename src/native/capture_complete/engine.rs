@@ -96,16 +96,21 @@ pub(super) fn build_result_for(
     let directive_owns_cursor = cursor_field
         .as_ref()
         .is_some_and(|field| field.context == CompletionContext::Directive);
-    let snooze_owns_cursor = cursor_field
-        .as_ref()
-        .is_some_and(|field| field.context == CompletionContext::Snooze);
+    // `%z` times and `%o` tags are directive value menus: like the bare
+    // `%` menu, they own the caret ahead of the template gate.
+    let value_menu_owns_cursor = cursor_field.as_ref().is_some_and(|field| {
+        matches!(
+            field.context,
+            CompletionContext::Snooze | CompletionContext::TaskTag
+        )
+    });
     // `-n`/`-F` are record-field assists. A whole-draft `//` token is
     // `note_goto`; those flags must not steal the catalog snapshot.
     let note_goto_owns_cursor = cursor_field
         .as_ref()
         .is_some_and(|field| field.context == CompletionContext::NoteGoto);
     if !directive_owns_cursor
-        && !snooze_owns_cursor
+        && !value_menu_owns_cursor
         && let Some(mut result) = template_completion_gate(request)?
     {
         result.initial_selection = initial_selection(request.raw_text, &result);
@@ -285,6 +290,7 @@ fn wikilink_field_result(
         | CompletionContext::TaskType
         | CompletionContext::Directive
         | CompletionContext::Snooze
+        | CompletionContext::TaskTag
         | CompletionContext::PomodoroSplitBase
         | CompletionContext::PomodoroSplitType
         | CompletionContext::PomodoroMergeSrc
@@ -436,7 +442,9 @@ fn build_result_inner(
     let skip_work_log = marker_field.as_ref().is_some_and(|field| {
         matches!(
             field.context,
-            CompletionContext::Directive | CompletionContext::Snooze
+            CompletionContext::Directive
+                | CompletionContext::Snooze
+                | CompletionContext::TaskTag
         )
     });
     let work_log_field = if skip_work_log {
@@ -924,6 +932,16 @@ fn build_result_inner(
             )?),
             Vec::new(),
         ),
+        CompletionContext::TaskTag => (
+            Candidates::TaskTag(super::directives::task_tag_rows(
+                bob_dir,
+                raw_text,
+                &field,
+                editor_item.as_ref(),
+                editor_options.task_tag_catalog(),
+            )),
+            Vec::new(),
+        ),
         CompletionContext::TaskDependency => {
             // Vault-wide prerequisite scan: the lexical owner of the
             // modifier under the cursor plus every complete `&note:id`
@@ -1270,6 +1288,7 @@ fn build_result_inner(
             | CompletionContext::TaskType
             | CompletionContext::Directive
             | CompletionContext::Snooze
+            | CompletionContext::TaskTag
             | CompletionContext::Drawer
             | CompletionContext::NotebookSectionBullet
             | CompletionContext::RelationTo
@@ -1784,6 +1803,9 @@ fn initial_selection(
     ) {
         return Some("none");
     }
+    if matches!(result.context, Some(CompletionContext::TaskTag)) {
+        return task_tag_initial_selection(result);
+    }
     if matches!(result.context, Some(CompletionContext::WorkLog)) {
         return Some("none");
     }
@@ -1874,6 +1896,26 @@ fn initial_selection(
         .next()
         .is_none_or(char::is_whitespace);
     (left_edge && right_edge).then_some("none")
+}
+
+/// The TAGS menu opens with nothing selected for an empty query (like bare
+/// `#`, `%`, and `%z`), when the query already names a complete tag at the
+/// token end (so Return submits instead of re-accepting it), and when no
+/// row is enabled. A complete tag is a row's exact name or a reserved
+/// built-in, which parses even when the configured catalog leaves it
+/// unlisted. Any other typed query preselects the best row.
+fn task_tag_initial_selection(
+    result: &CaptureCompleteResult,
+) -> Option<&'static str> {
+    let Candidates::TaskTag(rows) = &result.candidates else {
+        return Some("none");
+    };
+    let query = result.query.as_deref().unwrap_or_default();
+    let exact = result.cursor == result.replacement.end
+        && (rows.iter().any(|row| row.name.eq_ignore_ascii_case(query))
+            || crate::native::task_tags::is_reserved(query));
+    let enabled = rows.iter().any(|row| row.disabled_reason.is_none());
+    (query.is_empty() || exact || !enabled).then_some("none")
 }
 
 fn work_log_candidates(

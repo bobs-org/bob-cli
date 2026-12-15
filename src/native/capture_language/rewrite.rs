@@ -843,7 +843,9 @@ fn expand_sigil_alias(
 }
 
 /// Typing `;` where `:` would open a Pomodoro Block ID, Task Link, or Move
-/// picker aliases `:`. Everywhere else the `;` handling falls through to
+/// picker aliases `:`, and so does a `;` typed right after a `%o` task-tag
+/// directive where the swapped `%o:` opens the TAGS menu at the token end.
+/// Everywhere else the `;` handling falls through to
 /// [`expand_semicolon_blocked_task_alias`].
 fn expand_semicolon_colon_alias(
     raw_text: &str,
@@ -864,6 +866,13 @@ fn expand_semicolon_colon_alias(
     {
         let allowed = if field.context == allowed_context {
             field.replacement.0 == cursor
+        } else if field.context == super::completion::CompletionContext::TaskTag
+        {
+            // Only the `;` that completes the `%o:` prefix: the swapped
+            // token is exactly `%o:` and ends at the caret.
+            field.replacement.1 == cursor
+                && candidate.get(field.replacement.0..cursor)
+                    == Some(super::directive::TASK_TAG_PREFIX)
         } else {
             // `task_link_item` is the whole-item picker alias. A `:` query
             // inside an `x=` link tail is not an item start, so `;` stays
@@ -884,6 +893,9 @@ fn expand_semicolon_colon_alias(
                     super::completion::CompletionContext::TaskLink => {
                         AliasId::TaskLinkItem
                     }
+                    super::completion::CompletionContext::TaskTag => {
+                        AliasId::TaskTagColon
+                    }
                     _ => AliasId::MoveBulletColon,
                 },
                 ";",
@@ -895,6 +907,9 @@ fn expand_semicolon_colon_alias(
                 }
                 super::completion::CompletionContext::TaskLink => {
                     "at an item start"
+                }
+                super::completion::CompletionContext::TaskTag => {
+                    "right after %o"
                 }
                 _ => "on a move bullet",
             });

@@ -28,6 +28,7 @@ mod route_scopes;
 mod routes_tasks;
 mod snooze;
 mod task_links;
+mod task_tags;
 mod work_log;
 
 static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);

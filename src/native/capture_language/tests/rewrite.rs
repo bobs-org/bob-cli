@@ -1609,6 +1609,61 @@ fn rewrite_draft_expands_semicolon_blocked_task_alias() {
 }
 
 #[test]
+fn rewrite_draft_aliases_the_task_tag_colon_right_after_percent_o() {
+    for (raw, expected) in [
+        ("Buy milk %o;", "Buy milk %o:"),
+        ("%o;", "%o:"),
+        ("- [ ] Buy milk %o;", "- [ ] Buy milk %o:"),
+        ("Buy milk %o:off %o;", "Buy milk %o:off %o:"),
+        ("Caf\u{e9} run %o;", "Caf\u{e9} run %o:"),
+        // A child line still opens the TAGS menu (its rows explain the
+        // child-line refusal), so the alias fires there too.
+        ("Buy milk\n- note %o;", "Buy milk\n- note %o:"),
+    ] {
+        assert_modifier_alias(raw, expected, ";", ":");
+        let rewrite = rewrite_draft(raw, Some(raw.len()));
+        assert_eq!(
+            rewrite.alias.map(|alias| alias.id),
+            Some(AliasId::TaskTagColon),
+            "{raw:?}"
+        );
+    }
+    // A leading `%o;` before the title aliases with the caret mid-draft.
+    let raw = "%o; Buy milk";
+    let rewrite = rewrite_draft(raw, Some(3));
+    assert_eq!(rewrite.text, "%o: Buy milk");
+    assert_eq!(rewrite.cursor, Some(3));
+}
+
+#[test]
+fn rewrite_draft_keeps_non_prefix_task_tag_semicolons_literal() {
+    for (raw, cursor) in [
+        // Only the `;` that completes `%o:` aliases.
+        ("Buy milk %o:ag;", 15),
+        ("Buy milk %oa;", 13),
+        ("Buy milk %z;", 12),
+        // Escaped, glued, and code-span spellings are prose.
+        ("Buy milk \\%o;", 13),
+        ("Buy milk 50%o;", 14),
+        ("Buy milk `%o;", 13),
+        // A `%o` that is not at a line edge is task text.
+        ("Buy %o; milk", 7),
+    ] {
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(rewrite.rule, None, "{raw:?} at {cursor}");
+        assert_eq!(rewrite.text, raw, "{raw:?} at {cursor}");
+    }
+    let raw = "Buy milk %o;";
+    assert_eq!(rewrite_draft(raw, None).rule, None, "no cursor");
+    let template = "Task {0} %o; %t\n\nBuy milk";
+    assert_eq!(
+        rewrite_draft(template, Some("Task {0} %o;".len())).rule,
+        None,
+        "template"
+    );
+}
+
+#[test]
 fn rewrite_draft_modifier_aliases_keep_existing_alias_precedence() {
     for (raw, expected, key, sigil) in [
         ("Buy milk .", "Buy milk @", ".", "@"),

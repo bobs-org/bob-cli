@@ -57,6 +57,8 @@ alias_ids! {
     MoveBulletCaret => "move_bullet_caret",
     /// `;` -> `:` on a project-note move bullet.
     MoveBulletColon => "move_bullet_colon",
+    /// `;` -> `:` right after `%o`, opening the TAGS menu.
+    TaskTagColon => "task_tag_colon",
     /// `,` -> `+` where the Parent Task picker opens.
     ParentTask => "parent_task",
     /// `,` -> `+` where the record_ref picker opens.
@@ -98,6 +100,7 @@ impl AliasId {
             | Self::TaskLinkItem
             | Self::MoveBulletCaret
             | Self::MoveBulletColon
+            | Self::TaskTagColon
             | Self::ParentTask
             | Self::RecordRef
             | Self::Relation

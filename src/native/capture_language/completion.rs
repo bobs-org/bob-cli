@@ -43,6 +43,10 @@ pub(crate) enum CompletionContext {
     TaskType,
     /// An edge `%` capture directive (`%c`, `%n`, `%t`, or URL-only `%l`).
     Directive,
+    /// A `%o` task-tag directive (`%o`, `%o:`, `%o:<partial>`, or the
+    /// `%o;` colon typo): the TAGS menu. Candidates replace the whole
+    /// token with a complete `%o:<tag>`.
+    TaskTag,
     Drawer,
     /// A first-level `- #Section` bullet in a notebook body (a route-only
     /// `@nb` list or a `@parent^id@ %n` item). The replacement covers only
@@ -2396,6 +2400,12 @@ pub(crate) fn completion_field_at_with(
     {
         return Some(field);
     }
+    // `%o`, `%o:`, and `%o:<partial>` open the TAGS menu, not the generic
+    // directive menu. Child lines open it too: their rows stay visible,
+    // disabled with the child-line refusal.
+    if let Some(field) = task_tag_completion_field_at(item, cursor) {
+        return Some(field);
+    }
     if let Some(field) = directive_completion_field_at(item, cursor) {
         return Some(field);
     }
@@ -2704,6 +2714,57 @@ fn snooze_completion_field_at(
     let query = item.source.get(query_start..query_end)?.to_string();
     Some(CompletionField {
         context: CompletionContext::Snooze,
+        route: None,
+        block_id: None,
+        query,
+        replacement: (span.start, span.end),
+        bare_name: false,
+    })
+}
+
+/// Complete a `%o` task-tag directive: bare `%o`, `%o:`, `%o:<partial>`,
+/// and the `%o;<partial>` colon typo (before the editor's `;` -> `:` alias
+/// lands, or when pasted) open the TAGS menu. The replacement covers the
+/// whole token so accepting a row writes the complete `%o:<tag>` in one
+/// shot; the query is the typed name after `%o:` / `%o;`, empty for bare
+/// `%o` and whenever the cursor sits inside the prefix. Malformed
+/// spellings (`%oagent`, `%o:#agent`, `%off`) stay with the directive menu
+/// and its teaching row.
+fn task_tag_completion_field_at(
+    item: &CaptureItem<'_>,
+    cursor: usize,
+) -> Option<CompletionField> {
+    use super::directive::{DirectiveKind, DirectiveOccurrence};
+
+    let occurrence = super::directive::collect_item(item).into_iter().find(
+        |occurrence| {
+            !matches!(occurrence, DirectiveOccurrence::Escaped { .. })
+                && occurrence.span().start <= cursor
+                && cursor <= occurrence.span().end
+        },
+    )?;
+    let prefix_len = match &occurrence {
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag { bare: true, .. },
+            ..
+        } => super::directive::BARE_TASK_TAG_TOKEN.len(),
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag { bare: false, .. },
+            ..
+        } => super::directive::TASK_TAG_PREFIX.len(),
+        DirectiveOccurrence::Invalid { raw, .. }
+            if raw.starts_with(super::directive::TASK_TAG_COLON_TYPO) =>
+        {
+            super::directive::TASK_TAG_COLON_TYPO.len()
+        }
+        _ => return None,
+    };
+    let span = occurrence.span();
+    let query_start = span.start.checked_add(prefix_len)?;
+    let query_end = cursor.clamp(query_start, span.end);
+    let query = item.source.get(query_start..query_end)?.to_string();
+    Some(CompletionField {
+        context: CompletionContext::TaskTag,
         route: None,
         block_id: None,
         query,

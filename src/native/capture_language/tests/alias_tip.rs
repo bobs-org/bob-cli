@@ -19,6 +19,8 @@ const FORWARD_FIXTURES: &[(&str, AliasId)] = &[
     (";", AliasId::TaskLinkItem),
     ("@cash^goog-exit@\n- .", AliasId::MoveBulletCaret),
     ("@cash:goog-exit@\n- ;", AliasId::MoveBulletColon),
+    ("Buy milk %o;", AliasId::TaskTagColon),
+    ("%o;", AliasId::TaskTagColon),
     ("@cash,", AliasId::ParentTask),
     ("Buy milk ,", AliasId::ParentTask),
     ("Fix it =", AliasId::Relation),
@@ -136,6 +138,7 @@ fn the_tipped_classification_matches_the_v1_lessons() {
             "task_link_item",
             "move_bullet_caret",
             "move_bullet_colon",
+            "task_tag_colon",
             "parent_task",
             "record_ref",
             "relation",
@@ -200,6 +203,13 @@ fn sigil_alias_tip_proves_each_positive_row() {
             &[";"],
             ':',
             Some("on a move bullet"),
+        ),
+        (
+            "Buy milk %o:",
+            AliasId::TaskTagColon,
+            &[";"],
+            ':',
+            Some("right after %o"),
         ),
         (
             "@cash+",
@@ -425,6 +435,11 @@ fn sigil_alias_tip_stays_silent_for_the_negative_corpus() {
         ("Buy milk @foo:bar @", 19),
         ("Buy milk .", 10),
         ("Buy milk", 8),
+        // A `:` that is not the `%o:` prefix teaches nothing.
+        ("Buy milk %o:ag:", 15),
+        ("Buy milk \\%o:", 13),
+        ("Buy milk 50%o:", 14),
+        ("Buy milk %oa:", 13),
         // A template draft never rewrites, so it never teaches.
         ("Do work @file:{0}^ %t\n\nrow", "Do work @file:{0}^".len()),
     ] {
@@ -457,6 +472,7 @@ fn sigil_alias_tip_agrees_with_the_forward_rewrite_for_every_prefix() {
         "@home &",
         "Buy milk *",
         "@cash^goog-exit@\n- ^",
+        "Buy milk %o:",
     ] {
         let tip = tip_at_end(raw).unwrap_or_else(|| panic!("{raw:?}: no tip"));
         let mut typed = raw.to_string();
@@ -508,4 +524,15 @@ fn sigil_alias_tip_stays_silent_for_an_album_hash() {
         .expect("non-album @dev# still teaches /");
     assert_eq!(tip.id, AliasId::HashMenu);
     assert_eq!(tip.keys, ["/"]);
+}
+
+#[test]
+fn sigil_alias_tip_teaches_the_task_tag_colon_before_the_title() {
+    let tip =
+        sigil_alias_tip_with("%o: Buy milk", 3, RewritePolicies::default())
+            .expect("leading %o: tip");
+    assert_eq!(tip.id, AliasId::TaskTagColon);
+    assert_eq!(tip.keys, [";"]);
+    assert_eq!(tip.range, (2, 3));
+    assert_eq!(tip.position, Some("right after %o"));
 }

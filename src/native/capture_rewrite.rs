@@ -165,7 +165,11 @@ open the corresponding Block ID picker. A '.' glued to a complete \
 alias. A whole-item ';' becomes ':' only \
 where the Task Link picker opens. A '- .' or '- ;' first-level bullet in a \
 sealed project-note item becomes '- ^' or '- :' where the Move picker would \
-open, and '- ^.' becomes '- ^^'. Typing '.' after a space or tab that \
+open, and '- ^.' becomes '- ^^'. A ';' typed right after an edge '%o' \
+becomes ':' where the swapped '%o:' opens the TAGS menu at the token end \
+(alias id 'task_tag_colon'), so 'Buy milk %o;' becomes 'Buy milk %o:'; a \
+';' later in the token ('%o:ag;'), an escaped '\\%o;', and a glued '50%o;' \
+stay literal. Typing '.' after a space or tab that \
 follows body text becomes '@' wherever a bare '@' would open route completion \
 and the item is not already routed. At an empty item start, '.' becomes '@' \
 where the swapped '@' opens route completion; spaces or tabs may follow the \

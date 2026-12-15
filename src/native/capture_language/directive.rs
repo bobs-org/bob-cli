@@ -597,7 +597,12 @@ pub(crate) const TASK_TAG_PREFIX: &str = "%o:";
 
 /// The bare grammar-49 spelling grammar 50 retires: `%o` alone is
 /// incomplete and rewrites to `%o:off`.
-const BARE_TASK_TAG_TOKEN: &str = "%o";
+pub(crate) const BARE_TASK_TAG_TOKEN: &str = "%o";
+
+/// The task-tag prefix typed with the unshifted `;`. It is invalid in
+/// capture (rewrites to `%o:`); the editor's `task_tag_colon` alias turns
+/// a just-typed `;` into `:`, and the TAGS menu still opens on it.
+pub(crate) const TASK_TAG_COLON_TYPO: &str = "%o;";
 
 /// The retired grammar-49 agent directive.
 const RETIRED_AGENT_TOKEN: &str = "%a";
@@ -1550,13 +1555,43 @@ pub(crate) fn apply_line_task_directives(
 /// with the typed `%o:<tag>` token.
 fn duplicate_task_tag_error(token: &str, span: Range<usize>) -> LineTaskError {
     LineTaskError {
-        message: super::line::duplicate_marker_error(
-            &task_tag_duplicate_label(token),
-        ),
+        message: duplicate_task_tag_message(token),
         code: "duplicate_capture_marker",
         span,
         rewrite: None,
     }
+}
+
+/// The `duplicate_capture_marker` copy for a `%o:<tag>` token whose tag the
+/// line already writes through another directive, shared with the TAGS
+/// menu's disabled rows.
+pub(crate) fn duplicate_task_tag_message(token: &str) -> String {
+    super::line::duplicate_marker_error(&task_tag_duplicate_label(token))
+}
+
+/// The raw names of the complete `%o:<name>` directives on one physical
+/// line, in typed order, skipping the occurrence at `current`. Offsets are
+/// absolute UTF-8 byte ranges, as for [`has_other_task_family_on_line`].
+/// The TAGS menu resolves them against the catalog to disable rows that
+/// would repeat or conflict with a sibling directive.
+pub(crate) fn other_task_tag_names_on_line(
+    line: &str,
+    base: usize,
+    current: &Range<usize>,
+) -> Vec<String> {
+    scan_line(line, base)
+        .into_iter()
+        .filter_map(|occurrence| match occurrence {
+            DirectiveOccurrence::Complete {
+                kind:
+                    DirectiveKind::TaskTag {
+                        name: Some(name), ..
+                    },
+                span,
+            } if &span != current => Some(name.as_str().to_string()),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Duplicate-marker label for one task-tag directive (`directive

@@ -969,8 +969,24 @@ order:
 
 The five agent and clock tags are reserved: they always parse, and they are
 never task types (see [Typing tasks with `#<type>`](#typing-tasks-with-type)).
-The `%o:` menu of tags and a configurable catalog arrive in later releases;
-until then, type the full tag name after `%o:`.
+A configurable catalog arrives in a later release.
+
+**The TAGS menu.** `%o`, `%o:`, and a partial `%o:<name>` open a menu of
+the catalog's tags, so you never need to remember a spelling. The bare `%`
+menu's Tag row inserts `%o:` and opens it. In the editor, `;` typed right
+after `%o` becomes `:` (Bob shows the typing tip when you type `:` the hard
+way), so `\o;` reaches the menu without Shift. With nothing typed after
+`%o:`, the rows list the catalog in order and none is selected; a typed
+name ranks a claimed accelerator letter (`a` for `#agent`), then an exact
+name, a name prefix, a `_`/`-`/`/` segment prefix (`plan` finds
+`#agent_plan`), and finally a substring. Choosing a row writes the whole
+`%o:<tag>` with no trailing space. When the typed name is already a
+complete tag, nothing is selected, so Return submits. Tags capture would
+refuse stay in the menu, greyed with the reason: a child line or an item
+that writes no new task, a tag the line already has (typed as `#tag` or
+through another `%o:`), a second tag from the same group (`#on` while
+`%o:off` is on the line), or an agent tag while an agent signs the
+capture. The menu reads only the catalog, never the vault.
 
 **Writing.** The name matches ignoring ASCII case, and Bob writes the
 catalog spelling: `%o:AGENT` writes `#agent`. Several distinct tags compose
@@ -11211,7 +11227,12 @@ same Block ID picker as the real sigil. A `.` glued to a complete
 `@errands.` still becomes `@errands^`. A whole-item `;` becomes `:` when
 the candidate opens the Task Link picker. A `- .` or `- ;` first-level bullet
 in a sealed project-note item becomes `- ^` or `- :` where the Move picker
-would open, and `- ^.` becomes `- ^^`. Typing `.` after a space or tab that
+would open, and `- ^.` becomes `- ^^`. A `;` typed right after an edge `%o`
+becomes `:` where the swapped `%o:` opens the TAGS menu at the token's end
+(alias id `task_tag_colon`, `where` `right after %o`): `Buy milk %o;` becomes
+`Buy milk %o:`. A later `;` in the token (`%o:ag;`), an escaped `\%o;`, and
+a glued `50%o;` stay literal; `bob capture` refuses a typed `%o;agent` with a
+rewrite to `%o:agent`. Typing `.` after a space or tab that
 follows body text becomes `@` wherever a bare `@` would open route completion
 and the item is not already routed. At an empty item start, `.` becomes `@`
 where the swapped `@` opens route completion; the same guard covers the blank
@@ -11512,11 +11533,12 @@ whole rewrite pipeline; a key is kept only when the result is an
 unchanged and a tipped alias id. `range` is the UTF-8 byte range of the typed
 sigil, `keys` lists the kept keys in bob's preference order for the first
 proved id, and `where` is a short true phrase (`after a word`,
-`right after a route`, `at an item start`, `on a move bullet`, `once routed`)
-that bob omits when none applies. Template drafts never tip. The tipped ids are
-`route_after_text`, `route_item_start`, `hash_menu`, `hash_item_start`,
-`directive_menu`, `block_id_after_route`, `link_after_route`, `task_link_item`,
-`move_bullet_caret`, `move_bullet_colon`, `parent_task`, `relation`,
+`right after a route`, `at an item start`, `on a move bullet`, `once routed`,
+`right after %o`) that bob omits when none applies. Template drafts never tip.
+The tipped ids are `route_after_text`, `route_item_start`, `hash_menu`,
+`hash_item_start`, `directive_menu`, `block_id_after_route`,
+`link_after_route`, `task_link_item`, `move_bullet_caret`,
+`move_bullet_colon`, `task_tag_colon`, `parent_task`, `relation`,
 `dependency`, and `blocked_task`. The other forward aliases still
 carry an `alias` id (`relation_flip`, `move_choice`, `next_parent`,
 `past_segment`, `close_complete`, `close_park`) but are never taught. `/`
@@ -11948,15 +11970,42 @@ It appears only when all three hold: the query is empty, the draft has no templa
 directive, and the item creates a task or targets an existing one. Rows
 carry the additive `group` (`item` or `task`) and `kind`. A typed letter
 filters the rows. `%f`, `%s`, and `%p` open their Stage-2 rows; `%z`
-uses the `snooze` context. Accepting Tag inserts `%o:` with the caret after
-the colon; its detail previews the first catalog tags. At `%o:` and
-`%o:<partial>` completion returns no rows yet, so type the full tag name
-(see [Tags](#tags)). Each row carries Bob-authored `token`, `name`,
+uses the `snooze` context and `%o` the `task_tag` context. Accepting Tag
+inserts `%o:` with the caret after the colon and a `continuation` at that
+caret, so the next request opens the TAGS menu; its detail previews the
+first catalog tags. Each row carries Bob-authored `token`, `name`,
 `summary`, optional `detail` and `disabled_reason`, plus its draft
 replacement and absolute `cursor_after` offset. The details identify the
 Pomodoro `%n` would receive and whether a listen command is configured; the
 menu never reads the clipboard. Disabled rows explain composition rules
 such as `%n` beside a route, `%t` on a later item, and `%c` in a template.
+
+An edge `%o`, `%o:`, `%o:<partial>`, or `%o;<partial>` (the colon typo,
+before the editor's `;` alias lands) opens the `task_tag` context: the
+TAGS menu (see [Tags](#tags)). Its UTF-8 `replacement` covers the whole
+token and `query` is the typed name before the cursor (empty for bare `%o`
+and whenever the caret sits inside the prefix). Rows list the catalog's
+listed tags only, with no vault reads. Each row carries `tag` (`#agent`),
+`name` (`agent`), `summary` (`Tag this task #agent`), the catalog
+`description`, `origin` (`builtin` or `config`), an optional `accelerator`
+letter, an optional `hue` (`violet` for the agent tags, `green` for `#on`;
+absent means the muted tag ink), `replacement` (the whole `%o:<tag>` token,
+no trailing space), and `cursor_after`. An empty query keeps catalog order;
+a typed query keeps only matching tags, ranked claimed accelerator, exact
+name, name prefix, `_`/`-`/`/` segment prefix, then substring, catalog
+order within a rank. `initial_selection` is `"none"` for an empty query,
+when the query already names a complete tag and the cursor is at the
+token's end (so Return submits), and when no row is enabled. A row the
+capture would refuse keeps its place with an empty `replacement` and a
+`disabled_reason` from the same resolver capture uses, in its order: the
+child-line or new-task-only refusal, a duplicate (`duplicate_capture_marker`
+copy) or same-group conflict with another `%o:` on the line, a duplicate or
+conflict with a tag the line's text carries, then `agents cannot request
+agents` while the agent signature resolves. Malformed spellings
+(`%oagent`, `%o:#agent`, `%off`) stay in the `directive` context, whose
+disabled Tag row carries the teaching. Shell completion offers the enabled
+rows as whole `%o:<tag>` tokens in a zsh `tags` group; the bare `%` menu's
+`%o:` row is the `nospace` continuation into it.
 
 Record field-name completion (`record_field`) covers a fresh first-level
 `- ` bullet and a partial `- sta` key on a claimed record item: required

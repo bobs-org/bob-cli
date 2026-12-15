@@ -112,7 +112,6 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
 /// always parse whatever the configured catalog lists. Membership in
 /// [`BUILTIN_TASK_TAGS`], matched ignoring ASCII case like catalog lookup;
 /// never inferred from a catalog entry's [`TaskTagOrigin`].
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_reserved(name: &str) -> bool {
     BUILTIN_TASK_TAGS
         .iter()
@@ -138,7 +137,6 @@ pub(crate) enum TaskTagOrigin {
 
 impl TaskTagOrigin {
     /// Stable machine name.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Builtin => "builtin",
@@ -156,12 +154,9 @@ pub(crate) struct TaskTagEntry {
     /// Canonical Obsidian spelling, `#` included.
     pub(crate) tag: String,
     /// One-line menu description.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) description: String,
     /// The letter this tag claims for instant expansion, if any.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) accelerator: Option<char>,
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) origin: TaskTagOrigin,
     /// Conflict group; `None` for ungrouped tags, where only an exact
     /// duplicate conflicts.
