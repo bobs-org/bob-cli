@@ -296,6 +296,13 @@ Readers in place:
   cleaners drop both companions, and Navigation Hotkeys' end-append
   property writers refuse them.
 
+- bob-plugins date-mark display: the bob-ledger-tools date marks fold each
+  valid companion into its partner's mark (`+ 19:15`, `✓ 19:42`) in Live
+  Preview (the exact source line), reading view (the row's source line
+  through section info), and Tasks query results (a row line synthesized
+  from the rendered row). Every one of them asks the `taskInstants` twin;
+  see [Task date marks](date-marks.md#minutes).
+
 A host that has not run `bob plugins sync` since then still runs the old
 JavaScript stamper, which writes the stale-host order (P22) that every
 reader accepts.
@@ -321,7 +328,8 @@ case. Each case has an `id` and an `op`:
 
 `tests/fixtures/task_instants/README.md` documents the shape and the
 coverage list. Display vectors live in
-[Task date marks](date-marks.md#conformance-vectors) (DT1–DT7, DN10–DN15,
-RO3, T10–T12, RA2); freshness placement vectors with companions live in
+[Task date marks](date-marks.md#conformance-vectors) (DT1–DT11, DN10–DN17,
+RV1–RV3, RO3–RO5, T10–T18, RA2, AX1); freshness placement vectors with
+companions live in
 [Task freshness](freshness.md#9-placement-conformance-examples) (P21–P26)
 and [§10b](freshness.md#10b-ub-unblocked-vectors) (UB20).

@@ -136,7 +136,7 @@ mask) and `span.bob-date-mark-label` (the text), carrying
 `data-field`, `data-date`, `data-when` (`past` | `today` |
 `future`), and `data-fold-space` (`data-rendered="true"` on
 rendered-view marks; `data-time` and `data-lead` on a mark with a
-[minute](#minutes)). Metrics match `.bob-fresh-mark` exactly
+[minute](#minutes), plus `tabindex="0"` on a rendered one). Metrics match `.bob-fresh-mark` exactly
 (interface font at 0.8em, `tabular-nums`, weight 550, inline-flex
 with a 0.22em gap, pill padding/margin, `vertical-align: 0.05em`);
 the glyph box is 1.08em square; hover is opacity 1 plus a 10%
@@ -233,9 +233,20 @@ valid companion looks. `scheduled` never gets a minute.
   date-mark gate also counts a second `created` inside inline code,
   which the resolver masks) or sits in code, the companion stays as
   written.
-- **Copy.** Copying stays exact: both raw fields, byte for byte.
+- **Copy.** Copying stays exact: both raw fields, byte for byte. In
+  rendered views a hidden companion stays in the DOM (see
+  [Rendered views](#rendered-views)), so its bytes stay in
+  `textContent` and in a copied selection.
 - **Accessibility.** The accessible name is the whole tooltip.
-  Inspection works from keyboard and touch, not hover alone.
+  Inspection works from keyboard and touch, not hover alone. In Live
+  Preview the caret or a tap reveals the pair. A rendered minute mark
+  (reading view or Tasks results) is focusable (`tabindex="0"`). One
+  delegated listener per window opens its tooltip on keyboard focus
+  (`focusin`) or a touch tap (`pointerup` with `pointerType` `touch`),
+  through Obsidian's `displayTooltip` (else `setTooltip`). It never
+  prevents default, so a click on a Tasks-host mark still opens Tasks'
+  date editor. Without either function, the focusable mark and its
+  `aria-label` remain.
 - **Tabular numerals.** `today` and `19:15` are both five
   characters, so the swap causes no layout shift.
 
@@ -418,6 +429,57 @@ across separate text nodes is not detected (the accepted priority
 limit). Stamp marks wrap the datetime tokens, the lead, and the
 dash without changing any text (see [Stamps](#stamps)).
 
+### Rendered views
+
+A rendered view cannot fold a companion into its partner, so the
+same order-50 pass wraps a companion's exact raw text, plus the
+U+0020 run directly before it, in a carrier:
+`span.bob-date-instant[data-key][data-minute]`. Dataview re-scans
+each rendered block's `innerHTML` for inline fields after this pass,
+so no attribute holds `::`, and the carrier puts the second colon of
+each `::` in its own `span.bob-date-instant-sep` child. The carrier's
+HTML therefore never holds `::` and Dataview never turns it into a
+pill, while its `textContent` keeps the exact bytes. A carrier is
+visible, as the companion's raw text, until it is confirmed:
+`data-valid="true"` and `aria-hidden="true"`, set only once the
+resolver reports its key valid with the same minute, because the
+partner mark's `aria-label` already names that minute. While marks are
+on, CSS hides a confirmed carrier with the clip pattern rather than
+`display: none`, so its bytes stay in a copied selection and the
+hidden companion leaves a single gap. With marks off every carrier
+shows its raw text again. Dataview may still rebuild a carrier from
+that HTML, so carriers are found by querying the DOM when they are
+needed, never through stored references.
+
+Which text gets a carrier depends on where it sits:
+
+- **Reading-view task row** (`li.task-list-item[data-task]`, not a
+  Tasks row) whose own text matches `/_at\s*::/i`. The row's exact
+  source line is resolved lazily, at most once per row per pass:
+  `ctx.getSectionInfo(li)`, the row's `data-line`, then the check that
+  the source checkbox matches `data-task`, as task requirements do.
+  Each companion that is valid on that line with the same minute gets
+  a confirmed carrier, and the partner's mark in that row gets the
+  minute (and lead). No section info or a status mismatch writes no
+  minute: the companion is left alone (Dataview pills it, as before)
+  and the partner shows the plain day. Dataview `TASK` views and
+  embeds without section info degrade this way.
+- **Tasks row, or a still-detached render outside any list item.**
+  Tasks renders a description before the description joins its row, so
+  every companion that matches the grammar gets an unconfirmed carrier.
+  The Tasks frame pass confirms it (see
+  [Tasks query results](#tasks-query-results)). A detached render that
+  never joins a Tasks row is never confirmed, so it stays visible as
+  raw text.
+- **Anywhere else** (a plain bullet, or connected text outside a
+  list): nothing changes, so Dataview pills the companion as before.
+
+In reading view the Tasks plugin re-renders each `#task` row with its
+own row renderer (`li.plugin-tasks-list-item` with full-mode date
+components), so those rows follow the Tasks rule. The section-info
+path covers the task rows Tasks leaves alone. A row or text without a
+companion-gate match never reaches the resolver.
+
 ## Tasks query results
 
 Tasks 8.4.0 always renders query-result date components with its
@@ -468,15 +530,52 @@ into a 1.08em glyph box drawing the shared field mask at the default
 ink, resting from the row's `data-task`.
 
 Minute companions are not Tasks fields, so Tasks renders them inside
-`.task-description`. When a companion is valid for the row's line
-([validity](task-instants.md#validity)), the frame pass hides it in a
-carrier span and upgrades the matching `.task-created`,
-`.task-done`, or `.task-cancelled` mark with the minute (label,
-tooltip, and `data-time`, as in [Minutes](#minutes)). Tasks' own
-spans keep their click and postpone handlers. An invalid companion
-keeps no carrier and stays visible text, and its date mark shows the
-plain day. Short mode stays glyph-only: the carrier still hides, and
-the glyph never shows a minute.
+`.task-description`, where the order-50 pass wraps each one in an
+unconfirmed [carrier](#rendered-views). Before it builds a complete
+row's marks, `decorateTasksResultDates` judges the row with the one
+resolver. A row without a carrier skips this step and never reaches
+the resolver. Otherwise it synthesizes the row's line from the DOM as
+`- [S] #task <description source> <suffix>`:
+
+- `S` is the row's `data-task`, or a space when that is empty.
+- The description source walks `.task-description`. Text nodes are
+  copied verbatim. A carrier gives `[key:: minute]` from its
+  attributes. A date mark gives `[field:: date]`, and a repeat mark
+  `[repeat:: rule]`. A fresh mark (which folds `fresh`, `refresh`, and
+  `keeps`) gives the run-key placeholder `[fresh:: mark]`, and a
+  priority mark gives `[priority:: value]`. A Dataview pill gives
+  `[key:: value]` (or `(key:: value)`), and inline code gives a
+  backtick-fenced span that the resolver masks. Any other element gives
+  its text, and nested lists are skipped.
+- The suffix comes from the row's own date components. A full-mode
+  inner ISO date gives `[created:: D]`, `[scheduled:: D]`,
+  `[completion:: D]`, or `[cancelled:: D]`. `.task-recurring` gives
+  `[repeat:: every day]`: only its presence matters.
+
+For each companion that is valid on that line
+([validity](task-instants.md#validity)) and whose partner component
+exists, the pass confirms its carrier. It also builds the matching
+`.task-created`, `.task-done`, or `.task-cancelled` mark with the
+minute (label, `aria-label`, `data-time`, and `data-lead`, as in
+[Minutes](#minutes)) in the same idempotent pass. Tasks' own spans keep
+their click and postpone handlers. An invalid companion's carrier
+stays unconfirmed and shows the companion's raw text, and its date
+mark shows the plain day.
+
+Short mode stays glyph-only. A short-mode component has no date, so
+the partner date comes from Tasks' relative attribute on that
+component (`data-task-created`, `data-task-done`, or
+`data-task-cancelled`: `today`, `past-Nd` or `future-Nd` with N ≤ 7,
+or `past-far` / `future-far`). The companion is accepted iff the bucket
+computed from its own date against today equals that attribute, so
+`*-far` accepts any date more than seven days away on that side. An
+accepted companion's carrier hides, and the glyph never shows a
+minute.
+
+Known limit: a query that hides the partner component (for example
+`hide created date`) leaves the companion's carrier visible, because
+the row then has no partner to fold into. The same holds in short mode
+when the bucket differs.
 
 Recurring Tasks results use `span.task-recurring` as a fifth Tasks
 host. In full mode the frame pass strips the leading `🔁` (with an
@@ -499,15 +598,18 @@ The existing minute interval calls
 dispatches `dateMarksRefresh` to every markdown editor and relabels
 every `.bob-date-mark[data-rendered="true"]` in place (label,
 `aria-label`, `data-when`; stamps also relabel `data-label`). A mark
-with a minute relabels from `data-date` plus `data-time`, so
-`+ 19:15` becomes `+ yesterday` in place and keeps `data-time`. Live
+with a minute relabels from `data-date` plus `data-time` and
+`data-lead`, so `+ 19:15` becomes `+ yesterday` in place, keeps
+`data-time`, and a close mark keeps its lead line. Tasks-host minute
+marks relabel the same way. Carriers never change at midnight. Live
 Preview widget DOM is never edited in place. The command "Toggle
 task date marks" (id `toggle-date-marks`) is session-only and on by
 default, and it also covers stamps: it flips
 `body.bob-date-marks` (which also gates the repair flag and all
 stamp CSS), dispatches
 the refresh effect, triggers the Tasks re-render event, and shows
-`Date marks on` / `Date marks off`. When off, JS creates no marks:
+`Date marks on` / `Date marks off`. When off, JS creates no marks
+and no carriers, and every existing carrier shows its text again:
 a Tasks-result frame that runs after toggle-off drops its queue
 without writing, and `onunload` disables marks and clears the
 Tasks queue/pending/dedup state so late callbacks cannot decorate
@@ -629,6 +731,9 @@ lines. `fold N` is `foldLength` in Live Preview.
 | DN17 | `- [ ] #task A [closed_at:: 2026-10-07T10:00] [created_at:: 2026-10-07T09:00] [created::2026-10-07]` | created `09:00`; `closed_at` is a repair pill (open line); the line attribute is `created_at created` only |
 | RO1  | a rendered `Fri` mark (date `2026-10-09`) when the day becomes `2026-10-08`, then `2026-10-09` | relabels in place to `tomorrow`, then `today` (`data-when="today"`); Live Preview editors get the refresh effect |
 | RO3  | a rendered DT1 mark when the day becomes `2026-10-08` | relabels in place to `yesterday`, tooltip `Created Wed, Oct 7 at 19:15 · yesterday`; `data-time="19:15"` stays |
+| RO4  | a rendered DT3 done mark when the day becomes `2026-10-08` | `yesterday`, tooltip `Done Wed, Oct 7 at 19:42 · yesterday⏎27m after it was created`; `data-lead="27m"` stays |
+| RO5  | the T10 Tasks-host mark when the day becomes `2026-10-08` | `yesterday`, tooltip `Created Wed, Oct 7 at 19:15 · yesterday`; `data-time` and `data-host="tasks"` stay |
+| AX1  | `focusin` on a rendered minute mark, or `pointerup` with `pointerType` `touch` on its label | `displayTooltip(mark, aria-label, {placement: "top"})` (else `setTooltip`); default is never prevented; a mouse `pointerup`, a mark without `data-time`, a Live Preview widget, or marks off show nothing |
 | T1   | a complete li (`data-task=""`) with `span.task-scheduled > span` text `" ⏳ 2026-10-09"` | a `Fri` mark appended inside the span, which gets `data-bob-date-mark="true"` |
 | T2   | `span.task-done > span` text `" ✅ 2026-10-05"` | a completion mark `Oct 5` |
 | T3   | short-mode `span.task-created > span` text `" ➕"` | JS leaves it untouched |
@@ -640,7 +745,16 @@ lines. `fold N` is `foldLength` in Live Preview.
 | T9   | a Tasks-host `Fri` mark on rollover | relabels to `tomorrow` |
 | T10  | complete li whose `.task-description` holds `[created_at:: 2026-10-07T19:15]` and whose `span.task-created > span` text is `" ➕ 2026-10-07"` | the companion is hidden in a carrier span; the `.task-created` mark reads `19:15` with `data-time="19:15"`; clicking it still opens Tasks' date editor |
 | T11  | T10 in short mode | the carrier is still hidden; `.task-created` stays glyph-only |
-| T12  | T10 with `[created_at:: 2026-10-06T19:15]` (mismatch) | no carrier; the companion stays visible; the `.task-created` mark reads `today` |
+| T12  | T10 with `[created_at:: 2026-10-06T19:15]` (mismatch) | no confirmed carrier: the companion's carrier stays unconfirmed and visible; the `.task-created` mark reads `today` |
+| T13  | T11 with `[created_at:: 2026-10-06T19:15]` and `data-task-created="today"` (bucket mismatch); then `[created_at:: 2026-09-01T08:00]` with `data-task-created="past-far"` | the carrier stays visible; then the carrier hides (`past-far` accepts any date beyond seven days back) |
+| T14  | T10 with no `.task-created` component (a query hides it) | the carrier stays visible (known limit) |
+| T15  | `data-task="x"`, description `… [closed_at:: 2026-10-07T19:42] [created_at:: 2026-10-07T19:15]`, components `" ➕ 2026-10-07"` and `" ✅ 2026-10-07"` | both carriers hide; created `19:15`; done `19:42` with `data-lead="27m"` and `Done Wed, Oct 7 at 19:42 · today⏎27m after it was created` |
+| T16  | description `… [created_at:: 2026-10-07T09:30]` followed by a fresh mark, component `" ➕ 2026-10-07"` (stale-host order) | the carrier hides; created `09:30` |
+| T17  | open row with `" 🔁 every day"` and `[created_at:: 2026-10-07T09:00]`; closed (`x`) recurring row with `[closed_at:: 2026-10-07T10:00]` and `" ✅ 2026-10-07"` | `created_at` stays visible and created reads `today`; `closed_at` hides and done reads `10:00` |
+| T18  | open row with `[closed_at:: 2026-10-07T10:00]` | the carrier stays visible |
+| RV1  | reading view: DT1 in `li.task-list-item[data-task=""]` whose `ctx.getSectionInfo` maps `data-line` to the DT1 source line | a confirmed carrier whose `textContent` is ` [created_at:: 2026-10-07T19:15]` and whose HTML holds no `::`; created `19:15` with `data-time="19:15"` and `tabindex="0"`; a second pass adds nothing |
+| RV2  | RV1 with no section info, a `data-line` past the section, or `data-task="x"` against the `[ ]` source; a plain bullet or a connected paragraph holding a companion | no carrier; the companion text is untouched; created `today` with no `data-time` |
+| RV3  | reading view: DT3 in a `data-task="x"` row | both carriers hide; created `19:15`; done `19:42` with the lead line |
 | RT1  | complete li with `span.task-recurring > span` text `" 🔁 every day when done"` | a `daily` mark appended inside the span; span flagged; second pass adds nothing |
 | RT2  | `" 🔁 every week on Monday when done"` / `" 🔁 every month on the 1st"` | `Mondays` / `monthly · 1st` |
 | RT3  | short-mode `span.task-recurring > span` text `" 🔁"` | JS leaves it untouched; CSS draws the loop |
@@ -720,4 +834,6 @@ Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates toolti
 - [ ] A done task with both minutes shows the lead line (`27m after it was created`) in its tooltip
 - [ ] A hand-broken companion (`[created_at:: 2026-10-07 19:15]`) shows the dashed repair pill while its partner shows the plain day
 - [ ] `dash.md` Tasks results hide a valid companion and show the minute on the created or done mark
+- [ ] Reading view of a note with a captured task shows `+ HH:MM` and hides the companion; copying the row still gives the companion's bytes
+- [ ] Tabbing to a minute mark in reading view or `dash.md`, or tapping one on iOS, shows its tooltip, and a click on a Tasks-host mark still opens Tasks' date editor
 - [ ] `+ 19:15` relabels to `+ yesterday` after midnight without a reload
