@@ -250,6 +250,33 @@ fn annotation_task_route_suffix_is_strict_and_stripped_from_identity() {
 }
 
 #[test]
+fn annotation_task_source_strips_created_and_its_minute_companion() {
+    let source = super::annotation_task_source_from_source_line(
+        "- #task Follow up [created_at:: 2026-06-01T09:30] [created::2026-06-01] \
+         [closed_at:: 2026-06-02T10:00]",
+    )
+    .expect("annotation task source");
+    assert!(
+        !source.task_text.contains("created"),
+        "{}",
+        source.task_text
+    );
+    assert!(!source.task_text.contains("09:30"), "{}", source.task_text);
+    assert!(
+        source.task_text.contains("[closed_at:: 2026-06-02T10:00]"),
+        "{}",
+        source.task_text
+    );
+    assert_eq!(
+        super::strip_created_task_properties(
+            "#task Ask [Created_At:: 2026-06-01T09:30] [CREATED::2026-06-01]"
+        )
+        .trim_end(),
+        "#task Ask"
+    );
+}
+
+#[test]
 fn annotation_task_candidate_records_route_and_processed_id() {
     let bob_dir = temp_bob_dir("candidate-route");
     write_test_file(

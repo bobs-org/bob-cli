@@ -23,6 +23,7 @@ decision pages that stay in lockstep with the tools.
   ordering task contents, and renaming drawers (named groups of task notes).
 - [Task drawers](../task-drawers.md) for named groups of task notes, matching, and capture completion.
 - [Task anatomy](../task-anatomy.md) for every list-line role under a `#task` and the guarantee that only note bullets wear the default dot.
+- [Task birth and close minutes](../task-instants.md) for the `created_at` and `closed_at` minutes beside a task's created, done, and cancelled dates.
 - [Snoozed tasks](../snooze.md) for task links waiting outside Today, wake times, and notifications.
 - [Task log recall](../log-recall.md) for reusable Schedule, Work, Rotten, and Cancel Log phrases.
 - [Day and period notes](../periods.md) for intentions, summaries, reflection, and agent briefs.

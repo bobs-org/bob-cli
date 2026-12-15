@@ -18,12 +18,24 @@
 //! Tasks suffix instead, and never changes the suffix bytes themselves
 //! except to remove a misplaced `fresh` / `refresh` / `keeps` /
 //! `unblocked`.
+//!
+//! The minute companions `closed_at` and `created_at`
+//! (`docs/task-instants.md`) also extend the trailing run without
+//! joining the Tasks suffix. The canonical order is
+//! `[fresh::] [refresh::] [keeps::] [unblocked::] [closed_at::]
+//! [created_at::]`, then the suffix, so a freshness stamp or an
+//! `[unblocked::]` write lands left of any trailing companions and
+//! re-emits them with their bytes and relative order kept. Companions
+//! inside the suffix or in the description stay where they are; this
+//! module never repairs them. [`trailing_run`] is the one scan both
+//! freshness placement and `task_instants` share.
 
 use chrono::NaiveDate;
 
 use super::super::task_fields::{
     format_calendar_date, inline_fields, parse_strict_calendar_date,
 };
+use super::super::task_instants::{CLOSED_AT_KEY, CREATED_AT_KEY};
 
 /// Tasks keys recognized at the end of a Dataview task line, in the
 /// order `docs/freshness.md` pins them.
@@ -40,6 +52,21 @@ const TASKS_KEYS: &[&str] = &[
     "id",
     "dependsOn",
 ];
+
+/// The freshness-group keys: they extend the trailing run but are not
+/// Tasks suffix elements.
+const FRESHNESS_RUN_KEYS: &[&str] = &["fresh", "refresh", "keeps", "unblocked"];
+
+/// Whether `key` extends the trailing run without being a Tasks
+/// suffix element: the freshness group plus the minute companions.
+fn is_run_extending_key(key: &str) -> bool {
+    FRESHNESS_RUN_KEYS.contains(&key) || is_companion_key(key)
+}
+
+/// Whether `key` is a minute companion (`closed_at` / `created_at`).
+fn is_companion_key(key: &str) -> bool {
+    key == CLOSED_AT_KEY || key == CREATED_AT_KEY
+}
 
 /// Why a line was left unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -269,7 +296,8 @@ pub(crate) fn mark_unblocked(
     let suffix_start = tasks_suffix_start(&stripped);
     let trimmed_len = stripped.trim_end().len();
     let suffix_start = suffix_start.min(trimmed_len);
-    let head = stripped[..suffix_start].trim_end();
+    let (head, companions) =
+        peel_trailing_companions(stripped[..suffix_start].trim_end());
     let suffix = stripped[suffix_start..trimmed_len]
         .trim()
         .trim_start_matches([' ', '\t']);
@@ -280,11 +308,42 @@ pub(crate) fn mark_unblocked(
     output.push_str("[unblocked:: ");
     output.push_str(&format_calendar_date(today));
     output.push(']');
+    push_companions(&mut output, &companions);
     if !suffix.is_empty() {
         output.push(' ');
         output.push_str(suffix);
     }
     Some(output)
+}
+
+/// Split the trailing minute companions (`closed_at` / `created_at`)
+/// off the end of `head`, which must already be right-trimmed and free
+/// of freshness-group fields. Returns the remaining head (right-trimmed)
+/// and the companion fields' bytes in their original relative order.
+/// The scan never moves left of the task's scan floor.
+fn peel_trailing_companions(head: &str) -> (&str, Vec<&str>) {
+    let Some(floor) = scan_floor(head) else {
+        return (head, Vec::new());
+    };
+    let mut rest = head;
+    let mut companions = Vec::new();
+    while let Some(field) = trailing_field(rest) {
+        if field.start < floor || !is_companion_key(&field.key) {
+            break;
+        }
+        companions.push(&rest[field.start..field.end]);
+        rest = rest[..field.start].trim_end();
+    }
+    companions.reverse();
+    (rest, companions)
+}
+
+/// Append each companion after one space.
+fn push_companions(output: &mut String, companions: &[&str]) {
+    for companion in companions {
+        output.push(' ');
+        output.push_str(companion);
+    }
 }
 
 /// Drop a stale `[unblocked:: U]` when `fresh > U` (UB8): returns the
@@ -326,10 +385,20 @@ fn remove_unblocked_field(text: &str) -> String {
 /// whitespace each removal leaves to a single space. Placement of
 /// other freshness and Tasks fields is unchanged.
 fn remove_named_field(text: &str, key: &str) -> String {
-    let mut ranges: Vec<(usize, usize)> = inline_fields(text, key)
+    let ranges: Vec<(usize, usize)> = inline_fields(text, key)
         .iter()
         .map(|field| (field.start, field.end))
         .collect();
+    remove_ranges_collapsing(text, ranges)
+}
+
+/// Remove each `(start, end)` byte range from `text`, collapsing the
+/// whitespace each removal leaves to a single space and dropping
+/// trailing whitespace a final removal leaves. Ranges must not overlap.
+pub(crate) fn remove_ranges_collapsing(
+    text: &str,
+    mut ranges: Vec<(usize, usize)>,
+) -> String {
     if ranges.is_empty() {
         return text.to_string();
     }
@@ -341,6 +410,11 @@ fn remove_named_field(text: &str, key: &str) -> String {
         let before = &text[cursor..start];
         let before_trimmed = before.trim_end_matches([' ', '\t']);
         output.push_str(before_trimmed);
+        // Adjacent removals leave nothing between them: keep one gap,
+        // not the previous removal's gap plus this one's.
+        while output.ends_with([' ', '\t']) {
+            output.pop();
+        }
         let mut next = end;
         while text[next..]
             .chars()
@@ -488,25 +562,60 @@ pub(crate) fn read_freshness(line: &str, today: NaiveDate) -> FreshRead {
 ///
 /// The suffix starts at the leftmost Tasks element (a Tasks-key field,
 /// a trailing tag, or `^id`) of the run scanned from the end of the
-/// line. `fresh` / `refresh` / `keeps` / `unblocked` fields extend the
-/// run but are not part of the suffix. `keeps` and `unblocked` are
-/// run-extending non-Tasks keys: they are never added to the Tasks key
-/// registry. Returns `trimmed_len` when there is no suffix.
+/// line. `fresh` / `refresh` / `keeps` / `unblocked` fields and the
+/// minute companions `closed_at` / `created_at` extend the run but are
+/// not part of the suffix: they are run-extending non-Tasks keys and
+/// are never added to the Tasks key registry. Returns `trimmed_len`
+/// when there is no suffix.
 pub(crate) fn tasks_suffix_start(line: &str) -> usize {
-    suffix_start_inner(line).unwrap_or_else(|| line.trim_end().len())
+    trailing_run(line)
+        .and_then(|run| run.suffix_start)
+        .unwrap_or_else(|| line.trim_end().len())
 }
 
-fn suffix_start_inner(line: &str) -> Option<usize> {
+/// One run-extending non-Tasks field (`fresh`, `refresh`, `keeps`,
+/// `unblocked`, `closed_at`, or `created_at`) found by
+/// [`trailing_run`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RunField {
+    /// Byte range of the field, delimiters included.
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+    pub(crate) key: String,
+}
+
+/// The trailing run of a task line, scanned from the end
+/// (`docs/freshness.md` §3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TrailingRun {
+    /// R: the start of the leftmost run element, or the trimmed line
+    /// length when the run is empty.
+    pub(crate) run_start: usize,
+    /// S: the start of the leftmost Tasks element (a Tasks-key field,
+    /// a trailing tag, or `^id`), or `None` when the line has no Tasks
+    /// suffix.
+    pub(crate) suffix_start: Option<usize>,
+    /// Every run-extending non-Tasks field in the run, in line order.
+    /// Fields at or after `suffix_start` sit inside the suffix.
+    pub(crate) fields: Vec<RunField>,
+}
+
+/// Scan the trailing run of `line`. Returns `None` when the line has no
+/// list-item scan floor.
+pub(crate) fn trailing_run(line: &str) -> Option<TrailingRun> {
     let floor = scan_floor(line)?;
     let trimmed_len = line.trim_end().len();
     let mut cursor = trimmed_len;
     let mut leftmost: Option<usize> = None;
+    let mut run_start = trimmed_len;
+    let mut fields = Vec::new();
 
     // An optional trailing ` ^id` block link opens the run.
     if let Some(block_start) = trailing_block_start(&line[..cursor])
         && block_start >= floor
     {
         leftmost = Some(block_start);
+        run_start = block_start;
         cursor = block_start;
         cursor = trim_end_to(&line[..cursor], cursor);
     }
@@ -524,46 +633,52 @@ fn suffix_start_inner(line: &str) -> Option<usize> {
         // A trailing tag continues the run and is a suffix element.
         if let Some(tag_start) = trailing_tag_start(trimmed, floor) {
             leftmost = Some(tag_start);
+            run_start = tag_start;
             cursor = tag_start;
             cursor = trim_end_to(&line[..cursor], cursor);
             continue;
         }
         // A trailing inline field continues the run. Tasks keys are
-        // suffix elements; fresh/refresh/keeps/unblocked only extend
-        // the run.
-        let Some((field_start, key)) = trailing_field_key(trimmed) else {
+        // suffix elements; the freshness group and the companions only
+        // extend the run.
+        let Some(field) = trailing_field(trimmed) else {
             break;
         };
-        if field_start < floor {
+        if field.start < floor {
             break;
         }
-        if TASKS_KEYS.contains(&key.as_str()) {
-            leftmost = Some(field_start);
-            cursor = field_start;
-            cursor = trim_end_to(&line[..cursor], cursor);
-            continue;
+        if TASKS_KEYS.contains(&field.key.as_str()) {
+            leftmost = Some(field.start);
+        } else if is_run_extending_key(&field.key) {
+            fields.push(RunField {
+                start: field.start,
+                end: field.end,
+                key: field.key,
+            });
+        } else {
+            break;
         }
-        if key == "fresh"
-            || key == "refresh"
-            || key == "keeps"
-            || key == "unblocked"
-        {
-            cursor = field_start;
-            cursor = trim_end_to(&line[..cursor], cursor);
-            continue;
-        }
-        break;
+        run_start = field.start;
+        cursor = field.start;
+        cursor = trim_end_to(&line[..cursor], cursor);
     }
 
-    leftmost
+    fields.reverse();
+    Some(TrailingRun {
+        run_start,
+        suffix_start: leftmost,
+        fields,
+    })
 }
 
 /// Rebuild `line` with `fresh:: date_text` (plus `refresh` and
 /// `keeps` when kept) immediately before the Tasks suffix. Stamps
 /// never keep `unblocked`: every stamp clears the field.
 ///
-/// Output order is `fresh`, optional `refresh`, optional `keeps`,
-/// then the existing Tasks suffix, tags, and block ID.
+/// Output order is `fresh`, optional `refresh`, optional `keeps`, the
+/// trailing `closed_at` / `created_at` companions peeled off the head
+/// (bytes and relative order kept), then the existing Tasks suffix,
+/// tags, and block ID.
 fn rebuild_without_fields(
     line: &str,
     date_text: &str,
@@ -579,7 +694,7 @@ fn rebuild_without_fields(
     let head_clean = remove_fields(head_raw);
     let suffix_clean = remove_fields(suffix_raw);
 
-    let head = head_clean.trim_end();
+    let (head, companions) = peel_trailing_companions(head_clean.trim_end());
     let suffix = suffix_clean.trim().trim_start_matches([' ', '\t']);
 
     let mut output = String::with_capacity(line.len() + 24);
@@ -598,6 +713,7 @@ fn rebuild_without_fields(
         output.push_str(&count.to_string());
         output.push(']');
     }
+    push_companions(&mut output, &companions);
     if !suffix.is_empty() {
         output.push(' ');
         output.push_str(suffix);
@@ -658,7 +774,7 @@ fn remove_fields(text: &str) -> String {
 /// quoted tasks, so the stamper must recognize the same lines the
 /// seed scans — otherwise the cutover refuses on the first quoted
 /// task in the vault.
-fn strip_blockquote_prefix(mut line: &str) -> &str {
+pub(crate) fn strip_blockquote_prefix(mut line: &str) -> &str {
     loop {
         let spaces = line.bytes().take_while(|byte| *byte == b' ').count();
         if spaces > 3 || line.as_bytes().get(spaces) != Some(&b'>') {
@@ -672,7 +788,7 @@ fn strip_blockquote_prefix(mut line: &str) -> &str {
 }
 
 /// The checkbox status on a task line, if `line` is a task line.
-fn task_status(line: &str) -> Option<char> {
+pub(crate) fn task_status(line: &str) -> Option<char> {
     let line = strip_blockquote_prefix(line);
     let bytes = line.as_bytes();
     let mut index = bytes
@@ -891,7 +1007,7 @@ fn has_misplaced_field(line: &str) -> bool {
 /// The scan floor: the start of the task body, or the end of a
 /// leading `#task` global-filter token. The suffix scan never moves
 /// left of it.
-fn scan_floor(line: &str) -> Option<usize> {
+pub(crate) fn scan_floor(line: &str) -> Option<usize> {
     // Quote markers are detection-only: strip them, then shift the
     // floor back into the original line's coordinates.
     let stripped = strip_blockquote_prefix(line);
@@ -992,9 +1108,18 @@ fn trailing_tag_start(trimmed: &str, floor: usize) -> Option<usize> {
     Some(start)
 }
 
-/// The `(start, key)` of a trailing `[k:: v]` / `(k:: v)` field, in
+/// A trailing `[k:: v]` / `(k:: v)` field found by [`trailing_field`].
+struct TrailingField {
+    start: usize,
+    /// End of the field, just past its closing bracket (before any
+    /// trailing comma).
+    end: usize,
+    key: String,
+}
+
+/// The trailing `[k:: v]` / `(k:: v)` field of `trimmed`, in
 /// `trailing_inline_field` grammar: the key must equal its trim.
-fn trailing_field_key(trimmed: &str) -> Option<(usize, String)> {
+fn trailing_field(trimmed: &str) -> Option<TrailingField> {
     let mut end = trimmed.len();
     if trimmed[..end].ends_with(',') {
         end -= 1;
@@ -1010,7 +1135,11 @@ fn trailing_field_key(trimmed: &str) -> Option<(usize, String)> {
     let start = without_close.rfind(open)?;
     let inner = without_close[start + open.len_utf8()..].trim();
     let (key, _) = inner.split_once("::")?;
-    (key == key.trim()).then(|| (start, key.trim().to_string()))
+    (key == key.trim()).then(|| TrailingField {
+        start,
+        end,
+        key: key.trim().to_string(),
+    })
 }
 
 fn push_lint(lints: &mut Vec<String>, code: &str) {

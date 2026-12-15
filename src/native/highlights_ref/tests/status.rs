@@ -339,6 +339,41 @@ fn highlights_ref_task_checkbox_rewrite_and_dirty_allowance_are_narrow() {
         base_body
     ));
 
+    // A Bob close gesture stamps `[closed_at::]` right before the close
+    // date; both together still count as a checkbox-only difference.
+    for (mark, field) in [
+        ("x", "[completion:: 2026-06-05]"),
+        ("-", "[cancelled:: 2026-06-05]"),
+    ] {
+        let closed_with_minute = base_body.replace(
+            "- [ ] #task [[lib/example.pdf]] ^ref",
+            &format!(
+                "- [{mark}] #task [[lib/example.pdf]] [closed_at:: 2026-06-05T10:15] {field} ^ref"
+            ),
+        );
+        assert!(
+            super::bodies_differ_only_by_pdf_task_checkbox(
+                base_body,
+                &closed_with_minute
+            ),
+            "{closed_with_minute}"
+        );
+        assert_eq!(
+            super::without_close_date_stamp(&closed_with_minute),
+            base_body.replace("- [ ]", &format!("- [{mark}]"))
+        );
+    }
+    // A companion that does not sit right before the close date is an
+    // edit, not part of the stamp.
+    let detached_minute = base_body.replace(
+        "- [ ] #task [[lib/example.pdf]] ^ref",
+        "- [x] #task [closed_at:: 2026-06-05T10:15] [[lib/example.pdf]] [completion:: 2026-06-05] ^ref",
+    );
+    assert!(!super::bodies_differ_only_by_pdf_task_checkbox(
+        base_body,
+        &detached_minute
+    ));
+
     let rewritten = super::rewrite_pdf_task_checkbox_for_projection(
         base_body,
         &read_projection,

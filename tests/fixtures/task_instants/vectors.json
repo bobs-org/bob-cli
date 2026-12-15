@@ -1,0 +1,948 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {
+      "id": "TI1",
+      "op": "resolve",
+      "input": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI2",
+      "op": "resolve",
+      "input": "- [x] #task Call the dentist [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": {
+          "status": "done",
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:42"
+        },
+        "issues": []
+      }
+    },
+    {
+      "id": "TI3",
+      "op": "resolve",
+      "input": "- [-] #task Old idea [closed_at:: 2026-12-14T08:03] [created::2026-12-01] [cancelled:: 2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-01",
+          "minute": null
+        },
+        "closed": {
+          "status": "cancelled",
+          "date": "2026-12-14",
+          "minute": "2026-12-14T08:03"
+        },
+        "issues": []
+      }
+    },
+    {
+      "id": "TI4",
+      "op": "resolve",
+      "input": "- [ ] #task Buy milk [created::2026-12-10]",
+      "expect": {
+        "created": {
+          "date": "2026-12-10",
+          "minute": null
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI5",
+      "op": "resolve",
+      "input": "- [x] #task Buy milk [created::2026-12-10] [completion:: 2026-12-12]",
+      "expect": {
+        "created": {
+          "date": "2026-12-10",
+          "minute": null
+        },
+        "closed": {
+          "status": "done",
+          "date": "2026-12-12",
+          "minute": null
+        },
+        "issues": []
+      }
+    },
+    {
+      "id": "TI6",
+      "op": "resolve",
+      "input": "- [ ] #task Night owl [created_at:: 2026-12-14T00:00] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T00:00"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI7",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [fresh:: 2026-12-14] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI8",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created:: 2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI9",
+      "op": "resolve",
+      "input": "- [ ] #task Call (created_at:: 2026-12-14T19:15) [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI10",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at::2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI11",
+      "op": "resolve",
+      "input": "> - [ ] #task Quoted [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI12",
+      "op": "resolve",
+      "input": "\t- [ ] #task Nested [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:15"
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI13",
+      "op": "resolve",
+      "input": "- [X] #task Shout [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14]",
+      "expect": {
+        "created": null,
+        "closed": {
+          "status": "done",
+          "date": "2026-12-14",
+          "minute": "2026-12-14T19:42"
+        },
+        "issues": []
+      }
+    },
+    {
+      "id": "TI14",
+      "op": "resolve",
+      "input": "- [x] #task Water plants [closed_at:: 2026-12-14T08:10] [repeat:: every week] [created::2026-12-07] [completion:: 2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-07",
+          "minute": null
+        },
+        "closed": {
+          "status": "done",
+          "date": "2026-12-14",
+          "minute": "2026-12-14T08:10"
+        },
+        "issues": []
+      }
+    },
+    {
+      "id": "TI15",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created_at:: 2026-12-14T19:16] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_duplicate"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI16",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15] ^call",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI17",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14] (created:: 2026-12-14)",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI18",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-13T23:59] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI19",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created::2026-12-14] [created_at:: 2026-12-14T19:15]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI20",
+      "op": "resolve",
+      "input": "- [ ] #task Ask [created_at:: 2026-12-14T19:15] about it [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI21",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created::2026-12-14] ^call [created_at:: 2026-12-14T19:15]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI22",
+      "op": "resolve",
+      "input": "- Idea [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI23",
+      "op": "resolve",
+      "input": "- [ ] Call back [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI24",
+      "op": "resolve",
+      "input": "- [ ] #task Water plants [created_at:: 2026-12-14T19:15] [repeat:: every week] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_on_recurring"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI25",
+      "op": "resolve",
+      "input": "- [ ] #task Call [closed_at:: 2026-12-14T19:42] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "closed_at",
+            "code": "closed_at_on_open_task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI26",
+      "op": "resolve",
+      "input": "- [x] #task Call [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14]",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "closed_at",
+            "code": "task_time_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI27",
+      "op": "resolve",
+      "input": "- [-] #task Call [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-13]",
+      "expect": {
+        "created": null,
+        "closed": {
+          "status": "cancelled",
+          "date": "2026-12-13",
+          "minute": null
+        },
+        "issues": [
+          {
+            "key": "closed_at",
+            "code": "task_time_mismatch"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI28",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14 19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI29",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15:05] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI30",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T7:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI31",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T24:00] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI32",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-02-30T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI33",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14t19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI34",
+      "op": "resolve",
+      "input": "- [ ] #task Call [Created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI35",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at :: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI36",
+      "op": "resolve",
+      "input": "- [ ] #task Explain `[created_at:: 2026-12-14T19:15]` syntax [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": []
+      }
+    },
+    {
+      "id": "TI37",
+      "op": "resolve",
+      "input": "- [ ] #task Call [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14 19:15] [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          },
+          {
+            "key": "closed_at",
+            "code": "closed_at_on_open_task"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI38",
+      "op": "resolve",
+      "input": "- [ ] #task Call [created_at:: 2026-12-14T19:15) [created::2026-12-14]",
+      "expect": {
+        "created": {
+          "date": "2026-12-14",
+          "minute": null
+        },
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_malformed"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TI39",
+      "op": "resolve",
+      "input": "- [ ] #task Plain [created_at:: 2026-12-14T19:15]",
+      "expect": {
+        "created": null,
+        "closed": null,
+        "issues": [
+          {
+            "key": "created_at",
+            "code": "task_time_misplaced"
+          }
+        ]
+      }
+    },
+    {
+      "id": "TM1",
+      "op": "minute",
+      "input": "2026-12-14T19:15",
+      "expect": "2026-12-14T19:15"
+    },
+    {
+      "id": "TM2",
+      "op": "minute",
+      "input": "2026-12-14T00:00",
+      "expect": "2026-12-14T00:00"
+    },
+    {
+      "id": "TM3",
+      "op": "minute",
+      "input": "2024-02-29T23:59",
+      "expect": "2024-02-29T23:59"
+    },
+    {
+      "id": "TM4",
+      "op": "minute",
+      "input": "2026-12-14 19:15",
+      "expect": null
+    },
+    {
+      "id": "TM5",
+      "op": "minute",
+      "input": "2026-12-14T19:15:05",
+      "expect": null
+    },
+    {
+      "id": "TM6",
+      "op": "minute",
+      "input": "2026-12-14T7:15",
+      "expect": null
+    },
+    {
+      "id": "TM7",
+      "op": "minute",
+      "input": "2026-12-14T24:00",
+      "expect": null
+    },
+    {
+      "id": "TM8",
+      "op": "minute",
+      "input": "2026-12-14T19:60",
+      "expect": null
+    },
+    {
+      "id": "TM9",
+      "op": "minute",
+      "input": "2026-02-29T19:15",
+      "expect": null
+    },
+    {
+      "id": "TM10",
+      "op": "minute",
+      "input": "2026-12-14t19:15",
+      "expect": null
+    },
+    {
+      "id": "TM11",
+      "op": "minute",
+      "input": "2026-12-14T19:15Z",
+      "expect": null
+    },
+    {
+      "id": "TM12",
+      "op": "minute",
+      "input": "2026-12-14T19:15-05:00",
+      "expect": null
+    },
+    {
+      "id": "TM13",
+      "op": "minute",
+      "input": " 2026-12-14T19:15",
+      "expect": null
+    },
+    {
+      "id": "TM14",
+      "op": "minute",
+      "input": "2026-12-14T19:15 ",
+      "expect": null
+    },
+    {
+      "id": "TM15",
+      "op": "minute",
+      "input": "2026-12-14",
+      "expect": null
+    },
+    {
+      "id": "TP1",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call the dentist [created::2026-12-14] ^dentist",
+      "expect": {
+        "line": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP2",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call the dentist [fresh:: 2026-12-14] [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] #task Call the dentist [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP3",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T19:42",
+      "input": "- [x] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+      "expect": {
+        "line": "- [x] #task Call the dentist [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP4",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T19:50",
+      "input": "- [x] #task Call the dentist [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+      "expect": {
+        "line": "- [x] #task Call the dentist [closed_at:: 2026-12-14T19:50] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP5",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T19:42",
+      "input": "- [x] #task Call [created_at:: 2026-12-14T19:15] [closed_at:: 2026-12-14T19:30] [fresh:: 2026-12-14] [created::2026-12-14] [completion:: 2026-12-14]",
+      "expect": {
+        "line": "- [x] #task Call [fresh:: 2026-12-14] [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP6",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call [created::2026-12-14] [created_at:: 2026-12-14T19:15]",
+      "expect": {
+        "line": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP7",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T08:03",
+      "input": "- [-] #task Old idea [created::2026-12-01] [cancelled:: 2026-12-14]",
+      "expect": {
+        "line": "- [-] #task Old idea [closed_at:: 2026-12-14T08:03] [created::2026-12-01] [cancelled:: 2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP8",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T08:10",
+      "input": "- [x] #task Water plants [repeat:: every week] [created::2026-12-07] [completion:: 2026-12-14]",
+      "expect": {
+        "line": "- [x] #task Water plants [closed_at:: 2026-12-14T08:10] [repeat:: every week] [created::2026-12-07] [completion:: 2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP9",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Draft essay [type:: WRITE] [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] #task Draft essay [type:: WRITE] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP10",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T00:00",
+      "input": "- [ ] #task Night owl [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] #task Night owl [created_at:: 2026-12-14T00:00] [created::2026-12-14]",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP11",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "expect": {
+        "line": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+        "refused": null
+      }
+    },
+    {
+      "id": "TP12",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Water plants [repeat:: every week] [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] #task Water plants [repeat:: every week] [created::2026-12-14]",
+        "refused": "task_time_on_recurring"
+      }
+    },
+    {
+      "id": "TP13",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T19:42",
+      "input": "- [ ] #task Call [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] #task Call [created::2026-12-14]",
+        "refused": "closed_at_on_open_task"
+      }
+    },
+    {
+      "id": "TP14",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call [created::2026-12-13]",
+      "expect": {
+        "line": "- [ ] #task Call [created::2026-12-13]",
+        "refused": "task_time_mismatch"
+      }
+    },
+    {
+      "id": "TP15",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] Call back [created::2026-12-14]",
+      "expect": {
+        "line": "- [ ] Call back [created::2026-12-14]",
+        "refused": "task_time_misplaced"
+      }
+    },
+    {
+      "id": "TP16",
+      "op": "place",
+      "key": "created_at",
+      "minute": "2026-12-14T19:15",
+      "input": "- [ ] #task Call",
+      "expect": {
+        "line": "- [ ] #task Call",
+        "refused": "task_time_misplaced"
+      }
+    },
+    {
+      "id": "TP17",
+      "op": "place",
+      "key": "closed_at",
+      "minute": "2026-12-14T19:42",
+      "input": "- [x] #task Call [cancelled:: 2026-12-14]",
+      "expect": {
+        "line": "- [x] #task Call [cancelled:: 2026-12-14]",
+        "refused": "task_time_mismatch"
+      }
+    },
+    {
+      "id": "TR1",
+      "op": "remove",
+      "key": "closed_at",
+      "input": "- [ ] #task Call [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+      "expect": "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14]"
+    },
+    {
+      "id": "TR2",
+      "op": "remove",
+      "key": "closed_at",
+      "input": "- [ ] #task Call [created::2026-12-14]",
+      "expect": "- [ ] #task Call [created::2026-12-14]"
+    },
+    {
+      "id": "TR3",
+      "op": "remove",
+      "key": "closed_at",
+      "input": "- [x] #task Call [closed_at:: 2026-12-14T19:40]  [closed_at:: 2026-12-14T19:42] [created::2026-12-14] [completion:: 2026-12-14]",
+      "expect": "- [x] #task Call [created::2026-12-14] [completion:: 2026-12-14]"
+    },
+    {
+      "id": "TR4",
+      "op": "remove",
+      "key": "created_at",
+      "input": "- [ ] #task Call [created::2026-12-14] [created_at:: 2026-12-14T19:15]",
+      "expect": "- [ ] #task Call [created::2026-12-14]"
+    },
+    {
+      "id": "TR5",
+      "op": "remove",
+      "key": "closed_at",
+      "input": "- [ ] #task Explain `[closed_at:: 2026-12-14T19:42]` [created::2026-12-14]",
+      "expect": "- [ ] #task Explain `[closed_at:: 2026-12-14T19:42]` [created::2026-12-14]"
+    }
+  ]
+}

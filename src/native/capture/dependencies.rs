@@ -3612,7 +3612,15 @@ pub(super) fn task_description_of(capture_line: &str) -> String {
     } else if let Some(dash) = text.find("- ") {
         text = text[dash + 2..].to_string();
     }
-    for marker in [" [created::", " [scheduled::", " ^"] {
+    // The minute companions (`docs/task-instants.md`) sit just left of
+    // `[created::]`, so they cut the preview text too.
+    for marker in [
+        " [closed_at::",
+        " [created_at::",
+        " [created::",
+        " [scheduled::",
+        " ^",
+    ] {
         if let Some(start) = text.find(marker) {
             text.truncate(start);
         }
@@ -4171,6 +4179,31 @@ mod tests {
                 .expect_err("the new project edge adds resident → target");
         assert!(error.message.contains("cycle"), "{error:?}");
         assert!(error.message.contains("work"), "{error:?}");
+    }
+}
+
+#[cfg(test)]
+mod task_description_tests {
+    use super::task_description_of;
+
+    #[test]
+    fn previews_stop_before_minute_companions() {
+        assert_eq!(
+            task_description_of(
+                "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist"
+            ),
+            "Call the dentist"
+        );
+        assert_eq!(
+            task_description_of(
+                "- [x] #task Call [closed_at:: 2026-12-14T19:42] [created::2026-12-14] [completion:: 2026-12-14]"
+            ),
+            "Call"
+        );
+        assert_eq!(
+            task_description_of("- [ ] #task Call [created::2026-12-14]"),
+            "Call"
+        );
     }
 }
 

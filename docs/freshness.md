@@ -354,7 +354,9 @@ streak while stamping. Every stamp (Rust stamp helpers; JS
        (`priority start created scheduled due completion cancelled
        repeat onCompletion id dependsOn`), whatever its value,
        following `trailing_inline_field`'s grammar;
-     - a `fresh`, `refresh`, `keeps`, or `unblocked` field;
+     - a `fresh`, `refresh`, `keeps`, or `unblocked` field, or a
+       `closed_at` / `created_at` minute companion
+       ([Task birth and close minutes](task-instants.md#placement));
      - a trailing tag (the `HASH_TAG_AT_END` grammar).
    - Never scan past the start of the task body. If the body begins
      with the global filter token `#task`, never scan past the end of
@@ -362,16 +364,23 @@ streak while stamping. Every stamp (Rust stamp helpers; JS
 
    The **Tasks suffix** starts at the leftmost Tasks element of that
    run (a Tasks-key field, a tag, or `^id`). `fresh` / `refresh` /
-   `keeps` / `unblocked` fields at the run's left edge are not part
-   of it.
+   `keeps` / `unblocked` fields and `closed_at` / `created_at`
+   companions at the run's left edge are run-extending non-Tasks
+   keys, not part of it. The full canonical order is
+   `[fresh::] [refresh::] [keeps::] [unblocked::] [closed_at::]
+   [created_at::]`, then the Tasks suffix.
 3. **Canonical output.**
    - Remove every `fresh`, `refresh`, `keeps`, and `unblocked` field
      on the line. Each removal also collapses the whitespace it
      leaves to a single space.
+   - Peel the trailing `closed_at` / `created_at` companions off the
+     cleaned head; they are re-emitted after the freshness group with
+     their bytes and relative order kept.
    - Rebuild as `head.trim_end() + " " + "[fresh:: D]" + ("
      [refresh:: N]" if a refresh value is kept) + (" [keeps:: K]" if
      a keeps value is kept) + (" [unblocked:: U]" if an unblocked
-     value is kept) + (" " + suffix if there is a suffix)`.
+     value is kept) + (" " + companions if any were peeled) + (" " +
+     suffix if there is a suffix)`.
    - The kept refresh value is the first valid existing one;
      `set_refresh` replaces or removes it. Generic stamps keep no
      `keeps` value (they clear the streak) and no `unblocked` value
@@ -379,8 +388,16 @@ streak while stamping. Every stamp (Rust stamp helpers; JS
      valid existing `keeps` and omits zero, and never writes
      `unblocked`. `markUnblockedLine` keeps existing `fresh` /
      `refresh` / `keeps` and sets `[unblocked:: today]`, replacing
-     any older value.
+     any older value. `mark_unblocked` / `markUnblockedLine` insert
+     it before the trailing companions (UB20).
    - The suffix bytes themselves are never changed.
+   - Freshness never repairs companions. One inside the suffix or
+     detached in the description is left untouched (P25, P26);
+     `bob task tidy` repairs it. A stale JavaScript stamper that
+     predates companions places `fresh` between a companion and
+     `created` (`[created_at::] [fresh::] [created::]`); readers
+     tolerate that order, and the next Rust stamp restores the
+     canonical one (P22).
 4. **No churn.** If the canonical output equals the input byte-for-byte
    (the line is already stamped today and canonical), report `changed:
    false`.
@@ -394,7 +411,8 @@ streak while stamping. Every stamp (Rust stamp helpers; JS
    recurrence, `id`, `dependsOn`, tags, block ID. So are the Obsidian
    Tasks fields the JavaScript tests can check. `[unblocked::]` is a
    run-extending non-Tasks key, so `scheduled`, `dependsOn`, and `id`
-   after it still parse (UB12).
+   after it still parse (UB12). The same holds for the `closed_at` /
+   `created_at` companions (P21–P26, UB20).
 
 ## 4. Evaluation
 
@@ -1129,6 +1147,25 @@ set/clear, and Rust's preserve-keeps stamp; `[unblocked::]` placement is unchang
   - `> - [ ] (**09:20-09:50**) — QUOTED`
 - **P20 time in ordinary prose:** `- [ ] #task Review 09:20-09:50 before lunch` →
   `- [ ] #task Review 09:20-09:50 before lunch [fresh:: 2026-10-08]`
+- **P21 created companion:**
+  `- [ ] #task Call the dentist [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist` →
+  `- [ ] #task Call the dentist [fresh:: 2026-10-08] [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist`
+- **P22 stale-host order:**
+  `- [ ] #task Call [created_at:: 2026-10-01T09:30] [fresh:: 2026-10-02] [created::2026-10-01]` →
+  `- [ ] #task Call [fresh:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]`
+- **P23 refresh and companion:**
+  `- [ ] #task Rename [fresh:: 2026-10-01] [refresh:: 14] [created_at:: 2026-09-10T08:00] [created::2026-09-10] [priority:: low]` →
+  the same line with `[fresh:: 2026-10-08]`
+- **P24 both companions:**
+  `- [ ] #task A [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]` →
+  `- [ ] #task A [fresh:: 2026-10-08] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]`
+  (freshness never repairs companions)
+- **P25 inside suffix:**
+  `- [ ] #task A [created::2026-10-01] [created_at:: 2026-10-01T09:30]` →
+  `- [ ] #task A [fresh:: 2026-10-08] [created::2026-10-01] [created_at:: 2026-10-01T09:30]`
+- **P26 detached:**
+  `- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [created::2026-10-01]` →
+  `- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [fresh:: 2026-10-08] [created::2026-10-01]`
 
 ## 10. State conformance examples
 
@@ -1450,7 +1487,8 @@ regardless of `--limit`.
 Today `2026-10-08`. Implementations copy these rows into tests, citing
 the vector id in a comment. `[unblocked::]` is a run-extending
 non-Tasks key in the freshness group
-`[fresh::] [refresh::] [keeps::] [unblocked::]`, then the Tasks suffix.
+`[fresh::] [refresh::] [keeps::] [unblocked::]`, then any
+`[closed_at::] [created_at::]` companions, then the Tasks suffix.
 
 | # | situation | outcome |
 | --- | --- | --- |
@@ -1473,6 +1511,7 @@ non-Tasks key in the freshness group
 | UB17 | Gmail overdue-nudge lift (H8): `- [ ] #task #awaiting_reply … [fresh:: 2026-10-01] [scheduled:: 2026-10-07]` | removes the tag and scheduled field first, then writes `[unblocked:: 2026-10-08]` (the hold date no longer trips the scheduled-tickler skip) |
 | UB18 | Gmail reply lift of NEW (H10): held row with no `[fresh::]` | recovers `[?]` to `[ ]`; no `[unblocked::]`; already due as NEW |
 | UB19 | Gmail reply reopen: a closed Gmail Task reopened by a counted reply or bounce, blocker-free and Ready with `[fresh:: 2026-10-01]` | reopens to `[ ]`, removes the hold tag and date, writes `[unblocked:: 2026-10-08]`; `returned_by: unblocked`; `due_on` 2026-10-08; tier TICKLER |
+| UB20 | `mark_unblocked` on `- [ ] #task A [fresh:: 2026-10-01] [created_at:: 2026-10-01T09:30] [created::2026-10-01]` | writes `- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]` (`[unblocked::]` lands left of the companions) |
 
 WRITE skips that the recovered line is a canonical daily-note task
 follow UB5/UB6 (outside freshness scope). Capture/cycler close

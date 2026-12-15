@@ -521,7 +521,10 @@ pub(super) fn bodies_differ_only_by_pdf_task_checkbox(
 
 /// Remove one sync-inserted `[completion:: DATE]` / `[cancelled:: DATE]`
 /// field sitting immediately before the `^ref` token, so dirty-guard
-/// comparisons see the checkbox change without the stamp.
+/// comparisons see the checkbox change without the stamp. A Bob close
+/// gesture also writes the `[closed_at:: …]` minute companion
+/// (`docs/task-instants.md`) right before that close field; one such
+/// companion separated from it by a single space goes with it.
 pub(super) fn without_close_date_stamp(body: &str) -> String {
     for field in ["[completion::", "[cancelled::"] {
         let needle = format!(" {field} ");
@@ -537,6 +540,9 @@ pub(super) fn without_close_date_stamp(body: &str) -> String {
             || after.starts_with(&format!(" {PDF_TASK_BLOCK_ID}\n"))
             || after.starts_with(&format!(" {PDF_TASK_BLOCK_ID}\r"))
         {
+            let field_start =
+                preceding_close_minute_start(&body[..field_start])
+                    .unwrap_or(field_start);
             let mut stripped = String::with_capacity(body.len());
             stripped.push_str(&body[..field_start]);
             stripped.push_str(after);
@@ -544,6 +550,14 @@ pub(super) fn without_close_date_stamp(body: &str) -> String {
         }
     }
     body.to_string()
+}
+
+/// Start of a ` [closed_at:: …]` field (its leading space included) that
+/// ends `before`, if one does.
+fn preceding_close_minute_start(before: &str) -> Option<usize> {
+    let start = before.rfind(" [closed_at::")?;
+    let field = &before[start + 1..];
+    (field.ends_with(']') && field.matches(']').count() == 1).then_some(start)
 }
 
 pub(super) fn git_status(

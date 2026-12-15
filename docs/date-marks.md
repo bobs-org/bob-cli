@@ -5,8 +5,8 @@ marks (canonical task dates plus recurrence rules) and note/log stamp
 shorthands, in the style of `docs/freshness.md` §11 and the
 `docs/projects.md` "Priority marks" section. The JavaScript mirror is
 `api.dateMarks` (namespace v1, top-level api v3) in bob-ledger-tools,
-which stays dates-only; its tests run the conformance vectors below
-verbatim.
+which stays dates-only (a minute is an additive option); its tests run
+the conformance vectors below verbatim.
 
 ## What you see
 
@@ -29,7 +29,14 @@ More examples (glyphs approximated in plain text):
 - [-] Old idea  + Mar 2  ⊘ today
 - [?] Brush teeth  ⟲ daily  + today  ⧗ tomorrow
 - [ ] Pay Kelly salary!  ⟲ monthly · 1st  + Oct 8  ⧗ Nov 1
+- [ ] Call the dentist  + 19:15                  ← created today at 19:15
+- [x] Call the dentist  + 19:15  ✓ 19:42         ← done 27 minutes later
+- [-] Old idea  + Sep 29  ⊘ 08:03
 ```
+
+A date with a valid [minute companion](task-instants.md) shows the
+minute instead of `today`; on any other day it reads exactly as before
+(see [Minutes](#minutes)).
 
 Hovering any mark shows the exact date and its distance, for example
 `Scheduled Fri, Oct 9 · in 2 days` followed by
@@ -42,9 +49,11 @@ and the stored Markdown unchanged (see [Stamps](#stamps)).
 
 ## Principles
 
-Display-only: `[key:: YYYY-MM-DD]` stays the only stored form;
-nothing writes a date mark, and the Rust, Tasks, and Dataview
-semantics are unchanged. Store absolute, show relative: near dates
+Display-only: Tasks dates stay `[key:: YYYY-MM-DD]`, and minutes
+live only in the `created_at` / `closed_at` companions that
+[Task birth and close minutes](task-instants.md) owns. Date-mark JS
+writes nothing, and the Rust, Tasks, and Dataview semantics are
+unchanged. Store absolute, show relative: near dates
 read as words, and the tooltip always has the exact date. Shape
 carries meaning; color whispers: each field has its own silhouette,
 ink is monochrome, and emphasis comes from weight and opacity, never
@@ -172,17 +181,62 @@ selection end lies strictly inside the space run, that field's mark folds nothin
 and the spaces show as text; the fold returns once the cursor leaves the run.
 Folded spaces still never reveal the field.
 
+## Minutes
+
+A `created`, `completion`, or `cancelled` mark can carry the minute
+from its companion: `created_at` for `created`, and `closed_at` for
+`completion` or `cancelled`. [Task birth and close minutes](task-instants.md)
+owns the storage and decides validity; this section owns only how a
+valid companion looks. `scheduled` never gets a minute.
+
+- **Folding.** A valid companion folds into its partner's mark and
+  never gets its own chip.
+- **Label.** On Δ 0 the label is `HH:MM` instead of `today`, for
+  example `+ 19:15`, or `+ 00:00` at midnight (a real minute, never
+  "unknown"). Every other Δ keeps the [label grammar](#label-grammar),
+  so a companion from yesterday reads `+ yesterday`.
+- **Tooltip line 1.** `{Verb} {short date} at HH:MM · {relative}`, on
+  every day, for example `Created Wed, Oct 7 at 19:15 · today`.
+- **Lead time.** A `completion` or `cancelled` mark adds the line
+  `{lead} after it was created` when both minutes are valid and the
+  close minute is not before the created minute. `{lead}` counts
+  whole minutes: `Nm` below 60 minutes, `Nh` or `Nh Mm` below 24
+  hours, and `Nd` or `Nd Hh` from 24 hours on (smaller units are
+  dropped). It is wait time, not work time, and it stays
+  tooltip-only.
+- **`data-time`.** A mark with a valid companion carries
+  `data-time="HH:MM"` beside `data-date`.
+- **Adjacent companion.** When only U+0020 spaces separate the
+  companion from its partner, one decoration spans from the first
+  space before the companion through the partner field.
+- **Separated companion.** For example the stale-host order
+  `[created_at::] [fresh::] [created::]`, or `closed_at` with
+  `created_at` / `created` between it and `completion`. The companion
+  gets its own hidden decoration (folding its own space run), and
+  the two decorations are pair-linked: a selection or click on either
+  reveals both raw fields.
+- **Copy.** Copying stays exact: both raw fields, byte for byte.
+- **Accessibility.** The accessible name is the whole tooltip.
+  Inspection works from keyboard and touch, not hover alone.
+- **Tabular numerals.** `today` and `19:15` are both five
+  characters, so the swap causes no layout shift.
+
+An invalid companion never folds. It stays a repair pill (see below),
+and its partner shows the plain day.
+
 ## Repair flag
 
 While marks are on, any leftover
-`created`/`scheduled`/`completion`/`cancelled`/`repeat` Dataview pill
-in Live Preview is a field Tasks cannot read (or a guarded repeat):
-a bad date, a word, a datetime, a duplicate, mismatched brackets, an
-uppercase key, a space before `::`, or the checklist guard. CSS flags
-it with full opacity and a dashed orange border, matching the
-freshness and priority flags. Template placeholders in `_templates`
-are also flagged: the flag truthfully says Tasks cannot read the
-value as a date.
+`created`/`scheduled`/`completion`/`cancelled`/`repeat`/`created_at`/`closed_at`
+Dataview pill in Live Preview is a field Tasks cannot read (or a
+guarded repeat, or an invalid minute companion): a bad date, a word,
+a datetime, a duplicate, mismatched brackets, an uppercase key, a
+space before `::`, the checklist guard, or a companion that fails
+[validity](task-instants.md#validity). CSS flags it with full
+opacity and a dashed orange border, matching the freshness and
+priority flags. Template placeholders in `_templates` are also
+flagged: the flag truthfully says Tasks cannot read the value as a
+date.
 
 ## Recurrence (not a date)
 
@@ -281,6 +335,9 @@ Schedule dates (`06:55 · Dec 11 → Thu`).
   24-hour time already means today on snooze marks.
 - `00:00` means "no time given": Bob writes it when a note is
   backdated to a day, so it shows as a day and never as a clock time.
+  A task's `created_at` / `closed_at` companion is the opposite:
+  `T00:00` is real midnight and shows as `00:00`, because an unknown
+  minute is simply an absent companion.
 - The tooltip is `{short date}[ at HH:MM] · {relative}`, using the
   freshness short date and `dateMarkRelativePhrase`. It has no verb,
   because a backdated stamp is not when the note was written. Example:
@@ -381,6 +438,17 @@ mode (`rotten.md`, `crowded.md`), CSS alone turns each date span
 into a 1.08em glyph box drawing the shared field mask at the default
 ink, resting from the row's `data-task`.
 
+Minute companions are not Tasks fields, so Tasks renders them inside
+`.task-description`. When a companion is valid for the row's line
+([validity](task-instants.md#validity)), the frame pass hides it in a
+carrier span and upgrades the matching `.task-created`,
+`.task-done`, or `.task-cancelled` mark with the minute (label,
+tooltip, and `data-time`, as in [Minutes](#minutes)). Tasks' own
+spans keep their click and postpone handlers. An invalid companion
+keeps no carrier and stays visible text, and its date mark shows the
+plain day. Short mode stays glyph-only: the carrier still hides, and
+the glyph never shows a minute.
+
 Recurring Tasks results use `span.task-recurring` as a fifth Tasks
 host. In full mode the frame pass strips the leading `🔁` (with an
 optional variation selector), validates the remaining rule with the
@@ -401,7 +469,9 @@ The existing minute interval calls
 `refreshDateMarksForRollover(now)`: when the local date changed, it
 dispatches `dateMarksRefresh` to every markdown editor and relabels
 every `.bob-date-mark[data-rendered="true"]` in place (label,
-`aria-label`, `data-when`; stamps also relabel `data-label`). Live
+`aria-label`, `data-when`; stamps also relabel `data-label`). A mark
+with a minute relabels from `data-date` plus `data-time`, so
+`+ 19:15` becomes `+ yesterday` in place and keeps `data-time`. Live
 Preview widget DOM is never edited in place. The command "Toggle
 task date marks" (id `toggle-date-marks`) is session-only and on by
 default, and it also covers stamps: it flips
@@ -424,7 +494,12 @@ to `host` and returns the element, or `null` for an unknown field or
 a non-canonical date. `options.decorative` renders `aria-hidden`
 with no tooltip; `options.inheritColor` makes the ink
 `currentColor`. `model("stamp", …)` is `null` and `fields` never
-grows a stamp entry. Nothing consumes the namespace yet; it exists
+grows a stamp entry. Minutes are additive: `model(field, dateText,
+options)` takes an optional third argument, and both `model` and
+`render` accept `options.time: "HH:MM"`, which applies the
+[Minutes](#minutes) label, tooltip, and `data-time`. A
+non-canonical `time` is ignored (the plain day renders). `fields`
+is unchanged. Nothing consumes the namespace yet; it exists
 so a later Task Card or notice can show `⧗ Fri` with the same glyph.
 
 ## Rejected alternatives
@@ -456,8 +531,10 @@ and change while you read; the 0.8em bold date-mark look reads as a
 badge at the start of a sentence; replacing text in Reading view
 breaks the freshness tooltip and copying.
 
-Non-goals: storage, parser, Rust CLI/TUI, `bob query`, Bob Mac
-Capture output; Task Card, notice, and picker rows (the api enables
+Non-goals: storage and parser changes from date-mark JS (it still
+writes nothing; minute storage belongs to
+[Task birth and close minutes](task-instants.md)), Rust CLI/TUI,
+`bob query`, Bob Mac Capture output; Task Card, notice, and picker rows (the api enables
 them later); Tasks group headings; project-note frontmatter
 properties; memory notes.
 
@@ -493,6 +570,13 @@ lines. `fold N` is `foldLength` in Live Preview.
 | DM23 | `- [ ] #task G [rescheduled:: 2026-10-09] [scheduled:: 2026-10-10]`                            | scheduled `Sat`; `rescheduled` untouched and not counted as a duplicate                                          |
 | DM24 | `- [ ] #task  [created:: 2026-10-07]`, cursor 12 (between the two spaces)                        | created `today`; cursor in the run unfolds to fold 0 (`[13, 35)`); cursor 11 keeps fold 2; after typing `b` (cursor 13) fold 1 |
 | DM25 | `- [x] #task Review skill [created:: 2026-08-29]  [completion:: 2026-09-03] ^review`, cursor 48   | completion fold 0 (`[49, 74)`); created stays fold 1 (`[24, 47)`)                                                 |
+| DT1  | `- [ ] #task Buy milk [created_at:: 2026-10-07T19:15] [created:: 2026-10-07]` | created · `19:15` · `data-time="19:15"` · `Created Wed, Oct 7 at 19:15 · today` · one decoration from the space before `[created_at::` through `[created::…]` (fold 1) |
+| DT2  | `- [ ] #task Call mom [created_at:: 2026-10-06T09:12] [created::2026-10-06] ^call` | created · `yesterday` · `Created Tue, Oct 6 at 09:12 · yesterday` |
+| DT3  | `- [x] #task Call the dentist [closed_at:: 2026-10-07T19:42] [created_at:: 2026-10-07T19:15] [created::2026-10-07] [completion:: 2026-10-07]` | created `19:15` (one decoration over `created_at` and `created`); completion `19:42` · `Done Wed, Oct 7 at 19:42 · today⏎27m after it was created`; `closed_at` is hidden by its own decoration and pair-linked with completion |
+| DT4  | `- [-] #task Old idea [closed_at:: 2026-10-07T08:03] [created::2026-09-29] [cancelled:: 2026-10-07]` | cancelled `08:03` · `Cancelled Wed, Oct 7 at 08:03 · today` (no lead line: no created minute); created `Sep 29`; `closed_at` hidden and pair-linked |
+| DT5  | `- [ ] #task Night shift [created_at:: 2026-10-07T00:00] [created::2026-10-07]` | created `00:00` (real midnight, never `today`) · `Created Wed, Oct 7 at 00:00 · today` |
+| DT6  | `- [ ] #task Call [created_at:: 2026-10-07T09:30] [fresh:: 2026-10-07] [created::2026-10-07]` (stale-host order) | created `09:30`; `created_at` folds separately and is pair-linked; the fresh mark is unaffected; a caret or click on either reveals both raw fields |
+| DT7  | `- [x] #task Report [closed_at:: 2026-10-07T10:05] [created_at:: 2026-10-05T08:00] [created::2026-10-05] [completion:: 2026-10-07]` | completion `10:05` · `Done Wed, Oct 7 at 10:05 · today⏎2d 2h after it was created`; created `Oct 5` · `Created Mon, Oct 5 at 08:00 · 2 days ago` |
 | DN1  | `[scheduled:: 2026-13-01]`                                                                     | no mark (repair pill)                                                                                            |
 | DN2  | `[scheduled:: tomorrow]`                                                                       | no mark (repair pill)                                                                                            |
 | DN3  | `- [ ] #task F [scheduled:: 2026-09-10] (scheduled:: 2026-09-11)`                              | no mark on either (repair pills)                                                                                 |
@@ -502,7 +586,14 @@ lines. `fold N` is `foldLength` in Live Preview.
 | DN7  | `[created:: 2026-10-01T09:30]`                                                                 | no mark                                                                                                          |
 | DN8  | `[due:: 2026-10-09]` / `[start::1700]`                                                         | untouched, and never repair-flagged                                                                              |
 | DN9  | `- [ ] #task H [scheduled:: 2026-13-01] [created:: 2026-10-01]`                                | created `Oct 1` still marks; scheduled is a repair pill                                                          |
+| DN10 | `- [ ] #task A [created_at:: 2026-10-06T19:15] [created::2026-10-07]` | created `today` (plain day); `created_at` is a repair pill (date mismatch) |
+| DN11 | `- [ ] #task A [created_at:: 2026-10-07T09:00] [created_at:: 2026-10-07T09:30] [created::2026-10-07]` | created `today`; both `created_at` fields are repair pills (duplicate) |
+| DN12 | `- [ ] #task A [closed_at:: 2026-10-07T10:00] [created::2026-10-01]` | created `Oct 1`; `closed_at` is a repair pill (open line) |
+| DN13 | `- [ ] #task Water [created_at:: 2026-10-07T09:00] [repeat:: every day] [created::2026-10-07]` | created `today`, repeat `daily`; `created_at` is a repair pill (recurring line) |
+| DN14 | `[created_at:: 2026-10-07 19:15]`, `[created_at:: 2026-10-07T19:15:05]`, or `[created_at:: 2026-10-07T7:15]` before `[created::2026-10-07]` on a task line | created `today`; the companion is a repair pill (malformed) |
+| DN15 | `- [ ] #task A [created::2026-10-07] [created_at:: 2026-10-07T19:15]` | created `today`; `created_at` is a repair pill (inside the Tasks suffix) |
 | RO1  | a rendered `Fri` mark (date `2026-10-09`) when the day becomes `2026-10-08`, then `2026-10-09` | relabels in place to `tomorrow`, then `today` (`data-when="today"`); Live Preview editors get the refresh effect |
+| RO3  | a rendered DT1 mark when the day becomes `2026-10-08` | relabels in place to `yesterday`, tooltip `Created Wed, Oct 7 at 19:15 · yesterday`; `data-time="19:15"` stays |
 | T1   | a complete li (`data-task=""`) with `span.task-scheduled > span` text `" ⏳ 2026-10-09"` | a `Fri` mark appended inside the span, which gets `data-bob-date-mark="true"` |
 | T2   | `span.task-done > span` text `" ✅ 2026-10-05"` | a completion mark `Oct 5` |
 | T3   | short-mode `span.task-created > span` text `" ➕"` | JS leaves it untouched |
@@ -512,6 +603,9 @@ lines. `fold N` is `foldLength` in Live Preview.
 | T7   | `" ⏳ 2026-13-01"` | untouched |
 | T8   | marks off; a non-Tasks connected `el` | nothing is scheduled |
 | T9   | a Tasks-host `Fri` mark on rollover | relabels to `tomorrow` |
+| T10  | complete li whose `.task-description` holds `[created_at:: 2026-10-07T19:15]` and whose `span.task-created > span` text is `" ➕ 2026-10-07"` | the companion is hidden in a carrier span; the `.task-created` mark reads `19:15` with `data-time="19:15"`; clicking it still opens Tasks' date editor |
+| T11  | T10 in short mode | the carrier is still hidden; `.task-created` stays glyph-only |
+| T12  | T10 with `[created_at:: 2026-10-06T19:15]` (mismatch) | no carrier; the companion stays visible; the `.task-created` mark reads `today` |
 | RT1  | complete li with `span.task-recurring > span` text `" 🔁 every day when done"` | a `daily` mark appended inside the span; span flagged; second pass adds nothing |
 | RT2  | `" 🔁 every week on Monday when done"` / `" 🔁 every month on the 1st"` | `Mondays` / `monthly · 1st` |
 | RT3  | short-mode `span.task-recurring > span` text `" 🔁"` | JS leaves it untouched; CSS draws the loop |
@@ -536,6 +630,7 @@ lines. `fold N` is `foldLength` in Live Preview.
 | RR1  | reading view postprocessor invoked on a PRE/POST li root or containing wrapper; open li text holds `[repeat:: every day]` / `… when done`; closed li holds `[repeat:: every day]` | no mark / `daily` mark for permitted `when done` and closed rows, regardless of root shape |
 | RO2  | rollover over a rendered repeat mark | untouched; no error |
 | RA1  | `api.dateMarks.fields` / `api.dateMarks.model("repeat", "every day")` | unchanged four fields / `null` |
+| RA2  | `api.dateMarks.render(host, "created", "2026-10-07", {time: "19:15"})` | a `19:15` mark with `data-time="19:15"` and `Created Wed, Oct 7 at 19:15 · today`; `{time: "7:15"}` renders the plain `today` mark; `fields` unchanged |
 | ST1  | `*2026-10-07 16:39* — Ping Alice` | `16:39` · `Wed, Oct 7 at 16:39 · today` |
 | ST2  | `*2026-10-06 22:10* — x` | `yesterday` · `Tue, Oct 6 at 22:10 · yesterday` |
 | ST3  | `*2026-09-30 08:12* — x` | `Sep 30` · `Wed, Sep 30 at 08:12 · 7 days ago` |
@@ -585,3 +680,9 @@ Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates toolti
 - [ ] Labels change after midnight without a reload
 - [ ] Copying a Reading view row gives the full datetime on one line, and the note's bytes are unchanged
 - [ ] Toggling task date marks off restores the full datetimes at once in both views
+- [ ] A task captured today with a `created_at` shows `+ HH:MM`, and the tooltip says `at HH:MM`
+- [ ] The caret on either a separated companion or its partner reveals both raw fields; copying gives the exact bytes
+- [ ] A done task with both minutes shows the lead line (`27m after it was created`) in its tooltip
+- [ ] A hand-broken companion (`[created_at:: 2026-10-07 19:15]`) shows the dashed repair pill while its partner shows the plain day
+- [ ] `dash.md` Tasks results hide a valid companion and show the minute on the created or done mark
+- [ ] `+ 19:15` relabels to `+ yesterday` after midnight without a reload

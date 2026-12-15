@@ -110,6 +110,7 @@ plugins:
           - plugins.md
           - dashboard.md
           - date-marks.md
+          - task-instants.md
           - blocked-marks.md
           - freshness.md
           - log-recall.md
@@ -398,6 +399,7 @@ nav:
               - "Snooze marks": snooze-marks.md
               - "Task anatomy": task-anatomy.md
               - "Gap Notes: what filled each gap": gap-notes.md
+              - "Task birth and close minutes": task-instants.md
           - "References":
               - "bob query": dataview.md
               - "Reference library (`bob ref`)": ref.md

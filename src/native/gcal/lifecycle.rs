@@ -229,23 +229,32 @@ pub(crate) fn split_row_spans(line: &str) -> Option<RowSpans> {
 }
 
 /// Split the trailing `[root::]` / `[type::]` / `[completion::]` /
-/// `#unacked` / `^block` shell off a task row. Context rows keep no
-/// suffix. The warning tag must split here (never into the hashed title
-/// span), even on rootless rows whose only shell is ` #unacked ^id`.
+/// `[closed_at::]` / `[created_at::]` / `#unacked` / `^block` shell off a
+/// task row. Context rows keep no suffix. The warning tag must split here
+/// (never into the hashed title span), even on rootless rows whose only
+/// shell is ` #unacked ^id`. The minute companions
+/// (`docs/task-instants.md`) are vault-owned like `completion`, so a
+/// stamped minute never changes the hashed title.
 fn split_suffix(middle: &str, task: bool) -> (&str, String) {
     if !task {
         return (middle, String::new());
     }
-    let marker_at = ["[root::", "[type::", "[completion::"]
-        .into_iter()
-        .filter_map(|marker| {
-            middle.match_indices(marker).find_map(|(at, _)| {
-                (at > 0 && middle.as_bytes()[at - 1].is_ascii_whitespace())
-                    .then_some(at)
-            })
+    let marker_at = [
+        "[root::",
+        "[type::",
+        "[completion::",
+        "[closed_at::",
+        "[created_at::",
+    ]
+    .into_iter()
+    .filter_map(|marker| {
+        middle.match_indices(marker).find_map(|(at, _)| {
+            (at > 0 && middle.as_bytes()[at - 1].is_ascii_whitespace())
+                .then_some(at)
         })
-        .chain(unacked_marker_at(middle))
-        .min();
+    })
+    .chain(unacked_marker_at(middle))
+    .min();
     if let Some(at) = marker_at {
         let mut start = at;
         while start > 0 && middle.as_bytes()[start - 1].is_ascii_whitespace() {
@@ -841,6 +850,31 @@ mod tests {
             let baseline = spans(without_completion);
             assert_eq!(parsed.hashes(), baseline.hashes(), "{completed}");
             assert_eq!(parsed.rebuild(), completed);
+        }
+    }
+
+    #[test]
+    fn minute_companions_stay_in_the_vault_owned_suffix() {
+        let cases = [
+            (
+                "- [x] #task **0815-0830** Swings! [📅](https://cal.example/swings) #off [closed_at:: 2026-11-04T08:31]  [completion:: 2026-11-04] ^swings",
+                "- [x] #task **0815-0830** Swings! [📅](https://cal.example/swings) #off ^swings",
+            ),
+            (
+                "- [ ] #task **0800-0830** Product interview [📅](https://cal.example/interview) [created_at:: 2026-10-30T07:55] ^product-interview",
+                "- [ ] #task **0800-0830** Product interview [📅](https://cal.example/interview) ^product-interview",
+            ),
+            (
+                "- [x] #task **0800-0830** Product interview [📅](https://cal.example/interview) [root:: job] [type:: MEET] [closed_at:: 2026-10-30T08:31]  [completion:: 2026-10-30] ^product-interview",
+                "- [x] #task **0800-0830** Product interview [📅](https://cal.example/interview) [root:: job] [type:: MEET] ^product-interview",
+            ),
+        ];
+        for (stamped, baseline_line) in cases {
+            let parsed = spans(stamped);
+            let baseline = spans(baseline_line);
+            assert_eq!(parsed.title, baseline.title, "{stamped}");
+            assert_eq!(parsed.hashes(), baseline.hashes(), "{stamped}");
+            assert_eq!(parsed.rebuild(), stamped);
         }
     }
 

@@ -1,4 +1,4 @@
-//! Placement conformance vectors P1–P18 from `docs/freshness.md`,
+//! Placement conformance vectors P1–P26 from `docs/freshness.md`,
 //! plus parse-invariance through both Rust parsers and the hooks
 //! preservation test. D = `2026-10-08`.
 
@@ -317,6 +317,83 @@ fn prose_that_mentions_a_time_range_remains_stampable() {
     assert_eq!(stamped.refused, None);
 }
 
+/// P21–P26: `docs/freshness.md` §9 vectors with the `closed_at` /
+/// `created_at` minute companions (`docs/task-instants.md`).
+const COMPANION_VECTORS: [(&str, &str, &str); 6] = [
+    (
+        "P21",
+        "- [ ] #task Call the dentist [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist",
+        "- [ ] #task Call the dentist [fresh:: 2026-10-08] [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist",
+    ),
+    (
+        "P22",
+        "- [ ] #task Call [created_at:: 2026-10-01T09:30] [fresh:: 2026-10-02] [created::2026-10-01]",
+        "- [ ] #task Call [fresh:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+    ),
+    (
+        "P23",
+        "- [ ] #task Rename [fresh:: 2026-10-01] [refresh:: 14] [created_at:: 2026-09-10T08:00] [created::2026-09-10] [priority:: low]",
+        "- [ ] #task Rename [fresh:: 2026-10-08] [refresh:: 14] [created_at:: 2026-09-10T08:00] [created::2026-09-10] [priority:: low]",
+    ),
+    (
+        "P24",
+        "- [ ] #task A [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+        "- [ ] #task A [fresh:: 2026-10-08] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+    ),
+    (
+        "P25",
+        "- [ ] #task A [created::2026-10-01] [created_at:: 2026-10-01T09:30]",
+        "- [ ] #task A [fresh:: 2026-10-08] [created::2026-10-01] [created_at:: 2026-10-01T09:30]",
+    ),
+    (
+        "P26",
+        "- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [created::2026-10-01]",
+        "- [ ] #task Ask [created_at:: 2026-10-01T09:30] about it [fresh:: 2026-10-08] [created::2026-10-01]",
+    ),
+];
+
+#[test]
+fn p21_p26_companions_sit_between_fresh_group_and_suffix() {
+    for (id, input, expected) in COMPANION_VECTORS {
+        let stamped = stamp(input);
+        assert_eq!(stamped.line, expected, "{id}");
+        assert!(stamped.changed, "{id}");
+        assert_eq!(stamped.refused, None, "{id}");
+        // A second stamp the same day is a byte-identical no-op.
+        let again = stamp(&stamped.line);
+        assert_eq!(again.line, stamped.line, "{id}: restamp");
+        assert!(!again.changed, "{id}: restamp");
+    }
+}
+
+#[test]
+fn p21_companions_never_join_the_tasks_suffix() {
+    let line = "- [ ] #task Call [created_at:: 2026-10-08T09:30] [created::2026-10-08] ^dentist";
+    assert_eq!(
+        &line[tasks_suffix_start(line)..],
+        "[created::2026-10-08] ^dentist"
+    );
+    // P25: a companion inside the suffix moves the suffix start left
+    // past it to the leftmost Tasks element.
+    let inside = "- [ ] #task A [created::2026-10-01] [created_at:: 2026-10-01T09:30] [completion:: 2026-10-02]";
+    assert_eq!(
+        &inside[tasks_suffix_start(inside)..],
+        "[created::2026-10-01] [created_at:: 2026-10-01T09:30] [completion:: 2026-10-02]"
+    );
+}
+
+#[test]
+fn p24_keeps_preserve_puts_keeps_before_companions() {
+    let stamped = stamp_fresh_preserve_keeps(
+        "- [ ] #task A [fresh:: 2026-10-01] [keeps:: 3] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]",
+        day(),
+    );
+    assert_eq!(
+        stamped.line,
+        "- [ ] #task A [fresh:: 2026-10-08] [keeps:: 3] [closed_at:: 2026-10-05T10:00] [created_at:: 2026-10-01T09:30] [created::2026-10-01]"
+    );
+}
+
 #[test]
 fn set_refresh_replaces_existing_value() {
     let input = "- [ ] #task A [fresh:: 2026-10-01] [refresh:: 14] [created::2026-09-01]";
@@ -357,7 +434,8 @@ fn parse_invariance_across_all_vectors() {
         "- [x] #task Old [completion:: 2026-10-01]",
         "> - [ ] #task Quoted [created::2026-09-01]",
     ];
-    for input in vectors {
+    let companion_inputs = COMPANION_VECTORS.map(|(_, input, _)| input);
+    for input in vectors.into_iter().chain(companion_inputs) {
         let output = stamp_fresh(input, day()).line;
         let content = without_fresh_fields(input);
         assert_dataview_fields_equal(&content, &output);
@@ -966,6 +1044,25 @@ fn ub12_unblocked_before_tasks_fields_parses_invariantly() {
     );
     assert_dataview_fields_equal(before, &marked);
     assert_hooks_fields_equal(before, &marked);
+}
+
+/// UB20: `[unblocked::]` lands left of the trailing minute companions,
+/// and the Tasks fields after them still parse identically.
+#[test]
+fn ub20_mark_unblocked_lands_left_of_companions() {
+    let before = "- [ ] #task A [fresh:: 2026-10-01] [created_at:: 2026-10-01T09:30] [created::2026-10-01]";
+    let marked = mark_unblocked(before, day(), ' ', &unblock_scope())
+        .expect("UB20 writes");
+    assert_eq!(
+        marked,
+        "- [ ] #task A [fresh:: 2026-10-01] [unblocked:: 2026-10-08] [created_at:: 2026-10-01T09:30] [created::2026-10-01]"
+    );
+    assert_dataview_fields_equal(before, &marked);
+    assert_hooks_fields_equal(before, &marked);
+    // Replacing an older value keeps the companion where it is.
+    let remarked = mark_unblocked(&marked, day(), ' ', &unblock_scope())
+        .expect("UB20 rewrite");
+    assert_eq!(remarked, marked);
 }
 
 /// Preservation contract (PT13): stamping keeps a distinctive authored

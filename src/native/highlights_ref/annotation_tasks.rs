@@ -610,9 +610,14 @@ pub(super) fn obsidian_task_property(
     .then_some((key, value))
 }
 
+/// Strip `[created:: …]` and its minute companion `[created_at:: …]`
+/// (`docs/task-instants.md`) from an annotation task body. The generated
+/// line appends a fresh `[created::]`, so a copied `created_at` would
+/// become a date mismatch. `closed_at` stays with its close partner.
 pub(super) fn strip_created_task_properties(text: &str) -> String {
     strip_matching_obsidian_task_properties(text, |key| {
         key.eq_ignore_ascii_case("created")
+            || key.eq_ignore_ascii_case("created_at")
     })
 }
 

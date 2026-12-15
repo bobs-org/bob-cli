@@ -10,7 +10,7 @@
 
 use std::sync::LazyLock;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
 use regex::Regex;
 
 /// Any `[key:: value]` or `(key:: value)` field, with the key matched
@@ -109,6 +109,38 @@ pub(crate) fn parse_strict_calendar_date(value: &str) -> Option<NaiveDate> {
 /// Format a date as `YYYY-MM-DD`.
 pub(crate) fn format_calendar_date(date: NaiveDate) -> String {
     format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day())
+}
+
+/// A strict `YYYY-MM-DDTHH:MM` local minute (the `created_at` /
+/// `closed_at` companion value in `docs/task-instants.md`): 16 bytes,
+/// zero-padded, a capital `T`, hour `00`–`23`, minute `00`–`59`, and a
+/// valid calendar date. Seconds, offsets, and padding are rejected.
+/// `T00:00` is real midnight, never a "no time" sentinel.
+pub(crate) fn parse_strict_local_minute(value: &str) -> Option<NaiveDateTime> {
+    let bytes = value.as_bytes();
+    if bytes.len() != 16 || bytes[10] != b'T' || bytes[13] != b':' {
+        return None;
+    }
+    let date = parse_strict_calendar_date(&value[..10])?;
+    let two_digits = |index: usize| -> Option<u32> {
+        let pair = bytes.get(index..index + 2)?;
+        pair.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| u32::from(pair[0] - b'0') * 10 + u32::from(pair[1] - b'0'))
+    };
+    let hour = two_digits(11)?;
+    let minute = two_digits(14)?;
+    date.and_hms_opt(hour, minute, 0)
+}
+
+/// Format a local minute as `YYYY-MM-DDTHH:MM`, truncating seconds.
+pub(crate) fn format_local_minute(instant: NaiveDateTime) -> String {
+    format!(
+        "{}T{:02}:{:02}",
+        format_calendar_date(instant.date()),
+        instant.hour(),
+        instant.minute()
+    )
 }
 
 /// Canonical single-component theme name: trimmed, nonempty, no `+`,
@@ -239,6 +271,64 @@ mod tests {
     fn format_round_trips_through_strict_parse() {
         let date = parse_strict_calendar_date("2026-03-05").expect("valid");
         assert_eq!(format_calendar_date(date), "2026-03-05");
+    }
+
+    fn minute(value: &str) -> NaiveDateTime {
+        parse_strict_local_minute(value).expect("valid minute")
+    }
+
+    #[test]
+    fn strict_minute_round_trips() {
+        for value in
+            ["2026-12-14T19:15", "2026-12-14T00:00", "2024-02-29T23:59"]
+        {
+            assert_eq!(format_local_minute(minute(value)), value);
+        }
+    }
+
+    #[test]
+    fn strict_minute_rejects_every_other_shape() {
+        for value in [
+            "2026-12-14 19:15",
+            "2026-12-14t19:15",
+            "2026-12-14T19:15:05",
+            "2026-12-14T7:15",
+            "2026-12-14T07:5",
+            "2026-12-14T24:00",
+            "2026-12-14T19:60",
+            "2026-02-29T19:15",
+            "2026-02-30T19:15",
+            "2026-12-14T19:15Z",
+            "2026-12-14T19:15-05:00",
+            " 2026-12-14T19:15",
+            "2026-12-14T19:15 ",
+            "2026-12-14T+1:15",
+            "2026-12-14",
+            "",
+        ] {
+            assert_eq!(parse_strict_local_minute(value), None, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn format_truncates_seconds() {
+        let instant = NaiveDate::from_ymd_opt(2026, 12, 14)
+            .and_then(|date| date.and_hms_opt(19, 15, 59))
+            .expect("valid instant");
+        assert_eq!(format_local_minute(instant), "2026-12-14T19:15");
+    }
+
+    #[test]
+    fn format_reads_the_bob_now_override() {
+        use std::ffi::OsStr;
+
+        use crate::native::env::{current_datetime, TestEnvGuard};
+
+        let _env = TestEnvGuard::set(&[
+            ("BOB_NOW", Some(OsStr::new("2026-12-14T19:15:42"))),
+            ("DATE", None),
+        ]);
+        assert_eq!(format_local_minute(current_datetime()), "2026-12-14T19:15");
     }
 
     #[test]

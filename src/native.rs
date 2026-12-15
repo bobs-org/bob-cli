@@ -164,6 +164,12 @@ mod task_complete;
 pub(crate) mod task_dependencies;
 mod task_drawer_rename;
 mod task_fields;
+// Task birth and close minute resolver and placement helper
+// (`docs/task-instants.md`). Freshness placement reads its key constants;
+// writer phases call the resolver and helper later, so tests are their
+// only caller until then.
+#[cfg_attr(not(test), allow(dead_code))]
+mod task_instants;
 mod task_locator;
 mod task_merge;
 mod task_move;

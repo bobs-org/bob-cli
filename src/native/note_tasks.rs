@@ -834,6 +834,28 @@ mod tests {
     }
 
     #[test]
+    fn clean_description_strips_minute_companions() {
+        assert_eq!(
+            clean_description(
+                "Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+                "#task",
+                None,
+            ),
+            "Call the dentist"
+        );
+        assert_eq!(
+            clean_description(
+                "#task Call the dentist [closed_at:: 2026-12-14T19:42] \
+                 [created_at:: 2026-12-14T19:15] [created::2026-12-14] \
+                 [completion:: 2026-12-14] ^dentist",
+                "#task",
+                Some("dentist"),
+            ),
+            "Call the dentist"
+        );
+    }
+
+    #[test]
     fn ref_task_kind_marks_filter_then_ref_rows() {
         let (_root, mut settings) = missing_settings();
         settings.global_filter = "#task".to_string();

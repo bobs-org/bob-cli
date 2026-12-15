@@ -28,19 +28,20 @@ Rendered line (canonical Markdown has no callout markers):
 | 6 | `[keeps:: 2]` | Keep streak on the current rung (WIP, Next, Ready, or P-level). Absence means 0. |
 | 7 | `[unblocked:: 2026-10-12]` | Date of an automatic Blocked → Ready recovery. |
 | 8 | `[scheduled:: 2026-10-20]` | Tasks scheduled date. Future dates keep the task Blocked. While `#awaiting_reply` is present, this field is the Gmail reply-nudge date. |
-| 9 | `[created:: 2026-10-01]` | Capture date. Written by capture; not a freshness stamp. |
+| 9 | `[created:: 2026-10-01]` | Capture date; not a freshness stamp. |
 | 10 | `[id:: work__queue]` | Tasks id, derived from the note path and block ID when Bob mints it. |
 | 11 | `[dependsOn:: work__prep]` | Derived projection of the Depends-On line. |
 | 12 | `^queue` | Trailing block ID. Task Links and capture tokens point here. |
 
 A dedicated Task Link under today's open Pomodoros adds a display-only 🍅
-Today mark. The source line never stores 🍅 or a Today field.
+Today mark.
 
-The freshness group (`fresh`, `refresh`, `keeps`, `unblocked`) sits before
-the trailing Tasks suffix (`scheduled`, `created`, `id`, `dependsOn`). The
-block ID is last. The `[type::]` (`[theme::]` legacy) and `[root::]` fields
-sit before the trailing metadata run (other fields, tags, `^id`); freshness
-stamps land after them.
+The freshness group (`fresh`, `refresh`, `keeps`, `unblocked`), then the
+minute companions (`closed_at`, `created_at`), sit before the trailing Tasks
+suffix (`scheduled`, `created`, `id`, `dependsOn`). The block ID is last.
+The `[type::]` (`[theme::]` legacy) and `[root::]` fields sit before the
+trailing metadata run (other fields, tags, `^id`); freshness stamps land
+after them.
 
 Captured blocked dependent:
 
@@ -94,9 +95,11 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | --- | --- | --- |
 | `scheduled` | `[scheduled:: YYYY-MM-DD]` | Authored. Capture `%s<N>` and `%p<N>`, Task Card, and `bob task reroll` write it. A Gmail reply hold also writes it while exact `#awaiting_reply` is present (send-local date plus `gmail.sync.reply_wait_days`); a new outgoing turn replaces it, and a reply or bounce removes the tag and this field together. A date after today blocks the task. |
 | `due` | `[due:: YYYY-MM-DD]` | Authored Tasks field. Bob almost never writes it; date marks do not render it. |
-| `created` | `[created::YYYY-MM-DD]` | Written on capture (local date from `BOB_NOW`, `DATE`, or the clock). Not a confirmation stamp. |
+| `created` | `[created::YYYY-MM-DD]` | Written on capture (local date from `BOB_NOW`, `DATE`, or the clock). |
 | `completion` | `[completion:: YYYY-MM-DD]` | Written when the task is Done. |
 | `cancelled` | `[cancelled:: YYYY-MM-DD]` | Written when the task is Cancelled. |
+| `created_at` | `[created_at:: YYYY-MM-DDTHH:MM]` | Optional birth [minute](../task-instants.md) beside `created`. |
+| `closed_at` | `[closed_at:: YYYY-MM-DDTHH:MM]` | Optional close [minute](../task-instants.md) beside `completion` or `cancelled`. |
 | `priority` | `[priority:: high]` (and the configured values) | Authored by `%p<N>` / Task Card. A missing field is implicit P0. |
 | `id` | `[id:: note__blockid]` | Derived. Minted when a dependency writer needs one. Do not treat a hand edit as the identity source. |
 | `dependsOn` | `[dependsOn:: a, b]` | Derived from the Depends-On line. |
@@ -205,7 +208,7 @@ DST minutes.
 
 | Reading | What it is | Stored as |
 | --- | --- | --- |
-| Lane | Ready / Next / Pending / Blocked / Done / Cancelled | Checkbox symbol. Next and Pending are sticky. Blocked is derived. |
+| Lane | Ready / Next / Pending / Blocked / Done / Cancelled | Checkbox symbol (see above). |
 | Freshness | Whether a human has confirmed the task as written, and whether that confirmation is still due | `[fresh::]`, `[refresh::]`, `[keeps::]`, `[unblocked::]`. Never a lane change. |
 | Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. Not a tag, field, or path filter. |
 
@@ -234,7 +237,7 @@ refuses a capture. Daily review uses `freshness.pending_interval` (default
 1 day; `false` turns that lane walk off).
 
 Release (Alt+N) returns Pending to Ready and offers an optional Work Log
-summary. Unlinking without release leaves the task Pending.
+summary.
 
 Contract: [Lanes (NEXT and PENDING)](../plan.md#lanes-next-and-pending).
 
@@ -333,7 +336,7 @@ The first matching rule decides a task's clock:
    decides whatever its `offclock:` says: the task is off-clock iff its
    effective type key is listed, and any other type — or no type at all — is
    on-clock and stops the walk. Otherwise an `offclock: true|false` value
-   behaves as before: `false` stops the walk, and an invalid nearer value
+   decides: `false` stops the walk, and an invalid nearer value
    resolves on-clock instead of inheriting a parent value.
 4. With no declaration, the task is on-clock.
 

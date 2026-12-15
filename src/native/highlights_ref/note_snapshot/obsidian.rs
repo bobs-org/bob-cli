@@ -110,6 +110,8 @@ impl From<TasksSettings> for SnapshotSettings {
 const BOOKKEEPING_FIELDS: &[&str] = &[
     "fresh",
     "created",
+    "created_at",
+    "closed_at",
     "id",
     "dependsOn",
     "keeps",
@@ -4114,7 +4116,8 @@ mod tests {
     #[test]
     fn bookkeeping_drops_while_unknown_fields_stay_muted() {
         let (_dir, projection) = host_only(
-            "- [ ] work [fresh:: 2026-10-01] [created:: 2026-10-02] [id:: a] \
+            "- [ ] work [fresh:: 2026-10-01] [created_at:: 2026-10-02T09:30] \
+             [created:: 2026-10-02] [closed_at:: 2026-10-02T10:00] [id:: a] \
              [dependsOn:: [[x]]] [keeps:: 1] [unblocked:: 2026-10-03] \
              [h:: y] [gkeep:: z] [priority:: high] due:: tomorrow #task #hide #prj_is_blocked #keepme\n",
         );
@@ -4125,6 +4128,10 @@ mod tests {
         for dropped in [
             "fresh",
             "created",
+            "created_at",
+            "closed_at",
+            "09:30",
+            "10:00",
             "[id",
             "dependsOn",
             "keeps",

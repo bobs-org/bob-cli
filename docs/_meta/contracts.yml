@@ -62,6 +62,9 @@ groups:
       - stem: date-marks
         summary: "Task date marks and note/log stamp shorthands: calendar-label display contract for canonical task dates, recurrence rules, and stamps"
         order: 6
+      - stem: task-instants
+        summary: "Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors"
+        order: 66
       - stem: blocked-marks
         summary: "Blocked-reason marks: display contract for the reason a Blocked checkbox shows, plus conformance vectors"
         order: 7
