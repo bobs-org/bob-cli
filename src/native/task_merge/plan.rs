@@ -457,7 +457,7 @@ fn target_descriptor(
             Ok(MergeTargetDescriptor {
                 path: located.path,
                 block_id: located.task.block_id,
-                title: Some(note_tasks::clean_description(
+                title: Some(note_tasks::clean_title(
                     &located.task.description,
                     &context.task_settings.global_filter,
                     None,
@@ -702,7 +702,7 @@ fn build_records(
                 .map(|source| source.moved_notes)
                 .unwrap_or_default();
             let target_title = target_display(target);
-            let source_title = note_tasks::clean_description(
+            let source_title = note_tasks::clean_title(
                 &source.located.task.description,
                 &context.task_settings.global_filter,
                 source.located.task.block_id.as_deref(),
@@ -805,7 +805,7 @@ fn title_for_key(
         .tasks()
         .iter()
         .find(|task| task.block_id.as_deref() == Some(block_id))?;
-    Some(note_tasks::clean_description(
+    Some(note_tasks::clean_title(
         &task.description,
         &settings.global_filter,
         task.block_id.as_deref(),

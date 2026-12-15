@@ -75,6 +75,25 @@ fn list_json(temp: &TempDir, extra: &[&str]) -> (std::process::Output, Value) {
 }
 
 #[test]
+fn list_text_drops_a_bound_task_agent_link() {
+    let temp = TempDir::new("bob-cli-freshness-agent-link");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("a.md"),
+        "- [/] #task Fix images [[agents/2026/k3|🤖 k3]] [fresh:: 2026-09-20] ^fix\n",
+    );
+    let (_, value) = list_json(&temp, &[]);
+    let queue = value["queue"].as_array().expect("queue array");
+    assert_eq!(queue.len(), 1, "{queue:?}");
+    let text = queue[0]["text"].as_str().expect("text");
+    assert!(
+        text.starts_with("Fix images ") && !text.contains("agents/"),
+        "{text}"
+    );
+}
+
+#[test]
 fn list_json_reports_queue_counts_and_contract() {
     let temp = freshness_vault("bob-cli-freshness-list");
     let (_, value) = list_json(&temp, &[]);

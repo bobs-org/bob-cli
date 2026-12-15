@@ -871,6 +871,147 @@ fn the_bound_link_survives_move_merge_and_split() {
 }
 
 #[test]
+fn copies_and_listed_titles_drop_the_agent_link_the_line_keeps_it() {
+    let vault = bind_vault("copies");
+    write_note(
+        vault.path(),
+        "inbox.md",
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n- [ ] #task Umbrella task ^umbrella\n",
+    );
+    assert_success(&agents(vault.path(), BIND_ARGS));
+    let link = "[[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]";
+
+    // capture-tasks lists the bound task by its title alone.
+    let listed = bob_command()
+        .args(["capture-tasks", "-r", "work", "-f", "json"])
+        .env("BOB_DIR", vault.path())
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run bob capture-tasks");
+    assert_success(&listed);
+    assert_eq!(
+        json(&listed)["tasks"][0]["text"],
+        "Fix images from Google Keep!"
+    );
+
+    // Merging the bound task copies its title into the target's
+    // requirement without the link; the cancelled source line keeps it.
+    let merged = task_command(
+        vault.path(),
+        &[
+            "merge",
+            "-o",
+            "-f",
+            "json",
+            "-i",
+            "inbox:umbrella",
+            "work:gkeep-images",
+        ],
+    );
+    assert_success(&merged);
+    let inbox =
+        fs::read_to_string(vault.path().join("inbox.md")).expect("inbox");
+    assert!(
+        inbox.contains("- [ ] Fix images from Google Keep!\n"),
+        "{inbox}"
+    );
+    assert!(!inbox.contains("agents/2026"), "{inbox}");
+    let work = fs::read_to_string(vault.path().join("work.md")).expect("work");
+    assert!(
+        work.contains(&format!(
+            "- [-] #task Fix images from Google Keep! {link} "
+        )),
+        "{work}"
+    );
+    assert!(
+        !stdout(&merged).contains("agents/2026"),
+        "{}",
+        stdout(&merged)
+    );
+}
+
+/// `bob task archive` re-points a bound done task's agent note at the
+/// archive, the way `bob task move` does; a replay is a no-op, and
+/// `bob task restore` points it back at the live note.
+#[test]
+fn archive_and_restore_repoint_the_agent_note() {
+    let vault = bind_vault("archive");
+    assert_success(&agents(vault.path(), BIND_ARGS));
+    let work_path = vault.path().join("work.md");
+    let work = fs::read_to_string(&work_path).expect("work");
+    fs::write(
+        &work_path,
+        work.replace(
+            "- [/] #task Fix images from Google Keep! \
+             [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images",
+            "- [x] #task Fix images from Google Keep! \
+             [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] \
+             [completion:: 2026-11-30] ^gkeep-images",
+        ),
+    )
+    .expect("close the bound task");
+    let facts = |vault: &Path| {
+        let note = read(vault);
+        let field = |key: &str| {
+            note.lines()
+                .find_map(|line| line.strip_prefix(&format!("{key}: ")))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        (field("parent"), field("task"))
+    };
+
+    let archived = task_command(vault.path(), &["archive", "-f", "json"]);
+    assert_success(&archived);
+    let report = json(&archived);
+    assert_eq!(report["warnings"], serde_json::json!([]), "{report}");
+    assert!(
+        report["link_repairs"]["files"]
+            .as_array()
+            .expect("repair files")
+            .iter()
+            .any(|path| path == NOTE),
+        "{report}"
+    );
+    let archive = fs::read_to_string(vault.path().join("done/work_done.md"))
+        .expect("archive");
+    assert!(archive.contains("[[agents/2026/bob-cli-k3|🤖 bob-cli-k3]]"));
+    assert_eq!(
+        facts(vault.path()),
+        (
+            "\"[[work_done]]\"".to_owned(),
+            "\"[[work_done#^gkeep-images]]\"".to_owned()
+        )
+    );
+
+    let note_before = read(vault.path());
+    let replay = task_command(vault.path(), &["archive", "-f", "json"]);
+    assert_success(&replay);
+    assert_eq!(json(&replay)["exit"]["outcome"], "noop");
+    assert_eq!(read(vault.path()), note_before);
+
+    let restored = task_command(
+        vault.path(),
+        &[
+            "restore",
+            "-f",
+            "json",
+            "done/work_done",
+            "-b",
+            "gkeep-images",
+        ],
+    );
+    assert_success(&restored);
+    assert_eq!(
+        facts(vault.path()),
+        (
+            "\"[[work]]\"".to_owned(),
+            "\"[[work#^gkeep-images]]\"".to_owned()
+        )
+    );
+}
+
+#[test]
 fn bind_help_lists_options_alphabetically_with_short_aliases() {
     let output = agents(Path::new("/nonexistent"), &["bind", "--help"]);
     assert_success(&output);

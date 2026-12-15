@@ -14,6 +14,7 @@ use clap::{
 use serde_json::json;
 
 use super::super::{
+    agents::links::strip_agent_links,
     config::freshness::DecayLimit,
     env as bob_env,
     style::{pad_right, Styler},
@@ -418,7 +419,7 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
                 line: entry.line,
                 block_id: ctx.task.block_id.clone(),
                 status_symbol: ctx.task.status_symbol.clone(),
-                text: ctx.task.text.clone(),
+                text: strip_agent_links(&ctx.task.text),
                 created: ctx
                     .task
                     .created

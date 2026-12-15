@@ -344,7 +344,9 @@ pub(crate) fn prepare_task_merge(
             path: located.path.clone(),
             line: located.line,
             block_id: locator.block_id.clone(),
-            title: note_tasks::clean_description(
+            // The copied title drops the source's agent link; the
+            // cancelled source line keeps it.
+            title: note_tasks::clean_title(
                 &located.task.description,
                 &context.task_settings.global_filter,
                 located.task.block_id.as_deref(),

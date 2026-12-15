@@ -384,6 +384,44 @@ fn close_plan_preserves_crlf_in_changed_task_notes() {
         .contains('\n'));
 }
 
+/// A bound task's close row reads its title without the agent link, the
+/// line keeps the link, and its first Work Log steps one note indent unit
+/// (two spaces here), not a tab.
+#[test]
+fn a_bound_task_closes_with_a_linkless_row_and_a_note_unit_work_log() {
+    let mut vault = MemoryVault::new();
+    vault.insert(
+        "bob.md",
+        concat!(
+            "- [/] #task Fix images [[agents/2026/k3|🤖 k3]] ^fix\n",
+            "- [ ] #task Neighbor ^neighbor\n",
+            "  - a spaced note\n",
+        ),
+    );
+    let day = concat!(
+        "## Pomodoros\n",
+        "- [ ] (**0920-0950** [t:: 30m])\n",
+        "\t- [[bob#^fix]]\n",
+        "\t\t- Reviewed the agent's diff\n",
+    );
+    let plan = run_close(&vault, Path::new("2026/20260928.md"), day);
+    let bob = &plan.changed_files[Path::new("bob.md")];
+    assert!(
+        bob.starts_with("- [/] #task Fix images [[agents/2026/k3|🤖 k3]] "),
+        "{bob}"
+    );
+    assert!(
+        bob.contains(concat!(
+            " ^fix\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-09-28 09:37* — Reviewed the agent's diff\n",
+            "- [ ] #task Neighbor ^neighbor\n",
+        )),
+        "{bob}"
+    );
+    assert_eq!(plan.summary.tasks[0].text.as_deref(), Some("Fix images"));
+}
+
 fn close_with_selection(
     vault: &MemoryVault,
     day_path: &Path,

@@ -280,6 +280,9 @@ pub(super) fn render_json(report: &Report) -> String {
             .map(link_repairs_json)
             .unwrap_or_else(empty_link_repairs_json),
         "renames": plan.map(renames_json).unwrap_or_else(|| json!([])),
+        "warnings": plan
+            .map(|plan| json!(plan.warnings))
+            .unwrap_or_else(|| json!([])),
         "diagnostics": diagnostics_json(&report.diagnostics),
         "git": git_json(&report.git),
         "exit": exit_json(&report.exit),
@@ -491,7 +494,8 @@ pub(super) fn human_header(report: &Report) -> String {
     text
 }
 
-/// Labeled sections: scan, holds, skips, grandfathered, moves, git, summary.
+/// Labeled sections: scan, holds, skips, grandfathered, moves, warnings (when
+/// any), git, summary.
 pub(super) fn render_human(report: &Report) -> String {
     let mut out = String::new();
     let Some(plan) = &report.plan else {
@@ -524,6 +528,12 @@ pub(super) fn render_human(report: &Report) -> String {
     }
 
     push_renames(&mut out, plan);
+    if !plan.warnings.is_empty() {
+        out.push_str("warnings:\n");
+        for warning in &plan.warnings {
+            out.push_str(&format!("  {warning}\n"));
+        }
+    }
 
     push_git(&mut out, report);
 

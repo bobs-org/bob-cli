@@ -440,3 +440,78 @@ fn derived_titles_never_read_the_robot_alias() {
         "fix-images"
     );
 }
+
+/// A childless task has no first child to copy, so the Work Log takes one
+/// step of the note's own indent unit per level (two spaces for any
+/// space-indented note, like the Schedule Log), never a tab in a space note
+/// and never the task's whole indent again.
+#[test]
+fn a_childless_task_work_log_follows_the_note_indent_unit() {
+    let vault = Fixture::new();
+    let two_space = "\
+- [ ] #task Spaced top ^top
+- [ ] #task Parent ^parent
+  - A note
+";
+    vault.write("two.md", two_space);
+    vault.bind(&input("two:top", "k1", "r1"));
+    assert_eq!(
+        vault.read("two.md"),
+        "\
+- [/] #task Spaced top [[agents/2026/k1|🤖 k1]] ^top
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 18:33* — 🤖 k1 picked up on athena
+- [ ] #task Parent ^parent
+  - A note
+"
+    );
+
+    vault.write(
+        "four.md",
+        "\
+- [ ] #task Parent ^parent
+    - [ ] #task Nested child ^nested
+        - [ ] #task Deeper child ^deeper
+- [ ] #task After ^after
+",
+    );
+    vault.bind(&input("four:deeper", "k2", "r2"));
+    vault.bind(&input("four:after", "k3", "r3"));
+    assert_eq!(
+        vault.read("four.md"),
+        "\
+- [ ] #task Parent ^parent
+    - [ ] #task Nested child ^nested
+        - [/] #task Deeper child [[agents/2026/k2|🤖 k2]] ^deeper
+          - 🛠️ **WORK LOG**
+            - *2026-12-14 18:33* — 🤖 k2 picked up on athena
+- [/] #task After [[agents/2026/k3|🤖 k3]] ^after
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 18:33* — 🤖 k3 picked up on athena
+"
+    );
+
+    vault.write(
+        "tabs.md",
+        "- [ ] #task Parent ^parent\n\t- [ ] #task Tabbed child ^child\n",
+    );
+    vault.bind(&input("tabs:child", "k4", "r4"));
+    assert_eq!(
+        vault.read("tabs.md"),
+        "- [ ] #task Parent ^parent\n\
+         \t- [/] #task Tabbed child [[agents/2026/k4|🤖 k4]] ^child\n\
+         \t\t- 🛠️ **WORK LOG**\n\
+         \t\t\t- *2026-12-14 18:33* — 🤖 k4 picked up on athena\n"
+    );
+
+    for (note, locator, agent, run) in [
+        ("two.md", "two:top", "k1", "r1"),
+        ("four.md", "four:deeper", "k2", "r2"),
+        ("tabs.md", "tabs:child", "k4", "r4"),
+    ] {
+        let before = vault.read(note);
+        let replay = vault.bind(&input(locator, agent, run));
+        assert!(!replay.report.changed, "{locator} replay changed");
+        assert_eq!(vault.read(note), before, "{locator} replay bytes");
+    }
+}

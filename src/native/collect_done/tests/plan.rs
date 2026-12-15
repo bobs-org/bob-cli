@@ -1291,3 +1291,44 @@ fn dot_directories_are_not_scanned_as_archive_sources() {
         PathBuf::from("visible.md")
     );
 }
+
+/// A bound done root drags its agent note's `parent:` and `task:` into the
+/// archive as one link repair of that note; a missing agent note only warns.
+#[test]
+fn archived_bound_roots_repoint_their_agent_notes_or_warn() {
+    let vault = TempDir::new("bob-cli-archive-agent-notes");
+    write_file(
+        &vault.path().join("work.md"),
+        &area_note(
+            "- [x] #task Fix it [[agents/2026/k3|🤖 k3]] ^fix\n\
+             - [x] #task Gone [[agents/2026/gone|🤖 gone]] ^gone\n\
+             - [x] #task Plain ^plain\n",
+        ),
+    );
+    let note = "---\nparent: \"[[work]]\"\nagent: k3\nrun: r1\n\
+                task: \"[[work#^fix]]\"\nproject:\nmode: manual\n\
+                origin: bind\nstate: review\nstate_since:\nmodel:\nhost:\n\
+                launched_at:\nended_at:\noutcome:\nsummary:\nverify:\n\
+                evidence: 0\ncontent: agent-authored\n---\n\
+                <!-- bob:agent:begin v1 -->\n> [!success] ✓ Review\n\
+                <!-- bob:agent:end -->\n\n## Notes\n";
+    write_file(&vault.path().join("agents/2026/k3.md"), note);
+
+    let plan = build_collection_plan(vault.path(), NO_MINIMUM_BATCH)
+        .expect("build plan");
+
+    assert_eq!(plan.total_task_count(), 3);
+    let repair = plan
+        .link_repairs
+        .iter()
+        .find(|repair| repair.relative_path == Path::new("agents/2026/k3.md"))
+        .expect("agent note repair");
+    assert_eq!(repair.link_count, 2);
+    assert_eq!(
+        repair.contents,
+        note.replace("parent: \"[[work]]\"", "parent: \"[[work_done]]\"")
+            .replace("task: \"[[work#^fix]]\"", "task: \"[[work_done#^fix]]\"")
+    );
+    assert_eq!(plan.warnings.len(), 1, "{:?}", plan.warnings);
+    assert!(plan.warnings[0].contains("agents/2026/gone.md is missing"));
+}

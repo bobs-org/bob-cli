@@ -216,6 +216,12 @@ whose target stayed behind gains the source note path. Fenced blocks,
 frontmatter, and inline code spans are never rewritten. Self-healing also
 rewrites stale source-path links that already belong to an existing archive.
 
+The one frontmatter exception is a bound task's [agent note](agents.md#bind).
+When a moved root's line carries an agent link, the note's `parent:` and
+`task:` re-point to the archive and the root's final ID in the same guarded
+write, counted as that note's link repairs. A missing or damaged agent note is
+a `warnings` entry, never a refusal.
+
 ## Same-write grouping
 
 Every source note the run rewrites is regrouped in the same guarded write, but
@@ -310,6 +316,7 @@ renames the scan count to `files_selected`.
 | `grandfathered` | Path list |
 | `link_repairs` | `files` (affected paths), `link_count`, `dependency_metadata_count` |
 | `renames` | Deterministic list ordered by `source`; each entry has `source`, `from` (old archive), `to` (canonical archive) |
+| `warnings` | Plan warnings that never refuse the run, such as a bound task's missing or damaged agent note |
 | `diagnostics` | See below |
 | `git` | See below |
 | `exit` | See below |

@@ -3,9 +3,9 @@
 use chrono::NaiveDateTime;
 
 use super::capture::{
-    leading_spaces_or_tabs_len, line_spans, list_marker_len,
-    nearest_shallower_list_item_parent, parse_managed_task_log_marker,
-    ManagedTaskLogKind,
+    dominant_indent_unit, leading_spaces_or_tabs_len, line_spans,
+    list_marker_len, nearest_shallower_list_item_parent,
+    parse_managed_task_log_marker, ManagedTaskLogKind,
 };
 
 const WORK_LOG_EMOJI: &str = "🛠️";
@@ -54,6 +54,9 @@ pub(crate) fn write_work_log_group(
     let task_text = *lines.get(task_line)?;
     let task_indent = indentation(task_text);
     let task_end = child_block_end(&lines, task_line);
+    // One nesting step in this note's own style: two spaces or a tab, and a
+    // tab only when the note has no indented line to infer from.
+    let unit = dominant_indent_unit(&spans).unwrap_or(INDENT_UNIT);
 
     let (insert_line, entry_indent, entry_marker, marker_line) =
         if let Some(prior) = prior {
@@ -74,13 +77,7 @@ pub(crate) fn write_work_log_group(
                     (indentation(lines[index]), item_marker(lines[index]))
                 })
                 .unwrap_or_else(|| {
-                    (
-                        format!(
-                            "{marker_indent}{}",
-                            child_indent_unit(&marker_indent)
-                        ),
-                        "-".to_string(),
-                    )
+                    (format!("{marker_indent}{unit}"), "-".to_string())
                 });
             (marker_index + 1, entry_indent, entry_marker, None)
         } else {
@@ -90,15 +87,8 @@ pub(crate) fn write_work_log_group(
                     (indentation(lines[index]), item_marker(lines[index]))
                 })
                 .unwrap_or_else(|| {
-                    (
-                        format!(
-                            "{task_indent}{}",
-                            child_indent_unit(&task_indent)
-                        ),
-                        "-".to_string(),
-                    )
+                    (format!("{task_indent}{unit}"), "-".to_string())
                 });
-            let unit = child_indent_unit(&parent_indent);
             (
                 task_end + 1,
                 format!("{parent_indent}{unit}"),
@@ -115,11 +105,15 @@ pub(crate) fn write_work_log_group(
     if let Some(marker) = marker_line {
         inserted.push(marker);
     }
+    let style = EntryStyle {
+        indent: &entry_indent,
+        marker: &entry_marker,
+        unit,
+    };
     for node in note_roots {
         append_entry_node(
             node,
-            &entry_indent,
-            &entry_marker,
+            &style,
             stamp,
             &mut entries,
             &mut entry_sources,
@@ -143,10 +137,17 @@ pub(crate) fn write_work_log_group(
     })
 }
 
+/// How a group's depth-one entries are written: their indent and list
+/// marker, plus the note's indent unit for each nested descendant.
+struct EntryStyle<'a> {
+    indent: &'a str,
+    marker: &'a str,
+    unit: &'a str,
+}
+
 fn append_entry_node(
     node: &WorkLogNode,
-    entry_indent: &str,
-    entry_marker: &str,
+    style: &EntryStyle<'_>,
     stamp: &str,
     entries: &mut Vec<String>,
     entry_sources: &mut Vec<Option<usize>>,
@@ -157,28 +158,29 @@ fn append_entry_node(
         return;
     }
     let stamped = format!("*{stamp}* — {body}");
-    output.push(format!("{entry_indent}{entry_marker} {stamped}"));
+    output.push(format!("{}{} {stamped}", style.indent, style.marker));
     entries.push(stamped);
     entry_sources.push(node.source_line);
-    append_descendants(&node.children, entry_indent, output);
+    append_descendants(&node.children, style.indent, style.unit, output);
 }
 
 fn append_descendants(
     nodes: &[WorkLogNode],
     parent_indent: &str,
+    unit: &str,
     output: &mut Vec<String>,
 ) {
     if nodes.is_empty() {
         return;
     }
-    let indent = format!("{parent_indent}{}", child_indent_unit(parent_indent));
+    let indent = format!("{parent_indent}{unit}");
     for node in nodes {
         let body = node.body_text.trim();
         if body.is_empty() {
             continue;
         }
         output.push(format!("{indent}{} {body}", node.marker));
-        append_descendants(&node.children, &indent, output);
+        append_descendants(&node.children, &indent, unit, output);
     }
 }
 
@@ -247,14 +249,6 @@ fn item_marker(line: &str) -> String {
     list_marker_len(rest)
         .map(|length| rest[..length].to_string())
         .unwrap_or_else(|| "-".to_string())
-}
-
-fn child_indent_unit(parent_indent: &str) -> String {
-    if !parent_indent.is_empty() && !parent_indent.contains('\t') {
-        parent_indent.to_string()
-    } else {
-        INDENT_UNIT.to_string()
-    }
 }
 
 fn insert_lines(contents: &str, index: usize, added: &[String]) -> String {
@@ -459,6 +453,46 @@ mod tests {
             second.contents.find("First").unwrap()
                 < second.contents.find("Second").unwrap()
         );
+    }
+
+    #[test]
+    fn nested_space_tasks_step_one_note_unit_per_level() {
+        let source = concat!(
+            "- [ ] #task Parent ^parent\n",
+            "  - [/] #task Childless ^childless\n",
+            "  - [/] #task With child ^with-child\n",
+            "    - a note\n",
+        );
+        let mut root = node("Did work");
+        root.children = vec![node("detail")];
+        let childless = write_work_log_group(
+            source,
+            1,
+            std::slice::from_ref(&root),
+            "2026-09-28 09:37",
+            None,
+        )
+        .expect("childless write");
+        assert!(childless.contents.contains(concat!(
+            "  - [/] #task Childless ^childless\n",
+            "    - 🛠️ **WORK LOG**\n",
+            "      - *2026-09-28 09:37* — Did work\n",
+            "        - detail\n",
+        )));
+        let with_child = write_work_log_group(
+            source,
+            2,
+            std::slice::from_ref(&root),
+            "2026-09-28 09:37",
+            None,
+        )
+        .expect("with-child write");
+        assert!(with_child.contents.ends_with(concat!(
+            "    - a note\n",
+            "    - 🛠️ **WORK LOG**\n",
+            "      - *2026-09-28 09:37* — Did work\n",
+            "        - detail\n",
+        )));
     }
 
     #[test]

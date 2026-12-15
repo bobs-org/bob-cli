@@ -1,9 +1,11 @@
 //! Line-borne agent links: `[[<agents.folder>/<YYYY>/<stem>|🤖 <name>]]`.
 //!
 //! `bob agents bind` writes one such link on the bound task's own line.
-//! The link is identity, not title: every derived title (capture's related
-//! display and normalized titles, and block-ID minting) strips agent links
-//! through [`strip_agent_links`], so a title never reads `🤖 <name>`.
+//! The link is identity, not title: every derived title and copy (capture's
+//! related titles, block-ID minting, `note_tasks::clean_title`, Pomodoro close
+//! rows, split titles, and listed task text) strips agent links through
+//! [`strip_agent_links`], so a title never reads `🤖 <name>`. Only the bound
+//! line itself keeps the link.
 
 use std::sync::OnceLock;
 

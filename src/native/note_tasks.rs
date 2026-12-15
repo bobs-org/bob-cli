@@ -461,6 +461,22 @@ pub(crate) fn clean_description(
     out.join(" ")
 }
 
+/// [`clean_description`] for title and copy surfaces: also drops agent links
+/// (`[[<agents.folder>/…|🤖 <name>]]`), which name who works a task, not what
+/// it is. Text written back to the task's own line must keep its link, so
+/// never rebuild a task line from this.
+pub(crate) fn clean_title(
+    body: &str,
+    global_filter: &str,
+    block_id: Option<&str>,
+) -> String {
+    super::agents::links::strip_agent_links(&clean_description(
+        body,
+        global_filter,
+        block_id,
+    ))
+}
+
 /// Stable candidate key shared by capture inbox routing and successor
 /// offers. ID-bearing tasks use their block identity; id-less tasks use the
 /// digest of the cleaned display text and a per-note duplicate ordinal.

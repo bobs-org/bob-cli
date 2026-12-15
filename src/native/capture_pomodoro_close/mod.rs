@@ -3,11 +3,12 @@
 
 #![allow(dead_code)]
 
-/// Task text without the `#task` tag. Embedded and subtask rows are looked
-/// up with the global filter cleared (resolution does not require `#task`),
-/// so their description keeps the tag; every other row filters it out.
+/// Task text without the `#task` tag or an agent link. Embedded and subtask
+/// rows are looked up with the global filter cleared (resolution does not
+/// require `#task`), so their description keeps the tag; every other row
+/// filters it out.
 pub(crate) fn close_task_text(description: &str) -> String {
-    description
+    crate::native::agents::links::strip_agent_links(description)
         .split_whitespace()
         .filter(|token| *token != "#task")
         .collect::<Vec<_>>()

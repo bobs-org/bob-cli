@@ -12,7 +12,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{
-    capture, env as bob_env,
+    agents, capture, env as bob_env,
     note_tasks::{self, TaskStatusType},
     style::{display_width, pad_right, Styler},
 };
@@ -220,7 +220,8 @@ fn list_capture_tasks(
             status_symbol: task.status_symbol,
             status_name: task.status_name.clone(),
             status_type: status_type_label(task.status_type),
-            text: task.description.clone(),
+            // A bound task's agent link is identity, not title text.
+            text: agents::links::strip_agent_links(&task.description),
             section: task.section.clone(),
             depth: indentation_depth(&task.indentation),
             child_count: task.child_count,

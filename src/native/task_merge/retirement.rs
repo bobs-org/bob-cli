@@ -369,7 +369,7 @@ fn existing_merge_target_message(
         .tasks()
         .iter()
         .find(|task| task.block_id.as_deref() == Some(source_block_id))?;
-    let source_title = note_tasks::clean_description(
+    let source_title = note_tasks::clean_title(
         &source_task.description,
         &task_settings.global_filter,
         source_task.block_id.as_deref(),
@@ -410,7 +410,7 @@ fn existing_merge_target_message(
             }) else {
                 continue;
             };
-            let target_title = note_tasks::clean_description(
+            let target_title = note_tasks::clean_title(
                 &target_task.description,
                 &task_settings.global_filter,
                 target_task.block_id.as_deref(),

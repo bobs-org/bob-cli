@@ -236,10 +236,40 @@ and exits 1 (`stale_note`). It never commits or syncs.
 Rebinding the same agent and run to the same task is a no-op: the files stay
 byte-identical. Binding a run to a second task exits 2 (`agent_run_bound`).
 
-An agent link is identity, not title. Capture's related-task titles and
-block-ID minting drop links under `agents.folder`, so no title reads
-`🤖 <name>`. The link moves with its line; `bob task move` also re-points the
-agent note's `parent:` and `task:` to the new residence.
+An agent link is identity, not title. Capture's related-task titles,
+block-ID minting, `bob capture-tasks` and `bob freshness` text, Pomodoro close
+rows, and split and merge titles drop links under `agents.folder`, so no title
+reads `🤖 <name>`. Copies drop it too: a merged requirement or a split-out task
+never carries the link, while the bound task's own line keeps it. The link
+moves with its line. `bob task move`, `bob task restore`, and
+`bob task archive` also re-point the agent note's `parent:` and `task:` to the
+new residence; an archived task's note names its `done/` note and the block's
+final ID.
+
+## Agent chip {#agent-chip}
+
+Bob Ledger Tools draws a display-only chip right after an agent link on a task
+line ([Agent chips](reference/plugins/agent-chips.md)). It reads the agent
+note's frontmatter through Obsidian's metadata cache only: it runs no `bob`
+command and writes nothing.
+
+| `state` | Chip |
+| --- | --- |
+| `running` | `● 12m`, the time since `state_since` (`● running` when unreadable) |
+| `review` | `✓ review · <n>`, with `<n>` the `evidence` count (`✓ review` at zero) |
+| `review_thin` | `✓ review · no evidence`, in amber |
+| `declined` | `⊘ declined` |
+| `failed` | `✕ failed` |
+| `unknown` | `? unknown` |
+| `claimed`, `queued`, `held` | `◌ <state>` |
+| `needs_you` | `? asks you` |
+| `accepted`, `dropped` | `✓ accepted`, `⊘ dropped` |
+
+A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
+`evidence`), or a state the plugin does not know, shows a neutral
+`⋯ no status` chip instead of a guess. A closed owner line (`[x]` or `[-]`)
+shows no chip; its link stays. The shape and word carry the state; color only
+tints.
 
 ## Requests {#requests}
 

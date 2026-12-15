@@ -1,6 +1,11 @@
 //! Collection planning and plan application.
 use super::*;
 
+use super::super::agents::{
+    links::{agent_link_spans, configured_folder},
+    note::parse_note,
+    residence::{plan_agent_residence, MovedBoundTask},
+};
 use super::super::task_status_hooks::{parse_tasks, task_group_classification};
 use super::super::task_status_hooks_write::{
     planned_remove, planned_write, InputSnapshot, PlannedWrite, WritePlan,
@@ -28,6 +33,9 @@ pub(super) struct CollectionPlan {
     pub(super) holds: Vec<HeldRoot>,
     pub(super) skip_counts: BTreeMap<String, usize>,
     pub(super) grandfathered: Vec<PathBuf>,
+    /// Plan warnings that never refuse the archive (a bound task's missing
+    /// or damaged agent note).
+    pub(super) warnings: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -775,6 +783,8 @@ fn plan_from_pairs(
         &renames,
     )?;
     apply_same_write_grouping(captured, &mut files, &mut link_repairs)?;
+    let warnings =
+        plan_archived_agent_notes(captured, &mut files, &mut link_repairs);
     verify_planned_postimages(
         captured,
         &files,
@@ -800,10 +810,147 @@ fn plan_from_pairs(
             holds,
             skip_counts,
             grandfathered,
+            warnings,
         },
         write_plan,
         diagnostics,
     })
+}
+
+/// Bound tasks drag their agent notes into the archive, as `bob task move`
+/// does: each moved root whose line carries an agent link re-points that
+/// note's `parent:` and `task:` to the archive note and the root's final
+/// block ID. Generic link repair leaves frontmatter alone, so this owned
+/// rewrite joins the plan as a link repair of the agent note, in the same
+/// guarded write. A missing or damaged agent note is a warning, never a
+/// refusal.
+fn plan_archived_agent_notes(
+    captured: &CapturedInputs,
+    files: &mut [FilePlan],
+    link_repairs: &mut Vec<LinkRepairPlan>,
+) -> Vec<String> {
+    let folder = configured_folder();
+    let mut bound = Vec::new();
+    for file in files.iter() {
+        let linked: Vec<&MovedRootRecord> = file
+            .moved_roots
+            .iter()
+            .filter(|record| {
+                record.root_id.is_some()
+                    && record.raw_bytes.lines().next().is_some_and(|line| {
+                        !agent_link_spans(line, folder).is_empty()
+                    })
+            })
+            .collect();
+        if linked.is_empty() {
+            continue;
+        }
+        let Some(archive) = file
+            .archive_contents
+            .as_ref()
+            .or_else(|| captured.contents.get(&file.relative_archive_path))
+        else {
+            continue;
+        };
+        let anchors = anchor_id_lines(archive);
+        for record in linked {
+            let Some(root_id) = record.root_id.as_deref() else {
+                continue;
+            };
+            let Some(final_id) = record
+                .contained_ids
+                .iter()
+                .position(|id| id == root_id)
+                .and_then(|index| record.final_ids.get(index))
+            else {
+                continue;
+            };
+            if let Some([line]) = anchors.get(final_id).map(Vec::as_slice) {
+                bound.push(MovedBoundTask {
+                    dest_path: file.relative_archive_path.clone(),
+                    dest_line: *line,
+                    block_id: final_id.clone(),
+                });
+            }
+        }
+    }
+    if bound.is_empty() {
+        return Vec::new();
+    }
+
+    // The residence rule reads every planned postimage (the archives it
+    // names and any agent note another repair already touched).
+    let mut overlay: BTreeMap<PathBuf, String> = BTreeMap::new();
+    for file in files.iter() {
+        if file.writes_source() {
+            overlay.insert(
+                file.relative_source_path.clone(),
+                file.source_contents.clone(),
+            );
+        }
+        if let Some(contents) = &file.archive_contents {
+            overlay
+                .insert(file.relative_archive_path.clone(), contents.clone());
+        }
+    }
+    for repair in link_repairs.iter() {
+        overlay.insert(repair.relative_path.clone(), repair.contents.clone());
+    }
+    let before = overlay.clone();
+    let warnings =
+        plan_agent_residence(&captured.contents, &mut overlay, &bound);
+    for (path, contents) in overlay {
+        let previous = before
+            .get(&path)
+            .or_else(|| captured.contents.get(&path))
+            .map(String::as_str)
+            .unwrap_or("");
+        if previous == contents {
+            continue;
+        }
+        let links = repointed_link_count(previous, &contents);
+        if let Some(repair) = link_repairs
+            .iter_mut()
+            .find(|repair| repair.relative_path == path)
+        {
+            repair.contents = contents;
+            repair.link_count += links;
+        } else if let Some(file) = files.iter_mut().find(|file| {
+            file.writes_source() && file.relative_source_path == path
+        }) {
+            file.source_contents = contents;
+            file.source_link_repair_count += links;
+        } else {
+            link_repairs.push(LinkRepairPlan {
+                relative_path: path,
+                contents,
+                link_count: links,
+                dependency_metadata_count: 0,
+                structural_regrouping: false,
+            });
+        }
+    }
+    link_repairs
+        .sort_by(|left, right| left.relative_path.cmp(&right.relative_path));
+    warnings
+}
+
+/// How many of an agent note's `parent:` and `task:` links a re-point
+/// changed (at least one: the note did change).
+fn repointed_link_count(before: &str, after: &str) -> usize {
+    let links = |text: &str| {
+        parse_note(text)
+            .ok()
+            .map(|parsed| (parsed.note.facts.parent, parsed.note.facts.task))
+    };
+    match (links(before), links(after)) {
+        (Some((old_parent, old_task)), Some((new_parent, new_task))) => {
+            (usize::from(old_parent != new_parent)
+                + usize::from(old_task != new_task))
+            .max(1)
+        }
+        _ => 1,
+    }
 }
 
 /// Bound noncanonical archives resolved before eligibility filtering.

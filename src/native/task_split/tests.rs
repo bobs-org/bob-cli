@@ -701,6 +701,36 @@ fn split_candidates_list_titles_without_inline_fields() {
 }
 
 #[test]
+fn split_titles_drop_agent_links_and_the_bound_line_keeps_its_own() {
+    // A requirement copied from a bound task before merges dropped the
+    // link still names the agent; the split task's title, minted ID, and
+    // stub alias never read it, and the bound owner line keeps its link.
+    let owner = "- [/] #task Fix images [[agents/2026/k3|🤖 k3]] ^fix
+\t- [ ] Retry the upload [[agents/2026/k9|🤖 k9]]
+";
+    let plan = split(
+        &[("db.md", owner)],
+        "db.md",
+        1,
+        SplitSelection::Match(vec!["Retry the upload".to_string()]),
+    );
+    assert_eq!(plan.tasks[0].title, "Retry the upload");
+    assert_eq!(plan.tasks[0].block_id, "retry-upload");
+    let text = post(&plan, "db.md");
+    assert!(
+        text.starts_with(
+            "- [/] #task Fix images [[agents/2026/k3|🤖 k3]] ^fix\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("[[#^retry-upload|Retry the upload]]"),
+        "{text}"
+    );
+    assert!(!text.contains("k9"), "{text}");
+}
+
+#[test]
 fn carry_req_by_line_digest_and_its_refusals() {
     let digest = |line: usize| {
         note_tasks::line_digest(CARRY_OWNER.lines().nth(line - 1).unwrap())

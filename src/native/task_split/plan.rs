@@ -15,6 +15,7 @@ use super::carry::{
     LineMove, ReqCandidate, SplitCandidateReq,
 };
 use crate::native::{
+    agents,
     capture::list_item_body,
     capture_block_ids::mint_block_id,
     collect_done::{
@@ -1492,10 +1493,11 @@ fn split_candidate_title(body: &str) -> String {
 }
 
 /// The words a split carries into the new task's title, stub alias, and
-/// minted ID: every bracketed inline field, then a trailing `^anchor`, then
-/// a canonical note-stamp lead removed.
+/// minted ID: every agent link and bracketed inline field, then a trailing
+/// `^anchor`, then a canonical note-stamp lead removed.
 fn clean_split_title(text: &str) -> String {
-    let without_fields = without_inline_fields(text);
+    let without_links = agents::links::strip_agent_links(text);
+    let without_fields = without_inline_fields(&without_links);
     strip_note_stamp(without_trailing_id(&without_fields))
         .trim()
         .to_string()
