@@ -22,6 +22,7 @@ use super::req_bullets::{
 };
 use super::start_selection::*;
 use super::tokens::*;
+use crate::native::task_tags::TaskTagCatalog;
 use crate::native::url_routing::{classify_token, RefIntent, RoutingEntry};
 
 pub(super) struct ParsedCaptureItemOutcome<'a> {
@@ -96,6 +97,7 @@ fn apply_task_directives_to_markers(
     line_start: usize,
     line_end: usize,
     child_line: bool,
+    tag_catalog: &TaskTagCatalog,
 ) -> Result<(), String> {
     let (_, errors) = super::directive::apply_line_task_directives(
         markers,
@@ -103,6 +105,7 @@ fn apply_task_directives_to_markers(
         line_start,
         line_end,
         child_line,
+        tag_catalog,
     );
     super::directive::first_line_task_error(&errors)
 }
@@ -115,6 +118,7 @@ fn refuse_empty_child_task_directives(
     line_start: usize,
     line_end: usize,
     line_number: usize,
+    tag_catalog: &TaskTagCatalog,
 ) -> Result<(), String> {
     if !super::directive::line_has_task_occurrence(
         occurrences,
@@ -130,6 +134,7 @@ fn refuse_empty_child_task_directives(
         line_start,
         line_end,
         true,
+        tag_catalog,
     )?;
     Err(empty_child_after_markers_error(line_number))
 }
@@ -654,7 +659,13 @@ pub(super) fn parse_capture_item<'a>(
         options,
     )? {
         let occurrences = super::directive::collect_item(item);
-        return finish_clip_ownership(outcome, item, &occurrences, false);
+        return finish_clip_ownership(
+            outcome,
+            item,
+            &occurrences,
+            false,
+            options.task_tag_catalog(),
+        );
     }
     // Record creation also claims here so list-context bullets and
     // template rows carrying a record route never parse as tasks. The
@@ -666,7 +677,13 @@ pub(super) fn parse_capture_item<'a>(
         forced_section,
         options,
     )? {
-        return finish_clip_ownership(outcome, item, &[], false);
+        return finish_clip_ownership(
+            outcome,
+            item,
+            &[],
+            false,
+            options.task_tag_catalog(),
+        );
     }
     let occurrences = super::type_marker::collect_item(item);
     let type_masked_source =
@@ -772,6 +789,7 @@ pub(super) fn parse_capture_item<'a>(
             item,
             &directive_occurrences,
             template,
+            options.task_tag_catalog(),
         );
     }
     if forced_route.is_none()
@@ -1015,6 +1033,7 @@ pub(super) fn parse_capture_item<'a>(
             item,
             &directive_occurrences,
             template,
+            options.task_tag_catalog(),
         );
     };
     let marker = match occurrence {
@@ -1075,6 +1094,7 @@ pub(super) fn parse_capture_item<'a>(
         item,
         &directive_occurrences,
         template,
+        options.task_tag_catalog(),
     )
 }
 
@@ -1634,6 +1654,7 @@ fn parse_list_bullet_item<'a>(
         parent_line.raw.start,
         parent_line.raw.end,
         false,
+        options.task_tag_catalog(),
     )
     .map_err(CaptureItemParseError::generic)?;
     let mut declarations = global_declarations_from_tokens(
@@ -1716,6 +1737,7 @@ fn parse_list_bullet_item<'a>(
                     line.raw.start,
                     line.raw.end,
                     line_number,
+                    options.task_tag_catalog(),
                 )
                 .map_err(CaptureItemParseError::generic)?;
                 if let Some(depth) =
@@ -1842,6 +1864,7 @@ fn parse_list_bullet_item<'a>(
             line.raw.start,
             line.raw.end,
             true,
+            options.task_tag_catalog(),
         )
         .map_err(CaptureItemParseError::generic)?;
         declarations.extend(global_declarations_from_tokens(
@@ -2323,6 +2346,7 @@ fn finish_clip_ownership<'a>(
     item: &CaptureItem<'a>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
     is_template: bool,
+    tag_catalog: &TaskTagCatalog,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
     for line in &item.lines {
         super::directive::refuse_same_line_clip_duplicate(
@@ -2374,6 +2398,7 @@ fn finish_clip_ownership<'a>(
         parent_clip,
         parent_is_clip_list_header(item),
         is_template,
+        tag_catalog,
     )
     .map_err(|refusal| {
         CaptureItemParseError::coded(refusal.code, refusal.message)
@@ -2982,6 +3007,7 @@ fn parse_capture_item_masked<'a>(
             parent_line.raw.start,
             parent_line.raw.end,
             false,
+            options.task_tag_catalog(),
         )?;
         let extra_schedule = extra_markers.scheduled_offset.is_some();
         let extra_priority = extra_markers.priority_level.is_some();
@@ -2989,6 +3015,7 @@ fn parse_capture_item_masked<'a>(
         let extra_task_tag_error =
             crate::native::task_tag_policy::first_existing_task_error(
                 &extra_markers.task_tags,
+                options.task_tag_catalog(),
             );
         let extra_fresh_token = extra_markers
             .fresh
@@ -3181,6 +3208,7 @@ fn parse_capture_item_masked<'a>(
         parent_line.raw.start,
         parent_line.raw.end,
         false,
+        options.task_tag_catalog(),
     )?;
     declarations.extend(global_declarations_from_tokens(
         parent_outcome.declarations,
@@ -3263,6 +3291,7 @@ fn parse_capture_item_masked<'a>(
                     line.raw.start,
                     line.raw.end,
                     line_number,
+                    options.task_tag_catalog(),
                 )?;
                 if let Some(depth) =
                     super::clip_placement::placeholder_bullet_depth(
@@ -3390,6 +3419,7 @@ fn parse_capture_item_masked<'a>(
             line.raw.start,
             line.raw.end,
             true,
+            options.task_tag_catalog(),
         )?;
         declarations.extend(global_declarations_from_tokens(
             outcome.declarations,
@@ -3893,6 +3923,7 @@ fn parse_capture_item_masked<'a>(
         aggregate.fresh.is_some(),
         &aggregate.task_tags,
         route_for_multi_note.as_deref(),
+        options.task_tag_catalog(),
     )?;
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
@@ -4051,6 +4082,7 @@ fn parse_capture_item_masked<'a>(
             aggregate.fresh.is_some(),
             &aggregate.task_tags,
             route_for_multi_note.as_deref(),
+            options.task_tag_catalog(),
         )?
     } else {
         kind
@@ -4276,6 +4308,7 @@ pub(super) fn resolve_sub_bullet_kind(
     fresh_present: bool,
     task_tags: &[super::model::TaskTagIntent],
     route: Option<&str>,
+    tag_catalog: &TaskTagCatalog,
 ) -> Result<CaptureKind, String> {
     let no_other_item_markers = scheduled_offset.is_none()
         && priority_level.is_none()
@@ -4293,6 +4326,7 @@ pub(super) fn resolve_sub_bullet_kind(
             priority_level,
             fresh_present,
             task_tags,
+            tag_catalog,
         )
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {

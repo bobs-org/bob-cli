@@ -3309,6 +3309,7 @@ fn record_policies(policy: &RecordRoutePolicy) -> RewritePolicies<'_> {
     RewritePolicies {
         notebook: None,
         record: Some(policy),
+        task_tags: None,
     }
 }
 
@@ -3467,6 +3468,7 @@ fn drawer_policies<'a>(
     RewritePolicies {
         notebook: Some(notebook),
         record: Some(record),
+        task_tags: None,
     }
 }
 

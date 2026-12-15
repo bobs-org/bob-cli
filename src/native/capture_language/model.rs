@@ -144,6 +144,10 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// route grammar byte-for-byte.
     pub(crate) route_scopes:
         Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
+    /// Task-tag vocabulary `%o` / `%a` resolve against. `None` means the
+    /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
+    /// points build one catalog per process and pass it.
+    pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
 }
 
 impl<'a> CaptureParseOptions<'a> {
@@ -163,7 +167,18 @@ impl<'a> CaptureParseOptions<'a> {
             forced_drawer: None,
             priority_level_count: None,
             route_scopes: None,
+            task_tags: None,
         }
+    }
+
+    /// The task-tag catalog to resolve against: the configured one, or
+    /// the built-in default.
+    pub(crate) fn task_tag_catalog(
+        &self,
+    ) -> &'a crate::native::task_tags::TaskTagCatalog {
+        self.task_tags.unwrap_or_else(|| {
+            crate::native::task_tags::TaskTagCatalog::builtin_ref()
+        })
     }
 
     /// Copy these options with the draft's `@@` presence folded in.
@@ -214,6 +229,10 @@ pub(crate) struct EditorParseOptions<'a> {
     /// route grammar byte-for-byte.
     pub(crate) route_scopes:
         Option<&'a std::collections::BTreeMap<char, RouteScopeKind>>,
+    /// Task-tag vocabulary `%o` / `%a` resolve against. `None` means the
+    /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
+    /// points build one catalog per process and pass it.
+    pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
 }
 
 impl<'a> EditorParseOptions<'a> {
@@ -228,7 +247,18 @@ impl<'a> EditorParseOptions<'a> {
             global_route: None,
             priority_level_count: None,
             route_scopes: None,
+            task_tags: None,
         }
+    }
+
+    /// The task-tag catalog to resolve against: the configured one, or
+    /// the built-in default.
+    pub(crate) fn task_tag_catalog(
+        &self,
+    ) -> &'a crate::native::task_tags::TaskTagCatalog {
+        self.task_tags.unwrap_or_else(|| {
+            crate::native::task_tags::TaskTagCatalog::builtin_ref()
+        })
     }
 }
 
@@ -1410,11 +1440,13 @@ impl TaskTagIntent {
         Self { name, span }
     }
 
-    /// The built-in this intent writes. Every name grammar 49 lexes is one.
-    pub(crate) fn builtin(
+    /// The catalog entry this intent writes. Every name grammar 49 lexes
+    /// is a reserved built-in, which every catalog carries.
+    pub(crate) fn entry<'c>(
         &self,
-    ) -> Option<&'static crate::native::task_tags::BuiltinTaskTag> {
-        crate::native::task_tags::builtin(self.name.as_str())
+        catalog: &'c crate::native::task_tags::TaskTagCatalog,
+    ) -> Option<&'c crate::native::task_tags::TaskTagEntry> {
+        catalog.lookup(self.name.as_str())
     }
 
     /// The directive token that wrote this intent (`%o`, `%a`).
@@ -1426,13 +1458,17 @@ impl TaskTagIntent {
 /// `tags` in grammar 49's fixed handling order: clock tags before agent
 /// tags, whatever order the directives were typed in. Duplicate checks,
 /// refusal precedence, and the writer's splice all read this order. Names
-/// outside the built-ins sort last, in typed order.
-pub(crate) fn task_tags_in_group_order(
-    tags: &[TaskTagIntent],
-) -> Vec<&TaskTagIntent> {
+/// outside the catalog's groups sort last, in typed order.
+pub(crate) fn task_tags_in_group_order<'t>(
+    tags: &'t [TaskTagIntent],
+    catalog: &crate::native::task_tags::TaskTagCatalog,
+) -> Vec<&'t TaskTagIntent> {
     let mut ordered = tags.iter().collect::<Vec<_>>();
     ordered.sort_by_key(|intent| {
-        intent.builtin().map_or(u8::MAX, |entry| entry.group as u8)
+        intent
+            .entry(catalog)
+            .and_then(|entry| entry.group)
+            .map_or(u8::MAX, |group| group as u8)
     });
     ordered
 }

@@ -54,6 +54,7 @@ fn every_alias_id_has_a_stamped_forward_fixture() {
         let policies = RewritePolicies {
             notebook: None,
             record: Some(&policy),
+            task_tags: None,
         };
         let raw = "@eat/nagi\n- note ,";
         let rewrite = rewrite_draft_with(raw, Some(raw.len()), policies);
@@ -497,6 +498,7 @@ fn sigil_alias_tip_stays_silent_for_an_album_hash() {
     let policies = RewritePolicies {
         notebook: None,
         record: Some(&policy),
+        task_tags: None,
     };
     assert!(
         sigil_alias_tip_with("@eat#", 5, policies).is_none(),

@@ -65,6 +65,7 @@ fn strict_options(
         forced_drawer: None,
         priority_level_count: None,
         route_scopes: None,
+        task_tags: None,
     }
 }
 
@@ -80,6 +81,7 @@ fn editor_options(
         global_route: None,
         priority_level_count: None,
         route_scopes: None,
+        task_tags: None,
     }
 }
 

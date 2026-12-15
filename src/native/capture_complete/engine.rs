@@ -366,6 +366,7 @@ fn build_result_inner(
     let url_routing = highlights_config
         .as_ref()
         .map(crate::native::url_routing::UrlRoutingPolicy::from_highlights);
+    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
     let editor_options = capture_language::EditorParseOptions {
         url_routing: url_routing.as_ref(),
         has_global_destination: false,
@@ -376,6 +377,7 @@ fn build_result_inner(
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
+        task_tags: Some(&task_tag_catalog),
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,

@@ -122,6 +122,8 @@ pub(crate) struct ClipDescriptor<'a> {
     pub(crate) fresh_present: bool,
     /// Typed task-tag intents (`%o`, `%a`), in typed order.
     pub(crate) task_tags: &'a [super::model::TaskTagIntent],
+    /// The catalog `task_tags` resolve against, for refusal copy.
+    pub(crate) task_tag_catalog: &'a crate::native::task_tags::TaskTagCatalog,
     /// Draft carries a `%t` template.
     pub(crate) is_template: bool,
     /// `--clip` was passed for this item.
@@ -791,6 +793,7 @@ pub(crate) fn resolve_clip(
             d.priority_level,
             d.fresh_present,
             d.task_tags,
+            d.task_tag_catalog,
         )
     {
         return Err(ClipRefusal::new("multi_note_marker", message));
@@ -1534,6 +1537,7 @@ pub(crate) fn finish_line_owned_clips(
     parent_clip: Option<ClipRequest>,
     is_list_header: bool,
     is_template: bool,
+    task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
 ) -> Result<Vec<ClipSitePlacement>, ClipRefusal> {
     let kind = parsed.kind.clone();
     let body = parsed.body.clone();
@@ -1575,6 +1579,7 @@ pub(crate) fn finish_line_owned_clips(
         priority_level,
         fresh_present,
         task_tags: &task_tags,
+        task_tag_catalog,
         is_template,
         forced_clip: false,
         is_existing_snooze,
@@ -1712,6 +1717,8 @@ mod tests {
                 priority_level: None,
                 fresh_present: false,
                 task_tags: &[],
+                task_tag_catalog:
+                    crate::native::task_tags::TaskTagCatalog::builtin_ref(),
                 is_template: false,
                 forced_clip: false,
                 is_existing_snooze: false,
@@ -1741,6 +1748,8 @@ mod tests {
             priority_level: None,
             fresh_present: false,
             task_tags: &[],
+            task_tag_catalog:
+                crate::native::task_tags::TaskTagCatalog::builtin_ref(),
             is_template: false,
             forced_clip: false,
             is_existing_snooze: false,
@@ -1786,6 +1795,8 @@ mod tests {
             priority_level: None,
             fresh_present: false,
             task_tags: &[],
+            task_tag_catalog:
+                crate::native::task_tags::TaskTagCatalog::builtin_ref(),
             is_template: false,
             forced_clip: false,
             is_existing_snooze: false,

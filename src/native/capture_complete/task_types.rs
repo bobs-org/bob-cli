@@ -423,6 +423,7 @@ fn attach_leads(
         global_route: None,
         priority_level_count: None,
         route_scopes: None,
+        task_tags: None,
     };
     for candidate in candidates.iter_mut() {
         if candidate.refused.is_some() {

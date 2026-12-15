@@ -543,9 +543,12 @@ impl CaptureRewriteResult {
                 None => None,
             }
         };
+        let task_tag_catalog =
+            crate::native::task_tags::TaskTagCatalog::builtin();
         let policies = RewritePolicies {
             notebook: notebook_store.as_ref(),
             record: record_store.as_ref(),
+            task_tags: Some(&task_tag_catalog),
         };
         let rewrite =
             capture_language::rewrite_draft_with(&input, cursor, policies);

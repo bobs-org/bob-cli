@@ -47,6 +47,7 @@ pub(super) fn candidates(
     let freshness = freshness_result.ok();
     let route_scope_config =
         config::load_route_scopes_config(&config::config_path());
+    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -58,6 +59,7 @@ pub(super) fn candidates(
             .as_ref()
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
+        task_tags: Some(&task_tag_catalog),
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
@@ -122,6 +124,7 @@ pub(super) fn snooze_refusal(
     let priority = config::load_priority_property(&config::config_path()).ok();
     let route_scope_config =
         config::load_route_scopes_config(&config::config_path());
+    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -133,6 +136,7 @@ pub(super) fn snooze_refusal(
             .as_ref()
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
+        task_tags: Some(&task_tag_catalog),
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
@@ -1145,7 +1149,7 @@ fn task_directive_refusal(
         return Some(reason);
     }
     if let Some((letter, name)) = capture_language::task_tag_letter_of(token)
-        && let Some(tag) = crate::native::task_tags::builtin(name)
+        && let Some(tag) = request.options.task_tag_catalog().lookup(name)
     {
         if let Some(reason) =
             crate::native::task_tag_policy::reject_editor_shape(

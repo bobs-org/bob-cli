@@ -256,12 +256,17 @@ impl AggregateMarkers {
 
 /// Absorb one line's task-tag intents into the item's. Each tag may come
 /// from one line only; a repeat refuses with its directive's duplicate
-/// label, checked in grammar 49's fixed order (clock before agent).
+/// label, checked in grammar 49's fixed order (clock before agent). Only
+/// the reserved built-ins carry groups, and every catalog carries them
+/// unchanged, so the built-in default orders them.
 pub(super) fn absorb_task_tags(
     destination: &mut Vec<super::model::TaskTagIntent>,
     tags: &[super::model::TaskTagIntent],
 ) -> Result<(), String> {
-    for intent in super::model::task_tags_in_group_order(tags) {
+    for intent in super::model::task_tags_in_group_order(
+        tags,
+        crate::native::task_tags::TaskTagCatalog::builtin_ref(),
+    ) {
         if destination.iter().any(|seen| seen.name == intent.name) {
             return Err(duplicate_marker_error(
                 super::directive::duplicate_label_for_token(&intent.token()),

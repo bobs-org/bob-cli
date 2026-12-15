@@ -379,6 +379,7 @@ pub(crate) fn multi_note_marker_message(
     priority_level: Option<u64>,
     fresh_present: bool,
     task_tags: &[super::model::TaskTagIntent],
+    tag_catalog: &crate::native::task_tags::TaskTagCatalog,
 ) -> Option<String> {
     if let Some(offset) = scheduled_offset {
         Some(multi_note_schedule_error_for(route, offset))
@@ -387,7 +388,10 @@ pub(crate) fn multi_note_marker_message(
     } else if fresh_present {
         Some(super::directive::fresh_existing_task_error("%f"))
     } else {
-        crate::native::task_tag_policy::first_existing_task_error(task_tags)
+        crate::native::task_tag_policy::first_existing_task_error(
+            task_tags,
+            tag_catalog,
+        )
     }
 }
 

@@ -1,4 +1,4 @@
-//! The built-in task tags a capture directive can write.
+//! The task tags a capture directive can write.
 //!
 //! Five tags are reserved and always parse: the clock pair (`#off`, `#on`)
 //! and the agent request family (`#agent`, `#agent_plan`,
@@ -7,14 +7,23 @@
 //! `clock_tags` and `agent_tags`; this table names their spellings instead
 //! of repeating them.
 //!
+//! [`TaskTagCatalog`] is the ordered vocabulary capture resolves task-tag
+//! names against: the five reserved built-ins plus `#hide` by default. Each
+//! process builds one catalog at its capture entry point and threads it
+//! through the parse options; a `None` options field means
+//! [`TaskTagCatalog::builtin_ref`].
+//!
 //! Grammar 49 reaches two built-ins through one-letter capture directives
 //! (`%o` writes `#off`, `%a` writes `#agent`); the capture language owns
 //! those spellings, and `task_tag_policy` owns their refusals.
+
+use std::sync::LazyLock;
 
 use crate::native::agent_tags::{
     AGENT_PLAN_TAG, AGENT_RESEARCH_TAG, AGENT_TAG,
 };
 use crate::native::clock_tags::{OFF_TAG, ON_TAG};
+use crate::native::note_tasks::bounded_levenshtein;
 use crate::native::pomodoro_homes::Hue;
 
 /// The built-in `%o` writes.
@@ -52,13 +61,9 @@ pub(crate) struct BuiltinTaskTag {
     /// Canonical Obsidian spelling, `#` included.
     pub(crate) tag: &'static str,
     pub(crate) group: TaskTagGroup,
-    /// Draft hue for the tag; `None` paints the muted tag ink. Grammar 50's
-    /// `task_tag` spans read it; tests are its only reader until then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Draft hue for the tag; `None` paints the muted tag ink.
     pub(crate) hue: Option<Hue>,
-    /// One-line menu description. Grammar 50's tag menu reads it; tests are
-    /// its only reader until then.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// One-line menu description.
     pub(crate) description: &'static str,
 }
 
@@ -102,9 +107,282 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
     },
 ];
 
-/// The built-in named exactly `name` (no `#`), if any.
+/// The reserved built-in named exactly `name` (no `#`), if any. The lexer
+/// and the directive registry read this config-free table; resolution
+/// against the configured vocabulary goes through [`TaskTagCatalog`].
 pub(crate) fn builtin(name: &str) -> Option<&'static BuiltinTaskTag> {
     BUILTIN_TASK_TAGS.iter().find(|entry| entry.name == name)
+}
+
+/// Whether `name` (no `#`) is one of the five reserved built-ins, which
+/// always parse whatever the configured catalog lists. Membership in
+/// [`BUILTIN_TASK_TAGS`], matched ignoring ASCII case like catalog lookup;
+/// never inferred from a catalog entry's [`TaskTagOrigin`].
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn is_reserved(name: &str) -> bool {
+    BUILTIN_TASK_TAGS
+        .iter()
+        .any(|entry| entry.name.eq_ignore_ascii_case(name))
+}
+
+/// `#hide` keeps a task out of walks, plan counts, and pull-in offers;
+/// the built-in catalog seeds it ungrouped after the reserved five.
+const HIDE: &str = "hide";
+
+/// The one built-in letter accelerator: `agent` claims `a`.
+const AGENT_ACCELERATOR: char = 'a';
+
+/// Where a catalog entry came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum TaskTagOrigin {
+    /// Bob's built-in default (the key-absent catalog).
+    Builtin,
+    /// The user's `capture.tags` config.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Config,
+}
+
+impl TaskTagOrigin {
+    /// Stable machine name.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Builtin => "builtin",
+            Self::Config => "config",
+        }
+    }
+}
+
+/// One tag in a [`TaskTagCatalog`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskTagEntry {
+    /// Canonical name, without `#`. Lookup ignores ASCII case; this
+    /// spelling is the one Bob writes.
+    pub(crate) name: String,
+    /// Canonical Obsidian spelling, `#` included.
+    pub(crate) tag: String,
+    /// One-line menu description.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) description: String,
+    /// The letter this tag claims for instant expansion, if any.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) accelerator: Option<char>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) origin: TaskTagOrigin,
+    /// Conflict group; `None` for ungrouped tags, where only an exact
+    /// duplicate conflicts.
+    pub(crate) group: Option<TaskTagGroup>,
+    /// Draft hue; `None` paints the muted tag ink.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) hue: Option<Hue>,
+    /// Menu membership. Unlisted entries still parse but are never an
+    /// expansion target.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) listed: bool,
+}
+
+impl TaskTagEntry {
+    fn from_builtin(entry: &BuiltinTaskTag) -> Self {
+        Self {
+            name: entry.name.to_string(),
+            tag: entry.tag.to_string(),
+            description: entry.description.to_string(),
+            accelerator: (entry.name == AGENT).then_some(AGENT_ACCELERATOR),
+            origin: TaskTagOrigin::Builtin,
+            group: Some(entry.group),
+            hue: entry.hue,
+            listed: true,
+        }
+    }
+}
+
+/// The ordered vocabulary capture resolves task-tag names against. Every
+/// query is `O(|catalog|)` and does no I/O, so keystroke lanes can ask it
+/// freely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskTagCatalog {
+    entries: Vec<TaskTagEntry>,
+}
+
+static BUILTIN_CATALOG: LazyLock<TaskTagCatalog> =
+    LazyLock::new(TaskTagCatalog::builtin);
+
+impl TaskTagCatalog {
+    /// The key-absent default, in menu order: `agent` (accelerator `a`),
+    /// `agent_plan`, `agent_research`, `off`, `on`, `hide`. Every entry is
+    /// listed with origin `builtin`.
+    pub(crate) fn builtin() -> Self {
+        let mut entries = BUILTIN_TASK_TAGS
+            .iter()
+            .map(TaskTagEntry::from_builtin)
+            .collect::<Vec<_>>();
+        entries.push(TaskTagEntry {
+            name: HIDE.to_string(),
+            tag: format!("#{HIDE}"),
+            description:
+                "Hide this task from Bob's walks, plan counts, and pull-in offers"
+                    .to_string(),
+            accelerator: None,
+            origin: TaskTagOrigin::Builtin,
+            group: None,
+            hue: None,
+            listed: true,
+        });
+        Self { entries }
+    }
+
+    /// The shared built-in default, for options that leave the catalog
+    /// unset.
+    pub(crate) fn builtin_ref() -> &'static Self {
+        &BUILTIN_CATALOG
+    }
+
+    /// Entries in catalog (menu) order.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn entries(&self) -> &[TaskTagEntry] {
+        &self.entries
+    }
+
+    /// The entry named `raw` (no `#`), ignoring ASCII case. Callers write
+    /// the entry's canonical `name` / `tag`, never `raw`.
+    pub(crate) fn lookup(&self, raw: &str) -> Option<&TaskTagEntry> {
+        self.entries
+            .iter()
+            .find(|entry| entry.name.eq_ignore_ascii_case(raw))
+    }
+
+    /// Up to `limit` catalog names within a small edit distance of `raw`
+    /// (ignoring ASCII case), nearest first, then in catalog order. An
+    /// exact match is not "near". Short inputs allow one edit; longer ones
+    /// two, so `agnet` still finds `agent`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn near_names(&self, raw: &str, limit: usize) -> Vec<&str> {
+        let query = raw.to_ascii_lowercase();
+        let bound = if query.len() <= SHORT_NEAR_NAME_LEN {
+            1
+        } else {
+            2
+        };
+        let mut near = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| {
+                bounded_levenshtein(
+                    &query,
+                    &entry.name.to_ascii_lowercase(),
+                    bound,
+                )
+                .filter(|distance| *distance > 0)
+                .map(|distance| (distance, index, entry.name.as_str()))
+            })
+            .collect::<Vec<_>>();
+        near.sort_unstable();
+        near.into_iter()
+            .take(limit)
+            .map(|(_, _, name)| name)
+            .collect()
+    }
+}
+
+/// Inputs this long or shorter get one edit of slack in
+/// [`TaskTagCatalog::near_names`]; longer inputs get two.
+const SHORT_NEAR_NAME_LEN: usize = 3;
+
+/// A tag Bob writes itself, refused as a catalog entry and as a capture
+/// task-tag name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BobOwnedTag {
+    /// Canonical name, without `#`.
+    pub(crate) name: &'static str,
+    /// User-facing clause naming the writer that owns the tag.
+    pub(crate) owner: &'static str,
+    /// The catalog name to write instead, for deprecated spellings only.
+    pub(crate) rewrite: Option<&'static str>,
+}
+
+/// Tags Bob's own writers own. Each `owner` names the writer the way a
+/// user meets it; the deprecated clock spellings rewrite to `off`.
+const BOB_OWNED_TAGS: [BobOwnedTag; 11] = [
+    BobOwnedTag {
+        name: "task",
+        owner: "capture writes `#task` on every task",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "prj",
+        owner: "Bob writes `#prj` on each project note's `^prj` task",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "prj_is_blocked",
+        owner: "project dependencies write `#prj_is_blocked` on a blocked project's tasks",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "ref",
+        owner: "Bob writes `#ref` on reference tasks",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "chapter",
+        owner: "book projects write `#chapter` on chapter tasks",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "awaiting_reply",
+        owner: "Gmail reply holds write `#awaiting_reply`",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "unacked",
+        owner: "calendar sync writes `#unacked` on unacknowledged event tasks",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "now",
+        owner: "Bob retired the `#now` weekly-bet tag for the Next lane",
+        rewrite: None,
+    },
+    BobOwnedTag {
+        name: "offclock",
+        owner: "`#offclock` is a deprecated spelling of `#off`",
+        rewrite: Some(OFF),
+    },
+    BobOwnedTag {
+        name: "off-clock",
+        owner: "`#off-clock` is a deprecated spelling of `#off`",
+        rewrite: Some(OFF),
+    },
+    BobOwnedTag {
+        name: "untracked",
+        owner: "`#untracked` is a deprecated spelling of `#off`",
+        rewrite: Some(OFF),
+    },
+];
+
+/// The Bob-owned tag named `name` (no `#`), ignoring ASCII case.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn bob_owned_tag(name: &str) -> Option<BobOwnedTag> {
+    BOB_OWNED_TAGS
+        .iter()
+        .find(|entry| entry.name.eq_ignore_ascii_case(name))
+        .copied()
+}
+
+/// The task-tag name rule: one or more `/`-separated nonempty segments of
+/// ASCII letters, digits, `_`, and `-`, with at least one non-digit. So no
+/// `#`, no whitespace, and no leading, trailing, or doubled `/`.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn valid_tag_name(name: &str) -> bool {
+    name.split('/').all(|segment| {
+        !segment.is_empty()
+            && segment.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-'
+            })
+    }) && name
+        .bytes()
+        .any(|byte| byte != b'/' && !byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -155,5 +433,147 @@ mod tests {
         assert!(TaskTagGroup::Clock < TaskTagGroup::Agent);
         assert_eq!(TaskTagGroup::Clock.as_str(), "clock");
         assert_eq!(TaskTagGroup::Agent.as_str(), "agent");
+    }
+
+    #[test]
+    fn builtin_catalog_seeds_six_listed_tags_in_menu_order() {
+        let catalog = TaskTagCatalog::builtin();
+        let names = catalog
+            .entries()
+            .iter()
+            .map(|entry| entry.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            names,
+            ["agent", "agent_plan", "agent_research", "off", "on", "hide"]
+        );
+        let accelerators = catalog
+            .entries()
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .accelerator
+                    .map(|letter| (entry.name.as_str(), letter))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(accelerators, [("agent", 'a')]);
+        for entry in catalog.entries() {
+            assert!(entry.listed, "{}", entry.name);
+            assert_eq!(entry.origin, TaskTagOrigin::Builtin);
+            assert_eq!(entry.tag, format!("#{}", entry.name));
+            assert!(!entry.description.is_empty());
+            assert!(valid_tag_name(&entry.name));
+            assert!(bob_owned_tag(&entry.name).is_none());
+        }
+        for builtin_entry in &BUILTIN_TASK_TAGS {
+            let entry = catalog.lookup(builtin_entry.name).expect("seeded");
+            assert_eq!(entry.group, Some(builtin_entry.group));
+            assert_eq!(entry.hue, builtin_entry.hue);
+            assert_eq!(entry.description, builtin_entry.description);
+        }
+        let hide = catalog.lookup("hide").expect("hide");
+        assert_eq!((hide.group, hide.hue), (None, None));
+        assert_eq!(TaskTagCatalog::builtin_ref(), &catalog);
+        assert_eq!(TaskTagOrigin::Builtin.as_str(), "builtin");
+        assert_eq!(TaskTagOrigin::Config.as_str(), "config");
+    }
+
+    #[test]
+    fn lookup_ignores_case_and_returns_the_canonical_entry() {
+        let catalog = TaskTagCatalog::builtin_ref();
+        let agent = catalog.lookup("AGENT").expect("case-insensitive");
+        assert_eq!(
+            (agent.name.as_str(), agent.tag.as_str()),
+            ("agent", "#agent")
+        );
+        assert_eq!(
+            catalog.lookup("Agent_Plan").map(|entry| entry.tag.as_str()),
+            Some("#agent_plan")
+        );
+        assert_eq!(catalog.lookup("#agent"), None);
+        assert_eq!(catalog.lookup("agen"), None);
+        assert_eq!(catalog.lookup(""), None);
+        assert_eq!(catalog.lookup("task"), None);
+    }
+
+    #[test]
+    fn near_names_reuse_bounded_edit_distance() {
+        let catalog = TaskTagCatalog::builtin_ref();
+        assert!(catalog.near_names("agnet", 2).contains(&"agent"));
+        assert_eq!(catalog.near_names("AGNET", 1), ["agent"]);
+        assert_eq!(catalog.near_names("hid", 2), ["hide"]);
+        assert_eq!(catalog.near_names("of", 2), ["off", "on"]);
+        assert_eq!(catalog.near_names("agent", 2), Vec::<&str>::new());
+        assert_eq!(catalog.near_names("zzzzzz", 2), Vec::<&str>::new());
+        assert_eq!(catalog.near_names("of", 0), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn bob_owned_tags_name_their_owner_and_only_aliases_rewrite() {
+        let names = [
+            "task",
+            "prj",
+            "prj_is_blocked",
+            "ref",
+            "chapter",
+            "awaiting_reply",
+            "unacked",
+            "now",
+            "offclock",
+            "off-clock",
+            "untracked",
+        ];
+        assert_eq!(BOB_OWNED_TAGS.len(), names.len());
+        for name in names {
+            let owned = bob_owned_tag(name).expect(name);
+            assert_eq!(owned.name, name);
+            assert!(
+                owned.owner.contains(&format!("`#{name}`")),
+                "{name}: {}",
+                owned.owner
+            );
+            assert!(!owned.owner.contains("Obsidian"), "{name}");
+            let alias = clock_tags::DEPRECATED_OFF_TAGS
+                .contains(&format!("#{name}").as_str());
+            assert_eq!(owned.rewrite, alias.then_some(OFF), "{name}");
+            assert!(valid_tag_name(name), "{name}");
+            assert!(!is_reserved(name), "{name}");
+        }
+        assert_eq!(bob_owned_tag("REF").map(|owned| owned.name), Some("ref"));
+        for allowed in ["gtd", "pre", "post", "hide", "agent", "off", "tasks"] {
+            assert_eq!(bob_owned_tag(allowed), None, "{allowed}");
+        }
+    }
+
+    #[test]
+    fn tag_names_follow_the_segment_rule() {
+        for valid in ["a/b-c_1", "agent", "x1", "1a", "a/2", "A-b", "_", "-"] {
+            assert!(valid_tag_name(valid), "{valid}");
+        }
+        for invalid in [
+            "123", "1/2", "a//b", "/a", "a/", "a b", "#a", "", "/", "é", "a.b",
+        ] {
+            assert!(!valid_tag_name(invalid), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn reserved_names_are_exactly_the_five_builtins() {
+        let reserved = ["agent", "agent_plan", "agent_research", "off", "on"];
+        for name in reserved {
+            assert!(is_reserved(name), "{name}");
+        }
+        assert!(is_reserved("AGENT"));
+        for name in ["hide", "#agent", "agents", "offclock", "", "task"] {
+            assert!(!is_reserved(name), "{name}");
+        }
+        assert_eq!(
+            TaskTagCatalog::builtin_ref()
+                .entries()
+                .iter()
+                .filter(|entry| is_reserved(&entry.name))
+                .count(),
+            reserved.len()
+        );
     }
 }

@@ -542,13 +542,22 @@ pub(crate) fn task_tag_token(name: &str) -> String {
         .map_or_else(|| format!("%o:{name}"), |(letter, _)| letter.to_string())
 }
 
-/// The editor span kind a task-tag directive paints with. Grammar 49 keeps
-/// one wire kind per conflict group: `off_clock` and `agent_request`.
-pub(crate) fn task_tag_span_kind(name: &str) -> Option<SpanKind> {
-    task_tags::builtin(name).map(|entry| match entry.group {
+/// The editor span kind a task-tag conflict group paints with. Grammar 49
+/// keeps one wire kind per group: `off_clock` and `agent_request`.
+pub(crate) fn task_tag_group_span_kind(
+    group: task_tags::TaskTagGroup,
+) -> SpanKind {
+    match group {
         task_tags::TaskTagGroup::Clock => SpanKind::OffClock,
         task_tags::TaskTagGroup::Agent => SpanKind::AgentRequest,
-    })
+    }
+}
+
+/// The span kind of a reserved built-in tag name, config-free for
+/// lexer-level classification. Catalog-aware callers map the resolved
+/// entry's group through [`task_tag_group_span_kind`].
+pub(crate) fn task_tag_span_kind(name: &str) -> Option<SpanKind> {
+    task_tags::builtin(name).map(|entry| task_tag_group_span_kind(entry.group))
 }
 
 fn classify_clip(
@@ -816,6 +825,7 @@ pub(crate) fn task_tag_line_error(
     body: &str,
     occurrence: &DirectiveOccurrence,
     child_line: bool,
+    catalog: &task_tags::TaskTagCatalog,
 ) -> Option<LineTaskError> {
     let DirectiveOccurrence::Complete {
         kind: DirectiveKind::TaskTag { name },
@@ -833,7 +843,7 @@ pub(crate) fn task_tag_line_error(
             rewrite: None,
         });
     }
-    let tag = task_tags::builtin(name.as_str())?;
+    let tag = catalog.lookup(name.as_str())?;
     task_tag_policy::line_conflict(&token, tag, body).map(|conflict| {
         LineTaskError {
             message: conflict.message,
@@ -1027,13 +1037,14 @@ impl LineTaskError {
 /// same-family duplicates become [`LineTaskError`]s; child-line `%z` and
 /// task-tag directives always refuse. `%f` conflicts with `%s` / `%p` / `%z`
 /// are validated after gathering the whole line so token order cannot
-/// change the result.
+/// change the result. Task tags resolve against `catalog`.
 pub(crate) fn apply_line_task_directives(
     markers: &mut TerminalMarkers,
     occurrences: &[DirectiveOccurrence],
     line_start: usize,
     line_end: usize,
     child_line: bool,
+    catalog: &task_tags::TaskTagCatalog,
 ) -> (Vec<(SpanKind, usize, usize)>, Vec<LineTaskError>) {
     let mut spans = Vec::new();
     let mut errors = Vec::new();
@@ -1131,7 +1142,11 @@ pub(crate) fn apply_line_task_directives(
                         name.clone(),
                         Some((span.start, span.end)),
                     ));
-                    if let Some(kind) = task_tag_span_kind(name.as_str()) {
+                    if let Some(kind) = catalog
+                        .lookup(name.as_str())
+                        .and_then(|entry| entry.group)
+                        .map(task_tag_group_span_kind)
+                    {
                         spans.push((kind, span.start, span.end));
                     }
                 }

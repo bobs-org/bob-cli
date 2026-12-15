@@ -123,6 +123,8 @@ fn line_owned_child_clip_does_not_fold_onto_parent() {
         priority_level: None,
         fresh_present: false,
         task_tags: &[],
+        task_tag_catalog: crate::native::task_tags::TaskTagCatalog::builtin_ref(
+        ),
         is_template: false,
         forced_clip: false,
         is_existing_snooze: false,

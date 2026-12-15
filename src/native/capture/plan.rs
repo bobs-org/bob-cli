@@ -299,6 +299,8 @@ fn plan_capture_batch_inner(
         .unwrap_or_else(config::config_path);
     let route_scope_config =
         config::load_route_scopes_config(&route_scope_config_path);
+    // One task-tag catalog per batch, shared by parse and the splice.
+    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep
@@ -356,6 +358,7 @@ fn plan_capture_batch_inner(
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
+        task_tags: Some(&task_tag_catalog),
     };
     let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
@@ -1128,6 +1131,7 @@ fn plan_capture_batch_inner(
                 &mut task_theme_context,
                 &items,
                 &all_project_moves,
+                &task_tag_catalog,
             )
             .map_err(|mut error| {
                 error.message = format!("{error_context}: {}", error.message);
@@ -3239,6 +3243,7 @@ pub(super) fn plan_capture_item(
     task_theme_context: &mut CaptureTaskThemeContext,
     earlier_items: &[PlannedCaptureItem],
     project_moves: &[ProjectMoveLanding],
+    task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
     // `%f` has no Today link by design, so `@route:id` becomes `@route^id`.
@@ -3345,6 +3350,7 @@ pub(super) fn plan_capture_item(
         task_theme_context,
         earlier_items,
         project_moves,
+        task_tag_catalog,
     )?;
     if let (Some(clock), Some(when)) = (clock, when.as_ref()) {
         super::snooze::add_to_item(
@@ -3386,6 +3392,7 @@ fn plan_capture_item_inner(
     task_theme_context: &mut CaptureTaskThemeContext,
     earlier_items: &[PlannedCaptureItem],
     project_moves: &[ProjectMoveLanding],
+    task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Albums never host tasks: an inline `@route` naming an album refuses
     // before the item stages anything, leaving files unchanged. Record,
@@ -3441,11 +3448,12 @@ fn plan_capture_item_inner(
     // construction. An agent's own `%a` refuses later with every other
     // added request tag (`agent_tags`).
     let task_tags = parsed_item.parsed.task_tags.clone();
-    for intent in
-        crate::native::capture_language::task_tags_in_group_order(&task_tags)
-    {
+    for intent in crate::native::capture_language::task_tags_in_group_order(
+        &task_tags,
+        task_tag_catalog,
+    ) {
         let token = intent.token();
-        let Some(tag) = intent.builtin() else {
+        let Some(tag) = intent.entry(task_tag_catalog) else {
             return Err(CaptureError::usage(format!(
                 "`{token}` names no task tag Bob can write"
             )));
@@ -7501,6 +7509,8 @@ pub(super) fn refuse_multi_note_markers(
             parsed.priority_level,
             false,
             &[],
+            // No task tags, so the catalog is never read.
+            crate::native::task_tags::TaskTagCatalog::builtin_ref(),
         )
     {
         return Err(CaptureError::usage_code(message, "multi_note_marker"));

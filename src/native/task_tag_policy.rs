@@ -4,8 +4,8 @@
 //!
 //! Owned here so capture, `capture-parse` diagnostics, and completion share
 //! one decision and one message table. Every refusal is parameterized by
-//! the typed directive token and the built-in it writes. The lexer stays in
-//! `capture_language::directive`; shape mapping lives in the
+//! the typed directive token and the catalog entry it writes. The lexer
+//! stays in `capture_language::directive`; shape mapping lives in the
 //! directive-neutral `capture_shape` helper alongside the `%f` policy.
 
 use crate::native::capture_language::{
@@ -14,7 +14,9 @@ use crate::native::capture_language::{
 use crate::native::capture_shape::{
     shape_of_editor, shape_of_kind, CaptureShape,
 };
-use crate::native::task_tags::{BuiltinTaskTag, TaskTagGroup, OFF};
+use crate::native::task_tags::{
+    TaskTagCatalog, TaskTagEntry, TaskTagGroup, OFF,
+};
 use crate::native::{agent_tags, clock_tags};
 
 /// Pure shape refusal: reject every writer that does not create exactly one
@@ -26,7 +28,7 @@ use crate::native::{agent_tags, clock_tags};
 pub(crate) fn reject_shape(
     parsed: &ParsedCaptureText,
     token: &str,
-    tag: &BuiltinTaskTag,
+    tag: &TaskTagEntry,
 ) -> Option<String> {
     let shape = shape_of_kind(&parsed.kind, parsed.body.trim().is_empty());
     refuse_shape(shape, token, tag)
@@ -38,7 +40,7 @@ pub(crate) fn reject_shape(
 pub(crate) fn reject_editor_shape(
     item: &EditorItemParse,
     token: &str,
-    tag: &BuiltinTaskTag,
+    tag: &TaskTagEntry,
 ) -> Option<String> {
     let Some(shape) = shape_of_editor(item.mode, item.body.trim().is_empty())
     else {
@@ -51,7 +53,7 @@ pub(crate) fn reject_editor_shape(
 }
 
 /// Existing-task refusal copy: a task-tag directive creates, never edits.
-pub(crate) fn existing_task_error(token: &str, tag: &BuiltinTaskTag) -> String {
+pub(crate) fn existing_task_error(token: &str, tag: &TaskTagEntry) -> String {
     format!(
         "`{token}` {}; this item edits an existing task — edit the task line to add {}",
         tags_a_new_task(tag),
@@ -63,12 +65,13 @@ pub(crate) fn existing_task_error(token: &str, tag: &BuiltinTaskTag) -> String {
 /// order (clock before agent), or `None` when no tag was typed.
 pub(crate) fn first_existing_task_error(
     tags: &[TaskTagIntent],
+    catalog: &TaskTagCatalog,
 ) -> Option<String> {
-    crate::native::capture_language::task_tags_in_group_order(tags)
+    crate::native::capture_language::task_tags_in_group_order(tags, catalog)
         .into_iter()
         .find_map(|intent| {
             intent
-                .builtin()
+                .entry(catalog)
                 .map(|tag| existing_task_error(&intent.token(), tag))
         })
 }
@@ -91,13 +94,13 @@ pub(crate) struct TagLineConflict {
 /// Duplicate and conflict check against the owning line's writable text,
 /// read the way the vault reads it: `clock_tags::line_clock_tag` for the
 /// clock group and `agent_tags::line_tags` for the agent group (code spans
-/// and Markdown links ignored).
+/// and Markdown links ignored). Ungrouped entries have no line check.
 pub(crate) fn line_conflict(
     token: &str,
-    tag: &BuiltinTaskTag,
+    tag: &TaskTagEntry,
     body: &str,
 ) -> Option<TagLineConflict> {
-    match tag.group {
+    match tag.group? {
         TaskTagGroup::Clock => {
             let writes_off = tag.name == OFF;
             match clock_tags::line_clock_tag(body) {
@@ -124,11 +127,7 @@ pub(crate) fn line_conflict(
     }
 }
 
-fn duplicate(
-    token: &str,
-    tag: &BuiltinTaskTag,
-    found: &str,
-) -> TagLineConflict {
+fn duplicate(token: &str, tag: &TaskTagEntry, found: &str) -> TagLineConflict {
     TagLineConflict {
         message: format!(
             "`{token}` writes `{}`, but this line already has `{found}` — keep one",
@@ -138,7 +137,7 @@ fn duplicate(
     }
 }
 
-fn clock_conflict_error(token: &str, tag: &BuiltinTaskTag) -> String {
+fn clock_conflict_error(token: &str, tag: &TaskTagEntry) -> String {
     if tag.name == OFF {
         format!(
             "`{token}` makes this task off-clock, but `{}` keeps it on the clock — keep one",
@@ -172,7 +171,7 @@ fn existing_agent_tag(body: &str) -> Option<String> {
 fn refuse_shape(
     shape: CaptureShape,
     token: &str,
-    tag: &BuiltinTaskTag,
+    tag: &TaskTagEntry,
 ) -> Option<String> {
     let writes = match shape {
         CaptureShape::NewTask => return None,
@@ -202,7 +201,7 @@ fn refuse_shape(
 }
 
 /// What a task-tag directive does, for refusal copy.
-fn tags_a_new_task(tag: &BuiltinTaskTag) -> String {
+fn tags_a_new_task(tag: &TaskTagEntry) -> String {
     if tag.name == OFF {
         "tags a new task off-clock".to_string()
     } else {
@@ -211,7 +210,7 @@ fn tags_a_new_task(tag: &BuiltinTaskTag) -> String {
 }
 
 /// The new-project refusal tail: where the tag belongs instead.
-fn project_hint(tag: &BuiltinTaskTag) -> String {
+fn project_hint(tag: &TaskTagEntry) -> String {
     if tag.name == OFF {
         "creates a project — set `offclock: true` in the new project note to default its tasks off-clock".to_string()
     } else {
@@ -233,7 +232,13 @@ fn directive_name(token: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::task_tags::{builtin, AGENT};
+    use crate::native::task_tags::AGENT;
+
+    fn entry(name: &str) -> &'static TaskTagEntry {
+        TaskTagCatalog::builtin_ref()
+            .lookup(name)
+            .expect("built-in")
+    }
 
     const SHAPES: [CaptureShape; 9] = [
         CaptureShape::ExistingTask,
@@ -275,8 +280,8 @@ mod tests {
 
     #[test]
     fn only_new_tasks_take_task_tags_with_grammar_49_copy() {
-        let off = builtin(OFF).expect("off");
-        let agent = builtin(AGENT).expect("agent");
+        let off = entry(OFF);
+        let agent = entry(AGENT);
         assert_eq!(refuse_shape(CaptureShape::NewTask, "%o", off), None);
         assert_eq!(refuse_shape(CaptureShape::NewTask, "%a", agent), None);
         for (index, shape) in SHAPES.into_iter().enumerate() {
@@ -308,28 +313,32 @@ mod tests {
                 None,
             )
         };
-        assert_eq!(first_existing_task_error(&[]), None);
+        let catalog = TaskTagCatalog::builtin_ref();
+        assert_eq!(first_existing_task_error(&[], catalog), None);
         assert_eq!(
-            first_existing_task_error(&[intent(AGENT), intent(OFF)]).as_deref(),
+            first_existing_task_error(&[intent(AGENT), intent(OFF)], catalog)
+                .as_deref(),
             Some(PERCENT_O[0])
         );
         assert_eq!(
-            first_existing_task_error(&[intent(AGENT)]).as_deref(),
+            first_existing_task_error(&[intent(AGENT)], catalog).as_deref(),
             Some(PERCENT_A[0])
         );
         let typed = [intent("hide"), intent(AGENT), intent(OFF)];
         let ordered =
-            crate::native::capture_language::task_tags_in_group_order(&typed)
-                .into_iter()
-                .map(|intent| intent.name.as_str())
-                .collect::<Vec<_>>();
+            crate::native::capture_language::task_tags_in_group_order(
+                &typed, catalog,
+            )
+            .into_iter()
+            .map(|intent| intent.name.as_str())
+            .collect::<Vec<_>>();
         assert_eq!(ordered, [OFF, AGENT, "hide"]);
     }
 
     #[test]
     fn line_conflicts_keep_grammar_49_copy() {
-        let off = builtin(OFF).expect("off");
-        let agent = builtin(AGENT).expect("agent");
+        let off = entry(OFF);
+        let agent = entry(AGENT);
         assert_eq!(
             child_line_error("%o"),
             "`%o` tags the task its own line writes — put it on the task's line"

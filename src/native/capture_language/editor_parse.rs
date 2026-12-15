@@ -17,6 +17,7 @@ use super::req_bullets::{
     FREE_LEVELS as REQ_FREE_LEVELS, LIST_FREE_LEVELS as REQ_LIST_FREE_LEVELS,
 };
 use super::tokens::*;
+use crate::native::task_tags::TaskTagCatalog;
 use crate::native::url_routing::{classify_token, RoutingEntry};
 
 /// Remap one physical line's own tokenizer output into the original
@@ -107,6 +108,7 @@ fn diagnose_empty_child_task_directives(
     line_end: usize,
     line_number: usize,
     diagnostics: &mut Vec<Diagnostic>,
+    tag_catalog: &TaskTagCatalog,
 ) {
     if !super::directive::line_has_task_occurrence(
         occurrences,
@@ -122,6 +124,7 @@ fn diagnose_empty_child_task_directives(
         line_start,
         line_end,
         true,
+        tag_catalog,
     );
     for error in &errors {
         diagnostics.push(Diagnostic {
@@ -150,6 +153,7 @@ pub(super) fn parse_editor_line<'a>(
     leading: bool,
     strip_task_id: bool,
 ) -> LineEditorParse<'a> {
+    // No directive occurrences, so the task-tag catalog is never read.
     parse_editor_line_with(
         tokens,
         line_text,
@@ -159,6 +163,7 @@ pub(super) fn parse_editor_line<'a>(
         &[],
         false,
         None,
+        TaskTagCatalog::builtin_ref(),
     )
 }
 
@@ -171,6 +176,7 @@ pub(super) fn parse_editor_line_with<'a>(
     occurrences: &[super::directive::DirectiveOccurrence],
     child_line: bool,
     priority_level_count: Option<u32>,
+    tag_catalog: &TaskTagCatalog,
 ) -> LineEditorParse<'a> {
     let declarations = take_global_declarations(&mut tokens);
     // Dependency modifiers interleave with destination,
@@ -211,6 +217,7 @@ pub(super) fn parse_editor_line_with<'a>(
             line_base,
             line_end,
             child_line,
+            tag_catalog,
         );
     terminal_spans.extend(task_spans.into_iter().map(|(kind, start, end)| {
         Span {
@@ -302,9 +309,12 @@ pub(super) fn parse_editor_line_with<'a>(
             if span.start < line_base || span.end > line_end {
                 continue;
             }
-            if let Some(error) =
-                super::directive::task_tag_line_error(&body, occurrence, false)
-            {
+            if let Some(error) = super::directive::task_tag_line_error(
+                &body,
+                occurrence,
+                false,
+                tag_catalog,
+            ) {
                 // The line-error helpers also cover the child-line case,
                 // already reported above; skip it here to avoid doubles.
                 if error.code == "unknown_directive" {
@@ -5092,6 +5102,7 @@ pub(super) fn parse_editor_list_item<'a>(
         directive_occurrences,
         false,
         options.priority_level_count,
+        options.task_tag_catalog(),
     );
     let mut declarations = global_declarations_from_tokens(
         parent_parse.declarations,
@@ -5237,6 +5248,7 @@ pub(super) fn parse_editor_list_item<'a>(
                     line.raw.end,
                     line_number,
                     &mut diagnostics,
+                    options.task_tag_catalog(),
                 );
                 if diagnostics.iter().any(|diagnostic| {
                     diagnostic.range == Some((line.raw.start, line.raw.end))
@@ -5313,6 +5325,7 @@ pub(super) fn parse_editor_list_item<'a>(
             directive_occurrences,
             true,
             options.priority_level_count,
+            options.task_tag_catalog(),
         );
         declarations.extend(global_declarations_from_tokens(
             child_parse.declarations,
@@ -6171,6 +6184,7 @@ pub(super) fn parse_editor_item_inner<'a>(
         directive_occurrences,
         false,
         options.priority_level_count,
+        options.task_tag_catalog(),
     );
     extend_target_run_terminal_spans(
         &mut parent_parse.terminal_spans,
@@ -6291,6 +6305,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                     raw.end,
                     line_number,
                     &mut diagnostics,
+                    options.task_tag_catalog(),
                 );
                 if diagnostics.len() > before {
                     continue;
@@ -6391,6 +6406,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             directive_occurrences,
             true,
             options.priority_level_count,
+            options.task_tag_catalog(),
         );
         extend_target_run_terminal_spans(
             &mut child_parse.terminal_spans,

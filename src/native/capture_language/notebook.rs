@@ -1630,6 +1630,8 @@ fn finish_notebook_line_owned_clips(
         parent_clip,
         super::item::parent_is_clip_list_header(item),
         false,
+        // Notebook items carry no task tags, so the catalog is never read.
+        crate::native::task_tags::TaskTagCatalog::builtin_ref(),
     )
     .map_err(|refusal| {
         CaptureItemParseError::coded(refusal.code, refusal.message)
@@ -4156,6 +4158,7 @@ mod tests {
             global_route: None,
             priority_level_count: None,
             route_scopes: None,
+            task_tags: None,
         };
         let parsed = super::super::parse_for_editor_with(
             "@dev_tools#git Run `#task`\n  - keep this detail verbatim",
@@ -4205,6 +4208,7 @@ mod tests {
             global_route: None,
             priority_level_count: None,
             route_scopes: None,
+            task_tags: None,
         };
         let parsed =
             super::super::parse_for_editor_with("X @dev^x#tail", &options);

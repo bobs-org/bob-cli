@@ -187,6 +187,7 @@ pub(crate) fn build_block_id_field_with_notebooks(
                     global_route: None,
                     priority_level_count: None,
                     route_scopes: None,
+                    task_tags: None,
                 },
             )
             .map(|item| item.body)

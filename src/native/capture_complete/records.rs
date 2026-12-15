@@ -129,6 +129,7 @@ impl<'a> Session<'a> {
                 global_route: None,
                 priority_level_count: None,
                 route_scopes: None,
+                task_tags: None,
             },
         );
         Self {

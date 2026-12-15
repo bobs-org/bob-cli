@@ -32,6 +32,7 @@ fn routing_options(
         forced_drawer: None,
         priority_level_count: None,
         route_scopes: None,
+        task_tags: None,
     }
 }
 
@@ -61,6 +62,7 @@ fn editor_routing(raw: &str, policy: Option<&UrlRoutingPolicy>) -> EditorParse {
             global_route: None,
             priority_level_count: None,
             route_scopes: None,
+            task_tags: None,
         },
     )
 }

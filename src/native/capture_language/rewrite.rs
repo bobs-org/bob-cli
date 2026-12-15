@@ -27,6 +27,9 @@ use super::tokens::{is_block_id, link_eq_suffix};
 pub(crate) struct RewritePolicies<'a> {
     pub(crate) notebook: Option<&'a NotebookRoutePolicy>,
     pub(crate) record: Option<&'a RecordRoutePolicy>,
+    /// Task-tag catalog for the editor parses rewrite runs. `None` means
+    /// the built-in default.
+    pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
 }
 
 /// The result of applying the capture grammar's automatic draft rewrites to
@@ -233,6 +236,7 @@ fn expand_req_marker(
     let options = EditorParseOptions {
         record_policy: policies.record,
         notebook_policy: policies.notebook,
+        task_tags: policies.task_tags,
         ..EditorParseOptions::routing_off()
     };
     let parsed = super::editor_parse::parse_for_editor_with(&text, &options);
@@ -362,6 +366,7 @@ fn expand_drawer_marker(
     let options = EditorParseOptions {
         record_policy: policies.record,
         notebook_policy: policies.notebook,
+        task_tags: policies.task_tags,
         ..EditorParseOptions::routing_off()
     };
     let parsed =
