@@ -1940,6 +1940,7 @@ mod tests {
                 superseded_by: None,
                 diagnostics: Vec::new(),
                 family: "ref/papers/ea_graph.md".to_string(),
+                family_rank: 0, // finished
                 has_later: false,
                 id: None,
                 source_block: None,

@@ -91,6 +91,11 @@ pub(crate) struct RefRow {
     /// family reasoning reads it.
     #[serde(skip_serializing)]
     pub family: String,
+    /// The reading-state rank of the family's newest reading (the row's
+    /// own rank for a family of one). Kept out of JSON; only
+    /// primary-match order reads it, to place a whole family as one block.
+    #[serde(skip_serializing)]
+    pub family_rank: u8,
     /// Whether a later reading exists in this row's family. Kept out of
     /// JSON; only the `v1` chip reads it (`later:` on show rows carries
     /// the paths).

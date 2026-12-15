@@ -504,6 +504,7 @@ mod tests {
             superseded_by: None,
             diagnostics: Vec::new(),
             family: "ref/ai/mirrored.md".to_string(),
+            family_rank: 0, // finished
             has_later: false,
             id: None,
             source_block: block.map(str::to_string),

@@ -6,7 +6,7 @@
 //! on containment when the shorter side has 3 or more tokens.
 use std::collections::BTreeSet;
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 
 use super::identity::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
@@ -82,32 +82,29 @@ pub(crate) fn resolve_query(
     }
 }
 
-/// Primary-match ordering: non-superseded first, then the most-advanced
-/// reading state, then path. Within one reading family the newest reading
-/// is primary ahead of reading state; outside families nothing changes.
+/// Primary-match ordering, a strict total order from one sort key per row:
+/// non-superseded first; then each reading family as one contiguous block,
+/// placed by its newest reading's state and then its root path; within the
+/// block, readings newest first, then state, then path. Rows outside any
+/// family (families of one) sort by state then path, so an identity
+/// query's first match within a family is its newest reading.
 pub(crate) fn compare_primary(left: &RefRow, right: &RefRow) -> Ordering {
-    if left.superseded_by.is_some() != right.superseded_by.is_some() {
-        return left
-            .superseded_by
-            .is_some()
-            .cmp(&right.superseded_by.is_some());
-    }
-    if left.family == right.family
-        && left.reading.is_some()
-        && right.reading.is_some()
-    {
-        return right
-            .reading
-            .cmp(&left.reading)
-            .then_with(|| {
-                reading_state_rank(&left.reading_state)
-                    .cmp(&reading_state_rank(&right.reading_state))
-            })
-            .then_with(|| left.path.cmp(&right.path));
-    }
-    reading_state_rank(&left.reading_state)
-        .cmp(&reading_state_rank(&right.reading_state))
-        .then_with(|| left.path.cmp(&right.path))
+    primary_key(left).cmp(&primary_key(right))
+}
+
+/// The primary-match sort key. It is a pure function of the row and ends
+/// in the unique `path`, so comparing keys is transitive by construction.
+fn primary_key(
+    row: &RefRow,
+) -> (bool, u8, &str, Reverse<Option<u32>>, u8, &str) {
+    (
+        row.superseded_by.is_some(),
+        row.family_rank,
+        row.family.as_str(),
+        Reverse(row.reading),
+        reading_state_rank(&row.reading_state),
+        row.path.as_str(),
+    )
 }
 
 fn sort_primary(hits: &mut [ScoredHit], rows: &[RefRow]) {
@@ -391,3 +388,7 @@ fn slug_words(raw: &str) -> Option<Vec<String>> {
         .collect::<Vec<_>>();
     (words.len() >= 2).then_some(words)
 }
+
+#[cfg(test)]
+#[path = "resolve_tests.rs"]
+mod tests;

@@ -630,6 +630,7 @@ mod tests {
             superseded_by: None,
             diagnostics: Vec::new(),
             family: "ref/papers/a.md".to_string(),
+            family_rank: 2, // queued
             has_later: false,
             id: None,
             source_block: None,

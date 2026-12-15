@@ -21,6 +21,7 @@ use std::path::Path;
 
 use super::frontmatter::ParsedFrontmatter;
 use super::row::{Diagnostic, RefRow};
+use super::status::reading_state_rank;
 
 /// What an `earlier:` entry points at: a live reference under `ref/`, or
 /// a frozen replaced capture under `ref_history/`.
@@ -211,8 +212,13 @@ pub(crate) fn apply_families(rows: &mut [RefRow], bob_dir: &std::path::Path) {
                 .cmp(&reading_number(&rows[*right].earlier))
                 .then_with(|| rows[*left].path.cmp(&rows[*right].path))
         });
+        // The newest reading's state places the whole family as one block
+        // in primary-match order.
+        let newest = *by_reading.last().expect("non-empty component");
+        let family_rank = reading_state_rank(&rows[newest].reading_state);
         for index in component {
             rows[*index].family = root_path.clone();
+            rows[*index].family_rank = family_rank;
             let number = reading_number(&rows[*index].earlier);
             let carries_reading = rows[*index]
                 .earlier

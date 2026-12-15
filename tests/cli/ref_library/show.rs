@@ -263,6 +263,81 @@ fn show_miss_suggests_title_hints() {
     );
 }
 
+/// Over 20 equal-score title candidates, with reading families whose newer
+/// reading is dropped and older one finished, interleaved by path with
+/// queued and started notes: the shape whose non-transitive primary order
+/// panicked (bead `bob-cli-y8`). The sort only detects the violation on
+/// some inputs, so these exact names matter.
+#[test]
+fn show_miss_survives_mixed_state_families_among_many_candidates() {
+    const UNRELATED: [&str; 16] = [
+        "alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf",
+        "hotel", "india", "juliet", "kilo", "lima", "mike", "november",
+        "oscar", "papa",
+    ];
+    const FAMILIES: [&str; 3] = ["dune", "ember", "fern"];
+    let note = |status: &str, title: &str, earlier: Option<&str>| {
+        let earlier = earlier
+            .map(|target| {
+                format!("earlier:\n  - \"[[{target}|v1 · 2026-11-01]]\"\n")
+            })
+            .unwrap_or_default();
+        format!("---\nstatus: {status}\ntitle: {title}\n{earlier}---\n\n# {title}\n")
+    };
+    let mut notes = Vec::new();
+    for word in FAMILIES {
+        let title = format!("{word} Sase Design");
+        let root = format!("ref/notes/{word}_family");
+        notes.push((format!("{root}.md"), note("read", &title, None)));
+        notes.push((
+            format!("{root}__v2.md"),
+            note("abandoned", &title, Some(&root)),
+        ));
+    }
+    for (position, word) in UNRELATED.iter().enumerate() {
+        let status = if position % 2 == 0 { "ready" } else { "wip" };
+        notes.push((
+            format!("ref/notes/{word}.md"),
+            note(status, &format!("{word} Sase Design"), None),
+        ));
+    }
+    let notes = notes
+        .iter()
+        .map(|(path, contents)| (path.as_str(), contents.as_str()))
+        .collect::<Vec<_>>();
+    let (_temp, vault) = inline_vault("bob-cli-ref-show-family-order", &notes);
+
+    let output =
+        run_show(&vault, &["bob_sase_delegation_design", "-f", "json"]);
+    assert!(
+        !stderr(&output).contains("panicked"),
+        "show must not panic:\n{}",
+        format_output(&output)
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let document: serde_json::Value = serde_json::from_str(&stdout(&output))
+        .unwrap_or_else(|error| {
+            panic!("error JSON parses: {error}\n{}", format_output(&output))
+        });
+    assert_eq!(document["error"]["code"], "unknown_reference");
+    // Each family sorts as one block at its newest (dropped) reading, so the
+    // started notes lead the hints ahead of the finished first readings.
+    let paths: Vec<&str> = document["candidates"]
+        .as_array()
+        .expect("candidates")
+        .iter()
+        .map(|candidate| candidate["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "ref/notes/bravo.md",
+            "ref/notes/delta.md",
+            "ref/notes/foxtrot.md"
+        ]
+    );
+}
+
 #[test]
 fn show_resolves_before_printing_anything() {
     let (_temp, vault) = fixture_vault("bob-cli-ref-show-atomic");

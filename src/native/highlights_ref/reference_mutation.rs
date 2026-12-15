@@ -603,6 +603,7 @@ mod tests {
             superseded_by: None,
             diagnostics: Vec::new(),
             family: path.into(),
+            family_rank: 0,
             has_later: false,
             id: None,
             source_block: None,

@@ -1081,6 +1081,9 @@ mod tests {
             superseded_by: None,
             diagnostics: Vec::new(),
             family: path.to_string(),
+            family_rank: super::super::status::reading_state_rank(
+                reading_state,
+            ),
             has_later: false,
             id: None,
             source_block: None,

@@ -821,6 +821,7 @@ pub(super) fn build_row(
         superseded_by: None,
         diagnostics,
         family: rel.to_string(),
+        family_rank: status::reading_state_rank(outcome.reading_state),
         has_later: false,
         id: front_string(front, "id"),
         source_block: front_string(front, "source_block"),

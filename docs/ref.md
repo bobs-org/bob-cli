@@ -408,9 +408,10 @@ Verdicts per query: `in_library` (an exact match), `in_intake` (only a
 queued intake PDF matched, with `-i`), `possible` (only title
 candidates at or above `--min-score`), `not_found` (nothing matched).
 A title match is only ever a candidate, never proof; `not found` means
-only "not under ref/". Within one reading family the newest reading is
-primary, ahead of reading state, so an identity query's first match is
-the newest reading; `find` still lists every copy, with family
+only "not under ref/". A reading family sorts as one block, placed by
+its newest reading's state, with its readings newest first inside it, so
+an identity query's first match is the newest reading and older readings
+trail it; `find` still lists every copy, with family
 companions on dim `also` lines (`also <path> (<era>, earlier reading v1
 · <status>)`).
 
