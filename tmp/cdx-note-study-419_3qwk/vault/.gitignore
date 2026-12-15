@@ -1,3 +1,0 @@
-/xlib/
-.write.lock
-!/.bob/prose-snapshots/**/*.json

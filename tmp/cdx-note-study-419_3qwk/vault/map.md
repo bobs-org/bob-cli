@@ -1,6 +1,0 @@
----
-parent: [[Harbor]]
----
-# Map
-
-![[insert]]
