@@ -77,6 +77,8 @@ pub(crate) mod done_archive;
 pub(crate) mod env;
 mod event_task;
 mod prose;
+// The write-once version store behind prose snapshots and note snapshots.
+pub(crate) mod kept_versions;
 // The executor phase (bob-cli-at.3) will connect this primitive to PDF writes.
 #[allow(dead_code)]
 pub(crate) mod file_coordination;

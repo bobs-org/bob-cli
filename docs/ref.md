@@ -133,6 +133,11 @@ Frozen notes under `ref_history/` keep their pointer, so a store the
 archive still names is not an orphan. Doctor never writes.
 Catalogs that predate link recording append
 `· N without links — bob ref recatalog` without changing the row's level.
+
+Doctor's warnings also cover the write-once version stores. `prose snapshots:` rows
+report the [prose snapshot](vault-git-sync.md#prose-snapshots) store, and `snapshots:`
+rows report damaged versions, leftover `.tmp` staging folders, and missing Git rules in
+the [note snapshot](vault-git-sync.md#note-snapshots) store.
 A `book chapters` row checks every reference with a `source_chapters:`
 pointer against its `chapters.json` and `book_<id>` project and only warns;
 see [Books as chaptered projects](books.md#upkeep-and-diagnostics).

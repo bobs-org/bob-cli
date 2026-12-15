@@ -1,59 +1,27 @@
-//! Write-once prose text snapshots and the derived reading-copy history.
+//! Prose snapshot history: kept prose versions joined with the reading
+//! copies printed from them. The bytes themselves live in the shared
+//! version store ([`crate::native::kept_versions`]), in its legacy prose
+//! layout; this module derives everything else on read.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs::{self, File, OpenOptions},
-    io::{BufRead, BufReader, Write},
-    path::{Component, Path, PathBuf},
-    time::{Duration, Instant},
+    fs::{self, File},
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
 };
 
-use chrono::{DateTime, FixedOffset, NaiveDateTime};
-use fs2::FileExt;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-const STORE_ROOT: &str = ".bob/prose-snapshots";
-const SCHEMA_VERSION: u8 = 1;
+use crate::native::kept_versions::{
+    self, parse_timestamp, time_key, KeptVersion, Layout, Unresolved,
+};
+pub(crate) use crate::native::kept_versions::{
+    captured_now, host_name, sha256_hex, LockError,
+    ProseManifest as SnapshotManifest, Published, SnapshotMode,
+    StoreLock as SnapshotLock, TextState,
+};
+
 const SOURCE_STORE_ROOT: &str = ".bob/ref-sources/";
-/// How long a second writer waits for another one to finish publishing.
-const LOCK_WAIT: Duration = Duration::from_secs(10);
-/// The vault Git rules the store needs, so a version syncs byte for byte.
-const IGNORE_RULE: &str = "!/.bob/prose-snapshots/**/*.json";
-const ATTRIBUTES_RULE: &str = ".bob/prose-snapshots/**/original.md -text";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum SnapshotMode {
-    Reading,
-    MarkdownOnly,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct SnapshotManifest {
-    pub(crate) schema_version: u8,
-    pub(crate) id: String,
-    pub(crate) note: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) note_created: Option<String>,
-    pub(crate) captured: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) label: Option<String>,
-    pub(crate) words: usize,
-    pub(crate) sha256: String,
-    pub(crate) host: String,
-    pub(crate) mode: SnapshotMode,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) recovered: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TextState {
-    Kept,
-    Damaged,
-    NotKept,
-}
 
 /// Why a kept version that was sent to print has no reading copy here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -133,14 +101,6 @@ pub(crate) struct SnapshotHistory {
     pub(crate) versions: Vec<SnapshotVersion>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SnapshotHealth {
-    pub(crate) damaged: Vec<String>,
-    pub(crate) unattached: Vec<String>,
-    pub(crate) ambiguous: Vec<(String, Vec<String>)>,
-    pub(crate) staging: Vec<String>,
-}
-
 #[derive(Debug, Clone)]
 struct ReadingCopy {
     path: String,
@@ -158,13 +118,12 @@ struct StoredVersion {
 
 /// The version folder name: local capture time to the minute, then the first
 /// 12 digits of the text's SHA-256. The note's stem is the folder above it.
+#[cfg(test)]
 pub(crate) fn version_id(captured: &str, bytes: &[u8]) -> String {
-    let minute = parse_timestamp(captured)
-        .map(|time| time.format("%Y-%m-%d_%H%M").to_string())
-        .unwrap_or_else(|| "1970-01-01_0000".to_string());
-    format!("{minute}--{}", &sha256_hex(bytes)[..12])
+    kept_versions::version_id(captured, &sha256_hex(bytes))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn new_manifest(
     note: &Path,
     note_created: Option<String>,
@@ -175,29 +134,15 @@ pub(crate) fn new_manifest(
     mode: SnapshotMode,
     bytes: &[u8],
 ) -> SnapshotManifest {
-    SnapshotManifest {
-        schema_version: SCHEMA_VERSION,
-        id: version_id(&captured, bytes),
-        note: forward(note),
+    SnapshotManifest::new(
+        note,
         note_created,
         captured,
         label,
         words,
-        sha256: sha256_hex(bytes),
         host,
         mode,
-        recovered: None,
-    }
-}
-
-/// Capture time to the second, in the same configured zone as Bob's authored
-/// `created` timestamps. Seconds keep two versions of one minute in the order
-/// they were kept. This honors `BOB_NOW` for repeatable writes.
-pub(crate) fn captured_now() -> String {
-    crate::native::capture_project_note::format_timestamp_with_format(
-        crate::native::env::current_datetime(),
-        crate::native::env::configured_timezone(),
-        "%Y-%m-%dT%H:%M:%S%z",
+        bytes,
     )
 }
 
@@ -222,320 +167,36 @@ pub(crate) fn captured_after(rows: &[SnapshotVersion]) -> String {
     }
 }
 
-pub(crate) fn host_name() -> String {
-    crate::native::vault_sync::hostname_slug()
-}
-
-/// A published version and whether this call made it. An identical version
-/// that already exists is success, not a second copy.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Published {
-    pub(crate) directory: PathBuf,
-    pub(crate) created: bool,
-}
-
 /// A version's folder, relative to the vault, for people to read.
 pub(crate) fn shown_directory(note: &str, id: &str) -> String {
-    let stem = Path::new(note)
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    format!("{STORE_ROOT}/{stem}/{id}")
+    Layout::Prose.shown_directory(note, id)
 }
 
-/// The one store folder that holds a note's versions, named after its stem.
-fn note_store(bob_dir: &Path, note: &str) -> Result<PathBuf, String> {
-    let note = safe_relative(Path::new(note))?;
-    let stem = note
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .ok_or_else(|| "snapshot note path has no UTF-8 stem".to_string())?;
-    Ok(bob_dir.join(STORE_ROOT).join(stem))
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum LockError {
-    /// Another writer still holds the note's store after the wait.
-    Busy(String),
-    Failed(String),
-}
-
-impl std::fmt::Display for LockError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Busy(message) | Self::Failed(message) => {
-                formatter.write_str(message)
-            }
-        }
-    }
-}
-
-/// Serialize "check the latest version, then publish" for one note. The lock
-/// is an OS file lock, so a killed process never leaves it held. It is short:
-/// nothing renders while it is taken.
+/// Serialize "check the latest version, then publish" for one note.
 pub(crate) fn lock_note(
     bob_dir: &Path,
     note: &str,
 ) -> Result<SnapshotLock, LockError> {
-    lock_note_waiting(bob_dir, note, LOCK_WAIT)
+    kept_versions::lock_subject(bob_dir, Layout::Prose, note)
 }
 
 /// Keep only one reading-copy render active for a version on this host.
-/// This lock lives in bob-cli's machine-local state, never in the synced
-/// write-once archive.
 pub(crate) fn lock_reading(
     bob_dir: &Path,
     note: &str,
     id: &str,
 ) -> Result<SnapshotLock, LockError> {
-    let vault = bob_dir.canonicalize().map_err(|error| {
-        LockError::Failed(format!("resolve vault for reading lock: {error}"))
-    })?;
-    let identity = format!("{}\0{note}\0{id}", vault.display());
-    let digest = hex::encode(Sha256::digest(identity.as_bytes()));
-    let directory =
-        crate::native::env::bob_cli_state_dir().join("prose-snapshot-readings");
-    let file = crate::native::env::create_state_lock_file(
-        &directory,
-        &format!("{digest}.lock"),
-    )
-    .map_err(|error| {
-        LockError::Failed(format!("open reading-copy lock: {error}"))
-    })?;
-    match file.try_lock_exclusive() {
-        Ok(()) => Ok(SnapshotLock { _file: file }),
-        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-            Err(LockError::Busy(format!(
-                "reading copy for {id} is already being made on this host"
-            )))
-        }
-        Err(error) => Err(LockError::Failed(format!(
-            "lock reading copy for {id}: {error}"
-        ))),
-    }
+    kept_versions::lock_reading(bob_dir, Layout::Prose, note, id)
 }
 
-fn lock_note_waiting(
-    bob_dir: &Path,
-    note: &str,
-    wait: Duration,
-) -> Result<SnapshotLock, LockError> {
-    let failed = |error: std::io::Error| {
-        LockError::Failed(format!("lock snapshot store: {error}"))
-    };
-    let parent = note_store(bob_dir, note).map_err(LockError::Failed)?;
-    fs::create_dir_all(&parent).map_err(failed)?;
-    let file = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(parent.join(".write.lock"))
-        .map_err(failed)?;
-    let started = Instant::now();
-    loop {
-        match file.try_lock_exclusive() {
-            Ok(()) => return Ok(SnapshotLock { _file: file }),
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                if started.elapsed() >= wait {
-                    return Err(LockError::Busy(format!(
-                        "snapshot store {} is busy",
-                        parent.display()
-                    )));
-                }
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(error) => return Err(failed(error)),
-        }
-    }
-}
-
-/// Publish one version through a sibling `.tmp` directory, verifying the
-/// bytes before the atomic rename. Published versions are never replaced.
-/// Hold [`lock_note`] across "check the latest version, then publish".
+/// Publish one prose version write-once. Hold [`lock_note`] across "check
+/// the latest version, then publish".
 pub(crate) fn publish(
     bob_dir: &Path,
     manifest: &SnapshotManifest,
     bytes: &[u8],
 ) -> Result<Published, String> {
-    publish_with(bob_dir, manifest, bytes, |_| Ok(()))
-}
-
-fn publish_with(
-    bob_dir: &Path,
-    manifest: &SnapshotManifest,
-    bytes: &[u8],
-    mut checkpoint: impl FnMut(PublishStep) -> Result<(), String>,
-) -> Result<Published, String> {
-    validate_manifest(manifest, bytes)?;
-    let parent = note_store(bob_dir, &manifest.note)?;
-    fs::create_dir_all(&parent).map_err(|error| {
-        format!("create snapshot store {}: {error}", parent.display())
-    })?;
-    let final_dir = parent.join(&manifest.id);
-    if final_dir.exists() {
-        return verify_existing(&final_dir, manifest, bytes);
-    }
-
-    let temp_dir =
-        parent.join(format!("{}.{}.tmp", manifest.id, std::process::id()));
-    fs::create_dir(&temp_dir).map_err(|error| {
-        format!(
-            "create snapshot staging directory {}: {error}",
-            temp_dir.display()
-        )
-    })?;
-    checkpoint(PublishStep::Directory)?;
-
-    let original_path = temp_dir.join("original.md");
-    write_synced(&original_path, bytes).map_err(|error| {
-        format!("write snapshot text {}: {error}", original_path.display())
-    })?;
-    checkpoint(PublishStep::Text)?;
-
-    let manifest_path = temp_dir.join("snapshot.json");
-    let encoded = serde_json::to_vec_pretty(manifest)
-        .map_err(|error| format!("encode snapshot manifest: {error}"))?;
-    write_synced(&manifest_path, &encoded).map_err(|error| {
-        format!(
-            "write snapshot manifest {}: {error}",
-            manifest_path.display()
-        )
-    })?;
-    checkpoint(PublishStep::Manifest)?;
-
-    sync_directory(&temp_dir)
-        .map_err(|error| format!("sync snapshot staging directory: {error}"))?;
-    checkpoint(PublishStep::Synced)?;
-
-    let readback = fs::read(&original_path)
-        .map_err(|error| format!("read back snapshot text: {error}"))?;
-    let read_manifest = fs::read(&manifest_path)
-        .map_err(|error| format!("read back snapshot manifest: {error}"))?;
-    let decoded: SnapshotManifest = serde_json::from_slice(&read_manifest)
-        .map_err(|error| format!("read back snapshot manifest: {error}"))?;
-    if readback != bytes
-        || sha256_hex(&readback) != manifest.sha256
-        || decoded != *manifest
-    {
-        return Err(
-            "snapshot read-back did not match the requested bytes and manifest"
-                .to_string(),
-        );
-    }
-    checkpoint(PublishStep::Verified)?;
-
-    match fs::rename(&temp_dir, &final_dir) {
-        Ok(()) => {
-            sync_directory(&parent).map_err(|error| {
-                format!("sync snapshot store directory: {error}")
-            })?;
-            Ok(Published {
-                directory: final_dir,
-                created: true,
-            })
-        }
-        Err(_error) if final_dir.exists() => {
-            verify_existing(&final_dir, manifest, bytes)
-        }
-        Err(error) => {
-            Err(format!("publish snapshot {}: {error}", final_dir.display()))
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PublishStep {
-    Directory,
-    Text,
-    Manifest,
-    Synced,
-    Verified,
-}
-
-/// Held while one writer checks the latest version and publishes. Closing the
-/// file releases the OS lock.
-pub(crate) struct SnapshotLock {
-    _file: File,
-}
-
-fn verify_existing(
-    directory: &Path,
-    manifest: &SnapshotManifest,
-    bytes: &[u8],
-) -> Result<Published, String> {
-    let existing = read_version_directory(directory);
-    if existing.as_ref().is_some_and(|version| {
-        version.row.sha256.as_deref() == Some(&manifest.sha256)
-            && version.row.bytes.as_deref() == Some(bytes)
-            && version.row.id == manifest.id
-            && version.row.note.as_deref() == Some(&manifest.note)
-    }) {
-        Ok(Published {
-            directory: directory.to_path_buf(),
-            created: false,
-        })
-    } else {
-        Err(format!(
-            "snapshot {} already exists with different or damaged content",
-            manifest.id
-        ))
-    }
-}
-
-fn validate_manifest(
-    manifest: &SnapshotManifest,
-    bytes: &[u8],
-) -> Result<(), String> {
-    if manifest.schema_version != SCHEMA_VERSION {
-        return Err(format!(
-            "unsupported prose snapshot schema {}",
-            manifest.schema_version
-        ));
-    }
-    let note = safe_relative(Path::new(&manifest.note))?;
-    if note.extension().and_then(|value| value.to_str()) != Some("md") {
-        return Err("snapshot note must be a Markdown path".to_string());
-    }
-    if manifest.id.is_empty()
-        || manifest.id.contains('/')
-        || manifest.id.contains('\\')
-        || manifest.id.ends_with(".tmp")
-    {
-        return Err("snapshot id is not a safe directory name".to_string());
-    }
-    let digest = sha256_hex(bytes);
-    if manifest.sha256 != digest || !manifest.id.ends_with(&digest[..12]) {
-        return Err("snapshot manifest digest does not match its text and id"
-            .to_string());
-    }
-    Ok(())
-}
-
-fn safe_relative(path: &Path) -> Result<PathBuf, String> {
-    if path.is_absolute()
-        || path.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir
-                    | Component::RootDir
-                    | Component::Prefix(_)
-            )
-        })
-    {
-        return Err("snapshot note path must be vault-relative".to_string());
-    }
-    Ok(path.to_path_buf())
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let mut file =
-        OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-fn sync_directory(path: &Path) -> std::io::Result<()> {
-    File::open(path)?.sync_all()
+    kept_versions::publish_prose(bob_dir, manifest, bytes)
 }
 
 /// All prose snapshot histories in the vault, sorted by stable note path.
@@ -1050,170 +711,46 @@ fn resolve_note(
     }
 }
 
+/// Every kept prose version, through the store's union reader.
 fn scan_stored_versions(bob_dir: &Path) -> Result<Vec<StoredVersion>, String> {
-    let root = bob_dir.join(STORE_ROOT);
-    let entries = match fs::read_dir(&root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(Vec::new())
-        }
-        Err(error) => {
-            return Err(format!(
-                "read snapshot store {}: {error}",
-                root.display()
-            ))
-        }
-    };
-    let mut result = Vec::new();
-    for note_entry in entries {
-        let note_entry = note_entry
-            .map_err(|error| format!("read snapshot store entry: {error}"))?;
-        if !note_entry
-            .file_type()
-            .map_err(|error| error.to_string())?
-            .is_dir()
-        {
-            continue;
-        }
-        let versions = fs::read_dir(note_entry.path()).map_err(|error| {
-            format!(
-                "read snapshot directory {}: {error}",
-                note_entry.path().display()
-            )
-        })?;
-        for version_entry in versions {
-            let version_entry =
-                version_entry.map_err(|error| error.to_string())?;
-            if !version_entry
-                .file_type()
-                .map_err(|error| error.to_string())?
-                .is_dir()
-            {
-                continue;
-            }
-            let name = version_entry.file_name().to_string_lossy().into_owned();
-            if name.ends_with(".tmp") || name == ".write.lock" {
-                continue;
-            }
-            if let Some(version) = read_version_directory(&version_entry.path())
-            {
-                result.push(version);
-            } else {
-                // An unreadable directory still has a stable visible row.
-                result.push(StoredVersion {
-                    row: inferred_damaged_row(
-                        &note_entry.file_name().to_string_lossy(),
-                        &name,
-                    ),
-                    note_created: None,
-                    folder_fallback: true,
-                });
-            }
-        }
-    }
-    result.sort_by(|left, right| row_order(&left.row, &right.row));
-    Ok(result)
+    Ok(kept_versions::read_store(bob_dir, Layout::Prose)?
+        .into_iter()
+        .map(StoredVersion::from_kept)
+        .collect())
 }
 
-fn read_version_directory(directory: &Path) -> Option<StoredVersion> {
-    let id = directory.file_name()?.to_str()?.to_string();
-    let manifest_path = directory.join("snapshot.json");
-    let original_path = directory.join("original.md");
-    let bytes = fs::read(&original_path).ok();
-    let manifest = fs::read(&manifest_path)
-        .ok()
-        .and_then(|raw| serde_json::from_slice::<SnapshotManifest>(&raw).ok());
-    let folder_fallback = manifest.is_none();
-    let (captured, label, words, mode, host, note, note_created, expected) =
-        match manifest {
-            Some(manifest) => (
-                manifest.captured,
-                manifest.label,
-                Some(manifest.words),
-                Some(manifest.mode),
-                Some(manifest.host),
-                Some(manifest.note),
-                manifest.note_created,
-                Some(manifest.sha256),
-            ),
-            None => (
-                captured_from_id(&id),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-            ),
+impl StoredVersion {
+    /// A history row for one kept prose version. A damaged version keeps
+    /// its row, with no digest or text.
+    fn from_kept(version: KeptVersion) -> Self {
+        let kept = version.text == TextState::Kept;
+        let bytes = if kept {
+            version.subject_bytes().map(<[u8]>::to_vec)
+        } else {
+            None
         };
-    let sha = bytes.as_deref().map(sha256_hex);
-    let expected_path_hash = id.rsplit_once("--").map(|(_, hash)| hash);
-    let text = match (sha.as_deref(), expected.as_deref(), expected_path_hash) {
-        (Some(actual), Some(expected), Some(path_hash))
-            if actual == expected && expected.starts_with(path_hash) =>
-        {
-            TextState::Kept
+        Self {
+            row: SnapshotVersion {
+                id: version.id,
+                ordinal: 0,
+                captured: version.captured,
+                label: version.label,
+                words: version.measure.map(|measure| measure.value as usize),
+                words_delta: None,
+                mode: version.mode,
+                text: version.text,
+                readings: Vec::new(),
+                pending: None,
+                reference: None,
+                sha256: if kept { version.digest } else { None },
+                host: version.host,
+                note: Some(version.subject),
+                bytes,
+                is_snapshot: true,
+            },
+            note_created: version.subject_created,
+            folder_fallback: version.folder_fallback,
         }
-        (Some(actual), None, Some(path_hash))
-            if actual.starts_with(path_hash) =>
-        {
-            TextState::Kept
-        }
-        _ => TextState::Damaged,
-    };
-    let row = SnapshotVersion {
-        id,
-        ordinal: 0,
-        captured,
-        label,
-        words,
-        words_delta: None,
-        mode,
-        text,
-        readings: Vec::new(),
-        pending: None,
-        reference: None,
-        sha256: if text == TextState::Kept { sha } else { None },
-        host,
-        note: note.or_else(|| Some(note_entry_stem(directory))),
-        bytes: if text == TextState::Kept { bytes } else { None },
-        is_snapshot: true,
-    };
-    Some(StoredVersion {
-        row,
-        note_created,
-        folder_fallback,
-    })
-}
-
-fn note_entry_stem(directory: &Path) -> String {
-    directory
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|value| value.to_str())
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn inferred_damaged_row(note_stem: &str, id: &str) -> SnapshotVersion {
-    SnapshotVersion {
-        id: id.to_string(),
-        ordinal: 0,
-        captured: captured_from_id(id),
-        label: None,
-        words: None,
-        words_delta: None,
-        mode: None,
-        text: TextState::Damaged,
-        readings: Vec::new(),
-        pending: None,
-        reference: None,
-        sha256: None,
-        host: None,
-        note: Some(note_stem.to_string()),
-        bytes: None,
-        is_snapshot: true,
     }
 }
 
@@ -1464,42 +1001,6 @@ fn row_order(
         .then_with(|| left.id.cmp(&right.id))
 }
 
-fn time_key(value: &str) -> i64 {
-    parse_timestamp(value)
-        .map(|time| time.timestamp())
-        .unwrap_or_else(|| {
-            parse_capture_naive(value)
-                .map(|time| time.and_utc().timestamp())
-                .unwrap_or(0)
-        })
-}
-
-fn parse_timestamp(value: &str) -> Option<DateTime<FixedOffset>> {
-    DateTime::parse_from_rfc3339(value)
-        .ok()
-        .or_else(|| DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M%z").ok())
-        .or_else(|| DateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%z").ok())
-}
-
-fn parse_capture_naive(value: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M")
-        .ok()
-        .or_else(|| {
-            NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S").ok()
-        })
-}
-
-fn captured_from_id(id: &str) -> String {
-    let prefix = id.rsplit_once("--").map(|(prefix, _)| prefix).unwrap_or(id);
-    let Some(suffix) = prefix.get(prefix.len().saturating_sub(15)..) else {
-        return String::new();
-    };
-    let parsed = NaiveDateTime::parse_from_str(suffix, "%Y-%m-%d_%H%M").ok();
-    parsed
-        .map(|value| value.format("%Y-%m-%dT%H:%M").to_string())
-        .unwrap_or_default()
-}
-
 pub(crate) fn note_created(text: &str) -> Option<String> {
     mapping_text(&yaml_frontmatter(text)?, "created")
         .map(|value| value.trim().to_string())
@@ -1580,126 +1081,39 @@ fn forward(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
-    hex::encode(Sha256::digest(bytes))
-}
-
-pub(crate) fn inspect(bob_dir: &Path) -> SnapshotHealth {
-    let root = bob_dir.join(STORE_ROOT);
+/// Kept prose versions that no current prose note claims, for
+/// `bob ref doctor`: unattached when none matches, ambiguous when several do.
+pub(crate) fn unresolved(
+    bob_dir: &Path,
+    versions: &[KeptVersion],
+) -> Unresolved {
     let notes = current_prose_notes(bob_dir).unwrap_or_default();
-    let mut health = SnapshotHealth {
-        damaged: Vec::new(),
-        unattached: Vec::new(),
-        ambiguous: Vec::new(),
-        staging: Vec::new(),
-    };
-    let mut stack = vec![root.clone()];
-    while let Some(directory) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&directory) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Ok(kind) = entry.file_type() else {
-                continue;
-            };
-            if kind.is_dir() && name.ends_with(".tmp") {
-                let relative = path.strip_prefix(bob_dir).unwrap_or(&path);
-                health.staging.push(forward(relative));
-            } else if kind.is_dir() {
-                stack.push(path);
+    let mut result = Unresolved::default();
+    for version in versions {
+        let version = StoredVersion::from_kept(version.clone());
+        match resolve_note(&version, &notes) {
+            NoteResolution::Matched(_) => {}
+            NoteResolution::Missing => {
+                result.unattached.push(version.row.id.clone())
+            }
+            NoteResolution::Ambiguous(paths) => {
+                result.ambiguous.push((version.row.id.clone(), paths))
             }
         }
     }
-    if let Ok(versions) = scan_stored_versions(bob_dir) {
-        for version in versions {
-            if version.row.text == TextState::Damaged {
-                health.damaged.push(version.row.id.clone());
-            }
-            match resolve_note(&version, &notes) {
-                NoteResolution::Matched(_) => {}
-                NoteResolution::Missing => {
-                    health.unattached.push(version.row.id.clone())
-                }
-                NoteResolution::Ambiguous(paths) => {
-                    health.ambiguous.push((version.row.id.clone(), paths))
-                }
-            }
-        }
-    }
-    health.damaged.sort();
-    health.unattached.sort();
-    health.ambiguous.sort_by(|left, right| left.0.cmp(&right.0));
-    health.staging.sort();
-    health
+    result.unattached.sort();
+    result.ambiguous.sort_by(|left, right| left.0.cmp(&right.0));
+    result
 }
 
-pub(crate) fn append_doctor_rows(bob_dir: &Path, warnings: &mut Vec<String>) {
-    let health = inspect(bob_dir);
-    if !health.damaged.is_empty() {
-        warnings.push(format!(
-            "prose snapshots: {} damaged text version(s): {}",
-            health.damaged.len(),
-            health.damaged.join(", ")
-        ));
-    }
-    if !health.unattached.is_empty() {
-        warnings.push(format!(
-            "prose snapshots: {} unattached version(s): {}",
-            health.unattached.len(),
-            health.unattached.join(", ")
-        ));
-    }
-    if !health.ambiguous.is_empty() {
-        warnings.push(format!(
-            "prose snapshots: {} ambiguous version(s): {}",
-            health.ambiguous.len(),
-            health
-                .ambiguous
-                .iter()
-                .map(|(id, paths)| format!("{id} → {}", paths.join(" / ")))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ));
-    }
-    if !health.staging.is_empty() {
-        warnings.push(format!(
-            "prose snapshots: {} leftover staging folder(s): {}",
-            health.staging.len(),
-            health.staging.join(", ")
-        ));
-    }
-    warnings.extend(
-        missing_git_rules(bob_dir)
-            .into_iter()
-            .map(|warning| format!("prose snapshots: {warning}")),
-    );
-}
-
-/// The vault Git rules that are missing, each naming the exact line to add.
-/// Without them a version stays on this host or its text changes in Git.
+/// The prose store's missing vault Git rules, each naming the exact line.
 pub(crate) fn missing_git_rules(bob_dir: &Path) -> Vec<String> {
-    let has_line = |file: &str, rule: &str| {
-        fs::read_to_string(bob_dir.join(file)).is_ok_and(|contents| {
-            contents.lines().any(|line| line.trim() == rule)
-        })
-    };
-    [
-        (".gitignore", IGNORE_RULE),
-        (".gitattributes", ATTRIBUTES_RULE),
-    ]
-    .into_iter()
-    .filter(|(file, rule)| !has_line(file, rule))
-    .map(|(file, rule)| format!("missing vault {file} line `{rule}`"))
-    .collect()
+    kept_versions::missing_git_rules(bob_dir, Layout::Prose)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::OsStr;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn manifest(
         note: &str,
@@ -1721,101 +1135,6 @@ mod tests {
             mode: SnapshotMode::MarkdownOnly,
             recovered: None,
         }
-    }
-
-    #[test]
-    fn publishes_verifies_reads_and_never_replaces_a_version() {
-        let temp = tempfile::tempdir().unwrap();
-        let text = b"# One\r\nExact bytes\r\n";
-        let manifest = manifest(
-            "post.md",
-            &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
-            "2026-12-13T20:12-0400",
-            text,
-            None,
-        );
-        let first = publish(temp.path(), &manifest, text).unwrap();
-        assert!(first.created);
-        assert_eq!(
-            fs::read(first.directory.join("original.md")).unwrap(),
-            text
-        );
-        let again = publish(temp.path(), &manifest, text).unwrap();
-        assert!(!again.created);
-        assert_eq!(again.directory, first.directory);
-        assert!(publish(temp.path(), &manifest, b"changed").is_err());
-    }
-
-    #[test]
-    fn capture_timestamp_honors_bob_now() {
-        let _guard = crate::native::env::TestEnvGuard::set(&[(
-            "BOB_NOW",
-            Some(OsStr::new("2026-12-13 20:12:00")),
-        )]);
-        assert!(captured_now().starts_with("2026-12-13T20:12"));
-    }
-
-    #[test]
-    fn every_interrupted_publish_step_leaves_no_visible_version() {
-        for stop_after in 0..5 {
-            let temp = tempfile::tempdir().unwrap();
-            let text = b"# saved";
-            let manifest = manifest(
-                "post.md",
-                &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
-                "2026-12-13T20:12-0400",
-                text,
-                None,
-            );
-            let calls = AtomicUsize::new(0);
-            let result = publish_with(temp.path(), &manifest, text, |_| {
-                let index = calls.fetch_add(1, Ordering::SeqCst);
-                if index == stop_after {
-                    Err("simulated process stop".to_string())
-                } else {
-                    Ok(())
-                }
-            });
-            assert!(result.is_err());
-            let note_store = temp.path().join(STORE_ROOT).join("post");
-            assert!(!note_store.join(&manifest.id).exists());
-            assert!(fs::read_dir(note_store).unwrap().flatten().any(|entry| {
-                entry.file_name().to_string_lossy().ends_with(".tmp")
-            }));
-        }
-    }
-
-    #[test]
-    fn text_that_reads_back_differently_is_never_published() {
-        let temp = tempfile::tempdir().unwrap();
-        let text = b"# saved";
-        let manifest = manifest(
-            "post.md",
-            &format!("2026-12-13_2012--{}", &sha256_hex(text)[..12]),
-            "2026-12-13T20:12-0400",
-            text,
-            None,
-        );
-        let note_store = temp.path().join(STORE_ROOT).join("post");
-        let staged = note_store.join(format!(
-            "{}.{}.tmp",
-            manifest.id,
-            std::process::id()
-        ));
-        let mut verified = false;
-        let error = publish_with(temp.path(), &manifest, text, |step| {
-            // The last step before the read-back.
-            if step == PublishStep::Synced {
-                fs::write(staged.join("original.md"), b"# saveD").unwrap();
-            }
-            verified |= step == PublishStep::Verified;
-            Ok(())
-        })
-        .unwrap_err();
-        assert!(error.contains("read-back did not match"), "{error}");
-        assert!(!verified);
-        assert!(!note_store.join(&manifest.id).exists());
-        assert!(scan_stored_versions(temp.path()).unwrap().is_empty());
     }
 
     #[test]
@@ -1984,26 +1303,6 @@ mod tests {
         // The only note left with the stamp is the moved one.
         fs::remove_file(temp.path().join("post_v3.md")).unwrap();
         assert_eq!(rows("post_v2.md"), 1);
-    }
-
-    #[test]
-    fn a_held_store_lock_reports_busy_and_a_leftover_file_does_not() {
-        let temp = tempfile::tempdir().unwrap();
-        let held = lock_note(temp.path(), "post.md").unwrap();
-        let busy = lock_note_waiting(
-            temp.path(),
-            "post.md",
-            Duration::from_millis(20),
-        );
-        assert!(matches!(busy, Err(LockError::Busy(_))));
-        drop(held);
-        // The lock file stays behind, as it would after a kill.
-        assert!(temp
-            .path()
-            .join(STORE_ROOT)
-            .join("post/.write.lock")
-            .exists());
-        lock_note(temp.path(), "post.md").unwrap();
     }
 
     #[test]

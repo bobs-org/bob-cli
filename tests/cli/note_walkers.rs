@@ -1,4 +1,5 @@
-//! Saved sources under `.bob/` are never scanned as vault notes.
+//! Saved sources and kept note versions under `.bob/` are never scanned as
+//! vault notes.
 
 use std::fs;
 use std::path::Path;
@@ -6,6 +7,12 @@ use std::path::Path;
 use crate::support::*;
 
 const SAVED_REL: &str = ".bob/ref-sources/chat/x--0123456789ab/source.md";
+/// Kept copies of the same text in both version-store layouts.
+const KEPT_RELS: &[&str] = &[
+    ".bob/snapshots/projects/plan.snap/2026-12-13_2012--0123456789ab/files/projects/plan.md",
+    ".bob/snapshots/projects/plan.snap/2026-12-13_2012--0123456789ab/files/notes/embedded.md",
+    ".bob/prose-snapshots/plan/2026-12-13_2012--0123456789ab/original.md",
+];
 
 const SAVED_SOURCE: &str = "\
 ---
@@ -23,6 +30,17 @@ status: wip
 
 fn saved_source_path(vault: &Path) -> std::path::PathBuf {
     vault.join(SAVED_REL)
+}
+
+fn assert_kept_unchanged(vault: &Path, after: &str) {
+    for relative in KEPT_RELS {
+        assert_eq!(
+            fs::read_to_string(vault.join(relative))
+                .unwrap_or_else(|error| panic!("read {relative}: {error}")),
+            SAVED_SOURCE,
+            "{after} must leave the kept copy {relative} byte-identical"
+        );
+    }
 }
 
 #[test]
@@ -46,6 +64,9 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
          \t- Source: Google Keep · 2026-09-20 08:00 %%gkeep:v1:saved-source:0123456789ab%%\n",
     );
     write_file(&saved_source_path(&vault), SAVED_SOURCE);
+    for relative in KEPT_RELS {
+        write_file(&vault.join(relative), SAVED_SOURCE);
+    }
     let saved_before =
         fs::read(saved_source_path(&vault)).expect("read saved source");
 
@@ -68,6 +89,11 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
             .exists(),
         "archive must not collect the saved source"
     );
+    assert_kept_unchanged(&vault, "archive");
+    assert!(
+        !vault.join("done/.bob").exists(),
+        "archive must not collect anything under .bob"
+    );
 
     let moved = bob_command()
         .args(["task", "move", "-f", "json", "area", "dest", "-b", "blk"])
@@ -82,6 +108,7 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
         "link repair must leave the saved source byte-identical:\n{}",
         format_output(&moved)
     );
+    assert_kept_unchanged(&vault, "link repair");
     assert!(
         fs::read_to_string(vault.join("dest.md"))
             .expect("read dest")
@@ -99,6 +126,8 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
     let projects_out = stdout(&projects);
     assert!(
         !projects_out.contains("ref-sources")
+            && !projects_out.contains("snapshots")
+            && !projects_out.contains("plan")
             && !projects_out.contains("0123456789ab")
             && !projects_out.contains("keep this open"),
         "project scan must skip the saved source:\n{}",
@@ -140,6 +169,7 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
         "task-status hooks must leave the saved source byte-identical:\n{}",
         format_output(&reconcile)
     );
+    assert_kept_unchanged(&vault, "task-status hooks");
 
     let dataview = bob_command()
         .args(["query", "-b"])
@@ -188,4 +218,5 @@ fn bob_dir_saved_sources_are_ignored_by_note_walkers() {
         saved_before,
         "gkeep list must not rewrite the saved source"
     );
+    assert_kept_unchanged(&vault, "gkeep list");
 }

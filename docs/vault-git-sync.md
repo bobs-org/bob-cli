@@ -569,6 +569,37 @@ doctor until cleaned up.
 [`bob prose snapshot`](prose.md#keeping-a-version) commits a version's two files itself
 when the sync lock is free, and leaves them for the next cycle otherwise.
 
+## Note snapshots
+
+`.bob/snapshots/<route>.snap/<version-id>/` is the shared write-once store for note
+snapshots. `<route>` mirrors the note's vault path without `.md`, so a note and a folder
+with the same name never share a store. Each version keeps the exact bytes of every file
+its print reads under `files/<vault path>`, plus a schema 2 `snapshot.json` manifest that
+records each file's SHA-256, size, and role. Prose notes still keep their versions in the
+[prose snapshot](#prose-snapshots) layout, and Bob reads both stores as one history. The
+vault root needs these rules:
+
+```gitignore
+!/.bob/snapshots/**/*.json
+```
+
+```gitattributes
+.bob/snapshots/**/*.md -text
+```
+
+Check both rules on each host after they arrive through vault Git:
+
+```bash
+git -C ~/bob check-ignore -v .bob/snapshots/post.snap/probe/snapshot.json
+git -C ~/bob check-attr text -- .bob/snapshots/post.snap/probe/files/post.md
+```
+
+Once `.bob/snapshots/` exists, `bob ref doctor` warns when either line is missing. It also
+names each damaged version and the reason: a kept file is missing or no longer matches its
+SHA-256, the files no longer give the recorded version digest, or the manifest is missing,
+unreadable, or disagrees with its folder. Bob never repairs a damaged version from live
+notes. Staging directories end in `.tmp` and are reported until cleaned up.
+
 ## Stats review journal
 
 `.bob/stats/review/*.jsonl` is the per-host review-walk journal. Each

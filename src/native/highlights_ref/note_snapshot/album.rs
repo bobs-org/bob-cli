@@ -925,27 +925,7 @@ fn build_edition(
     walk_total = intro.walk_lines_removed;
     counters.walk_lines_removed += walk_total;
 
-    // Provenance: album first, then members sorted by path.
-    let mut sources = vec![AlbumSource {
-        route: stem.to_owned(),
-        sha256: sha256_hex(album_bytes),
-    }];
-    let mut member_paths: Vec<PathBuf> = member_sha.keys().cloned().collect();
-    member_paths.sort();
-    for path in member_paths {
-        let slash = path.to_string_lossy().replace('\\', "/");
-        let route = slash
-            .strip_suffix(".md")
-            .or_else(|| slash.strip_suffix(".MD"))
-            .unwrap_or_default()
-            .to_owned();
-        if let Some(sha) = member_sha.get(&path) {
-            sources.push(AlbumSource {
-                route,
-                sha256: sha.clone(),
-            });
-        }
-    }
+    let sources = edition_sources(stem, &sha256_hex(album_bytes), &member_sha);
     let digest = edition_digest(&sources);
 
     let track_fields = effective_track_fields(declaration)
@@ -1335,7 +1315,36 @@ fn collect_group_refs<'a>(
     }
 }
 
-fn edition_digest(sources: &[AlbumSource]) -> String {
+/// The provenance an album edition hashes: the album note first, then every
+/// member sorted by its vault-relative path. The version store recomputes a
+/// kept album's digest from this same list.
+pub(crate) fn edition_sources(
+    stem: &str,
+    album_sha256: &str,
+    member_sha: &BTreeMap<PathBuf, String>,
+) -> Vec<AlbumSource> {
+    let mut sources = vec![AlbumSource {
+        route: stem.to_owned(),
+        sha256: album_sha256.to_owned(),
+    }];
+    // A BTreeMap iterates in path order, the order the digest has always used.
+    for (path, sha) in member_sha {
+        let slash = path.to_string_lossy().replace('\\', "/");
+        let route = slash
+            .strip_suffix(".md")
+            .or_else(|| slash.strip_suffix(".MD"))
+            .unwrap_or_default()
+            .to_owned();
+        sources.push(AlbumSource {
+            route,
+            sha256: sha.clone(),
+        });
+    }
+    sources
+}
+
+/// The `bob-album-edition-v1` composite digest over [`edition_sources`].
+pub(crate) fn edition_digest(sources: &[AlbumSource]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(b"bob-album-edition-v1\n");
     for source in sources {
