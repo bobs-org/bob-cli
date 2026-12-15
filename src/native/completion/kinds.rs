@@ -624,6 +624,13 @@ const TABLE: &[Entry] = &[
     },
     // Agent stems, run keys, and agent-authored return text are free
     // text: the bridge supplies them, never a completion provider.
+    // A task locator (note:block-id, [[note#^id]], or a stable key) is
+    // supplied by the bridge, never completed.
+    Entry {
+        path: &["agents", "requests"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["agents", "show"],
         arg: "agent",

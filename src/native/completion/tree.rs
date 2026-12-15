@@ -23,6 +23,9 @@ impl NativeCommand {
             NativeCommand::AgentsList => {
                 crate::native::agents::cli::list_command()
             }
+            NativeCommand::AgentsRequests => {
+                crate::native::agents::requests_cli::requests_command()
+            }
             NativeCommand::AgentsShow => {
                 crate::native::agents::cli::show_command()
             }

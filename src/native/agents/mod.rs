@@ -16,7 +16,11 @@
 pub(crate) mod cli;
 pub(crate) mod model;
 pub(crate) mod note;
+pub(crate) mod requests;
+pub(crate) mod requests_cli;
 pub(crate) mod store;
 
+#[cfg(test)]
+mod requests_tests;
 #[cfg(test)]
 mod tests;

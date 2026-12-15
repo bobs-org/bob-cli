@@ -977,6 +977,17 @@ pub(crate) const ENTRIES: &[Row] = &[
     },
     Row {
         fixed: JSON,
+        ..reads(
+            "agents-requests",
+            &["agents", "requests"],
+            "Agent requests",
+            &["agents", "requests", "agent", "tagged", "dispatch", "sase"],
+            Presentation::Report,
+            60,
+        )
+    },
+    Row {
+        fixed: JSON,
         slots: &[("ROOT", "album-root"), ("root", "album-root")],
         ..reads(
             "albums-list",

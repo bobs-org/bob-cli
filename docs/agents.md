@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, and bob agents list/show/update JSON.
+description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents requests contract, and bob agents JSON.
 ---
 
 # Agent notes
@@ -170,6 +170,7 @@ character that would open a list, heading, or quote is escaped.
 | Command | Effect |
 | --- | --- |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
+| `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
@@ -193,6 +194,53 @@ commits:
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
 
+## Requests {#requests}
+
+`bob agents requests` reports every live task whose own line carries a
+reserved [request tag](capture.md#typing-tasks-with-type) (`#agent`, `#agent_plan`,
+`#agent_research`). It reads the vault once (cached per note), writes
+nothing, and knows nothing about SASE: routing a request to a project,
+privacy, and refusals belong to the bridge.
+
+Selection is by lane, never by "not completed" (a cancelled task is not
+completed either):
+
+| Checkbox | `lane` | Listed | `eligible` |
+| --- | --- | --- | --- |
+| `[ ]` | `ready` | yes | yes |
+| `[*]` | `next` | yes | yes |
+| `[/]` | `in_progress` | yes | yes |
+| `[?]` | `blocked` | yes, with `blocked_reason` | no |
+| `[x]` / `[-]` | `done` / `cancelled` | never | no |
+
+Other open symbols report lane `other` and are not eligible. Tags in child
+bullets, code spans, and near misses such as `#agents` do not count.
+
+`-t LOCATOR` reports exactly one task, tagged or not and in any lane:
+`note:block-id`, `[[note#^block-id]]`, or a stable key (`path#^block-id`,
+`path@hex8[~N]`).
+
+Each record carries:
+
+| Key | Meaning |
+| --- | --- |
+| `locator` | Stable task key: `path#^block-id`, or `path@hex8[~N]` without a block ID |
+| `block_id` | The trailing block ID, or null |
+| `residence`, `line` | Vault-relative note path and one-based line |
+| `digest` | 12 hex of SHA-256 over the task line and its child subtree, trailing whitespace dropped; any edit inside the block changes it |
+| `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
+| `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
+| `eligible` | The lane allows dispatch |
+| `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
+| `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
+| `snapshot` | `title` (tags, agent links, and fields stripped), `reqs[]` as `{n, path, depth, state, text}`, `notes[]` (the task's note bullets) as `{stamp, signer, depth, text}`, and vault-relative `images[]` |
+| `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
+| `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
+
+A `parent` that matches no note, or more than one, ends the chain with a
+warning. Note bullets exclude subtasks, requirements, wires, managed links,
+and logs.
+
 ## JSON {#json}
 
 Every `-f json` payload carries `ok` and `schema_version: 1`.
@@ -200,6 +248,8 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | Command | Shape |
 | --- | --- |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
+| `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
+| `bob agents requests -t` | `request`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
 
@@ -234,5 +284,10 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r` is empty |
+| `invalid_locator` | 2 | `-t` is not a task locator |
+| `task_not_found` | 2 | No live note or task matches `-t` |
+| `ambiguous_note` / `ambiguous_task` | 2 | `-t` names more than one note, or a duplicated block ID |
+| `not_a_task` | 2 | The block ID is on a line that is not a task |
+| `vault_missing` | 2 | The vault directory does not exist |
 | `io_error` | 1 | Read or write failure |
 | `lock_busy` | 1 | The vault lock stayed held |

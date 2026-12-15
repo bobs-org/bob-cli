@@ -36,13 +36,13 @@ pub(crate) const COMMAND_LIST: &str = "bob agents list";
 pub(crate) const COMMAND_SHOW: &str = "bob agents show";
 pub(crate) const COMMAND_UPDATE: &str = "bob agents update";
 
-const ENVIRONMENT_HELP: &str = "Environment:\n  \
+pub(super) const ENVIRONMENT_HELP: &str = "Environment:\n  \
      BOB_DIR          Bob vault root when --bob-dir is omitted\n  \
      BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)\n  \
      NO_COLOR         Disable colored output";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OutputFormat {
+pub(super) enum OutputFormat {
     Text,
     Json,
 }
@@ -231,7 +231,7 @@ pub(crate) fn run_update(args: Vec<OsString>) -> i32 {
     }
 }
 
-fn parse(
+pub(super) fn parse(
     mut command: ClapCommand,
     name: &str,
     args: Vec<OsString>,
@@ -262,7 +262,7 @@ fn agent_arg() -> Arg {
         .help("Agent note stem (the agent name)")
 }
 
-fn bob_dir_arg() -> Arg {
+pub(super) fn bob_dir_arg() -> Arg {
     Arg::new("bob-dir")
         .long("bob-dir")
         .short('b')
@@ -271,7 +271,7 @@ fn bob_dir_arg() -> Arg {
         .help("Bob vault root; defaults to BOB_DIR or ~/bob")
 }
 
-fn format_arg() -> Arg {
+pub(super) fn format_arg() -> Arg {
     Arg::new("format")
         .long("format")
         .short('f')
@@ -284,7 +284,7 @@ fn format_arg() -> Arg {
         .help("Output format: text or json")
 }
 
-fn help_arg() -> Arg {
+pub(super) fn help_arg() -> Arg {
     Arg::new("help")
         .long("help")
         .short('h')
@@ -292,14 +292,16 @@ fn help_arg() -> Arg {
         .help("Show help")
 }
 
-fn output_format(matches: &ArgMatches) -> OutputFormat {
+pub(super) fn output_format(matches: &ArgMatches) -> OutputFormat {
     match matches.get_one::<String>("format").map(String::as_str) {
         Some("json") => OutputFormat::Json,
         _ => OutputFormat::Text,
     }
 }
 
-fn open_vault(matches: &ArgMatches) -> Result<AgentsVault, AgentsError> {
+pub(super) fn open_vault(
+    matches: &ArgMatches,
+) -> Result<AgentsVault, AgentsError> {
     let root = matches
         .get_one::<OsString>("bob-dir")
         .map(|dir| bob_env::expand_tilde(std::path::Path::new(dir)))
@@ -315,7 +317,7 @@ fn agent_stem(matches: &ArgMatches) -> String {
     stem.strip_suffix(".md").unwrap_or(stem).to_owned()
 }
 
-fn report_error(
+pub(super) fn report_error(
     command: &str,
     format: OutputFormat,
     path: Option<&str>,

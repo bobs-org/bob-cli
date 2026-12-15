@@ -452,3 +452,124 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
     assert!(help.contains("review_thin"), "{help}");
     assert!(!help.contains("queued"), "{help}");
 }
+
+const REQUESTS_NOTE: &str = "---
+type: \"[[area]]\"
+sase_project: bob-cli
+---
+- [/] #task Fix images from Google Keep! #agent ^gkeep-images
+  - The image should be rendered
+- [?] #task Waiting on the importer #agent_plan [scheduled:: 2026-12-20] ^importer
+- [ ] #task Not a request ^plain
+- [-] #task Cancelled request #agent ^gone
+";
+
+fn requests_vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-requests-{tag}"));
+    write_note(vault.path(), "work.md", REQUESTS_NOTE);
+    vault
+}
+
+#[test]
+fn requests_lists_live_tagged_tasks_and_writes_nothing() {
+    let vault = requests_vault("list");
+    let before =
+        fs::read_to_string(vault.path().join("work.md")).expect("read");
+
+    let output = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["ok"], true);
+    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["count"], 2);
+    assert_eq!(value["eligible"], 1);
+    let requests = value["requests"].as_array().expect("requests");
+    assert_eq!(requests[0]["locator"], "work.md#^gkeep-images");
+    assert_eq!(requests[0]["lane"], "in_progress");
+    assert_eq!(requests[0]["mode"], "agent");
+    assert_eq!(requests[0]["eligible"], true);
+    assert_eq!(requests[0]["parent_chain"][0]["sase_project"], "bob-cli");
+    assert_eq!(
+        requests[0]["snapshot"]["notes"][0]["text"],
+        "The image should be rendered"
+    );
+    assert_eq!(requests[1]["lane"], "blocked");
+    assert_eq!(requests[1]["blocked_reason"], "date");
+    assert_eq!(requests[1]["eligible"], false);
+    assert_eq!(requests[1]["mode"], "agent_plan");
+
+    let output = agents(vault.path(), &["requests"]);
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.starts_with("2 requests · 1 eligible\n"), "{text}");
+    assert!(text.contains("◑ in progress"), "{text}");
+    assert!(text.contains("? blocked · date"), "{text}");
+    assert!(!text.contains("Cancelled"), "{text}");
+
+    let after = fs::read_to_string(vault.path().join("work.md")).expect("read");
+    assert_eq!(before, after);
+}
+
+#[test]
+fn requests_task_reports_one_task_tagged_or_not() {
+    let vault = requests_vault("task");
+    let output = agents(
+        vault.path(),
+        &["requests", "-t", "work:plain", "-f", "json"],
+    );
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["request"]["locator"], "work.md#^plain");
+    assert_eq!(value["request"]["mode"], Value::Null);
+    assert_eq!(value["request"]["snapshot"]["title"], "Not a request");
+
+    let output = agents(
+        vault.path(),
+        &["requests", "--task", "[[work#^gkeep-images]]"],
+    );
+    assert_success(&output);
+    let text = stdout(&output);
+    assert!(text.starts_with("work.md#^gkeep-images\n"), "{text}");
+    assert!(text.contains("Fix images from Google Keep!"), "{text}");
+    assert!(text.contains("work (area, sase_project bob-cli)"), "{text}");
+
+    let output =
+        agents(vault.path(), &["requests", "-t", "work:nope", "-f", "json"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json(&output)["error"]["code"], "task_not_found");
+
+    let output = agents(vault.path(), &["requests", "-t", "nonsense"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(stderr(&output).contains("not a task locator"));
+}
+
+#[test]
+fn requests_is_empty_without_tagged_tasks() {
+    let vault = TempDir::new("bob-cli-agents-requests-empty");
+    write_note(vault.path(), "work.md", "- [ ] #task Untagged ^plain\n");
+    let output = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["count"], 0);
+    assert_eq!(value["requests"], serde_json::json!([]));
+    let output = agents(vault.path(), &["requests"]);
+    assert!(stdout(&output).starts_with("No agent requests"));
+}
+
+#[test]
+fn requests_help_lists_options_alphabetically_with_short_aliases() {
+    let output = bob_command()
+        .args(["agents", "requests", "--help"])
+        .output()
+        .expect("help");
+    assert_success(&output);
+    let help = stdout(&output);
+    let flags: Vec<&str> = help
+        .lines()
+        .filter_map(|line| line.trim_start().strip_prefix('-'))
+        .filter_map(|rest| rest.split(", --").nth(1))
+        .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
+        .collect();
+    assert_eq!(flags, ["bob-dir", "format", "help", "task"], "{help}");
+    assert!(help.contains("#agent_research"), "{help}");
+}

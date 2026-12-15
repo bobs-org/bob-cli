@@ -1,0 +1,538 @@
+//! `bob agents requests` record tests over fixture vaults: lane selection,
+//! block digests, flags, locators, Blocked reasons, the snapshot, the
+//! parent chain, and the JSON schema.
+
+use std::{ffi::OsStr, fs};
+
+use serde_json::json;
+
+use super::requests::{
+    request_for_task, scan_requests, snapshot_title, Request,
+};
+use crate::native::env::TestEnvGuard;
+
+struct Fixture {
+    dir: tempfile::TempDir,
+    _env: TestEnvGuard,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp vault");
+        fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
+        let cache = dir.path().join("cache");
+        let env = TestEnvGuard::set(&[
+            ("XDG_CACHE_HOME", Some(cache.as_os_str())),
+            ("BOB_NO_CACHE", None),
+            ("BOB_NOW", Some(OsStr::new("2026-12-15 09:00"))),
+            ("TZ", Some(OsStr::new("UTC"))),
+        ]);
+        Self { dir, _env: env }
+    }
+
+    fn write(&self, relative: &str, contents: &str) {
+        let path = self.dir.path().join("vault").join(relative);
+        fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        fs::write(path, contents).expect("write note");
+    }
+
+    fn scan(&self) -> Vec<Request> {
+        scan_requests(&self.dir.path().join("vault"), "agents")
+            .expect("scan")
+            .requests
+    }
+
+    fn one(&self, locator: &str) -> Request {
+        request_for_task(&self.dir.path().join("vault"), "agents", locator)
+            .expect("one task")
+            .0
+    }
+}
+
+fn find<'a>(requests: &'a [Request], title: &str) -> &'a Request {
+    requests
+        .iter()
+        .find(|request| request.snapshot.title == title)
+        .unwrap_or_else(|| panic!("no request titled {title:?}"))
+}
+
+fn titles(requests: &[Request]) -> Vec<&str> {
+    requests
+        .iter()
+        .map(|request| request.snapshot.title.as_str())
+        .collect()
+}
+
+#[test]
+fn lanes_pick_live_tagged_tasks_and_list_blocked_as_ineligible() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Ready one #agent ^ready\n\
+         - [*] #task Next one #agent ^next\n\
+         - [/] #task Pending one #agent_plan ^wip\n\
+         - [?] #task Blocked one #agent_research ^blocked\n\
+         - [x] #task Done one #agent ^done\n\
+         - [-] #task Cancelled one #agent ^gone\n\
+         - [ ] #task Untagged one ^plain\n\
+         - [ ] #task Near miss #agents #agenda ^near\n\
+         - [ ] #task Code span `#agent` only ^code\n\
+         - [ ] #task Child tag only ^child\n  \
+           - mentions #agent in a note\n",
+    );
+    let requests = vault.scan();
+    assert_eq!(
+        titles(&requests),
+        ["Ready one", "Next one", "Pending one", "Blocked one"]
+    );
+    let lanes: Vec<(&str, bool, Option<&str>)> = requests
+        .iter()
+        .map(|request| (request.lane, request.eligible, request.mode))
+        .collect();
+    assert_eq!(
+        lanes,
+        [
+            ("ready", true, Some("agent")),
+            ("next", true, Some("agent")),
+            ("in_progress", true, Some("agent_plan")),
+            ("blocked", false, Some("agent_research")),
+        ]
+    );
+    assert!(requests[..3]
+        .iter()
+        .all(|request| request.blocked_reason.is_none()));
+    assert!(requests[3].blocked_reason.is_some());
+
+    let done = vault.one("work:done");
+    assert_eq!((done.lane, done.eligible), ("done", false));
+    let gone = vault.one("work:gone");
+    assert_eq!((gone.lane, gone.eligible), ("cancelled", false));
+    let plain = vault.one("work:plain");
+    assert_eq!(
+        (plain.lane, plain.mode, plain.eligible),
+        ("ready", None, true)
+    );
+}
+
+#[test]
+fn hidden_excluded_and_archive_folders_are_not_scanned() {
+    let vault = Fixture::new();
+    vault.write("work.md", "- [ ] #task Live #agent ^live\n");
+    vault.write("_templates/t.md", "- [ ] #task Template #agent\n");
+    vault.write(".hidden/h.md", "- [ ] #task Hidden #agent\n");
+    assert_eq!(titles(&vault.scan()), ["Live"]);
+}
+
+#[test]
+fn digest_is_stable_outside_the_block_and_changes_inside_it() {
+    let vault = Fixture::new();
+    let note = |before: &str, child: &str, after: &str| {
+        format!(
+            "---\ntype: \"[[area]]\"\n---\n{before}\
+             - [ ] #task Target #agent ^target\n  \
+               - {child}\n  \
+               - [ ] a req\n\
+             {after}"
+        )
+    };
+    vault.write(
+        "work.md",
+        &note("", "note one", "- [ ] #task Other ^other\n"),
+    );
+    let base = vault.one("work:target").digest;
+    assert_eq!(base.len(), 12);
+    assert!(base.bytes().all(|byte| byte.is_ascii_hexdigit()));
+
+    // Unrelated edits elsewhere in the note keep the digest.
+    vault.write(
+        "work.md",
+        &note(
+            "# Heading\n\nIntro paragraph.\n",
+            "note one",
+            "- [x] #task Other, edited ^other\n- [ ] #task New\n",
+        ),
+    );
+    assert_eq!(vault.one("work:target").digest, base);
+    // Trailing whitespace and CRLF endings are not edits.
+    vault.write(
+        "work.md",
+        &note("", "note one   ", "- [ ] #task Other ^other\n")
+            .replace('\n', "\r\n"),
+    );
+    assert_eq!(vault.one("work:target").digest, base);
+
+    // Any edit inside the block changes it.
+    for edited in [
+        note("", "note two", "- [ ] #task Other ^other\n"),
+        note("", "note one", "- [ ] #task Other ^other\n")
+            .replace("[ ] a req", "[-] a req"),
+        note("", "note one", "- [ ] #task Other ^other\n")
+            .replace("- [ ] #task Target", "- [/] #task Target"),
+        note(
+            "",
+            "note one\n    - nested addition",
+            "- [ ] #task Other ^other\n",
+        ),
+    ] {
+        vault.write("work.md", &edited);
+        assert_ne!(vault.one("work:target").digest, base, "{edited}");
+    }
+}
+
+#[test]
+fn flags_report_gmail_recurring_and_prj_lines() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Line mail #agent [[mail/2026/thread-a|Thread]] ^line-mail\n\
+         - [ ] #task Wire mail #agent ^wire-mail\n  \
+           - [[mail/2026/thread-b]]\n\
+         - [ ] #task Mention only #agent ^mention\n  \
+           - see [[mail/2026/thread-c]] for context\n\
+         - [ ] #task Daily chore #agent [repeat:: every day when done] ^chore\n\
+         - [ ] #task Project done #agent #prj ^prj\n",
+    );
+    let requests = vault.scan();
+    let flags = |title: &str| {
+        let flags = find(&requests, title).flags;
+        (flags.gmail, flags.recurring, flags.prj_line)
+    };
+    assert_eq!(
+        flags("Line mail [[mail/2026/thread-a|Thread]]"),
+        (true, false, false)
+    );
+    assert_eq!(flags("Wire mail"), (true, false, false));
+    assert_eq!(flags("Mention only"), (false, false, false));
+    assert_eq!(flags("Daily chore"), (false, true, false));
+    assert_eq!(flags("Project done"), (false, false, true));
+}
+
+#[test]
+fn locators_use_block_ids_or_the_idless_stable_key() {
+    let vault = Fixture::new();
+    vault.write(
+        "projects/bob-cli.md",
+        "- [ ] #task With id #agent ^with-id\n\
+         - [ ] #task Same text #agent\n\
+         - [ ] #task Same text #agent\n",
+    );
+    let requests = vault.scan();
+    assert_eq!(requests[0].locator, "projects/bob-cli.md#^with-id");
+    assert_eq!(requests[0].block_id.as_deref(), Some("with-id"));
+    let first = &requests[1].locator;
+    let second = &requests[2].locator;
+    assert!(first.starts_with("projects/bob-cli.md@"), "{first}");
+    assert_eq!(first.len(), "projects/bob-cli.md@".len() + 8);
+    assert_eq!(second, &format!("{first}~2"));
+    assert_eq!(requests[1].block_id, None);
+
+    // Every locator form resolves the same task.
+    for locator in [
+        "bob-cli:with-id",
+        "projects/bob-cli:^with-id",
+        "[[bob-cli#^with-id]]",
+        "[[projects/bob-cli#^with-id|alias]]",
+        "projects/bob-cli.md#^with-id",
+    ] {
+        assert_eq!(
+            vault.one(locator).locator,
+            requests[0].locator,
+            "{locator}"
+        );
+    }
+    assert_eq!(vault.one(first).line, 2);
+    assert_eq!(vault.one(second).line, 3);
+}
+
+#[test]
+fn task_locator_refusals_are_typed() {
+    let vault = Fixture::new();
+    vault.write("work.md", "- [ ] #task A ^a\n- plain bullet ^b\n- [ ] #task C ^c\n- [ ] #task D ^c\n");
+    vault.write("x/dup.md", "");
+    vault.write("y/dup.md", "");
+    let root = vault.dir.path().join("vault");
+    let code = |locator: &str| {
+        request_for_task(&root, "agents", locator)
+            .expect_err(locator)
+            .code
+    };
+    assert_eq!(code("not a locator"), "invalid_locator");
+    assert_eq!(code("work:"), "invalid_locator");
+    assert_eq!(code("missing:a"), "task_not_found");
+    assert_eq!(code("work:zzz"), "task_not_found");
+    assert_eq!(code("work:b"), "not_a_task");
+    assert_eq!(code("work:c"), "ambiguous_task");
+    assert_eq!(code("dup:a"), "ambiguous_note");
+    assert_eq!(code("work.md@0123abcd"), "task_not_found");
+    let missing = request_for_task(&root.join("nope"), "agents", "work:a")
+        .expect_err("missing vault");
+    assert_eq!(missing.code, "vault_missing");
+}
+
+#[test]
+fn blocked_reasons_follow_blocked_marks_precedence() {
+    let vault = Fixture::new();
+    vault.write(
+        "deps.md",
+        "- [ ] #task Open prereq [id:: deps__open] ^open\n\
+         - [x] #task Closed prereq [id:: deps__closed] ^closed\n",
+    );
+    vault.write(
+        "work.md",
+        "- [?] #task Held by dep #agent [dependsOn:: deps__open] ^dep\n\
+         - [?] #task Dep closed #agent [dependsOn:: deps__closed] ^stale\n\
+         - [?] #task Dep unknown #agent [dependsOn:: nowhere__x] ^unknown\n\
+         - [?] #task Project held #agent #prj_is_blocked ^prj-held\n\
+         - [?] #task Awaiting #agent #awaiting_reply [scheduled:: 2026-12-20] ^awaiting\n\
+         - [?] #task Recurring #agent [repeat:: every week] [scheduled:: 2026-12-20] ^repeat\n\
+         - [?] #task Ladder #agent [priority:: medium] [scheduled:: 2026-12-20] ^ladder\n\
+         - [?] #task By hand #agent [scheduled:: 2026-12-20] ^hand\n\
+         - [?] #task Due today #agent [scheduled:: 2026-12-15] ^today\n",
+    );
+    let requests = vault.scan();
+    let reasons: Vec<(&str, Option<&str>)> = requests
+        .iter()
+        .map(|request| {
+            (
+                request.block_id.as_deref().unwrap_or(""),
+                request.blocked_reason,
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("dep", Some("dep")),
+            ("stale", Some("stale")),
+            ("unknown", Some("unknown")),
+            ("prj-held", Some("prj")),
+            ("awaiting", Some("awaiting")),
+            ("repeat", Some("repeat")),
+            ("ladder", Some("priority")),
+            ("hand", Some("date")),
+            ("today", Some("stale")),
+        ]
+    );
+    assert!(requests.iter().all(|request| !request.eligible));
+    // --task reads the same prerequisite index.
+    assert_eq!(vault.one("work:dep").blocked_reason, Some("dep"));
+    assert_eq!(vault.one("work:stale").blocked_reason, Some("stale"));
+}
+
+#[test]
+fn snapshot_holds_title_reqs_stamped_notes_and_images() {
+    let vault = Fixture::new();
+    fs::create_dir_all(vault.dir.path().join("vault/img")).expect("img dir");
+    fs::write(vault.dir.path().join("vault/img/a.png"), b"png").expect("png");
+    fs::write(vault.dir.path().join("vault/img/b.jpg"), b"jpg").expect("jpg");
+    vault.write(
+        "work.md",
+        "- [/] #task Fix images from Google Keep! #agent #bob [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] (type:: dev) [created:: 2026-12-01] ^gkeep\n  \
+           - The image should be rendered ![[img/a.png|400]]\n  \
+           - *2026-12-14 18:33* — Stamped by Bryan ![[b.jpg]]\n  \
+           - *2026-12-14 18:40 · 🤖 bob-cli-k3* — Signed by an agent\n    \
+             - nested note ![remote](https://example.com/x.png) ![local](img/a.png)\n  \
+           - [[mail/2026/thread]]\n  \
+           - [ ] first req\n    \
+             - [ ] nested req\n  \
+           - [-] dropped req\n  \
+           - 🛠️ **WORK LOG**\n    \
+             - *2026-12-14 18:33* — 🤖 bob-cli-k3 picked up on athena\n  \
+           - [ ] #task A subtask is not a note ^sub\n    \
+             - subtask note\n",
+    );
+    let request = vault.one("work:gkeep");
+    let snapshot = &request.snapshot;
+    assert_eq!(snapshot.title, "Fix images from Google Keep!");
+    let reqs: Vec<(usize, &str, usize, &str, &str)> = snapshot
+        .reqs
+        .iter()
+        .map(|req| {
+            (
+                req.n,
+                req.path.as_str(),
+                req.depth,
+                req.state,
+                req.text.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reqs,
+        [
+            (1, "1", 1, "pending", "first req"),
+            (2, "1.1", 2, "pending", "nested req"),
+            (3, "2", 1, "dropped", "dropped req"),
+        ]
+    );
+    let notes: Vec<(Option<&str>, Option<&str>, usize, &str)> = snapshot
+        .notes
+        .iter()
+        .map(|note| {
+            (
+                note.stamp.as_deref(),
+                note.signer.as_deref(),
+                note.depth,
+                note.text.as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            (None, None, 1, "The image should be rendered ![[img/a.png|400]]"),
+            (Some("2026-12-14 18:33"), None, 1, "Stamped by Bryan ![[b.jpg]]"),
+            (
+                Some("2026-12-14 18:40"),
+                Some("bob-cli-k3"),
+                1,
+                "Signed by an agent"
+            ),
+            (
+                None,
+                None,
+                2,
+                "nested note ![remote](https://example.com/x.png) ![local](img/a.png)"
+            ),
+        ]
+    );
+    assert_eq!(snapshot.images, ["img/a.png", "img/b.jpg"]);
+    assert!(request.flags.gmail);
+    assert_eq!(request.agent_links.len(), 1);
+    assert_eq!(request.agent_links[0].target, "agents/2026/bob-cli-k3");
+    assert_eq!(request.agent_links[0].stem, "bob-cli-k3");
+    assert_eq!(
+        request.agent_links[0].alias.as_deref(),
+        Some("🤖 bob-cli-k3")
+    );
+}
+
+#[test]
+fn titles_strip_tags_and_agent_links_only() {
+    assert_eq!(
+        snapshot_title(
+            "Ship #agent the [[work|Work]] fix [[agents/2026/x|🤖 x]] #a/b C# ok #2026",
+            "agents/"
+        ),
+        "Ship the [[work|Work]] fix C# ok #2026"
+    );
+    assert_eq!(snapshot_title("#agent", "agents/"), "(untitled)");
+    assert_eq!(
+        snapshot_title("Keep ![[agents/2026/x.png]] embeds", "agents/"),
+        "Keep ![[agents/2026/x.png]] embeds"
+    );
+}
+
+#[test]
+fn parent_chain_walks_parents_with_aliases_and_sase_project() {
+    let vault = Fixture::new();
+    vault.write(
+        "life.md",
+        "---\ntype: \"[[area]]\"\nproject_name_aliases: [\"me\", \"self\"]\n---\n",
+    );
+    vault.write(
+        "projects/bob-cli.md",
+        "---\ntype: \"[[project]]\"\nstatus: wip\nparent: \"[[life]]\"\nsase_project: bob-cli\n---\n\
+         - [ ] #task Chained #agent ^chained\n",
+    );
+    vault.write(
+        "loop-a.md",
+        "---\nparent: \"[[loop-b]]\"\n---\n- [ ] #task Looped #agent ^looped\n",
+    );
+    vault.write("loop-b.md", "---\nparent: \"[[loop-a]]\"\n---\n");
+    vault.write(
+        "orphan.md",
+        "---\nparent: \"[[gone]]\"\n---\n- [ ] #task Orphan #agent ^orphan\n",
+    );
+    let scan =
+        scan_requests(&vault.dir.path().join("vault"), "agents").expect("scan");
+    let chain = |title: &str| {
+        find(&scan.requests, title)
+            .parent_chain
+            .iter()
+            .map(|entry| {
+                (
+                    entry.stem.as_str(),
+                    entry.kind,
+                    entry.project_name_aliases.join(","),
+                    entry.sase_project.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        chain("Chained"),
+        [
+            (
+                "bob-cli",
+                "project",
+                String::new(),
+                Some("bob-cli".to_owned())
+            ),
+            ("life", "area", "me,self".to_owned(), None),
+        ]
+    );
+    assert_eq!(
+        chain("Looped"),
+        [
+            ("loop-a", "note", String::new(), None),
+            ("loop-b", "note", String::new(), None),
+        ]
+    );
+    assert_eq!(chain("Orphan"), [("orphan", "note", String::new(), None)]);
+    assert!(
+        scan.warnings
+            .iter()
+            .any(|warning| warning.contains("orphan.md")
+                && warning.contains("[[gone]]")),
+        "{:?}",
+        scan.warnings
+    );
+    assert_eq!(
+        find(&scan.requests, "Chained").residence,
+        "projects/bob-cli.md"
+    );
+}
+
+#[test]
+fn json_schema_snapshot() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "---\ntype: \"[[area]]\"\nsase_project: bob-cli\n---\n\
+         - [*] #task Snapshot me #agent ^snap\n  \
+           - a note\n",
+    );
+    let request = vault.one("work:snap");
+    let value = serde_json::to_value(&request).expect("serialize");
+    assert_eq!(
+        value,
+        json!({
+            "locator": "work.md#^snap",
+            "block_id": "snap",
+            "residence": "work.md",
+            "line": 5,
+            "digest": request.digest,
+            "lane": "next",
+            "status_symbol": "*",
+            "blocked_reason": null,
+            "eligible": true,
+            "mode": "agent",
+            "parent_chain": [{
+                "stem": "work",
+                "path": "work.md",
+                "kind": "area",
+                "project_name_aliases": [],
+                "sase_project": "bob-cli",
+            }],
+            "snapshot": {
+                "title": "Snapshot me",
+                "reqs": [],
+                "notes": [{"stamp": null, "signer": null, "depth": 1, "text": "a note"}],
+                "images": [],
+            },
+            "flags": {"gmail": false, "recurring": false, "prj_line": false},
+            "agent_links": [],
+        })
+    );
+}

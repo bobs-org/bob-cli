@@ -1,0 +1,1292 @@
+//! The read-only request contract behind `bob agents requests`.
+//!
+//! A request is a live `#task` whose own line carries one of the reserved
+//! family tags ([`agent_tags::AGENT_REQUEST_TAGS`]). Each request becomes one versioned
+//! record: a stable locator, a digest of the whole task block, the lane, the
+//! request mode, the residence note and its `parent` chain, a quoted
+//! snapshot (title, requirements, note bullets, images), dispatch flags, and
+//! the agent links already on the line.
+//!
+//! Bob knows nothing about SASE here. Routing a request to a project,
+//! deciding privacy, and refusing ineligible work belong to the bridge; this
+//! module only reports vault facts. It never writes the vault. Selection is
+//! by lane (`[ ]`, `[*]`, `[/]` eligible; derived `[?]` Blocked listed but
+//! ineligible; Done and Cancelled never listed), never by a Dataview-style
+//! "not completed" test, which would let a cancelled `[-]` task through.
+
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+    sync::LazyLock,
+};
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::native::{
+    agent_tags,
+    capture::list_item_body,
+    env as bob_env,
+    note_stamp::{classify_note_text, strip_note_stamp, NoteLead},
+    note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
+    projects::{
+        frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
+        frontmatter_is_project, frontmatter_is_record, frontmatter_value,
+        parse_frontmatter, project_name_aliases, trim_yaml_scalar,
+        wikilink_path_target,
+    },
+    task_anatomy::{self, AnatomyRole, AnatomyRow},
+    task_reqs::{self, ReqNode},
+    task_status_hooks::{self, TaskStatusType},
+    vault_cache::{self, CacheError},
+    vault_links::{LinkResolution, NoteIndex},
+};
+
+/// Length of the hex block digest. The dispatch loop keys requests as
+/// `bob:req:<digest>`, so the digest is wider than a line ref's 8 hex.
+pub(crate) const DIGEST_LEN: usize = 12;
+
+/// Longest `parent` chain walked before the walk stops (cycle guard).
+const MAX_CHAIN_DEPTH: usize = 16;
+
+/// Title reported when stripping tags and links leaves nothing.
+const UNTITLED: &str = "(untitled)";
+
+const FACTS_NAMESPACE: &str = "agent_requests";
+const FACTS_SCHEMA: u32 = 1;
+const FACTS_INPUT: &[u8] = b"agent-requests-v1";
+
+const IMAGE_EXTENSIONS: &[&str] = &[
+    "apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "tif",
+    "tiff", "webp",
+];
+
+static PAREN_FIELD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\([A-Za-z][A-Za-z0-9_-]*::\s*[^)]*\)")
+        .expect("valid paren field regex")
+});
+static REPEAT_FIELD_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\[(]repeat::\s*[^\])]*\S[^\])]*[\])]")
+        .expect("valid repeat field regex")
+});
+static LADDER_PRIORITY_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"[\[(]priority::\s*(?:high|medium|low|lowest)\s*[\])]")
+        .expect("valid priority field regex")
+});
+static MARKDOWN_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"!\[[^\]]*\]\(\s*<?([^)>\s]+)>?(?:\s+[^)]*)?\)")
+        .expect("valid markdown image regex")
+});
+
+// ------------------------------------------------------------------ model
+
+/// One request record (`schema_version: 1`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Request {
+    /// The stable task key: `path#^block-id`, or `path@hex8[~N]` for a task
+    /// without a block ID.
+    pub(crate) locator: String,
+    pub(crate) block_id: Option<String>,
+    /// Vault-relative path of the note the task line lives in.
+    pub(crate) residence: String,
+    /// One-based line of the task in its residence note.
+    pub(crate) line: usize,
+    /// Digest of the task line plus its child subtree ([`block_digest`]).
+    pub(crate) digest: String,
+    pub(crate) lane: &'static str,
+    pub(crate) status_symbol: String,
+    /// Why a Blocked task is held; null on every other lane.
+    pub(crate) blocked_reason: Option<&'static str>,
+    /// The lane allows dispatch: Ready, Next, or In Progress.
+    pub(crate) eligible: bool,
+    /// The request mode of the first family tag on the line, or null.
+    pub(crate) mode: Option<&'static str>,
+    pub(crate) parent_chain: Vec<ChainEntry>,
+    pub(crate) snapshot: Snapshot,
+    pub(crate) flags: Flags,
+    pub(crate) agent_links: Vec<AgentLink>,
+}
+
+/// One note on the walk from the residence note up its `parent` links.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ChainEntry {
+    pub(crate) stem: String,
+    pub(crate) path: String,
+    pub(crate) kind: &'static str,
+    pub(crate) project_name_aliases: Vec<String>,
+    pub(crate) sase_project: Option<String>,
+}
+
+/// The quoted task data a launch prompt may show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct Snapshot {
+    pub(crate) title: String,
+    pub(crate) reqs: Vec<SnapshotReq>,
+    pub(crate) notes: Vec<SnapshotNote>,
+    pub(crate) images: Vec<String>,
+}
+
+/// One numbered requirement.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SnapshotReq {
+    /// One-based position among the task's requirements, document order.
+    pub(crate) n: usize,
+    /// Sibling-ordinal path (`2.1`).
+    pub(crate) path: String,
+    pub(crate) depth: usize,
+    pub(crate) state: &'static str,
+    pub(crate) text: String,
+}
+
+/// One note bullet owned by the task.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SnapshotNote {
+    /// The `YYYY-MM-DD HH:MM` lead, when the note carries a canonical stamp.
+    pub(crate) stamp: Option<String>,
+    /// The agent that signed the stamp, if any.
+    pub(crate) signer: Option<String>,
+    pub(crate) depth: usize,
+    pub(crate) text: String,
+}
+
+/// Facts that make a request a poor fit for unattended dispatch.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub(crate) struct Flags {
+    /// The task is a Gmail Task: its line or a direct wire bullet links a
+    /// saved mail note.
+    pub(crate) gmail: bool,
+    /// The line carries a `repeat` recurrence field.
+    pub(crate) recurring: bool,
+    /// The line is a project's `^prj` task.
+    pub(crate) prj_line: bool,
+}
+
+/// One `[[<agents.folder>/…]]` link on the task line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct AgentLink {
+    pub(crate) target: String,
+    pub(crate) stem: String,
+    pub(crate) alias: Option<String>,
+}
+
+/// Every request in the vault plus scan warnings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RequestScan {
+    pub(crate) requests: Vec<Request>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// A refused `--task` locator or an unreadable vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RequestError {
+    pub(crate) code: &'static str,
+    pub(crate) message: String,
+    pub(crate) exit_code: i32,
+}
+
+impl RequestError {
+    fn refused(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+            exit_code: 2,
+        }
+    }
+
+    fn io(message: impl Into<String>) -> Self {
+        Self {
+            code: "io_error",
+            message: message.into(),
+            exit_code: 1,
+        }
+    }
+}
+
+// ------------------------------------------------------------------- lanes
+
+/// A task's lane, read from its checkbox symbol first so a vault without a
+/// Tasks status registry still reads Bob's lanes correctly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Lane {
+    Ready,
+    Next,
+    InProgress,
+    Blocked,
+    Done,
+    Cancelled,
+    Other { closed: bool },
+}
+
+impl Lane {
+    pub(crate) fn of(symbol: char, status_type: TaskStatusType) -> Self {
+        match symbol {
+            ' ' => Self::Ready,
+            '*' => Self::Next,
+            '/' => Self::InProgress,
+            '?' => Self::Blocked,
+            'x' | 'X' => Self::Done,
+            '-' => Self::Cancelled,
+            _ => match status_type {
+                TaskStatusType::Done => Self::Done,
+                TaskStatusType::Cancelled => Self::Cancelled,
+                other => Self::Other {
+                    closed: !other.is_open(),
+                },
+            },
+        }
+    }
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ready",
+            Self::Next => "next",
+            Self::InProgress => "in_progress",
+            Self::Blocked => "blocked",
+            Self::Done => "done",
+            Self::Cancelled => "cancelled",
+            Self::Other { .. } => "other",
+        }
+    }
+
+    /// Done, Cancelled, or another terminal status.
+    pub(crate) fn is_closed(self) -> bool {
+        matches!(
+            self,
+            Self::Done | Self::Cancelled | Self::Other { closed: true }
+        )
+    }
+
+    pub(crate) fn is_eligible(self) -> bool {
+        matches!(self, Self::Ready | Self::Next | Self::InProgress)
+    }
+}
+
+/// Lane of a scanned task.
+fn task_lane(task: &NoteTask) -> Lane {
+    Lane::of(task.status_symbol, task.status_type)
+}
+
+// -------------------------------------------------------------- digest
+
+/// Digest of the task line plus its whole child subtree: SHA-256 over the
+/// block's lines with trailing whitespace and line endings dropped, joined
+/// by `\n`, as the first [`DIGEST_LEN`] hex digits. Like
+/// [`note_tasks::line_digest`] it ignores trailing whitespace; any other edit
+/// inside the block changes it, and edits outside the block never do.
+pub(crate) fn block_digest(contents: &str, task: &NoteTask) -> String {
+    let mut hasher = Sha256::new();
+    for (index, line) in block_lines(contents, task).into_iter().enumerate() {
+        if index > 0 {
+            hasher.update(b"\n");
+        }
+        hasher.update(line.trim_end().as_bytes());
+    }
+    hex::encode(hasher.finalize())[..DIGEST_LEN].to_string()
+}
+
+/// The task line and every line of its block, in order, trailing blank
+/// lines dropped.
+fn block_lines<'a>(contents: &'a str, task: &NoteTask) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (index, segment) in contents.split_inclusive('\n').enumerate() {
+        if index > task.line_index && start >= task.block_end {
+            break;
+        }
+        if index >= task.line_index {
+            let text = segment.strip_suffix('\n').unwrap_or(segment);
+            lines.push(text.strip_suffix('\r').unwrap_or(text));
+        }
+        start += segment.len();
+    }
+    while lines.len() > 1
+        && lines.last().is_some_and(|line| line.trim().is_empty())
+    {
+        lines.pop();
+    }
+    lines
+}
+
+// ------------------------------------------------------------- the scan
+
+/// Cached per-note facts: whether the note holds a live tagged task, and
+/// every Tasks `[id::]` on it with whether that task is open (for
+/// Blocked-reason prerequisite lookups).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct NoteFacts {
+    tagged: bool,
+    ids: Vec<(String, bool)>,
+}
+
+/// Vault-wide inputs shared by every record.
+struct Vault<'a> {
+    root: &'a Path,
+    settings: &'a NoteTaskSettings,
+    agents_folder: &'a str,
+    note_index: NoteIndex,
+    today: chrono::NaiveDate,
+    /// Tasks id → whether any task with that id is open. Built lazily.
+    ids: Option<HashMap<String, bool>>,
+    /// Vault-relative path → parsed chain entry plus its parent target.
+    chain_cache: HashMap<PathBuf, Option<(ChainEntry, Option<String>)>>,
+    /// Lower-case image basename → unique vault-relative path. Built lazily.
+    image_index: Option<HashMap<String, Option<String>>>,
+    warnings: Vec<String>,
+}
+
+/// Inventory of live notes: the same walk reconcile uses for task lines
+/// (hidden, excluded, archive, and album-track folders skipped).
+fn live_notes(root: &Path) -> Result<Vec<PathBuf>, RequestError> {
+    if !root.is_dir() {
+        return Err(RequestError::refused(
+            "vault_missing",
+            format!("vault directory does not exist: {}", root.display()),
+        ));
+    }
+    let mut paths =
+        task_status_hooks::markdown_files(root).map_err(|error| {
+            RequestError::io(format!("scan vault {}: {error}", root.display()))
+        })?;
+    paths.sort();
+    Ok(paths)
+}
+
+fn relative_of(root: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(root).unwrap_or(path).to_path_buf()
+}
+
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| component.as_os_str().to_str())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+impl<'a> Vault<'a> {
+    fn new(
+        root: &'a Path,
+        settings: &'a NoteTaskSettings,
+        agents_folder: &'a str,
+        paths: &[PathBuf],
+    ) -> Self {
+        Self {
+            root,
+            settings,
+            agents_folder,
+            note_index: NoteIndex::from_paths(
+                paths.iter().map(|path| relative_of(root, path)),
+            ),
+            today: bob_env::current_datetime().date(),
+            ids: None,
+            chain_cache: HashMap::new(),
+            image_index: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    /// Load the cached facts namespace over `paths`, reporting unreadable
+    /// notes as warnings.
+    fn load_facts(&mut self, paths: &[PathBuf]) -> BTreeMap<String, NoteFacts> {
+        let mut fingerprint = FACTS_INPUT.to_vec();
+        fingerprint
+            .extend_from_slice(format!("{:?}", self.settings).as_bytes());
+        let settings = self.settings;
+        let loaded = vault_cache::load_namespace_lenient(
+            self.root,
+            paths,
+            FACTS_NAMESPACE,
+            FACTS_SCHEMA,
+            &fingerprint,
+            |path, _relative, bytes| {
+                let contents = std::str::from_utf8(bytes).map_err(|error| {
+                    CacheError::new(
+                        path,
+                        io::Error::new(io::ErrorKind::InvalidData, error),
+                    )
+                })?;
+                Ok(vec![note_facts(contents, settings)])
+            },
+        );
+        let (facts, errors) = match loaded {
+            Ok(loaded) => loaded,
+            Err(error) => (BTreeMap::new(), vec![error]),
+        };
+        for error in errors {
+            let relative = slash_path(&relative_of(self.root, &error.path));
+            self.warnings.push(format!("{relative}: {}", error.error));
+        }
+        let mut ids = HashMap::<String, bool>::new();
+        let facts: BTreeMap<String, NoteFacts> = facts
+            .into_iter()
+            .filter_map(|(path, mut list)| list.pop().map(|fact| (path, fact)))
+            .collect();
+        for fact in facts.values() {
+            for (id, open) in &fact.ids {
+                *ids.entry(id.clone()).or_default() |= *open;
+            }
+        }
+        self.ids = Some(ids);
+        facts
+    }
+}
+
+fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
+    let tagged = contains_ascii_ci(contents, "#agent") && {
+        let lines = note_lines(contents);
+        note_tasks::scan(contents, settings)
+            .tasks()
+            .iter()
+            .any(|task| is_request(&lines, task))
+    };
+    let ids = if contents.contains("id::") {
+        task_status_hooks::parse_tasks(contents, settings)
+            .into_iter()
+            .filter_map(|task| {
+                let open = !Lane::of(task.status, task.status_type).is_closed();
+                task.task_id.map(|id| (id, open))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    NoteFacts { tagged, ids }
+}
+
+fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let needle = needle.as_bytes();
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|window| window.eq_ignore_ascii_case(needle))
+}
+
+/// A live (not closed) task whose own line carries a family tag.
+fn is_request(lines: &[&str], task: &NoteTask) -> bool {
+    !task_lane(task).is_closed()
+        && lines
+            .get(task.line_index)
+            .is_some_and(|line| !agent_tags::line_tags(line).is_empty())
+}
+
+/// Logical lines (line endings dropped), indexed like `note_tasks::scan`.
+fn note_lines(contents: &str) -> Vec<&str> {
+    contents
+        .split_inclusive('\n')
+        .map(|segment| {
+            let text = segment.strip_suffix('\n').unwrap_or(segment);
+            text.strip_suffix('\r').unwrap_or(text)
+        })
+        .collect()
+}
+
+/// Scan the vault at `root` for every live tagged task.
+pub(crate) fn scan_requests(
+    root: &Path,
+    agents_folder: &str,
+) -> Result<RequestScan, RequestError> {
+    let settings = note_tasks::read_settings(root);
+    let paths = live_notes(root)?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let facts = vault.load_facts(&paths);
+    let mut requests = Vec::new();
+    for (relative, fact) in &facts {
+        if !fact.tagged {
+            continue;
+        }
+        let relative = PathBuf::from(relative);
+        let contents = match fs::read_to_string(root.join(&relative)) {
+            Ok(contents) => contents,
+            Err(error) => {
+                vault
+                    .warnings
+                    .push(format!("{}: {error}", slash_path(&relative)));
+                continue;
+            }
+        };
+        let note = NoteView::new(&contents, &settings);
+        for task in note.scan.tasks() {
+            if is_request(&note.lines, task) {
+                requests.push(vault.record(&relative, &note, task));
+            }
+        }
+    }
+    requests.sort_by(|left, right| {
+        left.residence
+            .cmp(&right.residence)
+            .then(left.line.cmp(&right.line))
+    });
+    Ok(RequestScan {
+        requests,
+        warnings: vault.warnings,
+    })
+}
+
+/// The record for exactly one task named by `locator`, tagged or not.
+pub(crate) fn request_for_task(
+    root: &Path,
+    agents_folder: &str,
+    locator: &str,
+) -> Result<(Request, Vec<String>), RequestError> {
+    let parsed = ParsedLocator::parse(locator)?;
+    let settings = note_tasks::read_settings(root);
+    let paths = live_notes(root)?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let relative = match vault.note_index.resolve_detailed(None, parsed.note())
+    {
+        LinkResolution::Found(path) => path,
+        LinkResolution::Ambiguous => {
+            return Err(RequestError::refused(
+                "ambiguous_note",
+                format!(
+                    "`{}` matches more than one note; give its vault-relative path",
+                    parsed.note()
+                ),
+            ));
+        }
+        LinkResolution::Missing => {
+            return Err(RequestError::refused(
+                "task_not_found",
+                format!("no live note matches `{}`", parsed.note()),
+            ));
+        }
+    };
+    let contents =
+        fs::read_to_string(root.join(&relative)).map_err(|error| {
+            RequestError::io(format!("read {}: {error}", slash_path(&relative)))
+        })?;
+    let note = NoteView::new(&contents, &settings);
+    let task = parsed.find(&relative, &note, &settings)?;
+    if task_lane(task) == Lane::Blocked
+        && !blocked_inputs(note.line(task.line_index), task)
+            .0
+            .is_empty()
+    {
+        vault.load_facts(&paths);
+    }
+    let record = vault.record(&relative, &note, task);
+    Ok((record, vault.warnings))
+}
+
+// ------------------------------------------------------------- locators
+
+/// A `--task` locator: `note:block-id`, `[[note#^block-id]]`,
+/// `path#^block-id`, or an id-less `path@hex8[~N]` stable key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ParsedLocator {
+    Block { note: String, block_id: String },
+    Keyed { note: String, key: String },
+}
+
+impl ParsedLocator {
+    fn parse(value: &str) -> Result<Self, RequestError> {
+        let value = value.trim();
+        let invalid = || {
+            RequestError::refused(
+                "invalid_locator",
+                format!(
+                    "`{value}` is not a task locator; use note:block-id, \
+                     [[note#^block-id]], or a stable key (path#^id or path@hex8)"
+                ),
+            )
+        };
+        let block = |note: &str, id: &str| {
+            let note = note.trim();
+            let id = id.trim();
+            if note.is_empty()
+                || id.is_empty()
+                || id.chars().any(char::is_whitespace)
+                || id.contains(['#', '^', '[', ']', '|'])
+            {
+                None
+            } else {
+                Some(Self::Block {
+                    note: note.to_string(),
+                    block_id: id.to_string(),
+                })
+            }
+        };
+        if let Some(inner) = value
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+        {
+            let inner = inner.split('|').next().unwrap_or(inner);
+            let (note, id) = inner.split_once("#^").ok_or_else(invalid)?;
+            return block(note, id).ok_or_else(invalid);
+        }
+        if let Some((note, id)) = value.rsplit_once("#^") {
+            return block(note, id).ok_or_else(invalid);
+        }
+        if let Some((note, key)) = value.rsplit_once('@')
+            && is_digest_key(key)
+            && !note.trim().is_empty()
+        {
+            return Ok(Self::Keyed {
+                note: note.trim().to_string(),
+                key: key.to_string(),
+            });
+        }
+        let (note, id) = value.rsplit_once(':').ok_or_else(invalid)?;
+        block(note, id.strip_prefix('^').unwrap_or(id)).ok_or_else(invalid)
+    }
+
+    fn note(&self) -> &str {
+        match self {
+            Self::Block { note, .. } | Self::Keyed { note, .. } => note,
+        }
+    }
+
+    fn find<'n>(
+        &self,
+        relative: &Path,
+        note: &'n NoteView<'_>,
+        settings: &NoteTaskSettings,
+    ) -> Result<&'n NoteTask, RequestError> {
+        let path = slash_path(relative);
+        match self {
+            Self::Block { block_id, .. } => match note.scan.by_block_id(block_id) {
+                note_tasks::BlockIdLookup::Found(task) => Ok(task),
+                note_tasks::BlockIdLookup::NotATask { line_index, excerpt } => {
+                    Err(RequestError::refused(
+                        "not_a_task",
+                        format!(
+                            "^{block_id} in {path} is not a task (line {}: {excerpt})",
+                            line_index + 1
+                        ),
+                    ))
+                }
+                note_tasks::BlockIdLookup::Duplicate(count) => {
+                    Err(RequestError::refused(
+                        "ambiguous_task",
+                        format!(
+                            "block ID ^{block_id} appears {count} times in {path}; make it unique"
+                        ),
+                    ))
+                }
+                note_tasks::BlockIdLookup::Missing => Err(RequestError::refused(
+                    "task_not_found",
+                    format!("no task with block ID ^{block_id} in {path}"),
+                )),
+            },
+            Self::Keyed { key, .. } => {
+                let wanted = format!("{path}@{key}");
+                let found = note
+                    .scan
+                    .tasks()
+                    .iter()
+                    .filter(|task| task.block_id.is_none())
+                    .find(|task| {
+                        stable_key(relative, &note.scan, task, settings) == wanted
+                    });
+                found.ok_or_else(|| {
+                    RequestError::refused(
+                        "task_not_found",
+                        format!(
+                            "no task in {path} has stable key @{key}; the line \
+                             changed since the key was read"
+                        ),
+                    )
+                })
+            }
+        }
+    }
+}
+
+fn is_digest_key(key: &str) -> bool {
+    let (hex, ordinal) = match key.split_once('~') {
+        Some((hex, ordinal)) => (hex, Some(ordinal)),
+        None => (key, None),
+    };
+    hex.len() == 8
+        && hex
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        && ordinal.is_none_or(|ordinal| {
+            !ordinal.is_empty()
+                && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+/// The stable task key Bob's other readers use for this task.
+fn stable_key(
+    relative: &Path,
+    scan: &NoteTaskScan,
+    task: &NoteTask,
+    settings: &NoteTaskSettings,
+) -> String {
+    let ordinal = if task.block_id.is_some() {
+        1
+    } else {
+        let mut ordinal = 0;
+        for other in scan.tasks() {
+            if other.block_id.is_none() && other.description == task.description
+            {
+                ordinal += 1;
+            }
+            if other.line_index == task.line_index {
+                break;
+            }
+        }
+        ordinal.max(1)
+    };
+    note_tasks::stable_task_key(
+        relative,
+        task.block_id.as_deref(),
+        &task.description,
+        &settings.global_filter,
+        ordinal,
+    )
+}
+
+// --------------------------------------------------------------- records
+
+/// One note's text plus the parsed structures every record in it shares.
+struct NoteView<'c> {
+    contents: &'c str,
+    lines: Vec<&'c str>,
+    scan: NoteTaskScan,
+    anatomy: Vec<AnatomyRow>,
+    reqs: Vec<ReqNode>,
+}
+
+impl<'c> NoteView<'c> {
+    fn new(contents: &'c str, settings: &NoteTaskSettings) -> Self {
+        Self {
+            contents,
+            lines: note_lines(contents),
+            scan: note_tasks::scan(contents, settings),
+            anatomy: task_anatomy::task_anatomy(
+                contents,
+                &settings.global_filter,
+                &settings.gmail_folder,
+            ),
+            reqs: task_reqs::note_req_forest(contents, settings),
+        }
+    }
+
+    fn line(&self, index: usize) -> &'c str {
+        self.lines.get(index).copied().unwrap_or("")
+    }
+}
+
+impl Vault<'_> {
+    fn record(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        task: &NoteTask,
+    ) -> Request {
+        let line = note.line(task.line_index);
+        let lane = task_lane(task);
+        let owned: Vec<&AnatomyRow> = note
+            .anatomy
+            .iter()
+            .filter(|row| row.owner_line == task.line_index)
+            .collect();
+        let links = line_links(line);
+        let agent_prefix = format!("{}/", self.agents_folder);
+        let gmail_prefix = format!("{}/", self.settings.gmail_folder);
+        let agent_links = links
+            .iter()
+            .filter(|link| {
+                !link.embed && link.target.starts_with(&agent_prefix)
+            })
+            .map(|link| AgentLink {
+                target: link.target.clone(),
+                stem: link
+                    .target
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&link.target)
+                    .trim_end_matches(".md")
+                    .to_string(),
+                alias: link.alias.clone(),
+            })
+            .collect();
+        let gmail = (!self.settings.gmail_folder.is_empty()
+            && links.iter().any(|link| {
+                !link.embed && link.target.starts_with(&gmail_prefix)
+            }))
+            || owned
+                .iter()
+                .any(|row| row.role == AnatomyRole::Wire && row.depth == 1);
+        let flags = Flags {
+            gmail,
+            recurring: REPEAT_FIELD_RE.is_match(line),
+            prj_line: task.block_id.as_deref() == Some("prj"),
+        };
+        let blocked_reason =
+            (lane == Lane::Blocked).then(|| self.blocked_reason(task, line));
+        Request {
+            locator: stable_key(relative, &note.scan, task, self.settings),
+            block_id: task.block_id.clone(),
+            residence: slash_path(relative),
+            line: task.line_index + 1,
+            digest: block_digest(note.contents, task),
+            lane: lane.as_str(),
+            status_symbol: task.status_symbol.to_string(),
+            blocked_reason,
+            eligible: lane.is_eligible(),
+            mode: agent_tags::line_tags(line).first().map(|tag| tag.mode),
+            parent_chain: self.parent_chain(relative, note.contents),
+            snapshot: Snapshot {
+                title: snapshot_title(&task.description, &agent_prefix),
+                reqs: snapshot_reqs(note, task),
+                notes: snapshot_notes(note, &owned),
+                images: self.snapshot_images(note, line, &owned),
+            },
+            flags,
+            agent_links,
+        }
+    }
+
+    /// The blocked-marks reason key (`docs/blocked-marks.md`), in winner
+    /// order `dep`, `prj`, `awaiting`, then a date hold (`repeat`,
+    /// `priority`, `date`); `stale` when every input is known and none
+    /// holds; `unknown` when a prerequisite id resolves to no task.
+    fn blocked_reason(&mut self, task: &NoteTask, line: &str) -> &'static str {
+        let (depends_on, scheduled) = blocked_inputs(line, task);
+        let mut dependency_unknown = false;
+        if !depends_on.is_empty() {
+            let ids = self.ids.get_or_insert_with(HashMap::new);
+            let mut open = false;
+            for id in &depends_on {
+                match ids.get(id) {
+                    Some(true) => open = true,
+                    Some(false) => {}
+                    None => dependency_unknown = true,
+                }
+            }
+            if open {
+                return "dep";
+            }
+        }
+        if dependency_unknown {
+            return "unknown";
+        }
+        if has_exact_tag(line, "#prj_is_blocked") {
+            return "prj";
+        }
+        let future = scheduled.is_some_and(|date| date > self.today);
+        if !future {
+            return "stale";
+        }
+        if has_exact_tag(line, "#awaiting_reply") {
+            "awaiting"
+        } else if REPEAT_FIELD_RE.is_match(line) {
+            "repeat"
+        } else if LADDER_PRIORITY_RE.is_match(line) {
+            "priority"
+        } else {
+            "date"
+        }
+    }
+
+    fn parent_chain(
+        &mut self,
+        residence: &Path,
+        contents: &str,
+    ) -> Vec<ChainEntry> {
+        let mut chain = Vec::new();
+        let mut seen = HashSet::new();
+        let mut current = residence.to_path_buf();
+        let mut text = Some(contents.to_string());
+        while chain.len() < MAX_CHAIN_DEPTH && seen.insert(current.clone()) {
+            let Some((entry, parent)) = self.chain_entry(&current, text.take())
+            else {
+                break;
+            };
+            chain.push(entry);
+            let Some(target) = parent else {
+                break;
+            };
+            match self.note_index.resolve_detailed(Some(&current), &target) {
+                LinkResolution::Found(path) => current = path,
+                LinkResolution::Ambiguous => {
+                    self.warnings.push(format!(
+                        "{}: parent [[{target}]] matches more than one note; \
+                         parent_chain stops here",
+                        slash_path(&current)
+                    ));
+                    break;
+                }
+                LinkResolution::Missing => {
+                    self.warnings.push(format!(
+                        "{}: parent [[{target}]] matches no live note; \
+                         parent_chain stops here",
+                        slash_path(&current)
+                    ));
+                    break;
+                }
+            }
+        }
+        chain
+    }
+
+    fn chain_entry(
+        &mut self,
+        relative: &Path,
+        contents: Option<String>,
+    ) -> Option<(ChainEntry, Option<String>)> {
+        if let Some(cached) = self.chain_cache.get(relative) {
+            return cached.clone();
+        }
+        let contents = contents
+            .or_else(|| fs::read_to_string(self.root.join(relative)).ok());
+        let entry =
+            contents.map(|contents| chain_entry_of(relative, &contents));
+        self.chain_cache
+            .insert(relative.to_path_buf(), entry.clone());
+        entry
+    }
+
+    fn snapshot_images(
+        &mut self,
+        note: &NoteView<'_>,
+        line: &str,
+        owned: &[&AnatomyRow],
+    ) -> Vec<String> {
+        let mut images = Vec::new();
+        let rows = owned
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row.role,
+                    AnatomyRole::Note
+                        | AnatomyRole::Req
+                        | AnatomyRole::Checklist
+                )
+            })
+            .map(|row| note.line(row.line_index));
+        for text in std::iter::once(line).chain(rows) {
+            for target in image_targets(text) {
+                let resolved = self.resolve_image(&target);
+                if !images.contains(&resolved) {
+                    images.push(resolved);
+                }
+            }
+        }
+        images
+    }
+
+    /// A vault-relative image path: the target as written when it exists,
+    /// else the unique vault file with that basename, else as written.
+    fn resolve_image(&mut self, target: &str) -> String {
+        let cleaned = target.trim_start_matches("./").trim_start_matches('/');
+        if cleaned.contains('/') || self.root.join(cleaned).is_file() {
+            return cleaned.to_string();
+        }
+        let root = self.root;
+        let index = self.image_index.get_or_insert_with(|| image_index(root));
+        match index.get(&cleaned.to_lowercase()) {
+            Some(Some(path)) => path.clone(),
+            _ => cleaned.to_string(),
+        }
+    }
+}
+
+/// The task line's `dependsOn` ids and `scheduled` date, read the way
+/// reconcile reads them.
+fn blocked_inputs(
+    line: &str,
+    task: &NoteTask,
+) -> (Vec<String>, Option<chrono::NaiveDate>) {
+    let body = list_item_body(line)
+        .and_then(|rest| rest.split_once("] ").map(|(_, body)| body))
+        .unwrap_or(line);
+    let metadata =
+        task_status_hooks::task_metadata(body, task.block_id.as_deref());
+    (metadata.depends_on, metadata.scheduled)
+}
+
+fn has_exact_tag(line: &str, tag: &str) -> bool {
+    line.split_whitespace().any(|token| token == tag)
+}
+
+fn chain_entry_of(
+    relative: &Path,
+    contents: &str,
+) -> (ChainEntry, Option<String>) {
+    let stem = relative
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or_default()
+        .to_string();
+    let frontmatter = parse_frontmatter(contents);
+    let (kind, aliases, sase_project, parent) = match frontmatter.as_ref() {
+        Some(frontmatter) => {
+            let kind = if frontmatter_is_album(frontmatter) {
+                "album"
+            } else if frontmatter_is_project(frontmatter) {
+                "project"
+            } else if frontmatter_is_area(frontmatter) {
+                "area"
+            } else if frontmatter_is_notebook(frontmatter) {
+                "notebook"
+            } else if frontmatter_is_record(frontmatter) {
+                "record"
+            } else {
+                "note"
+            };
+            let sase_project = frontmatter_value(frontmatter, "sase_project")
+                .map(trim_yaml_scalar)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string);
+            let parent = frontmatter_value(frontmatter, "parent")
+                .and_then(wikilink_path_target);
+            (
+                kind,
+                project_name_aliases(frontmatter).0,
+                sase_project,
+                parent,
+            )
+        }
+        None => ("note", Vec::new(), None, None),
+    };
+    (
+        ChainEntry {
+            stem,
+            path: slash_path(relative),
+            kind,
+            project_name_aliases: aliases,
+            sase_project,
+        },
+        parent,
+    )
+}
+
+// -------------------------------------------------------------- snapshot
+
+/// The task's title: the cleaned description with agent links, paren
+/// fields, and every tag removed.
+pub(crate) fn snapshot_title(description: &str, agent_prefix: &str) -> String {
+    let without_links = strip_links_with_prefix(description, agent_prefix);
+    let without_fields = PAREN_FIELD_RE.replace_all(&without_links, " ");
+    let title = without_fields
+        .split_whitespace()
+        .filter(|token| !is_tag_token(token))
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.is_empty() {
+        UNTITLED.to_string()
+    } else {
+        title
+    }
+}
+
+/// An Obsidian tag token: `#` then tag characters, at least one of them
+/// not a digit.
+fn is_tag_token(token: &str) -> bool {
+    let Some(rest) = token.strip_prefix('#') else {
+        return false;
+    };
+    !rest.is_empty()
+        && rest
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || matches!(ch, '_' | '-' | '/'))
+        && rest.chars().any(|ch| !ch.is_ascii_digit())
+}
+
+fn strip_links_with_prefix(text: &str, prefix: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("[[") {
+        let Some(close) = rest[open + 2..].find("]]") else {
+            break;
+        };
+        let inner = &rest[open + 2..open + 2 + close];
+        let embed = open > 0 && rest[..open].ends_with('!');
+        if !embed && link_target(inner).starts_with(prefix) {
+            out.push_str(&rest[..open]);
+        } else {
+            out.push_str(&rest[..open + 2 + close + 2]);
+        }
+        rest = &rest[open + 2 + close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn snapshot_reqs(note: &NoteView<'_>, task: &NoteTask) -> Vec<SnapshotReq> {
+    note.reqs
+        .iter()
+        .filter(|node| node.owner_line == task.line_index)
+        .enumerate()
+        .map(|(index, node)| SnapshotReq {
+            n: index + 1,
+            path: task_reqs::req_path(node),
+            depth: node.depth,
+            state: node.state.name(),
+            text: node.text.clone(),
+        })
+        .collect()
+}
+
+fn snapshot_notes(
+    note: &NoteView<'_>,
+    owned: &[&AnatomyRow],
+) -> Vec<SnapshotNote> {
+    owned
+        .iter()
+        .filter(|row| row.role == AnatomyRole::Note)
+        .filter_map(|row| {
+            let body = list_item_body(note.line(row.line_index))?.trim();
+            let (stamp, signer) = match classify_note_text(body) {
+                Some(NoteLead::Canonical { signer }) => {
+                    (body.get(1..17).map(str::to_string), signer)
+                }
+                _ => (None, None),
+            };
+            Some(SnapshotNote {
+                stamp,
+                signer,
+                depth: row.depth,
+                text: strip_note_stamp(body).trim().to_string(),
+            })
+        })
+        .collect()
+}
+
+// ------------------------------------------------------------------ links
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LineLink {
+    target: String,
+    alias: Option<String>,
+    embed: bool,
+}
+
+/// Every `[[…]]` link on one line, code spans ignored.
+fn line_links(line: &str) -> Vec<LineLink> {
+    let masked = mask_code_spans(line);
+    let mut links = Vec::new();
+    let mut offset = 0;
+    while let Some(open) = masked[offset..].find("[[").map(|at| offset + at) {
+        let Some(close) = masked[open + 2..].find("]]").map(|at| open + 2 + at)
+        else {
+            break;
+        };
+        let inner = &line[open + 2..close];
+        let alias = inner
+            .split_once('|')
+            .map(|(_, alias)| alias.trim().to_string())
+            .filter(|alias| !alias.is_empty());
+        links.push(LineLink {
+            target: link_target(inner).to_string(),
+            alias,
+            embed: open > 0 && line[..open].ends_with('!'),
+        });
+        offset = close + 2;
+    }
+    links
+}
+
+/// The note path of a wikilink's inner text: before any `|` alias and
+/// `#` heading or block fragment.
+fn link_target(inner: &str) -> &str {
+    let before_alias = inner.split('|').next().unwrap_or(inner);
+    before_alias
+        .split('#')
+        .next()
+        .unwrap_or(before_alias)
+        .trim()
+}
+
+/// `line` with every inline code span blanked (same byte length).
+fn mask_code_spans(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut in_code = false;
+    for ch in line.chars() {
+        if ch == '`' {
+            in_code = !in_code;
+            out.push(ch);
+        } else if in_code {
+            out.extend(std::iter::repeat_n(' ', ch.len_utf8()));
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn is_image_path(target: &str) -> bool {
+    Path::new(target)
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| {
+            IMAGE_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_str())
+        })
+}
+
+/// Image embed targets on one line: `![[img.png|400]]` and local
+/// `![alt](img.png)`; remote URLs are skipped.
+fn image_targets(line: &str) -> Vec<String> {
+    let mut targets: Vec<String> = line_links(line)
+        .into_iter()
+        .filter(|link| link.embed && is_image_path(&link.target))
+        .map(|link| link.target)
+        .collect();
+    let masked = mask_code_spans(line);
+    for capture in MARKDOWN_IMAGE_RE.captures_iter(&masked) {
+        let Some(range) = capture.get(1).map(|found| found.range()) else {
+            continue;
+        };
+        let target = percent_decode(&line[range]);
+        if !target.contains("://") && is_image_path(&target) {
+            targets.push(target);
+        }
+    }
+    targets
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[index + 1..index + 3])
+            && let Ok(value) = u8::from_str_radix(hex, 16)
+        {
+            out.push(value);
+            index += 3;
+            continue;
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_string())
+}
+
+/// Lower-case basename → unique vault-relative image path (`None` when
+/// two files share the basename). Hidden and always-excluded folders are
+/// skipped.
+fn image_index(root: &Path) -> HashMap<String, Option<String>> {
+    let mut index = HashMap::<String, Option<String>>::new();
+    let paths = vault_cache::inventory(
+        root,
+        |name| {
+            !name.to_string_lossy().starts_with('.')
+                && !crate::native::is_always_excluded_note_directory_name(name)
+        },
+        |path| is_image_path(&path.to_string_lossy()),
+    )
+    .unwrap_or_default();
+    for path in paths {
+        let relative = slash_path(&relative_of(root, &path));
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        index
+            .entry(name.to_lowercase())
+            .and_modify(|slot| {
+                if slot.as_deref() != Some(relative.as_str()) {
+                    *slot = None;
+                }
+            })
+            .or_insert(Some(relative));
+    }
+    index
+}
