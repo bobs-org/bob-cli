@@ -57,6 +57,8 @@ ledger data or a missing Pomodoros section remains unavailable, rather than a sy
 NEW, ROTTEN, and CROWDED share one Review count rule: muted grey with `0 ✓` when the
 count is zero, red for every positive count, and `–` when unavailable. ROTTEN follows its
 displayed count even below the escalation threshold or after the upkeep budget is met.
+Daily `bob-plan` blocks show CROWDED right after READY only while it is red; zero and
+unavailable render nothing there, and the dash keeps its always-on chip.
 
 BLOCKED is informational and has no cap. Its count stays available for navigation and
 uses the same informational accent as PROJECTS and REFERENCES regardless of its size.
