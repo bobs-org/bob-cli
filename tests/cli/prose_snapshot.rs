@@ -920,6 +920,250 @@ fn a_queued_reading_copy_counts_as_made_and_is_not_printed_twice() {
     assert_eq!(report(&elsewhere)["reading"]["state"], "elsewhere");
 }
 
+/// `bob prose snapshot post ARGS -f json` that prints with the stub renderers
+/// and leaves the copy it makes waiting in the intake queue.
+fn queued_snapshot(fixture: &Fixture, args: &[&str]) -> Command {
+    let mut command = filing_snapshot(fixture, args);
+    command.env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0");
+    command
+}
+
+fn pending_states(fixture: &Fixture) -> Vec<Value> {
+    let history =
+        run(&mut prose(fixture, &["snapshots", "post", "-f", "json"]));
+    assert_success(&history);
+    report(&history)["notes"][0]["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|version| version["pending"].clone())
+        .collect()
+}
+
+#[test]
+fn a_second_same_day_version_never_replaces_the_first_ones_queued_copy() {
+    let fixture = reading_fixture(READING_NOTE);
+    let first = run(&mut queued_snapshot(&fixture, &["-w"]));
+    assert_success(&first);
+    assert_eq!(report(&first)["reading"]["state"], "queued");
+    let base = fixture.vault.join("xlib/notes/post_261213.pdf");
+    // The stub renderer prints the same bytes every time, so the file itself
+    // is compared: installing a copy always makes a new one.
+    let printed = || {
+        let metadata = fs::metadata(&base).expect("first queued copy");
+        (
+            std::os::unix::fs::MetadataExt::ino(&metadata),
+            fs::read(&base).unwrap(),
+        )
+    };
+    let first_copy = printed();
+
+    write_file(
+        &fixture.vault.join("post.md"),
+        &READING_NOTE.replace("One two three.", "Four five six."),
+    );
+    let second = run(&mut queued_snapshot(&fixture, &["-w"]));
+    assert_success(&second);
+    let second = report(&second);
+    assert_eq!(second["version"]["ordinal"], 2);
+    assert_eq!(second["reading"]["state"], "queued", "{second}");
+    assert_eq!(printed(), first_copy, "v1's copy was replaced");
+    let reread = fixture.vault.join("xlib/notes/post_261213__v2.pdf");
+    assert!(reread.is_file(), "v2 must take the next name");
+    let marker = bob_command()
+        .args(["highlights", "marker"])
+        .arg(&reread)
+        .arg("-b")
+        .arg(&fixture.vault)
+        .output()
+        .expect("read the second copy's marker");
+    assert_success(&marker);
+    assert!(
+        stdout(&marker).contains("- id: post_261213__v2\n"),
+        "{}",
+        stdout(&marker)
+    );
+    assert_eq!(pending_states(&fixture), ["queued", "queued"]);
+
+    // Retrying v1 finds its copy still waiting, so it prints nothing.
+    let retry = run(queued_snapshot(&fixture, &["-s", "v1", "-w"])
+        .env("BOB_PANDOC_COMMAND", "/missing/bob-test-pandoc"));
+    assert_success(&retry);
+    assert_eq!(report(&retry)["reading"]["state"], "queued");
+
+    // Another copy of the same text takes the name after that.
+    let again = run(&mut queued_snapshot(&fixture, &["-a", "-w"]));
+    assert_success(&again);
+    assert_eq!(report(&again)["reading"]["state"], "queued");
+    assert!(fixture
+        .vault
+        .join("xlib/notes/post_261213__v3.pdf")
+        .is_file());
+    assert_eq!(printed(), first_copy);
+}
+
+#[test]
+fn two_versions_printed_at_once_take_two_names() {
+    let fixture = reading_fixture(READING_NOTE);
+    let printing = fixture.temp.path().join("printing");
+    let go = fixture.temp.path().join("go");
+    // Both commands are built first: building one writes the stub renderers.
+    let mut first = queued_snapshot(&fixture, &["-w"]);
+    let mut second = queued_snapshot(&fixture, &["-w"]);
+    let slow = fixture.temp.path().join("slow-pandoc.sh");
+    write_executable(
+        &slow,
+        &format!(
+            "#!/bin/sh\n: > {printing}\nleft=1200\nwhile [ ! -e {go} ] && [ $left -gt 0 ]; do sleep 0.05; left=$((left-1)); done\nexec {pandoc} \"$@\"\n",
+            printing = shell_single_quote(path_str(&printing)),
+            go = shell_single_quote(path_str(&go)),
+            pandoc = shell_single_quote(path_str(
+                &fixture.temp.path().join("fake-snapshot-pandoc.sh")
+            )),
+        ),
+    );
+    let first = first
+        .env("BOB_PANDOC_COMMAND", &slow)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the first print");
+    wait_for(&printing);
+
+    // v1 has its name and is still rendering when v2 is kept and printed.
+    write_file(
+        &fixture.vault.join("post.md"),
+        &READING_NOTE.replace("One two three.", "Four five six."),
+    );
+    let second = second
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn the second print");
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    fs::write(&go, "").expect("let the first print finish");
+    let first = first.wait_with_output().expect("wait for the first");
+    let second = second.wait_with_output().expect("wait for the second");
+    assert_success(&first);
+    assert_success(&second);
+    assert_eq!(report(&first)["reading"]["state"], "queued");
+    assert_eq!(report(&second)["reading"]["state"], "queued");
+    assert!(fixture.vault.join("xlib/notes/post_261213.pdf").is_file());
+    assert!(fixture
+        .vault
+        .join("xlib/notes/post_261213__v2.pdf")
+        .is_file());
+    assert_eq!(pending_states(&fixture), ["queued", "queued"]);
+}
+
+#[test]
+fn queued_same_day_copies_file_as_one_family() {
+    let fixture = synced_reading_fixture(READING_NOTE);
+    let first = run(&mut queued_snapshot(&fixture, &["-w"]));
+    assert_success(&first);
+    write_file(
+        &fixture.vault.join("post.md"),
+        &READING_NOTE.replace("One two three.", "Four five six."),
+    );
+    let second = run(&mut queued_snapshot(&fixture, &["-w"]));
+    assert_success(&second);
+
+    let scan = run(bob_command()
+        .args(["ref", "scan", "-i"])
+        .env("BOB_DIR", &fixture.vault)
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC")
+        .env("XDG_STATE_HOME", fixture.temp.path().join("state")));
+    assert_success(&scan);
+    assert!(
+        stdout(&scan).contains("intake: filed 2 · queued 0"),
+        "{}",
+        format_output(&scan)
+    );
+    let reread =
+        fs::read_to_string(fixture.vault.join("ref/notes/post_261213__v2.md"))
+            .expect("the second copy is filed under its reserved name");
+    assert!(
+        reread.contains("earlier:\n  - \"[[ref/notes/post_261213|v1"),
+        "the second copy must name the first as its earlier reading:\n{reread}"
+    );
+    let history =
+        run(&mut prose(&fixture, &["snapshots", "post", "-f", "json"]));
+    assert_success(&history);
+    let readings = report(&history)["notes"][0]["versions"]
+        .as_array()
+        .expect("versions")
+        .iter()
+        .map(|version| version["readings"][0]["path"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        readings,
+        ["ref/notes/post_261213.md", "ref/notes/post_261213__v2.md"]
+    );
+}
+
+#[test]
+fn ref_create_force_names_the_queued_copy_it_replaces() {
+    let fixture = reading_fixture(READING_NOTE);
+    write_file(
+        &fixture.vault.join("other.md"),
+        "---\nparent: \"[[sase]]\"\n---\n\n# Other\n\nPlain words.\n",
+    );
+    let (pandoc, xelatex, pdf) =
+        write_snapshot_renderer_stubs(fixture.temp.path());
+    let create_with = |extra: &[&str]| {
+        run(bob_command()
+            .args(["ref", "create", "other", "-P", "sase", "-f"])
+            .args(extra)
+            .arg("-b")
+            .arg(&fixture.vault)
+            .env("BOB_DIR", &fixture.vault)
+            .env("BOB_NOW", NOW)
+            .env("TZ", "UTC")
+            .env("NO_COLOR", "1")
+            .env("BOB_PANDOC_COMMAND", &pandoc)
+            .env("BOB_XELATEX_COMMAND", &xelatex)
+            .env("FAKE_XELATEX_PDF", &pdf)
+            .env(
+                "FAKE_PANDOC_CAPTURE",
+                fixture.temp.path().join("projected.md"),
+            )
+            .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "0"))
+    };
+    let create = || create_with(&[]);
+    let queued = fixture.vault.join("xlib/notes/other_261213.pdf");
+    let first = create();
+    assert_success(&first);
+    assert!(queued.is_file(), "{}", format_output(&first));
+    assert!(
+        !stdout(&first).contains("replaced queued"),
+        "{}",
+        format_output(&first)
+    );
+
+    let preview = create_with(&["-d"]);
+    assert_success(&preview);
+    assert!(
+        stdout(&preview)
+            .contains(&format!("would replace queued {}\n", queued.display())),
+        "{}",
+        format_output(&preview)
+    );
+
+    let second = create();
+    assert_success(&second);
+    assert!(
+        stdout(&second)
+            .contains(&format!("replaced queued {}\n", queued.display())),
+        "{}",
+        format_output(&second)
+    );
+    assert!(!fixture
+        .vault
+        .join("xlib/notes/other_261213__v2.pdf")
+        .exists());
+}
+
 /// A `git` for the front of `PATH` that first does what another process could
 /// do right then: put `files` in the vault. Bob runs git after it reads the
 /// history and before it takes the reading lock.

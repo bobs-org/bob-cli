@@ -22,6 +22,10 @@ pub(super) struct TargetPlan {
     pub(super) workflow: TargetWorkflow,
     pub(super) stem: String,
     pub(super) renamed_from: Option<RenamedFrom>,
+    /// The target is a queued intake PDF of the same reference, and the
+    /// create replaces it (`-f`). Its output says so; snapshot prints never
+    /// replace one and take the next `<stem>__vN` instead.
+    pub(super) replaces_queued: bool,
 }
 
 /// The base stem plus the first occupant that forced a default-target
@@ -58,6 +62,20 @@ impl TargetPlan {
             renamed.occupant.display(),
             self.stem,
         ))
+    }
+
+    /// `replaced queued <path>` when this create replaces a waiting intake
+    /// PDF, `would replace queued <path>` in a dry run.
+    pub(super) fn replaced_queued_line(&self, dry_run: bool) -> Option<String> {
+        if !self.replaces_queued {
+            return None;
+        }
+        let verb = if dry_run {
+            "would replace queued"
+        } else {
+            "replaced queued"
+        };
+        Some(format!("{verb} {}", self.target.display()))
     }
 }
 
@@ -384,6 +402,7 @@ pub(super) fn plan_default_target(
                 workflow: workflow.clone(),
                 stem: candidate.clone(),
                 renamed_from: None,
+                replaces_queued: false,
             };
             // Free candidates pass trivially; keep the strict checks as
             // the single source of truth.
@@ -493,6 +512,7 @@ pub(super) fn plan_default_target(
         }
         // --force same-intake overwrite: the library/sidecar checks stay.
         refuse_target_collisions(&target, &sidecar, &workflow, force)?;
+        let replaces_queued = target.exists();
         if candidate == base {
             return Ok(TargetPlan {
                 target,
@@ -500,6 +520,7 @@ pub(super) fn plan_default_target(
                 workflow,
                 stem: candidate,
                 renamed_from: None,
+                replaces_queued,
             });
         }
         return Ok(TargetPlan {
@@ -511,6 +532,7 @@ pub(super) fn plan_default_target(
                 base_stem: base.clone(),
                 occupant,
             }),
+            replaces_queued,
         });
     }
     Err(CommandError::new(format!(
@@ -661,6 +683,7 @@ pub(super) fn plan_exact_output(
         workflow,
         stem,
         renamed_from: None,
+        replaces_queued: false,
     })
 }
 

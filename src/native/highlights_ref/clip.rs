@@ -781,6 +781,9 @@ pub(super) fn capture_article(
     } else if let Some(line) = plan.renamed_line() {
         println!("{line}");
     }
+    if let Some(line) = plan.replaced_queued_line(false) {
+        println!("{line}");
+    }
     println!("pdf: {}", plan.target.display());
     if let Some(audio) = report_audio {
         println!("audio: {} (from {})", audio.dest.display(), audio.origin);
@@ -1238,6 +1241,9 @@ fn print_dry_run(
             super::recapture::print_reread_audio_hint(preflight, false);
         }
     } else if let Some(line) = plan.renamed_line() {
+        println!("{line}");
+    }
+    if let Some(line) = plan.replaced_queued_line(true) {
         println!("{line}");
     }
     println!("pdf: {}", plan.target.display());

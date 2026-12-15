@@ -97,6 +97,9 @@ mod reading_plan;
 // The family-planning seam: read-only recapture classification and
 // allocation, consumed by the single-source and collection reread writers.
 pub(crate) mod recapture;
+// Same-day names for queued vault-note prints: replace or reserve, under
+// a per-stem lock from naming to install.
+mod queued_names;
 mod region;
 // Lock, precondition, scoped-git, and rollback helpers shared by rename
 // and the overwrite transaction.

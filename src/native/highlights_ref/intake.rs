@@ -1625,7 +1625,8 @@ fn xlib_relative(config: &Config, path: &Path) -> Result<PathBuf> {
 }
 
 /// Every queued item, sorted: each xlib PDF as one unit (its companions and
-/// same-stem audio ride along), then each xlib audio file whose library PDF
+/// same-stem audio ride along) in filing order (a `<base>__vN` reread after
+/// its lower readings), then each xlib audio file whose library PDF
 /// already exists. Audio without any PDF is not drainable and is skipped.
 /// Takes no locks.
 pub(super) fn enumerate_queue(config: &Config) -> Result<Vec<IntakeUnit>> {
@@ -1634,7 +1635,7 @@ pub(super) fn enumerate_queue(config: &Config) -> Result<Vec<IntakeUnit>> {
     }
     let mut pdfs = Vec::new();
     collect_pdf_paths_from_dir(&config.xlib_dir, &mut pdfs)?;
-    pdfs.sort();
+    pdfs.sort_by_cached_key(|path| super::birth::queue_order_key(path));
     let mut queued_stems = BTreeSet::new();
     let mut units = Vec::new();
     for source in pdfs {

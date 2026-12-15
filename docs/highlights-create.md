@@ -172,10 +172,22 @@ some extracted words.
 
 A second snapshot of the same note on the same day refuses with `already
 queued` (use `-f` to replace it) or `already captured` (`-f` rereads it as
-`<dated-root>__vN`). Pass `-N` for a deliberate second snapshot under a
-different name that day; a new-day snapshot is an ordinary dated create that
-needs no force. Older plain-Markdown renders of a note
-stay where they are when note snapshots are created.
+`<dated-root>__vN`). A `-f` that replaces the waiting PDF says so with
+`replaced queued <path>` (`would replace queued <path>` in a dry run). Pass
+`-N` for a deliberate second snapshot under a different name that day; a
+new-day snapshot is an ordinary dated create that needs no force. Older
+plain-Markdown renders of a note stay where they are when note snapshots are
+created.
+
+A reading copy printed by [`bob prose snapshot`](prose.md#snapshots) never
+replaces a queued PDF. While the day's first copy still waits in `xlib/`, the
+next one takes the next free `<dated-root>__vN`, as if the first were already
+filed, and stamps that name as its `id`. `bob ref scan` files the queue in
+reading order, so each `__vN` copy files after the one before it and lists it
+under `earlier:`. Choosing the name and installing the PDF happen under a
+per-name lock on this host, so two prints of one note at once take two
+names; a print that waits five minutes for another one fails with
+`name_busy`.
 
 Embedded PNG and JPEG images are copied into the private render scratch as-is
 when their long edge is at most 1600 pixels; larger images are downscaled with
@@ -1345,7 +1357,8 @@ hint: -f overwrite  replace ref/papers/attention_is_all_you_need.md in place; au
 ```
 
 Queued hits render `already queued: <title>` with `hint: -f  replace
-the queued PDF`. Title routes add `hint: -N <name>  capture under a
+the queued PDF`; a create that does replace it prints `replaced queued
+<path>`. Title routes add `hint: -N <name>  capture under a
 different name`. A filed single-source family refuses with its copies
 newest-first (multi-reading copies carrying their `reading vN` number) plus
 `hint: -f read it again as <root>__vN`; bare `-f` on that family reads
@@ -1774,8 +1787,9 @@ readings sharing one set count as one family; unrelated duplicate families
 sharing the set stay ambiguous until `-N <stem>` chooses one. Any partial
 overlap, including one URL of a larger collection, refuses under every force
 mode before adapters or fetch. Queued-PDF, exact-output (`-o`), and
-companion-audio replacement keep working under either mode, and automatic
-producers (capture workers, `ingest_url`, Keep) never mint a new reading.
+companion-audio replacement keep working under either mode (replacing a queued
+PDF prints `replaced queued <path>`), and automatic producers (capture
+workers, `ingest_url`, Keep) never mint a new reading.
 
 ```bash
 bob ref create https://example.com/essay -f -P sase

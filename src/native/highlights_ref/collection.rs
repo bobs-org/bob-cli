@@ -682,6 +682,7 @@ fn plan_overwrite_collection(
         stem: preflight.member.stem.clone(),
         target,
         renamed_from: None,
+        replaces_queued: false,
     };
     if let Some(warning) = collection_name::part_order_warning(urls) {
         eprintln!("{warning}");
@@ -803,6 +804,9 @@ fn print_reread_or_renamed(plan: &TargetPlan, options: &CreateOptions) {
             recapture::print_reread_audio_hint(preflight, false);
         }
     } else if let Some(line) = plan.renamed_line() {
+        println!("{line}");
+    }
+    if let Some(line) = plan.replaced_queued_line(options.dry_run) {
         println!("{line}");
     }
 }

@@ -152,6 +152,7 @@ fn external_target_plan(dest: &Path) -> TargetPlan {
         workflow: TargetWorkflow::External,
         stem: "paper".to_string(),
         renamed_from: None,
+        replaces_queued: false,
     }
 }
 

@@ -64,6 +64,26 @@ pub(super) fn split_reread_stem(stem: &str) -> Option<(&str, u32)> {
     Some((base, number))
 }
 
+/// The intake queue's filing order for one PDF path: the path itself,
+/// except that a `<base>__vN` stem compares by its number. A queued
+/// reread then files after `<base>` and after every lower `<base>__vM`
+/// (`__v10` after `__v9`, not after `__v1`), so its birth finds the reading
+/// before it filed and links it.
+pub(super) fn queue_order_key(path: &Path) -> std::path::PathBuf {
+    let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+        return path.to_path_buf();
+    };
+    let Some((base, number)) = split_reread_stem(stem) else {
+        return path.to_path_buf();
+    };
+    let mut name = format!("{base}__v{number:010}");
+    if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
+        name.push('.');
+        name.push_str(extension);
+    }
+    path.with_file_name(name)
+}
+
 /// Probe birth lineage and report whether the library index was consulted.
 /// Non-reread stems never consult; a reread stem consults even on a miss.
 pub(super) fn probe_birth_lineage(
@@ -483,6 +503,33 @@ mod tests {
         assert_eq!(split_reread_stem("alpha__V2"), None);
         assert_eq!(split_reread_stem("alpha__v2"), Some(("alpha", 2)));
         assert_eq!(split_reread_stem("a__v2__v3"), Some(("a__v2", 3)));
+    }
+
+    #[test]
+    fn queued_rereads_file_after_every_lower_reading() {
+        let mut queue = [
+            "xlib/notes/post__v10.pdf",
+            "xlib/notes/post__v2.pdf",
+            "xlib/notes/post-b.pdf",
+            "xlib/notes/post__v9.pdf",
+            "xlib/notes/post.pdf",
+            "xlib/notes/post_2.pdf",
+            "xlib/blogs/post__v3.pdf",
+        ]
+        .map(std::path::PathBuf::from);
+        queue.sort_by_cached_key(|path| queue_order_key(path));
+        assert_eq!(
+            queue.map(|path| path.display().to_string()),
+            [
+                "xlib/blogs/post__v3.pdf",
+                "xlib/notes/post-b.pdf",
+                "xlib/notes/post.pdf",
+                "xlib/notes/post_2.pdf",
+                "xlib/notes/post__v2.pdf",
+                "xlib/notes/post__v9.pdf",
+                "xlib/notes/post__v10.pdf",
+            ]
+        );
     }
 
     #[test]

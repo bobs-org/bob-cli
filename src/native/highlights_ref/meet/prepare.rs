@@ -268,6 +268,7 @@ pub(crate) fn prepare_filing(
                 workflow: TargetWorkflow::Library,
                 stem: stem.clone(),
                 renamed_from: None,
+                replaces_queued: false,
             };
             (stem, target, note_path)
         }

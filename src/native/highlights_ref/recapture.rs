@@ -785,6 +785,46 @@ pub(super) fn allocate_for_family(
     })
 }
 
+/// Read a queued PDF again instead of replacing it: a snapshot print whose
+/// planned target is a queued PDF of the same reference (`target`, under
+/// `xlib/<ref_type>/`) takes the next free `<stem>__vN`. The queued PDF is
+/// the family's root and only member, since nothing is filed yet. The
+/// allocation skips every occupied name, so a queued `<stem>__v2` from an
+/// earlier print moves this one to `__v3`. The caller holds the names lock
+/// ([`super::queued_names::lock`]) until the PDF is installed.
+pub(super) fn queued_reread(
+    config: &Config,
+    target: &Path,
+    ref_type: &str,
+) -> Result<RereadPreflight, CommandError> {
+    let relative = vault_relative(target, &config.bob_dir);
+    let stem = stem_of_path(&relative);
+    let member = FamilyMember {
+        path: relative.clone(),
+        stem: stem.clone(),
+        reading: None,
+        ref_type: Some(ref_type.to_string()),
+        task_path: None,
+        task_block: None,
+        has_audio: false,
+        audio_path: None,
+        status: Some("queued".to_string()),
+        captured: None,
+        highlights: None,
+        source_keys: Vec::new(),
+        is_queued: true,
+    };
+    let family = select_family(&relative, stem, vec![member]);
+    let next = allocate_for_family(config, &family)?;
+    Ok(RereadPreflight {
+        plan: RereadPlan { family, stem: next },
+        defaults: FamilyDefaults {
+            parent: None,
+            ref_type: Some(ref_type.to_string()),
+        },
+    })
+}
+
 /// Resolve a single-source URL reread against the live library.
 ///
 /// `wanted` holds the complete normalized URL-key set for the capture

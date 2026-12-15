@@ -450,6 +450,12 @@ per-version render lock reports `busy` when another process on this host is maki
 copy. Bob looks for an existing copy again once it holds that lock, so two requests at
 once file one reading task unless one of them passes `-a`.
 
+Reading copies are named `<note>_<YYMMDD>`, and a second copy the same day reads the
+first again as `<note>_<YYMMDD>__v2`, then `__v3`. A copy still waiting in the intake
+queue is never replaced: a later version, or `-a`, takes the next free name, and Retry
+with `-s` still finds each version's own copy. See
+[Vault note targets](highlights-create.md#vault-note-targets).
+
 Once the version has been read back, bob makes one local vault Git commit of its two
 files, unless vault sync is running; the next sync then commits them. When either
 [vault Git rule](vault-git-sync.md#prose-snapshots) is missing, the text is still kept,
