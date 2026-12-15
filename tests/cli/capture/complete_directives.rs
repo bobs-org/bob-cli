@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 48);
+    assert_eq!(json["grammar"], 49);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -58,7 +58,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
     );
     let snooze = rows.iter().find(|row| row["token"] == "%z").unwrap();
     assert_eq!(snooze["group"], "task");
@@ -140,7 +140,7 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
     );
     for token in ["%f", "%s", "%z", "%p"] {
         let row = rows.iter().find(|row| row["token"] == token).unwrap();
@@ -160,6 +160,14 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
     assert!(
         off.get("continuation").is_none() || off["continuation"].is_null(),
         "off: {off}"
+    );
+    let agent = rows.iter().find(|row| row["token"] == "%a").unwrap();
+    assert!(agent.get("disabled_reason").is_none(), "agent: {agent}");
+    assert_eq!(agent["group"], "task");
+    assert_eq!(agent["kind"], "agent_request");
+    assert!(
+        agent.get("continuation").is_none() || agent["continuation"].is_null(),
+        "agent: {agent}"
     );
 }
 

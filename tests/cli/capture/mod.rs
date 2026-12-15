@@ -1,5 +1,6 @@
 //! Capture command tests.
 
+mod agent_tags;
 mod authored;
 mod bank_hub;
 mod bare;

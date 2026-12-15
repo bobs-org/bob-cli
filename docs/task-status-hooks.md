@@ -1216,7 +1216,7 @@ on exit status 1:
 | `lock_contention` | Poll the pending acquisition every 150 ms inside the backoff window; when the window expires without the lock, advance the schedule and rebuild. |
 | `vault_changed`, `quiet_period`, `unstable_read` | Sleep the full backoff and rebuild; retry only when the attempt applied no files. |
 | `partial_apply`, or any error that lists applied files | Stop and retain recovery details. |
-| `recovery_failed`, `unsupported_file`, `io`, validation errors, and unknown or missing reasons | Stop immediately. |
+| `recovery_failed`, `unsupported_file`, `io`, `agent_request_refused`, validation errors, and unknown or missing reasons | Stop immediately. |
 
 Backoff delays follow ceilings of 2, 4, 8, 16, then 30 seconds and capped
 there, drawing a random subsecond delay from the upper half of each ceiling

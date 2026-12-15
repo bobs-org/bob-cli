@@ -207,13 +207,13 @@ fn validate_old(old_raw: &str) -> Result<(String, String), SplitFailure> {
         ));
     }
     let old_key = normalize_component(old_raw);
-    if crate::native::clock_tags::is_reserved_type_name(old_raw) {
+    if let Some(family) =
+        crate::native::reserved_tags::reserved_type_family(old_raw)
+    {
         return Err(SplitFailure::new(
             "invalid_name",
-            format!(
-                "{old_raw} is reserved for clock tags (#off, #on, #offclock, #off-clock, #untracked)"
-            ),
-            Some("choose a task type name outside the clock-tag spellings"),
+            format!("{old_raw} is reserved for {}", family.label()),
+            Some(family.hint()),
         ));
     }
     if old_key.is_empty() {
@@ -685,13 +685,16 @@ fn parse_map_rows(text: &str) -> Result<Vec<MapRow>, SplitFailure> {
             ));
         }
         let theme_key = normalize_component(theme);
-        if crate::native::clock_tags::is_reserved_type_name(theme) {
+        if let Some(family) =
+            crate::native::reserved_tags::reserved_type_family(theme)
+        {
             return Err(SplitFailure::new(
                 "invalid_name",
                 format!(
-                    "map line {line_number}: {theme} is reserved for clock tags (#off, #on, #offclock, #off-clock, #untracked)"
+                    "map line {line_number}: {theme} is reserved for {}",
+                    family.label()
                 ),
-                Some("choose a task type name outside the clock-tag spellings"),
+                Some(family.hint()),
             ));
         }
         if theme_key.is_empty() {

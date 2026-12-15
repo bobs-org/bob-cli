@@ -16,6 +16,7 @@ use super::{
     draft::split_physical_lines, editor_parse::tokenize_line_with_spans,
     relations::scan_line_relations,
 };
+use crate::native::reserved_tags::ReservedTagFamily;
 use crate::native::{
     config::themes::ConfiguredTheme, plan_budget::normalize_component,
     pomodoro_themes::Catalog, task_fields::canonical_theme_name,
@@ -192,7 +193,7 @@ fn scan_line_with_positions(
         index = parsed.edge_end.max(index + 1);
         let mut parsed = parsed;
         parsed.clock_tag = !escaped
-            && crate::native::clock_tags::capture_edge_tag_end(body, sigil)
+            && crate::native::reserved_tags::capture_edge_tag(body, sigil)
                 .is_some();
         candidates.push(parsed);
     }
@@ -250,9 +251,10 @@ fn scan_line_with_positions(
             if !leading && !trailing {
                 return None;
             }
-            // Clock tags are ordinary task text at an item edge, never
-            // task-type markers. Keeping them out of the occurrence list
-            // also keeps editor spans and completion in sync with execution.
+            // Reserved clock and agent request tags are ordinary task text
+            // at an item edge, never task-type markers. Keeping them out of
+            // the occurrence list also keeps editor spans and completion in
+            // sync with execution.
             if candidate.clock_tag {
                 return None;
             }
@@ -710,6 +712,21 @@ pub(crate) fn collect_item(
 /// Existing-task capture cannot edit that task line, so callers use this to
 /// return the explicit edit-the-note teaching error.
 pub(crate) fn has_clock_tag_at_item_edge(item: &CaptureItem<'_>) -> bool {
+    reserved_tag_at_item_edge(item, ReservedTagFamily::Clock)
+}
+
+/// Whether an item carries a reserved agent request tag at either whitespace
+/// edge. Existing-task capture cannot write it onto that task line.
+pub(crate) fn has_agent_tag_at_item_edge(item: &CaptureItem<'_>) -> bool {
+    reserved_tag_at_item_edge(item, ReservedTagFamily::AgentRequest)
+}
+
+/// Whether a reserved tag of `family` sits at either whitespace edge of any
+/// item line.
+fn reserved_tag_at_item_edge(
+    item: &CaptureItem<'_>,
+    family: ReservedTagFamily,
+) -> bool {
     item.lines.iter().any(|item_line| {
         let line = item_line.raw.text;
         let mut index = 0;
@@ -721,8 +738,9 @@ pub(crate) fn has_clock_tag_at_item_edge(item: &CaptureItem<'_>) -> bool {
                         .next_back()
                         .is_some_and(char::is_whitespace))
                 && !line[..index].ends_with('\\')
-                && let Some(end) =
-                    crate::native::clock_tags::capture_edge_tag_end(line, index)
+                && let Some((end, found)) =
+                    crate::native::reserved_tags::capture_edge_tag(line, index)
+                && found == family
             {
                 let left_edge = line[..index].trim().is_empty();
                 let right_edge = line[end..]
@@ -987,7 +1005,7 @@ pub(crate) fn resolve_exact_type_name(
     name: &str,
     literal: bool,
 ) -> Option<ResolvedTypeName> {
-    if crate::native::clock_tags::is_reserved_type_name(name) {
+    if crate::native::reserved_tags::is_reserved_type_name(name) {
         return None;
     }
     let key = normalize_component(name);

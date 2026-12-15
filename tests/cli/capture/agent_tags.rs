@@ -1,0 +1,402 @@
+//! The reserved agent request family (`#agent`, `#agent_plan`,
+//! `#agent_research`), the `%a` directive, and the agent-signature refusal.
+//!
+//! Agent tests list the test-only `BOB_TEST_AGENT_NAME` and set or remove it
+//! explicitly, so ambient `SASE_AGENT_NAME` in the runner never leaks in.
+
+use crate::support::*;
+use serde_json::Value;
+use std::{fs, path::PathBuf, process::Output};
+
+const NOW: &str = "2026-11-30 10:00:00";
+
+struct Fixture {
+    temp: TempDir,
+    vault: PathBuf,
+    config: PathBuf,
+}
+
+fn fixture(name: &str, config: &str) -> Fixture {
+    let temp = TempDir::new(name);
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(vault.join("2026")).expect("2026 dir");
+    fs::write(
+        vault.join("2026").join("20261130.md"),
+        "## Pomodoros\n- [ ] () — WORK\n",
+    )
+    .expect("day note");
+    fs::write(vault.join("cash.md"), "# Tasks\n- [ ] #task Bench ^bench\n")
+        .expect("cash note");
+    let config_path = temp.path().join("config.yml");
+    write_file(&config_path, config);
+    Fixture {
+        temp,
+        vault,
+        config: config_path,
+    }
+}
+
+fn capture(
+    fixture: &Fixture,
+    draft: &str,
+    dry_run: bool,
+    agent: Option<&str>,
+) -> Output {
+    let mut command = bob_command();
+    command.arg("capture").arg("-b").arg(&fixture.vault);
+    if dry_run {
+        command.arg("--dry-run");
+    }
+    command
+        .args(["-f", "json", "--", draft])
+        .env("BOB_NOW", NOW)
+        .env("BOB_CONFIG_FILE", &fixture.config)
+        .env("HOSTNAME", "apollo");
+    match agent {
+        Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
+        None => command.env_remove("BOB_TEST_AGENT_NAME"),
+    };
+    command.output().expect("run capture")
+}
+
+fn dry_json(fixture: &Fixture, draft: &str) -> Value {
+    let output = capture(fixture, draft, true, None);
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
+}
+
+fn fail(fixture: &Fixture, draft: &str) -> String {
+    let output = capture(fixture, draft, true, None);
+    assert!(
+        !output.status.success(),
+        "{draft} should refuse:\n{}",
+        format_output(&output)
+    );
+    format_output(&output)
+}
+
+fn task_line(json: &Value) -> &str {
+    json["task_line"].as_str().expect("task_line")
+}
+
+fn parse_json(raw: &str) -> Value {
+    let output = bob_command()
+        .args(["capture-parse", "-f", "json", "--", raw])
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("capture-parse");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("parse JSON")
+}
+
+fn complete_end(fixture: &Fixture, draft: &str) -> Value {
+    let output = bob_command()
+        .args([
+            "capture-complete",
+            "-b",
+            fixture.vault.to_str().expect("UTF-8 fixture path"),
+            "-c",
+            &draft.len().to_string(),
+            "-f",
+            "json",
+            "--",
+            draft,
+        ])
+        .env("BOB_NOW", NOW)
+        .env("BOB_DAY_FILE", fixture.vault.join("2026/20261130.md"))
+        .env("BOB_CONFIG_FILE", &fixture.config)
+        .env("XDG_CACHE_HOME", fixture.temp.path().join("cache"))
+        .output()
+        .expect("run capture completion");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
+}
+
+fn row<'a>(result: &'a Value, name: &str) -> &'a Value {
+    result["candidates"]
+        .as_array()
+        .expect("candidate rows")
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("{name} row: {result}"))
+}
+
+const A_TYPES: &str = "types:\n  ADMIN: blue\n  BUILD: yellow\n";
+
+#[test]
+fn family_tags_stay_task_text_at_either_edge() {
+    for config in ["", A_TYPES] {
+        let fixture = fixture("bob-cli-agent-tags-edges", config);
+        for (draft, expected) in [
+            ("Fix the build #agent", "Fix the build #agent"),
+            ("Draft the plan #agent_plan", "Draft the plan #agent_plan"),
+            (
+                "Survey options #AGENT_RESEARCH.",
+                "Survey options #AGENT_RESEARCH.",
+            ),
+            ("#agent Fix the build", "#agent Fix the build"),
+        ] {
+            let json = dry_json(&fixture, draft);
+            let line = task_line(&json);
+            assert!(line.contains(expected), "{draft}: {line}");
+            assert!(!line.contains("[type::"), "{draft}: {line}");
+        }
+        // Near misses stay type markers: an unknown type refuses.
+        let out = fail(&fixture, "Fix the build #agents");
+        assert!(out.contains("`#agents`"), "#agents is a type marker: {out}");
+    }
+}
+
+#[test]
+fn a_prefix_types_still_expand_and_exact_family_names_never_do() {
+    let prefixed = fixture("bob-cli-agent-tags-expand", A_TYPES);
+    // A configured `a…` type still auto-applies from its prefix.
+    for draft in ["#a", "#ad", "Fix it #a"] {
+        let result = complete_end(&prefixed, draft);
+        let index = result["auto_apply"]["index"]
+            .as_u64()
+            .unwrap_or_else(|| panic!("{draft} should expand: {result}"))
+            as usize;
+        assert_eq!(result["candidates"][index]["name"], "ADMIN", "{result}");
+    }
+
+    let exact = fixture(
+        "bob-cli-agent-tags-exact",
+        "types:\n  AGENDA: blue\n  AGENTS: red\n",
+    );
+    // `#agent` is the unique prefix of AGENTS, yet it is a reserved tag.
+    for draft in ["#agent", "Fix it #agent", "Fix it #agent_plan"] {
+        let result = complete_end(&exact, draft);
+        assert!(result.get("auto_apply").is_none(), "{draft}: {result}");
+    }
+    // The accelerator skips the reserved spelling.
+    let empty = complete_end(&exact, "#");
+    assert_eq!(row(&empty, "AGENTS")["accelerator"], "agents", "{empty}");
+    let agents = complete_end(&exact, "#agents");
+    let index = agents["auto_apply"]["index"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("#agents expands: {agents}"))
+        as usize;
+    assert_eq!(agents["candidates"][index]["name"], "AGENTS");
+}
+
+#[test]
+fn type_config_rejects_family_names() {
+    for name in ["AGENT", "agent_plan", "AGENT_RESEARCH"] {
+        let fixture = fixture(
+            "bob-cli-agent-tags-config",
+            &format!("types:\n  {name}: red\n  FIX: blue\n"),
+        );
+        let output = bob_command()
+            .args(["types", "list"])
+            .arg("-b")
+            .arg(&fixture.vault)
+            .env("BOB_NOW", NOW)
+            .env("BOB_CONFIG_FILE", &fixture.config)
+            .output()
+            .expect("run types list");
+        let text = format_output(&output);
+        assert!(
+            text.contains("reserved for agent request tags"),
+            "{name}: {text}"
+        );
+    }
+}
+
+#[test]
+fn existing_task_items_refuse_family_tags() {
+    let fixture = fixture("bob-cli-agent-tags-existing", "");
+    for draft in ["^cash:bench #agent", "@cash+bench #agent_plan"] {
+        let out = fail(&fixture, draft);
+        assert!(
+            out.contains("agent request tags only on new tasks"),
+            "{draft}: {out}"
+        );
+    }
+}
+
+fn assert_parity(with_directive: &str, typed: &str) {
+    let first = fixture("bob-cli-agent-tags-parity-a", "");
+    let second = fixture("bob-cli-agent-tags-parity-b", "");
+    let a = dry_json(&first, with_directive);
+    let b = dry_json(&second, typed);
+    assert_eq!(a["text"], b["text"], "{with_directive} vs {typed}");
+    assert_eq!(
+        a["task_line"], b["task_line"],
+        "{with_directive} vs {typed}"
+    );
+    let written = |fixture: &Fixture, draft: &str| {
+        let output = capture(fixture, draft, false, None);
+        assert_success(&output);
+        let json: Value =
+            serde_json::from_str(stdout(&output).trim()).expect("JSON");
+        let target = json["relative_target"].as_str().expect("target");
+        fs::read_to_string(fixture.vault.join(target)).expect("read target")
+    };
+    assert_eq!(
+        written(&first, with_directive),
+        written(&second, typed),
+        "{with_directive} vs {typed}"
+    );
+}
+
+#[test]
+fn percent_a_writes_agent_like_a_typed_tag() {
+    assert_parity("Fix the build %a", "Fix the build #agent");
+    assert_parity("%a Fix the build", "Fix the build #agent");
+    assert_parity("Fix the build %a @work", "Fix the build #agent @work");
+    assert_parity("Fix the build %o %a", "Fix the build #off #agent");
+    assert_parity("Fix the build %a %s3", "Fix the build #agent %s3");
+}
+
+#[test]
+fn percent_a_refuses_ineligible_shapes_and_duplicates() {
+    let fixture = fixture("bob-cli-agent-tags-refuse", "");
+    let out = fail(&fixture, "@cash:bench %a");
+    assert!(out.contains("%a") && out.contains("existing task"), "{out}");
+    let out = fail(&fixture, "@work#notes Note text %a");
+    assert!(out.contains("%a"), "{out}");
+    let out = fail(&fixture, "@work\n- parent task\n  - child note %a");
+    assert!(out.contains("task's line"), "{out}");
+    let out = fail(&fixture, "Fix it %a %a");
+    assert!(out.contains("directive (%a)"), "{out}");
+    for draft in [
+        "Fix it #agent %a",
+        "%a Fix it #agent",
+        "Fix it #agent_plan %a",
+    ] {
+        let out = fail(&fixture, draft);
+        assert!(out.contains("keep one"), "{draft}: {out}");
+    }
+}
+
+#[test]
+fn percent_a_grammar_spans_rewrites_and_menu() {
+    let value = parse_json("Fix the build %a");
+    assert_eq!(value["grammar"], 49);
+    let spans = value["spans"].as_array().expect("spans");
+    assert!(
+        spans.iter().any(|s| s["kind"] == "agent_request"),
+        "{value}"
+    );
+    assert_eq!(value["body"], "Fix the build");
+
+    for token in ["%a1", "%agent", "%ax"] {
+        let value = parse_json(&format!("Fix it {token}"));
+        let diags =
+            value["diagnostics"].as_array().cloned().unwrap_or_default();
+        let rewrite = diags
+            .iter()
+            .find_map(|d| d["rewrite"].as_object())
+            .unwrap_or_else(|| panic!("{token} rewrite: {value}"));
+        assert_eq!(rewrite["replacement"], "%a", "{token}: {value}");
+    }
+    let value = parse_json("Fix it #agent %a");
+    let diags = value["diagnostics"].as_array().cloned().unwrap_or_default();
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["code"] == "duplicate_capture_marker"),
+        "{value}"
+    );
+
+    let fixture = fixture("bob-cli-agent-tags-menu", "");
+    let menu = complete_end(&fixture, "Fix it %");
+    let agent = menu["candidates"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["token"] == "%a")
+        .unwrap_or_else(|| panic!("%a row: {menu}"));
+    assert_eq!(agent["kind"], "agent_request", "{menu}");
+    assert_eq!(agent["group"], "task", "{menu}");
+    let typed = complete_end(&fixture, "Fix it #agent %a");
+    let row = &typed["candidates"][0];
+    assert!(
+        row["disabled_reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("keep one")),
+        "{typed}"
+    );
+}
+
+const AGENT_CONFIG: &str = "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n";
+
+fn refused(output: &Output) -> Value {
+    assert!(
+        !output.status.success(),
+        "agent request should refuse:\n{}",
+        format_output(output)
+    );
+    let text = stdout(output);
+    serde_json::from_str(text.trim())
+        .unwrap_or_else(|_| panic!("error JSON: {}", format_output(output)))
+}
+
+#[test]
+fn agents_cannot_request_agents_through_capture() {
+    let fixture = fixture("bob-cli-agent-tags-signed", AGENT_CONFIG);
+    for draft in [
+        "Fix the build #agent",
+        "Fix the build %a",
+        "Plan the move #agent_plan",
+        "@work\n- first\n- second #agent_research",
+    ] {
+        for dry_run in [true, false] {
+            let output = capture(&fixture, draft, dry_run, Some("worker.7"));
+            let error = refused(&output);
+            let message = error["error"].as_str().unwrap_or_default();
+            assert!(
+                message.starts_with(
+                    "agents cannot request agents — ask Bryan to add `#agent"
+                ),
+                "{draft}: {error}"
+            );
+            assert_eq!(error["code"], "agent_request_refused", "{error}");
+        }
+    }
+    // An invalid name still marks an agent run.
+    let output = capture(&fixture, "Fix the build #agent", true, Some("1"));
+    refused(&output);
+    // Nothing was written by the refused live captures.
+    let inbox = fixture.vault.join("inbox.md");
+    assert!(
+        fs::read_to_string(&inbox)
+            .map(|text| !text.contains("#agent"))
+            .unwrap_or(true),
+        "refused capture wrote the vault"
+    );
+
+    // Agents still capture untagged tasks, and Bryan still captures tags.
+    let output = capture(&fixture, "Fix the build", false, Some("worker.7"));
+    assert_success(&output);
+    let output = capture(&fixture, "Fix the build %a", false, None);
+    assert_success(&output);
+    let json: Value =
+        serde_json::from_str(stdout(&output).trim()).expect("JSON");
+    let target = json["relative_target"].as_str().expect("target");
+    let written =
+        fs::read_to_string(fixture.vault.join(target)).expect("read target");
+    assert!(written.contains("Fix the build #agent"), "{written}");
+}
+
+#[test]
+fn agents_may_still_capture_beside_existing_requests() {
+    let fixture = fixture("bob-cli-agent-tags-existing-request", AGENT_CONFIG);
+    write_file(
+        &fixture.vault.join("work.md"),
+        "# Tasks\n- [ ] #task Old request #agent ^old\n",
+    );
+    // A note under an already-tagged task adds no family tag.
+    let output = capture(
+        &fixture,
+        "@work+old A note from the agent",
+        false,
+        Some("worker.7"),
+    );
+    assert_success(&output);
+    let work =
+        fs::read_to_string(fixture.vault.join("work.md")).expect("read work");
+    assert!(work.contains("A note from the agent"), "{work}");
+    assert_eq!(work.matches("#agent").count(), 1, "{work}");
+}

@@ -24,6 +24,8 @@ pub(crate) enum ReasonCode {
     UnstableRead,
     UnsupportedFile,
     Io,
+    /// An agent's write would add an `#agent` request family tag.
+    AgentRequestRefused,
 }
 
 impl ReasonCode {
@@ -37,6 +39,9 @@ impl ReasonCode {
             Self::UnstableRead => "unstable_read",
             Self::UnsupportedFile => "unsupported_file",
             Self::Io => "io",
+            Self::AgentRequestRefused => {
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED
+            }
         }
     }
 }

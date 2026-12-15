@@ -4998,6 +4998,73 @@ fn records_update_signs_notes_with_configured_agent() {
 }
 
 #[test]
+fn records_refuse_agent_notes_that_add_request_tags() {
+    let fixture = agent_fixture();
+    write_ninja_update(&fixture.vault);
+    let before = fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md"))
+        .expect("read record");
+    let refused = agent_command(&fixture)
+        .args([
+            "update",
+            "restaurant",
+            "ninja_sushi",
+            "-n",
+            "Try the omakase #agent",
+            "-f",
+            "json",
+        ])
+        .env("BOB_TEST_AGENT_NAME", "research.91.grk")
+        .output()
+        .expect("agent update with a request tag");
+    assert!(!refused.status.success(), "{}", format_output(&refused));
+    assert!(
+        format_output(&refused).contains(
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        ),
+        "{}",
+        format_output(&refused)
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md"))
+            .expect("read record"),
+        before
+    );
+    let mut new_args = agent_new_args().to_vec();
+    new_args[10] = "Plan a visit #agent_plan";
+    let refused = agent_command(&fixture)
+        .args(&new_args)
+        .args(["-d", "-f", "json"])
+        .env("BOB_TEST_AGENT_NAME", "research.91.grk")
+        .output()
+        .expect("agent new with a request tag");
+    assert!(!refused.status.success(), "{}", format_output(&refused));
+    assert!(
+        format_output(&refused).contains("ask Bryan to add `#agent_plan`"),
+        "{}",
+        format_output(&refused)
+    );
+
+    // Bryan writes the same note unsigned.
+    let human = agent_command(&fixture)
+        .args([
+            "update",
+            "restaurant",
+            "ninja_sushi",
+            "-n",
+            "Try the omakase #agent",
+            "-f",
+            "json",
+        ])
+        .env_remove("BOB_TEST_AGENT_NAME")
+        .output()
+        .expect("human update with a request tag");
+    assert_success(&human);
+    assert!(fs::read_to_string(fixture.vault.join("eat/ninja_sushi.md"))
+        .expect("read record")
+        .contains("Try the omakase #agent"));
+}
+
+#[test]
 fn records_new_invalid_agent_name_warns_and_writes_unattributed() {
     let fixture = agent_fixture();
     let dry_run = agent_command(&fixture)

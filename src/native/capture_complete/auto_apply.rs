@@ -139,6 +139,9 @@ pub(super) fn decorate(
                     });
                 if let Some(prefix) = prefix.filter(|prefix| {
                     !crate::native::clock_tags::is_reserved_prefix(prefix)
+                        && !crate::native::agent_tags::is_reserved_type_name(
+                            prefix,
+                        )
                 }) && accelerator_is_safe(
                     raw_text,
                     field,
@@ -219,6 +222,13 @@ pub(super) fn decorate(
     if claimed.is_none()
         && context == CompletionContext::TaskType
         && crate::native::clock_tags::is_reserved_prefix(&field.query)
+    {
+        return None;
+    }
+    // An exact agent request tag is task text, never a type prefix: `#agent`
+    // must not expand into `#agents`. Shorter `a…` prefixes still expand.
+    if context == CompletionContext::TaskType
+        && crate::native::agent_tags::is_reserved_type_name(&field.query)
     {
         return None;
     }
@@ -797,7 +807,10 @@ fn shortest_prefix(
         if unique_type(configured, &prefix)
             .is_some_and(|unique| unique.key == target.key)
             && (context != CompletionContext::TaskType
-                || !crate::native::clock_tags::is_reserved_prefix(&prefix))
+                || (!crate::native::clock_tags::is_reserved_prefix(&prefix)
+                    && !crate::native::agent_tags::is_reserved_type_name(
+                        &prefix,
+                    )))
             && !claimed_by_other(configured, target, &prefix)
             && (!is_pomodoro_context(context)
                 || !today.iter().any(|today_name| {

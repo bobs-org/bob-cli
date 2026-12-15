@@ -83,6 +83,12 @@ fn apply_target_run_terminal_markers(
         }
         destination.off_clock = Some(off_clock);
     }
+    if let Some(agent_request) = extracted.agent_request.clone() {
+        if destination.agent_request.is_some() {
+            return Err(duplicate_marker_error("directive (%a)"));
+        }
+        destination.agent_request = Some(agent_request);
+    }
     if let Some(retired) = extracted.retired.first() {
         return Err(retired_marker_error(retired));
     }
@@ -536,6 +542,7 @@ fn claim_reference_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -560,6 +567,7 @@ fn claim_reference_item<'a>(
                 priority_level: None,
                 fresh: None,
                 off_clock: None,
+                agent_request: None,
                 snooze: None,
                 sub_bullets: Vec::new(),
                 dependencies: Vec::new(),
@@ -616,6 +624,7 @@ fn claim_reference_item<'a>(
                 priority_level: None,
                 fresh: None,
                 off_clock: None,
+                agent_request: None,
                 snooze: None,
                 sub_bullets: Vec::new(),
                 dependencies: Vec::new(),
@@ -835,6 +844,17 @@ pub(super) fn parse_capture_item<'a>(
                         .to_string(),
                 ));
             }
+            if super::type_marker::has_agent_tag_at_item_edge(item)
+                && (error.contains(
+                    "`^route:block-id` must be the whole capture item",
+                ) || error
+                    .contains("Pomodoro link capture cannot be combined"))
+            {
+                return Err(CaptureItemParseError::coded(
+                    "agent_tag_on_existing_task",
+                    agent_tag_existing_task_error(),
+                ));
+            }
             if error == missing_text_error()
                 && !parent_is_clip_list_header(item)
                 && let Some(marker_error) = list_header_marker_from_item(
@@ -966,6 +986,14 @@ pub(super) fn parse_capture_item<'a>(
             "clock_tag_on_existing_task",
             "capture writes clock tags only on new tasks; edit the task line to add #off or #on"
                 .to_string(),
+        ));
+    }
+    if super::type_marker::is_existing_task_action(&outcome.parsed)
+        && super::type_marker::has_agent_tag_at_item_edge(item)
+    {
+        return Err(CaptureItemParseError::coded(
+            "agent_tag_on_existing_task",
+            agent_tag_existing_task_error(),
         ));
     }
 
@@ -1511,6 +1539,7 @@ fn parse_list_bullet_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -1908,7 +1937,8 @@ fn parse_list_bullet_item<'a>(
         || aggregate.priority_level.is_some()
         || aggregate.snooze.is_some()
         || aggregate.fresh.is_some()
-        || aggregate.off_clock.is_some();
+        || aggregate.off_clock.is_some()
+        || aggregate.agent_request.is_some();
     let (parent_body, note_block_id) = if notes {
         super::notebook::strip_trailing_caret_id(&parent_outcome.body)
     } else {
@@ -1986,6 +2016,7 @@ fn parse_list_bullet_item<'a>(
             snooze: aggregate.snooze.clone(),
             fresh: aggregate.fresh.clone(),
             off_clock: aggregate.off_clock.clone(),
+            agent_request: aggregate.agent_request.clone(),
             sub_bullets,
             dependencies,
             blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -2754,6 +2785,7 @@ fn parse_capture_item_masked<'a>(
                         priority_level: None,
                         fresh: None,
                         off_clock: None,
+                        agent_request: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -2907,6 +2939,7 @@ fn parse_capture_item_masked<'a>(
                 priority_level: None,
                 fresh: None,
                 off_clock: None,
+                agent_request: None,
                 snooze: Some(super::snooze::SnoozeIntent::drop(Some(
                     drop_span,
                 ))),
@@ -2970,6 +3003,7 @@ fn parse_capture_item_masked<'a>(
         let extra_priority = extra_markers.priority_level.is_some();
         let extra_snooze = extra_markers.snooze.is_some();
         let extra_off_clock = extra_markers.off_clock.is_some();
+        let extra_agent_request = extra_markers.agent_request.is_some();
         let extra_fresh_token = extra_markers
             .fresh
             .as_ref()
@@ -2992,6 +3026,10 @@ fn parse_capture_item_masked<'a>(
                     return Err(
                         super::directive::off_clock_existing_task_error(),
                     );
+                } else if extra_agent_request {
+                    return Err(
+                        super::directive::agent_request_existing_task_error(),
+                    );
                 } else if extra_snooze {
                     // fall through
                 } else if extra_schedule {
@@ -3010,6 +3048,7 @@ fn parse_capture_item_masked<'a>(
                     outcome.parsed.snooze = extra_markers.snooze;
                     outcome.parsed.fresh = extra_markers.fresh;
                     outcome.parsed.off_clock = extra_markers.off_clock;
+                    outcome.parsed.agent_request = extra_markers.agent_request;
                     return Ok(outcome);
                 }
             }
@@ -3021,6 +3060,10 @@ fn parse_capture_item_masked<'a>(
                 } else if extra_off_clock {
                     return Err(
                         super::directive::off_clock_existing_task_error(),
+                    );
+                } else if extra_agent_request {
+                    return Err(
+                        super::directive::agent_request_existing_task_error(),
                     );
                 } else if extra_snooze {
                     // fall through
@@ -3541,6 +3584,7 @@ fn parse_capture_item_masked<'a>(
             || aggregate.priority_level.is_some()
             || aggregate.fresh.is_some()
             || aggregate.off_clock.is_some()
+            || aggregate.agent_request.is_some()
             || !sub_bullets.is_empty();
         if has_dependencies
             && extras
@@ -3665,6 +3709,7 @@ fn parse_capture_item_masked<'a>(
                 priority_level: None,
                 fresh: aggregate.fresh.clone(),
                 off_clock: aggregate.off_clock.clone(),
+                agent_request: aggregate.agent_request.clone(),
                 snooze: aggregate.snooze.clone(),
                 sub_bullets,
                 dependencies,
@@ -3723,6 +3768,7 @@ fn parse_capture_item_masked<'a>(
                 snooze: aggregate.snooze.clone(),
                 fresh: aggregate.fresh.clone(),
                 off_clock: aggregate.off_clock.clone(),
+                agent_request: aggregate.agent_request.clone(),
                 sub_bullets,
                 dependencies: Vec::new(),
                 blocked_tasks: Vec::new(),
@@ -3784,6 +3830,7 @@ fn parse_capture_item_masked<'a>(
                 snooze: aggregate.snooze.clone(),
                 fresh: aggregate.fresh.clone(),
                 off_clock: aggregate.off_clock.clone(),
+                agent_request: aggregate.agent_request.clone(),
                 sub_bullets,
                 dependencies,
                 blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -3830,7 +3877,8 @@ fn parse_capture_item_masked<'a>(
         || aggregate.priority_level.is_some()
         || aggregate.snooze.is_some()
         || aggregate.fresh.is_some()
-        || aggregate.off_clock.is_some();
+        || aggregate.off_clock.is_some()
+        || aggregate.agent_request.is_some();
     // A note-less `@route+id` item with first-level bullets is the
     // multi-note form: its bullets are notes, not children requiring
     // parent text, and `&`/`*`/`~` keep the target as owner.
@@ -3847,7 +3895,8 @@ fn parse_capture_item_masked<'a>(
         || aggregate.priority_level.is_some()
         || aggregate.snooze.is_some()
         || aggregate.fresh.is_some()
-        || aggregate.off_clock.is_some();
+        || aggregate.off_clock.is_some()
+        || aggregate.agent_request.is_some();
     debug_assert!(!needs_text_modifiers || has_creation_modifiers);
     if has_dependencies
         && parent_body_is_empty
@@ -3876,6 +3925,7 @@ fn parse_capture_item_masked<'a>(
         aggregate.clip.is_some(),
         aggregate.fresh.is_some(),
         aggregate.off_clock.is_some(),
+        aggregate.agent_request.is_some(),
         route_for_multi_note.as_deref(),
     )?;
     if matches!(kind, CaptureKind::PomodoroNote) {
@@ -4034,6 +4084,7 @@ fn parse_capture_item_masked<'a>(
             aggregate.clip.is_some(),
             aggregate.fresh.is_some(),
             aggregate.off_clock.is_some(),
+            aggregate.agent_request.is_some(),
             route_for_multi_note.as_deref(),
         )?
     } else {
@@ -4107,6 +4158,7 @@ fn parse_capture_item_masked<'a>(
             snooze: aggregate.snooze.clone(),
             fresh: aggregate.fresh.clone(),
             off_clock: aggregate.off_clock.clone(),
+            agent_request: aggregate.agent_request.clone(),
             sub_bullets,
             dependencies,
             blocked_tasks: execution_blocked_tasks(&item_dependencies),
@@ -4259,13 +4311,15 @@ pub(super) fn resolve_sub_bullet_kind(
     clip_present: bool,
     fresh_present: bool,
     off_clock_present: bool,
+    agent_request_present: bool,
     route: Option<&str>,
 ) -> Result<CaptureKind, String> {
     let no_other_item_markers = scheduled_offset.is_none()
         && priority_level.is_none()
         && !clip_present
         && !fresh_present
-        && !off_clock_present;
+        && !off_clock_present
+        && !agent_request_present;
     // A multi-note item decorates one note per bullet, so item-wide
     // single-note markers are refused with a teaching error naming the
     // user's route. `%c` is line-owned: the header's clip files notes on
@@ -4277,6 +4331,7 @@ pub(super) fn resolve_sub_bullet_kind(
             priority_level,
             fresh_present,
             off_clock_present,
+            agent_request_present,
         )
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {
@@ -5553,6 +5608,7 @@ pub(super) fn parse_pomodoro_adjust_item<'a>(
             priority_level: None,
             fresh: None,
             off_clock: None,
+            agent_request: None,
             snooze: None,
             sub_bullets: Vec::new(),
             dependencies: Vec::new(),
@@ -6278,6 +6334,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -6342,6 +6399,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -6431,6 +6489,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         priority_level: None,
                         fresh: None,
                         off_clock: None,
+                        agent_request: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -6517,6 +6576,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 priority_level: None,
                                 fresh: None,
                                 off_clock: None,
+                                agent_request: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -6620,6 +6680,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             priority_level: None,
                             fresh: None,
                             off_clock: None,
+                            agent_request: None,
                             snooze: None,
                             sub_bullets: Vec::new(),
                             dependencies: Vec::new(),
@@ -6700,6 +6761,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 priority_level: None,
                                 fresh: None,
                                 off_clock: None,
+                                agent_request: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -6790,6 +6852,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             priority_level: None,
                             fresh: None,
                             off_clock: None,
+                            agent_request: None,
                             snooze: None,
                             sub_bullets: Vec::new(),
                             dependencies: Vec::new(),
@@ -6899,6 +6962,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         priority_level: None,
                         fresh: None,
                         off_clock: None,
+                        agent_request: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -6991,6 +7055,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 priority_level: None,
                                 fresh: None,
                                 off_clock: None,
+                                agent_request: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -7125,6 +7190,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 priority_level: None,
                                 fresh: None,
                                 off_clock: None,
+                                agent_request: None,
                                 snooze: None,
                                 sub_bullets: Vec::new(),
                                 dependencies: Vec::new(),
@@ -7203,6 +7269,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             priority_level: None,
                             fresh: None,
                             off_clock: None,
+                            agent_request: None,
                             snooze: None,
                             sub_bullets: Vec::new(),
                             dependencies: Vec::new(),
@@ -7409,6 +7476,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         priority_level: None,
                         fresh: None,
                         off_clock: None,
+                        agent_request: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),
@@ -7552,6 +7620,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),
@@ -7566,4 +7635,11 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
             )))
         }
     }
+}
+
+/// Existing-task refusal for a reserved agent request tag at an item edge:
+/// capture cannot write the tag onto the selected task's line.
+fn agent_tag_existing_task_error() -> String {
+    "capture writes agent request tags only on new tasks; edit the task line to add #agent"
+        .to_string()
 }

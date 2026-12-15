@@ -3,7 +3,8 @@ use std::{fs, io};
 use super::{
     model::{
         remaining_outputs, AppliedWrite, ApplyError, ApplyOutcome,
-        ApplySession, ReasonCode, StagedWrite, WritePlan,
+        ApplySession, InputState, PlannedWrite, ReasonCode, StagedWrite,
+        WritePlan,
     },
     preflight::{preflight, preflight_for_replacement, wait_quiet_period},
     recovery::{create_recovery, prune_completed, update_manifest},
@@ -17,6 +18,7 @@ pub(crate) fn apply_plan(
     if plan.outputs.is_empty() {
         return Ok(ApplyOutcome::NoOp);
     }
+    refuse_agent_requests(plan)?;
 
     wait_quiet_period(plan, session)?;
     preflight_then_commit(plan, session)
@@ -37,7 +39,46 @@ pub(crate) fn apply_reconcile_plan(
     if plan.outputs.is_empty() {
         return Ok(ApplyOutcome::NoOp);
     }
+    refuse_agent_requests(plan)?;
     commit_plan(plan, session)
+}
+
+fn utf8_or_empty(bytes: Option<&[u8]>) -> &str {
+    bytes
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .unwrap_or("")
+}
+
+/// Agents cannot request agents: refuse, before any lock wait or staging,
+/// a plan whose Markdown writes add an `#agent` family tag while
+/// `agent.name_env` names an agent. Moves and removals add nothing.
+fn refuse_agent_requests(plan: &WritePlan) -> Result<(), ApplyError> {
+    let markdown = |output: &&PlannedWrite| {
+        output
+            .path
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+    };
+
+    crate::native::agent_tags::refuse_added_for_agent(
+        plan.outputs.iter().filter(markdown).map(|output| {
+            let before = match &output.original {
+                InputState::Present { bytes, .. } => Some(bytes.as_slice()),
+                InputState::Missing => None,
+            };
+            (
+                utf8_or_empty(before),
+                utf8_or_empty(output.proposed_bytes.as_deref()),
+            )
+        }),
+    )
+    .map_err(|message| ApplyError {
+        reason: ReasonCode::AgentRequestRefused,
+        message,
+        applied_files: Vec::new(),
+        deferred_files: Vec::new(),
+        recovery_directory: None,
+    })
 }
 
 fn preflight_then_commit(

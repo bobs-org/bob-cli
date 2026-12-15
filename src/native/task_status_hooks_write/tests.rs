@@ -1833,3 +1833,71 @@ fn removal_outside_vault_is_unsupported() {
     assert_eq!(fs::read_to_string(&dest).unwrap(), "secret\n");
     let _ = (first, second);
 }
+
+#[test]
+fn agent_plans_that_add_request_tags_refuse_before_any_write() {
+    let (temp, vault, first, second) = fixture();
+    let bullet = "- [ ] #task Fix ^fix\n  - run #agent\n";
+    let promoted = "- [ ] #task Fix ^fix\n  - [ ] #task run #agent\n";
+    let tagged = "- [ ] #task Old #agent_plan ^old\n";
+    write_file(&first, bullet);
+    write_file(&second, tagged);
+    let config = temp.path().join("config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    let scan = vec![first.clone(), second.clone()];
+    let agent = |name: Option<&'static str>| {
+        crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", name.map(OsStr::new)),
+            ("HOSTNAME", Some(OsStr::new("apollo"))),
+        ])
+    };
+
+    {
+        let _env = agent(Some("worker.7"));
+        // Promoting a tagged bullet to a task adds a request: refused
+        // before recovery, staging, or any byte changes.
+        let plan = plan_for(
+            &vault,
+            vec![(first.as_path(), promoted, false)],
+            Vec::new(),
+            scan.clone(),
+        );
+        let session = make_session(&temp, scan.clone(), "agent-add");
+        let error = apply_plan(&plan, &session).expect_err("agent refuses");
+        assert_eq!(error.reason, ReasonCode::AgentRequestRefused);
+        assert_eq!(error.reason.as_str(), "agent_request_refused");
+        assert_eq!(
+            error.message,
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(fs::read_to_string(&first).unwrap(), bullet);
+        assert!(!temp.path().join("state").exists());
+
+        // Removing a family tag stays allowed for an agent.
+        let plan = plan_for(
+            &vault,
+            vec![(second.as_path(), "- [ ] #task Old ^old\n", false)],
+            Vec::new(),
+            scan.clone(),
+        );
+        let session = make_session(&temp, scan.clone(), "agent-remove");
+        apply_ok(&plan, &session);
+        assert_eq!(
+            fs::read_to_string(&second).unwrap(),
+            "- [ ] #task Old ^old\n"
+        );
+    }
+
+    // Bryan's own run applies the same promotion.
+    let _env = agent(None);
+    let plan = plan_for(
+        &vault,
+        vec![(first.as_path(), promoted, false)],
+        Vec::new(),
+        scan.clone(),
+    );
+    let session = make_session(&temp, scan, "human-add");
+    apply_ok(&plan, &session);
+    assert_eq!(fs::read_to_string(&first).unwrap(), promoted);
+}

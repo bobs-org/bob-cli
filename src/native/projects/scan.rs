@@ -979,7 +979,7 @@ fn canonical_offclock_name(value: &str) -> Result<Option<String>, ()> {
     else {
         return Err(());
     };
-    if crate::native::clock_tags::is_reserved_type_name(&canonical) {
+    if crate::native::reserved_tags::is_reserved_type_name(&canonical) {
         return Err(());
     }
     // The key is compared by normalized key; keep the canonical display.

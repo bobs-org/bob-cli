@@ -92,6 +92,7 @@ pub(super) fn candidates(
         Some(b's') => schedule_candidates(&request),
         Some(b'p') => priority_candidates(&request),
         Some(b'o') => offclock_candidates(&request),
+        Some(b'a') => agent_request_candidates(&request),
         _ => Ok(stage_one_candidates(&request)),
     }
 }
@@ -373,81 +374,92 @@ fn stage_one_candidates(
                 priority_stage_one_detail(request),
             ),
             offclock_stage_one_row(request),
+            agent_request_stage_one_row(request),
         ]);
     }
     rows
 }
 
+/// One stage-one-only task directive that writes a tag onto the new task:
+/// `%o` writes `#off` and `%a` writes `#agent`. Neither has a Stage 2.
+struct TagDirectiveRow {
+    token: &'static str,
+    kind: capture_language::DirectiveKind,
+    name: &'static str,
+    summary: &'static str,
+    row_kind: &'static str,
+    detail: &'static str,
+}
+
+const OFF_CLOCK_ROW: TagDirectiveRow = TagDirectiveRow {
+    token: "%o",
+    kind: capture_language::DirectiveKind::OffClock,
+    name: "Off-clock",
+    summary: "Tag this task #off",
+    row_kind: "off_clock",
+    detail: "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock",
+};
+
+const AGENT_REQUEST_ROW: TagDirectiveRow = TagDirectiveRow {
+    token: "%a",
+    kind: capture_language::DirectiveKind::AgentRequest,
+    name: "Agent",
+    summary: "Tag this task #agent",
+    row_kind: "agent_request",
+    detail: "Writes `#agent` after the task text — asks Bob to hand this task to a SASE agent",
+};
+
 fn offclock_stage_one_row(
     request: &DirectiveRequest<'_>,
 ) -> DirectiveCandidate {
-    let disabled = task_directive_refusal(request, "%o");
-    let mut replacement = if disabled.is_some() {
-        String::new()
-    } else {
-        "%o".to_string()
-    };
-    if !replacement.is_empty()
-        && leading_marker(request.raw_text, request.field)
-        && !request
-            .raw_text
-            .get(request.field.replacement.1..)
-            .and_then(|rest| rest.chars().next())
-            .is_some_and(char::is_whitespace)
-    {
-        replacement.push(' ');
-    }
-    // Stage-one `%o` has no continuation: there is no Stage 2.
-    let cursor_after = if replacement.is_empty() {
-        request.field.replacement.0
-    } else {
-        request.field.replacement.0 + replacement.len()
-    };
-    candidate(
-        "%o",
-        "Off-clock".to_string(),
-        "Tag this task #off".to_string(),
-        Some("task"),
-        Some("off_clock"),
-        Some(
-            "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock"
-                .to_string(),
-        ),
-        disabled,
-        replacement,
-        None,
-        cursor_after,
-    )
+    tag_directive_row(request, &OFF_CLOCK_ROW)
+}
+
+fn agent_request_stage_one_row(
+    request: &DirectiveRequest<'_>,
+) -> DirectiveCandidate {
+    tag_directive_row(request, &AGENT_REQUEST_ROW)
 }
 
 fn offclock_candidates(
     request: &DirectiveRequest<'_>,
 ) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    tag_directive_candidates(request, &OFF_CLOCK_ROW)
+}
+
+fn agent_request_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    tag_directive_candidates(request, &AGENT_REQUEST_ROW)
+}
+
+fn tag_directive_candidates(
+    request: &DirectiveRequest<'_>,
+    spec: &TagDirectiveRow,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
     let typed = current_token(request);
     let parsed = capture_language::classify_completion_token(&typed);
     if !matches!(
-        parsed,
-        capture_language::DirectiveOccurrence::Complete {
-            kind: capture_language::DirectiveKind::OffClock,
-            ..
-        }
+        &parsed,
+        capture_language::DirectiveOccurrence::Complete { kind, .. }
+            if *kind == spec.kind
     ) {
         let reason = occurrence_error(&parsed).unwrap_or_else(|| {
-            format!("`{typed}` is not an Off-clock directive")
+            format!("`{typed}` is not an {} directive", spec.name)
         });
         return Ok(vec![disabled_directive(
             request,
             &typed,
-            "Off-clock",
-            "Tag this task #off",
-            "off_clock",
+            spec.name,
+            spec.summary,
+            spec.row_kind,
             reason,
         )]);
     }
-    let mut row = stage_two_offclock_candidate(request, "%o");
+    let mut row = tag_directive_row(request, spec);
     // Surface the exact refusal copy when the probed item would refuse.
     if row.disabled_reason.is_none()
-        && let Some(reason) = task_directive_refusal(request, "%o")
+        && let Some(reason) = task_directive_refusal(request, spec.token)
     {
         row.disabled_reason = Some(reason.clone());
         row.detail = Some(reason);
@@ -457,15 +469,15 @@ fn offclock_candidates(
     Ok(vec![row])
 }
 
-fn stage_two_offclock_candidate(
+fn tag_directive_row(
     request: &DirectiveRequest<'_>,
-    token: &str,
+    spec: &TagDirectiveRow,
 ) -> DirectiveCandidate {
-    let disabled = task_directive_refusal(request, token);
+    let disabled = task_directive_refusal(request, spec.token);
     let mut replacement = if disabled.is_some() {
         String::new()
     } else {
-        token.to_string()
+        spec.token.to_string()
     };
     if !replacement.is_empty()
         && leading_marker(request.raw_text, request.field)
@@ -477,21 +489,19 @@ fn stage_two_offclock_candidate(
     {
         replacement.push(' ');
     }
+    // A tag directive has no continuation: there is no Stage 2.
     let cursor_after = if replacement.is_empty() {
         request.field.replacement.0
     } else {
         request.field.replacement.0 + replacement.len()
     };
     candidate(
-        token,
-        "Off-clock".to_string(),
-        "Tag this task #off".to_string(),
+        spec.token,
+        spec.name.to_string(),
+        spec.summary.to_string(),
         Some("task"),
-        Some("off_clock"),
-        Some(
-            "Writes `#off` after the task text — Pomodoros linked only to off-clock tasks stay off the work clock"
-                .to_string(),
-        ),
+        Some(spec.row_kind),
+        Some(spec.detail.to_string()),
         disabled,
         replacement,
         None,
@@ -1051,6 +1061,7 @@ fn task_directive_refusal(
         Some("%z") => "snooze",
         Some("%p") => "priority",
         Some("%o") => "off_clock",
+        Some("%a") => "agent_request",
         _ => return Some("Choose a task directive.".to_string()),
     };
     if let Some(line) = request.line
@@ -1165,6 +1176,21 @@ fn task_directive_refusal(
                 return Some(capture_language::off_clock_conflict_error());
             }
             crate::native::clock_tags::ClockTag::None => {}
+        }
+    }
+    if token.starts_with("%a") {
+        if let Some(reason) =
+            crate::native::agent_request_policy::reject_editor_shape(&item)
+        {
+            return Some(reason);
+        }
+        // Disabled when the line already carries a request-family tag.
+        let line_text =
+            request.line.map(|line| line.text).unwrap_or(&item.body);
+        if let Some(tag) =
+            capture_language::existing_agent_request_tag(line_text)
+        {
+            return Some(capture_language::agent_request_duplicate_error(&tag));
         }
     }
     None

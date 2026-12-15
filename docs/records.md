@@ -1544,6 +1544,14 @@ existing tasks: `- *2026-12-11 11:22 · 🤖 apollo.research.91.grk* — body` (
   stamp is not a valid lead.
 - To write one unattributed command, unset the listed variables: `env -u
   SASE_AGENT_NAME bob records new …`.
+- Agents cannot request agents. When the signature resolves (or its value is
+  invalid), `records new` and `records update` refuse, before any write and
+  even on `--dry-run`, a note that would add `#agent`, `#agent_plan`, or
+  `#agent_research` to a line that lacked it, exiting 2 with "agents cannot
+  request agents — ask Bryan to add `#agent`". Removing those tags, or editing
+  beside one already present, is allowed. Capture and task edits refuse the
+  same way (see [Typing tasks with
+  `#<type>`](capture.md#typing-tasks-with-type)).
 - A signing run prints one dim `🤖 signed as NAME (VAR)` line to stderr.
   `records new -f json` and the `records update` note-path JSON gain an
   additive top-level `agent` field (`{"name", "source"}` when a bullet was

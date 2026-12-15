@@ -4,8 +4,9 @@
 //! other markers between the token and that edge. The lexer is the sole
 //! recognizer of `%` spellings: item directives (`%c` / `%c<N>`, `%n`,
 //! `%t`, `%l`) and task directives (`%s` / `%s<N>`, `%p` / `%p<N>`,
-//! `%z<when>`). Every other `%…` token at an edge is unknown, and a bare
-//! `%` is incomplete. Task occurrences never enter item-wide [`resolve`].
+//! `%z<when>`, `%f` / `%f0`, `%o`, `%a`). Every other `%…` token at an edge
+//! is unknown, and a bare `%` is incomplete. Task occurrences never enter
+//! item-wide [`resolve`].
 
 use super::dependencies::{
     is_trailing_transparent, protected_ranges, scan_line_blocked_tasks,
@@ -100,6 +101,13 @@ const DIRECTIVE_SPECS: &[DirectiveSpec] = &[
         duplicate_label: "directive (%o)",
         scope: DirectiveScope::Task,
     },
+    DirectiveSpec {
+        token: "%a",
+        name: "Agent",
+        summary: "Tag this task #agent",
+        duplicate_label: "directive (%a)",
+        scope: DirectiveScope::Task,
+    },
 ];
 
 pub(crate) fn registry() -> &'static [DirectiveSpec] {
@@ -115,7 +123,7 @@ fn token_matches(spec: &DirectiveSpec, token: &str) -> bool {
                         && suffix.bytes().all(|byte| byte.is_ascii_digit())
                 })
         }
-        "%s" | "%p" | "%z" | "%f" | "%o" => {
+        "%s" | "%p" | "%z" | "%f" | "%o" | "%a" => {
             token == spec.token || token.starts_with(spec.token)
         }
         _ => token == spec.token,
@@ -165,6 +173,7 @@ pub(crate) enum DirectiveKind {
     Snooze { raw: String },
     Fresh { ready: bool },
     OffClock,
+    AgentRequest,
 }
 
 impl DirectiveOccurrence {
@@ -415,6 +424,11 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
                 token.strip_prefix("%o").unwrap_or(""),
                 span,
             ),
+            "%a" => classify_agent_request(
+                token,
+                token.strip_prefix("%a").unwrap_or(""),
+                span,
+            ),
             _ => unreachable!("registry token has a classifier"),
         };
     }
@@ -442,22 +456,24 @@ pub(crate) fn occurrence_family(
             DirectiveKind::Snooze { .. } => Some("snooze"),
             DirectiveKind::Priority { .. } => Some("priority"),
             DirectiveKind::OffClock => Some("off_clock"),
+            DirectiveKind::AgentRequest => Some("agent_request"),
             _ => None,
         },
         DirectiveOccurrence::Invalid { raw, .. }
         | DirectiveOccurrence::Unknown { raw, .. } => {
-            ["%f", "%s", "%z", "%p", "%o"]
-                .into_iter()
-                .find_map(|prefix| {
+            ["%f", "%s", "%z", "%p", "%o", "%a"].into_iter().find_map(
+                |prefix| {
                     raw.starts_with(prefix).then_some(match prefix {
                         "%f" => "fresh",
                         "%s" => "schedule",
                         "%z" => "snooze",
                         "%p" => "priority",
                         "%o" => "off_clock",
+                        "%a" => "agent_request",
                         _ => unreachable!(),
                     })
-                })
+                },
+            )
         }
         DirectiveOccurrence::Incomplete { .. }
         | DirectiveOccurrence::Escaped { .. } => None,
@@ -487,6 +503,7 @@ pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
         "snooze" => "%z",
         "priority" => "%p",
         "off_clock" => "%o",
+        "agent_request" => "%a",
         _ => return None,
     };
     Some(super::line::duplicate_marker_error(
@@ -741,6 +758,93 @@ fn classify_offclock(
     )
 }
 
+fn classify_agent_request(
+    token: &str,
+    rest: &str,
+    span: Range<usize>,
+) -> DirectiveOccurrence {
+    if rest.is_empty() {
+        return DirectiveOccurrence::Complete {
+            kind: DirectiveKind::AgentRequest,
+            span,
+        };
+    }
+    invalid_directive(
+        token,
+        span,
+        format!(
+            "`{token}` is invalid: `%a` takes no argument and writes `#agent`"
+        ),
+        Some("%a".to_string()),
+    )
+}
+
+/// Existing-task refusal copy owned by the registry for `%a`.
+pub(crate) fn agent_request_existing_task_error() -> String {
+    "`%a` tags a new task #agent; this item edits an existing task — edit the task line to add #agent".to_string()
+}
+
+/// Child-line refusal copy owned by the registry for `%a`.
+pub(crate) fn agent_request_child_line_error() -> String {
+    "`%a` tags the task its own line writes — put it on the task's line"
+        .to_string()
+}
+
+/// Duplicate request-tag copy owned by the registry for `%a`.
+pub(crate) fn agent_request_duplicate_error(tag: &str) -> String {
+    format!(
+        "`%a` writes `#agent`, but this line already has `{tag}` — keep one"
+    )
+}
+
+/// Project-capture refusal copy owned by the registry for `%a`.
+pub(crate) fn agent_request_project_error() -> String {
+    "`%a` tags a new task #agent; this item creates a project — add #agent to a task in the new project note".to_string()
+}
+
+/// The first request-family tag already on a line's writable text, as the
+/// vault reads it (code spans and Markdown links ignored).
+pub(crate) fn existing_agent_request_tag(body: &str) -> Option<String> {
+    crate::native::agent_tags::line_tags(body)
+        .first()
+        .map(|entry| {
+            let lower = entry.tag;
+            body.split_whitespace()
+                .map(|token| {
+                    token.trim_end_matches([
+                        ']', ')', '}', ':', '.', ',', ';', '!', '?',
+                    ])
+                })
+                .find(|token| token.eq_ignore_ascii_case(lower))
+                .unwrap_or(lower)
+                .to_string()
+        })
+}
+
+/// Line-level `%a` error: child-line refusal plus a request-family
+/// duplicate check against the owning line's writable text.
+pub(crate) fn agent_request_line_error(
+    body: &str,
+    occurrence: &DirectiveOccurrence,
+    child_line: bool,
+) -> Option<LineTaskError> {
+    let span = occurrence.span().clone();
+    if child_line {
+        return Some(LineTaskError {
+            message: agent_request_child_line_error(),
+            code: "unknown_directive",
+            span,
+            rewrite: None,
+        });
+    }
+    existing_agent_request_tag(body).map(|tag| LineTaskError {
+        message: agent_request_duplicate_error(&tag),
+        code: "duplicate_capture_marker",
+        span,
+        rewrite: None,
+    })
+}
+
 /// Existing-task refusal copy owned by the registry for `%o`.
 pub(crate) fn off_clock_existing_task_error() -> String {
     "`%o` tags a new task off-clock; this item edits an existing task — edit the task line to add #off".to_string()
@@ -902,6 +1006,7 @@ pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
         DirectiveKind::Snooze { .. } => Some(SpanKind::Snooze),
         DirectiveKind::Fresh { .. } => Some(SpanKind::Fresh),
         DirectiveKind::OffClock => Some(SpanKind::OffClock),
+        DirectiveKind::AgentRequest => Some(SpanKind::AgentRequest),
         _ => None,
     }
 }
@@ -964,6 +1069,7 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
                 }
             }
             DirectiveKind::OffClock => "%o".to_string(),
+            DirectiveKind::AgentRequest => "%a".to_string(),
             DirectiveKind::Clip { count } if count.get() == 1 => {
                 "%c".to_string()
             }
@@ -1001,10 +1107,10 @@ impl LineTaskError {
     }
 }
 
-/// Project complete `%s` / `%p` / `%z` / `%f` / `%o` occurrences on
-/// one physical line onto [`TerminalMarkers`]. Invalid tokens and
-/// same-family duplicates become [`LineTaskError`]s; child-line `%z` and
-/// child-line `%o` always refuse. `%f` conflicts with `%s` / `%p` / `%z`
+/// Project complete `%s` / `%p` / `%z` / `%f` / `%o` / `%a` occurrences
+/// on one physical line onto [`TerminalMarkers`]. Invalid tokens and
+/// same-family duplicates become [`LineTaskError`]s; child-line `%z`,
+/// `%o`, and `%a` always refuse. `%f` conflicts with `%s` / `%p` / `%z`
 /// are validated after gathering the whole line so token order cannot
 /// change the result.
 pub(crate) fn apply_line_task_directives(
@@ -1021,6 +1127,7 @@ pub(crate) fn apply_line_task_directives(
     let mut seen_snooze = markers.snooze.is_some();
     let mut seen_fresh = markers.fresh.is_some();
     let mut seen_off_clock = markers.off_clock.is_some();
+    let mut seen_agent_request = markers.agent_request.is_some();
     // Line-local presence for order-independent `%f` conflict detection.
     let mut line_has_fresh = false;
     let mut line_has_schedule = false;
@@ -1113,6 +1220,27 @@ pub(crate) fn apply_line_task_directives(
                         ))));
                     spans.push((SpanKind::OffClock, span.start, span.end));
                 }
+                DirectiveKind::AgentRequest => {
+                    if child_line {
+                        errors.push(LineTaskError {
+                            message: agent_request_child_line_error(),
+                            code: "unknown_directive",
+                            span: span.clone(),
+                            rewrite: None,
+                        });
+                        continue;
+                    }
+                    if seen_agent_request {
+                        errors.push(duplicate_task_error("%a", span.clone()));
+                        continue;
+                    }
+                    seen_agent_request = true;
+                    markers.agent_request =
+                        Some(super::model::AgentRequestIntent::new(Some((
+                            span.start, span.end,
+                        ))));
+                    spans.push((SpanKind::AgentRequest, span.start, span.end));
+                }
                 _ => {}
             },
             DirectiveOccurrence::Invalid {
@@ -1136,6 +1264,15 @@ pub(crate) fn apply_line_task_directives(
                 if child_line && raw.starts_with("%o") {
                     errors.push(LineTaskError {
                         message: off_clock_child_line_error(),
+                        code: "unknown_directive",
+                        span: span.clone(),
+                        rewrite: None,
+                    });
+                    continue;
+                }
+                if child_line && raw.starts_with("%a") {
+                    errors.push(LineTaskError {
+                        message: agent_request_child_line_error(),
                         code: "unknown_directive",
                         span: span.clone(),
                         rewrite: None,
@@ -1363,7 +1500,8 @@ fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
             | DirectiveKind::Priority { .. }
             | DirectiveKind::Snooze { .. }
             | DirectiveKind::Fresh { .. }
-            | DirectiveKind::OffClock => None,
+            | DirectiveKind::OffClock
+            | DirectiveKind::AgentRequest => None,
         },
         _ => None,
     }
@@ -1466,7 +1604,8 @@ pub(crate) fn resolve_item_scoped(
                 | DirectiveKind::Priority { .. }
                 | DirectiveKind::Snooze { .. }
                 | DirectiveKind::Fresh { .. }
-                | DirectiveKind::OffClock => {}
+                | DirectiveKind::OffClock
+                | DirectiveKind::AgentRequest => {}
             },
             DirectiveOccurrence::Incomplete { span } => {
                 return Err((
@@ -1595,7 +1734,7 @@ mod registry_tests {
     fn directive_registry_drives_classification_and_error_copy() {
         assert_eq!(
             registry().iter().map(|spec| spec.token).collect::<Vec<_>>(),
-            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f", "%o"],
+            vec!["%c", "%n", "%t", "%l", "%s", "%z", "%p", "%f", "%o", "%a"],
         );
         assert!(matches!(
             classify_token("%n", 0..2),
@@ -1625,8 +1764,8 @@ mod registry_tests {
                 ..
             }
         ));
-        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`), or write `\\%` to keep a literal `%`");
-        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, or `\\%x` to keep the text");
+        assert_eq!(incomplete_directive_error(), "`%` is incomplete: add a directive (`%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, `%a`), or write `\\%` to keep a literal `%`");
+        assert_eq!(unknown_directive_error("%x"), "`%x` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o`, `%a`, or `\\%x` to keep the text");
     }
 
     #[test]

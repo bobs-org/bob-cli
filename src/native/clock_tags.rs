@@ -231,7 +231,7 @@ pub(crate) fn strip_trailing_clock_tag(title: &str) -> Option<&str> {
     None
 }
 
-fn is_tag_right_boundary(ch: char) -> bool {
+pub(crate) fn is_tag_right_boundary(ch: char) -> bool {
     ch.is_whitespace()
         || matches!(ch, ']' | ')' | '}' | ':' | '.' | ',' | ';' | '!' | '?')
 }
@@ -240,7 +240,7 @@ fn is_tag_trailing_punctuation(ch: char) -> bool {
     matches!(ch, ']' | ')' | '}' | ':' | '.' | ',' | ';' | '!' | '?')
 }
 
-fn mask_code_and_markdown_links(line: &str) -> String {
+pub(crate) fn mask_code_and_markdown_links(line: &str) -> String {
     let mut out = line.as_bytes().to_vec();
     let mut index = 0;
     while index < line.len() {

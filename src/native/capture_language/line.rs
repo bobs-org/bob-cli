@@ -200,6 +200,7 @@ pub(super) struct AggregateMarkers {
     pub(super) snooze: Option<super::snooze::SnoozeIntent>,
     pub(super) fresh: Option<super::model::FreshIntent>,
     pub(super) off_clock: Option<super::model::OffClockIntent>,
+    pub(super) agent_request: Option<super::model::AgentRequestIntent>,
     pub(super) route: Option<LineRoute>,
 }
 
@@ -246,6 +247,12 @@ impl AggregateMarkers {
                 return Err(duplicate_marker_error("directive (%o)"));
             }
             self.off_clock = Some(off_clock);
+        }
+        if let Some(agent_request) = markers.agent_request {
+            if self.agent_request.is_some() {
+                return Err(duplicate_marker_error("directive (%a)"));
+            }
+            self.agent_request = Some(agent_request);
         }
         if let Some(route) = route {
             if self.route.is_some() {

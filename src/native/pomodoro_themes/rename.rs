@@ -636,13 +636,13 @@ fn plan_rename(
             Some("rename one + component at a time"),
         ));
     }
-    if crate::native::clock_tags::is_reserved_type_name(old_raw) {
+    if let Some(family) =
+        crate::native::reserved_tags::reserved_type_family(old_raw)
+    {
         return Err(RenameFailure::new(
             "invalid_name",
-            format!(
-                "{old_raw} is reserved for clock tags (#off, #on, #offclock, #off-clock, #untracked)"
-            ),
-            Some("choose a task type name outside the clock-tag spellings"),
+            format!("{old_raw} is reserved for {}", family.label()),
+            Some(family.hint()),
         ));
     }
     let new_key = normalize_component(new_raw);
@@ -653,13 +653,13 @@ fn plan_rename(
             Some("choose a non-blank type name"),
         ));
     }
-    if crate::native::clock_tags::is_reserved_type_name(new_raw) {
+    if let Some(family) =
+        crate::native::reserved_tags::reserved_type_family(new_raw)
+    {
         return Err(RenameFailure::new(
             "invalid_name",
-            format!(
-                "{new_raw} is reserved for clock tags (#off, #on, #offclock, #off-clock, #untracked)"
-            ),
-            Some("choose a task type name outside the clock-tag spellings"),
+            format!("{new_raw} is reserved for {}", family.label()),
+            Some(family.hint()),
         ));
     }
     let old_key = normalize_component(old_raw);

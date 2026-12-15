@@ -71,7 +71,7 @@ requirements on a new task, list task, Pomodoro-created task, or \
 project-note row land in the reqs zone with their subtrees, and that \
 owner's loose notes file into NOTES (created only when a note lands). \
 Every recognized \
-terminal '%f', '%s', '%p', '%z', '%o', '%...', and '@route' marker configures only its own \
+terminal '%f', '%s', '%p', '%z', '%o', '%a', '%...', and '@route' marker configures only its own \
 capture item and is stripped from the rendered line it was typed on; a second \
 line in the same item resolving the same marker is ambiguous and fails before \
 anything is written. Only an item's first line keeps the established leading \
@@ -156,6 +156,16 @@ task, write no task, or create a project (set `offclock: true` in the new \
 project note to default its tasks off-clock). It refuses with an existing \
 clock tag on its line (`#off`, `#offclock`, `#off-clock`, `#untracked`, or \
 `#on`) and with a duplicate `%o`.\n\n\
+Append a `%a` directive at either edge of any physical line to tag the new \
+task it creates `#agent`, byte-identical to typing a trailing `#agent`; the \
+tag lands after the task text and after any `%o` tag. `%a` takes no argument \
+(`%a1`, `%agent`, and any other `%a<suffix>` refuse) and `%A` is unknown. \
+Like `%o`, `%a` is new-task only and refuses with a duplicate `%a` or a \
+request tag already on its line. The exact edge tags `#agent`, \
+`#agent_plan`, and `#agent_research` are reserved agent request tags, never \
+types, like the clock tags; capture refuses them on items that select an \
+existing task. While `agent.name_env` names an agent, any capture that would \
+add one of these tags refuses: agents cannot request agents.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \
 new task (#fix, #\"DEEP WORK\") or retype the existing task an item targets \
 (whole-item links, Ensure Next, explicit toggle, relationship owners). A \
@@ -177,7 +187,7 @@ used only when its newest entry matches the live clipboard within a 1.5-second \
 wait, and otherwise the capture refuses. `%n` files the item as a Pomodoro note (see below) and \
 composes with `%c`. `%l` on a parent-named URL item queues the reference with companion audio \
 (see below); a bare URL without a parent refuses, and anywhere else it refuses. `%n`, `%t`, and `%l` appear at most once \
-per item; `%c` at most once per physical line. `%c` composes with %f, %s, %p, %o, #<type>, and every route kind. \
+per item; `%c` at most once per physical line. `%c` composes with %f, %s, %p, %o, %a, #<type>, and every route kind. \
 On a note-less `@route+id` (or `@route+id#drawer`), `%c` files the clipboard lines as notes directly \
 under that task (or drawer). Each clipboard value is classified separately: \
 small text stays inline; 2-10 flat text lines and 1-10 flat unordered Markdown \
@@ -232,7 +242,7 @@ Capture a whole item '@<route>:<block-id>[=<X>[#<pomodoro>]]' to link an \
 existing task into today's Pomodoro ledger instead of creating one, as in \
 `bob capture '@sase:deep-fix'` or `bob capture '@sase:deep-fix=bugs3'`. \
 The marker must be the entire item: no body text, authored children, '%c', \
-'%f', '%s', '%p', '%o', or forced destination flags. Ready and Blocked tasks \
+'%f', '%s', '%p', '%o', '%a', or forced destination flags. Ready and Blocked tasks \
 become Next (a valid future schedule is retired with a pull-forward log \
 entry); Next and In Progress tasks keep their status. With '#<pomodoro>' \
 the link moves to that named entry (creating it when needed); without a \

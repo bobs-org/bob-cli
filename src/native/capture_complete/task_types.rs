@@ -290,7 +290,7 @@ fn build_inner(
     if !field.query.is_empty()
         && !exact_match
         && let Some(name) = canonical_theme_name(&field.query)
-        && !crate::native::clock_tags::is_reserved_type_name(&name)
+        && !crate::native::reserved_tags::is_reserved_type_name(&name)
     {
         let key = normalize_component(&name);
         let mut theme = catalog.theme_ref(&key, &name);
@@ -612,7 +612,7 @@ fn rows_in_empty_order(
         rows.retain(|row| !catalog.is_inventory(&row.key));
     }
     rows.retain(|row| {
-        !crate::native::clock_tags::is_reserved_type_name(&row.name)
+        !crate::native::reserved_tags::is_reserved_type_name(&row.name)
     });
     if query.is_empty() {
         rows.retain(|row| !row.hidden);

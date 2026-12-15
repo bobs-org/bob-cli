@@ -204,9 +204,12 @@ pub(crate) fn parse_themes_config(
             )));
         }
         let key = normalize_component(&name);
-        if crate::native::clock_tags::is_reserved_type_name(&name) {
+        if let Some(family) =
+            crate::native::reserved_tags::reserved_type_family(&name)
+        {
             return Err(ConfigError::Invalid(format!(
-                "{config_key}.{name} in {path_display} is reserved for clock tags (#off, #on, #offclock, #off-clock, #untracked)"
+                "{config_key}.{name} in {path_display} is reserved for {}",
+                family.label()
             )));
         }
         if let Some(first) = seen.get(&key) {

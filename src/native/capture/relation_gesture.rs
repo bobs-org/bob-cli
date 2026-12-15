@@ -319,6 +319,7 @@ fn typed_relation_item(
             priority_level: None,
             fresh: None,
             off_clock: None,
+            agent_request: None,
             snooze: None,
             sub_bullets: Vec::new(),
             dependencies: Vec::new(),

@@ -519,6 +519,20 @@ fn capture(
     } else {
         None
     };
+    // Agents cannot request agents: refuse a write set that adds an
+    // `#agent` family tag while `agent.name_env` names an agent. Dry runs
+    // refuse too, so a preview never shows a write the commit would refuse.
+    crate::native::agent_tags::refuse_added_for_agent(
+        batch.text_files.iter().map(|file| {
+            (file.original_target.as_str(), file.updated_target.as_str())
+        }),
+    )
+    .map_err(|message| {
+        CaptureError::usage_code(
+            message,
+            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+        )
+    })?;
     let cancels_project = batch.items.iter().any(|item| {
         item.result.relation_cancels.iter().any(|cancel| {
             cancel.effect == RelationCancelEffect::Cancelled

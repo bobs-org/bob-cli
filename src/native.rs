@@ -15,7 +15,9 @@ pub(crate) fn is_always_excluded_note_directory_name(name: &OsStr) -> bool {
     })
 }
 
+mod agent_request_policy;
 pub(crate) mod agent_signature;
+pub(crate) mod agent_tags;
 pub(crate) mod agents;
 pub(crate) mod albums;
 pub(crate) mod areas;
@@ -134,6 +136,7 @@ pub(crate) mod ref_residence;
 pub(crate) mod ref_tasks;
 mod relation_labels;
 mod request_scope;
+mod reserved_tags;
 mod saved_note;
 // Row-model contracts for bob-cli-q5.1.1 (row-model phase). Production
 // wiring (mutation planners, CLI, readers) lands in later phases of the

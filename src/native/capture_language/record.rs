@@ -2083,6 +2083,7 @@ fn strict_record_outcome<'a>(
             priority_level: None,
             fresh: None,
             off_clock: None,
+            agent_request: None,
             snooze: None,
             sub_bullets,
             dependencies: Vec::new(),

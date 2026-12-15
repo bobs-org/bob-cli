@@ -80,7 +80,7 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
     );
     assert!(rows[..3].iter().all(|row| row.group == Some("item")));
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
@@ -101,7 +101,7 @@ fn non_task_items_omit_the_task_group_from_the_bare_percent_menu() {
     );
     assert!(rows.iter().all(|row| row.group == Some("item")));
     assert!(rows.iter().all(|row| {
-        !["%f", "%s", "%z", "%p", "%o"].contains(&row.token.as_str())
+        !["%f", "%s", "%z", "%p", "%o", "%a"].contains(&row.token.as_str())
     }));
 }
 
@@ -131,13 +131,18 @@ fn task_directive_menu_groups_rows_and_carries_continuation_metadata() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%a"]
     );
     assert!(rows[..3].iter().all(|row| row.group == Some("item")));
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
     for row in &rows[3..] {
-        if row.token == "%o" {
-            assert_eq!(row.kind, Some("off_clock"));
+        if row.token == "%o" || row.token == "%a" {
+            let kind = if row.token == "%o" {
+                "off_clock"
+            } else {
+                "agent_request"
+            };
+            assert_eq!(row.kind, Some(kind));
             assert!(row.continuation.is_none());
             if row.disabled_reason.is_none() {
                 assert_eq!(row.replacement, row.token);
@@ -382,7 +387,7 @@ fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
             .iter()
             .map(|row| row.full.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%t", "%f", "%s", "%z", "%o"]
+        ["%c", "%t", "%f", "%s", "%z", "%o", "%a"]
     );
     assert!(shell.rows.iter().all(|row| row.group == "directives"));
     for row in &shell.rows {

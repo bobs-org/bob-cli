@@ -291,29 +291,34 @@ pub(super) fn parse_editor_line_with<'a>(
         .collect::<Vec<_>>()
         .join(" ");
 
-    // `%o` clock-tag refusals use the owning line's writable body, matching
-    // the vault read (code spans and Markdown links ignored, child lines
-    // never count). Child-line and same-line duplicates already reported via
-    // `apply_line_task_directives`; only report clock tags here.
+    // `%o` clock-tag and `%a` request-tag refusals use the owning line's
+    // writable body, matching the vault read (code spans and Markdown links
+    // ignored, child lines never count). Child-line and same-line duplicates
+    // already reported via `apply_line_task_directives`; only report the
+    // line's existing tags here.
     if !child_line {
         for occurrence in occurrences.iter() {
             let span = occurrence.span();
             if span.start < line_base || span.end > line_end {
                 continue;
             }
-            if !matches!(
-                occurrence,
+            let line_error = match occurrence {
                 super::directive::DirectiveOccurrence::Complete {
                     kind: super::directive::DirectiveKind::OffClock,
                     ..
-                }
-            ) {
-                continue;
-            }
-            if let Some(error) =
-                super::directive::off_clock_line_error(&body, occurrence, false)
-            {
-                // `off_clock_line_error` also covers the child-line case,
+                } => super::directive::off_clock_line_error(
+                    &body, occurrence, false,
+                ),
+                super::directive::DirectiveOccurrence::Complete {
+                    kind: super::directive::DirectiveKind::AgentRequest,
+                    ..
+                } => super::directive::agent_request_line_error(
+                    &body, occurrence, false,
+                ),
+                _ => continue,
+            };
+            if let Some(error) = line_error {
+                // The line-error helpers also cover the child-line case,
                 // already reported above; skip it here to avoid doubles.
                 if error.code == "unknown_directive" {
                     continue;
@@ -371,6 +376,7 @@ pub(super) struct SeenMarkers {
     pub(super) snooze: bool,
     pub(super) fresh: bool,
     pub(super) off_clock: bool,
+    pub(super) agent_request: bool,
     directives: Vec<bool>,
 }
 
@@ -417,6 +423,7 @@ impl SeenMarkers {
                 SpanKind::Snooze => &mut self.snooze,
                 SpanKind::Fresh => &mut self.fresh,
                 SpanKind::OffClock => &mut self.off_clock,
+                SpanKind::AgentRequest => &mut self.agent_request,
                 _ => continue,
             };
             if *seen {
@@ -468,6 +475,7 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
         SpanKind::Priority => "directive (%p)",
         SpanKind::Fresh => "directive (%f)",
         SpanKind::OffClock => "directive (%o)",
+        SpanKind::AgentRequest => "directive (%a)",
         SpanKind::Snooze => super::snooze::SNOOZE_MARKER_LABEL,
         SpanKind::Directive => "directive (%c)",
         _ => "capture marker",
@@ -4682,6 +4690,8 @@ fn task_span_kind_for_raw(raw: &str) -> Option<SpanKind> {
         Some(SpanKind::Fresh)
     } else if raw.starts_with("%o") {
         Some(SpanKind::OffClock)
+    } else if raw.starts_with("%a") {
+        Some(SpanKind::AgentRequest)
     } else {
         None
     }

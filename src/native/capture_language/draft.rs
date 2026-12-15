@@ -2006,6 +2006,7 @@ fn parse_transfer_claim<'a>(
                         priority_level: None,
                         fresh: None,
                         off_clock: None,
+                        agent_request: None,
                         snooze: None,
                         sub_bullets: Vec::new(),
                         dependencies: Vec::new(),

@@ -122,7 +122,11 @@ mod type_marker;
 /// matching record H2; `/` aliases the section menu at that bullet start.
 /// Grammar 48 makes exact record-ref stems at the token end open with no row
 /// selected, and returns record-ref groups as a string label plus group key.
-pub(crate) const GRAMMAR_REVISION: u32 = 48;
+/// Grammar 49 adds the `%a` agent request task directive, which writes
+/// `#agent` onto the new task its line creates (previously `%a` was an
+/// unknown directive), and reserves the exact `#agent`, `#agent_plan`, and
+/// `#agent_research` edge tags as task tags, never type markers.
+pub(crate) const GRAMMAR_REVISION: u32 = 49;
 
 #[cfg(test)]
 mod tests;
@@ -160,9 +164,13 @@ pub(crate) use self::completion::MergeInCompletionRole;
 pub(crate) use self::completion::ProjectTaskMoveDetail;
 pub(crate) use self::completion::TransferCompletionRole;
 pub(crate) use self::dependencies::close_blocked_task_error;
+pub(crate) use self::directive::agent_request_duplicate_error;
+pub(crate) use self::directive::agent_request_existing_task_error;
+pub(crate) use self::directive::agent_request_project_error;
 pub(crate) use self::directive::classify_completion_token;
 pub(crate) use self::directive::clip_not_read_error;
 pub(crate) use self::directive::duplicate_task_family_message;
+pub(crate) use self::directive::existing_agent_request_tag;
 pub(crate) use self::directive::fresh_existing_task_error;
 pub(crate) use self::directive::has_other_task_family_on_line;
 #[cfg(test)]

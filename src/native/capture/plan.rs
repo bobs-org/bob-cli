@@ -3466,6 +3466,33 @@ fn plan_capture_item_inner(
         parsed_item.parsed.body =
             format!("{trimmed} {}", crate::native::clock_tags::OFF_TAG);
     }
+    // Agent request splice: `%a` writes canonical `#agent` after the new
+    // task's text (after any `%o` tag), byte-identical to a typed trailing
+    // `#agent`. Refuse ineligible shapes and a request tag already on the
+    // owning line, then rewrite the body once. An agent's own `%a` refuses
+    // later with every other added request tag (`agent_tags`).
+    if parsed_item.parsed.agent_request.is_some() {
+        if let Some(message) = crate::native::agent_request_policy::reject_shape(
+            &parsed_item.parsed,
+        ) {
+            return Err(CaptureError::usage(message));
+        }
+        let writable = parsed_item.parsed.body.clone();
+        if let Some(tag) =
+            crate::native::capture_language::existing_agent_request_tag(
+                &writable,
+            )
+        {
+            return Err(CaptureError::usage(
+                crate::native::capture_language::agent_request_duplicate_error(
+                    &tag,
+                ),
+            ));
+        }
+        let trimmed = writable.trim_end().to_string();
+        parsed_item.parsed.body =
+            format!("{trimmed} {}", crate::native::agent_tags::AGENT_TAG);
+    }
     // Relationship-only existing-task items (bob task relate's typed
     // path) carry a resolved vault-relative stem, which may include
     // spaces, plus, Unicode, or nested directories. Album/bank home
@@ -7457,6 +7484,7 @@ pub(super) fn refuse_multi_note_markers(
             parsed.route.as_deref(),
             parsed.scheduled_offset,
             parsed.priority_level,
+            false,
             false,
             false,
         )

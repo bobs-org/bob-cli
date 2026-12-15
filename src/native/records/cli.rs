@@ -753,6 +753,13 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         kind.record_type().dated_notes,
         agent.as_ref(),
     );
+    if let Err(message) = refuse_agent_requests(
+        &[("", markdown.as_str())],
+        agent.as_ref(),
+        &agent_warnings,
+    ) {
+        return report_error("bob records new", output_format, &message, 2);
+    }
     let target = vault.join(&plan.path);
     if matches.get_flag("dry-run") {
         print_new_dry_run(
@@ -1022,6 +1029,13 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         kind.record_type().dated_notes,
         agent.as_ref(),
     );
+    if let Err(message) = refuse_agent_requests(
+        &[(original.as_str(), markdown.as_str())],
+        agent.as_ref(),
+        &agent_warnings,
+    ) {
+        return report_error("bob records update", output_format, &message, 2);
+    }
     if matches.get_flag("dry-run") {
         print_update_dry_run(
             &config,
@@ -4032,4 +4046,16 @@ pub(crate) fn open_in_obsidian(
 pub(super) enum OutputFormat {
     Human,
     Json,
+}
+
+/// Agents cannot request agents: refuse a record write that adds an
+/// `#agent` family tag while this command's signer names an agent.
+fn refuse_agent_requests(
+    writes: &[(&str, &str)],
+    agent: Option<&AgentSignature>,
+    warnings: &[AgentWarning],
+) -> Result<(), String> {
+    crate::native::agent_tags::refuse_added_when(writes.iter().copied(), || {
+        crate::native::agent_signature::agent_present(agent, warnings)
+    })
 }

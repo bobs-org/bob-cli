@@ -89,6 +89,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
 | [`%o`](#percent-offclock) | Tag new task `#off` |
+| [`%a`](#percent-agent) | Tag new task `#agent` |
 | [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
@@ -113,7 +114,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `~` | `~/path`, `~5m`, mid-line `~x:y` | Not relation syntax |
 | `~~` | `~~note:id`; `~~old~~` | Reverse relation; strikethrough |
 | `!` | `!note:id`, `x!`, `x=E!` | Complete task/links or permit closed-edge repair |
-| `%` | Bare `%`, `%c` / `%c<N>`, `%n`, `%f`, `%s`, `%z`, `%p`, `%o` | Directive picker: item and task directives |
+| `%` | Bare `%`; any `%<letter>` directive | Directive picker: item and task directives |
 
 Contract: [Grammar at a glance](../capture.md#grammar-at-a-glance).
 
@@ -1551,10 +1552,18 @@ bob capture 'Walk the dog %o'
 bob capture '%o Lunch @love^lunch %s2'
 ```
 
+### `%a` {#percent-agent}
+
+`%a` writes `#agent` onto its new task.
+
+```bash
+bob capture 'Triage the inbox rules @work %a'
+```
+
 ### Bare `%` {#percent-picker}
 
 The `%` directive menu lists item directives (`%c`, `%n`, `%t`, `%l`) and task directives
-(`%f`, `%s`, `%z`, `%p`, `%o`). `%c` names its destination; disabled rows
+(`%f`, `%s`, `%z`, `%p`, `%o`, `%a`). `%c` names its destination; disabled rows
 explain the refusal. Mac Capture rewrites `\` to `%` in these positions.
 
 Contract: [Directives (`%`)](../capture.md#directives).
@@ -1594,10 +1603,10 @@ Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
 ### `#<type>` {#hash-type}
 
-The clock spellings `#off`, `#on`, `#offclock`, `#off-clock`, and
-`#untracked` are reserved task tags at either item edge: never type markers or
-completion choices, kept verbatim on new tasks. On an item that selects an
-existing task, capture refuses them; edit that task line directly.
+Reserved task tags (clock `#off`, `#on`, `#offclock`, `#off-clock`,
+`#untracked`; agent `#agent`, `#agent_plan`, `#agent_research`) stay verbatim
+on new tasks at either item edge, never types or completion choices. Capture
+refuses them on an existing task; edit that line directly.
 
 An edge `#type` types a new task (`#fix Fix it`, `Fix it #fix`) or retypes its target.
 Slugs start with an ASCII letter and contain letters, digits, or hyphens;
@@ -1607,9 +1616,9 @@ Digits after `#`, `##…`, `#-…`, mid-line/glued hashes, `t:`, and escaped
 
 Names must be configured in `types:` or, without that vocabulary, occur in
 Pomodoro history excluding inventory labels. Unknown names refuse with
-`type_not_configured`, including dry runs. Separate `#type` on `@route+id`
-retypes; without body or children it also ensures Next. Glued `#drawer`
-selects a drawer; named Pomodoro selectors remain valid.
+`type_not_configured`, including dry runs. A marker-only `@route+id #type`
+also ensures Next. Glued `#drawer` selects a drawer; named Pomodoro selectors
+remain valid.
 
 Configured `capture.type_accelerators` claim letters in `#`, `=`, and `x=`
 menus; longer prefixes still work. `capture.type_leads` inserts editable title

@@ -582,11 +582,14 @@ fn parse_type_leads_config(text: &str) -> TypeLeadsConfig {
             );
             continue;
         }
-        if clock_tags::is_reserved_type_name(name) {
+        if let Some(family) =
+            crate::native::reserved_tags::reserved_type_family(name)
+        {
             push_type_lead_warning(
                 &mut config.warnings,
                 format!(
-                    "capture.type_leads.{name} is reserved for clock tags; skipping"
+                    "capture.type_leads.{name} is reserved for {}; skipping",
+                    family.short_label()
                 ),
             );
             continue;
@@ -746,11 +749,14 @@ fn parse_type_accelerators_config(text: &str) -> TypeAcceleratorsConfig {
             );
             continue;
         }
-        if clock_tags::is_reserved_type_name(name) {
+        if let Some(family) =
+            crate::native::reserved_tags::reserved_type_family(name)
+        {
             push_type_accelerator_warning(
                 &mut config.warnings,
                 format!(
-                    "capture.type_accelerators.{name} is reserved for clock tags; skipping"
+                    "capture.type_accelerators.{name} is reserved for {}; skipping",
+                    family.short_label()
                 ),
             );
             continue;

@@ -3023,6 +3023,7 @@ pub(super) fn parse_pomodoro_link_item<'a>(
                     priority_level: None,
                     fresh: None,
                     off_clock: None,
+                    agent_request: None,
                     snooze: None,
                     sub_bullets: Vec::new(),
                     dependencies: Vec::new(),

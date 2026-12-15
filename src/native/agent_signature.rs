@@ -79,6 +79,20 @@ pub(crate) fn resolve_agent_signature(
 /// One resolution: the signer, when one resolved, plus its warnings.
 pub(crate) type AgentResolution = (Option<AgentSignature>, Vec<AgentWarning>);
 
+/// Whether an agent runs this command: a signer resolved, or the selected
+/// `agent.name_env` variable holds a value the NAME grammar rejects. Writers
+/// that refuse agent actions use this, so a malformed name cannot slip an
+/// agent through as a human.
+pub(crate) fn agent_present(
+    signature: Option<&AgentSignature>,
+    warnings: &[AgentWarning],
+) -> bool {
+    signature.is_some()
+        || warnings
+            .iter()
+            .any(|warning| warning.code == AGENT_NAME_INVALID)
+}
+
 thread_local! {
     /// Per-thread request-scoped resolution. One `bob capture`,
     /// `capture-parse`, or `capture-complete` invocation (including every
