@@ -923,6 +923,7 @@ pub(crate) fn stage_section_provenance(
         task.line_index,
         context.today,
         &context.stamp,
+        context.close_minute,
         &[reason],
     );
     staged.insert(source.0.clone(), edited.content);
@@ -1020,6 +1021,7 @@ pub(crate) fn cancel_source(
         ordered_reasons: vec![reason.to_string()],
         today: context.today,
         stamp: context.stamp.clone(),
+        close_minute: context.close_minute,
         note_index: context.note_index,
         tasks_settings: context.task_settings,
         note_settings: context.task_settings,

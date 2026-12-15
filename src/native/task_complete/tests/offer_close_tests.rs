@@ -40,6 +40,7 @@ fn input<'a>(
         muted: false,
         today: date(),
         stamp: "2026-11-05 14:32",
+        close_minute: None,
         tasks_settings: settings,
         note_settings: settings,
         snapshot,

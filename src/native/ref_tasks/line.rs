@@ -416,6 +416,8 @@ pub(crate) fn render_ref_task_line(
     let block_id_start = head.len();
     let line = format!("{head}^{block_id}");
     let line = match CloseStatus::from_mark(mark) {
+        // Reconstruction: a born-closed line records a status set
+        // elsewhere, so the close stays date-only.
         Some(status) => {
             insert_close_at(&line, status, created, None, block_id_start)
         }
@@ -440,6 +442,8 @@ pub(crate) fn stamp_close_date_any_id(line: &str, mark: char) -> String {
         .date()
         .format("%Y-%m-%d")
         .to_string();
+    // Reconstruction: the `bob ref scan` / `sync` flip mirrors a status set
+    // earlier (decision ref_scan_flips), so the close stays date-only.
     stamp_close_if_missing(line, status, &date, None, token_start)
 }
 

@@ -384,6 +384,7 @@ fn complete_task_tree_root_rewrite_matches_every_non_refused_done_case() {
                 &path,
                 &block_id,
                 &vector.date,
+                None,
                 RootPolicy::Explicit,
             )
             .unwrap_or_else(|error| panic!("{}: {error}", vector.name));
@@ -413,6 +414,7 @@ fn complete_task_tree_root_rewrite_matches_every_non_refused_done_case() {
                 &path,
                 &block_id,
                 &vector.date,
+                None,
                 RootPolicy::Explicit,
             )
             .unwrap_or_else(|error| panic!("{}: {error}", vector.name));
@@ -453,6 +455,7 @@ fn complete_task_tree_root_rewrite_matches_every_non_refused_done_case() {
             &path,
             &block_id,
             &vector.date,
+            None,
             RootPolicy::Explicit,
         )
         .unwrap_or_else(|error| panic!("{}: {error}", vector.name));

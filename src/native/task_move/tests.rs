@@ -1956,6 +1956,48 @@ fn restore_reopen_returns_open_without_close_fields() {
 }
 
 #[test]
+fn restore_reopen_strips_the_close_minute_with_its_date() {
+    let source = paired_source();
+    let archive = paired_archive(concat!(
+        "- [x] #task Done thing [closed_at:: 2026-11-01T09:15] [completion:: 2026-11-01] ^a\n",
+        "- [-] #task Dropped [closed_at:: 2026-11-02T18:00] [cancelled:: 2026-11-02] ^d\n",
+    ));
+    let notes = [
+        ("work.md", source.as_str()),
+        ("done/work_done.md", archive.as_str()),
+    ];
+    let mut request =
+        restore_request("done/work_done", "", vec![block("a"), block("d")]);
+    request.reopen = true;
+    let result = plan_task_move(&snap(&notes), &request)
+        .unwrap_or_else(|error| panic!("restore plan failed: {error}"));
+    let dest = post(&result, "work.md");
+    assert!(dest.contains("- [ ] #task Done thing ^a\n"), "{dest}");
+    assert!(dest.contains("- [ ] #task Dropped ^d\n"), "{dest}");
+    assert!(!dest.contains("[closed_at::"), "{dest}");
+}
+
+#[test]
+fn restore_without_reopen_keeps_the_close_minute() {
+    let source = paired_source();
+    let archive = paired_archive(
+        "- [x] #task Done thing [closed_at:: 2026-11-01T09:15] [completion:: 2026-11-01] ^a\n",
+    );
+    let notes = [
+        ("work.md", source.as_str()),
+        ("done/work_done.md", archive.as_str()),
+    ];
+    let result = restore_plan(&notes, "done/work_done", "", vec![block("a")]);
+    let dest = post(&result, "work.md");
+    assert!(
+        dest.contains(
+            "- [x] #task Done thing [closed_at:: 2026-11-01T09:15] [completion:: 2026-11-01] ^a"
+        ),
+        "{dest}"
+    );
+}
+
+#[test]
 fn restore_without_reopen_keeps_close_fields() {
     let source = paired_source();
     let archive =

@@ -116,6 +116,7 @@ fn cascade_input<'a>(
         roots: value.roots.clone(),
         today: NaiveDate::parse_from_str(&value.today, "%Y-%m-%d").unwrap(),
         stamp,
+        close_minute: None,
         tasks_settings: settings,
         note_settings: settings,
         daily_path: value.daily_path.clone(),

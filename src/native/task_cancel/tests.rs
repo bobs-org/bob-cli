@@ -210,6 +210,7 @@ fn cancel_vectors_drive_the_real_source_writer_and_plan() {
             ordered_reasons: reasons,
             today: date(&vector.date),
             stamp: vector.stamp.clone(),
+            close_minute: None,
             note_index: &index,
             tasks_settings: &settings,
             note_settings: &settings,
@@ -491,6 +492,7 @@ fn new_york_midnight_date_is_supplied_to_the_pure_engine() {
             stamp: crate::native::task_log_stamp::task_log_stamp(
                 crate::native::env::current_datetime(),
             ),
+            close_minute: None,
             note_index: &index,
             tasks_settings: &settings,
             note_settings: &settings,
@@ -516,6 +518,7 @@ fn source_cancel_preserves_authored_theme_field_bytes() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &[],
     );
     assert_eq!(
@@ -534,6 +537,7 @@ fn source_cancel_preserves_canonical_type_field_bytes() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &[],
     );
     assert_eq!(
@@ -551,6 +555,7 @@ fn source_cancel_preserves_authored_root_field_bytes() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &[],
     );
     assert_eq!(
@@ -569,6 +574,7 @@ fn create_log_uses_tab_when_the_task_has_no_children() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &["Declined in Google Calendar".into()],
     );
     assert_eq!(
@@ -586,6 +592,7 @@ fn create_log_reuses_tab_child_indent_and_lands_first() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &["Declined in Google Calendar".into()],
     );
     assert_eq!(
@@ -603,6 +610,7 @@ fn source_cancel_log_preserves_crlf_and_final_newline_state() {
         0,
         date("2026-10-22"),
         "2026-10-22 14:32",
+        None,
         &["🪢 duplicate of [[target#^t]]".into()],
     );
     assert_eq!(
@@ -637,6 +645,7 @@ fn cancelled_dependency_recovers_with_existing_rules_without_offers() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -716,6 +725,7 @@ fn other_open_prerequisite_and_future_schedule_keep_dependents_blocked() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -761,6 +771,7 @@ fn another_project_dependency_keeps_a_resident_blocked() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -815,6 +826,7 @@ fn inherited_project_blocking_keeps_a_dependent_blocked() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -862,6 +874,7 @@ fn cancelling_a_project_leaves_all_residents_for_lifecycle_settle() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -916,6 +929,7 @@ fn cancelled_project_without_id_leaves_residents_for_lifecycle_settle() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -959,6 +973,7 @@ fn failed_daily_read_propagates_without_a_partial_plan() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -992,6 +1007,7 @@ fn source_and_daily_overlap_produce_one_coherent_postimage() {
         ordered_reasons: Vec::new(),
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -1023,6 +1039,7 @@ fn a_second_cancel_attempt_is_closed_and_does_not_duplicate_the_log() {
         ordered_reasons: vec!["🪢 duplicate of [[target#^target]]".into()],
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,
@@ -1043,6 +1060,7 @@ fn a_second_cancel_attempt_is_closed_and_does_not_duplicate_the_log() {
         ordered_reasons: vec!["🪢 duplicate of [[target#^target]]".into()],
         today: date("2026-10-22"),
         stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,

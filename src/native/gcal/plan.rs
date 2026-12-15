@@ -2440,6 +2440,8 @@ pub(super) fn render_occurrence(
             block_id,
         );
         if occurrence.link_phase == Some(LinkPhase::Past) {
+            // Reconstruction: an ended meeting is born done, so the close
+            // stays date-only.
             set_close(
                 &row,
                 CloseStatus::Done,

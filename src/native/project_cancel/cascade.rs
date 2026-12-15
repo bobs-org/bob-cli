@@ -165,6 +165,7 @@ pub(crate) fn plan_cascade(
             member.line_index,
             stamp_date,
             &input.stamp,
+            input.close_minute,
             &[reason],
         );
         let Some(updated) = line_at(&edit.content, member.line_index) else {

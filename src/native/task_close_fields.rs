@@ -4,9 +4,16 @@
 //! `[completion:: YYYY-MM-DD]` on Done (`[x]`) and
 //! `[cancelled:: YYYY-MM-DD]` on Cancelled (`[-]`). Every Rust writer that
 //! adds one of those fields and every reopen that strips one goes through
-//! this module, so the optional `[closed_at::]` minute companion can be
-//! written in [`place_close_minute`] and stripped in [`strip_close_minute`]
-//! and nowhere else.
+//! this module, so the optional `[closed_at:: YYYY-MM-DDTHH:MM]` minute
+//! companion (`docs/task-instants.md`) is written in
+//! [`place_close_minute`] and stripped in [`strip_close_minute`] and
+//! nowhere else.
+//!
+//! Every write strips each `closed_at` the line already carries, so a
+//! re-close never keeps a stale minute, then places the caller's witnessed
+//! minute only when it falls on the written close date and the line is not
+//! recurring (the resolver's own gates, such as a closed `#task` line,
+//! apply too). Every clear strips `closed_at` with the date it removes.
 //!
 //! The writers this module replaced each had their own placement and
 //! spacing, and the vault already holds lines in all of those shapes. Each
@@ -17,7 +24,11 @@ use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::native::{
     capture_language, projects,
-    task_complete::tree::normalize_task_metadata_spacing,
+    task_complete::{
+        is_recurring_task_line, tree::normalize_task_metadata_spacing,
+    },
+    task_fields::parse_strict_calendar_date,
+    task_instants::{place_instant, remove_instant, InstantKey, CLOSED_AT_KEY},
 };
 
 /// Which close a checkbox records, and so which Tasks date field it owns.
@@ -79,20 +90,24 @@ impl CloseStatus {
 ///   inserts ` [cancelled:: DATE]` (one space) before a trailing `^id`,
 ///   else at the end; trailing whitespace is kept.
 ///
+/// Every `[closed_at::]` on the line is stripped first, so a re-close
+/// keeps its key's spacing and never a stale minute.
+///
 /// `date` is the `YYYY-MM-DD` day written into the field. `minute` is the
-/// witnessed close minute; every caller passes `None` until `closed_at`
-/// companions are written.
+/// witnessed close minute: `None` for a reconstruction, else the gesture's
+/// clock, placed per [`place_close_minute`].
 pub(crate) fn set_close(
     line: &str,
     status: CloseStatus,
     date: &str,
     minute: Option<NaiveDateTime>,
 ) -> String {
+    let line = strip_close_minute(line.to_string());
     let dated = match status {
-        CloseStatus::Done => append_done_field(line, date),
-        CloseStatus::Cancelled => upsert_cancelled_field(line, date),
+        CloseStatus::Done => append_done_field(&line, date),
+        CloseStatus::Cancelled => upsert_cancelled_field(&line, date),
     };
-    place_close_minute(dated, minute)
+    place_close_minute(dated, date, minute)
 }
 
 /// Insert `[key:: DATE] ` at byte offset `at` unless `line` already
@@ -113,9 +128,10 @@ pub(crate) fn stamp_close_if_missing(
     insert_close_at(line, status, date, minute, at)
 }
 
-/// Insert `[key:: DATE] ` at byte offset `at` unconditionally. Renderers
-/// that build a line already closed use this to place the field before the
-/// block ID.
+/// Insert `[key:: DATE] ` at byte offset `at` (into `line` as given)
+/// unconditionally, then strip any stale `[closed_at::]` and place
+/// `minute` per [`place_close_minute`]. Renderers that build a line
+/// already closed use this to place the field before the block ID.
 pub(crate) fn insert_close_at(
     line: &str,
     status: CloseStatus,
@@ -125,29 +141,31 @@ pub(crate) fn insert_close_at(
 ) -> String {
     let dated =
         format!("{}{} {}", &line[..at], status.field(date), &line[at..]);
-    place_close_minute(dated, minute)
+    place_close_minute(strip_close_minute(dated), date, minute)
 }
 
 /// Strip every Done and Cancelled close date from a reopened line: each
 /// `[completion::…]` / `[cancelled::…]` bracket field goes with the spaces
-/// before it. See [`clear_close_status`] for the spacing each key keeps.
+/// before it, and every `[closed_at::]` minute goes too. See
+/// [`clear_close_status`] for the spacing each key keeps.
 pub(crate) fn clear_close(line: &str) -> String {
     let line = strip_bracket_fields(line, CloseStatus::Done);
     let line = strip_bracket_fields(&line, CloseStatus::Cancelled);
     strip_close_minute(line)
 }
 
-/// Strip only `status`'s close dates. Done also normalizes the line's
-/// trailing metadata spacing (trailing spaces and tabs trimmed, one space
-/// before a trailing `^id`), even when no field was present; Cancelled
-/// leaves every other byte alone.
+/// Strip only `status`'s close dates, plus every `[closed_at::]` minute.
+/// Done also normalizes the line's trailing metadata spacing (trailing
+/// spaces and tabs trimmed, one space before a trailing `^id`), even when
+/// no field was present; Cancelled leaves every other byte alone.
 pub(crate) fn clear_close_status(line: &str, status: CloseStatus) -> String {
     strip_close_minute(strip_bracket_fields(line, status))
 }
 
 /// Strip every close date in any inline-field spelling (`[cancelled:: …]`,
 /// `(completion:: …)`, `[ completion :: …]`), each with the spaces after
-/// it, else the spaces before it. The `^prj` reopen gesture uses this.
+/// it, else the spaces before it, plus every `[closed_at::]` minute. The
+/// `^prj` reopen gesture uses this.
 pub(crate) fn clear_close_fields(line: &str) -> String {
     let line = projects::edits::remove_all_inline_fields(
         line,
@@ -161,8 +179,9 @@ pub(crate) fn clear_close_fields(line: &str) -> String {
 }
 
 /// Strip the first `status` close date, with one whitespace byte before
-/// it, only when it parses as `date`. A restore uses this to undo exactly
-/// the close it recorded and keep any later one.
+/// it, only when it parses as `date`, and then every `[closed_at::]`
+/// minute. A restore uses this to undo exactly the close it recorded and
+/// keep any later one (with its minute).
 pub(crate) fn clear_close_if_dated(
     line: &str,
     status: CloseStatus,
@@ -187,20 +206,59 @@ pub(crate) fn clear_close_if_dated(
     strip_close_minute(output)
 }
 
-/// Single exit for every close-date write: the witnessed `[closed_at::]`
-/// minute companion lands here once writers stamp it.
-fn place_close_minute(line: String, minute: Option<NaiveDateTime>) -> String {
-    debug_assert!(
-        minute.is_none(),
-        "closed_at companions are not written yet; pass None"
-    );
-    line
+/// Single exit for every close-date write: place the witnessed
+/// `[closed_at::]` minute companion on `dated`, the line that now carries
+/// the close `date`.
+///
+/// The minute lands only when it is `Some`, its day is `date` (a
+/// backdated or other-day close stays date-only), and the line is not
+/// recurring (Tasks would copy the companion into the next occurrence).
+/// Every resolver refusal (an open checkbox, a non-`#task` line, no Tasks
+/// suffix) also returns `dated` unchanged. One trailing `\n` / `\r\n` is
+/// kept.
+fn place_close_minute(
+    dated: String,
+    date: &str,
+    minute: Option<NaiveDateTime>,
+) -> String {
+    let Some(minute) = minute else {
+        return dated;
+    };
+    if parse_strict_calendar_date(date) != Some(minute.date())
+        || is_recurring_task_line(&dated)
+    {
+        return dated;
+    }
+    let (body, ending) = split_line_ending(&dated);
+    let placement = place_instant(body, InstantKey::ClosedAt, minute);
+    if placement.refused.is_some() {
+        return dated;
+    }
+    let mut placed = placement.line;
+    placed.push_str(ending);
+    placed
 }
 
-/// Single exit for every close-date strip: a reopened line drops its
-/// `[closed_at::]` companion here once writers stamp it.
+/// Single exit for every close-date strip, and the first step of every
+/// write: drop every `[closed_at::]` companion, collapsing the gap each
+/// leaves. One trailing `\n` / `\r\n` is kept; a line without one comes
+/// back unchanged.
 fn strip_close_minute(line: String) -> String {
-    line
+    if !line.contains(CLOSED_AT_KEY) {
+        return line;
+    }
+    let (body, ending) = split_line_ending(&line);
+    let mut stripped = remove_instant(body, InstantKey::ClosedAt);
+    stripped.push_str(ending);
+    stripped
+}
+
+fn split_line_ending(line: &str) -> (&str, &str) {
+    let body = line
+        .strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line);
+    (body, &line[body.len()..])
 }
 
 fn append_done_field(line: &str, date: &str) -> String {

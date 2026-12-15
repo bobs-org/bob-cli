@@ -1365,6 +1365,45 @@ mod tests {
     }
 
     #[test]
+    fn reopen_strips_the_close_minute_with_its_date() {
+        for (status, field) in [
+            ('x', "[completion:: 2026-11-14]"),
+            ('-', "[cancelled:: 2026-11-14]"),
+        ] {
+            let task = format!(
+                "- [{status}] #task Closed [[mail/{THREAD}]] [fresh:: 2026-11-10] [closed_at:: 2026-11-14T09:30] [created:: 2026-11-01] {field} ^t"
+            );
+            let job = job_note(&task);
+            let linker = closed_task("job.md", &job, "Closed", false);
+            let plan = plan_reopens(
+                snap(&[("job.md", job.as_str())]),
+                &[candidate(
+                    THREAD,
+                    MESSAGE,
+                    message_at(),
+                    "Ada",
+                    false,
+                    vec![linker],
+                )],
+                &ctx(),
+            );
+            assert_eq!(
+                plan.outcomes[0].disposition,
+                ReopenDisposition::Applied,
+                "{status}"
+            );
+            let dest = post(&plan, "job.md");
+            assert!(
+                dest.contains(&format!(
+                    "- [ ] #task Closed [[mail/{THREAD}]] [fresh:: 2026-11-10] [unblocked:: 2026-11-14] [created:: 2026-11-01] ^t\n"
+                )),
+                "{dest}"
+            );
+            assert!(!dest.contains("[closed_at::"), "{dest}");
+        }
+    }
+
+    #[test]
     fn newest_close_date_wins_and_missing_dates_sort_last() {
         let older = "- [x] #task Older [[mail/aabbccdd]] [completion:: 2026-11-01] ^old";
         let newer = "- [x] #task Newer [[mail/aabbccdd]] [completion:: 2026-11-10] ^new";

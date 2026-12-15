@@ -268,6 +268,10 @@ struct ClosePlanner<'a, V> {
     settings: NoteTaskSettings,
     all_task_settings: NoteTaskSettings,
     date: String,
+    /// The witnessed close minute shared by every task this close
+    /// completes; `None` writes the date alone. The close-field helper
+    /// drops it when the ledger day is not the minute's day.
+    close_minute: Option<NaiveDateTime>,
     work_log_stamp: String,
     staged: BTreeMap<PathBuf, String>,
     originals: BTreeMap<PathBuf, String>,
@@ -286,6 +290,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         initial_ledger: &LedgerClosePlan,
         now: NaiveDateTime,
         work_log_at: NaiveDateTime,
+        close_minute: Option<NaiveDateTime>,
     ) -> Self {
         let settings = note_tasks::read_settings(vault.bob_dir());
         let mut all_task_settings = settings.clone();
@@ -308,6 +313,7 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
             settings,
             all_task_settings,
             date,
+            close_minute,
             work_log_stamp,
             staged,
             originals,
@@ -696,8 +702,13 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
                     target,
                 })
                 .collect();
-            complete_embedded_trees(&adapter, &roots, &self.date)
-                .map_err(PomodoroClosePlanError::VaultRead)?
+            complete_embedded_trees(
+                &adapter,
+                &roots,
+                &self.date,
+                self.close_minute,
+            )
+            .map_err(PomodoroClosePlanError::VaultRead)?
         };
         // Replay the visit log in order. Reads still see pre-close staged
         // text here, exactly as the old recursion's registers did, so
@@ -1047,6 +1058,8 @@ pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
         entry,
         now,
         now,
+        // Not stamped yet: capture's live close turns its minute on.
+        None,
         vault,
         selection,
         naming,
@@ -1056,13 +1069,15 @@ pub(crate) fn plan_pomodoro_close_for_entry<V: CloseVault>(
 
 /// Explicit-entry close where the ledger close time and Work Log write time
 /// differ. Past recording closes a historical interval but writes its task
-/// Work Log now.
+/// Work Log now. `close_minute` is the witnessed `[closed_at::]` minute
+/// every task this close completes shares (`None` writes the date alone).
 pub(crate) fn plan_pomodoro_close_for_entry_at<V: CloseVault>(
     day_path: &Path,
     day_contents: &str,
     entry: &RunningPomodoro,
     now: NaiveDateTime,
     work_log_at: NaiveDateTime,
+    close_minute: Option<NaiveDateTime>,
     vault: &V,
     selection: Option<&CloseSelection>,
     naming: Option<&CloseNaming>,
@@ -1165,6 +1180,7 @@ pub(crate) fn plan_pomodoro_close_for_entry_at<V: CloseVault>(
         &ledger,
         now,
         work_log_at,
+        close_minute,
     );
 
     for link in &ledger.classified_links {

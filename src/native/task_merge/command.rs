@@ -422,6 +422,7 @@ fn merge_context<'a>(
     let context = MergeContext {
         today,
         stamp: crate::native::task_log_stamp::task_log_stamp(now),
+        close_minute: None,
         daily_path: daily_rel.clone(),
         daily_read: DailyNoteReadState::NotRead,
         task_settings,

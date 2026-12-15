@@ -9,6 +9,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use chrono::NaiveDateTime;
+
 use super::super::{
     capture::{line_spans, LineSpan},
     capture_language,
@@ -273,6 +275,9 @@ struct TreeWork<'a, V> {
     settings: NoteTaskSettings,
     all_task_settings: NoteTaskSettings,
     date: String,
+    /// The witnessed close minute every task this traversal closes shares
+    /// with `date`; `None` writes the date alone.
+    close_minute: Option<NaiveDateTime>,
     policy: RootPolicy,
     below_line: usize,
     /// When set, depth-cap warnings use this line instead of `below_line`.
@@ -650,7 +655,12 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
         let Some(mut updated) = set_task_line_status(&line, 'x') else {
             return Ok(false);
         };
-        updated = set_close(&updated, CloseStatus::Done, &self.date, None);
+        updated = set_close(
+            &updated,
+            CloseStatus::Done,
+            &self.date,
+            self.close_minute,
+        );
         let Some(next) = replace_line(&contents, current.line_index, &updated)
         else {
             return Ok(false);
@@ -755,12 +765,15 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
 /// descendants (resolved through the Tasks status settings) are neither
 /// closed nor reported. The root line matches what `x` writes, including
 /// the `  [completion:: YYYY-MM-DD]` field before a trailing `^id` when
-/// the line carries the global-filter tag.
+/// the line carries the global-filter tag. `close_minute` is the
+/// gesture's witnessed minute, shared by the root and every task the tree
+/// closes (`None` for a reconstruction).
 pub(crate) fn complete_task_tree<V: CloseVault>(
     vault: &V,
     root_path: &Path,
     block_id: &str,
     completion_date: &str,
+    close_minute: Option<NaiveDateTime>,
     policy: RootPolicy,
 ) -> Result<CompleteTreeOutcome, String> {
     let settings = note_tasks::read_settings(vault.bob_dir());
@@ -771,6 +784,7 @@ pub(crate) fn complete_task_tree<V: CloseVault>(
         settings,
         all_task_settings,
         date: completion_date.to_string(),
+        close_minute,
         policy,
         below_line: 0,
         warn_line_override: None,
@@ -811,10 +825,13 @@ pub(crate) fn complete_task_tree<V: CloseVault>(
 /// planner replays [`EmbeddedTreeVisit`]s instead of recursing on its own.
 /// Each root's depth-cap warnings name its own ledger line, and root link
 /// text is preserved verbatim so replayed warnings stay byte-identical.
+/// Every task the close completes shares `close_minute` (`None` writes
+/// the date alone).
 pub(crate) fn complete_embedded_trees<V: CloseVault>(
     vault: &V,
     roots: &[EmbeddedTreeRoot<'_>],
     completion_date: &str,
+    close_minute: Option<NaiveDateTime>,
 ) -> Result<EmbeddedTreesOutcome, String> {
     let settings = note_tasks::read_settings(vault.bob_dir());
     let mut all_task_settings = settings.clone();
@@ -824,6 +841,7 @@ pub(crate) fn complete_embedded_trees<V: CloseVault>(
         settings,
         all_task_settings,
         date: completion_date.to_string(),
+        close_minute,
         policy: RootPolicy::CloseLink,
         below_line: 0,
         warn_line_override: None,

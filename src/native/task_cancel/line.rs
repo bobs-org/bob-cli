@@ -1,6 +1,6 @@
 //! Pure cancellation edits for task lines and an existing Cancel Log.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::native::{
     capture::{
@@ -28,11 +28,16 @@ pub(crate) struct SourceEdit {
     pub(crate) log: CancelLogOutcome,
 }
 
+/// Cancel the task at `task_line_index`: `[-]`, `[cancelled:: date]`
+/// with the witnessed `close_minute` companion when it falls on `date`
+/// (`None` writes the date alone), and a `stamp`ed entry in the task's
+/// existing Cancel Log when `reasons` is non-empty.
 pub(crate) fn edit_source(
     content: &str,
     task_line_index: usize,
     date: NaiveDate,
     stamp: &str,
+    close_minute: Option<NaiveDateTime>,
     reasons: &[String],
 ) -> SourceEdit {
     let stamp = require_minute_stamp(stamp);
@@ -58,7 +63,7 @@ pub(crate) fn edit_source(
         &updated,
         CloseStatus::Cancelled,
         &date.format("%Y-%m-%d").to_string(),
-        None,
+        close_minute,
     );
     *segment = format!("{updated}{ending}");
 
@@ -114,10 +119,18 @@ pub(crate) fn edit_source_create_log(
     task_line_index: usize,
     date: NaiveDate,
     stamp: &str,
+    close_minute: Option<NaiveDateTime>,
     reasons: &[String],
 ) -> SourceEdit {
     let stamp = require_minute_stamp(stamp);
-    let edited = edit_source(content, task_line_index, date, stamp, reasons);
+    let edited = edit_source(
+        content,
+        task_line_index,
+        date,
+        stamp,
+        close_minute,
+        reasons,
+    );
     if edited.log != CancelLogOutcome::NotPresent {
         return edited;
     }

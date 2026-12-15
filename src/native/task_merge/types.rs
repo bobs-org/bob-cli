@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 use serde::Serialize;
 
 use super::super::{
@@ -81,6 +81,10 @@ pub(crate) struct MergeContext<'a> {
     pub(crate) today: NaiveDate,
     /// Minute stamp for Cancel Log entries written by this merge.
     pub(crate) stamp: String,
+    /// The witnessed `[closed_at::]` minute for every source this merge
+    /// retires, from the same clock as `stamp`; `None` writes the date
+    /// alone.
+    pub(crate) close_minute: Option<NaiveDateTime>,
     pub(crate) daily_path: PathBuf,
     pub(crate) daily_read: DailyNoteReadState,
     pub(crate) task_settings: &'a NoteTaskSettings,

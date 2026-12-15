@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 use serde::Serialize;
 
 use crate::native::{
@@ -112,6 +112,10 @@ pub(crate) struct OfferCloseInput<'a> {
     /// Minute stamp for a Cancel Log entry. `[cancelled::]` still uses
     /// `today`.
     pub(crate) stamp: &'a str,
+    /// The witnessed `[closed_at::]` minute for a Done or Cancel close,
+    /// from the same clock as `stamp`; `None` writes the date alone. The
+    /// preview and the write both use it, so they agree.
+    pub(crate) close_minute: Option<NaiveDateTime>,
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) note_settings: &'a NoteTaskSettings,
     /// Vault-relative note snapshots, including `path`.
@@ -420,6 +424,7 @@ pub(crate) fn plan_offer_close(
             input.source_text,
             task.line_index,
             input.today,
+            input.close_minute,
             raw_line,
             input.note_settings,
         )
@@ -429,6 +434,7 @@ pub(crate) fn plan_offer_close(
             task.line_index,
             input.today,
             input.stamp,
+            input.close_minute,
             reason,
         ),
     };
@@ -584,6 +590,7 @@ fn recover_for_single_close(
         input.source_text,
         task.line_index,
         input.today,
+        input.close_minute,
         raw_line,
         input.note_settings,
     )?;
@@ -629,6 +636,7 @@ fn edit_done_root(
     source_text: &str,
     line_index: usize,
     today: NaiveDate,
+    close_minute: Option<NaiveDateTime>,
     line: &str,
     note_settings: &NoteTaskSettings,
 ) -> Option<String> {
@@ -638,7 +646,7 @@ fn edit_done_root(
             &updated,
             CloseStatus::Done,
             &today.format("%Y-%m-%d").to_string(),
-            None,
+            close_minute,
         );
     }
     replace_line(source_text, line_index, &updated)
@@ -649,6 +657,7 @@ fn edit_cancel_root(
     line_index: usize,
     today: NaiveDate,
     stamp: &str,
+    close_minute: Option<NaiveDateTime>,
     reason: &str,
 ) -> String {
     let reason = one_line_reason(reason);
@@ -666,6 +675,7 @@ fn edit_cancel_root(
             line_index,
             today,
             stamp,
+            close_minute,
             &reasons,
         )
     } else {
@@ -674,6 +684,7 @@ fn edit_cancel_root(
             line_index,
             today,
             stamp,
+            close_minute,
             &reasons,
         )
     };

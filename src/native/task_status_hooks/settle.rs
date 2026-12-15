@@ -365,6 +365,8 @@ pub(crate) fn plan_settle<S: HomeSource>(
                     .split_whitespace()
                     .any(|token| token == global_filter)
             {
+                // Reconstruction: the settle closes an event that already
+                // ended, so the close stays date-only.
                 set_close(&updated, CloseStatus::Done, &date_string, None)
             } else {
                 updated

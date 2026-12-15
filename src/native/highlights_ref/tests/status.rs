@@ -282,6 +282,60 @@ fn highlights_ref_pdf_task_status_signal_conflicts_with_competing_edit() {
     );
 }
 
+/// A Tasks-command close on a generated PDF line places `[closed_at::]`
+/// left of the trailing `#hide` tag (the tag is in the Tasks suffix), not
+/// beside the close date before `^ref`; the guard still reads that close
+/// as checkbox-only.
+#[test]
+fn pdf_dirty_guard_drops_a_closed_at_left_of_hide() {
+    let body = |task: &str| {
+        format!(
+            "# Example\n\n{task}\n\n## Highlights\n\n<!-- highlights:begin -->\n\n<!-- highlights:end -->\n"
+        )
+    };
+    let base = body("- [ ] #task #ref [[lib/papers/x.pdf]] #hide ^ref");
+    for (mark, field) in [
+        ("x", "[completion:: 2026-12-14]"),
+        ("-", "[cancelled:: 2026-12-14]"),
+    ] {
+        for current_task in [
+            format!(
+                "- [{mark}] #task #ref [[lib/papers/x.pdf]] [closed_at:: 2026-12-14T19:42] #hide {field} ^ref"
+            ),
+            format!(
+                "- [{mark}] #task #ref [[lib/papers/x.pdf]] #hide [closed_at:: 2026-12-14T19:42] {field} ^ref"
+            ),
+        ] {
+            let current = body(&current_task);
+            assert!(
+                super::bodies_differ_only_by_pdf_task_checkbox(&base, &current),
+                "{current_task}"
+            );
+            assert_eq!(
+                super::without_close_date_stamp(&current),
+                body(&format!(
+                    "- [{mark}] #task #ref [[lib/papers/x.pdf]] #hide ^ref"
+                )),
+            );
+        }
+    }
+
+    // A companion on another line of the body is not the stamp's.
+    let other_line = "# Example [closed_at:: 2026-12-14T19:42]\n\n\
+        - [x] #task #ref [[lib/papers/x.pdf]] #hide [completion:: 2026-12-14] ^ref\n";
+    assert_eq!(
+        super::without_close_date_stamp(other_line),
+        "# Example [closed_at:: 2026-12-14T19:42]\n\n\
+        - [x] #task #ref [[lib/papers/x.pdf]] #hide ^ref\n",
+    );
+    // A bracketed value is not a self-contained companion.
+    let nested = "- [x] #task [[lib/x.pdf]] [closed_at:: [[x]]] #hide [completion:: 2026-12-14] ^ref";
+    assert_eq!(
+        super::without_close_date_stamp(nested),
+        "- [x] #task [[lib/x.pdf]] [closed_at:: [[x]]] #hide ^ref",
+    );
+}
+
 #[test]
 fn highlights_ref_task_checkbox_rewrite_and_dirty_allowance_are_narrow() {
     let read_projection = test_projection(vec![
@@ -363,15 +417,25 @@ fn highlights_ref_task_checkbox_rewrite_and_dirty_allowance_are_narrow() {
             base_body.replace("- [ ]", &format!("- [{mark}]"))
         );
     }
-    // A companion that does not sit right before the close date is an
-    // edit, not part of the stamp.
+    // A companion anywhere earlier on the task line goes with the close
+    // date: a Tasks-command close places it left of a trailing tag.
     let detached_minute = base_body.replace(
         "- [ ] #task [[lib/example.pdf]] ^ref",
         "- [x] #task [closed_at:: 2026-06-05T10:15] [[lib/example.pdf]] [completion:: 2026-06-05] ^ref",
     );
-    assert!(!super::bodies_differ_only_by_pdf_task_checkbox(
+    assert!(super::bodies_differ_only_by_pdf_task_checkbox(
         base_body,
         &detached_minute
+    ));
+    // Without a close date before `^ref` there is no stamp to drop it
+    // with, so a bare companion is an edit.
+    let bare_minute = base_body.replace(
+        "- [ ] #task [[lib/example.pdf]] ^ref",
+        "- [x] #task [[lib/example.pdf]] [closed_at:: 2026-06-05T10:15] ^ref",
+    );
+    assert!(!super::bodies_differ_only_by_pdf_task_checkbox(
+        base_body,
+        &bare_minute
     ));
 
     let rewritten = super::rewrite_pdf_task_checkbox_for_projection(

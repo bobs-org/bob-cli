@@ -784,11 +784,14 @@ pub(crate) fn cancel_task_row(
     stamp: &str,
     reason: &str,
 ) -> Option<String> {
+    // A reconstruction: the sync cancels an event already gone, so the
+    // close stays date-only.
     let edit = edit_source_create_log(
         contents,
         line_index,
         today,
         stamp,
+        None,
         &[reason.to_string()],
     );
     if edit.log == CancelLogOutcome::None {

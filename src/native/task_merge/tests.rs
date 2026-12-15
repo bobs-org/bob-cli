@@ -47,6 +47,7 @@ fn prepare(
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
+        close_minute: None,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -77,6 +78,7 @@ fn plan_with_policy(
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
+        close_minute: None,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -194,6 +196,7 @@ fn assert_planner_invariants(
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
+        close_minute: None,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -1563,6 +1566,7 @@ fn retire_with_policies(
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
+        close_minute: None,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -1607,6 +1611,7 @@ fn classify(
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
+        close_minute: None,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,

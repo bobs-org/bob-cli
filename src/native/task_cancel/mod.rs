@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::native::{
     note_tasks::NoteTaskSettings, task_status_hooks::TasksSettings,
@@ -44,6 +44,9 @@ pub(crate) struct TaskCancelInput<'a> {
     /// Minute stamp for the Cancel Log entry. `[cancelled::]` still uses
     /// `today`.
     pub(crate) stamp: String,
+    /// The witnessed `[closed_at::]` minute for the source's close, from
+    /// the same clock as `stamp`; `None` writes the date alone.
+    pub(crate) close_minute: Option<NaiveDateTime>,
     pub(crate) note_index: &'a NoteIndex,
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) note_settings: &'a NoteTaskSettings,
@@ -155,6 +158,7 @@ pub(crate) fn plan_task_cancel(
         input.source_line_index,
         input.today,
         &input.stamp,
+        input.close_minute,
         &input.ordered_reasons,
     );
     let daily_base = if input.daily_path == input.source_path {

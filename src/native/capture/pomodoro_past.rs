@@ -1888,6 +1888,9 @@ pub(super) fn record_one_member(
             &entry,
             closed_at_dt,
             preflight.now_truncated,
+            // A recording closes an earlier session; the tasks it
+            // completes stay date-only (decision past_pomodoro_closes).
+            None,
             &vault,
             selection.as_ref(),
             types.as_ref().map(|t| &t.naming),

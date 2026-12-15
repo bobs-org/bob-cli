@@ -231,6 +231,57 @@ fn cancel_then_reopen_round_trip_restores_lanes() {
     );
 }
 
+/// A cancel that stamped `[closed_at::]` (written here by hand, as the
+/// cascade's minute) loses it on reopen: the `^prj` through its reopen
+/// edit and every restored row with the `[cancelled::]` it removes.
+#[test]
+fn reopen_strips_the_close_minute_with_its_date() {
+    let temp = TempDir::new("bob-cli-projects-reopen-closed-at");
+    let vault = tree_vault(&temp);
+
+    let cancel = run_gesture(&vault, &temp, "cancel", &["Alpha", "-o"]);
+    assert_success(&cancel);
+    let mut stamped_rows = 0;
+    for note in ["Alpha.md", "Kid.md"] {
+        let path = vault.join(note);
+        let text = fs::read_to_string(&path).unwrap();
+        stamped_rows += text.matches(" [cancelled:: 2026-12-06]").count();
+        write_file(
+            &path,
+            &text.replace(
+                " [cancelled:: 2026-12-06]",
+                " [closed_at:: 2026-12-06T12:00] [cancelled:: 2026-12-06]",
+            ),
+        );
+    }
+    assert_eq!(stamped_rows, 6, "the ^prj pair and every cascaded row");
+    commit_all(&vault, "stamp the cascade minute");
+
+    let reopen = run_gesture(&vault, &temp, "reopen", &["Alpha", "-o"]);
+    assert_success(&reopen);
+    let alpha = fs::read_to_string(vault.join("Alpha.md")).unwrap();
+    for line in [
+        "- [ ] #task Ship alpha #hide ^prj\n",
+        "- [ ] #task Write draft ^d1\n",
+        "- [*] #task Review draft ^d2\n",
+        "- [/] #task Polish draft ^d3\n",
+        "- [x] #task Old task ^d4\n",
+    ] {
+        assert!(alpha.contains(line), "{line:?} in:\n{alpha}");
+    }
+    let kid = fs::read_to_string(vault.join("Kid.md")).unwrap();
+    for line in [
+        "- [ ] #task Kid work #hide ^prj\n",
+        "- [ ] #task Kid task ^k1\n",
+    ] {
+        assert!(kid.contains(line), "{line:?} in:\n{kid}");
+    }
+    for text in [&alpha, &kid] {
+        assert!(!text.contains("[closed_at::"), "{text}");
+        assert!(!text.contains("[cancelled::"), "{text}");
+    }
+}
+
 #[test]
 fn cancel_reason_stays_on_prj_through_reopen() {
     let temp = TempDir::new("bob-cli-projects-cancel-reason");

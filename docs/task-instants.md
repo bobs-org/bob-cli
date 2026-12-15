@@ -173,6 +173,20 @@ Tasks suffix, not a `#task` line), and a line that already carries a
 `created_at` occurrence return the line unchanged. One trailing `\n` or
 `\r\n` survives. Writers never string-append the companion.
 
+The close pair (`set_close`, `insert_close_at`, and `stamp_close_if_missing`
+when it inserts) is the one entry point for Rust close writers. Each takes
+the gesture's clock as `Some(minute)`, or `None` for a reconstruction, and
+first strips every `closed_at` on the line, so a re-close keeps its date
+field's spacing and never a stale minute. It then writes the
+`[completion::]` or `[cancelled::]` date with its writer family's bytes and
+places `closed_at` through `place_instant` only when the minute falls on
+that close date and the line is not recurring. `None`, another day, a
+recurring line, and every refusal (an open checkbox, not a `#task` line, no
+Tasks suffix) leave the line date-only. Every clear (`clear_close`,
+`clear_close_status`, `clear_close_fields`, and `clear_close_if_dated` when
+it removes its date) strips every `closed_at` with the date. Engines never
+append, place, or strip the companion themselves.
+
 ## Lints
 
 `bob freshness list` and `bob freshness seed` report one warning per issue
@@ -265,10 +279,10 @@ newest minute first, with rows that carry no minute after the timed ones.
 | --- | --- | --- |
 | Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (child bullets and req seeds), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
-| Bob closes: `=x`, Ctrl+Enter, Close Card, complete label, successor-offer close, decay Drop, project-cancel cascade (one shared minute), mail close, `bob task complete` / cancel, `bob ref` checkbox flips | — | yes, iff the close date equals the wall-clock date |
-| `[repeat::]` lines | **never** | on the closed occurrence only, added after Tasks (or Bob's settle) spawns the next occurrence |
-| Reconstructions: gmail/gcal sync, born-done and past-day event closes, Highlights annotation and PDF checkbox sync, ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
-| Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, JS cycler un-toggle) | — | stripped by the same pair helper |
+| Bob closes: `=x`, Ctrl+Enter, Close Card, complete label, successor-offer close, decay Drop, project-cancel cascade (one shared minute), mail close, `bob task complete` / cancel | — | yes, iff the close date equals the wall-clock date |
+| `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
+| Reconstructions: gmail/gcal sync, born-done and past-day event closes, reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
+| Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, a gcal sync reopening a moved meeting, JS cycler un-toggle) | — | stripped by the same pair helper |
 | Raw Tasks checkbox click or Tasks edit modal (no Bob code) | no | no; the mark shows the plain day (`✓ today`) |
 
 ## Never on
@@ -403,7 +417,11 @@ reader accepts.
 Rust surfaces in place: the [lints](#lints) in `bob freshness` warnings,
 `bob task tidy` [repair](#tidy-repair) on open lines, the additive
 [JSON](#json) keys, and the `closed_at` tie-break in the closed-only
-pickers. Later changes append their writers here.
+pickers. Every Rust reopen and re-close strips `closed_at` through the
+close pair ([Placement helper](#placement-helper)), and the Highlights PDF
+dirty guard reads a stamped close (its `closed_at` beside the date or left
+of `#hide`) as a checkbox-only change. Later changes append their writers
+here.
 
 ## Vectors
 

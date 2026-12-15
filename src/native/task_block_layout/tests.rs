@@ -447,6 +447,7 @@ fn log_and_cancel_log_writers_land_in_their_zones() {
         0,
         NaiveDate::from_ymd_opt(2026, 11, 21).expect("date"),
         "2026-11-21 14:32",
+        None,
         &["why".to_string()],
     );
     let bare_task = find_task(bare, 0, &settings).expect("task");

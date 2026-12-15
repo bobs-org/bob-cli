@@ -145,6 +145,7 @@ pub(super) fn plan_relation_merges(
         let merge_context = MergeContext {
             today: ctx.today,
             stamp: ctx.stamp.clone(),
+            close_minute: None,
             daily_path: daily_path.clone(),
             daily_read: day_read,
             task_settings: &settings,

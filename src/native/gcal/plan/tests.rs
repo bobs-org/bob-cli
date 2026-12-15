@@ -3340,6 +3340,34 @@ fn moved_bob_closed_meeting_to_future_reopens_the_row() {
 }
 
 #[test]
+fn reopened_meeting_row_strips_the_close_minute_with_its_date() {
+    let original = with_phase(
+        occurrence("swing", "Swings", true, "0815-0830", 495),
+        LinkPhase::Past,
+    );
+    let (contents, journal) = seed_linked_rows(vec![original]);
+    let row = row_line(&contents, "swings");
+    let date = &row.split("[completion:: ").nth(1).expect("closed row")[..10];
+    let stamped = contents.replace(
+        &format!(" [completion:: {date}]"),
+        &format!(" [closed_at:: {date}T08:30] [completion:: {date}]"),
+    );
+    assert_ne!(stamped, contents);
+    let moved = with_phase(
+        occurrence("swing", "Swings", true, "1830-1900", 1110),
+        LinkPhase::Future,
+    );
+    let plan =
+        run_journaled_at(&stamped, vec![moved], &journal, now_at(12, 0), true);
+
+    let row = row_line(&plan.contents, "swings");
+    assert!(row.starts_with("- [*] #task"), "{row}");
+    assert!(!row.contains("[completion::"), "{row}");
+    assert!(!row.contains("[closed_at::"), "{row}");
+    assert_eq!(plan.links_refiled.len(), 1);
+}
+
+#[test]
 fn moved_future_meeting_keeps_its_planned_link() {
     let original = with_phase(
         occurrence("later", "Later", true, "1830-1900", 1110),

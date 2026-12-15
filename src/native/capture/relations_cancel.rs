@@ -208,6 +208,7 @@ fn plan_source_cancel(
         ordered_reasons: reasons,
         today: ctx.today,
         stamp: ctx.stamp.clone(),
+        close_minute: None,
         note_index: &note_index,
         tasks_settings: &tasks_settings,
         note_settings: ctx.settings(),

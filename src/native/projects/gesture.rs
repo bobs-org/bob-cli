@@ -216,7 +216,15 @@ fn prepare(
     let stamp = task_log_stamp::task_log_stamp(now);
     let pre_edit = match action {
         GestureAction::Cancel => {
-            cancel_pre_edit(&resolved.contents, vault, today, &stamp, reason)
+            // Not stamped yet: the project-cancel phase threads `now`.
+            cancel_pre_edit(
+                &resolved.contents,
+                vault,
+                today,
+                &stamp,
+                None,
+                reason,
+            )
         }
         GestureAction::Reopen => reopen_pre_edit(&resolved.contents, vault),
     };
@@ -420,13 +428,14 @@ fn prj_mark_of(contents: &str, vault: &Path) -> char {
 }
 
 /// Stage the cancel `^prj` rewrite: `[-]`, `[cancelled::]` from the
-/// cascade stamp, and the reason in the `^prj`'s own Cancel Log only when
-/// `-r` is given.
+/// cascade stamp (with the witnessed `close_minute` companion), and the
+/// reason in the `^prj`'s own Cancel Log only when `-r` is given.
 fn cancel_pre_edit(
     contents: &str,
     vault: &Path,
     today: NaiveDate,
     stamp: &str,
+    close_minute: Option<NaiveDateTime>,
     reason: Option<&str>,
 ) -> Option<String> {
     let settings = read_tasks_settings(vault);
@@ -443,6 +452,7 @@ fn cancel_pre_edit(
             task.line_index,
             today,
             stamp,
+            close_minute,
             &reasons,
         )
         .content,

@@ -817,6 +817,8 @@ fn pure_plan_over(
             roots: vec![root.clone()],
             today,
             stamp: stamp.clone(),
+            // Not stamped yet: the project-cancel phase threads `now`.
+            close_minute: None,
             tasks_settings: &tasks_settings,
             note_settings: &note_settings,
             daily_path: daily_path.clone(),

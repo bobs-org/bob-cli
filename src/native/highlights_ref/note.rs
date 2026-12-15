@@ -619,6 +619,8 @@ pub(super) fn stamp_close_date(line: &str, mark: char) -> String {
         .date()
         .format("%Y-%m-%d")
         .to_string();
+    // Reconstruction: the checkbox mirrors a status set in the reader, so
+    // the close stays date-only.
     stamp_close_if_missing(line, status, &date, None, token_start)
 }
 

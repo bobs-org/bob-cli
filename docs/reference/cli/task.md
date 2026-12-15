@@ -425,7 +425,7 @@ Restore archived tasks to their source notes
 ```text title="bob task restore --help"
 Move selected closed #task blocks out of a done/ archive back into a live note, repairing block links and dependency identities throughout the vault.
 
-The destination defaults to the archive's bound source through the shared pairing resolver, so most restores name only the archive. Pass -d/--dest to land in a different area or eligible project note instead. With -r/--reopen the restored root returns open ([ ]) with its [completion::]/[cancelled::] field removed; without it the task returns closed. Recurring occurrences, merged-task tombstones, and ^prj lines are refused.
+The destination defaults to the archive's bound source through the shared pairing resolver, so most restores name only the archive. Pass -d/--dest to land in a different area or eligible project note instead. With -r/--reopen the restored root returns open ([ ]) with its [completion::]/[cancelled::] field and any [closed_at::] minute removed; without it the task returns closed. Recurring occurrences, merged-task tombstones, and ^prj lines are refused.
 
 A live run holds the shared maintenance lock, syncs before and after the restore, and commits exactly the changed Markdown files. Use --dry-run to inspect the same plan without locking, syncing, probing Git, or writing. Use --offline to skip both sync cycles while keeping the lock and scoped local commit.
 

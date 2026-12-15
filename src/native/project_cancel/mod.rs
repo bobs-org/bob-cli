@@ -6,7 +6,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::native::{
     note_tasks::NoteTaskSettings,
@@ -75,6 +75,10 @@ pub(crate) struct CascadeInput<'a> {
     pub(crate) today: NaiveDate,
     /// One local minute shared by every cascade entry.
     pub(crate) stamp: String,
+    /// The witnessed `[closed_at::]` minute every row this cascade cancels
+    /// shares, from the same clock as `stamp`; `None` writes the date
+    /// alone.
+    pub(crate) close_minute: Option<NaiveDateTime>,
     pub(crate) tasks_settings: &'a TasksSettings,
     pub(crate) note_settings: &'a NoteTaskSettings,
     pub(crate) daily_path: PathBuf,

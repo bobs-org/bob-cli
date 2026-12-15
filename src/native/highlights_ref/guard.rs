@@ -523,8 +523,10 @@ pub(super) fn bodies_differ_only_by_pdf_task_checkbox(
 /// field sitting immediately before the `^ref` token, so dirty-guard
 /// comparisons see the checkbox change without the stamp. A Bob close
 /// gesture also writes the `[closed_at:: …]` minute companion
-/// (`docs/task-instants.md`) right before that close field; one such
-/// companion separated from it by a single space goes with it.
+/// (`docs/task-instants.md`): right before that close field, or left of a
+/// trailing tag such as `#hide`, which Tasks counts in its suffix. One
+/// self-contained companion anywhere earlier on the same line goes with
+/// the close field, with the space before it.
 pub(super) fn without_close_date_stamp(body: &str) -> String {
     for field in ["[completion::", "[cancelled::"] {
         let needle = format!(" {field} ");
@@ -540,11 +542,14 @@ pub(super) fn without_close_date_stamp(body: &str) -> String {
             || after.starts_with(&format!(" {PDF_TASK_BLOCK_ID}\n"))
             || after.starts_with(&format!(" {PDF_TASK_BLOCK_ID}\r"))
         {
-            let field_start =
-                preceding_close_minute_start(&body[..field_start])
-                    .unwrap_or(field_start);
             let mut stripped = String::with_capacity(body.len());
-            stripped.push_str(&body[..field_start]);
+            match preceding_close_minute(&body[..field_start]) {
+                Some((minute_start, minute_end)) => {
+                    stripped.push_str(&body[..minute_start]);
+                    stripped.push_str(&body[minute_end..field_start]);
+                }
+                None => stripped.push_str(&body[..field_start]),
+            }
             stripped.push_str(after);
             return stripped;
         }
@@ -552,12 +557,25 @@ pub(super) fn without_close_date_stamp(body: &str) -> String {
     body.to_string()
 }
 
-/// Start of a ` [closed_at:: …]` field (its leading space included) that
-/// ends `before`, if one does.
-fn preceding_close_minute_start(before: &str) -> Option<usize> {
-    let start = before.rfind(" [closed_at::")?;
-    let field = &before[start + 1..];
-    (field.ends_with(']') && field.matches(']').count() == 1).then_some(start)
+/// The byte range of the last self-contained ` [closed_at:: …]` field
+/// (its leading space included, its value free of brackets) on the last
+/// line of `before`, if there is one.
+fn preceding_close_minute(before: &str) -> Option<(usize, usize)> {
+    const OPEN: &str = " [closed_at::";
+    let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
+    let line = &before[line_start..];
+    let mut search_end = line.len();
+    while let Some(start) = line[..search_end].rfind(OPEN) {
+        let value_start = start + OPEN.len();
+        if let Some(value_len) = line[value_start..].find(']')
+            && !line[value_start..value_start + value_len].contains('[')
+        {
+            let end = value_start + value_len + 1;
+            return Some((line_start + start, line_start + end));
+        }
+        search_end = start;
+    }
+    None
 }
 
 pub(super) fn git_status(

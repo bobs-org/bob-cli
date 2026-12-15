@@ -430,7 +430,8 @@ of guessing. Destinations in `done/` stay refused, as do non-area/project
 notes, finished projects, and notebook notes.
 
 With `-r/--reopen` the restored root returns open (`[ ]`) with its
-`[completion::]`/`[cancelled::]` field removed. Without it the task returns
+`[completion::]`/`[cancelled::]` field and any `[closed_at::]` minute
+([Task instants](task-instants.md)) removed. Without it the task returns
 closed. Reopen never auto-links today's Pomodoros; reconcile derives Blocked
 from the task's own dependencies and schedule afterwards.
 

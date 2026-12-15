@@ -1594,6 +1594,7 @@ fn label_block_and_moved_membership_matches_close_recovery() {
         ordered_reasons: Vec::new(),
         today: NaiveDate::from_ymd_opt(2026, 11, 30).expect("date"),
         stamp: "2026-11-30 10:00".to_string(),
+        close_minute: None,
         note_index: &index,
         tasks_settings: &settings,
         note_settings: &settings,

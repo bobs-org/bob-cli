@@ -1133,6 +1133,8 @@ fn complete_row(
         return false;
     };
     if let Some(completed) = set_task_line_status(line, 'x') {
+        // Reconstruction: the sync closes a meeting that already ended, so
+        // the close stays date-only.
         *line = set_close(&completed, CloseStatus::Done, day, None);
     }
     if let Some(untagged) = lifecycle::strip_unacked_tag(line) {

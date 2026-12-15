@@ -29,6 +29,7 @@ fn nested_embeds_close_with_blocked_and_recurring_left_open() {
         &root,
         "fix-flaky",
         DATE,
+        None,
         RootPolicy::Explicit,
     )
     .expect("tree closes");
@@ -71,6 +72,7 @@ fn explicit_completes_blocked_root_while_close_link_refuses_it() {
         &root,
         "blocked",
         DATE,
+        None,
         RootPolicy::Explicit,
     )
     .expect("explicit closes a Blocked root");
@@ -85,6 +87,7 @@ fn explicit_completes_blocked_root_while_close_link_refuses_it() {
         &root,
         "blocked",
         DATE,
+        None,
         RootPolicy::CloseLink,
     )
     .expect("close-link refuses a Blocked root");
@@ -100,9 +103,15 @@ fn complete_task_tree_preserves_authored_theme_field_bytes() {
     let mut vault = MemoryVault::new();
     vault.insert("sase.md", "- [ ] #task Ship it (theme::  WRITE) ^ship\n");
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "ship", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "ship",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     let updated = outcome.changed_files.get(&root).expect("note changed");
     assert!(updated.contains("(theme::  WRITE)"));
     assert_eq!(updated.matches("(theme::  WRITE)").count(), 1);
@@ -116,9 +125,15 @@ fn complete_task_tree_preserves_canonical_type_field_bytes() {
     let mut vault = MemoryVault::new();
     vault.insert("sase.md", "- [ ] #task Ship it [type:: WRITE] ^ship\n");
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "ship", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "ship",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     let updated = outcome.changed_files.get(&root).expect("note changed");
     assert!(updated.contains("[type:: WRITE]"));
     assert_eq!(updated.matches("[type:: WRITE]").count(), 1);
@@ -129,9 +144,15 @@ fn complete_task_tree_preserves_authored_root_field_bytes() {
     let mut vault = MemoryVault::new();
     vault.insert("sase.md", "- [ ] #task Ship it (root::  sase) ^ship\n");
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "ship", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "ship",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     let updated = outcome.changed_files.get(&root).expect("note changed");
     assert!(updated.contains("(root::  sase)"));
     assert_eq!(updated.matches("(root::  sase)").count(), 1);
@@ -173,9 +194,15 @@ fn done_root_is_a_no_op_that_still_closes_open_children() {
         ),
     );
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "done", DATE, RootPolicy::Explicit)
-            .expect("done root is a no-op");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "done",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("done root is a no-op");
     assert!(outcome.root.is_none());
     assert_eq!(outcome.closed_subtasks.len(), 1);
     assert_eq!(outcome.closed_subtasks[0].block_id, "child");
@@ -193,9 +220,15 @@ fn unknown_status_descendant_is_left_open() {
         ),
     );
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "root", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     assert!(outcome.root.is_some());
     assert!(outcome.closed_subtasks.is_empty());
     assert_eq!(outcome.left_open.len(), 1);
@@ -218,9 +251,15 @@ fn embedded_tree_close_leaves_an_anchored_req_unchecked() {
         ),
     );
     let root = vault.absolute("owner.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "owner", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "owner",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     assert!(outcome.root.is_some());
     assert!(outcome.closed_subtasks.is_empty());
     let owner = outcome.changed_files.get(&root).expect("owner closed");
@@ -246,9 +285,15 @@ fn canceled_descendant_is_neither_closed_nor_reported() {
         ),
     );
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "root", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     assert!(outcome.root.is_some());
     assert!(outcome.closed_subtasks.is_empty());
     assert!(outcome.left_open.is_empty());
@@ -270,9 +315,15 @@ fn explicit_blocked_descendant_child_stays_open() {
         ),
     );
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "root", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     assert!(outcome.root.is_some());
     assert!(outcome.closed_subtasks.is_empty());
     assert_eq!(outcome.left_open.len(), 1);
@@ -297,9 +348,15 @@ fn explicit_done_descendant_is_not_descended() {
         ),
     );
     let root = vault.absolute("sase.md");
-    let outcome =
-        complete_task_tree(&vault, &root, "root", DATE, RootPolicy::Explicit)
-            .expect("tree closes");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
     assert!(outcome.root.is_some());
     assert!(outcome.closed_subtasks.is_empty());
     assert!(outcome.left_open.is_empty());

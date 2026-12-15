@@ -490,6 +490,7 @@ fn tree_close_binds_the_open_preimage_before_mutation() {
         &root,
         "export",
         "2026-10-05",
+        None,
         RootPolicy::Explicit,
     )
     .expect("tree closes");
@@ -524,6 +525,7 @@ fn tree_close_skips_recurring_owners() {
         &root,
         "rec",
         "2026-10-05",
+        None,
         RootPolicy::Explicit,
     )
     .expect("recurring root stays open");
@@ -541,6 +543,7 @@ fn tree_close_on_a_req_less_owner_adds_no_group() {
         &root,
         "bare",
         "2026-10-05",
+        None,
         RootPolicy::Explicit,
     )
     .expect("bare task closes");
@@ -602,6 +605,7 @@ fn successor_pre_gates_do_not_drop_a_req_only_audit() {
         &root,
         "solo",
         "2026-10-05",
+        None,
         RootPolicy::Explicit,
     )
     .expect("solo closes");
