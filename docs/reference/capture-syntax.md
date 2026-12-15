@@ -88,8 +88,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%s` / `%s<N>`](#percent-schedule) | Schedule N days ahead; checkbox tasks start Blocked |
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
-| [`%o`](#percent-offclock) | Tag new task `#off` |
-| [`%a`](#percent-agent) | Tag new task `#agent` |
+| [`%o:<tag>`](#percent-tag) | Tag new task (`#off`, `#agent`, …) |
 | [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
@@ -1544,27 +1543,25 @@ bob capture-parse -f json -- 'File taxes @work %p1'
 
 Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
-### `%o` {#percent-offclock}
+<a id="percent-offclock"></a><a id="percent-agent"></a>
 
-`%o` writes `#off` onto its new task.
+### `%o:<tag>` {#percent-tag}
 
-```bash
-bob capture 'Walk the dog %o'
-bob capture '%o Lunch @love^lunch %s2'
-```
-
-### `%a` {#percent-agent}
-
-`%a` writes `#agent` onto its new task.
+`%o:<tag>` writes a catalog tag onto its new task, in typed order. Bare `%o`
+and `%a` are retired.
 
 ```bash
-bob capture 'Triage the inbox rules @work %a'
+bob capture 'Walk the dog %o:off'
+bob capture '%o:off Lunch @love^lunch %s2'
+bob capture 'Triage the inbox rules @work %o:agent'
 ```
+
+Contract: [Tags (`%o:`)](../capture.md#tags).
 
 ### Bare `%` {#percent-picker}
 
 The `%` directive menu lists item directives (`%c`, `%n`, `%t`, `%l`) and task directives
-(`%f`, `%s`, `%z`, `%p`, `%o`, `%a`). `%c` names its destination; disabled rows
+(`%f`, `%s`, `%z`, `%p`, `%o:<tag>`). `%c` names its destination; disabled rows
 explain the refusal. Mac Capture rewrites `\` to `%` in these positions.
 
 Contract: [Directives (`%`)](../capture.md#directives).

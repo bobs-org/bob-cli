@@ -195,9 +195,11 @@
 - query: "%p<N>"
   location: /reference/capture-syntax/#percent-priority
 - query: "%o"
-  location: /reference/capture-syntax/#percent-offclock
-- query: "%a"
-  location: /reference/capture-syntax/#percent-agent
+  location: /reference/capture-syntax/#percent-tag
+- query: "%o:"
+  location: /reference/capture-syntax/#percent-tag
+- query: "%o:<tag>"
+  location: /reference/capture-syntax/#percent-tag
 - query: "%c"
   location: /reference/capture-syntax/#percent-clipboard
 - query: "%c<N>"

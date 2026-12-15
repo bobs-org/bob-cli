@@ -1,7 +1,9 @@
 ---
 summary: "%o writes canonical #off onto the new task its line creates."
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by:
+    - decisions:capture-percent-o-tags-tasks
 ---
 
 *Accepted · project*
@@ -21,3 +23,5 @@ Rejected alternatives: a field instead of the tag; writing a deprecated alias; a
 **Reopens when.** Capture should edit clock tags on existing tasks, or `%o` should set note defaults.
 
 **Evidence.** `plan:202611/capture_offclock_directive.md`; bob-cli `%o` off-clock implementation.
+
+Superseded in part by [[decisions:capture-percent-o-tags-tasks]]: bare `%o` writing `#off` is retired — `%o:off` writes it now (grammar 50). The new-task-only and existing-clock-tag clauses stand.
