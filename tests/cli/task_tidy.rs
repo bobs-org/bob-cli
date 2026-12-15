@@ -209,6 +209,7 @@ fn bare_run_is_a_dry_run_with_excerpts_and_counts() {
             "moves": 2,
             "notes_filed": 1,
             "notes_drawers_created": 1,
+            "minutes_repaired": 0,
         })
     );
     assert_eq!(change_paths(&payload), ["bob.md", "work.md"]);
@@ -219,6 +220,7 @@ fn bare_run_is_a_dry_run_with_excerpts_and_counts() {
     assert_eq!(task["moves"], 1);
     assert_eq!(task["notes_filed"], 1);
     assert_eq!(task["notes_created"], true);
+    assert_eq!(task["minutes"], json!([]));
     assert_eq!(task["before"][1], "\t- Morgan reported the original issue.");
     assert_eq!(task["after"][4], "\t- **Notes**");
     assert_eq!(payload["commit"], Value::Null);
@@ -501,4 +503,78 @@ fn a_clean_route_writes_and_commits_nothing() {
     assert_eq!(payload["commit"], Value::Null);
     assert_eq!(payload["sync"]["post"], "skipped");
     assert_eq!(head(&vault), before);
+}
+
+/// Minute companions (`docs/task-instants.md`): an open line's invalid
+/// `closed_at` is dropped and a stale-host `created_at` moves to its
+/// slot; the closed line keeps its mismatched companion as history.
+const MINUTES: &str = "\
+- [ ] #task Reopened [closed_at:: 2026-11-20T19:42] [created::2026-11-20] ^reopened
+- [ ] #task Stale host [created_at:: 2026-11-20T08:15] [fresh:: 2026-11-21] [created::2026-11-20]
+- [x] #task Closed [closed_at:: 2026-11-19T10:00] [completion:: 2026-11-20]
+";
+
+const MINUTES_TIDY: &str = "\
+- [ ] #task Reopened [created::2026-11-20] ^reopened
+- [ ] #task Stale host [fresh:: 2026-11-21] [created_at:: 2026-11-20T08:15] [created::2026-11-20]
+- [x] #task Closed [closed_at:: 2026-11-19T10:00] [completion:: 2026-11-20]
+";
+
+#[test]
+fn open_lines_repair_minute_companions_and_closed_lines_stay() {
+    let temp = TempDir::new("task-tidy-minutes");
+    let vault = fixture(&temp);
+    write(&vault, "minutes.md", MINUTES);
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "minutes fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let dry = run(&vault, &temp, &["minutes", "-f", "json"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", format_output(&dry));
+    let payload = json_of(&dry);
+    assert_eq!(payload["counts"]["tasks_changed"], 2, "{payload}");
+    assert_eq!(payload["counts"]["moves"], 0, "{payload}");
+    assert_eq!(payload["counts"]["minutes_repaired"], 2, "{payload}");
+    let tasks = &payload["changes"][0]["tasks"];
+    assert_eq!(
+        tasks[0]["minutes"],
+        json!([{"key": "closed_at", "code": "closed_at_on_open_task", "action": "dropped"}])
+    );
+    assert_eq!(
+        tasks[1]["minutes"],
+        json!([{"key": "created_at", "code": null, "action": "placed"}])
+    );
+    assert_eq!(read(&vault, "minutes.md"), MINUTES);
+
+    let human = run(&vault, &temp, &["minutes"]);
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(
+        text.contains("minutes.md (2 tasks · 0 moves · 0 notes filed · 2 minute fields repaired)"),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "L1 Reopened · closed_at dropped (closed_at_on_open_task)"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("L2 Stale host · created_at placed"), "{text}");
+
+    let applied = run(&vault, &temp, &["minutes", "-a", "-f", "json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        format_output(&applied)
+    );
+    let payload = json_of(&applied);
+    assert_eq!(
+        payload["commit"]["subject"],
+        "bob task tidy (2 tasks in 1 note)"
+    );
+    assert_eq!(read(&vault, "minutes.md"), MINUTES_TIDY);
+
+    let rerun = run(&vault, &temp, &["minutes", "-f", "json"]);
+    assert_eq!(json_of(&rerun)["changes"], json!([]));
 }

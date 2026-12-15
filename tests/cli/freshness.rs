@@ -1973,3 +1973,85 @@ fn snoozed_seed_preserves_today_bucket_counters_and_idempotence() {
     assert_eq!(again["skipped"]["already_stamped"], 12);
     assert_eq!(fs::read_to_string(vault.join("jobs.md")).unwrap(), seeded);
 }
+
+/// Birth and close minute companions (`docs/task-instants.md`): a valid
+/// `created_at` rides beside `created` on its queue row, legacy rows keep
+/// their bytes, and every invalid companion lints once per key on any
+/// task, open or closed.
+#[test]
+fn list_reports_created_at_and_minute_companion_lints() {
+    let temp = TempDir::new("bob-cli-freshness-minutes");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("minutes.md"),
+        "\
+- [ ] #task Timed birth [created_at:: 2026-09-30T19:15] [created::2026-09-30]\n\
+- [ ] #task Legacy birth [created::2026-09-30]\n\
+- [ ] #task Edited date [created_at:: 2026-09-29T08:00] [created::2026-09-30]\n\
+- [ ] #task Reopened [closed_at:: 2026-10-07T19:42] [created::2026-09-30]\n\
+- [x] #task Closed late [closed_at:: 2026-10-06T10:00] [completion:: 2026-10-07]\n\
+- [ ] #task Doubled [created_at:: 2026-09-30T19:15] [created_at:: 2026-09-30T19:16] [created::2026-09-30]\n",
+    );
+    let (_, value) = list_json(&temp, &[]);
+    let queue = value["queue"].as_array().expect("queue array");
+    let row = |text: &str| {
+        queue
+            .iter()
+            .find(|entry| entry["text"] == text)
+            .unwrap_or_else(|| panic!("no {text} row:\n{value}"))
+    };
+    assert_eq!(row("Timed birth")["created"], "2026-09-30");
+    assert_eq!(row("Timed birth")["created_at"], "2026-09-30T19:15");
+    for untimed in ["Legacy birth", "Edited date", "Doubled"] {
+        assert!(
+            row(untimed).get("created_at").is_none(),
+            "{untimed} carries no created_at key:\n{value}"
+        );
+    }
+
+    let lints: Vec<(String, u64, String)> = value["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .filter(|warning| {
+            warning["code"].as_str().is_some_and(|code| {
+                code.starts_with("task_time")
+                    || code == "closed_at_on_open_task"
+            })
+        })
+        .map(|warning| {
+            (
+                warning["code"].as_str().unwrap().to_string(),
+                warning["line"].as_u64().unwrap(),
+                warning["message"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        lints,
+        vec![
+            (
+                "task_time_mismatch".to_string(),
+                3,
+                "created_at does not match the line's one valid created date; ignored".to_string(),
+            ),
+            (
+                "closed_at_on_open_task".to_string(),
+                4,
+                "closed_at on an open task; ignored".to_string(),
+            ),
+            (
+                "task_time_mismatch".to_string(),
+                5,
+                "closed_at does not match the line's one valid completion or cancelled date; ignored".to_string(),
+            ),
+            (
+                "task_time_duplicate".to_string(),
+                6,
+                "more than one created_at field; every one is ignored".to_string(),
+            ),
+        ],
+        "{value}"
+    );
+}

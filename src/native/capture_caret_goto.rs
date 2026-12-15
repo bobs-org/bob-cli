@@ -14,6 +14,7 @@ use super::{
         frontmatter_is_area, frontmatter_is_notebook, frontmatter_is_project,
         frontmatter_value, is_markdown_file, parse_frontmatter, ProjectStatus,
     },
+    task_instants,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -62,6 +63,10 @@ pub(crate) struct GotoRow {
     pub(crate) status_type: Option<String>,
     pub(crate) section: Option<String>,
     pub(crate) closed: Option<String>,
+    /// The close minute (`YYYY-MM-DDTHH:MM`) beside `closed`, omitted
+    /// when the task line carries no valid `closed_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) closed_at: Option<String>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub(crate) archived: bool,
 }
@@ -425,6 +430,10 @@ fn row_from_hit(
     {
         let closed =
             capture_dependency_tasks::closed_on_for(task.status_type, line);
+        let closed_at = closed.as_deref().and_then(|closed| {
+            task_instants::task_instants(line)
+                .closed_minute_text_on(Some(closed))
+        });
         return GotoRow {
             block_id: block_id.to_string(),
             note_path: note_path.to_string(),
@@ -440,6 +449,7 @@ fn row_from_hit(
             ),
             section: task.section.clone(),
             closed,
+            closed_at,
             archived,
         };
     }
@@ -458,6 +468,7 @@ fn row_from_hit(
         status_type: None,
         section: section_before(contents, line_index),
         closed: None,
+        closed_at: None,
         archived,
     }
 }

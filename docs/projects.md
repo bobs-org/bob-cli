@@ -109,8 +109,9 @@ See [Cancelling a project](#cancelling-a-project) for the cascade contract.
 and `counts`.
 
 Each project reports its frontmatter `status`, effective catalog `state`,
-cleaned `criterion`, resolved `parent`, direct `children`, `closed_on`, `prj`
-line details, nullable `blocked` reason, additive `contract_issues`, and
+cleaned `criterion`, resolved `parent`, direct `children`, `closed_on`, an
+optional `closed_at` minute when the `^prj` line carries a valid one
+([Task minutes](task-instants.md#json)), `prj` line details, nullable `blocked` reason, additive `contract_issues`, and
 `tasks` counts (`open`, `shown`, `today`). The state is `open`, `scheduled`,
 `blocked`, `warning`, `done`, or `canceled`. A scheduled reason is
 `{kind: "scheduled", date}`; dependency blocking is

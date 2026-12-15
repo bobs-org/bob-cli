@@ -12,7 +12,8 @@ use chrono::{DateTime, Duration, Local, NaiveDate};
 use super::super::{
     capture_active_tasks, capture_link_tasks, capture_targets, capture_tasks,
     collect_done, env as bob_env, is_always_excluded_note_directory_name,
-    note_tasks, ref_tasks, task_complete, task_fields, task_status_hooks,
+    note_tasks, ref_tasks, task_complete, task_fields, task_instants,
+    task_status_hooks,
 };
 use super::tokenize::{self, Token};
 
@@ -73,6 +74,9 @@ pub(super) struct ClosedInfo {
     pub(super) status: ClosedStatus,
     pub(super) date: NaiveDate,
     pub(super) days_ago: i64,
+    /// The valid `closed_at` minute on `date`, when Bob witnessed the
+    /// close (`docs/task-instants.md`).
+    pub(super) at: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -501,9 +505,12 @@ fn closed_info(
     } else {
         ClosedStatus::Done
     };
+    let at = task_instants::task_instants(line)
+        .closed_minute_text_on(Some(&date_text));
     Some(ClosedInfo {
         status,
         date,
         days_ago: (today - date).num_days(),
+        at,
     })
 }

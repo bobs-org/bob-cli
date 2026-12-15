@@ -182,7 +182,7 @@ fn project_to_json(row: &ProjectListRow<'_>) -> Value {
         })),
         _ => None,
     });
-    json!({
+    let mut value = json!({
         "path": display_slash(&project.relative_path),
         "stem": project.relative_path.file_stem().and_then(|stem| stem.to_str()).unwrap_or(&project.name),
         "status": project.status.label(),
@@ -204,7 +204,13 @@ fn project_to_json(row: &ProjectListRow<'_>) -> Value {
             "shown": project.dash_visible_count,
             "today": row.today,
         },
-    })
+    });
+    // Additive: only a close Bob witnessed carries its minute.
+    if let Some(closed_at) = detail.and_then(|detail| detail.closed_at.clone())
+    {
+        value["closed_at"] = json!(closed_at);
+    }
+    value
 }
 
 fn row_state_name(state: CatalogRowState) -> &'static str {

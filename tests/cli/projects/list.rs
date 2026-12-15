@@ -350,7 +350,7 @@ fn projects_list_json_reports_projects_catalogs_findings_and_today() {
     );
     write_file(
         &vault.join("CanceledChild.md"),
-        "---\ntype: [[project]]\nparent: [[Missing]]\nstatus: canceled\n---\n- [-] #task #prj Canceled child [cancelled:: 2026-11-11] ^prj\n",
+        "---\ntype: [[project]]\nparent: [[Missing]]\nstatus: canceled\n---\n- [-] #task #prj Canceled child [closed_at:: 2026-11-11T08:03] [cancelled:: 2026-11-11] ^prj\n",
     );
     write_file(
         &vault.join("Prereq.md"),
@@ -429,8 +429,13 @@ fn projects_list_json_reports_projects_catalogs_findings_and_today() {
     assert_eq!(project("WarningChild")["criterion"], "no valid `^prj` task");
     assert_eq!(project("DoneChild")["state"], "done");
     assert_eq!(project("DoneChild")["closed_on"], "2026-11-12");
+    assert!(
+        project("DoneChild").get("closed_at").is_none(),
+        "an untimed close carries no closed_at"
+    );
     assert_eq!(project("CanceledChild")["state"], "canceled");
     assert_eq!(project("CanceledChild")["closed_on"], "2026-11-11");
+    assert_eq!(project("CanceledChild")["closed_at"], "2026-11-11T08:03");
 
     let catalogs = value["catalogs"].as_array().expect("catalogs array");
     for (path, state) in [

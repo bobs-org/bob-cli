@@ -1237,3 +1237,80 @@ fn wikilink_task_coexists_with_trailing_template_markers() {
         "template row leaked (( spans: {template_parsed}"
     );
 }
+
+/// `docs/task-instants.md`: a witnessed close's `closed_at` rides beside
+/// `closed` on `--closed-tasks` rows and breaks same-day ties, newest
+/// minute first and untimed rows after timed ones.
+#[test]
+fn closed_tasks_rows_carry_closed_at_and_order_same_day_closes_by_it() {
+    let temp = TempDir::new("bob-cli-complete-wikilink-task-closed-at");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_file(
+        &vault.join("a.md"),
+        concat!(
+            "- [x] #task Untimed close [completion:: 2026-09-29] ^untimed\n",
+            "- [x] #task Morning close [closed_at:: 2026-09-29T08:03] [completion:: 2026-09-29] ^morning\n",
+            "- [x] #task Yesterday close [closed_at:: 2026-09-28T23:59] [completion:: 2026-09-28] ^yesterday\n",
+        ),
+    );
+    write_file(
+        &vault.join("b.md"),
+        concat!(
+            "- [-] #task Evening cancel [closed_at:: 2026-09-29T19:42] [cancelled:: 2026-09-29] ^evening\n",
+            "- [x] #task Lying minute [closed_at:: 2026-09-28T10:00] [completion:: 2026-09-29] ^lying\n",
+        ),
+    );
+
+    let json = complete_json_flags(&vault, &["-C"], "Follow up ((");
+    let rows: Vec<(&str, Option<&str>, Option<&str>)> = json["candidates"]
+        .as_array()
+        .expect("candidates array")
+        .iter()
+        .map(|row| {
+            (
+                row["text"].as_str().expect("text"),
+                row.get("closed").and_then(|value| value.as_str()),
+                row.get("closed_at").and_then(|value| value.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                "Evening cancel",
+                Some("2026-09-29"),
+                Some("2026-09-29T19:42")
+            ),
+            (
+                "Morning close",
+                Some("2026-09-29"),
+                Some("2026-09-29T08:03")
+            ),
+            ("Untimed close", Some("2026-09-29"), None),
+            ("Lying minute", Some("2026-09-29"), None),
+            (
+                "Yesterday close",
+                Some("2026-09-28"),
+                Some("2026-09-28T23:59")
+            ),
+        ],
+        "{json}"
+    );
+    for row in json["candidates"].as_array().expect("candidates array") {
+        if row["text"] == "Untimed close" || row["text"] == "Lying minute" {
+            assert!(row.get("closed_at").is_none(), "{row}");
+        }
+    }
+
+    let plain = complete_json_flags(&vault, &[], "Follow up ((");
+    assert!(
+        plain["candidates"]
+            .as_array()
+            .expect("candidates array")
+            .iter()
+            .all(|row| row.get("closed_at").is_none()),
+        "flagless rows never carry closed_at: {plain}"
+    );
+}

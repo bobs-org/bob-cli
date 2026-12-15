@@ -335,6 +335,10 @@ pub(super) struct RelatedMatch {
     pub(super) status_name: String,
     pub(super) status_type: String,
     pub(super) closed: Option<ClosedJson>,
+    /// The close minute (`YYYY-MM-DDTHH:MM`) beside `closed`, omitted
+    /// when the task line carries no valid `closed_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) closed_at: Option<String>,
     pub(super) route: String,
     pub(super) locator: String,
     pub(super) note_path: String,
@@ -468,6 +472,11 @@ pub(super) fn query_related_in(
                 date: task_fields_date(closed.date),
                 days_ago: closed.days_ago,
             }),
+            closed_at: ranked
+                .candidate
+                .closed
+                .as_ref()
+                .and_then(|closed| closed.at.clone()),
             route: ranked.candidate.route.clone(),
             locator: ranked.candidate.locator.clone(),
             note_path: ranked.candidate.note_path.clone(),

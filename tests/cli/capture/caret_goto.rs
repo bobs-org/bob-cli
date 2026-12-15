@@ -313,6 +313,10 @@ fn capture_parse_closed_heading_bullet_paragraph_and_fence() {
     assert_eq!(closed["goto"]["landing"]["target_kind"], "task");
     assert_eq!(closed["goto"]["landing"]["status_type"], "DONE");
     assert_eq!(closed["goto"]["landing"]["closed"], "2026-01-02");
+    assert!(
+        closed["goto"]["landing"].get("closed_at").is_none(),
+        "an untimed close carries no closed_at"
+    );
     assert_eq!(closed["goto"]["landing"]["text"], "Finished already");
 
     let heading = parse_json(&vault, "@bob^heading-id");
@@ -481,4 +485,24 @@ fn capture_batch_with_a_mint_item_captures_both_items_as_usual() {
     let bob = fs::read_to_string(vault.join("bob.md")).expect("read bob");
     assert!(bob.contains("Fix it"), "{bob}");
     assert!(bob.contains("^brand-new"), "{bob}");
+}
+
+/// `docs/task-instants.md`: a witnessed close's minute rides beside
+/// `closed` on the landing row.
+#[test]
+fn capture_parse_closed_landing_carries_closed_at() {
+    let temp = TempDir::new("bob-cli-capture-caret-goto-closed-at");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_vault(&vault);
+    write_file(
+        &vault.join("timed.md"),
+        "- [-] #task Dropped on time [closed_at:: 2026-01-02T08:03] [cancelled:: 2026-01-02] ^timed-one\n",
+    );
+    let json = parse_json(&vault, "@timed^timed-one");
+    let landing = &json["goto"]["landing"];
+    assert_eq!(landing["status_type"], "CANCELLED", "{json}");
+    assert_eq!(landing["closed"], "2026-01-02", "{json}");
+    assert_eq!(landing["closed_at"], "2026-01-02T08:03", "{json}");
+    assert_eq!(landing["text"], "Dropped on time", "{json}");
 }

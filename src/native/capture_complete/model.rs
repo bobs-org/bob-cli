@@ -786,7 +786,8 @@ pub(super) struct TaskLinkCandidate {
 /// `block_id_suggestions`, or `pulls_forward`: every row opens directly,
 /// including ID-less ones. `scheduled` is shown as context only. Open
 /// rows carry `note_kind`; closed rows omit it and instead carry
-/// `group: "completed"` with an optional `closed` date.
+/// `group: "completed"` with an optional `closed` date and, when Bob
+/// witnessed the close, an optional `closed_at` minute.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct TaskGotoCandidate {
     pub(super) replacement: String,
@@ -810,6 +811,10 @@ pub(super) struct TaskGotoCandidate {
     pub(super) pomodoro: Option<ActiveTaskPomodoroCandidate>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) closed: Option<String>,
+    /// The close minute (`YYYY-MM-DDTHH:MM`) beside `closed`, omitted
+    /// when the line carries no valid `closed_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) closed_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_kind: Option<&'static str>,
 }

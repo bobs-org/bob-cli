@@ -248,6 +248,7 @@ fn record_match(
         status_name: String::new(),
         status_type: "record".to_string(),
         closed: None,
+        closed_at: None,
         route: record_type.dir.clone(),
         locator: record_type.dir.clone(),
         note_path: key,

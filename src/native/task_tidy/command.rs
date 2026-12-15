@@ -114,6 +114,13 @@ impl NoteChange {
             .filter(|repair| repair.notes_created)
             .count()
     }
+
+    fn minutes_repaired(&self) -> usize {
+        self.repairs
+            .iter()
+            .map(|repair| repair.instant_fixes().len())
+            .sum()
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -143,6 +150,10 @@ impl TidyContext {
 
     fn drawers_created(&self) -> usize {
         self.changes.iter().map(NoteChange::drawers_created).sum()
+    }
+
+    fn minutes_repaired(&self) -> usize {
+        self.changes.iter().map(NoteChange::minutes_repaired).sum()
     }
 }
 
@@ -283,9 +294,13 @@ fn plan_vault(
             }
         }
         // Defensive: a planned write must keep every line and be settled.
-        if let Err(reason) =
-            content_preserved(&contents, &after, pass.drawers_created())
-                .and_then(|()| settled(&after, settings))
+        if let Err(reason) = content_preserved(
+            &contents,
+            &after,
+            pass.drawers_created(),
+            &pass.line_repairs(),
+        )
+        .and_then(|()| settled(&after, settings))
         {
             plan.context.warnings.push(format!(
                 "{path}: the planned repair is unsafe ({reason}); left unchanged"
@@ -430,6 +445,7 @@ impl TidyReport {
                 "moves": context.moves(),
                 "notes_filed": context.notes_filed(),
                 "notes_drawers_created": context.drawers_created(),
+                "minutes_repaired": context.minutes_repaired(),
             },
             "changes": context.changes.iter().map(|change| json!({
                 "path": change.path,
@@ -442,6 +458,11 @@ impl TidyReport {
                     "moves": repair.moves,
                     "notes_filed": repair.notes_filed,
                     "notes_created": repair.notes_created,
+                    "minutes": repair.instant_fixes().iter().map(|fix| json!({
+                        "key": fix.key.as_str(),
+                        "code": fix.code.map(|code| code.as_str()),
+                        "action": fix.action.as_str(),
+                    })).collect::<Vec<_>>(),
                     "before": repair.before,
                     "after": repair.after,
                 })).collect::<Vec<_>>(),
@@ -472,16 +493,28 @@ impl TidyReport {
         payload
     }
 
-    /// `{t} tasks in {n} notes · {m} moves · {s} notes filed under NOTES`.
+    /// `{t} tasks in {n} notes · {m} moves · {s} notes filed under NOTES`,
+    /// plus `· {c} minute fields repaired` when a companion changed.
     fn summary(&self) -> String {
         let context = &self.context;
-        format!(
+        let mut summary = format!(
             "{} in {} · {} · {} filed under NOTES",
             counted(context.tasks(), "task", "tasks"),
             counted(context.changes.len(), "note", "notes"),
             counted(context.moves(), "move", "moves"),
             counted(context.notes_filed(), "note", "notes"),
-        )
+        );
+        if context.minutes_repaired() > 0 {
+            summary.push_str(&format!(
+                " · {} repaired",
+                counted(
+                    context.minutes_repaired(),
+                    "minute field",
+                    "minute fields"
+                ),
+            ));
+        }
+        summary
     }
 
     fn print_human(&self) {
@@ -589,19 +622,41 @@ fn counted(count: usize, one: &str, many: &str) -> String {
     format!("{count} {}", if count == 1 { one } else { many })
 }
 
-/// `"(2 tasks · 3 moves · 1 note filed)"` for one changed note.
+/// `"(2 tasks · 3 moves · 1 note filed)"` for one changed note, plus
+/// `· 1 minute field repaired` when a companion changed.
 fn note_counts(change: &NoteChange) -> String {
+    let minutes = if change.minutes_repaired() > 0 {
+        format!(
+            " · {} repaired",
+            counted(change.minutes_repaired(), "minute field", "minute fields")
+        )
+    } else {
+        String::new()
+    };
     format!(
-        "({} · {} · {} filed)",
+        "({} · {} · {} filed{minutes})",
         counted(change.repairs.len(), "task", "tasks"),
         counted(change.moves(), "move", "moves"),
         counted(change.notes_filed(), "note", "notes"),
     )
 }
 
-/// `"1 move · 2 notes filed under NOTES (new)"` for one repaired task.
+/// `"created_at placed · 1 move · 2 notes filed under new NOTES"` for one
+/// repaired task.
 fn repair_counts(repair: &TaskRepair) -> String {
-    let mut parts = Vec::new();
+    let mut parts: Vec<String> = repair
+        .instant_fixes()
+        .iter()
+        .map(|fix| match fix.code {
+            Some(code) => format!(
+                "{} {} ({})",
+                fix.key.as_str(),
+                fix.action.as_str(),
+                code.as_str()
+            ),
+            None => format!("{} {}", fix.key.as_str(), fix.action.as_str()),
+        })
+        .collect();
     if repair.moves > 0 {
         parts.push(counted(repair.moves, "move", "moves"));
     }
@@ -679,10 +734,10 @@ pub(crate) fn build_cli() -> ClapCommand {
     ClapCommand::new(COMMAND_NAME)
         .about("Repair open task blocks into canonical child order (dry run by default)")
         .long_about(
-            "Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. --settle DURATION leaves notes changed within DURATION (for example 10m or 1h) for a later run; a future modification time is also recent. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.",
+            "Repair open task blocks into the canonical child order: Cancel Log, managed links (DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM), requirements, loose notes and nested #task subtasks, drawers (NOTES first), then the Schedule, Work, and Rotten Logs. Each child moves with its whole subtree, and order inside a zone stays as authored. A task that owns a requirement keeps its loose notes in a NOTES drawer: tidy files them there, creating NOTES first among the drawers only when a note moves. A task with no requirements keeps its notes and drawers interleaved as authored. On an open task line, tidy also repairs the created_at and closed_at minute fields: one out of canonical order or misplaced moves to its slot just left of the Tasks fields, and an invalid one (closed_at on an open task, a minute whose date disagrees with its partner date, created_at on a recurring task, or a malformed or duplicate value) is dropped. Only open tasks change; done and cancelled tasks and everything under done/ are history and are never rewritten, and _generated/ and _templates/ are skipped. ROUTE narrows the scope to named notes: a capture route such as bob or eat/apple, or a vault-relative path. --settle DURATION leaves notes changed within DURATION (for example 10m or 1h) for a later run; a future modification time is also recent. Without -a the run is a dry run: it prints each repaired task's before/after excerpt grouped by note and takes no lock, writes nothing, runs no Git, and does no sync. -a takes the shared vault lock, pre-syncs, replans, guards each note by its full preimage, verifies that every rewritten note plans no further repair, makes one scoped commit, and post-syncs only when it committed. A second run reports nothing.",
         )
         .after_help(
-            "Examples:\n  bob task tidy                  Preview every repair in the vault\n  bob task tidy bob              Preview repairs in bob.md only\n  bob task tidy -s 10m           Leave recently edited notes for a later run\n  bob task tidy -f json          Print the plan as JSON\n  bob task tidy -a               Apply every repair in one commit\n\nSee docs/task-requirements.md §3.4 for the tidy contract.",
+            "Examples:\n  bob task tidy                  Preview every repair in the vault\n  bob task tidy bob              Preview repairs in bob.md only\n  bob task tidy -s 10m           Leave recently edited notes for a later run\n  bob task tidy -f json          Print the plan as JSON\n  bob task tidy -a               Apply every repair in one commit\n\nSee docs/task-requirements.md §3.4 for the tidy contract and docs/task-instants.md for the minute fields.",
         )
         .disable_help_flag(true)
         .arg(
@@ -880,6 +935,7 @@ mod tests {
             moves: 1,
             notes_filed: 2,
             notes_created: true,
+            instants: None,
             before: Vec::new(),
             after: Vec::new(),
         };

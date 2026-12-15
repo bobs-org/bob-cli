@@ -167,7 +167,7 @@ fn write_closed_example(vault: &Path) -> PathBuf {
     );
     write_file(
         &vault.join("ref/beta.md"),
-        "- [x] #task Ref done [completion:: 2026-09-25] ^ref-done\n",
+        "- [x] #task Ref done [closed_at:: 2026-09-25T18:30] [completion:: 2026-09-25] ^ref-done\n",
     );
     day_file
 }
@@ -738,7 +738,12 @@ fn complete_goto_closed_tasks_lists_only_closed_newest_first() {
                 .clone()
         };
         assert_eq!(by_text("Shipped feature")["closed"], "2026-10-03");
+        assert!(
+            by_text("Shipped feature").get("closed_at").is_none(),
+            "an untimed close carries no closed_at"
+        );
         assert_eq!(by_text("Ref done")["closed"], "2026-09-25");
+        assert_eq!(by_text("Ref done")["closed_at"], "2026-09-25T18:30");
         assert_eq!(by_text("Canceled idea")["closed"], "2026-09-20");
         assert_eq!(by_text("Old fix")["closed"], serde_json::Value::Null);
         assert!(by_text("Old fix").get("closed").is_none());

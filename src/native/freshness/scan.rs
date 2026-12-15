@@ -21,6 +21,7 @@ use super::super::{
     pomodoro,
     projects::{frontmatter_value, parse_frontmatter},
     snooze,
+    task_instants::task_instants,
     task_status_hooks::{canonical_daily_date, daily_anchor_date},
     vault_links::VaultLinkResolver,
 };
@@ -543,6 +544,17 @@ pub(crate) fn collect_warnings(
                 path: row.task.path.clone(),
                 line: Some(row.task.line),
                 message: lint_message(&lint),
+            });
+        }
+        // Birth and close minute companions on any task, open or closed
+        // (`docs/task-instants.md` §Validity): one warning per invalid
+        // key, `created_at` first.
+        for issue in task_instants(&row.task.original_markdown).issues {
+            warnings.push(Warning {
+                code: issue.code.as_str().to_string(),
+                path: row.task.path.clone(),
+                line: Some(row.task.line),
+                message: issue.message(),
             });
         }
     }

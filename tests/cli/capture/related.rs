@@ -575,6 +575,10 @@ fn linked_candidates_are_reported_and_excluded_and_closed_rows_use_split_default
     let closed_row = &closed["items"][0]["matches"][0];
     assert_eq!(closed_row["band"], "closed_duplicate");
     assert_eq!(closed_row["closed"]["status"], "done");
+    assert!(
+        closed_row.get("closed_at").is_none(),
+        "an untimed close carries no closed_at"
+    );
     assert_eq!(closed_row["default_action"], "discard");
     assert_eq!(
         closed_row["actions"],
@@ -710,4 +714,29 @@ fn calibration_excludes_self_before_closed_suppression_and_limits() {
         .output()
         .expect("reject exclusion in draft mode");
     assert_eq!(output.status.code(), Some(2));
+}
+
+/// `docs/task-instants.md`: a witnessed close's minute rides beside
+/// `closed` on a similar-task match.
+#[test]
+fn closed_matches_carry_closed_at_beside_closed() {
+    let temp = TempDir::new("bob-cli-capture-related-closed-at");
+    let vault = fixture_vault(&temp);
+    let dev = vault.join("dev.md");
+    let contents = fs::read_to_string(&dev).expect("read dev.md");
+    fs::write(
+        &dev,
+        contents.replace(
+            "[completion:: 2026-10-19] ^closed-printer",
+            "[closed_at:: 2026-10-19T16:20] [completion:: 2026-10-19] ^closed-printer",
+        ),
+    )
+    .expect("write dev.md");
+    let closed =
+        related_json(&vault, "Retire old printer from office @dev", &[]);
+    let closed_row = &closed["items"][0]["matches"][0];
+    assert_eq!(closed_row["band"], "closed_duplicate", "{closed}");
+    assert_eq!(closed_row["closed"]["date"], "2026-10-19", "{closed}");
+    assert_eq!(closed_row["closed_at"], "2026-10-19T16:20", "{closed}");
+    assert_eq!(closed_row["title"], "Retire old printer from office");
 }

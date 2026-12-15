@@ -319,6 +319,12 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
   vault-relative path with or without `.md`. A route that names no note
   (`unknown_route`) or a note out of scope (`route_out_of_scope`) exits 2
   before anything is planned.
+- **Minute fields.** On an open `#task` line, tidy also repairs the
+  `created_at` / `closed_at` minute companions
+  ([Task birth and close minutes](task-instants.md#tidy-repair)): one out of
+  canonical order or misplaced moves to its slot just left of the Tasks
+  fields, and an invalid one is dropped. The task line is the only line this
+  rewrites; closed lines keep their companions as history.
 - **One pass per note.** Tasks are planned top to bottom. A repair rewrites
   only lines inside its own block, so the pass rescans after each repair and
   resumes just below that task line; a nested subtask moved by its parent is
@@ -326,7 +332,8 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
 - **Dry run by default.** A bare run takes no lock, writes nothing, runs no
   Git, and does no sync. Human output groups the repaired tasks by note, each
   with a colored before/after excerpt of its block, and ends with
-  `{t} tasks in {n} notes · {m} moves · {s} notes filed under NOTES`.
+  `{t} tasks in {n} notes · {m} moves · {s} notes filed under NOTES`, plus
+  `· {c} minute fields repaired` when a companion changed.
   `-f json` reports the same plan (`schema_version: 1`; see
   [JSON outputs](reference/json-outputs.md)); each task's `line` is where the
   task line sits after the repair.
@@ -346,7 +353,8 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
   committed.
 - **Safety.** A planned note must keep every nonblank line exactly once,
   indentation aside, and may only add the `- **Notes**` headers it reports
-  (or `## Notes` on a `^prj` owner). A note
+  (or `## Notes` on a `^prj` owner). A task line it repairs may differ only in
+  its minute companions and the spacing around them. A note
   that fails the check, or that a second pass would still change, is left
   unchanged with a warning.
 - **Idempotent.** A second run reports nothing.

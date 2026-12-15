@@ -29,7 +29,7 @@ pub(crate) struct WikilinkTaskField {
 
 /// One `wikilink_task` candidate. Field names match the relation /
 /// dependency rows so the Mac's unified decoder stays unchanged, plus
-/// additive `cursor_after`, `link_target`, and `closed`.
+/// additive `cursor_after`, `link_target`, `closed`, and `closed_at`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct WikilinkTaskCandidate {
     pub(crate) replacement: String,
@@ -60,6 +60,11 @@ pub(crate) struct WikilinkTaskCandidate {
     /// flagless and open-first responses keep their bytes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) closed: Option<String>,
+    /// The close minute (`YYYY-MM-DDTHH:MM`) beside `closed`. Only
+    /// `--closed-tasks` rows whose line carries a valid `closed_at` have
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) closed_at: Option<String>,
 }
 
 const QUERY_STOP: &[u8] = b"()[]`\n\r";
@@ -392,6 +397,9 @@ pub(crate) fn candidates(
                 cursor_after,
                 link_target,
                 closed: closed_tasks.then(|| task.closed_on.clone()).flatten(),
+                closed_at: closed_tasks
+                    .then(|| task.closed_at.clone())
+                    .flatten(),
             }
         })
         .collect();

@@ -2536,7 +2536,8 @@ including ID-less rows and the inbox. Each candidate carries `replacement`
 vault-relative path with extension), `target` (the absolute path),
 nullable `block_id`, `status_symbol`, `status_name`, `status_type`, `text`,
 nullable `section`, `depth`, 1-based `line`, `group`, nullable `scheduled`,
-nullable `pomodoro`, optional `closed`, and optional `task_kind`. There is no
+nullable `pomodoro`, optional `closed`, optional `closed_at`, and optional
+`task_kind`. There is no
 `requires_block_id`, `block_id_suggestions`, or `pulls_forward`. The query is
 the token text between the sigil and the cursor (empty at or just after the
 sigil); the replacement covers the whole token, so refetching at
@@ -2555,9 +2556,12 @@ vault instead of the open rows. For `task_dependency`, `relation_to`,
 history pool; of those, only `wikilink_task` uses the date order below and sends
 `closed`. Closed task rows come from the vault-wide task catalog (the same
 catalog the `&` and `((` pickers use), filtered by the query.
-For an empty query they order newest close date first, with undated rows last
-and ties by `note_path` then `line`; for a non-empty query score comes first.
-Each closed row carries `group: "completed"` and an optional close date.
+For an empty query they order newest close date first, with undated rows last;
+same-day closes order by `closed_at`, newest minute first, then rows without a
+minute; remaining ties go by `note_path` then `line`. For a non-empty query
+score comes first. Each closed row carries `group: "completed"`, an optional
+close date, and an optional `closed_at` minute
+([Task minutes](task-instants.md#json)).
 The navigation itself runs through bob-navigation-hotkeys'
 `obsidian://bob-goto-task` URI; see the [Go to task URI reference](reference/plugins/goto-task-uri.md).
 
@@ -2732,7 +2736,9 @@ count):
 1. One hit → `found`, with a `landing` row naming the note, 1-based line,
    `target` (absolute path), `ref`, `target_kind`
    (`task` / `notebook_note` / `bullet` / `heading` / `paragraph`), and the
-   task fields when the line is a task.
+   task fields when the line is a task. A closed task's `closed` date gains
+   an optional `closed_at` minute when the line carries a valid one
+   ([Task minutes](task-instants.md#json)).
 2. Two or more hits → `duplicate_block_id`, naming every hit. This fails
    closed and never guesses.
 3. Zero hits → follow the archive pair once: the note's `done_tasks:`
@@ -10813,7 +10819,9 @@ A match row contains `key`, `band`, clean `title`, `matched_ranges`, `kind`,
 `requires_block_id`, `block_id_suggestions`, `actions`, and `default_action`.
 `matched_ranges` are half-open `[start, end]` UTF-8 byte pairs in `title`.
 `closed` is `null` for an open task or `{ "status": "done" | "canceled", "date": "YYYY-MM-DD",
-"days_ago": N }`. `kind` is `task`, `project`, or `reading`. `key` is the
+"days_ago": N }`. An optional `closed_at` (`YYYY-MM-DDTHH:MM`) sits beside it
+when the task line carries a valid close minute
+([Task minutes](task-instants.md#json)). `kind` is `task`, `project`, or `reading`. `key` is the
 stable note-path-and-block-ID identity, or a digest for an ID-less task.
 `target` and `line` can be passed to Obsidian's task Go To URL; `ref` is the
 stale-safe task reference.
@@ -12039,10 +12047,14 @@ top-level `omitted_closed_tasks` count. `-C`/`--closed-tasks` returns the
 rest, done and canceled tasks plus everything in `done/`, so the two lists
 together cover the whole catalog; the flags are mutually exclusive. Closed rows
 list the newest close date first, with undated rows after dated ones, `#hide`
-rows last, and ties by `note_path` then `line`; a non-empty query ranks by score
-before that order. Each of these rows carries the task's close date as an
-optional `closed` (`YYYY-MM-DD`, omitted when the task line has none). No other
-`((` response carries `closed`.
+rows last; same-day closes order by `closed_at`, newest minute first, then rows
+without a minute; remaining ties go by `note_path` then `line`. A non-empty
+query ranks by score before that order. Each of these rows carries the task's
+close date as an optional `closed` (`YYYY-MM-DD`, omitted when the task line
+has none) and its close minute as an optional `closed_at`
+(`YYYY-MM-DDTHH:MM`, omitted unless the line carries a valid one; see
+[Task minutes](task-instants.md#json)). No other `((` response carries
+`closed` or `closed_at`.
 The replacement covers the `((query` token, including a closed
 `((query))`. The vault-scoped `picker` descriptor uses `kind:
 wikilink_task`, `scope_token: "(("`, `marker_range` equal to the

@@ -12,6 +12,12 @@
 //! in reach. Done and cancelled tasks are never touched: history is never
 //! rewritten.
 //!
+//! The same pass repairs an open task line's birth and close minute
+//! companions (`created_at` / `closed_at`, `docs/task-instants.md`) with
+//! [`repair_open_instants`] before planning its block: a companion out of
+//! canonical order or misplaced moves to its slot, and an invalid one is
+//! dropped. The task line is the only line that repair rewrites.
+//!
 //! The command shell (scope, the dry-run report, and the one-commit apply)
 //! lives in [`command`].
 
@@ -21,9 +27,10 @@ use super::{
     capture::line_spans,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_block_layout::{
-        block_last_line, find_task, plan_tidy, TidyPolicy, NOTES_SECTION_TITLE,
-        NOTES_TITLE,
+        block_last_line, find_task, line_offset, plan_tidy, TidyPolicy,
+        NOTES_SECTION_TITLE, NOTES_TITLE,
     },
+    task_instants::{repair_open_instants, without_companions, InstantFix},
 };
 
 mod command;
@@ -48,10 +55,31 @@ pub(crate) struct TaskRepair {
     pub(crate) notes_filed: usize,
     /// `NOTES` was created to hold them.
     pub(crate) notes_created: bool,
+    /// The task line's companion repair, when its minutes needed one.
+    pub(crate) instants: Option<LineRepair>,
     /// The task block before the repair, without line endings.
     pub(crate) before: Vec<String>,
     /// The task block after the repair, without line endings.
     pub(crate) after: Vec<String>,
+}
+
+impl TaskRepair {
+    /// Companions the repair moved or dropped on the task line.
+    pub(crate) fn instant_fixes(&self) -> &[InstantFix] {
+        self.instants
+            .as_ref()
+            .map_or(&[], |repair| repair.fixes.as_slice())
+    }
+}
+
+/// One task line rewritten in place by a companion repair.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LineRepair {
+    /// The task line before, without its line ending.
+    pub(crate) before: String,
+    /// The task line after, without its line ending.
+    pub(crate) after: String,
+    pub(crate) fixes: Vec<InstantFix>,
 }
 
 /// One note's tidy outcome. `updated` is `None` when nothing changes.
@@ -69,6 +97,15 @@ impl NoteTidy {
             .iter()
             .filter(|repair| repair.notes_created)
             .count()
+    }
+
+    /// Every task line the pass rewrote in place, for
+    /// [`content_preserved`].
+    pub(crate) fn line_repairs(&self) -> Vec<LineRepair> {
+        self.repairs
+            .iter()
+            .filter_map(|repair| repair.instants.clone())
+            .collect()
     }
 }
 
@@ -93,26 +130,44 @@ pub(crate) fn tidy_note(
     'rescan: loop {
         let scan = note_tasks::scan(&current, settings);
         for task in scan.tasks() {
-            if task.line_index < cursor {
+            if task.line_index < cursor || !task.status_type.is_open() {
                 continue;
             }
-            let Some(plan) = plan_tidy(&current, task, &policy) else {
-                continue;
+            // Repair the task line's companions first; the block plan
+            // then runs on the repaired note.
+            let instants = repair_task_line(&current, task, settings);
+            let (base, base_task) = match &instants {
+                Some((text, repaired, _)) => (text.as_str(), repaired),
+                None => (current.as_str(), task),
             };
-            let after = find_task(&plan.updated, task.line_index, settings)
-                .map(|repaired| block_excerpt(&plan.updated, &repaired))
+            let plan = plan_tidy(base, base_task, &policy);
+            if plan.is_none() && instants.is_none() {
+                continue;
+            }
+            let (updated, moves, notes_filed, notes_created) = match plan {
+                Some(plan) => (
+                    plan.updated,
+                    plan.moves,
+                    plan.notes_filed,
+                    plan.notes_created,
+                ),
+                None => (base.to_string(), 0, 0, false),
+            };
+            let after = find_task(&updated, task.line_index, settings)
+                .map(|repaired| block_excerpt(&updated, &repaired))
                 .unwrap_or_default();
             repairs.push(TaskRepair {
                 line_index: task.line_index,
                 text: task.description.clone(),
                 block_id: task.block_id.clone(),
-                moves: plan.moves,
-                notes_filed: plan.notes_filed,
-                notes_created: plan.notes_created,
+                moves,
+                notes_filed,
+                notes_created,
+                instants: instants.map(|(_, _, repair)| repair),
                 before: block_excerpt(&current, task),
                 after,
             });
-            current = plan.updated;
+            current = updated;
             cursor = task.line_index + 1;
             continue 'rescan;
         }
@@ -123,6 +178,34 @@ pub(crate) fn tidy_note(
         updated: (current != contents).then_some(current),
         repairs,
     }
+}
+
+/// Repair `task`'s own line with [`repair_open_instants`]: the repaired
+/// note, the task rescanned there, and the line repair. `None` when the
+/// line needs nothing or the rescan cannot find the task again.
+fn repair_task_line(
+    contents: &str,
+    task: &NoteTask,
+    settings: &NoteTaskSettings,
+) -> Option<(String, NoteTask, LineRepair)> {
+    let lines = line_spans(contents);
+    let line = lines.get(task.line_index)?.text;
+    let repair = repair_open_instants(line)?;
+    let start = line_offset(&lines, task.line_index);
+    let mut updated = String::with_capacity(contents.len() + 32);
+    updated.push_str(&contents[..start]);
+    updated.push_str(&repair.line);
+    updated.push_str(&contents[start + line.len()..]);
+    let repaired = find_task(&updated, task.line_index, settings)?;
+    Some((
+        updated,
+        repaired,
+        LineRepair {
+            before: line.to_string(),
+            after: repair.line,
+            fixes: repair.fixes,
+        },
+    ))
 }
 
 /// The task block's lines without endings, trailing blank lines dropped.
@@ -155,14 +238,19 @@ fn is_created_notes_header(line: &str) -> bool {
     line == notes_header() || line == notes_section_header()
 }
 
-/// Check that a tidy only moved, re-indented, and filed lines: every
-/// nonblank line of `before` survives exactly once (indentation aside), and
-/// the only new lines are the `drawers_created` notes headers (`- **Notes**`
-/// or, on a `^prj` owner, `## Notes`). Blank separator lines are ignored.
+/// Check that a tidy only moved, re-indented, and filed lines, and
+/// rewrote task lines' companions: every nonblank line of `before` survives
+/// exactly once (indentation aside) except each `line_repairs` line, which
+/// becomes its repaired twin; and the only new lines are those twins and the
+/// `drawers_created` notes headers (`- **Notes**` or, on a `^prj` owner,
+/// `## Notes`). A repaired twin may differ from its line only in
+/// `created_at` / `closed_at` fields and the spacing around them. Blank
+/// separator lines are ignored.
 pub(crate) fn content_preserved(
     before: &str,
     after: &str,
     drawers_created: usize,
+    line_repairs: &[LineRepair],
 ) -> Result<(), String> {
     let mut balance: BTreeMap<&str, isize> = BTreeMap::new();
     for line in before
@@ -174,6 +262,18 @@ pub(crate) fn content_preserved(
     }
     for line in after.lines().map(str::trim).filter(|line| !line.is_empty()) {
         *balance.entry(line).or_default() -= 1;
+    }
+    for repair in line_repairs {
+        if without_companions(&repair.before)
+            != without_companions(&repair.after)
+        {
+            return Err(format!(
+                "it would change more than the minute fields of {:?}",
+                repair.before.trim()
+            ));
+        }
+        *balance.entry(repair.before.trim()).or_default() -= 1;
+        *balance.entry(repair.after.trim()).or_default() += 1;
     }
     let mut headers_added = 0isize;
     for (line, count) in balance {

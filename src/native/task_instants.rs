@@ -150,6 +150,40 @@ pub(crate) struct InstantIssue {
     pub(crate) code: InstantIssueCode,
 }
 
+impl InstantIssue {
+    /// Human lint text naming the key (`docs/task-instants.md`
+    /// §Validity).
+    pub(crate) fn message(&self) -> String {
+        let key = self.key.as_str();
+        match self.code {
+            InstantIssueCode::Duplicate => {
+                format!("more than one {key} field; every one is ignored")
+            }
+            InstantIssueCode::Malformed => format!(
+                "{key} is not a [{key}:: YYYY-MM-DDTHH:MM] field; ignored"
+            ),
+            InstantIssueCode::Misplaced => format!(
+                "{key} is not in the fields just left of the Tasks suffix; ignored"
+            ),
+            InstantIssueCode::OnRecurring => format!(
+                "{key} on a recurring task; ignored, since Tasks would copy it into the next occurrence"
+            ),
+            InstantIssueCode::ClosedAtOnOpenTask => {
+                format!("{key} on an open task; ignored")
+            }
+            InstantIssueCode::Mismatch => {
+                let partner = match self.key {
+                    InstantKey::CreatedAt => "created",
+                    InstantKey::ClosedAt => "completion or cancelled",
+                };
+                format!(
+                    "{key} does not match the line's one valid {partner} date; ignored"
+                )
+            }
+        }
+    }
+}
+
 /// What [`task_instants`] read from one line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct TaskInstants {
@@ -160,6 +194,221 @@ pub(crate) struct TaskInstants {
     pub(crate) closed: Option<ClosedInstant>,
     /// Invalid companions: `created_at` first, then `closed_at`.
     pub(crate) issues: Vec<InstantIssue>,
+}
+
+impl TaskInstants {
+    /// The valid `created_at` minute, as stored (`YYYY-MM-DDTHH:MM`),
+    /// when its date equals `created_on` (the created date a caller
+    /// already reports).
+    pub(crate) fn created_minute_text_on(
+        &self,
+        created_on: Option<NaiveDate>,
+    ) -> Option<String> {
+        let minute = self.created.as_ref()?.minute?;
+        (created_on == Some(minute.date())).then(|| format_local_minute(minute))
+    }
+
+    /// The valid `closed_at` minute, as stored, when its date equals
+    /// `closed_on` (the close date a caller already reports). A caller
+    /// that read the close date its own way never pairs it with a minute
+    /// from a different day.
+    pub(crate) fn closed_minute_text_on(
+        &self,
+        closed_on: Option<&str>,
+    ) -> Option<String> {
+        let closed = self.closed.as_ref()?;
+        let minute = closed.minute?;
+        let date = closed_on.and_then(parse_strict_calendar_date)?;
+        (date == minute.date()).then(|| format_local_minute(minute))
+    }
+}
+
+/// How [`repair_open_instants`] handled one companion.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InstantRepairAction {
+    /// Moved to its canonical slot with its minute kept.
+    Placed,
+    /// Removed from the line.
+    Dropped,
+}
+
+impl InstantRepairAction {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Placed => "placed",
+            Self::Dropped => "dropped",
+        }
+    }
+}
+
+/// One companion [`repair_open_instants`] changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InstantFix {
+    pub(crate) key: InstantKey,
+    /// The resolver's issue for the key, or `None` for a valid
+    /// companion that was only out of canonical order.
+    pub(crate) code: Option<InstantIssueCode>,
+    pub(crate) action: InstantRepairAction,
+}
+
+/// The repaired line and what changed on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InstantRepair {
+    pub(crate) line: String,
+    pub(crate) fixes: Vec<InstantFix>,
+}
+
+/// Repair the companions on one **open** `#task` line, the
+/// `bob task tidy` rule in `docs/task-instants.md`:
+///
+/// - a valid companion out of canonical order moves to its slot;
+/// - a misplaced companion, or duplicates that all carry one strict
+///   minute, is placed again when the resolver accepts the result;
+/// - any other invalid companion (malformed, mismatched, on a
+///   recurring line, `closed_at` on an open line) is dropped.
+///
+/// A companion that cannot be removed exactly (another key spelling,
+/// a field straddling inline code, or a value holding a bracket, which
+/// could swallow a neighbouring field) stays as it is. Nothing but
+/// companion fields and the spacing around them ever changes. Returns
+/// `None` when nothing changes, and always for closed and non-`#task`
+/// lines: closed lines are history and are never rewritten.
+pub(crate) fn repair_open_instants(line: &str) -> Option<InstantRepair> {
+    let view = LineView::new(line);
+    if !view.is_task || view.close_status().is_some() {
+        return None;
+    }
+    let initial = InstantKey::CANONICAL_ORDER.map(|key| view.judge(key));
+    let mut current = line.to_string();
+    let mut fixes = Vec::new();
+    for key in InstantKey::CANONICAL_ORDER {
+        let view = LineView::new(&current);
+        let fix = match view.judge(key) {
+            Ok(None) => None,
+            Ok(Some(minute)) => {
+                if out_of_canonical_order(&view, key) {
+                    replace_valid(&current, key, minute)
+                        .map(|line| (line, None, InstantRepairAction::Placed))
+                } else {
+                    None
+                }
+            }
+            Err(code) => {
+                let placed = matches!(
+                    code,
+                    InstantIssueCode::Misplaced | InstantIssueCode::Duplicate
+                )
+                .then(|| view.shared_minute(key))
+                .flatten()
+                .and_then(|minute| replace_valid(&current, key, minute))
+                .map(|line| (line, Some(code), InstantRepairAction::Placed));
+                placed.or_else(|| {
+                    if !self_contained(&current, key) {
+                        return None;
+                    }
+                    let removed = remove_instant(&current, key);
+                    let cleared =
+                        LineView::new(&removed).judge(key) == Ok(None);
+                    cleared.then_some((
+                        removed,
+                        Some(code),
+                        InstantRepairAction::Dropped,
+                    ))
+                })
+            }
+        };
+        if let Some((line, code, action)) = fix {
+            current = line;
+            fixes.push(InstantFix { key, code, action });
+        }
+    }
+    // Only companion fields changed, and repairing one key never
+    // changes the other key's judgement.
+    if without_companions(&current) != without_companions(line) {
+        return None;
+    }
+    let view = LineView::new(&current);
+    for (index, key) in InstantKey::CANONICAL_ORDER.into_iter().enumerate() {
+        if !fixes.iter().any(|fix| fix.key == key)
+            && view.judge(key) != initial[index]
+        {
+            return None;
+        }
+    }
+    (current != line).then_some(InstantRepair {
+        line: current,
+        fixes,
+    })
+}
+
+/// `line` as whitespace-separated tokens with every self-contained
+/// companion field (exact key, outside inline code, no bracket in its
+/// value) removed: what a companion repair must leave unchanged.
+pub(crate) fn without_companions(line: &str) -> Vec<String> {
+    let masked = mask_inline_code(line);
+    let ranges: Vec<(usize, usize)> = all_inline_fields(&masked)
+        .into_iter()
+        .filter(|field| InstantKey::parse(&field.key).is_some())
+        .filter(|field| bracket_free(&field.value))
+        .filter(|field| {
+            line.as_bytes()[field.start..field.end]
+                == masked.as_bytes()[field.start..field.end]
+        })
+        .map(|field| (field.start, field.end))
+        .collect();
+    remove_ranges_collapsing(line, ranges)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether every exact-key `key` field [`remove_instant`] would remove
+/// has a bracket-free value, so removing it cannot take a neighbouring
+/// field with it.
+fn self_contained(line: &str, key: InstantKey) -> bool {
+    all_inline_fields(&mask_inline_code(line))
+        .iter()
+        .filter(|field| field.key == key.as_str())
+        .all(|field| bracket_free(&field.value))
+}
+
+fn bracket_free(value: &str) -> bool {
+    !value.contains(['[', ']', '(', ')'])
+}
+
+/// Place `minute` for `key` and return the line only when the resolver
+/// accepts it there.
+fn replace_valid(
+    line: &str,
+    key: InstantKey,
+    minute: NaiveDateTime,
+) -> Option<String> {
+    let placed = place_instant(line, key, minute);
+    (placed.refused.is_none() && placed.changed).then_some(placed.line)
+}
+
+/// Whether a placed `key` has a freshness-group field, or a companion
+/// that belongs left of it, after it inside the run.
+fn out_of_canonical_order(view: &LineView, key: InstantKey) -> bool {
+    let Some(run) = view.run.as_ref() else {
+        return false;
+    };
+    let Some(suffix_start) = run.suffix_start else {
+        return false;
+    };
+    let in_run: Vec<_> = run
+        .fields
+        .iter()
+        .filter(|field| field.start < suffix_start)
+        .collect();
+    let Some(position) =
+        in_run.iter().position(|field| field.key == key.as_str())
+    else {
+        return false;
+    };
+    in_run[position + 1..].iter().any(|field| {
+        InstantKey::parse(&field.key).is_none_or(|other| other < key)
+    })
 }
 
 /// The result of [`place_instant`].
@@ -402,6 +651,27 @@ impl LineView {
             Some(date) if date == minute.date() => Ok(Some(minute)),
             _ => Err(InstantIssueCode::Mismatch),
         }
+    }
+
+    /// The one strict minute that every gated occurrence of `key`
+    /// carries, when each occurrence is an exact-key field outside
+    /// inline code.
+    fn shared_minute(&self, key: InstantKey) -> Option<NaiveDateTime> {
+        let values: Vec<String> = all_inline_fields(&self.masked)
+            .into_iter()
+            .filter(|field| field.key == key.as_str())
+            .map(|field| field.value)
+            .collect();
+        if values.is_empty()
+            || values.len() != gate_count(&self.masked, key.as_str())
+        {
+            return None;
+        }
+        let minute = parse_strict_local_minute(&values[0])?;
+        values
+            .iter()
+            .all(|value| parse_strict_local_minute(value) == Some(minute))
+            .then_some(minute)
     }
 
     /// R ≤ `start` < S on a `#task` line that has a Tasks suffix.

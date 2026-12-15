@@ -28,12 +28,13 @@ use serde::{Deserialize, Serialize};
 use super::{
     capture_block_ids, capture_tasks, is_always_excluded_note_directory_name,
     note_tasks::{self, TaskStatusType},
-    task_complete, task_dependencies, task_fields, task_relations, vault_cache,
+    task_complete, task_dependencies, task_fields, task_instants,
+    task_relations, vault_cache,
     vault_links::NoteIndex,
 };
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
-const DEPENDENCY_TASK_SCHEMA: u32 = 1;
+const DEPENDENCY_TASK_SCHEMA: u32 = 2;
 const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v1";
 
 #[cfg(test)]
@@ -78,6 +79,10 @@ pub(crate) struct DependencyTask {
     /// `completion` for DONE rows, `cancelled` otherwise. `None` when
     /// the line carries no strict date.
     pub(crate) closed_on: Option<String>,
+    /// The valid `closed_at` minute (`YYYY-MM-DDTHH:MM`) on the same day
+    /// as `closed_on` (`docs/task-instants.md`). `None` for open rows and
+    /// for every close Bob did not witness.
+    pub(crate) closed_at: Option<String>,
     /// Parsed Depends-On targets, cached with the note-local task row.
     pub(crate) dependency_links: Vec<DependencyLinkFact>,
     /// Parsed LINKS entries, cached with the note-local task row.
@@ -150,6 +155,7 @@ struct DependencyTaskFact {
     duplicate_id: bool,
     task_kind_ref: bool,
     closed_on: Option<String>,
+    closed_at: Option<String>,
     dependency_links: Vec<DependencyLinkFact>,
     relation_links: Vec<RelationLinkFact>,
     malformed_relation_links: bool,
@@ -272,6 +278,7 @@ fn discover_with_archive_policy(
             duplicate_id: task.duplicate_id,
             task_kind: task.task_kind_ref.then_some("ref"),
             closed_on: task.closed_on,
+            closed_at: task.closed_at,
             dependency_links: task.dependency_links,
             relation_links: task.relation_links,
             malformed_relation_links: task.malformed_relation_links,
@@ -380,6 +387,13 @@ fn parse_dependency_task_file(
                     | task_relations::LinksLine::NotALine => {}
                 }
             }
+            let closed_on = closed_on_for(task.status_type, raw_line);
+            let closed_at = (!task.status_type.is_open())
+                .then(|| {
+                    task_instants::task_instants(raw_line)
+                        .closed_minute_text_on(closed_on.as_deref())
+                })
+                .flatten();
             DependencyTaskFact {
                 block_id: task.block_id.clone(),
                 block_id_suggestions: if task.block_id.is_some() {
@@ -403,7 +417,8 @@ fn parse_dependency_task_file(
                 open: task.status_type.is_open(),
                 duplicate_id,
                 task_kind_ref: task.task_kind == Some("ref"),
-                closed_on: closed_on_for(task.status_type, raw_line),
+                closed_on,
+                closed_at,
                 dependency_links,
                 relation_links,
                 malformed_relation_links,
@@ -909,19 +924,31 @@ pub(crate) fn order_for_picker<'a>(
 }
 
 /// Close-date order for closed rows: dated rows first, newest first,
-/// undated last; ties break by `note_path`, then `line`. Shared by the
-/// closed-only `/` and `((` lists.
-pub(crate) fn closed_order_key(
-    task: &DependencyTask,
-) -> (u8, std::cmp::Reverse<&str>, &str, usize) {
+/// undated last. Same-day closes break by `closed_at`, newest minute
+/// first, with rows that carry no minute after the timed ones; then by
+/// `note_path`, then `line`. Shared by the closed-only `/` and `((` lists.
+pub(crate) fn closed_order_key(task: &DependencyTask) -> ClosedOrderKey<'_> {
     let undated = u8::from(task.closed_on.is_none());
+    let untimed = u8::from(task.closed_at.is_none());
     (
         undated,
         std::cmp::Reverse(task.closed_on.as_deref().unwrap_or_default()),
+        untimed,
+        std::cmp::Reverse(task.closed_at.as_deref().unwrap_or_default()),
         &task.note_path,
         task.line,
     )
 }
+
+/// The [`closed_order_key`] tuple.
+pub(crate) type ClosedOrderKey<'a> = (
+    u8,
+    std::cmp::Reverse<&'a str>,
+    u8,
+    std::cmp::Reverse<&'a str>,
+    &'a str,
+    usize,
+);
 
 /// Order the closed/archive history pool for a closed-only picker list:
 /// query matches by score, then `#hide` rows last, then
@@ -1702,6 +1729,7 @@ mod tests {
             duplicate_id: false,
             task_kind: None,
             closed_on: closed_on.map(str::to_string),
+            closed_at: None,
             dependency_links: Vec::new(),
             relation_links: Vec::new(),
             malformed_relation_links: false,
@@ -1723,6 +1751,83 @@ mod tests {
             closed_order_key(&older) < closed_order_key(&undated),
             "dated rows should sort before undated rows"
         );
+    }
+
+    fn timed_closed_task(
+        note_path: &str,
+        line: usize,
+        closed_on: &str,
+        closed_at: Option<&str>,
+    ) -> DependencyTask {
+        let mut task = closed_task(note_path, line, Some(closed_on));
+        task.closed_at = closed_at.map(str::to_string);
+        task
+    }
+
+    #[test]
+    fn same_day_closes_order_by_closed_at_newest_first() {
+        let late = timed_closed_task(
+            "z.md",
+            9,
+            "2026-12-14",
+            Some("2026-12-14T19:42"),
+        );
+        let early = timed_closed_task(
+            "a.md",
+            1,
+            "2026-12-14",
+            Some("2026-12-14T08:03"),
+        );
+        let untimed = closed_task("a.md", 2, Some("2026-12-14"));
+        let yesterday = timed_closed_task(
+            "a.md",
+            3,
+            "2026-12-13",
+            Some("2026-12-13T23:59"),
+        );
+        let undated = closed_task("a.md", 4, None);
+        let mut rows = [&undated, &yesterday, &untimed, &early, &late];
+        rows.sort_by(|left, right| {
+            closed_order_key(left).cmp(&closed_order_key(right))
+        });
+        assert_eq!(
+            rows.iter()
+                .map(|task| (task.note_path.as_str(), task.line))
+                .collect::<Vec<_>>(),
+            vec![("z.md", 9), ("a.md", 1), ("a.md", 2), ("a.md", 3), ("a.md", 4)],
+            "the minute only breaks same-day ties; untimed rows trail timed ones"
+        );
+    }
+
+    #[test]
+    fn closed_at_is_read_only_beside_its_close_date() {
+        let vault = tempfile::tempdir().expect("vault");
+        fs::write(
+            vault.path().join("work.md"),
+            concat!(
+                "- [x] #task Timed [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^timed\n",
+                "- [-] #task Canceled [closed_at:: 2026-12-14T08:03] [cancelled:: 2026-12-14] ^dropped\n",
+                "- [x] #task Untimed [completion:: 2026-12-14] ^untimed\n",
+                "- [x] #task Mismatched [closed_at:: 2026-12-13T19:42] [completion:: 2026-12-14] ^off\n",
+                "- [ ] #task Reopened [closed_at:: 2026-12-14T19:42] [created::2026-12-14] ^open\n",
+            ),
+        )
+        .expect("write note");
+        let discovered = discover(vault.path());
+        let closed_at = |block_id: &str| {
+            discovered
+                .tasks
+                .iter()
+                .find(|task| task.block_id.as_deref() == Some(block_id))
+                .expect("task")
+                .closed_at
+                .clone()
+        };
+        assert_eq!(closed_at("timed").as_deref(), Some("2026-12-14T19:42"));
+        assert_eq!(closed_at("dropped").as_deref(), Some("2026-12-14T08:03"));
+        assert_eq!(closed_at("untimed"), None);
+        assert_eq!(closed_at("off"), None, "a mismatched minute is ignored");
+        assert_eq!(closed_at("open"), None, "open rows carry no close minute");
     }
 
     #[test]

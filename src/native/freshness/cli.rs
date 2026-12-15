@@ -17,6 +17,7 @@ use super::super::{
     config::freshness::DecayLimit,
     env as bob_env,
     style::{pad_right, Styler},
+    task_instants::task_instants,
 };
 use super::{
     scan::{
@@ -314,6 +315,9 @@ struct ListedRow {
     status_symbol: String,
     text: String,
     created: Option<String>,
+    /// The valid `created_at` minute beside `created`
+    /// (`docs/task-instants.md`); the JSON key is omitted when absent.
+    created_at: Option<String>,
     fresh: Option<String>,
     interval: u16,
     interval_source: String,
@@ -419,6 +423,8 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
                     .task
                     .created
                     .map(|date| date.format("%Y-%m-%d").to_string()),
+                created_at: task_instants(&ctx.task.original_markdown)
+                    .created_minute_text_on(ctx.task.created),
                 fresh: evaluated
                     .fresh
                     .map(|date| date.format("%Y-%m-%d").to_string()),
@@ -906,7 +912,8 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "budget": report.counts.budget,
             "budget_met": report.counts.budget_met,
         },
-        "queue": report.rows.iter().map(|row| json!({
+        "queue": report.rows.iter().map(|row| {
+            let mut queued = json!({
             "rank": row.rank,
             "tier": row.tier,
             "lane": row.lane,
@@ -931,7 +938,14 @@ fn json_list(report: &ListReport) -> serde_json::Value {
             "stage": row.stage,
             "stage_rank": row.stage_rank,
             "stage_total": row.stage_total,
-        })).collect::<Vec<_>>(),
+            });
+            // Additive and optional: rows without a valid companion keep
+            // their schema-16 bytes.
+            if let Some(created_at) = &row.created_at {
+                queued["created_at"] = json!(created_at);
+            }
+            queued
+        }).collect::<Vec<_>>(),
         "warnings": report.warnings.iter().map(|warning| json!({
             "code": warning.code,
             "path": warning.path,

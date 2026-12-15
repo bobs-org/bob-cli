@@ -598,6 +598,10 @@ fn draft_match(
         status_name: candidate.status_name.clone(),
         status_type: candidate.status_type.to_string(),
         closed,
+        closed_at: candidate
+            .closed
+            .as_ref()
+            .and_then(|closed| closed.at.clone()),
         route: candidate.route.clone(),
         locator: candidate.locator.clone(),
         note_path: candidate.note_path.clone(),

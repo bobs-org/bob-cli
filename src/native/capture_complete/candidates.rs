@@ -2110,6 +2110,7 @@ pub(super) fn task_goto_candidates(
                     }
                 }),
                 closed: None,
+                closed_at: None,
                 task_kind: task.task_kind,
             })
             .collect();
@@ -2213,6 +2214,7 @@ fn closed_task_goto_candidates(
             scheduled: None,
             pomodoro: None,
             closed: task.closed_on.clone(),
+            closed_at: task.closed_at.clone(),
             task_kind: task.task_kind,
         })
         .collect();

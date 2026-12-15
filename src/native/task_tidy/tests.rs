@@ -15,8 +15,13 @@ fn note(lines: &[&str]) -> String {
 fn tidied(contents: &str) -> NoteTidy {
     let pass = tidy_note(contents, &settings());
     if let Some(after) = &pass.updated {
-        content_preserved(contents, after, pass.drawers_created())
-            .expect("content preserved");
+        content_preserved(
+            contents,
+            after,
+            pass.drawers_created(),
+            &pass.line_repairs(),
+        )
+        .expect("content preserved");
         settled(after, &settings()).expect("settled after one pass");
         assert_eq!(
             tidy_note(after, &settings()),
@@ -294,19 +299,19 @@ fn crlf_notes_keep_their_endings() {
 #[test]
 fn content_check_refuses_dropped_or_invented_lines() {
     let before = note(&["- [ ] #task T", "\t- a", "\t- b"]);
-    assert!(content_preserved(&before, &before, 0).is_ok());
+    assert!(content_preserved(&before, &before, 0, &[]).is_ok());
     let dropped = note(&["- [ ] #task T", "\t- a"]);
-    assert!(content_preserved(&before, &dropped, 0)
+    assert!(content_preserved(&before, &dropped, 0, &[])
         .unwrap_err()
         .contains("drop"));
     let invented = note(&["- [ ] #task T", "\t- a", "\t- b", "\t- c"]);
-    assert!(content_preserved(&before, &invented, 0)
+    assert!(content_preserved(&before, &invented, 0, &[])
         .unwrap_err()
         .contains("add"));
     let with_notes =
         note(&["- [ ] #task T", "\t- **Notes**", "\t\t- a", "\t\t- b"]);
-    assert!(content_preserved(&before, &with_notes, 1).is_ok());
-    assert!(content_preserved(&before, &with_notes, 0).is_err());
+    assert!(content_preserved(&before, &with_notes, 1, &[]).is_ok());
+    assert!(content_preserved(&before, &with_notes, 0, &[]).is_err());
     let with_section = note(&[
         "- [ ] #task #prj Pk root ^prj",
         "\t- [ ] a req",
@@ -322,8 +327,8 @@ fn content_check_refuses_dropped_or_invented_lines() {
         "\t- a",
         "\t- b",
     ]);
-    assert!(content_preserved(&before_prj, &with_section, 1).is_ok());
-    assert!(content_preserved(&before_prj, &with_section, 0).is_err());
+    assert!(content_preserved(&before_prj, &with_section, 1, &[]).is_ok());
+    assert!(content_preserved(&before_prj, &with_section, 0, &[]).is_err());
 }
 
 #[test]
@@ -338,4 +343,137 @@ fn fenced_lookalikes_are_not_tasks() {
     let pass = tidied(&contents);
     assert_eq!(pass.open_tasks, 0);
     assert_eq!(pass.updated, None);
+}
+
+#[test]
+fn open_task_lines_repair_their_minute_companions() {
+    let contents = note(&[
+        "- [ ] #task Reopened [closed_at:: 2026-12-14T19:42] [created::2026-12-14] ^reopened",
+        "- [ ] #task Stale host [created_at:: 2026-12-14T19:15] [fresh:: 2026-12-14] [created::2026-12-14] ^stale",
+        "- [ ] #task Edited date [created_at:: 2026-12-13T09:00] [created::2026-12-14]",
+        "- [ ] #task Already canonical [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Reopened [created::2026-12-14] ^reopened",
+                "- [ ] #task Stale host [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^stale",
+                "- [ ] #task Edited date [created::2026-12-14]",
+                "- [ ] #task Already canonical [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+            ])
+            .as_str()
+        )
+    );
+    let summary: Vec<(usize, Vec<String>)> = pass
+        .repairs
+        .iter()
+        .map(|repair| {
+            (
+                repair.line_index,
+                repair
+                    .instant_fixes()
+                    .iter()
+                    .map(|fix| {
+                        format!("{} {}", fix.key.as_str(), fix.action.as_str())
+                    })
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (0, vec!["closed_at dropped".to_string()]),
+            (1, vec!["created_at placed".to_string()]),
+            (2, vec!["created_at dropped".to_string()]),
+        ]
+    );
+    assert!(pass.repairs.iter().all(|repair| repair.moves == 0));
+    assert_eq!(
+        pass.repairs[0].before,
+        vec!["- [ ] #task Reopened [closed_at:: 2026-12-14T19:42] [created::2026-12-14] ^reopened"]
+    );
+    assert_eq!(
+        pass.repairs[0].after,
+        vec!["- [ ] #task Reopened [created::2026-12-14] ^reopened"]
+    );
+}
+
+#[test]
+fn closed_task_lines_keep_their_minute_companions() {
+    let contents = note(&[
+        "- [x] #task Done [created::2026-12-14] [created_at:: 2026-12-14T19:15] [completion:: 2026-12-14]",
+        "- [-] #task Dropped [closed_at:: 2026-12-13T08:03] [cancelled:: 2026-12-14]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(pass.open_tasks, 0);
+    assert_eq!(pass.updated, None, "history is never rewritten");
+    assert!(pass.repairs.is_empty());
+}
+
+#[test]
+fn one_repair_covers_a_task_line_and_its_block() {
+    let contents = note(&[
+        "- [ ] #task Ship [created::2026-12-14] [created_at:: 2026-12-14T19:15] ^ship",
+        "\t- Morgan reported the original issue.",
+        "\t- [ ] Handles supported inputs",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Ship [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^ship",
+                "\t- [ ] Handles supported inputs",
+                "\t- **Notes**",
+                "\t\t- Morgan reported the original issue.",
+            ])
+            .as_str()
+        )
+    );
+    assert_eq!(pass.repairs.len(), 1);
+    let repair = &pass.repairs[0];
+    assert_eq!(repair.notes_filed, 1);
+    assert!(repair.notes_created);
+    assert_eq!(repair.instant_fixes().len(), 1);
+    assert_eq!(
+        repair.before[0],
+        "- [ ] #task Ship [created::2026-12-14] [created_at:: 2026-12-14T19:15] ^ship"
+    );
+    assert_eq!(
+        repair.after[0],
+        "- [ ] #task Ship [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^ship"
+    );
+}
+
+#[test]
+fn content_check_accepts_only_minute_field_rewrites() {
+    let before = note(&[
+        "- [ ] #task T [closed_at:: 2026-12-14T19:42] [created::2026-12-14]",
+    ]);
+    let after = note(&["- [ ] #task T [created::2026-12-14]"]);
+    let repair = |from: &str, to: &str| LineRepair {
+        before: from.to_string(),
+        after: to.to_string(),
+        fixes: Vec::new(),
+    };
+    assert!(content_preserved(&before, &after, 0, &[]).is_err());
+    assert!(content_preserved(
+        &before,
+        &after,
+        0,
+        &[repair(before.trim_end(), after.trim_end())]
+    )
+    .is_ok());
+    let retitled = note(&["- [ ] #task Renamed [created::2026-12-14]"]);
+    assert!(content_preserved(
+        &before,
+        &retitled,
+        0,
+        &[repair(before.trim_end(), retitled.trim_end())]
+    )
+    .unwrap_err()
+    .contains("minute fields"));
 }

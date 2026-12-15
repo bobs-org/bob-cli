@@ -25,6 +25,7 @@ use crate::native::ref_tasks::close_date;
 use crate::native::task_dependencies::parse::{
     dependency_child_of, DependencyLine,
 };
+use crate::native::task_instants::task_instants;
 use crate::native::vault_links::NoteIndex;
 
 /// Whether a catalog host is an area note or a project note.
@@ -85,6 +86,9 @@ pub(crate) struct CatalogChild {
     /// Closure date for closed rows, parsed with the shared task parsers.
     pub(crate) closed_on: Option<NaiveDate>,
     pub(crate) closed_on_raw: Option<String>,
+    /// The `^prj` line's valid `closed_at` minute on `closed_on_raw`
+    /// (`docs/task-instants.md`), for JSON only.
+    pub(crate) closed_at: Option<String>,
     /// 1-based `^prj` line, or 0 when the child has no single `^prj`.
     pub(crate) prj_line: usize,
     pub(crate) prj_mark: char,
@@ -575,6 +579,9 @@ pub(super) fn child_info(
         link,
         state,
         criterion,
+        closed_at: raw_prj.as_ref().and_then(|(_, line)| {
+            task_instants(line).closed_minute_text_on(closed_on_raw.as_deref())
+        }),
         closed_on,
         closed_on_raw,
         prj_line,
@@ -969,6 +976,7 @@ mod tests {
                 NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()
             }),
             closed_on_raw: closed_on.map(str::to_string),
+            closed_at: None,
             prj_line: 5,
             prj_mark: ' ',
             prj_hidden: false,

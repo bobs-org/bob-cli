@@ -5,7 +5,8 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
 use super::{
-    place_instant, remove_instant, task_instants, InstantKey, TaskInstants,
+    place_instant, remove_instant, repair_open_instants, task_instants,
+    InstantIssueCode, InstantKey, InstantRepairAction, TaskInstants,
 };
 use crate::native::task_fields::{
     format_calendar_date, format_local_minute, parse_strict_local_minute,
@@ -222,4 +223,199 @@ fn code_straddling_companions_are_left_alone() {
         placed.refused.map(|code| code.as_str()),
         Some("task_time_duplicate")
     );
+}
+
+/// `bob task tidy`'s companion repair on open lines
+/// (`docs/task-instants.md` §Tidy repair). Each row is the input, the
+/// repaired line (`None` when nothing changes), and the fixes as
+/// `key action code`.
+#[test]
+fn open_lines_repair_their_companions() {
+    let cases: &[(&str, Option<&str>, &[&str])] = &[
+        (
+            "- [ ] #task Call [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        ("- [ ] #task Buy milk [created::2026-12-10]", None, &[]),
+        (
+            "- [ ] #task Call (created_at:: 2026-12-14T19:15) [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        (
+            "- [ ] #task Call [created_at::2026-12-14T19:15]  [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14T19:15] [fresh:: 2026-12-14] [created::2026-12-14]",
+            Some("- [ ] #task Call [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14]"),
+            &["created_at placed -"],
+        ),
+        (
+            "- [ ] #task Call [created::2026-12-14] [created_at:: 2026-12-14T19:15]",
+            Some("- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14]"),
+            &["created_at placed task_time_misplaced"],
+        ),
+        (
+            "- [ ] #task Ask [created_at:: 2026-12-14T19:15] about it [created::2026-12-14]",
+            Some("- [ ] #task Ask about it [created_at:: 2026-12-14T19:15] [created::2026-12-14]"),
+            &["created_at placed task_time_misplaced"],
+        ),
+        (
+            "- [ ] #task Call [created::2026-12-14] ^call [created_at:: 2026-12-14T19:15]",
+            Some("- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^call"),
+            &["created_at placed task_time_misplaced"],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+            Some("- [ ] #task Call [created_at:: 2026-12-14T19:15] [created::2026-12-14]"),
+            &["created_at placed task_time_duplicate"],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14T19:15] [created_at:: 2026-12-14T19:16] [created::2026-12-14]",
+            Some("- [ ] #task Call [created::2026-12-14]"),
+            &["created_at dropped task_time_duplicate"],
+        ),
+        (
+            "- [ ] #task Call [closed_at:: 2026-12-14T19:42] [created::2026-12-14]",
+            Some("- [ ] #task Call [created::2026-12-14]"),
+            &["closed_at dropped closed_at_on_open_task"],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-13T23:59] [created::2026-12-14]",
+            Some("- [ ] #task Call [created::2026-12-14]"),
+            &["created_at dropped task_time_mismatch"],
+        ),
+        (
+            "- [ ] #task Water plants [created_at:: 2026-12-14T19:15] [repeat:: every week] [created::2026-12-14]",
+            Some("- [ ] #task Water plants [repeat:: every week] [created::2026-12-14]"),
+            &["created_at dropped task_time_on_recurring"],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14 19:15] [created::2026-12-14]",
+            Some("- [ ] #task Call [created::2026-12-14]"),
+            &["created_at dropped task_time_malformed"],
+        ),
+        (
+            "- [ ] #task Plain [created_at:: 2026-12-14T19:15]",
+            Some("- [ ] #task Plain"),
+            &["created_at dropped task_time_misplaced"],
+        ),
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14T19:15] [closed_at:: 2026-12-14T19:42] [fresh:: 2026-12-14] [created::2026-12-14] ^call",
+            Some("- [ ] #task Call [fresh:: 2026-12-14] [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^call"),
+            &["closed_at dropped closed_at_on_open_task", "created_at placed -"],
+        ),
+        (
+            "\t- [/] #task Nested [created::2026-12-14] [created_at:: 2026-12-14T19:15]",
+            Some("\t- [/] #task Nested [created_at:: 2026-12-14T19:15] [created::2026-12-14]"),
+            &["created_at placed task_time_misplaced"],
+        ),
+        // Another key spelling or a code-straddling field cannot be
+        // removed exactly, so it stays (and keeps its lint).
+        (
+            "- [ ] #task Call [Created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        (
+            "- [ ] #task Call [created_at:: `2026-12-14T19:15`] [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        // A bracket inside the value could swallow the next field.
+        (
+            "- [ ] #task Call [created_at:: 2026-12-14T19:15) [created::2026-12-14]",
+            None,
+            &[],
+        ),
+        // Closed and non-`#task` lines are never rewritten.
+        (
+            "- [x] #task Call [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14]",
+            None,
+            &[],
+        ),
+        (
+            "- [-] #task Call [created::2026-12-14] [created_at:: 2026-12-14T19:15] [cancelled:: 2026-12-14]",
+            None,
+            &[],
+        ),
+        (
+            "- [ ] Call back [created_at:: 2026-12-14T19:15] [created::2026-12-14]",
+            None,
+            &[],
+        ),
+    ];
+    for (input, expected, fixes) in cases {
+        let repair = repair_open_instants(input);
+        assert_eq!(
+            repair.as_ref().map(|repair| repair.line.as_str()),
+            *expected,
+            "{input}"
+        );
+        let actual: Vec<String> = repair
+            .iter()
+            .flat_map(|repair| repair.fixes.iter())
+            .map(|fix| {
+                format!(
+                    "{} {} {}",
+                    fix.key.as_str(),
+                    fix.action.as_str(),
+                    fix.code.map_or("-", InstantIssueCode::as_str)
+                )
+            })
+            .collect();
+        assert_eq!(actual, *fixes, "{input}");
+        if let Some(repair) = repair {
+            assert_eq!(
+                repair_open_instants(&repair.line),
+                None,
+                "a repaired line needs no second repair: {input}"
+            );
+            assert!(
+                task_instants(&repair.line).issues.is_empty(),
+                "a repaired line resolves cleanly: {input}"
+            );
+        }
+    }
+}
+
+/// Over every shared resolve vector: a repair only ever touches open
+/// `#task` lines, never invents a minute, and settles in one pass.
+#[test]
+fn repair_settles_and_never_invents_minutes() {
+    for case in cases().iter().filter(|case| case["op"] == "resolve") {
+        let id = text(case, "id");
+        let input = text(case, "input");
+        let Some(repair) = repair_open_instants(input) else {
+            continue;
+        };
+        assert!(
+            input.contains("- [ ]") || input.contains("- [/]"),
+            "{id}: only open lines change"
+        );
+        assert_eq!(repair_open_instants(&repair.line), None, "{id}");
+        let before = task_instants(input);
+        let after = task_instants(&repair.line);
+        for fix in &repair.fixes {
+            if fix.action == InstantRepairAction::Placed {
+                assert!(
+                    after
+                        .created
+                        .as_ref()
+                        .and_then(|created| created.minute)
+                        .is_some(),
+                    "{id}: a placed created_at resolves"
+                );
+            }
+        }
+        assert_eq!(
+            after.created.as_ref().map(|created| created.date),
+            before.created.as_ref().map(|created| created.date),
+            "{id}: the created date never changes"
+        );
+        assert_eq!(after.closed, before.closed, "{id}: closes never change");
+    }
 }

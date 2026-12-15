@@ -126,8 +126,8 @@ The first failing rule wins, and each companion key gets at most one issue:
 `closed_at` stays valid on a closed recurring occurrence. Only a valid
 companion yields a minute. Every reader treats anything else as absent: the
 date mark falls back to its plain day, the companion shows as a
-[repair pill](date-marks.md#repair-flag), and lints report its code once they
-ship (see [Rollout](#rollout)).
+[repair pill](date-marks.md#repair-flag), and a [lint](#lints) reports its
+code.
 
 ## Resolver
 
@@ -164,6 +164,76 @@ and that is not task birth.
 
 `remove_instant(line, key)` removes every exact-key occurrence with the
 same whitespace collapse. It is a no-op when there are none.
+
+## Lints
+
+`bob freshness list` and `bob freshness seed` report one warning per issue
+the resolver finds, on every task line of any status, beside the other
+[freshness lints](freshness.md#4-evaluation). The warning's `code` is the
+[validity](#validity) code, `line` is the task's 1-based line, and the
+message names the key:
+
+| Code | Message |
+| --- | --- |
+| `task_time_duplicate` | `more than one <key> field; every one is ignored` |
+| `task_time_malformed` | `<key> is not a [<key>:: YYYY-MM-DDTHH:MM] field; ignored` |
+| `task_time_misplaced` | `<key> is not in the fields just left of the Tasks suffix; ignored` |
+| `task_time_on_recurring` | `created_at on a recurring task; ignored, since Tasks would copy it into the next occurrence` |
+| `closed_at_on_open_task` | `closed_at on an open task; ignored` |
+| `task_time_mismatch` | `<key> does not match the line's one valid <partner> date; ignored`, where `<partner>` is `created`, or `completion or cancelled` |
+
+A line with two invalid companions reports both, `created_at` first.
+
+## Tidy repair
+
+`bob task tidy` ([§3.4](task-requirements.md#34-tidying-task-blocks)) repairs
+the companions on **open** `#task` lines only. Closed lines are history: an
+invalid companion there stays as written, is ignored by readers, and keeps
+its lint. On an open line, each key is repaired in canonical order
+(`closed_at`, then `created_at`):
+
+1. A valid companion that sits left of a freshness-group field, or a
+   `created_at` left of a `closed_at`, is placed again with the
+   [placement helper](#placement-helper). This fixes the stale-host order.
+2. A `task_time_misplaced` companion, or `task_time_duplicate` copies that
+   all carry the same strict minute, is placed again when the resolver
+   accepts the result. A companion after a trailing `^id`, or detached in
+   the description, moves to its slot and keeps its minute.
+3. Any other invalid companion is dropped: `closed_at` on an open line (for
+   example after a raw Tasks reopen), a mismatched date, `created_at` on a
+   recurring line, a malformed value, and duplicates with different
+   minutes.
+
+Tidy never writes a field it cannot remove exactly. A companion spelled
+with another key case, a field that straddles inline code, or a value that
+holds a bracket (which could swallow the next field) stays as written and
+keeps its lint. The repaired line may differ from the original only in its
+companions and the spacing around them, so a repair never moves, adds, or
+removes any other byte of the line. Tidy's JSON lists each change per task
+as `minutes: [{key, code, action}]`, where `action` is `placed` or `dropped`
+and `code` is `null` for a valid companion that only moved; `counts` adds
+`minutes_repaired`.
+
+## JSON
+
+Rows that already report a task's created or close date add the minute as
+an optional sibling. The key is omitted when the line has no valid
+companion, so rows without one keep their bytes, and a client decodes it
+only if present (`decisions:mac-capture-is-a-thin-client`). A minute is
+reported only when its date equals the date beside it.
+
+| Surface | Date | Minute |
+| --- | --- | --- |
+| `bob capture-complete` `wikilink_task` rows with `-C` / `--closed-tasks` | `closed` | `closed_at` |
+| `bob capture-complete` `task_goto` closed rows | `closed` | `closed_at` |
+| `bob capture-parse` Go To landing (`@route^block-id`) | `closed` | `closed_at` |
+| `bob capture-related` match rows (drafts and `--query`) | `closed.date` | `closed_at` |
+| `bob freshness list` queue rows | `created` | `created_at` |
+| `bob projects list` projects | `closed_on` | `closed_at` |
+
+The closed-only pickers (`-C` / `--closed-tasks` for `/` and `((`) still
+order newest close date first; same-day closes then order by `closed_at`,
+newest minute first, with rows that carry no minute after the timed ones.
 
 ## Witness rule
 
@@ -228,8 +298,12 @@ Readers in place:
 
 A host that has not run `bob plugins sync` since then still runs the old
 JavaScript stamper, which writes the stale-host order (P22) that every
-reader accepts. Later changes append their writers, lints, tidy repair,
-and JSON here.
+reader accepts.
+
+Rust surfaces in place: the [lints](#lints) in `bob freshness` warnings,
+`bob task tidy` [repair](#tidy-repair) on open lines, the additive
+[JSON](#json) keys, and the `closed_at` tie-break in the closed-only
+pickers. Later changes append their writers here.
 
 ## Vectors
 
