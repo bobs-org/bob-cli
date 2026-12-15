@@ -29,8 +29,8 @@ use crate::native::{
     env as bob_env,
     notebooks::snapshot::VaultSnapshot,
     project_cancel::{plan_membership, CascadeRow, RestoreRow},
-    projects::edits::remove_all_inline_fields,
     task_cancel::line::edit_source_create_log,
+    task_close_fields::clear_close_fields,
     task_log_stamp,
     task_status_hooks::{logical_lines, parse_tasks, read_tasks_settings},
     vault_links::{LinkResolution, NoteIndex},
@@ -462,8 +462,7 @@ fn reopen_pre_edit(contents: &str, vault: &Path) -> Option<String> {
     let line = lines.get(task.line_index)?.to_string();
     let opened =
         set_task_line_status(&line, ' ').unwrap_or_else(|| line.clone());
-    let opened = remove_all_inline_fields(&opened, "cancelled");
-    let opened = remove_all_inline_fields(&opened, "completion");
+    let opened = clear_close_fields(&opened);
     if opened == line {
         return Some(contents.to_string());
     }

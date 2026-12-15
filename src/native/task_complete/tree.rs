@@ -18,6 +18,7 @@ use super::super::{
     },
     capture_task_toggle::set_task_line_status,
     note_tasks::{self, NoteTask, NoteTaskSettings, TaskStatusType},
+    task_close_fields::{set_close, CloseStatus},
     task_dependencies::is_managed_link_line,
 };
 
@@ -259,52 +260,6 @@ pub(crate) fn task_has_global_filter(
         && line
             .split_whitespace()
             .any(|token| token == settings.global_filter)
-}
-
-pub(crate) fn remove_completion_fields(line: &str) -> String {
-    let bytes = line.as_bytes();
-    let mut ranges = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative) = line[cursor..].find("[completion::") {
-        let start = cursor + relative;
-        let Some(close_relative) = line[start..].find(']') else {
-            break;
-        };
-        let end = start + close_relative + 1;
-        let mut remove_start = start;
-        while remove_start > 0
-            && matches!(bytes[remove_start - 1], b' ' | b'\t')
-        {
-            remove_start -= 1;
-        }
-        ranges.push((remove_start, end));
-        cursor = end;
-    }
-    let mut updated = line.to_string();
-    for (start, end) in ranges.into_iter().rev() {
-        updated.replace_range(start..end, "");
-    }
-    normalize_task_metadata_spacing(&updated)
-}
-
-pub(crate) fn add_or_replace_completion_field(
-    line: &str,
-    date: &str,
-) -> String {
-    let cleaned = remove_completion_fields(line);
-    let completion = format!("[completion:: {date}]");
-    let trimmed = cleaned.trim_end_matches([' ', '\t']);
-    let Some((before, last)) = trimmed.rsplit_once(char::is_whitespace) else {
-        return format!("{trimmed}  {completion}");
-    };
-    let id = last.strip_prefix('^').unwrap_or("");
-    if !capture_language::is_block_id(id) {
-        return format!("{trimmed}  {completion}");
-    }
-    format!(
-        "{}  {completion} ^{id}",
-        before.trim_end_matches([' ', '\t'])
-    )
 }
 
 // ---------------------------------------------------------------------------
@@ -695,7 +650,7 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
         let Some(mut updated) = set_task_line_status(&line, 'x') else {
             return Ok(false);
         };
-        updated = add_or_replace_completion_field(&updated, &self.date);
+        updated = set_close(&updated, CloseStatus::Done, &self.date, None);
         let Some(next) = replace_line(&contents, current.line_index, &updated)
         else {
             return Ok(false);

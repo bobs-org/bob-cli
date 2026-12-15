@@ -1,5 +1,9 @@
 //! Candidate and follow-up line parsing.
 
+use crate::native::task_close_fields::{
+    insert_close_at, stamp_close_if_missing, CloseStatus,
+};
+
 /// One `#ref` task line that resolves to no ref note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct OrphanRefTask {
@@ -398,16 +402,17 @@ pub(crate) fn render_ref_task_line(
     reading: Option<u32>,
 ) -> String {
     let alias = reading_task_alias(title_raw, reading);
-    let mut line = format!(
-        "- [{mark}] #task #ref [[{ref_target}|{alias}]] [created::{created}]"
+    let head = format!(
+        "- [{mark}] #task #ref [[{ref_target}|{alias}]] [created::{created}] "
     );
-    match mark {
-        'x' | 'X' => line.push_str(&format!(" [completion:: {created}]")),
-        '-' => line.push_str(&format!(" [cancelled:: {created}]")),
-        _ => {}
+    let block_id_start = head.len();
+    let line = format!("{head}^{block_id}");
+    match CloseStatus::from_mark(mark) {
+        Some(status) => {
+            insert_close_at(&line, status, created, None, block_id_start)
+        }
+        None => line,
     }
-    line.push_str(&format!(" ^{block_id}"));
-    line
 }
 
 /// Stamp a close date before any trailing valid `^id` (generalized from the
@@ -416,30 +421,17 @@ pub(crate) fn render_ref_task_line(
 /// ID. Existing stamps are preserved and non-terminal marks are returned
 /// unchanged. The date honors `BOB_NOW` via `env::current_datetime`.
 pub(crate) fn stamp_close_date_any_id(line: &str, mark: char) -> String {
-    let field = match mark {
-        'x' | 'X' => "completion",
-        '-' => "cancelled",
-        _ => return line.to_string(),
-    };
-    let already = if field == "completion" {
-        line.contains("[completion::") || line.contains('✅')
-    } else {
-        line.contains("[cancelled::") || line.contains('❌')
-    };
-    if already {
+    let Some(status) = CloseStatus::from_mark(mark) else {
         return line.to_string();
-    }
+    };
     let Some(token_start) = trailing_caret_id_start(line) else {
         return line.to_string();
     };
     let date = crate::native::env::current_datetime()
         .date()
-        .format("%Y-%m-%d");
-    format!(
-        "{}[{field}:: {date}] {}",
-        &line[..token_start],
-        &line[token_start..]
-    )
+        .format("%Y-%m-%d")
+        .to_string();
+    stamp_close_if_missing(line, status, &date, None, token_start)
 }
 
 fn trailing_caret_id_start(line: &str) -> Option<usize> {

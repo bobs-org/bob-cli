@@ -12,8 +12,7 @@ use crate::native::{
     done_archive::is_archive_path,
     project_cancel::{
         entry::{
-            cancelled_date, newest_pristine_cascade, CascadeEntry, CascadeKind,
-            CascadeLane,
+            newest_pristine_cascade, CascadeEntry, CascadeKind, CascadeLane,
         },
         RestoreInput, RestorePlan, RestoreRow,
     },
@@ -22,6 +21,7 @@ use crate::native::{
         project_block_reasons, BlockReason, ProjectContext, ProjectTree,
     },
     projects::edits::normalize_prj_is_blocked_tag,
+    task_close_fields::{clear_close_if_dated, CloseStatus},
     task_dependencies::blocks::direct_child_lines,
     task_status_hooks::{
         fenced_lines, logical_lines, parse_tasks, task_dependency_states,
@@ -145,8 +145,11 @@ pub(crate) fn plan_restore(input: RestoreInput<'_>) -> RestorePlan {
                 status: candidate.status,
             });
         }
-        replacement =
-            remove_cancelled_date_if_equal(&replacement, candidate.entry.date);
+        replacement = clear_close_if_dated(
+            &replacement,
+            CloseStatus::Cancelled,
+            candidate.entry.date,
+        );
         replacements.insert((path, candidate.task_line_index), replacement);
     }
 
@@ -349,26 +352,6 @@ fn lane_status(lane: CascadeLane) -> char {
         CascadeLane::Next => '*',
         CascadeLane::InProgress => '/',
     }
-}
-
-fn remove_cancelled_date_if_equal(line: &str, expected: NaiveDate) -> String {
-    let Some(start) = line.find("[cancelled::") else {
-        return line.to_string();
-    };
-    let Some(relative_end) = line[start..].find(']') else {
-        return line.to_string();
-    };
-    let end = start + relative_end + 1;
-    if cancelled_date(line) != Some(expected) {
-        return line.to_string();
-    }
-    let mut from = start;
-    if from > 0 && line.as_bytes()[from - 1].is_ascii_whitespace() {
-        from -= 1;
-    }
-    let mut output = line.to_string();
-    output.replace_range(from..end, "");
-    output
 }
 
 fn apply_line_edits(

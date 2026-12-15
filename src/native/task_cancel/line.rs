@@ -7,6 +7,7 @@ use crate::native::{
         first_child_indentation, leading_spaces_or_tabs_len, line_spans,
     },
     capture_task_toggle::{child_block_end_line, set_task_line_status},
+    task_close_fields::{set_close, CloseStatus},
     task_dependencies::blocks::{
         direct_child_lines, is_cancel_log, leading_whitespace,
     },
@@ -53,7 +54,12 @@ pub(crate) fn edit_source(
             log: CancelLogOutcome::None,
         };
     };
-    updated = upsert_cancelled_date(&updated, date);
+    updated = set_close(
+        &updated,
+        CloseStatus::Cancelled,
+        &date.format("%Y-%m-%d").to_string(),
+        None,
+    );
     *segment = format!("{updated}{ending}");
 
     let reason = reasons.join(" · ");
@@ -157,45 +163,6 @@ pub(crate) fn edit_source_create_log(
         content: segments.concat(),
         log: CancelLogOutcome::Prepended,
     }
-}
-
-pub(crate) fn upsert_cancelled_date(line: &str, date: NaiveDate) -> String {
-    let date = date.format("%Y-%m-%d").to_string();
-    if let Some(start) = line.find("[cancelled::")
-        && let Some(end_offset) = line[start..].find(']')
-    {
-        let end = start + end_offset + 1;
-        let mut output = line.to_string();
-        output.replace_range(start..end, &format!("[cancelled:: {date}]"));
-        return output;
-    }
-
-    let trimmed_end = line.trim_end().len();
-    let trimmed = &line[..trimmed_end];
-    let block_start = trailing_block_id_start(trimmed).unwrap_or(trimmed_end);
-    let separator_start = line[..block_start]
-        .trim_end_matches(char::is_whitespace)
-        .len();
-    let mut output = String::with_capacity(line.len() + date.len() + 16);
-    output.push_str(&line[..separator_start]);
-    output.push_str(" [cancelled:: ");
-    output.push_str(&date);
-    output.push(']');
-    output.push_str(&line[separator_start..]);
-    output
-}
-
-fn trailing_block_id_start(line: &str) -> Option<usize> {
-    let caret = line.rfind('^')?;
-    if caret == 0 || !line.as_bytes()[caret - 1].is_ascii_whitespace() {
-        return None;
-    }
-    let id = &line[caret + 1..];
-    (!id.is_empty()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'))
-    .then_some(line[..caret].trim_end().len())
 }
 
 fn insert_line_after(

@@ -1,9 +1,8 @@
 //! Tree-close tests: nested embeds, left-open reasons, root policy,
 //! and completion-field spacing.
-use super::super::tree::{
-    add_or_replace_completion_field, LeftOpenReason, LeftOpenTask,
-};
+use super::super::tree::{LeftOpenReason, LeftOpenTask};
 use super::*;
+use crate::native::task_close_fields::{set_close, CloseStatus};
 
 const DATE: &str = "2026-10-05";
 
@@ -144,17 +143,19 @@ fn complete_task_tree_preserves_authored_root_field_bytes() {
 #[test]
 fn completion_field_spacing_with_and_without_block_id() {
     assert_eq!(
-        add_or_replace_completion_field("- [x] #task Done ^done", DATE),
+        set_close("- [x] #task Done ^done", CloseStatus::Done, DATE, None),
         "- [x] #task Done  [completion:: 2026-10-05] ^done"
     );
     assert_eq!(
-        add_or_replace_completion_field("- [x] #task Done", DATE),
+        set_close("- [x] #task Done", CloseStatus::Done, DATE, None),
         "- [x] #task Done  [completion:: 2026-10-05]"
     );
     assert_eq!(
-        add_or_replace_completion_field(
+        set_close(
             "- [x] #task Done [completion:: 2026-10-01] ^done",
-            DATE
+            CloseStatus::Done,
+            DATE,
+            None,
         ),
         "- [x] #task Done  [completion:: 2026-10-05] ^done"
     );

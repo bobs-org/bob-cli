@@ -10,9 +10,7 @@ use crate::native::{
     capture_pomodoros::{self, PomodoroEntry, PomodoroState},
     capture_task_toggle::{child_block_end_line, set_task_line_status},
     event_task::{self, EventKind, EventNoteRow},
-    task_complete::tree::{
-        add_or_replace_completion_field, remove_completion_fields,
-    },
+    task_close_fields::{clear_close_status, set_close, CloseStatus},
     task_fields,
 };
 
@@ -1135,7 +1133,7 @@ fn complete_row(
         return false;
     };
     if let Some(completed) = set_task_line_status(line, 'x') {
-        *line = add_or_replace_completion_field(&completed, day);
+        *line = set_close(&completed, CloseStatus::Done, day, None);
     }
     if let Some(untagged) = lifecycle::strip_unacked_tag(line) {
         *line = untagged;
@@ -1149,7 +1147,7 @@ fn reopen_row(working: &mut WorkingNote, line_index: usize) {
         return;
     };
     if let Some(open) = set_task_line_status(line, '*') {
-        *line = remove_completion_fields(&open);
+        *line = clear_close_status(&open, CloseStatus::Done);
     }
 }
 

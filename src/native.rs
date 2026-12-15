@@ -158,6 +158,7 @@ pub(crate) mod task_block_layout;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod task_anatomy;
 mod task_children;
+mod task_close_fields;
 pub(crate) mod task_command_shell;
 mod task_complete;
 pub(crate) mod task_dependencies;

@@ -24,7 +24,7 @@ use crate::native::{
     event_task::{enrich_event_clocks, events_in_note, EventKind},
     pomodoro as native_pomodoro,
     pomodoro_homes::{HomeResolver, HomeSource},
-    task_complete::tree::add_or_replace_completion_field,
+    task_close_fields::{set_close, CloseStatus},
     task_status_hooks::{
         logical_lines, scan_pomodoros, PomodoroModel, RawReference,
         RemovedEmptyPomodoro, ResolvedReference, SettledEvent,
@@ -365,7 +365,7 @@ pub(crate) fn plan_settle<S: HomeSource>(
                     .split_whitespace()
                     .any(|token| token == global_filter)
             {
-                add_or_replace_completion_field(&updated, &date_string)
+                set_close(&updated, CloseStatus::Done, &date_string, None)
             } else {
                 updated
             };

@@ -36,6 +36,7 @@ use crate::native::{
     markdown,
     pomodoro::pomodoros_section_range,
     pomodoro_homes::ClockLookup,
+    task_close_fields::{set_close, CloseStatus},
 };
 
 use super::{
@@ -2439,9 +2440,11 @@ pub(super) fn render_occurrence(
             block_id,
         );
         if occurrence.link_phase == Some(LinkPhase::Past) {
-            crate::native::task_complete::tree::add_or_replace_completion_field(
+            set_close(
                 &row,
+                CloseStatus::Done,
                 &completion_day.format("%Y-%m-%d").to_string(),
+                None,
             )
         } else {
             row

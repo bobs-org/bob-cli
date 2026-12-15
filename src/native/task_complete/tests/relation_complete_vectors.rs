@@ -8,9 +8,7 @@ use std::{
 
 use serde::Deserialize;
 
-use super::super::tree::{
-    add_or_replace_completion_field, line_text_at, RootPolicy,
-};
+use super::super::tree::{line_text_at, RootPolicy};
 use super::super::{complete_task_tree, is_recurring_task_line};
 use super::MemoryVault;
 use crate::native::{
@@ -21,6 +19,7 @@ use crate::native::{
         relation_policy_verdict, ItemActionConflict, RelationAction,
         RelationDirection, RelationPolicyInput, RelationTrigger,
     },
+    task_close_fields::{set_close, CloseStatus},
     task_complete::verdicts::relation_complete_policy_verdict,
     task_status_hooks::{TaskStatusDefinition, TaskStatusType, TasksSettings},
 };
@@ -126,7 +125,7 @@ fn root_rewrite(line: &str, date: &str) -> String {
     let Some(updated) = set_task_line_status(line, 'x') else {
         return line.to_string();
     };
-    add_or_replace_completion_field(&updated, date)
+    set_close(&updated, CloseStatus::Done, date, None)
 }
 
 fn tasks_settings() -> TasksSettings {

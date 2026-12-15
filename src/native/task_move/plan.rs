@@ -36,7 +36,7 @@ use super::super::{
     },
     ref_residence::MovedReadingTask,
     relation_labels::relation_label_key,
-    task_complete::tree::remove_completion_fields,
+    task_close_fields::clear_close,
     task_complete::{is_inbox_note, is_recurring_task_line},
     task_dependencies::{
         dependency_id, inline_code_spans, is_archive_path, parse,
@@ -1422,7 +1422,7 @@ fn task_block_has_merge_tombstone(
 pub(crate) fn reopen_task_root_line(line: &str) -> String {
     let opened =
         set_task_line_status(line, ' ').unwrap_or_else(|| line.to_string());
-    remove_cancelled_fields(&remove_completion_fields(&opened))
+    clear_close(&opened)
 }
 
 /// Reopen one moved fragment's root line. Children keep their bytes;
@@ -1441,38 +1441,6 @@ fn reopen_fragment_root(fragment: &str) -> String {
         reopened.push_str(rest);
     }
     reopened
-}
-
-/// Remove managed `[cancelled:: DATE]` fields, mirroring
-/// [`remove_completion_fields`]. Reopen is the only caller: a cancelled row
-/// coming back open must not keep its cancel stamp.
-fn remove_cancelled_fields(line: &str) -> String {
-    let bytes = line.as_bytes();
-    let mut ranges = Vec::new();
-    let mut cursor = 0;
-    while let Some(relative) = line[cursor..].find("[cancelled::") {
-        let start = cursor + relative;
-        let Some(close_relative) = line[start..].find(']') else {
-            break;
-        };
-        let end = start + close_relative + 1;
-        let mut remove_start = start;
-        while remove_start > 0
-            && matches!(bytes[remove_start - 1], b' ' | b'\t')
-        {
-            remove_start -= 1;
-        }
-        ranges.push((remove_start, end));
-        cursor = end;
-    }
-    if ranges.is_empty() {
-        return line.to_string();
-    }
-    let mut updated = line.to_string();
-    for (start, end) in ranges.into_iter().rev() {
-        updated.replace_range(start..end, "");
-    }
-    updated
 }
 
 /// Drop a keep-window month heading (`## YYYY-MM` or `## Undated`) that the

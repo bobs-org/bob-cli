@@ -18,6 +18,7 @@ use crate::native::{
     note_tasks::{self, NoteTaskSettings},
     project_dependencies::is_project_task_id,
     task_cancel,
+    task_close_fields::{self, CloseStatus},
     task_status_hooks::{
         self, fenced_lines, logical_lines, TaskLine, TasksSettings,
     },
@@ -633,9 +634,11 @@ fn edit_done_root(
 ) -> Option<String> {
     let mut updated = set_task_line_status(line, 'x')?;
     if super::tree::task_has_global_filter(line, note_settings) {
-        updated = super::tree::add_or_replace_completion_field(
+        updated = task_close_fields::set_close(
             &updated,
+            CloseStatus::Done,
             &today.format("%Y-%m-%d").to_string(),
+            None,
         );
     }
     replace_line(source_text, line_index, &updated)

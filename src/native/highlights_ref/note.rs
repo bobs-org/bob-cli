@@ -1,6 +1,9 @@
 //! Note pipeline, body, and tasks-section insertion.
 use super::*;
-use crate::native::env as bob_env;
+use crate::native::{
+    env as bob_env,
+    task_close_fields::{stamp_close_if_missing, CloseStatus},
+};
 
 pub(super) fn pipeline_metadata(
     config: &Config,
@@ -606,28 +609,17 @@ pub(super) fn replace_pdf_task_checkbox_mark(
 /// Existing fields are never touched — in either bracket or emoji form —
 /// and a reopen never removes a date, so stamping is idempotent.
 pub(super) fn stamp_close_date(line: &str, mark: char) -> String {
-    let field = match mark {
-        'x' | 'X' => "completion",
-        '-' => "cancelled",
-        _ => return line.to_string(),
-    };
-    let already_stamped = if field == "completion" {
-        line.contains("[completion::") || line.contains('✅')
-    } else {
-        line.contains("[cancelled::") || line.contains('❌')
-    };
-    if already_stamped {
+    let Some(status) = CloseStatus::from_mark(mark) else {
         return line.to_string();
-    }
+    };
     let Some(token_start) = close_date_insert_position(line) else {
         return line.to_string();
     };
-    let date = bob_env::current_datetime().date().format("%Y-%m-%d");
-    format!(
-        "{}[{field}:: {date}] {}",
-        &line[..token_start],
-        &line[token_start..]
-    )
+    let date = bob_env::current_datetime()
+        .date()
+        .format("%Y-%m-%d")
+        .to_string();
+    stamp_close_if_missing(line, status, &date, None, token_start)
 }
 
 /// Byte position of the `^ref` token start when it is preceded by
