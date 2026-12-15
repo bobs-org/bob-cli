@@ -31,7 +31,8 @@ bob capture "Review the queue input"
 
 ![Colored CLI output of bob capture writing Review the queue input into mac_inbox.md](assets/media/cli/capture.svg)
 
-The inbox note holds `- [ ] #task Review the queue input [created_at:: 2026-10-20T09:02] [created::2026-10-20]`,
+The inbox note holds
+`- [ ] #task Review the queue input [created_at:: 2026-10-20T09:02] [created::2026-10-20]`,
 verified against a synthetic scratch vault with a fixed clock.
 
 **Obsidian.** The same line renders as a task card. Commands, settings, and

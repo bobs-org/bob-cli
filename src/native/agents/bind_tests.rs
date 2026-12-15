@@ -285,6 +285,34 @@ fn a_task_without_a_block_id_gets_one_minted_from_its_title() {
     assert!(!replay.report.changed);
 }
 
+/// A capture birth puts `created_at` left of its trailing `#agent` tag
+/// (docs/task-instants.md §Rollout). Bind consumes the tag and lands the
+/// link left of the companion, so the birth minute still resolves.
+#[test]
+fn a_capture_born_minute_stays_beside_created_after_bind() {
+    use crate::native::task_instants::task_instants;
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Fix the build [created_at:: 2026-11-30T10:00] \
+         #agent [created::2026-11-30] ^fix-build\n",
+    );
+    vault.bind(&input("work:fix-build", "k3", "r1"));
+    let text = vault.read("work.md");
+    let line = text.lines().next().expect("bound line");
+    assert_eq!(
+        line,
+        "- [/] #task Fix the build [[agents/2026/k3|🤖 k3]] \
+         [created_at:: 2026-11-30T10:00] [created::2026-11-30] ^fix-build"
+    );
+    let resolved = task_instants(line);
+    assert_eq!(
+        resolved.created.and_then(|created| created.minute),
+        Some(now("2026-11-30 10:00"))
+    );
+    assert!(resolved.issues.is_empty(), "{:?}", resolved.issues);
+}
+
 #[test]
 fn a_different_agent_replaces_the_link_and_the_old_note_keeps_its_history() {
     let vault = Fixture::new();

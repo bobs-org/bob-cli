@@ -364,10 +364,10 @@ Writers that emit companions:
   pipeline carries it: local files, URLs, rereads, collections, meeting
   filings, and `bob prose snapshot` reading copies. A scan, an `xlib/`
   intake drain (a kept or queued create, a `--listen` attach), a capture
-  ref job, a Keep import, an overwrite, a reopen insert, Highlights
-  annotation tasks, promotion, and migration stay date-only. An untouched
-  book overwrite regenerates the first chapter with the minute it was
-  born with. See [Book births](highlights-create.md#book-births).
+  ref job, a Keep link's reading task, an overwrite, a reopen insert,
+  Highlights annotation tasks, promotion, and migration stay date-only. An
+  untouched book overwrite regenerates the first chapter with the minute it
+  was born with. See [Book births](highlights-create.md#book-births).
 
 Readers in place:
 

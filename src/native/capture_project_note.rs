@@ -1186,7 +1186,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn managed_log_shaped_bullets_are_not_special_cased() {
         let sub_bullets = vec![
             bullet("🗓️ **SCHEDULE LOG**", AuthoredDepth::FIRST),
