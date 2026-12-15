@@ -135,7 +135,8 @@ A mark is `span.bob-date-mark` with `span.bob-date-mark-glyph` (the
 mask) and `span.bob-date-mark-label` (the text), carrying
 `data-field`, `data-date`, `data-when` (`past` | `today` |
 `future`), and `data-fold-space` (`data-rendered="true"` on
-rendered-view marks). Metrics match `.bob-fresh-mark` exactly
+rendered-view marks; `data-time` and `data-lead` on a mark with a
+[minute](#minutes)). Metrics match `.bob-fresh-mark` exactly
 (interface font at 0.8em, `tabular-nums`, weight 550, inline-flex
 with a 0.22em gap, pill padding/margin, `vertical-align: 0.05em`);
 the glyph box is 1.08em square; hover is opacity 1 plus a 10%
@@ -206,15 +207,32 @@ valid companion looks. `scheduled` never gets a minute.
   tooltip-only.
 - **`data-time`.** A mark with a valid companion carries
   `data-time="HH:MM"` beside `data-date`.
+- **`data-lead`.** A close mark that shows the lead line also carries
+  `data-lead` (for example `data-lead="27m"`), so a relabel can rebuild
+  the whole tooltip. It never contains `::`.
 - **Adjacent companion.** When only U+0020 spaces separate the
-  companion from its partner, one decoration spans from the first
-  space before the companion through the partner field.
+  companion from its partner (companion first), one decoration spans
+  from the first space before the companion through the partner
+  field. Any selection touching the companion, the partner, or the
+  spaces between them stops the fold. A cursor strictly inside the
+  companion's own leading space run keeps the mark at fold 0, like
+  any other field (DT8).
 - **Separated companion.** For example the stale-host order
   `[created_at::] [fresh::] [created::]`, or `closed_at` with
   `created_at` / `created` between it and `completion`. The companion
-  gets its own hidden decoration (folding its own space run), and
-  the two decorations are pair-linked: a selection or click on either
-  reveals both raw fields.
+  gets its own hidden, widget-less decoration (folding its own space
+  run), and the two decorations are pair-linked: a selection on either
+  piece stops both folds. Clicking the partner's mark places the
+  cursor in the partner, which stops both.
+- **Reveal.** When a pair stops folding, the field under the cursor
+  shows its raw text and the other piece shows as Dataview's ordinary
+  inline-field pill, which the [repair flag](#repair-flag) skips.
+  Moving the cursor onto that pill shows its raw text too.
+- **No partner mark.** A companion folds only into a partner mark on
+  the same line. When the partner has no mark (for example the
+  date-mark gate also counts a second `created` inside inline code,
+  which the resolver masks) or sits in code, the companion stays as
+  written.
 - **Copy.** Copying stays exact: both raw fields, byte for byte.
 - **Accessibility.** The accessible name is the whole tooltip.
   Inspection works from keyboard and touch, not hover alone.
@@ -237,6 +255,17 @@ opacity and a dashed orange border, matching the freshness and
 priority flags. Template placeholders in `_templates` are also
 flagged: the flag truthfully says Tasks cannot read the value as a
 date.
+
+A Live Preview line whose valid companion folds into its partner's
+mark carries the line attribute `data-bob-date-instants`, which names
+each folding companion key followed by its partner key, in line
+order (for example `closed_at completion created_at created` on
+DT3). The flag skips a pill whose key that attribute names on its
+own line, because the cursor in one piece of a pair shows the other
+piece as an ordinary Dataview pill (see [Minutes](#minutes)). The
+pieces of a folding pair are never flagged. Every invalid companion,
+and every key the attribute does not name, keeps the flag (DN10–DN17).
+A line with no folding companion has no attribute.
 
 ## Recurrence (not a date)
 
@@ -575,8 +604,12 @@ lines. `fold N` is `foldLength` in Live Preview.
 | DT3  | `- [x] #task Call the dentist [closed_at:: 2026-10-07T19:42] [created_at:: 2026-10-07T19:15] [created::2026-10-07] [completion:: 2026-10-07]` | created `19:15` (one decoration over `created_at` and `created`); completion `19:42` · `Done Wed, Oct 7 at 19:42 · today⏎27m after it was created`; `closed_at` is hidden by its own decoration and pair-linked with completion |
 | DT4  | `- [-] #task Old idea [closed_at:: 2026-10-07T08:03] [created::2026-09-29] [cancelled:: 2026-10-07]` | cancelled `08:03` · `Cancelled Wed, Oct 7 at 08:03 · today` (no lead line: no created minute); created `Sep 29`; `closed_at` hidden and pair-linked |
 | DT5  | `- [ ] #task Night shift [created_at:: 2026-10-07T00:00] [created::2026-10-07]` | created `00:00` (real midnight, never `today`) · `Created Wed, Oct 7 at 00:00 · today` |
-| DT6  | `- [ ] #task Call [created_at:: 2026-10-07T09:30] [fresh:: 2026-10-07] [created::2026-10-07]` (stale-host order) | created `09:30`; `created_at` folds separately and is pair-linked; the fresh mark is unaffected; a caret or click on either reveals both raw fields |
+| DT6  | `- [ ] #task Call [created_at:: 2026-10-07T09:30] [fresh:: 2026-10-07] [created::2026-10-07]` (stale-host order) | created `09:30`; `created_at` folds separately and is pair-linked; the fresh mark is unaffected; a caret on either piece stops both folds: the field under the caret shows its raw text and the other piece an unflagged Dataview pill |
 | DT7  | `- [x] #task Report [closed_at:: 2026-10-07T10:05] [created_at:: 2026-10-05T08:00] [created::2026-10-05] [completion:: 2026-10-07]` | completion `10:05` · `Done Wed, Oct 7 at 10:05 · today⏎2d 2h after it was created`; created `Oct 5` · `Created Mon, Oct 5 at 08:00 · 2 days ago` |
+| DT8  | `- [ ] #task Buy milk   [created_at:: 2026-10-07T19:15] [created:: 2026-10-07]`, cursor 21 or 22 (inside the companion's leading space run) | created `19:15` stays; fold 0, so the decoration starts at `[created_at::` (`[23, 77)`); cursor 20 or no cursor keeps fold 3 (`[20, 77)`) |
+| DT9  | DT1 with a cursor anywhere from `[created_at::` through the end of `[created::…]`, including the space between them | no decoration; the line keeps `data-bob-date-instants="created_at created"` |
+| DT10 | DT3 with a cursor in `closed_at` or in `completion` | `closed_at` and completion stop folding together; created stays `19:15`; the line attribute is `closed_at completion created_at created` |
+| DT11 | `- [ ] #task [created:: 2026-10-07] Buy [created_at:: 2026-10-07T09:00] [scheduled:: 2026-10-09]` (partner before its companion) | created `09:00`; `created_at` hides separately and is pair-linked; scheduled `Fri` |
 | DN1  | `[scheduled:: 2026-13-01]`                                                                     | no mark (repair pill)                                                                                            |
 | DN2  | `[scheduled:: tomorrow]`                                                                       | no mark (repair pill)                                                                                            |
 | DN3  | `- [ ] #task F [scheduled:: 2026-09-10] (scheduled:: 2026-09-11)`                              | no mark on either (repair pills)                                                                                 |
@@ -592,6 +625,8 @@ lines. `fold N` is `foldLength` in Live Preview.
 | DN13 | `- [ ] #task Water [created_at:: 2026-10-07T09:00] [repeat:: every day] [created::2026-10-07]` | created `today`, repeat `daily`; `created_at` is a repair pill (recurring line) |
 | DN14 | `[created_at:: 2026-10-07 19:15]`, `[created_at:: 2026-10-07T19:15:05]`, or `[created_at:: 2026-10-07T7:15]` before `[created::2026-10-07]` on a task line | created `today`; the companion is a repair pill (malformed) |
 | DN15 | `- [ ] #task A [created::2026-10-07] [created_at:: 2026-10-07T19:15]` | created `today`; `created_at` is a repair pill (inside the Tasks suffix) |
+| DN16 | ``- [ ] #task A `[created:: 2026-10-01]` [created_at:: 2026-10-07T09:00] [created::2026-10-07]`` | no created mark (the date-mark gate counts the code occurrence); `created_at` stays as written; no line attribute, so both pills keep the repair flag |
+| DN17 | `- [ ] #task A [closed_at:: 2026-10-07T10:00] [created_at:: 2026-10-07T09:00] [created::2026-10-07]` | created `09:00`; `closed_at` is a repair pill (open line); the line attribute is `created_at created` only |
 | RO1  | a rendered `Fri` mark (date `2026-10-09`) when the day becomes `2026-10-08`, then `2026-10-09` | relabels in place to `tomorrow`, then `today` (`data-when="today"`); Live Preview editors get the refresh effect |
 | RO3  | a rendered DT1 mark when the day becomes `2026-10-08` | relabels in place to `yesterday`, tooltip `Created Wed, Oct 7 at 19:15 · yesterday`; `data-time="19:15"` stays |
 | T1   | a complete li (`data-task=""`) with `span.task-scheduled > span` text `" ⏳ 2026-10-09"` | a `Fri` mark appended inside the span, which gets `data-bob-date-mark="true"` |
@@ -681,7 +716,7 @@ Today for RM/RN/RR/RO vectors is `2026-10-21` unless noted; ⏎ separates toolti
 - [ ] Copying a Reading view row gives the full datetime on one line, and the note's bytes are unchanged
 - [ ] Toggling task date marks off restores the full datetimes at once in both views
 - [ ] A task captured today with a `created_at` shows `+ HH:MM`, and the tooltip says `at HH:MM`
-- [ ] The caret on either a separated companion or its partner reveals both raw fields; copying gives the exact bytes
+- [ ] The caret on either piece of a minute pair stops both folds: that field shows its raw text and the other an unflagged pill; copying gives the exact bytes
 - [ ] A done task with both minutes shows the lead line (`27m after it was created`) in its tooltip
 - [ ] A hand-broken companion (`[created_at:: 2026-10-07 19:15]`) shows the dashed repair pill while its partner shows the plain day
 - [ ] `dash.md` Tasks results hide a valid companion and show the minute on the created or done mark
