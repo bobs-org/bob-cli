@@ -1,0 +1,201 @@
+{
+  "version": 1,
+  "source": "tests/fixtures/prose/heading_words.json",
+  "cases": [
+    {
+      "name": "a dotted section number",
+      "input": "3.2 Memory",
+      "words": "memory"
+    },
+    {
+      "name": "a top-level number with a dot",
+      "input": "1. What is SASE?",
+      "words": "what is sase"
+    },
+    {
+      "name": "a three-part number",
+      "input": "12.4.1 Deep dive",
+      "words": "deep dive"
+    },
+    {
+      "name": "a number without a dot is a word",
+      "input": "3 Things",
+      "words": "3 things"
+    },
+    {
+      "name": "a leading year is a word",
+      "input": "2024 plans",
+      "words": "2024 plans"
+    },
+    {
+      "name": "an ASCII apostrophe joins",
+      "input": "What's left?",
+      "words": "whats left"
+    },
+    {
+      "name": "a right single quote joins",
+      "input": "What’s left?",
+      "words": "whats left"
+    },
+    {
+      "name": "a modifier apostrophe joins",
+      "input": "Whatʼs left?",
+      "words": "whats left"
+    },
+    {
+      "name": "curly quotes around a word",
+      "input": "‘Quoted’ words",
+      "words": "quoted words"
+    },
+    {
+      "name": "a markdown link keeps its text",
+      "input": "See [the docs](https://example.com/a_b)",
+      "words": "see the docs"
+    },
+    {
+      "name": "a footnote disappears",
+      "input": "Claim[^1] holds",
+      "words": "claim holds"
+    },
+    {
+      "name": "a wikilink without an alias loses its underscores like emphasis",
+      "input": "See [[a_note]]",
+      "words": "see anote"
+    },
+    {
+      "name": "a wikilink with an alias",
+      "input": "See [[a_note|The Note]]",
+      "words": "see the note"
+    },
+    {
+      "name": "a trailing block id",
+      "input": "Ends with an id ^my-id",
+      "words": "ends with an id"
+    },
+    {
+      "name": "a caret glued to a word is no block id",
+      "input": "Ends^id",
+      "words": "ends id"
+    },
+    {
+      "name": "inline code and emphasis",
+      "input": "**Bold** _and_ `code`",
+      "words": "bold and code"
+    },
+    {
+      "name": "single and double emphasis",
+      "input": "*Emphasis* and __strong__",
+      "words": "emphasis and strong"
+    },
+    {
+      "name": "code holding a wikilink",
+      "input": "Use `[[x]]` here",
+      "words": "use x here"
+    },
+    {
+      "name": "an emoji with a variation selector",
+      "input": "⚙️ Config",
+      "words": "config"
+    },
+    {
+      "name": "an information sign with a variation selector",
+      "input": "ℹ️ About",
+      "words": "about"
+    },
+    {
+      "name": "an emoji without a variation selector",
+      "input": "🧠 Memory",
+      "words": "memory"
+    },
+    {
+      "name": "a keycap digit",
+      "input": "1️⃣ First",
+      "words": "first"
+    },
+    {
+      "name": "a keycap number sign",
+      "input": "#️⃣ Hash",
+      "words": "hash"
+    },
+    {
+      "name": "an apostrophe before a variation selector splits",
+      "input": "Rock'️n roll",
+      "words": "rock n roll"
+    },
+    {
+      "name": "punctuation between words",
+      "input": "Turn < Session < Clan < Tribe",
+      "words": "turn session clan tribe"
+    },
+    {
+      "name": "symbols and an ampersand",
+      "input": "C++ & Rust",
+      "words": "c rust"
+    },
+    {
+      "name": "an em dash",
+      "input": "Mixed—dash",
+      "words": "mixed dash"
+    },
+    {
+      "name": "hashes are not a heading here",
+      "input": "### not markdown here",
+      "words": "not markdown here"
+    },
+    {
+      "name": "an NFKC-only ligature stays as written",
+      "input": "ﬁnal draft",
+      "words": "ﬁnal draft"
+    },
+    {
+      "name": "a decomposed accent composes",
+      "input": "Café",
+      "words": "café"
+    },
+    {
+      "name": "Latin letters with accents",
+      "input": "Über Café",
+      "words": "über café"
+    },
+    {
+      "name": "Greek and Japanese letters",
+      "input": "Ελληνικά and 日本語",
+      "words": "ελληνικά and 日本語"
+    },
+    {
+      "name": "Devanagari vowel signs and a virama",
+      "input": "हिन्दी",
+      "words": "हिन दी"
+    },
+    {
+      "name": "a capital I with a dot lowercases to two characters",
+      "input": "İstanbul",
+      "words": "i̇stanbul"
+    },
+    {
+      "name": "a sharp s stays",
+      "input": "Straße",
+      "words": "straße"
+    },
+    {
+      "name": "a vulgar fraction is a number",
+      "input": "Number 42 and ½",
+      "words": "number 42 and ½"
+    },
+    {
+      "name": "only an emoji",
+      "input": "🎉",
+      "words": ""
+    },
+    {
+      "name": "only a section number",
+      "input": "4.",
+      "words": ""
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "words": ""
+    }
+  ]
+}

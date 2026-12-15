@@ -9,6 +9,7 @@ use serde_json::{json, Value};
 
 use super::{
     grouping::GroupingRecord,
+    prose_align::{align_album, AlignPlan},
     prose_binding::{ProseBlock, PREAMBLE},
     prose_plan::{
         plan_album, AnchorBeat, Beat, BeatCounts, Notice, PlanSection,
@@ -34,6 +35,9 @@ pub(crate) struct ProseProjection {
     pub(crate) section_field: String,
     /// `None` while the binding is held.
     pub(crate) plan: Option<ProsePlan>,
+    /// How the album's sections line up with the note's headings, beside
+    /// a ready plan.
+    pub(crate) align: Option<AlignPlan>,
     pub(crate) findings: Vec<AlbumFinding>,
     pub(crate) io_errors: Vec<String>,
 }
@@ -52,6 +56,7 @@ pub(crate) fn project_prose(
         note_title: None,
         section_field: block.section_field.clone(),
         plan: None,
+        align: None,
         findings: Vec::new(),
         io_errors: Vec::new(),
     };
@@ -74,6 +79,7 @@ pub(crate) fn project_prose(
     };
     projection.note_title = Some(note_title(&post, note));
     projection.findings = plan_findings(declaration, block, note, &plan);
+    projection.align = align_album(declaration, members, &post);
     projection.plan = Some(plan);
     Some(projection)
 }
@@ -116,7 +122,9 @@ fn plan_findings(
     let missing = plan
         .sections
         .iter()
-        .filter(|section| section.heading == SectionMatch::Missing)
+        .filter(|section| {
+            matches!(section.heading, SectionMatch::Missing { .. })
+        })
         .map(|section| section.label.as_str())
         .collect::<Vec<_>>();
     if !missing.is_empty() {
@@ -250,6 +258,27 @@ impl ProseProjection {
                 })
             })
             .collect();
+        if let Some(align) = &self.align {
+            prose["unmatched_headings"] = align
+                .unmatched
+                .iter()
+                .map(|heading| {
+                    json!({
+                        "line": heading.line,
+                        "text": heading.text,
+                        "level": heading.level,
+                        "parent": heading.parent,
+                        "depth": heading.depth,
+                        "action": heading.action.name(),
+                        "item": heading.item,
+                    })
+                })
+                .collect();
+            prose["align"] = json!({
+                "pending": align.pending,
+                "order_drift": align.order_drift,
+            });
+        }
         prose
     }
 }
@@ -269,15 +298,25 @@ fn section_json(
         value
     };
     let heading = match &section.heading {
-        SectionMatch::Matched { line, text, .. } => {
-            json!({ "state": "matched", "text": text, "line": line })
+        SectionMatch::Matched {
+            line, level, text, ..
+        } => {
+            json!({
+                "state": "matched",
+                "text": text,
+                "line": line,
+                "level": level,
+            })
         }
         SectionMatch::Preamble { line } => {
             json!({ "state": PREAMBLE, "text": null, "line": line })
         }
-        SectionMatch::Missing => {
-            json!({ "state": "missing", "text": null, "line": null })
-        }
+        SectionMatch::Missing { insert_line } => json!({
+            "state": "missing",
+            "text": null,
+            "line": null,
+            "insert_line": insert_line,
+        }),
     };
     json!({
         "value": section.value,

@@ -43,7 +43,7 @@ pub(crate) use scan::split_physical_lines;
 #[cfg(test)]
 pub(crate) use sections::strip_section_number;
 pub(crate) use sections::{
-    heading_identity, heading_plain_identity, heading_words,
+    heading_identity, heading_label, heading_plain_identity, heading_words,
 };
 
 pub(crate) fn run(args: Vec<std::ffi::OsString>) -> i32 {

@@ -155,16 +155,19 @@ impl BeatCounts {
 pub(crate) enum SectionMatch {
     Matched {
         line: usize,
+        /// Markdown level: 2 for `##`.
+        level: usize,
         /// The heading as it reads in the note.
         text: String,
         /// Lines of later headings with the same words.
         repeats: Vec<usize>,
     },
     /// The unheaded opening.
-    Preamble {
-        line: usize,
-    },
-    Missing,
+    Preamble { line: usize },
+    /// No heading yet. A heading for it would go before `insert_line`: the
+    /// next matched section's heading in outline order, or the end of the
+    /// note. Computed for painting only; bob never writes the note.
+    Missing { insert_line: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -350,10 +353,21 @@ pub(crate) fn plan_album(
     records: &[GroupingRecord],
     post: &PostOutline,
 ) -> Option<ProsePlan> {
+    with_input(declaration, records, post, build_plan)
+}
+
+/// Run `plan` on one bound album's inputs. `None` when its block names no
+/// usable section field.
+pub(super) fn with_input<T>(
+    declaration: &AlbumDeclaration,
+    records: &[GroupingRecord],
+    post: &PostOutline,
+    plan: impl FnOnce(&PlanInput<'_>) -> T,
+) -> Option<T> {
     let block = declaration.prose.as_ref()?;
     let record_type = declaration.record_type.as_ref()?;
     let outline = section_outline(declaration, &block.section_field)?;
-    Some(build_plan(&PlanInput {
+    Some(plan(&PlanInput {
         fields: &record_type.fields,
         section_field: &block.section_field,
         outline: &outline,
@@ -441,7 +455,7 @@ pub(crate) fn build_plan(input: &PlanInput<'_>) -> ProsePlan {
         });
         beats(input, &facts, members)
     };
-    let headings = match_sections(input);
+    let headings = match_headings(input).into_iter().map(|claim| claim.heading);
     let sections = sections
         .iter()
         .zip(headings)
@@ -949,8 +963,18 @@ pub(super) fn one_of(values: &[&str]) -> String {
     }
 }
 
-/// Line every section choice up with the note, comparing words only.
-fn match_sections(input: &PlanInput<'_>) -> Vec<SectionMatch> {
+/// One section choice's place in the note, with every heading it claims.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Claim {
+    pub(super) heading: SectionMatch,
+    /// Indices into the note's headings: the one it matched, then later
+    /// headings with the same words. Empty unless matched.
+    pub(super) claimed: Vec<usize>,
+}
+
+/// Line every section choice up with the note, comparing words only. One
+/// claim per choice, in outline pre-order.
+pub(super) fn match_headings(input: &PlanInput<'_>) -> Vec<Claim> {
     let mut by_words: BTreeMap<String, Vec<usize>> = BTreeMap::new();
     for (index, heading) in input.post.headings.iter().enumerate() {
         by_words
@@ -958,7 +982,11 @@ fn match_sections(input: &PlanInput<'_>) -> Vec<SectionMatch> {
             .or_default()
             .push(index);
     }
-    input
+    let missing = || Claim {
+        heading: SectionMatch::Missing { insert_line: 0 },
+        claimed: Vec::new(),
+    };
+    let mut claims = input
         .outline
         .preorder()
         .iter()
@@ -970,31 +998,48 @@ fn match_sections(input: &PlanInput<'_>) -> Vec<SectionMatch> {
                 .map(|(_, heading)| heading);
             let words = match exception {
                 Some(SectionHeading::Preamble) => {
-                    return SectionMatch::Preamble {
-                        line: input.post.opening_line,
+                    return Claim {
+                        heading: SectionMatch::Preamble {
+                            line: input.post.opening_line,
+                        },
+                        claimed: Vec::new(),
                     };
                 }
                 Some(SectionHeading::Words(words)) => heading_words(words),
                 None => heading_words(&node.label),
             };
-            let matched = by_words
-                .get(&words)
-                .filter(|_| !words.is_empty())
-                .and_then(|matches| matches.split_first());
-            let Some((first, rest)) = matched else {
-                return SectionMatch::Missing;
+            let Some(claimed) =
+                by_words.get(&words).filter(|_| !words.is_empty())
+            else {
+                return missing();
+            };
+            let Some((first, rest)) = claimed.split_first() else {
+                return missing();
             };
             let heading = &input.post.headings[*first];
-            SectionMatch::Matched {
-                line: heading.line,
-                text: heading.text.clone(),
-                repeats: rest
-                    .iter()
-                    .map(|index| input.post.headings[*index].line)
-                    .collect(),
+            Claim {
+                heading: SectionMatch::Matched {
+                    line: heading.line,
+                    level: heading.level,
+                    text: heading.text.clone(),
+                    repeats: rest
+                        .iter()
+                        .map(|index| input.post.headings[*index].line)
+                        .collect(),
+                },
+                claimed: claimed.clone(),
             }
         })
-        .collect()
+        .collect::<Vec<_>>();
+    let mut next = input.post.end_line;
+    for claim in claims.iter_mut().rev() {
+        match &mut claim.heading {
+            SectionMatch::Matched { line, .. } => next = *line,
+            SectionMatch::Missing { insert_line } => *insert_line = next,
+            SectionMatch::Preamble { .. } => {}
+        }
+    }
+    claims
 }
 
 #[cfg(test)]
@@ -1484,6 +1529,7 @@ record:
             section(&plan, "turn").heading,
             SectionMatch::Matched {
                 line: 12,
+                level: 3,
                 text: "3.3 Turn < Session < Clan < Tribe".to_owned(),
                 repeats: Vec::new(),
             }
@@ -1504,6 +1550,7 @@ record:
             section(&plan, "memory").heading,
             SectionMatch::Matched {
                 line: 5,
+                level: 2,
                 text: "1. Memory".to_owned(),
                 repeats: vec![7],
             }
@@ -1512,8 +1559,15 @@ record:
             section(&plan, "close").heading,
             SectionMatch::Matched { line: 9, .. }
         ));
-        assert_eq!(section(&plan, "what").heading, SectionMatch::Missing);
-        assert_eq!(section(&plan, "intro").heading, SectionMatch::Missing);
+        // Each would go before Memory's heading, the next matched section
+        // in outline order.
+        for value in ["intro", "what", "parts"] {
+            assert_eq!(
+                section(&plan, value).heading,
+                SectionMatch::Missing { insert_line: 5 },
+                "{value}"
+            );
+        }
     }
 
     fn any_record() -> impl Strategy<Value = Vec<(&'static str, String)>> {

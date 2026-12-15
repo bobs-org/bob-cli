@@ -206,6 +206,28 @@ fn list_json_publishes_the_beat_plan() {
     assert_eq!(memory["heading"]["text"], "2.1 Memory");
     assert_eq!(memory["label"], "🧠 Memory");
 
+    // Align's additions: each matched heading's level, where a missing
+    // section's heading would go, the headings no section claims, and how
+    // many Align items would write by default.
+    let headings = prose["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|section| section["heading"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        headings,
+        [
+            json!({"state": "preamble", "text": null, "line": 8}),
+            json!({"state": "matched", "text": "1. What is it?", "line": 10, "level": 2}),
+            json!({"state": "matched", "text": "2. The Parts", "line": 12, "level": 2}),
+            json!({"state": "matched", "text": "2.1 Memory", "line": 14, "level": 3}),
+            json!({"state": "missing", "text": null, "line": null, "insert_line": 17}),
+        ]
+    );
+    assert_eq!(prose["unmatched_headings"], json!([]));
+    assert_eq!(prose["align"], json!({"pending": 0, "order_drift": false}));
+
     // A nested beat's position says its section and host.
     let mut fold = memory["anchors"][0]["folds"][0].clone();
     let fingerprint = fold["fingerprint"].take();
@@ -233,6 +255,47 @@ fn list_json_publishes_the_beat_plan() {
     assert_eq!(cut["section"], "memory");
     assert_eq!(cut["host"], Value::Null);
     assert_eq!(prose["sections"][0]["loose"][0]["stem"], "opening");
+}
+
+#[test]
+fn list_json_reports_headings_no_section_claims() {
+    let vault = Vault::new("prose-album-unmatched");
+    vault.write(
+        "post.md",
+        &format!(
+            "{POST}\n## 3. Why *now*?\n\n> [!summary] The timing.\n\n#### 3.0.1 A detail\n\n## 4. Conclusion\n"
+        ),
+    );
+    let prose = vault.album()["prose"].clone();
+    assert_eq!(
+        prose["unmatched_headings"],
+        json!([
+            {
+                "line": 18,
+                "text": "3. Why *now*?",
+                "level": 2,
+                "parent": null,
+                "depth": 0,
+                "action": "add",
+                "item": "h18",
+            },
+            {
+                "line": 22,
+                "text": "3.0.1 A detail",
+                "level": 4,
+                "parent": "why_now",
+                "depth": 1,
+                "action": "skip",
+                "item": "h22",
+            },
+        ])
+    );
+    assert_eq!(prose["align"], json!({"pending": 1, "order_drift": false}));
+    assert_eq!(prose["sections"][4]["heading"]["line"], 24);
+    // The note is only read.
+    assert!(fs::read_to_string(vault.path.join("post.md"))
+        .unwrap()
+        .ends_with("## 4. Conclusion\n"));
 }
 
 #[test]

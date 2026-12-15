@@ -66,6 +66,19 @@ pub(crate) fn heading_words(title: &str) -> String {
     words.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A heading as a section choice's label: what a reader sees, without its
+/// section number, trailing block id, link targets, or inline markup. Case,
+/// punctuation, and emoji stay, so its words are the heading's words.
+pub(crate) fn heading_label(title: &str) -> String {
+    let title = strip_section_number(title.trim()).rest;
+    let title = TRAILING_BLOCK_ID.replace(title, "");
+    let title = LINK_OR_FOOTNOTE.replace_all(&title, "$1");
+    strip_inline_markup(&title)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Apostrophes join a word ("what's") instead of splitting it.
 fn is_apostrophe(character: char) -> bool {
     matches!(character, '\'' | '\u{2018}' | '\u{2019}' | '\u{02bc}')
@@ -359,7 +372,49 @@ fn rewrite_heading(level: usize, number: Option<&str>, title: &str) -> String {
 
 #[cfg(test)]
 mod heading_words_tests {
-    use super::heading_words;
+    use super::{heading_label, heading_words};
+
+    /// bob-plugins copies this fixture byte for byte and asserts its own
+    /// heading words against it, so both sides pair headings alike.
+    #[test]
+    fn shared_heading_words_fixture_matches() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/prose/heading_words.json"
+        ))
+        .expect("heading words fixture");
+        assert_eq!(fixture["version"], 1);
+        assert_eq!(
+            fixture["source"],
+            "tests/fixtures/prose/heading_words.json"
+        );
+        let cases = fixture["cases"].as_array().expect("cases");
+        assert!(cases.len() >= 30);
+        let mismatches = cases
+            .iter()
+            .filter_map(|case| {
+                let input = case["input"].as_str().expect("input");
+                let actual = heading_words(input);
+                (case["words"].as_str() != Some(actual.as_str())).then(|| {
+                    format!("{}: {input:?} -> {actual:?}", case["name"])
+                })
+            })
+            .collect::<Vec<_>>();
+        assert!(mismatches.is_empty(), "{mismatches:#?}");
+    }
+
+    #[test]
+    fn a_label_keeps_what_a_reader_sees_and_its_words() {
+        for (title, label) in [
+            ("2. Why *now*?", "Why now?"),
+            ("3.1 Prompt language (macros)", "Prompt language (macros)"),
+            ("See [[a_note|The Note]] ^id", "See The Note"),
+            ("🧠  Memory[^1]", "🧠 Memory"),
+            ("Use `code`", "Use code"),
+        ] {
+            assert_eq!(heading_label(title), label, "{title:?}");
+            assert_eq!(heading_words(label), heading_words(title), "{title:?}");
+        }
+    }
 
     #[test]
     fn words_ignore_number_markup_emoji_punctuation_and_case() {

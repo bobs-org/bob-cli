@@ -15,8 +15,12 @@ use super::{
 pub(crate) struct PostHeading {
     /// 1-based physical line.
     pub(crate) line: usize,
+    /// Markdown level: 1 for `#`, 2 for `##`, and so on.
+    pub(crate) level: usize,
     /// Heading text with its section number and inline markup.
     pub(crate) text: String,
+    /// The one-line `[!summary]` callout under the heading, if any.
+    pub(crate) summary: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -27,6 +31,9 @@ pub(crate) struct PostOutline {
     pub(crate) opening_line: usize,
     /// Every heading in document order.
     pub(crate) headings: Vec<PostHeading>,
+    /// 1-based line just past the last one: where a heading added at the
+    /// end of the note would go.
+    pub(crate) end_line: usize,
 }
 
 pub(crate) fn post_outline(text: &str) -> PostOutline {
@@ -36,8 +43,14 @@ pub(crate) fn post_outline(text: &str) -> PostOutline {
         opening_line: outline::first_body_line(&document.lines),
         headings: section_model::heading_lines(&document)
             .into_iter()
-            .map(|(line, text)| PostHeading { line, text })
+            .map(|heading| PostHeading {
+                line: heading.line,
+                level: heading.level,
+                text: heading.title,
+                summary: heading.summary,
+            })
             .collect(),
+        end_line: document.lines.len() + 1,
     }
 }
 
@@ -62,12 +75,34 @@ mod tests {
         );
         assert_eq!(outline.title.as_deref(), Some("My Post"));
         assert_eq!(outline.opening_line, 6);
+        assert_eq!(outline.end_line, 16);
         let headings = outline
             .headings
             .iter()
-            .map(|heading| (heading.line, heading.text.as_str()))
+            .map(|heading| (heading.line, heading.level, heading.text.as_str()))
             .collect::<Vec<_>>();
-        assert_eq!(headings, [(8, "1. What *is* it?"), (14, "Last Part")]);
+        assert_eq!(
+            headings,
+            [(8, 2, "1. What *is* it?"), (14, 2, "Last Part")]
+        );
+    }
+
+    #[test]
+    fn outline_reads_each_heading_summary_before_its_subsections() {
+        let outline = post_outline(
+            "---\ntype: \"[[prose]]\"\n---\n\n# Top\n\n> [!summary] The whole thing.\n\n### Deep\n> [!summary] Only here.\n\n## Bare\n\nText.\n\n> [!summary] Too late.\n",
+        );
+        let summaries = outline
+            .headings
+            .iter()
+            .map(|heading| {
+                (heading.level, heading.summary.as_deref().unwrap_or("-"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summaries,
+            [(1, "The whole thing."), (3, "Only here."), (2, "-")]
+        );
     }
 
     #[test]

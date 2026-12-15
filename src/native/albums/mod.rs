@@ -8,6 +8,7 @@ pub(crate) mod grouping;
 pub(crate) mod index;
 pub(crate) mod output;
 pub(crate) mod projection;
+pub(crate) mod prose_align;
 pub(crate) mod prose_binding;
 pub(crate) mod prose_contract;
 pub(crate) mod prose_plan;

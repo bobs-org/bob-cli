@@ -467,11 +467,37 @@ fn collect_headings(document: &Document<'_>) -> Vec<Heading> {
     headings
 }
 
-/// Every heading's 1-based line and raw title, in document order.
-pub(super) fn heading_lines(document: &Document<'_>) -> Vec<(usize, String)> {
-    collect_headings(document)
-        .into_iter()
-        .map(|heading| (heading.line + 1, heading.raw_title))
+/// One heading as an outline reads it: 1-based line, level, raw title, and
+/// the one-line `[!summary]` callout under it, if any.
+pub(super) struct HeadingLine {
+    pub(super) line: usize,
+    pub(super) level: usize,
+    pub(super) title: String,
+    pub(super) summary: Option<String>,
+}
+
+/// Every heading, in document order. A summary sits before the next
+/// heading of any level, the same window the prose outline reads.
+pub(super) fn heading_lines(document: &Document<'_>) -> Vec<HeadingLine> {
+    let headings = collect_headings(document);
+    headings
+        .iter()
+        .enumerate()
+        .map(|(index, heading)| {
+            let next = headings
+                .get(index + 1)
+                .map_or(document.lines.len(), |next| next.line);
+            HeadingLine {
+                line: heading.line + 1,
+                level: heading.level,
+                title: heading.raw_title.clone(),
+                summary: summary::section_summary(
+                    &document.lines,
+                    heading.body_start.min(next)..next,
+                )
+                .map(|summary| summary.text),
+            }
+        })
         .collect()
 }
 

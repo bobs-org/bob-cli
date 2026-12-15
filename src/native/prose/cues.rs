@@ -261,7 +261,9 @@ fn near_sections(plan: &ProsePlan, words: &str) -> Vec<usize> {
 fn heading_text(section: &PlanSection) -> &str {
     match &section.heading {
         SectionMatch::Matched { text, .. } => text,
-        SectionMatch::Preamble { .. } | SectionMatch::Missing => &section.label,
+        SectionMatch::Preamble { .. } | SectionMatch::Missing { .. } => {
+            &section.label
+        }
     }
 }
 
@@ -371,7 +373,7 @@ impl Page {
                 self.out
                     .push_str(&styler.dim(" · before the first heading"));
             }
-            SectionMatch::Missing => {
+            SectionMatch::Missing { .. } => {
                 self.out.push_str(&styler.yellow(" · no heading yet"));
             }
         }
