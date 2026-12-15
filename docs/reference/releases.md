@@ -71,7 +71,7 @@ built from:
 | Clean commit past the tag | `bob 0.8.0+130.g9b60a31` |
 | Uncommitted changes | `bob 0.8.0+130.g9b60a31.dirty` |
 | Commit count unknown | `bob 0.8.0+g9b60a31` |
-| Stamp skipped (`cargo install --git`, no git) | `bob 0.8.0+unstamped` |
+| Stamp skipped (`cargo install --git`, plain `cargo build`, no git) | `bob 0.8.0+unstamped` |
 
 A Git checkout of `master` can contain changes that have not reached a
 tagged release. The daily schedule does not guarantee a release: the train

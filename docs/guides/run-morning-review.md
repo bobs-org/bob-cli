@@ -27,20 +27,25 @@ bob freshness -b /path/to/vault
 ```text { .no-copy title="Output" }
 bob freshness - Tue 2026-10-20 - every 7d - pending 1d - next 1d - keeps 3
 
-  REVIEW 6 due - 1 pre - 2 new - 1 pending - 1 tickler - 1 post
+  REVIEW 6 due - 1 pre - 2 new - 0 projects - 1 pending - 0 next - 0 recurring - 1 tickler - 0 rotten - 1 post - ✓ 0 today
 
   PRE 1
-    gtd_daily.md:1      Import inbox tasks from Google Keep  Checklist · complete to resolve
+    gtd_daily.md:1                  #gtd #pre Import inbox tasks from Google Keep  Checklist · complete to resolve
+
   NEW 2
-    mac_inbox.md:4      Sharpen the shears                   created 2026-10-20
-    garden.md:8         Water the seedlings                  created 2026-10-20
+    garden.md:8                     Water the seedlings                       created 2026-10-20
+    mac_inbox.md:4                  Sharpen the shears                        created 2026-10-20
+
   PENDING 1
-    workshop.md:12      Oil the hinges                       due today · fresh 2026-10-19 · every 1d (pending)
+    workshop.md:12                  Oil the hinges                            due today - fresh 2026-10-19- every 1d (pending)
+
   TICKLER 1
-    garden.md:20        Order compost                        tickler · scheduled 2026-10-20 · fresh 2026-10-01
+    garden.md:20                    Order compost                             tickler - scheduled 2026-10-20 - fresh 2026-10-01
+
   ── review closeout ──
+
   POST 1
-    gtd_daily.md:20     Morning review                       Closeout · complete last
+    gtd_daily.md:20                 #gtd #post Morning review                 Closeout · complete last
 ```
 
 Confirm the `REVIEW N due` total and the tier groups. The walk order is PRE

@@ -52,7 +52,7 @@ bob capture 'Sort the seed packets @mac_inbox^seed-packet'
 
 ```text { .no-copy title="Output" }
 ✓ captured  mac_inbox.md
-  - [ ] #task Sort the seed packets [created::2026-10-20] ^seed-packet
+  - [ ] #task Sort the seed packets [created_at:: 2026-10-20T09:02] [created::2026-10-20] ^seed-packet
 ```
 
 The `^seed-packet` block ID gives this task a stable link target. Bob does not
@@ -67,7 +67,7 @@ bob capture 'Water the seedlings @garden^seedlings'
 
 ```text { .no-copy title="Output" }
 ✓ captured  garden.md
-  - [ ] #task Water the seedlings [created::2026-10-20] ^seedlings
+  - [ ] #task Water the seedlings [created_at:: 2026-10-20T09:02] [created::2026-10-20] ^seedlings
 ```
 
 The route writes to `garden.md`; the ID makes the task easy to link from the

@@ -215,7 +215,7 @@ bob capture 'Review the queue input'
 
 ```text { .no-copy title="Output" }
 ✓ captured  mac_inbox.md
-  - [ ] #task Review the queue input [created::2026-10-20]
+  - [ ] #task Review the queue input [created_at:: 2026-10-20T12:00] [created::2026-10-20]
 ```
 
 ```bob-task
@@ -341,7 +341,7 @@ bob capture --dry-run --no-ref 'https://example.com/article'
 
 ```text { .no-copy title="Output" }
 [dry-run] ok would capture  mac_inbox.md
-  - [ ] #task https://example.com/article [created::2026-10-20]
+  - [ ] #task https://example.com/article [created_at:: 2026-10-20T12:00] [created::2026-10-20]
 ```
 
 Contract: [Saving links to your reading queue](../capture.md#saving-links-to-your-reading-queue).
@@ -422,7 +422,7 @@ bob capture 'Write an outline @work^outline'
 
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
-  - [ ] #task Write an outline [created::2026-10-20] ^outline
+  - [ ] #task Write an outline [created_at:: 2026-10-20T12:00] [created::2026-10-20] ^outline
 ```
 
 ```bob-task
@@ -464,10 +464,10 @@ Pomodoro.
 bob capture 'Write an outline @work:outline#focus'
 ```
 
-```text { .no-copy title="Output" }
+```text { .no-copy title="Output (excerpt)" }
 ✓ captured  work.md
-  - [*] #task Write an outline [created::2026-10-20] ^outline
-  Linked under FOCUS
+  - [*] #task Write an outline [created_at:: 2026-10-20T12:00] [created::2026-10-20] ^outline
+  → under FOCUS (named)
 ```
 
 Contract: [Pomodoro-linked tasks](../capture.md#pomodoro-linked-tasks).
@@ -639,7 +639,8 @@ bob capture 'Review the intake queue @work^queue &work:prep'
 
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
-  - [?] #task Review the intake queue [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
+  - [?] #task Review the intake queue [created_at:: 2026-10-20T12:00] [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
+        - ⛓️ **DEPENDS ON:** [[#^prep]]
   ⛓ depends on "Prep the intake"  work.md ^prep  [ ] Ready
 ```
 
@@ -650,7 +651,7 @@ bob capture 'Review the intake queue @work^queue &work:prep'
 The source of truth is the managed Depends-On child, not the field:
 
 ```markdown
-- [?] #task Review the intake queue [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
+- [?] #task Review the intake queue [created_at:: 2026-10-20T12:00] [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
 	- ⛓️ **DEPENDS ON:** [[#^prep]]
 ```
 
@@ -707,7 +708,7 @@ bob capture 'Ask for the dump @work^dump *work:queue'
 
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
-  - [ ] #task Ask for the dump [created::2026-10-20] [id:: work__dump] ^dump
+  - [ ] #task Ask for the dump [created_at:: 2026-10-20T12:00] [created::2026-10-20] ^dump
   🧱 blocks "Review the intake queue"  work.md ^queue  [?] Blocked
 ```
 
@@ -1287,7 +1288,7 @@ Next (`[*]`, or `[?]` when scheduled), and links `[[<stem>#^<task-id>]]`
 into the current/next Pomodoro, or the `#pomodoro` one.
 
 ```bash
-bob capture '@work^intake-flow@' 'Ship the intake flow' '- Name the stages :stages'
+bob capture "$(printf '%s\n' '@work^intake-flow@ Ship the intake flow' '- Name the stages :stages')"
 ```
 
 ```bob-task
@@ -1506,7 +1507,7 @@ bob capture 'File taxes @work %s1'
 
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
-  - [?] #task File taxes [created::2026-10-20] [scheduled::2026-10-21]
+  - [?] #task File taxes [created_at:: 2026-10-20T12:00] [created::2026-10-20] [scheduled::2026-10-21]
 ```
 
 ```bob-task
@@ -1583,7 +1584,7 @@ bob capture 'Keep 50% @work'
 
 ```text { .no-copy title="Output" }
 ✓ captured  work.md
-  - [ ] #task Keep 50% [created::2026-10-20]
+  - [ ] #task Keep 50% [created_at:: 2026-10-20T12:00] [created::2026-10-20]
 ```
 
 Contract: [Directives (`%`)](../capture.md#directives) · [Clipboard](../capture.md#clipboard).
@@ -1635,7 +1636,7 @@ bob capture --no-clip 'Fix the parser #fix @sase'
 
 ```text { .no-copy title="Output" }
 ✓ captured  sase.md
-  - [ ] #task Fix the parser [type:: FIX] [created::2026-10-20]
+  - [ ] #task Fix the parser [type:: FIX] [created_at:: 2026-10-20T12:00] [created::2026-10-20]
   type   → FIX · from sase suggests WRITE
 ```
 

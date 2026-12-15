@@ -26,7 +26,8 @@ bob capture --dry-run 'Sand the bench @workshop^sand &workshop:prep'
 
 ```text { .no-copy title="Output" }
 [dry-run] ok would capture  workshop.md
-  - [?] #task Sand the bench [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
+  - [?] #task Sand the bench [created_at:: 2026-10-20T09:02] [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
+        - ⛓️ **DEPENDS ON:** [[#^prep]]
   ⛓ would depend on "Prep the bench"  workshop.md ^prep  [ ] Ready
 ```
 
@@ -42,14 +43,15 @@ bob capture 'Sand the bench @workshop^sand &workshop:prep'
 
 ```text { .no-copy title="Output" }
 ✓ captured  workshop.md
-  - [?] #task Sand the bench [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
+  - [?] #task Sand the bench [created_at:: 2026-10-20T09:02] [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
+        - ⛓️ **DEPENDS ON:** [[#^prep]]
   ⛓ depends on "Prep the bench"  workshop.md ^prep  [ ] Ready
 ```
 
 Open `workshop.md` and confirm the new task is `[?]` with a first child:
 
 ```markdown
-- [?] #task Sand the bench [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
+- [?] #task Sand the bench [created_at:: 2026-10-20T09:02] [created::2026-10-20] [id:: workshop__sand] [dependsOn:: workshop__prep] ^sand
 	- ⛓️ **DEPENDS ON:** [[#^prep]]
 ```
 
