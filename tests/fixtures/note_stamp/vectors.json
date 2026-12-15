@@ -104,6 +104,176 @@
       "op": "strip",
       "input": "*2026-12-13 15:02 · 🤖 a.b* — é✅",
       "expect": "é✅"
+    },
+    {
+      "id": "NS18",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS19",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:16",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:16* — Ping Alice"
+    },
+    {
+      "id": "NS20",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:14",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:14* — Ping Alice"
+    },
+    {
+      "id": "NS21",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS22",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-13T19:15] [created::2026-12-13] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS23",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "2026-12-01: Talked to Bob",
+      "expect": "*2026-12-01 00:00* — Talked to Bob"
+    },
+    {
+      "id": "NS24",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "2026-12-14 19:15: Dinner",
+      "expect": "*2026-12-14 19:15* — Dinner"
+    },
+    {
+      "id": "NS25",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "signer": "research.91.grk",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15 · 🤖 research.91.grk* — Ping Alice"
+    },
+    {
+      "id": "NS26",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "*2026-12-14 19:15* — Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS27",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-13T19:15] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-13 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-13 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS28",
+      "op": "gate",
+      "task": "- [ ] #task Water the plants [created_at:: 2026-12-14T19:15] [created::2026-12-14] [repeat:: every day] ^water",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS29",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created_at:: 2026-12-14T00:00] [created::2026-12-14] ^dentist",
+      "minute": "2026-12-14 00:00",
+      "input": "Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS30",
+      "op": "gate",
+      "task": "- [x] #task Call the dentist [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-14T19:15] [created::2026-12-14] [completion:: 2026-12-14] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "Ping Alice"
+    },
+    {
+      "id": "NS31",
+      "op": "gate",
+      "task": "- [ ] #task Call the dentist [created::2026-12-14] [created_at:: 2026-12-14T19:15] ^dentist",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS32",
+      "op": "gate",
+      "minute": "2026-12-14 19:15",
+      "input": "Ping Alice",
+      "expect": "*2026-12-14 19:15* — Ping Alice"
+    },
+    {
+      "id": "NS33",
+      "op": "owner",
+      "doc": [
+        "- [ ] #task Ship the memo [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^memo",
+        "\t- [ ] Draft the outline",
+        "\t\t- Ping Alice"
+      ],
+      "line": 2,
+      "expect": 0
+    },
+    {
+      "id": "NS34",
+      "op": "owner",
+      "doc": [
+        "- [ ] #task Kitchen remodel [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^prj",
+        "",
+        "## Tasks",
+        "",
+        "- [ ] #task Pick tiles [created::2026-12-10] ^tiles",
+        "",
+        "## Notes",
+        "",
+        "- Ping Alice"
+      ],
+      "line": 8,
+      "expect": 0
+    },
+    {
+      "id": "NS35",
+      "op": "owner",
+      "doc": [
+        "- [ ] #task Plan the trip [created::2026-12-10] ^trip",
+        "\t- [ ] #task Book flights [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^flights",
+        "\t\t- Ping Alice"
+      ],
+      "line": 2,
+      "expect": 1
+    },
+    {
+      "id": "NS36",
+      "op": "owner",
+      "doc": [
+        "# Ideas",
+        "",
+        "- Ping Alice"
+      ],
+      "line": 2,
+      "expect": null
     }
   ]
 }

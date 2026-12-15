@@ -510,58 +510,63 @@ place.
      `decisions:capture-link-drops-blocking-deps`]_ A task's prerequisites live as plain
      task dependency links on one managed Depends-On first-child line; that line is the
      source of truth and the [dependsOn::] / [id::] fields are derived from it.
-113. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
+113. **Task Lines Carry Their Birth And Close Minutes**
+     (`task-lines-carry-birth-and-close-minutes`) - A #task line records its birth and
+     close minute in optional Bob-owned [created_at::] / [closed_at::] companions beside
+     Tasks' date-only fields; Bob writes a minute only when it witnesses the moment, and
+     a plain note filed in the recorded birth minute is unstamped.
+114. **Task Log Entries Are Stamped At Write** (`task-log-entries-are-stamped-at-write`)
      - Every new Work, Schedule, Rotten, Cancel, and Reopen Log entry leads with a
        YYYY-MM-DD HH:MM stamp of the minute it was written; one gesture shares one stamp
        across all of its logs, and legacy date-only entries stay valid.
-114. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
+115. **Task Requirements Are Met With Their Task** (`task-reqs-are-met-with-their-task`)
      - A req is a non-#task checkbox child of a task or of another req; it is met or
        moot with its owner and never written as completed; only drop and carry write to
        it.
-115. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
+116. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)
      - The Mac `w` mark shows Bob's summed WIP/NEXT/READY lane excess.
-116. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
+117. **Theme Hue Is Config Then Pin Then Exempt Then Unconfigured Then Area Then Hash**
      (`theme-hue-is-config-pin-exempt-area-hash`) - _[partly superseded by
      `decisions:areas-hang-from-the-vault-root`]_ A theme's hue is configured themes
      color, then journal pin, then plan.exempt mute, then the unconfigured mute, then
      top-level area stem, then name hash; clients render the hue Bob reports.
-117. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
+118. **Theme Hue Is Pin Then Exempt Then Area Then Hash**
      (`theme-hue-is-pin-exempt-area-hash`) - _[superseded by
      `decisions:theme-hue-is-config-pin-exempt-area-hash`]_ A theme's hue is journal
      pin, then plan.exempt mute, then top-level area stem, then name hash; clients
      render the hue Bob reports.
-118. **Theme Preferences Live In A Per-Host Journal**
+119. **Theme Preferences Live In A Per-Host Journal**
      (`theme-prefs-live-in-per-host-journal`) - Hide, unhide, color, and rename events
      live in vault-synced `.bob/themes/<host>.jsonl`; fold is last-writer-wins and bob
      is the only writer.
-119. **Today Is Read From The Ledger, Never Written To Tasks**
+120. **Today Is Read From The Ledger, Never Written To Tasks**
      (`today-is-read-from-the-ledger`) - _[partly superseded by
      `ready-is-freshness-gated`]_ Today is the open tasks with a dedicated Task Link
      under today's open Pomodoros, computed at read time by bob plan and
      bob-ledger-tools; never a tag, task-line field, or file-path filter; #now is
      retired.
-120. **Tree Notes Walk Sibling Rings And Tour Their Parents**
+121. **Tree Notes Walk Sibling Rings And Tour Their Parents**
      (`tree-notes-walk-sibling-rings`) - Area, project, notebook, and prose notes walk
      derived same-type sibling rings that wrap, with project lanes and occupied parents
      toured in outline order; nothing is written, authored nav lines win, and the rail
      is the card's floor.
-121. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
+122. **Type Accelerators Claim One Letter** (`type-accelerators-claim-one-letter`)
      - A configured type accelerator claims its one-letter capture query for that type
        and reports the letter to clients for display.
-122. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
+123. **Unblocked Tasks Are Offered, Never Auto-Linked** (`unblocked-tasks-are-offered`)
      - Every would-be successor link from a managed Done gesture is offered for explicit
        selection; recovery remains automatic.
-123. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
+124. **Unblocked Tasks Resurface As Ticklers** (`unblocked-tasks-resurface-as-ticklers`)
      - _[partly superseded by `decisions:unblocked-tasks-are-offered`,
        `decisions:gmail-reply-wait-is-a-tagged-hold`]_ Every automatic Blocked-to-Ready
        recovery records [unblocked:: today] unless a WRITE skip applies, so the task is
        TICKLER in the next morning review; a keep on that row leaves the streak
        unchanged.
-124. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
+125. **Untracked Sessions Omit T Field** (`untracked-sessions-omit-t-field`)
      - _[superseded by `decisions:off-clock-pomodoros-count-apart`]_ A timed ledger row
        without [t::] is an untracked session; writers decide trackedness when they write
        a span and readers only look at the row.
-125. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
+126. **Vault Root Is Path Canonical** (`vault-root-is-path-canonical`)
      - The untyped, parentless, taskless root.md hub is identified by its exact path,
        with one Root Card owner, and @root refuses tasks.
 

@@ -6,7 +6,15 @@
 //! [`crate::native::task_log_stamp`] for formatting and validation; this
 //! module adds the lead rules (canonical, date-colon, or plain) and
 //! [`strip_note_stamp`] for readers that turn a stamped note into a task.
+//!
+//! [`stamp_task_note_text`] adds the birth-minute gate for notes filed on
+//! an existing task (`docs/capture.md#task-note-stamps`): a plain note a
+//! person writes in the minute the task's `created_at` records keeps no
+//! automatic lead.
 
+use chrono::NaiveDateTime;
+
+use crate::native::task_instants::task_instants;
 use crate::native::task_log_stamp::parse_task_log_stamp;
 
 /// One gesture's write minute plus its optional agent signer. The minute and
@@ -79,6 +87,56 @@ pub(crate) fn stamp_note_text(
             None => format!("*{minute}* — {text}"),
         },
     }
+}
+
+/// The owning task's recorded birth minute: its valid `created_at`. A
+/// legacy task, an invalid or misplaced companion, a recurring line, and a
+/// non-task line all return `None` (`docs/task-instants.md` §Validity).
+pub(crate) fn task_birth_minute(task_line: &str) -> Option<NaiveDateTime> {
+    task_instants(task_line).created?.minute
+}
+
+/// True iff `minute`, the gesture's `YYYY-MM-DD HH:MM` write minute, is
+/// exactly `birth`. The comparison is the full absolute minute, never the
+/// day or the clock time alone, and an unknown birth never matches (it is
+/// not `00:00`).
+pub(crate) fn in_birth_minute(
+    birth: Option<NaiveDateTime>,
+    minute: &str,
+) -> bool {
+    let Some(birth) = birth else {
+        return false;
+    };
+    matches!(
+        parse_task_log_stamp(minute),
+        Some((date, Some(time))) if date.and_time(time) == birth
+    )
+}
+
+/// Stamp one first-level note filed on an existing task, through the
+/// birth-minute gate. Callers apply the written-with-its-task exemption
+/// first; then, in order:
+///
+/// 1. a date-colon backdate or an existing canonical lead keeps its
+///    information, and an agent run signs (`signer`), exactly as
+///    [`stamp_note_text`];
+/// 2. a task with no valid `created_at` (`birth` is `None`) is stamped;
+/// 3. a plain note written in the task's recorded birth minute stays as
+///    typed;
+/// 4. anything else is stamped with `minute`.
+pub(crate) fn stamp_task_note_text(
+    text: &str,
+    minute: &str,
+    signer: Option<&str>,
+    birth: Option<NaiveDateTime>,
+) -> String {
+    if signer.is_none()
+        && classify_note_text(text).is_none()
+        && in_birth_minute(birth, minute)
+    {
+        return text.to_owned();
+    }
+    stamp_note_text(text, minute, signer)
 }
 
 /// Drop a canonical lead, signed or not, and leave anything else untouched.
@@ -283,9 +341,18 @@ mod tests {
             vectors["minute"].as_str().expect("fixture minute");
         for case in vectors["cases"].as_array().expect("cases") {
             let id = case["id"].as_str().expect("case id");
+            let op = case["op"].as_str().expect("case op");
+            // `owner` cases pin how a note line in a document finds its
+            // task. Only the plugins resolve a note's owner from its line
+            // (the `o` / `O` note scaffold); capture names its owner by the
+            // block ID or task ref it targets, so Rust has no line resolver
+            // to run them against.
+            if op == "owner" {
+                continue;
+            }
             let input = case["input"].as_str().expect("case input");
             let expect = case["expect"].as_str().expect("case expect");
-            match case["op"].as_str().expect("case op") {
+            match op {
                 "stamp" => {
                     let minute =
                         case["minute"].as_str().unwrap_or(default_minute);
@@ -298,6 +365,18 @@ mod tests {
                 }
                 "strip" => {
                     assert_eq!(strip_note_stamp(input), expect, "{id}");
+                }
+                "gate" => {
+                    let minute =
+                        case["minute"].as_str().unwrap_or(default_minute);
+                    let signer = case["signer"].as_str();
+                    let birth =
+                        case["task"].as_str().and_then(task_birth_minute);
+                    assert_eq!(
+                        stamp_task_note_text(input, minute, signer, birth),
+                        expect,
+                        "{id}"
+                    );
                 }
                 other => panic!("{id}: unknown op {other}"),
             }

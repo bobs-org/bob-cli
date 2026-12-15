@@ -7138,10 +7138,22 @@ fn stamp_capture_note_block(
     if let Some(agent) = agent.as_ref() {
         record_context.note_signed(agent);
     }
+    // Agent runs always sign, so only a human run reads the owner's birth.
+    let birth = if agent.is_none() {
+        capture_note_owner_birth(
+            &current,
+            sub_bullet_target,
+            now,
+            task_settings,
+        )
+    } else {
+        None
+    };
     let mut stamped = sub_bullet::stamp_note_block(
         &stamp_rows,
         &task_log_stamp(now),
         agent.as_ref().map(|agent| agent.name.as_str()),
+        birth,
         gmail_folder,
     );
     if let Some(indent) = clip_indent {
@@ -7156,6 +7168,39 @@ fn stamp_capture_note_block(
         }
     }
     Ok(stamped)
+}
+
+/// The recorded birth minute of the task a capture note block targets, for
+/// the note-stamp gate. The gate can only fire when the target already
+/// holds this draft's `created_at` minute, so the common capture skips the
+/// task scan behind one substring check.
+fn capture_note_owner_birth(
+    current: &str,
+    sub_bullet_target: &SubBulletTarget,
+    now: chrono::NaiveDateTime,
+    task_settings: &note_tasks::NoteTaskSettings,
+) -> Option<chrono::NaiveDateTime> {
+    if !current.contains(&crate::native::task_fields::format_local_minute(now))
+    {
+        return None;
+    }
+    let scan = note_tasks::scan(current, task_settings);
+    let task = match sub_bullet_target {
+        SubBulletTarget::BlockId(block_id) => {
+            match scan.by_block_id(block_id) {
+                note_tasks::BlockIdLookup::Found(task) => task,
+                _ => return None,
+            }
+        }
+        SubBulletTarget::Ref { line, digest } => {
+            match scan.by_ref(*line, digest) {
+                note_tasks::RefLookup::Found(task) => task,
+                _ => return None,
+            }
+        }
+    };
+    let line = line_spans(current).get(task.line_index)?.text;
+    crate::native::note_stamp::task_birth_minute(line)
 }
 
 /// File the child bullets carried by a non-close existing-task link through

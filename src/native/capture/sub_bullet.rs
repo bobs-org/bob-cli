@@ -239,12 +239,16 @@ pub(super) fn note_block_needs_stamp(
     })
 }
 
-/// Return the rendered note block with every zero-indent note row stamped.
-/// Roles and all non-note rows are preserved byte-for-byte.
+/// Return the rendered note block with every zero-indent note row stamped
+/// through the birth-minute gate: `birth` is the owning task's recorded
+/// `created_at`, so a plain human note written in that minute keeps no lead
+/// ([`crate::native::note_stamp::stamp_task_note_text`]). Roles and all
+/// non-note rows are preserved byte-for-byte.
 pub(super) fn stamp_note_block(
     rows: &[BlockRow],
     minute: &str,
     signer: Option<&str>,
+    birth: Option<chrono::NaiveDateTime>,
     gmail_folder: &str,
 ) -> Vec<BlockRow> {
     rows.iter()
@@ -259,8 +263,8 @@ pub(super) fn stamp_note_block(
             else {
                 return row.clone();
             };
-            let stamped = crate::native::note_stamp::stamp_note_text(
-                text, minute, signer,
+            let stamped = crate::native::note_stamp::stamp_task_note_text(
+                text, minute, signer, birth,
             );
             if stamped == text {
                 return row.clone();
@@ -831,7 +835,8 @@ mod note_stamp_tests {
             ),
         ];
 
-        let stamped = stamp_note_block(&rows, "2026-12-13 15:02", None, "mail");
+        let stamped =
+            stamp_note_block(&rows, "2026-12-13 15:02", None, None, "mail");
 
         assert_eq!(
             stamped

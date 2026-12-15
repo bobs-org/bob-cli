@@ -8311,12 +8311,47 @@ bytes do not change.
 | Requirements and any bullets written under them in the same gesture | No |
 | Drawer headers, managed links, logs, and subtasks | No |
 | Notes written in the same draft that creates their task or project note | No |
+| Plain note filed in the minute its task's `created_at` records | No; see [the birth minute](#a-note-in-its-tasks-birth-minute) |
 | A note whose whole text is a saved-mail wikilink or one Gmail URL | No; it is a Gmail wire |
 | Notebook notes, Pomodoro notes, Gap Notes, and Google-owned event description bullets | No |
 | Notes moved by a move, merge, tidy, promotion, or first-requirement scoop | Bytes unchanged |
 
 A task that an earlier item in the draft only moved or merged still counts as
 existing. Nothing is backfilled: older notes keep their bytes.
+
+##### A note in its task's birth minute {#a-note-in-its-tasks-birth-minute}
+
+A task's [`created_at`](task-instants.md) already records the minute it was
+born, so a plain note filed on it in that same minute needs no stamp of its
+own. Capture at 19:15 `@work^dentist Call the dentist`, then, still at
+19:15, `Ask about Friday @work+dentist`:
+
+```markdown
+- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist
+	- Ask about Friday
+```
+
+At 19:16 the same note is written `*2026-12-14 19:16* — Ask about Friday`.
+The rules, in order:
+
+1. A note written with its task (the same draft, or Obsidian's note scaffold
+   opened right after `O` opened the task) is never stamped, even across a
+   minute rollover.
+2. A lead that carries information stays: a `YYYY-MM-DD:` backdate is
+   written as its stamp, an existing stamp is kept, and an agent run still
+   signs.
+3. A task with no valid `created_at` (every task born before birth minutes,
+   or one whose companion is invalid) is stamped, as before.
+4. Otherwise a plain note is unstamped only when the draft's minute equals
+   the recorded minute exactly. 19:15 yesterday is a different minute, and
+   there is no grace minute.
+
+The owning task is the one the note is filed on. A note under a requirement
+reads its task's `created_at`, and a `^prj` note's `## Notes` (or any other
+section) reads the `^prj` line's. The same gate runs when Obsidian finishes
+a note opened with `o`, `O`, or the note key; without bob-ledger-tools,
+Obsidian stamps every such note. Shared vectors NS18–NS36 in
+`tests/fixtures/note_stamp/` pin the rule for both.
 
 Start a note with a date to backdate it, as on
 [record notes](records.md#the-note-bob-writes). Typed at 15:02 on 2026-12-13:

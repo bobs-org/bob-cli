@@ -35,6 +35,7 @@ mod assembly;
 mod clip_sites;
 mod commit;
 mod grammar;
+mod note_stamp_gate;
 mod placement;
 mod preview_context;
 mod started;

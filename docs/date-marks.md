@@ -378,6 +378,11 @@ Schedule dates (`06:55 · Dec 11 → Thu`).
   A task's `created_at` / `closed_at` companion is the opposite:
   `T00:00` is real midnight and shows as `00:00`, because an unknown
   minute is simply an absent companion.
+- A plain note filed in the exact minute its task's `created_at`
+  records has no stamp at all: the task's `+ 19:15` already says when
+  it was written. Any other minute, a task without a valid
+  `created_at`, a backdate, or an agent signer keeps the stamp (see
+  [the birth minute](capture.md#a-note-in-its-tasks-birth-minute)).
 - The tooltip is `{short date}[ at HH:MM] · {relative}`, using the
   freshness short date and `dateMarkRelativePhrase`. It has no verb,
   because a backdated stamp is not when the note was written. Example:

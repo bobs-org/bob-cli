@@ -369,6 +369,14 @@ Writers that emit companions:
   untouched book overwrite regenerates the first chapter with the minute it
   was born with. See [Book births](highlights-create.md#book-births).
 
+The note-stamp gate reads the owning task's `created_at`: a plain note
+filed on an existing task in exactly that minute gets no stamp lead, in
+capture and when Obsidian finishes a note opened with `o`, `O`, or the
+note key. A missing or invalid companion, any other minute, a backdate,
+or an agent signer keeps the stamp. See
+[A note in its task's birth minute](capture.md#a-note-in-its-tasks-birth-minute)
+and the gate vectors in `tests/fixtures/note_stamp/`.
+
 Readers in place:
 
 - Rust: the resolver and placement helper, and freshness placement

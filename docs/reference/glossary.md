@@ -991,7 +991,8 @@ project note's `## Notes` section.
 **Content.** Any inline Markdown, links, and [Task Link](#task-link)s (a [Task Split](#task-split) stub left
 in a note's place stays a note bullet), a `[created::]` stamp, a trailing `^id`, and
 nested note bullets. A note added after its task exists leads with
-`*YYYY-MM-DD HH:MM* — `, and a note written with the task does not. A checkbox or
+`*YYYY-MM-DD HH:MM* — ` unless it lands in the minute the task's `created_at` records,
+and a note written with the task does not. A checkbox or
 numbered item beneath it is an ordinary checklist or list, never a req.
 [Event Task](#event-task) description bullets are note bullets. A note bullet never carries
 `#task`.
