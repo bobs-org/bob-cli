@@ -1004,6 +1004,19 @@ pub(super) struct TaskTypeLead {
     pub(super) cursor_after: usize,
 }
 
+/// The one-click fix on a `type_not_configured` `task_type` row whose name
+/// is a catalog tag (`#hide`): `replacement` (`%o:hide`) takes the place
+/// of the response's replacement range, the whole `#<name>` token, and
+/// `cursor_after` is the UTF-8 byte offset after it. `message` is the
+/// teaching copy capture's refusal prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TaskTypeRewrite {
+    pub(super) replacement: String,
+    pub(super) cursor_after: usize,
+    pub(super) label: String,
+    pub(super) message: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct TaskTypeCandidate {
     pub(super) replacement: String,
@@ -1035,6 +1048,10 @@ pub(super) struct TaskTypeCandidate {
     /// passes. Never set on shell completion or refused rows.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) lead: Option<TaskTypeLead>,
+    /// Editor-only `%o:<tag>` fix on a new task's `type_not_configured`
+    /// row that names a catalog tag. Never set on shell completion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) rewrite: Option<TaskTypeRewrite>,
 }
 
 /// Bob-authored row for the `directive` completion context.

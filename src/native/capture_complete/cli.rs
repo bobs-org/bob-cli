@@ -285,8 +285,9 @@ opens `task_type` with an empty query. Configured rows follow config order for \
 an empty query; hidden types remain available on exact matches. Candidates \
 carry Bob's theme refs, current and inherited annotations, and a `set`, \
 `clear`, or `keep` effect. An unconfigured typed name appears as a refused \
-candidate with `type_not_configured` and near-name suggestions; shell completion \
-never inserts it. The response includes the subject's \
+candidate with `type_not_configured` and near-name suggestions; on a new task, \
+a refused name that is a catalog tag (`#hide`) also carries a `rewrite` to \
+`%o:hide`. Shell completion never inserts a refused row. The response includes the subject's \
 `theme_suggestion`, and zsh groups the rows as `task types`. \
 A bare `%` opens the `directive` context with Bob-authored Clip, Pomodoro \
 note, and Template rows; bare-URL items also offer Listen. On a task item, \

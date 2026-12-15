@@ -3,7 +3,10 @@
 use std::{collections::BTreeSet, path::Path};
 
 use super::{
-    model::{CompleteError, TaskTypeCandidate, TaskTypeEffect, TaskTypeLead},
+    model::{
+        CompleteError, TaskTypeCandidate, TaskTypeEffect, TaskTypeLead,
+        TaskTypeRewrite,
+    },
     pomodoros::resolve_task_suggestion,
     support::bounded_warning,
 };
@@ -328,6 +331,9 @@ fn build_inner(
             candidate.refused = Some(refusal);
         }
     }
+    if !include_all_visible && subject == "new" {
+        attach_tag_rewrites(raw_text, field, &mut candidates);
+    }
 
     // Gate 2 (a new subject) and the leading-marker half of gate 3 are cheap,
     // so check them before `attach_leads` loads route policies or probes.
@@ -627,6 +633,56 @@ fn rows_in_empty_order(
     rows
 }
 
+/// Teach `%o:<tag>` on the refused row for a typed `#<name>` that names a
+/// catalog tag (`#hide`): the marker stays a type marker, and the row
+/// carries the rewrite. The tag catalog is read only when such a row
+/// exists.
+fn attach_tag_rewrites(
+    raw_text: &str,
+    field: &crate::native::capture_language::CompletionField,
+    candidates: &mut [TaskTypeCandidate],
+) {
+    let query_key = normalize_component(&field.query);
+    if query_key.is_empty()
+        || !candidates.iter().any(|candidate| {
+            candidate.refused == Some("type_not_configured")
+                && candidate.key == query_key
+        })
+    {
+        return;
+    }
+    let task_tags = config::load_task_tags_config(&config::config_path());
+    let Some(authored) = raw_text.get(field.replacement.0..field.replacement.1)
+    else {
+        return;
+    };
+    let Some((message, replacement)) = capture_language::edge_tag_teaching(
+        authored,
+        &field.query,
+        &task_tags.catalog,
+    ) else {
+        return;
+    };
+    for candidate in candidates.iter_mut().filter(|candidate| {
+        candidate.refused == Some("type_not_configured")
+            && candidate.key == query_key
+    }) {
+        // Keep the separator a leading marker's row adds.
+        let suffix = if candidate.replacement.ends_with(' ') {
+            " "
+        } else {
+            ""
+        };
+        let text = format!("{replacement}{suffix}");
+        candidate.rewrite = Some(TaskTypeRewrite {
+            cursor_after: field.replacement.0 + text.len(),
+            label: format!("use {replacement}"),
+            replacement: text,
+            message: message.clone(),
+        });
+    }
+}
+
 fn match_rank(name: &str, key: &str, query: &str) -> Option<u8> {
     if query.is_empty() {
         return Some(0);
@@ -719,5 +775,6 @@ fn candidate(
         similar_to,
         refused,
         lead: None,
+        rewrite: None,
     }
 }

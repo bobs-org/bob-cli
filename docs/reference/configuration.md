@@ -103,11 +103,30 @@ See [priority and schedule rolls](../plan.md#config) and
 | `capture.type_leads` | Mapping: type name → one-line lead or `null` | Unset | Editor-only title text; trimmed, parser-validated, ≤64 chars ([typing tasks](../capture.md#typing-tasks-with-type)). |
 | `capture.type_accelerators` | Type → one ASCII letter from its name, or `null` | Unset | Key in `#`, `=`, and `x=` menus; duplicate letters and clock-tag prefixes warn and are skipped. |
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
-| `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys are equivalent. Invalid entries warn and are skipped. |
+| `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys match; invalid entries warn and are skipped. |
 | `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in any configured scope. |
+| `capture.tags` | List (below) | Built-in six | [`%o:` catalog](../capture.md#tags) |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
 An unresolved scope refuses capture; see [route scopes](../capture.md#route-scopes).
+
+```yaml
+capture:
+  # The %o:<tag> catalog in menu order; the key-absent default is shown.
+  # Entries are names (no '#') or {tag, description, accelerator} maps; an
+  # accelerator is one letter of the name. The list sets membership, order,
+  # descriptions, and accelerators, but agent, agent_plan, agent_research,
+  # off, and on always parse. Bad entries warn and are skipped. Quote "off"
+  # and "on" for YAML 1.1 readers.
+  tags:
+    - tag: agent
+      accelerator: a
+    - agent_plan
+    - agent_research
+    - "off"
+    - "on"
+    - hide
+```
 
 See [capture templates](../capture.md#saved-templates);
 [`bob clipboard`](cli/clipboard.md) diagnoses the history provider.
@@ -166,8 +185,8 @@ Caps are positive integers (`max_ready_per_note` 1–999) and lists hold nonempt
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
 | `plan.max_links` | Positive integer | `10` | Maximum distinct on-clock Task Links in today's open Pomodoros; off-clock links are uncapped. |
-| `plan.max_next` | Positive integer | `15` | NEXT lane count cap. It is reported; it does not refuse work. |
-| `plan.max_pending` | Positive integer | `10` | PENDING lane count cap. It is reported; it does not refuse work. |
+| `plan.max_next` | Positive integer | `15` | NEXT lane count cap; reported, never enforced. |
+| `plan.max_pending` | Positive integer | `10` | PENDING lane count cap; reported, never enforced. |
 | `plan.max_ready` | Positive integer | `100` | Dashboard READY backlog cap. |
 | `plan.max_ready_per_note` | Integer, 1–999 | `5` | Soft cap for the Ready lane in each area or project note; note frontmatter may override it with `ready_cap`. |
 | `plan.link_unblocked` | Boolean | `true` | Offer recovered dependents as successor choices after a managed close; false recovers without offering links. |

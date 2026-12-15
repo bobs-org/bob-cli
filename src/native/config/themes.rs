@@ -143,6 +143,15 @@ pub(crate) fn parse_themes_config(
         serde_yaml::from_str(text).map_err(|error| {
             ConfigError::Invalid(format!("parse {}: {error}", path.display()))
         })?;
+    themes_config_from_value(&config, path)
+}
+
+/// [`parse_themes_config`] over an already parsed config document, for
+/// loaders that share one YAML parse.
+pub(crate) fn themes_config_from_value(
+    config: &serde_yaml::Value,
+    path: &Path,
+) -> Result<Option<ThemesConfig>, ConfigError> {
     let Some(root) = config.as_mapping() else {
         if config.is_null() {
             return Ok(None);

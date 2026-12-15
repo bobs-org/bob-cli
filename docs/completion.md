@@ -473,7 +473,9 @@ another thin client of that service (see `docs/capture.md`
   task) uses this context; a `#` glued to the ID is a drawer instead. Empty
   queries list configured types in
   config order; hidden types appear on exact matches. An unknown typed row
-  carries `refused: "type_not_configured"` and near-name suggestions. Shell completion puts
+  carries `refused: "type_not_configured"` and near-name suggestions; on a
+  new task, a row naming a catalog tag also carries a `rewrite` to
+  `%o:<tag>`. Shell completion puts
   them in the `task types` group, with the last-use date and day count or
   `never used`, plus the current-task or inherited-type annotation.
 - **`#` glued to `@route+block-id` completes drawers.** The `drawer`

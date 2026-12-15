@@ -366,13 +366,13 @@ fn build_result_inner(
         &crate::native::config::config_path(),
     )
     .ok();
-    let route_scope_config = crate::native::config::load_route_scopes_config(
-        &crate::native::config::config_path(),
-    );
+    let (route_scope_config, task_tags) =
+        crate::native::config::load_route_scopes_and_task_tags(
+            &crate::native::config::config_path(),
+        );
     let url_routing = highlights_config
         .as_ref()
         .map(crate::native::url_routing::UrlRoutingPolicy::from_highlights);
-    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
     let editor_options = capture_language::EditorParseOptions {
         url_routing: url_routing.as_ref(),
         has_global_destination: false,
@@ -383,7 +383,7 @@ fn build_result_inner(
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
-        task_tags: Some(&task_tag_catalog),
+        task_tags: Some(&task_tags.catalog),
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,
@@ -921,7 +921,13 @@ fn build_result_inner(
                 &field,
                 editor_item.as_ref(),
             )?),
-            Vec::new(),
+            // `capture.tags` warnings ride the menus that show tags: the
+            // Stage-1 `%` menu (its Tag row) and the `%o` family.
+            if field.query.is_empty() || field.query.starts_with(['o', 'O']) {
+                task_tags.warnings.clone()
+            } else {
+                Vec::new()
+            },
         ),
         CompletionContext::Snooze => (
             Candidates::Snooze(super::snooze::candidates(
@@ -940,7 +946,9 @@ fn build_result_inner(
                 editor_item.as_ref(),
                 editor_options.task_tag_catalog(),
             )),
-            Vec::new(),
+            // The TAGS menu lists the catalog, so it carries the
+            // `capture.tags` warnings too.
+            task_tags.warnings.clone(),
         ),
         CompletionContext::TaskDependency => {
             // Vault-wide prerequisite scan: the lexical owner of the

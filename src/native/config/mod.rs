@@ -37,7 +37,8 @@ pub(crate) use archive::{
 };
 pub(crate) use capture::{
     load_capture_config, load_clipboard_history_config,
-    load_copy_template_config, load_route_scopes_config,
+    load_copy_template_config, load_route_scopes_and_task_tags,
+    load_route_scopes_config, load_task_tags_config,
     load_type_accelerators_config, load_type_capture_configs,
     load_type_leads_config, ClipboardHistorySetting, CopyTemplateConfig,
     TypeAcceleratorsConfig, DEFAULT_MAX_SAVED_TEMPLATES,

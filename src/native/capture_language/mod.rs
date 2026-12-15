@@ -180,7 +180,7 @@ pub(crate) use self::directive::incomplete_directive_error;
 pub(crate) use self::directive::registry as directive_registry;
 pub(crate) use self::directive::task_directive_family;
 pub(crate) use self::directive::{
-    duplicate_task_tag_message, malformed_task_tag_teaching,
+    duplicate_task_tag_message, edge_tag_teaching, malformed_task_tag_teaching,
     other_task_tag_names_on_line, task_tag_token, DirectiveSpec,
     TAG_CONFLICT_CODE, TASK_TAG_PREFIX,
 };

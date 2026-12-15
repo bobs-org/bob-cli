@@ -8,9 +8,10 @@
 //! of repeating them.
 //!
 //! [`TaskTagCatalog`] is the ordered vocabulary capture resolves task-tag
-//! names against: the five reserved built-ins plus `#hide` by default. Each
-//! process builds one catalog at its capture entry point and threads it
-//! through the parse options; a `None` options field means
+//! names against: the five reserved built-ins plus `#hide` by default, or
+//! the `capture.tags` list ([`TaskTagCatalog::configured`]) when the key is
+//! present. Each process builds one catalog at its capture entry point and
+//! threads it through the parse options; a `None` options field means
 //! [`TaskTagCatalog::builtin_ref`].
 //!
 //! Grammar 50 writes any catalog tag through one capture directive,
@@ -113,9 +114,14 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
 /// [`BUILTIN_TASK_TAGS`], matched ignoring ASCII case like catalog lookup;
 /// never inferred from a catalog entry's [`TaskTagOrigin`].
 pub(crate) fn is_reserved(name: &str) -> bool {
+    reserved_builtin(name).is_some()
+}
+
+/// The reserved built-in named `name`, ignoring ASCII case.
+fn reserved_builtin(name: &str) -> Option<&'static BuiltinTaskTag> {
     BUILTIN_TASK_TAGS
         .iter()
-        .any(|entry| entry.name.eq_ignore_ascii_case(name))
+        .find(|entry| entry.name.eq_ignore_ascii_case(name))
 }
 
 /// `#hide` keeps a task out of walks, plan counts, and pull-in offers;
@@ -131,7 +137,6 @@ pub(crate) enum TaskTagOrigin {
     /// Bob's built-in default (the key-absent catalog).
     Builtin,
     /// The user's `capture.tags` config.
-    #[cfg_attr(not(test), allow(dead_code))]
     Config,
 }
 
@@ -218,9 +223,67 @@ impl TaskTagCatalog {
         Self { entries }
     }
 
-    /// A catalog of exactly `entries`, in order. Tests build configured
-    /// vocabularies (nested `/` names) with it until `capture.tags` loads
-    /// one.
+    /// The catalog a present `capture.tags` key yields. `listed` is
+    /// authoritative for menu membership, order, descriptions, and
+    /// accelerators: every entry is listed, in the given order, with only
+    /// the accelerator it configures. A name Bob seeds (the reserved five
+    /// and `hide`) keeps Bob's spelling, group, hue, and, unless the entry
+    /// sets one, description, with origin `builtin`; any other name is a
+    /// personal tag with origin `config`, its configured spelling, no group,
+    /// and no hue. Each reserved built-in the list leaves out still parses:
+    /// it follows the listed entries unlisted, so it competes for
+    /// uniqueness but is never a menu row or an expansion target.
+    ///
+    /// Callers pass validated entries ([`valid_tag_name`], not Bob-owned,
+    /// no case-insensitive duplicates); the `capture.tags` loader owns
+    /// those warnings.
+    pub(crate) fn configured(listed: Vec<ConfiguredTaskTag>) -> Self {
+        let mut entries = Vec::with_capacity(listed.len() + 5);
+        for configured in listed {
+            let mut entry =
+                if let Some(builtin) = reserved_builtin(&configured.name) {
+                    TaskTagEntry::from_builtin(builtin)
+                } else if configured.name.eq_ignore_ascii_case(HIDE) {
+                    TaskTagCatalog::builtin_ref()
+                        .lookup(HIDE)
+                        .expect("built-in hide")
+                        .clone()
+                } else {
+                    TaskTagEntry {
+                        tag: format!("#{}", configured.name),
+                        name: configured.name,
+                        description: String::new(),
+                        accelerator: None,
+                        origin: TaskTagOrigin::Config,
+                        group: None,
+                        hue: None,
+                        listed: true,
+                    }
+                };
+            if let Some(description) = configured.description {
+                entry.description = description;
+            }
+            entry.accelerator = configured.accelerator;
+            entry.listed = true;
+            entries.push(entry);
+        }
+        for builtin in &BUILTIN_TASK_TAGS {
+            if entries
+                .iter()
+                .any(|entry| entry.name.eq_ignore_ascii_case(builtin.name))
+            {
+                continue;
+            }
+            let mut entry = TaskTagEntry::from_builtin(builtin);
+            entry.accelerator = None;
+            entry.listed = false;
+            entries.push(entry);
+        }
+        Self { entries }
+    }
+
+    /// A catalog of exactly `entries`, in order, for unit tests that need
+    /// a vocabulary without going through the `capture.tags` loader.
     #[cfg(test)]
     pub(crate) fn from_entries(entries: Vec<TaskTagEntry>) -> Self {
         Self { entries }
@@ -281,6 +344,19 @@ impl TaskTagCatalog {
 /// Inputs this long or shorter get one edit of slack in
 /// [`TaskTagCatalog::near_names`]; longer inputs get two.
 const SHORT_NEAR_NAME_LEN: usize = 3;
+
+/// One validated `capture.tags` entry, before [`TaskTagCatalog::configured`]
+/// applies Bob's built-in facts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ConfiguredTaskTag {
+    /// The configured spelling, without `#`.
+    pub(crate) name: String,
+    /// A configured one-line description; `None` keeps Bob's (built-ins)
+    /// or leaves it empty (personal tags).
+    pub(crate) description: Option<String>,
+    /// The lowercase letter of `name` this tag claims, if any.
+    pub(crate) accelerator: Option<char>,
+}
 
 /// A tag Bob writes itself, refused as a catalog entry and as a capture
 /// task-tag name.
@@ -365,7 +441,6 @@ pub(crate) fn bob_owned_tag(name: &str) -> Option<BobOwnedTag> {
 /// The task-tag name rule: one or more `/`-separated nonempty segments of
 /// ASCII letters, digits, `_`, and `-`, with at least one non-digit. So no
 /// `#`, no whitespace, and no leading, trailing, or doubled `/`.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn valid_tag_name(name: &str) -> bool {
     name.split('/').all(|segment| {
         !segment.is_empty()

@@ -706,6 +706,26 @@ fn tag_word_teaching(raw: &str, name: &str) -> (String, String) {
     )
 }
 
+/// Teaching copy and rewrite for an edge `#<name>` that failed as a task
+/// type but names a catalog tag (`#hide`): `(message, replacement)`, where
+/// the replacement `%o:<tag>` takes the place of the whole `#<name>`
+/// token. Draft meaning never depends on the catalog: the marker stays a
+/// type marker, and only its refusal teaches.
+pub(crate) fn edge_tag_teaching(
+    authored: &str,
+    name: &str,
+    catalog: &task_tags::TaskTagCatalog,
+) -> Option<(String, String)> {
+    let entry = catalog.lookup(name)?;
+    let replacement = task_tag_token(&entry.name);
+    Some((
+        format!(
+            "`{authored}` is a tag, not a task type — write `{replacement}`"
+        ),
+        replacement,
+    ))
+}
+
 /// The teaching for an item-scoped unknown-directive refusal at `span`,
 /// when its token names a catalog tag: `(message, rewrite)`.
 pub(crate) fn taught_unknown_directive(

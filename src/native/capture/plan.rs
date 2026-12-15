@@ -297,10 +297,11 @@ fn plan_capture_batch_inner(
     let route_scope_config_path = config_path
         .map(Path::to_path_buf)
         .unwrap_or_else(config::config_path);
-    let route_scope_config =
-        config::load_route_scopes_config(&route_scope_config_path);
-    // One task-tag catalog per batch, shared by parse and the splice.
-    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
+    // One read of the config for the route scopes and the batch's task-tag
+    // catalog, which parse and the splice share.
+    let (route_scope_config, task_tags_config) =
+        config::load_route_scopes_and_task_tags(&route_scope_config_path);
+    let task_tag_catalog = &task_tags_config.catalog;
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep
@@ -358,7 +359,7 @@ fn plan_capture_batch_inner(
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
-        task_tags: Some(&task_tag_catalog),
+        task_tags: Some(task_tag_catalog),
     };
     let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
@@ -378,6 +379,9 @@ fn plan_capture_batch_inner(
     parsed_draft
         .warnings
         .extend(route_scope_config.warnings.iter().cloned());
+    parsed_draft
+        .warnings
+        .extend(task_tags_config.warnings.iter().cloned());
     if parsed_draft.template.is_some() && request.forced_clip.is_some() {
         return Err(CaptureError::usage_code(
             "a template can't capture the clipboard: `%c` would repeat once per row",
@@ -1131,7 +1135,7 @@ fn plan_capture_batch_inner(
                 &mut task_theme_context,
                 &items,
                 &all_project_moves,
-                &task_tag_catalog,
+                task_tag_catalog,
             )
             .map_err(|mut error| {
                 error.message = format!("{error_context}: {}", error.message);

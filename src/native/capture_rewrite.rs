@@ -547,12 +547,17 @@ impl CaptureRewriteResult {
                 None => None,
             }
         };
-        let task_tag_catalog =
-            crate::native::task_tags::TaskTagCatalog::builtin();
+        // Only `%` directives consult the tag catalog, so drafts without
+        // one skip the config read.
+        let task_tags = input.contains('%').then(|| {
+            crate::native::config::load_task_tags_config(
+                &crate::native::config::config_path(),
+            )
+        });
         let policies = RewritePolicies {
             notebook: notebook_store.as_ref(),
             record: record_store.as_ref(),
-            task_tags: Some(&task_tag_catalog),
+            task_tags: task_tags.as_ref().map(|config| &config.catalog),
         };
         let rewrite =
             capture_language::rewrite_draft_with(&input, cursor, policies);

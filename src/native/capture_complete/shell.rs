@@ -951,13 +951,16 @@ pub(crate) fn shell_completion(
             // A complete `%o:<tag>` ends the token, so the shell adds its
             // usual space; the `%o:` directive row above is the `nospace`
             // continuation into this group.
-            let catalog = crate::native::task_tags::TaskTagCatalog::builtin();
+            // The configured `capture.tags` catalog, like the editor menu.
+            let task_tags = crate::native::config::load_task_tags_config(
+                &crate::native::config::config_path(),
+            );
             for item in super::directives::task_tag_rows(
                 bob_dir,
                 raw_text,
                 &field,
                 capture_language::editor_item_at(raw_text, cursor).as_ref(),
-                &catalog,
+                &task_tags.catalog,
             ) {
                 if item.disabled_reason.is_some() || item.replacement.is_empty()
                 {

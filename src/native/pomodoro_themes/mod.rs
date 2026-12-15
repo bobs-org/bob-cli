@@ -1035,6 +1035,27 @@ impl ThemeLookup {
             .contains(key)
             .then(|| key.to_ascii_uppercase())
     }
+
+    /// Whether capture would accept `name` as a task type, under the rule
+    /// `capture_language::resolve_accepted_type_name` applies to the full
+    /// catalog: a configured vocabulary is authoritative; without one,
+    /// only names with Pomodoro history count, and inventory labels never
+    /// do.
+    pub(crate) fn accepts_type_name(&self, name: &str, literal: bool) -> bool {
+        crate::native::capture_language::resolve_exact_type_name(
+            self.configured_type_entries(),
+            &|key| {
+                if self.themes.is_none() && !self.inventory.contains(key) {
+                    self.catalog_type_spelling(key)
+                } else {
+                    None
+                }
+            },
+            name,
+            literal,
+        )
+        .is_some()
+    }
 }
 
 fn load_records(

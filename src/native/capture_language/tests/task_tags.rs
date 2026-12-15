@@ -1,7 +1,7 @@
 //! Task tags past the built-in catalog and the mixed-order guard's line
 //! scan. A constructed catalog holding a nested `/` tag travels through the
 //! options field on both the strict and the editor parse, exactly as the
-//! `capture.tags` loader's catalog will.
+//! `capture.tags` loader's catalog does.
 
 use super::*;
 use crate::native::task_tag_policy;

@@ -157,6 +157,7 @@ mod task_id;
 mod task_link;
 mod task_link_notes;
 mod task_marker;
+mod task_tag_config;
 mod task_tags;
 mod task_theme_writes;
 mod task_toggle;

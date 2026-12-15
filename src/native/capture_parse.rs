@@ -141,10 +141,13 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     // unchanged: routing turns off and the URL stays a task.
     let no_ref = matches.get_flag("no-ref");
     let policy = load_parse_routing(no_ref);
-    let route_scopes = crate::native::config::load_route_scopes_config(
-        &crate::native::config::config_path(),
-    );
-    let task_tag_catalog = crate::native::task_tags::TaskTagCatalog::builtin();
+    // Route scopes and `capture.tags` share one config read; each loads
+    // independently of sibling keys, and their warnings go to stderr,
+    // never into the JSON.
+    let (route_scopes, task_tags) =
+        crate::native::config::load_route_scopes_and_task_tags(
+            &crate::native::config::config_path(),
+        );
     // One memoized record route policy per invocation; ordinary drafts
     // skip config and filesystem reads via lexical preflight.
     let record_policy = super::capture_record::record_policy_for_draft(
@@ -168,7 +171,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         priority_level_count:
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scopes.scopes),
-        task_tags: Some(&task_tag_catalog),
+        task_tags: Some(&task_tags.catalog),
     };
     let mut result =
         CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
@@ -182,12 +185,16 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             ThemeCatalog::load_for_theme_keys(&bob_dir, today, &theme_keys)
         {
             attach_theme_refs(&mut result, &catalog);
+            attach_edge_tag_teaching(&mut result, &catalog, &task_tags.catalog);
         }
     }
     for warning in load_close_policy().warnings {
         eprintln!("{COMMAND_NAME}: {warning}");
     }
     for warning in route_scopes.warnings {
+        eprintln!("{COMMAND_NAME}: {warning}");
+    }
+    for warning in &task_tags.warnings {
         eprintln!("{COMMAND_NAME}: {warning}");
     }
     print_success(&result, output_format);
@@ -1451,6 +1458,68 @@ fn attach_theme_refs(result: &mut CaptureParseResult, catalog: &ThemeCatalog) {
         }
         span.themes = refs;
     }
+}
+
+/// Teach `%o:<tag>` on a new task's edge `#<name>` that capture would
+/// refuse as a task type (`type_not_configured`) but that names a catalog
+/// tag, with a rewrite replacing the whole marker token. The marker stays
+/// a type marker either way; only its refusal teaches.
+fn attach_edge_tag_teaching(
+    result: &mut CaptureParseResult,
+    types: &ThemeCatalog,
+    tags: &super::task_tags::TaskTagCatalog,
+) {
+    let mut teachings = Vec::new();
+    for span in &result.spans {
+        if span.kind != capture_language::SpanKind::TaskType
+            || !new_task_item_at(result, span.start)
+        {
+            continue;
+        }
+        let Some(raw) = result.input.get(span.start..span.end) else {
+            continue;
+        };
+        let Some(marker) = task_type_marker(raw, span.start) else {
+            continue;
+        };
+        if marker.literal || types.accepts_type_name(&marker.name, false) {
+            continue;
+        }
+        let Some((message, replacement)) = capture_language::edge_tag_teaching(
+            &marker.authored,
+            &marker.name,
+            tags,
+        ) else {
+            continue;
+        };
+        teachings.push(Diagnostic {
+            severity: Severity::Error,
+            code: "type_not_configured",
+            message,
+            range: Some((marker.span.start, marker.span.end)),
+            rewrite: Some(DiagnosticRewrite {
+                start: marker.span.start,
+                end: marker.span.end,
+                label: format!("use {replacement}"),
+                replacement,
+            }),
+        });
+    }
+    result.diagnostics.extend(teachings);
+}
+
+/// Whether the item owning byte `offset` creates a new task. Multi-item
+/// drafts report each item's mode; a single-item draft reports only the
+/// top-level one.
+fn new_task_item_at(result: &CaptureParseResult, offset: usize) -> bool {
+    if result.items.is_empty() {
+        return result.mode == EditorMode::Task;
+    }
+    result
+        .items
+        .iter()
+        .find(|item| item.range.start <= offset && offset < item.range.end)
+        .is_some_and(|item| item.mode == "task")
 }
 
 /// Exact-name spans include their quotes. Theme component offsets point at

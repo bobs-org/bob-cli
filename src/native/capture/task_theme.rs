@@ -216,7 +216,9 @@ impl CaptureTaskThemeContext {
                 &marker.name,
                 marker.literal,
             ) else {
-                return Err(self.type_not_configured_error(marker, catalog));
+                return Err(
+                    self.new_task_type_not_configured_error(marker, catalog)
+                );
             };
             found
         };
@@ -1384,6 +1386,33 @@ impl CaptureTaskThemeContext {
         self.catalog.is_some()
     }
 
+    /// The type refusal for a new task's marker. An edge `#<name>` that
+    /// names a catalog tag (`#hide`) teaches `%o:<tag>` instead: tag
+    /// directives write tags onto new tasks only, so existing-task
+    /// refusals never teach it. The catalog is read only on this path.
+    fn new_task_type_not_configured_error(
+        &self,
+        marker: &TypeMarker,
+        catalog: &Catalog,
+    ) -> CaptureError {
+        if !marker.literal {
+            let task_tags = config::load_task_tags_config(&self.config_path);
+            if let Some((message, _)) =
+                crate::native::capture_language::edge_tag_teaching(
+                    &marker.authored,
+                    &marker.name,
+                    &task_tags.catalog,
+                )
+            {
+                return CaptureError::usage_code(
+                    format!("{message}{}", heading_hint(marker)),
+                    "type_not_configured",
+                );
+            }
+        }
+        self.type_not_configured_error(marker, catalog)
+    }
+
     fn type_not_configured_error(
         &self,
         marker: &TypeMarker,
@@ -1392,16 +1421,7 @@ impl CaptureTaskThemeContext {
         let authored = &marker.authored;
         let escaped = format!("\\{authored}");
         let canonical = unmatched_type_display(&marker.name);
-        let hint = marker
-            .heading_route
-            .as_ref()
-            .map(|route| {
-                let name = authored.strip_prefix('#').unwrap_or(authored);
-                format!(
-                    " (for a bullet under a heading, write `{route}#{name}`)"
-                )
-            })
-            .unwrap_or_default();
+        let hint = heading_hint(marker);
         let message = if catalog.configured_themes().is_some() {
             let suggestions = catalog
                 .similar_to(&canonical)
@@ -1435,6 +1455,20 @@ impl CaptureTaskThemeContext {
         };
         CaptureError::usage_code(message, "type_not_configured")
     }
+}
+
+/// The heading-bullet hint for a free-standing marker after a bare route:
+/// `@home #fix` may have meant the bullet route `home#fix`.
+fn heading_hint(marker: &TypeMarker) -> String {
+    marker
+        .heading_route
+        .as_ref()
+        .map(|route| {
+            let authored = &marker.authored;
+            let name = authored.strip_prefix('#').unwrap_or(authored);
+            format!(" (for a bullet under a heading, write `{route}#{name}`)")
+        })
+        .unwrap_or_default()
 }
 
 /// Rebase the gesture's Pomodoro refs through a D8 rewrite and pin the

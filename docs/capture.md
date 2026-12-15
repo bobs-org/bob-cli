@@ -881,7 +881,9 @@ example `@sase^parser #"DEEP WORK"`. A glued `#` after `^id` is refused;
 after `+id` it names a drawer. An unconfigured name refuses with
 `type_not_configured`: Bob may suggest up to two marker spellings with
 `did you mean`, then explains how to add the type or escape the marker. A
-marker on a bare `@route` adds a heading hint.
+marker on a bare `@route` adds a heading hint. When the refused name is a
+[tag](#tags) on a new task, as `#hide` is, the refusal teaches the tag
+directive instead: "`#hide` is a tag, not a task type — write `%o:hide`".
 
 Exactly one marker per item. A second marker fails with the duplicate
 `type marker (#<type>)` error. The marker types the item's subject task; it
@@ -955,8 +957,8 @@ bob capture '%o:hide Renew the passport @home'
 bob capture 'Triage the inbox rules @work %o:agent'
 ```
 
-The name must be in the task-tag catalog. The built-in catalog, in menu
-order:
+The name must be in the task-tag catalog. With no `capture.tags` key, Bob
+uses its built-in catalog, in menu order:
 
 | Tag | Group | Meaning |
 | --- | --- | --- |
@@ -969,7 +971,6 @@ order:
 
 The five agent and clock tags are reserved: they always parse, and they are
 never task types (see [Typing tasks with `#<type>`](#typing-tasks-with-type)).
-A configurable catalog arrives in a later release.
 
 **The TAGS menu.** `%o`, `%o:`, and a partial `%o:<name>` open a menu of
 the catalog's tags, so you never need to remember a spelling. The bare `%`
@@ -987,6 +988,56 @@ that writes no new task, a tag the line already has (typed as `#tag` or
 through another `%o:`), a second tag from the same group (`#on` while
 `%o:off` is on the line), or an agent tag while an agent signs the
 capture. The menu reads only the catalog, never the vault.
+
+**Configuring the catalog.** Set `capture.tags` in the
+[config file](reference/configuration.md#capture) to choose your own tags.
+Each entry is a tag name without `#`, or a mapping with `tag` and optional
+`description` and `accelerator`:
+
+```yaml
+capture:
+  tags:
+    - tag: agent
+      accelerator: a
+    - agent_plan
+    - agent_research
+    - "off"
+    - "on"
+    - hide
+    - tag: waiting
+      description: Waiting on someone else
+```
+
+A present list is authoritative: its tags, in list order, are the menu, and
+each has only the description and accelerator its entry gives (built-ins
+keep Bob's description unless the entry sets one). Personal tags write the
+spelling you configure, carry no hue, and conflict only with themselves.
+The five reserved tags always parse: one the list leaves out still writes,
+but it is not a menu row and never an expansion target. `hide` is not
+reserved, so a list without it makes `%o:hide` refuse with
+`tag_not_configured`. Tag names use ASCII letters, digits, `_`, and `-`,
+with optional `/`-separated segments (`area/sub-tag`) and at least one
+non-digit.
+
+Bob loads `capture.tags` on its own, so a bad entry never changes how other
+keys load. Each bad entry warns and is skipped while the rest of the list
+loads: a name that breaks the name rule, a Bob-owned tag (listed below), a
+repeated name (ignoring case), or the name of a configured task type under
+`types:` (matched the way an edge `#<name>` resolves), since `#<name>` at a
+line edge always means the type. A bad `description` (more than one line
+or 120 characters) or `accelerator` (not one ASCII letter of the name, or
+claimed by two tags) warns and is dropped while the tag stays. Warnings
+print on stderr for `bob capture-parse` and `bob capture`, appear in the
+dry-run JSON `warnings`, and ride the `warnings` of the `%` menu and the
+TAGS menu in `capture-complete`. Older bob builds ignore the key.
+
+**An edge `#<tag>` is still a type.** Configuring a tag never changes what
+a draft means: `Fix it #waiting` keeps its type marker. When that marker
+would be refused as a type on a new task, the refusal names the tag
+directive instead — "`#waiting` is a tag, not a task type — write
+`%o:waiting`" — and the editor offers the one-click rewrite to
+`%o:waiting`. A configured type of the same name wins, and `\#waiting`
+still keeps a literal tag in the title.
 
 **Writing.** The name matches ignoring ASCII case, and Bob writes the
 catalog spelling: `%o:AGENT` writes `#agent`. Several distinct tags compose
@@ -1035,17 +1086,21 @@ written, and the editor offers a one-click rewrite where one is clear:
 | `%o:agnet` | `tag_not_configured`; suggests near names and rewrites to `%o:agent` when exactly one is near |
 | `%o:offclock`, `%o:off-clock`, `%o:untracked` | `tag_bob_owned` (deprecated spellings of `#off`); rewrites to `%o:off` |
 | `%o:task`, `%o:prj`, `%o:ref`, … | `tag_bob_owned`, naming the writer that owns the tag |
+| `Fix it #hide` (a catalog tag that is not a task type) | `type_not_configured`, teaching the tag directive; rewrites the whole `#hide` to `%o:hide` |
 
-Bob owns these tags, so `%o:` never writes them: `#task` (capture writes it
-on every task), `#prj` (each project note's `^prj` task), `#prj_is_blocked`
-(project dependencies), `#ref` (reference tasks), `#chapter` (book project
-chapter tasks), `#awaiting_reply` (Gmail reply holds), `#unacked` (calendar
-event tasks), and the retired `#now`.
+Bob owns these tags, so `%o:` never writes them and `capture.tags` skips
+them: `#task` (capture writes it on every task), `#prj` (each project
+note's `^prj` task), `#prj_is_blocked` (project dependencies), `#ref`
+(reference tasks), `#chapter` (book project chapter tasks),
+`#awaiting_reply` (Gmail reply holds), `#unacked` (calendar event tasks),
+the retired `#now`, and the deprecated `#off` spellings `#offclock`,
+`#off-clock`, and `#untracked`.
 
 `gtd`, `pre`, and `post` pass the tag-name rule, but the built-in catalog
 does not seed them: PRE and POST checklist rows carry them in the lead slot
 right after `#task` (`#task #gtd #pre Brush teeth`), and `%o:` writes only
-after the task text.
+after the task text. You can list them in `capture.tags`, but a tag `%o:`
+writes after the title does not make a checklist row.
 
 ### Route scopes
 
@@ -12062,7 +12117,10 @@ config order. Without a vocabulary, the menu lists up to twelve Recent catalog
 types. A nonempty query ranks exact, prefix, then substring matches. Hidden
 types stay out of empty-query suggestions but appear on an exact match. An
 unknown typed row carries `refused: "type_not_configured"` and up to two
-nearby names. Accepting an accepted row uses `#<slug>` only when it preserves
+nearby names. On a new task, a refused row whose name is a [tag](#tags)
+also carries a `rewrite` object — `replacement` (`%o:hide`, which replaces
+the whole marker), `cursor_after`, `label` (`use %o:hide`), and `message`,
+the refusal's teaching copy. Accepting an accepted row uses `#<slug>` only when it preserves
 the type key; otherwise Bob returns a quoted literal such as `#"DEEP WORK"`.
 At the leading edge, the replacement includes a space when the next byte is
 not whitespace, and `cursor_after` gives the resulting absolute caret offset.
