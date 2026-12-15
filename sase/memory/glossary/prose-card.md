@@ -20,9 +20,13 @@ desktop Live Preview and Reading view.
   without Bob Prose the card is identity-only. A `§` chip shows local
   `section_numbers` and toggles it through Bob Prose's command.
 - **Beats.** When a [[prose-album]] feeds the note, the measures row gains a
-  `📇 N/M placed` pill that opens the Beats sheet, and a Beats cabinet, closed by
-  default, lists the album's beats in story order above Outline. Their actions
-  write the album's records, never the note.
+  `📇 N/M placed` pill that opens the Beats sheet (`gb`). On a bob with
+  `prose_align_v1`, Outline merges in the album: one row per heading or section in
+  document order, each with its placed count and beat rows that open in place, and
+  `not in album`, `no heading yet`, or `⚠ needs matching` badges where headings and
+  sections disagree (`bob prose align` reconciles them). An older bob keeps a
+  separate Beats cabinet above Outline. Beat actions write the album's records,
+  never the note.
 - **Snapshots.** Once the note has a [[prose-snapshot]], a Snapshots cabinet, closed
   by default, lists its versions newest first between Beats and Outline. `gs` opens
   the sheet that keeps a new one.

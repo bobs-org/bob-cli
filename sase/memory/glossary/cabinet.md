@@ -21,7 +21,10 @@ direct child [[prose-note]]s derived from their `parent:` keys, with each child'
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
 The Beats cabinet lists the beats a [[prose-album]] feeds the note, in story order with
-placed counts; it stands in for no callout and hides nothing.
+placed counts, only on a bob without `prose_align_v1`; otherwise Outline carries the
+beats under their headings, Beats does not mount, and a `cabinets:` beats rule applies
+to Outline when Outline has no rule of its own. It stands in for no callout and hides
+nothing.
 The Snapshots cabinet lists the note's [[prose-snapshot]]s newest first, with each one's
 word change and reading copy; it too stands in for no callout and hides nothing.
 The Root Card's Branches cabinet lists every direct child of `root.md` that

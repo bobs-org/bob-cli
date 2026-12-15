@@ -24,7 +24,8 @@ whose record noun is `zettel`.
 
 `status` says where a beat stands: `seed`, `to_write`, `placed`, `later`, or `cut`. The
 other facts survive every status change, and placed means Bryan said the piece covers
-it; bob never infers that. Work beats from the Beats sheet (`gb`), the Beats cabinet on
-the [[prose-card]], or `bob prose cues NOTE`. Not a Zettelkasten, a new note type, or a
+it; bob never infers that. Work beats from the Beats sheet (`gb`), the [[prose-card]]'s
+Outline (its Beats cabinet on a bob without `prose_align_v1`), or `bob prose cues NOTE`;
+`bob prose align NOTE` lines the album's sections up with the note's headings. Not a Zettelkasten, a new note type, or a
 generated manuscript. See [[decisions:prose-albums-bind-one-authored-note]],
 [[decisions:placement-facts-live-on-the-record]], and `docs/records.md` "Prose albums".
