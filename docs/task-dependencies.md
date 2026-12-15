@@ -4217,11 +4217,14 @@ owner.key = task_key + "@" + sha256(exact pre-close owner-block bytes)
 row.key = owner.key + "/req/" + sibling_path + "~" + sha256(semantic_text)[0..8]
 ```
 
-`semantic_text` is the req's text without its checkbox, its trailing
-`^anchor`, and a canonical note-stamp lead (`*YYYY-MM-DD HH:MM* — `, signed
-or not), so a req that `Ctrl+]` made from a stamped note keys the same on
-the card, in its writes and landing, and in carry. Date-colon and malformed
-leads stay part of the text. The owner key still binds the exact owner-block
+`semantic_text` is the req's text without its checkbox, then (in this
+order) without its trailing `^anchor`, a valid
+[req birth minute](task-instants.md#semantic-req-text)
+(`[created_at:: YYYY-MM-DDTHH:MM]`), and a canonical note-stamp lead
+(`*YYYY-MM-DD HH:MM* — `, signed or not). A req that `Ctrl+]` made from a
+stamped note, or one that gained a birth minute, therefore keys the same on
+the card, in its writes and landing, and in carry. Invalid fields,
+date-colon leads, and malformed leads stay part of the text. The owner key still binds the exact owner-block
 bytes, so any edit inside the block, a stamp or minute included, refuses as
 `req_close_stale`.
 

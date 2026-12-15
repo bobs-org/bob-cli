@@ -72,7 +72,12 @@ A req **never has**:
 A req **may have**:
 
 - child notes, child reqs, a trailing `^anchor`, and a ❌ CANCEL LOG child
-  when dropped.
+  when dropped;
+- one trailing `[created_at:: YYYY-MM-DDTHH:MM]` birth minute, directly
+  before any trailing `^anchor`, when Bob witnessed it being added after its
+  task's creation session. Reqs born with their task stay plain. The
+  [birth-minute contract](task-instants.md#requirements) owns its validity
+  and write gate; it is never a `created` date and never a close minute.
 
 Drawer recognition and title rules are defined in the
 [task drawer contract](task-drawers.md).
@@ -675,7 +680,8 @@ requirement side lives in `task_split/carry.rs`.
   carries one req named by its close-card row key (only the
   `/req/<path>~<8-hex>` suffix is matched) or by a line and its digest.
   Carry and the close card hash the same semantic req text (the text
-  without a canonical note-stamp lead; see [row
+  without a valid [birth minute](task-instants.md#semantic-req-text) and a
+  canonical note-stamp lead; see [row
   identity](task-dependencies.md#1225-requirements-on-the-successor-card)),
   so a card key always names the row carry finds. It
   returns the created task's path, line, and block ID, the whole split

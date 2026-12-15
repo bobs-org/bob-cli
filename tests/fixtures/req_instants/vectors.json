@@ -1,0 +1,1569 @@
+{
+  "schema_version": 1,
+  "contract": "docs/task-instants.md §Requirements",
+  "cases": [
+    {
+      "id": "RI1",
+      "op": "resolve",
+      "title": "canonical trailing field",
+      "input": "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI2",
+      "op": "resolve",
+      "title": "field directly before a trailing ^anchor",
+      "input": "\t- [ ] Added later, anchored [created_at:: 2026-12-15T12:24] ^anchored",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI3",
+      "op": "resolve",
+      "title": "a plain req has no minute and no issue",
+      "input": "\t- [ ] Born with the task",
+      "expect": {
+        "minute": null,
+        "issue": null
+      }
+    },
+    {
+      "id": "RI4",
+      "op": "resolve",
+      "title": "T00:00 is real midnight",
+      "input": "\t- [ ] Night shift [created_at:: 2026-12-15T00:00]",
+      "expect": {
+        "minute": "2026-12-15T00:00",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI5",
+      "op": "resolve",
+      "title": "zero spaces after ::",
+      "input": "\t- [ ] Zero space [created_at::2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI6",
+      "op": "resolve",
+      "title": "ASCII-space padding inside the brackets",
+      "input": "\t- [ ] Padded [ created_at::  2026-12-15T12:24 ]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI7",
+      "op": "resolve",
+      "title": "trailing whitespace after the field",
+      "input": "\t- [ ] Trailing spaces [created_at:: 2026-12-15T12:24]   ",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI8",
+      "op": "resolve",
+      "title": "nested req at depth 3",
+      "input": "\t\t\t- [ ] Deep [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI9",
+      "op": "resolve",
+      "title": "numbered list marker",
+      "input": "1. [ ] Numbered [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI10",
+      "op": "resolve",
+      "title": "#taskbar is not the filter token",
+      "input": "\t- [ ] Not #taskbar [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI11",
+      "op": "resolve",
+      "title": "dropped req keeps its minute",
+      "input": "\t- [-] Dropped later [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI12",
+      "op": "resolve",
+      "title": "carried [>] stub keeps its minute",
+      "input": "\t- [>] [[#^export-docs|Docs cover every flag]] [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI13",
+      "op": "resolve",
+      "title": "note-stamp lead before the text",
+      "input": "\t- [ ] *2026-12-15 12:20* — Handles CRLF [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI14",
+      "op": "resolve",
+      "title": "emoji and accents in the text",
+      "input": "\t- [ ] Ship 🚀 café ✅ [created_at:: 2026-12-15T12:24] ^ship",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI15",
+      "op": "resolve",
+      "title": "CRLF line ending",
+      "input": "\t- [ ] Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf\r\n",
+      "expect": {
+        "minute": "2026-12-15T12:24",
+        "issue": null
+      }
+    },
+    {
+      "id": "RI16",
+      "op": "resolve",
+      "title": "paren form is not the bracket form",
+      "input": "\t- [ ] Paren form (created_at:: 2026-12-15T12:24)",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI17",
+      "op": "resolve",
+      "title": "uppercase key",
+      "input": "\t- [ ] Upper key [Created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI18",
+      "op": "resolve",
+      "title": "space before ::",
+      "input": "\t- [ ] Spaced key [created_at :: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI19",
+      "op": "resolve",
+      "title": "space instead of T",
+      "input": "\t- [ ] Space separator [created_at:: 2026-12-15 12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI20",
+      "op": "resolve",
+      "title": "seconds",
+      "input": "\t- [ ] Seconds [created_at:: 2026-12-15T12:24:30]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI21",
+      "op": "resolve",
+      "title": "a date without a time",
+      "input": "\t- [ ] Date only [created_at:: 2026-12-15]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI22",
+      "op": "resolve",
+      "title": "no such calendar day",
+      "input": "\t- [ ] No such day [created_at:: 2026-02-30T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI23",
+      "op": "resolve",
+      "title": "value straddles inline code",
+      "input": "\t- [ ] Straddles [created_at:: `2026-12-15T12:24`]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_malformed"
+      }
+    },
+    {
+      "id": "RI24",
+      "op": "resolve",
+      "title": "two identical fields",
+      "input": "\t- [ ] Twice [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_duplicate"
+      }
+    },
+    {
+      "id": "RI25",
+      "op": "resolve",
+      "title": "a paren copy still counts as a duplicate",
+      "input": "\t- [ ] Twice, one in parens (created_at:: 2026-12-15T12:20) [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_duplicate"
+      }
+    },
+    {
+      "id": "RI26",
+      "op": "resolve",
+      "title": "duplicate wins over a created partner",
+      "input": "\t- [ ] Both [created::2026-12-15] [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_duplicate"
+      }
+    },
+    {
+      "id": "RI27",
+      "op": "resolve",
+      "title": "text after the field",
+      "input": "\t- [ ] Mid text [created_at:: 2026-12-15T12:24] and more",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI28",
+      "op": "resolve",
+      "title": "after a ^anchor, which it would break",
+      "input": "\t- [ ] After the anchor ^late [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI29",
+      "op": "resolve",
+      "title": "two trailing anchors",
+      "input": "\t- [ ] Two anchors [created_at:: 2026-12-15T12:24] ^a ^b",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI30",
+      "op": "resolve",
+      "title": "anchor glued to the field",
+      "input": "\t- [ ] Glued anchor [created_at:: 2026-12-15T12:24]^glued",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI31",
+      "op": "resolve",
+      "title": "inline code after the field",
+      "input": "\t- [ ] Code after [created_at:: 2026-12-15T12:24] `tail`",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI32",
+      "op": "resolve",
+      "title": "quoted line is not a req",
+      "input": "> - [ ] Quoted [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI33",
+      "op": "resolve",
+      "title": "a #task line's companion is not a req field",
+      "input": "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI34",
+      "op": "resolve",
+      "title": "a note bullet is not a req",
+      "input": "\t- A note [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RI35",
+      "op": "resolve",
+      "title": "beside a created date",
+      "input": "\t- [ ] With created [created::2026-12-15] [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_with_created"
+      }
+    },
+    {
+      "id": "RI36",
+      "op": "resolve",
+      "title": "beside closed_at",
+      "input": "\t- [ ] With closed_at [closed_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "minute": null,
+        "issue": "req_time_with_closed_at"
+      }
+    },
+    {
+      "id": "RI37",
+      "op": "resolve",
+      "title": "a field inside inline code is masked",
+      "input": "\t- [ ] Explain `[created_at:: 2026-12-15T12:24]` in code",
+      "expect": {
+        "minute": null,
+        "issue": null
+      }
+    },
+    {
+      "id": "RP1",
+      "op": "place",
+      "title": "append to a plain req",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Added later",
+      "expect": {
+        "line": "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP2",
+      "op": "place",
+      "title": "insert before a trailing ^anchor",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Added later, anchored ^anchored",
+      "expect": {
+        "line": "\t- [ ] Added later, anchored [created_at:: 2026-12-15T12:24] ^anchored",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP3",
+      "op": "place",
+      "title": "trailing whitespace is dropped",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Trailing spaces   ",
+      "expect": {
+        "line": "\t- [ ] Trailing spaces [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP4",
+      "op": "place",
+      "title": "an already placed field is unchanged",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Added later [created_at:: 2026-12-15T12:24] ^anchored",
+      "expect": {
+        "line": "\t- [ ] Added later [created_at:: 2026-12-15T12:24] ^anchored",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP5",
+      "op": "place",
+      "title": "an existing field is replaced",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Replace [created_at:: 2026-12-15T09:00] ^r",
+      "expect": {
+        "line": "\t- [ ] Replace [created_at:: 2026-12-15T12:24] ^r",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP6",
+      "op": "place",
+      "title": "a field after the anchor moves before it",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] After the anchor ^late [created_at:: 2026-12-15T12:24]",
+      "expect": {
+        "line": "\t- [ ] After the anchor [created_at:: 2026-12-15T12:24] ^late",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP7",
+      "op": "place",
+      "title": "a mid-text field moves to the end",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Mid text [created_at:: 2026-12-15T12:24] and more",
+      "expect": {
+        "line": "\t- [ ] Mid text and more [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP8",
+      "op": "place",
+      "title": "duplicates collapse to one field",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Twice [created_at:: 2026-12-15T12:20] [created_at:: 2026-12-15T12:22]",
+      "expect": {
+        "line": "\t- [ ] Twice [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP9",
+      "op": "place",
+      "title": "a paren copy is normalized to the bracket form",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Paren (created_at:: 2026-12-15T12:20)",
+      "expect": {
+        "line": "\t- [ ] Paren [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP10",
+      "op": "place",
+      "title": "midnight",
+      "minute": "2026-12-15T00:00",
+      "input": "\t- [ ] Night shift",
+      "expect": {
+        "line": "\t- [ ] Night shift [created_at:: 2026-12-15T00:00]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP11",
+      "op": "place",
+      "title": "a field in inline code stays",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Explain `[created_at:: 2026-12-15T09:00]`",
+      "expect": {
+        "line": "\t- [ ] Explain `[created_at:: 2026-12-15T09:00]` [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP12",
+      "op": "place",
+      "title": "carried [>] stub",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [>] [[#^export-docs|Docs cover every flag]]",
+      "expect": {
+        "line": "\t- [>] [[#^export-docs|Docs cover every flag]] [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP13",
+      "op": "place",
+      "title": "note-stamp lead req",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] *2026-12-15 12:20* — Handles CRLF",
+      "expect": {
+        "line": "\t- [ ] *2026-12-15 12:20* — Handles CRLF [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP14",
+      "op": "place",
+      "title": "numbered list marker",
+      "minute": "2026-12-15T12:24",
+      "input": "1. [ ] Numbered",
+      "expect": {
+        "line": "1. [ ] Numbered [created_at:: 2026-12-15T12:24]",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP15",
+      "op": "place",
+      "title": "emoji text before an anchor",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Ship 🚀 café ✅ ^ship",
+      "expect": {
+        "line": "\t- [ ] Ship 🚀 café ✅ [created_at:: 2026-12-15T12:24] ^ship",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP16",
+      "op": "place",
+      "title": "LF ending kept",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Handles LF\n",
+      "expect": {
+        "line": "\t- [ ] Handles LF [created_at:: 2026-12-15T12:24]\n",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP17",
+      "op": "place",
+      "title": "CRLF ending kept",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Handles CRLF ^crlf\r\n",
+      "expect": {
+        "line": "\t- [ ] Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf\r\n",
+        "refused": null
+      }
+    },
+    {
+      "id": "RP18",
+      "op": "place",
+      "title": "refused beside a created date",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] With created [created::2026-12-15]",
+      "expect": {
+        "line": "\t- [ ] With created [created::2026-12-15]",
+        "refused": "req_time_with_created"
+      }
+    },
+    {
+      "id": "RP19",
+      "op": "place",
+      "title": "refused beside closed_at",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] With closed_at [closed_at:: 2026-12-15T12:30]",
+      "expect": {
+        "line": "\t- [ ] With closed_at [closed_at:: 2026-12-15T12:30]",
+        "refused": "req_time_with_closed_at"
+      }
+    },
+    {
+      "id": "RP20",
+      "op": "place",
+      "title": "refused on a #task line",
+      "minute": "2026-12-15T12:24",
+      "input": "- [ ] #task Owner [created::2026-12-15]",
+      "expect": {
+        "line": "- [ ] #task Owner [created::2026-12-15]",
+        "refused": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RP21",
+      "op": "place",
+      "title": "refused on a note bullet",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- A note",
+      "expect": {
+        "line": "\t- A note",
+        "refused": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RP22",
+      "op": "place",
+      "title": "refused on a quoted line",
+      "minute": "2026-12-15T12:24",
+      "input": "> - [ ] Quoted",
+      "expect": {
+        "line": "> - [ ] Quoted",
+        "refused": "req_time_misplaced"
+      }
+    },
+    {
+      "id": "RP23",
+      "op": "place",
+      "title": "refused when a field straddles inline code",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Straddles [created_at:: `x`]",
+      "expect": {
+        "line": "\t- [ ] Straddles [created_at:: `x`]",
+        "refused": "req_time_duplicate"
+      }
+    },
+    {
+      "id": "RP24",
+      "op": "place",
+      "title": "refused when another key case stays",
+      "minute": "2026-12-15T12:24",
+      "input": "\t- [ ] Upper key [Created_at:: 2026-12-15T12:20]",
+      "expect": {
+        "line": "\t- [ ] Upper key [Created_at:: 2026-12-15T12:20]",
+        "refused": "req_time_duplicate"
+      }
+    },
+    {
+      "id": "RR1",
+      "op": "remove",
+      "title": "a trailing field",
+      "input": "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+      "expect": "\t- [ ] Added later"
+    },
+    {
+      "id": "RR2",
+      "op": "remove",
+      "title": "a field before the anchor",
+      "input": "\t- [ ] Anchored [created_at:: 2026-12-15T12:24] ^anchored",
+      "expect": "\t- [ ] Anchored ^anchored"
+    },
+    {
+      "id": "RR3",
+      "op": "remove",
+      "title": "no field is a no-op",
+      "input": "\t- [ ] Plain",
+      "expect": "\t- [ ] Plain"
+    },
+    {
+      "id": "RR4",
+      "op": "remove",
+      "title": "duplicates and their whitespace",
+      "input": "\t- [ ] Twice [created_at:: 2026-12-15T12:20]  [created_at:: 2026-12-15T12:24] ^t",
+      "expect": "\t- [ ] Twice ^t"
+    },
+    {
+      "id": "RR5",
+      "op": "remove",
+      "title": "a field inside inline code stays",
+      "input": "\t- [ ] Explain `[created_at:: 2026-12-15T12:24]`",
+      "expect": "\t- [ ] Explain `[created_at:: 2026-12-15T12:24]`"
+    },
+    {
+      "id": "RR6",
+      "op": "remove",
+      "title": "CRLF ending kept",
+      "input": "\t- [ ] Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf\r\n",
+      "expect": "\t- [ ] Handles CRLF ^crlf\r\n"
+    },
+    {
+      "id": "RK1",
+      "op": "key_text",
+      "title": "plain text",
+      "input": "Born with the task",
+      "expect": "Born with the task"
+    },
+    {
+      "id": "RK2",
+      "op": "key_text",
+      "title": "a valid field is peeled",
+      "input": "Added later [created_at:: 2026-12-15T12:24]",
+      "expect": "Added later"
+    },
+    {
+      "id": "RK3",
+      "op": "key_text",
+      "title": "the space run before the field goes with it",
+      "input": "Spaces before   [created_at:: 2026-12-15T12:24]",
+      "expect": "Spaces before"
+    },
+    {
+      "id": "RK4",
+      "op": "key_text",
+      "title": "field, then note lead",
+      "input": "*2026-12-15 12:20* — Handles CRLF [created_at:: 2026-12-15T12:24]",
+      "expect": "Handles CRLF"
+    },
+    {
+      "id": "RK5",
+      "op": "key_text",
+      "title": "field, then signed note lead",
+      "input": "*2026-12-15 12:20 · 🤖 research.91.grk* — Signed [created_at:: 2026-12-15T12:24]",
+      "expect": "Signed"
+    },
+    {
+      "id": "RK6",
+      "op": "key_text",
+      "title": "a date-colon lead stays",
+      "input": "2026-12-14: Backdated [created_at:: 2026-12-15T12:24]",
+      "expect": "2026-12-14: Backdated"
+    },
+    {
+      "id": "RK7",
+      "op": "key_text",
+      "title": "carried stub link",
+      "input": "[[#^export-docs|Docs cover every flag]] [created_at:: 2026-12-15T12:24]",
+      "expect": "[[#^export-docs|Docs cover every flag]]"
+    },
+    {
+      "id": "RK8",
+      "op": "key_text",
+      "title": "a malformed field stays",
+      "input": "Malformed [created_at:: 2026-12-15 12:24]",
+      "expect": "Malformed [created_at:: 2026-12-15 12:24]"
+    },
+    {
+      "id": "RK9",
+      "op": "key_text",
+      "title": "a misplaced field stays",
+      "input": "Mid text [created_at:: 2026-12-15T12:24] and more",
+      "expect": "Mid text [created_at:: 2026-12-15T12:24] and more"
+    },
+    {
+      "id": "RK10",
+      "op": "key_text",
+      "title": "a field beside created stays",
+      "input": "With created [created::2026-12-15] [created_at:: 2026-12-15T12:24]",
+      "expect": "With created [created::2026-12-15] [created_at:: 2026-12-15T12:24]"
+    },
+    {
+      "id": "RK11",
+      "op": "key_text",
+      "title": "duplicates stay",
+      "input": "Twice [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]",
+      "expect": "Twice [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]"
+    },
+    {
+      "id": "RK12",
+      "op": "key_text",
+      "title": "a field inside inline code stays",
+      "input": "Explain `[created_at:: 2026-12-15T12:24]`",
+      "expect": "Explain `[created_at:: 2026-12-15T12:24]`"
+    },
+    {
+      "id": "RF1",
+      "op": "forest",
+      "title": "born with the task, added later, and a later nested child",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] Added later, anchored [created_at:: 2026-12-15T12:30] ^anchored",
+        "\t\t- [ ] Written with its parent",
+        "\t\t\t- [ ] Also written with it",
+        "\t\t- [ ] Nested later [created_at:: 2026-12-15T12:41]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Born with the task"
+          },
+          {
+            "line": 3,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Added later"
+          },
+          {
+            "line": 4,
+            "depth": 1,
+            "created_at": "2026-12-15T12:30",
+            "effective": "2026-12-15T12:30",
+            "key_text": "Added later, anchored"
+          },
+          {
+            "line": 5,
+            "depth": 2,
+            "created_at": null,
+            "effective": "2026-12-15T12:30",
+            "key_text": "Written with its parent"
+          },
+          {
+            "line": 6,
+            "depth": 3,
+            "created_at": null,
+            "effective": "2026-12-15T12:30",
+            "key_text": "Also written with it"
+          },
+          {
+            "line": 7,
+            "depth": 2,
+            "created_at": "2026-12-15T12:41",
+            "effective": "2026-12-15T12:41",
+            "key_text": "Nested later"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF2",
+      "op": "forest",
+      "title": "inline code, fences, and quotes never yield a minute",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Explain `[created_at:: 2026-12-15T12:24]` literally",
+        "\t- ```markdown",
+        "\t- [ ] Fenced example [created_at:: 2026-12-15T12:24]",
+        "\t- ```",
+        "\t- [ ] Real req [created_at:: 2026-12-15T12:24]",
+        "> - [ ] Quoted [created_at:: 2026-12-15T12:24]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Explain `[created_at:: 2026-12-15T12:24]` literally"
+          },
+          {
+            "line": 6,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Real req"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF3",
+      "op": "forest",
+      "title": "a legacy owner has no minute to inherit",
+      "source_lines": [
+        "- [ ] #task Legacy owner [created::2026-12-01] ^legacy",
+        "\t- [ ] Born with it",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Child of the later one"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": null,
+            "key_text": "Born with it"
+          },
+          {
+            "line": 3,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Added later"
+          },
+          {
+            "line": 4,
+            "depth": 2,
+            "created_at": null,
+            "effective": "2026-12-15T12:24",
+            "key_text": "Child of the later one"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF4",
+      "op": "forest",
+      "title": "invalid fields claim nothing and inherit",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Malformed [created_at:: 2026-12-15 12:24]",
+        "\t- [ ] Duplicate [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] Misplaced [created_at:: 2026-12-15T12:24] and more",
+        "\t\t- [ ] Child of the misplaced one",
+        "\t- [ ] With created [created::2026-12-15] [created_at:: 2026-12-15T12:24]",
+        "\t- [ ] With closed_at [closed_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:24]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Malformed [created_at:: 2026-12-15 12:24]"
+          },
+          {
+            "line": 3,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Duplicate [created_at:: 2026-12-15T12:24] [created_at:: 2026-12-15T12:24]"
+          },
+          {
+            "line": 4,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Misplaced [created_at:: 2026-12-15T12:24] and more"
+          },
+          {
+            "line": 5,
+            "depth": 2,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Child of the misplaced one"
+          },
+          {
+            "line": 6,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "With created [created::2026-12-15] [created_at:: 2026-12-15T12:24]"
+          },
+          {
+            "line": 7,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "With closed_at [closed_at:: 2026-12-15T12:30] [created_at:: 2026-12-15T12:24]"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF5",
+      "op": "forest",
+      "title": "CRLF note",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf",
+        "\t\t- [ ] Preserves CRLF"
+      ],
+      "eol": "crlf",
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Handles CRLF"
+          },
+          {
+            "line": 3,
+            "depth": 2,
+            "created_at": null,
+            "effective": "2026-12-15T12:24",
+            "key_text": "Preserves CRLF"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF6",
+      "op": "forest",
+      "title": "depth 16/17 boundary: a req past MAX_REQ_DEPTH still reads its minute",
+      "source_lines": [
+        "- [ ] #task Deep owner [created_at:: 2026-12-15T12:12] [created::2026-12-15]",
+        "\t- [ ] Level 1",
+        "\t\t- [ ] Level 2",
+        "\t\t\t- [ ] Level 3",
+        "\t\t\t\t- [ ] Level 4",
+        "\t\t\t\t\t- [ ] Level 5",
+        "\t\t\t\t\t\t- [ ] Level 6",
+        "\t\t\t\t\t\t\t- [ ] Level 7",
+        "\t\t\t\t\t\t\t\t- [ ] Level 8",
+        "\t\t\t\t\t\t\t\t\t- [ ] Level 9",
+        "\t\t\t\t\t\t\t\t\t\t- [ ] Level 10",
+        "\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 11",
+        "\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 12",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 13",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 14",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 15",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 16 [created_at:: 2026-12-15T12:24]",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 17",
+        "\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t- [ ] Level 17 later [created_at:: 2026-12-15T12:30]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 1"
+          },
+          {
+            "line": 3,
+            "depth": 2,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 2"
+          },
+          {
+            "line": 4,
+            "depth": 3,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 3"
+          },
+          {
+            "line": 5,
+            "depth": 4,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 4"
+          },
+          {
+            "line": 6,
+            "depth": 5,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 5"
+          },
+          {
+            "line": 7,
+            "depth": 6,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 6"
+          },
+          {
+            "line": 8,
+            "depth": 7,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 7"
+          },
+          {
+            "line": 9,
+            "depth": 8,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 8"
+          },
+          {
+            "line": 10,
+            "depth": 9,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 9"
+          },
+          {
+            "line": 11,
+            "depth": 10,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 10"
+          },
+          {
+            "line": 12,
+            "depth": 11,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 11"
+          },
+          {
+            "line": 13,
+            "depth": 12,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 12"
+          },
+          {
+            "line": 14,
+            "depth": 13,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 13"
+          },
+          {
+            "line": 15,
+            "depth": 14,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 14"
+          },
+          {
+            "line": 16,
+            "depth": 15,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Level 15"
+          },
+          {
+            "line": 17,
+            "depth": 16,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Level 16"
+          },
+          {
+            "line": 18,
+            "depth": 17,
+            "created_at": null,
+            "effective": "2026-12-15T12:24",
+            "key_text": "Level 17"
+          },
+          {
+            "line": 19,
+            "depth": 17,
+            "created_at": "2026-12-15T12:30",
+            "effective": "2026-12-15T12:30",
+            "key_text": "Level 17 later"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF7",
+      "op": "forest",
+      "title": "a nested #task starts its own reference",
+      "source_lines": [
+        "- [ ] #task Outer [created_at:: 2026-12-15T09:00] [created::2026-12-15] ^outer",
+        "\t- [ ] Outer req",
+        "\t- [ ] #task Inner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^inner",
+        "\t\t- [ ] Inner req",
+        "\t\t- [ ] Inner later [created_at:: 2026-12-15T12:24]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T09:00",
+            "key_text": "Outer req"
+          },
+          {
+            "line": 4,
+            "depth": 1,
+            "created_at": null,
+            "effective": "2026-12-15T12:12",
+            "key_text": "Inner req"
+          },
+          {
+            "line": 5,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Inner later"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF8",
+      "op": "forest",
+      "title": "a recurring owner has no birth minute; a hand-written req field still reads",
+      "source_lines": [
+        "- [ ] #task Water the plants [created_at:: 2026-12-15T12:12] [created::2026-12-15] [repeat:: every day] ^water",
+        "\t- [ ] Fill the can",
+        "\t- [ ] Hand-stamped [created_at:: 2026-12-15T12:24]"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": null,
+            "effective": null,
+            "key_text": "Fill the can"
+          },
+          {
+            "line": 3,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Hand-stamped"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RF9",
+      "op": "forest",
+      "title": "semantic text peels anchor, then field, then note lead",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] *2026-12-15 12:20* — Handles CRLF [created_at:: 2026-12-15T12:24] ^crlf"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "created_at": "2026-12-15T12:24",
+            "effective": "2026-12-15T12:24",
+            "key_text": "Handles CRLF"
+          }
+        ]
+      }
+    },
+    {
+      "id": "RG1",
+      "op": "gate",
+      "title": "the owner's exact birth minute stays plain",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Also at birth",
+      "minute": "2026-12-15T12:12",
+      "expect": "- [ ] Also at birth"
+    },
+    {
+      "id": "RG2",
+      "op": "gate",
+      "title": "the next minute stamps",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Scope grew",
+      "minute": "2026-12-15T12:13",
+      "expect": "- [ ] Scope grew [created_at:: 2026-12-15T12:13]"
+    },
+    {
+      "id": "RG3",
+      "op": "gate",
+      "title": "the previous minute stamps",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Clock skew",
+      "minute": "2026-12-15T12:11",
+      "expect": "- [ ] Clock skew [created_at:: 2026-12-15T12:11]"
+    },
+    {
+      "id": "RG4",
+      "op": "gate",
+      "title": "the same clock time on another day stamps",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Next day",
+      "minute": "2026-12-16T12:12",
+      "expect": "- [ ] Next day [created_at:: 2026-12-16T12:12]"
+    },
+    {
+      "id": "RG5",
+      "op": "gate",
+      "title": "an unknown owner minute stamps",
+      "source_lines": [
+        "- [ ] #task Legacy owner [created::2026-12-01] ^legacy",
+        "\t- [ ] Born with it"
+      ],
+      "parent": 1,
+      "head": "- [ ] Added later",
+      "minute": "2026-12-15T12:24",
+      "expect": "- [ ] Added later [created_at:: 2026-12-15T12:24]"
+    },
+    {
+      "id": "RG6",
+      "op": "gate",
+      "title": "an invalid owner companion is unknown and stamps",
+      "source_lines": [
+        "- [ ] #task Other day [created_at:: 2026-12-14T12:12] [created::2026-12-15] ^other"
+      ],
+      "parent": 1,
+      "head": "- [ ] Added later",
+      "minute": "2026-12-14T12:12",
+      "expect": "- [ ] Added later [created_at:: 2026-12-14T12:12]"
+    },
+    {
+      "id": "RG7",
+      "op": "gate",
+      "title": "the creation session stays plain",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Scoped at birth",
+      "minute": "2026-12-15T12:24",
+      "in_creation_session": true,
+      "expect": "- [ ] Scoped at birth"
+    },
+    {
+      "id": "RG8",
+      "op": "gate",
+      "title": "a recurring owner stays plain",
+      "source_lines": [
+        "- [ ] #task Water the plants [created_at:: 2026-12-15T12:12] [created::2026-12-15] [repeat:: every day] ^water"
+      ],
+      "parent": 1,
+      "head": "- [ ] Use rain water",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Use rain water"
+    },
+    {
+      "id": "RG9",
+      "op": "gate",
+      "title": "real midnight is a minute",
+      "source_lines": [
+        "- [ ] #task Night owl [created_at:: 2026-12-15T00:00] [created::2026-12-15] ^owl"
+      ],
+      "parent": 1,
+      "head": "- [ ] At midnight",
+      "minute": "2026-12-15T00:00",
+      "expect": "- [ ] At midnight"
+    },
+    {
+      "id": "RG10",
+      "op": "gate",
+      "title": "a closed owner's birth minute still counts",
+      "source_lines": [
+        "- [x] #task Shipped [closed_at:: 2026-12-15T12:40] [created_at:: 2026-12-15T12:12] [created::2026-12-15] [completion:: 2026-12-15] ^shipped"
+      ],
+      "parent": 1,
+      "head": "- [ ] At birth",
+      "minute": "2026-12-15T12:12",
+      "expect": "- [ ] At birth"
+    },
+    {
+      "id": "RG11",
+      "op": "gate",
+      "title": "under a stamped req, its minute stays plain",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 3,
+      "head": "- [ ] Written with it",
+      "minute": "2026-12-15T12:24",
+      "expect": "- [ ] Written with it"
+    },
+    {
+      "id": "RG12",
+      "op": "gate",
+      "title": "under a stamped req, a later minute stamps",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 3,
+      "head": "- [ ] Nested later",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Nested later [created_at:: 2026-12-15T12:30]"
+    },
+    {
+      "id": "RG13",
+      "op": "gate",
+      "title": "under a plain child, the stamped ancestor's minute stays plain",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 4,
+      "head": "- [ ] Grandchild",
+      "minute": "2026-12-15T12:24",
+      "expect": "- [ ] Grandchild"
+    },
+    {
+      "id": "RG14",
+      "op": "gate",
+      "title": "under a plain child, the owner's minute is not the reference",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 4,
+      "head": "- [ ] Grandchild",
+      "minute": "2026-12-15T12:12",
+      "expect": "- [ ] Grandchild [created_at:: 2026-12-15T12:12]"
+    },
+    {
+      "id": "RG15",
+      "op": "gate",
+      "title": "an invalid parent field claims nothing; the owner's minute stays plain",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Malformed [created_at:: 2026-12-15 12:24]"
+      ],
+      "parent": 2,
+      "head": "- [ ] Child",
+      "minute": "2026-12-15T12:12",
+      "expect": "- [ ] Child"
+    },
+    {
+      "id": "RG16",
+      "op": "gate",
+      "title": "only the subtree root is stamped",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Handles Windows files\n\t- [ ] Preserves CRLF\n\t\t- [ ] Even in fences\n",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Handles Windows files [created_at:: 2026-12-15T12:30]\n\t- [ ] Preserves CRLF\n\t\t- [ ] Even in fences\n"
+    },
+    {
+      "id": "RG17",
+      "op": "gate",
+      "title": "an anchored head stamps before its anchor",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Anchored head ^head",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Anchored head [created_at:: 2026-12-15T12:30] ^head"
+    },
+    {
+      "id": "RG18",
+      "op": "gate",
+      "title": "an indented head",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 3,
+      "head": "\t\t- [ ] Indented head",
+      "minute": "2026-12-15T12:30",
+      "expect": "\t\t- [ ] Indented head [created_at:: 2026-12-15T12:30]"
+    },
+    {
+      "id": "RG19",
+      "op": "gate",
+      "title": "CRLF head and subtree",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Handles CRLF\r\n\t- [ ] Child\r\n",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Handles CRLF [created_at:: 2026-12-15T12:30]\r\n\t- [ ] Child\r\n"
+    },
+    {
+      "id": "RG20",
+      "op": "gate",
+      "title": "emoji head",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Ship 🚀 café ✅",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] Ship 🚀 café ✅ [created_at:: 2026-12-15T12:30]"
+    },
+    {
+      "id": "RG21",
+      "op": "gate",
+      "title": "a head that already carries a field keeps its bytes",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Pasted [created_at:: 2026-12-15T09:00]",
+      "minute": "2026-12-15T12:24",
+      "expect": "- [ ] Pasted [created_at:: 2026-12-15T09:00]"
+    },
+    {
+      "id": "RG22",
+      "op": "gate",
+      "title": "a malformed candidate keeps its bytes",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Typed [created_at:: soon]",
+      "minute": "2026-12-15T12:24",
+      "expect": "- [ ] Typed [created_at:: soon]"
+    },
+    {
+      "id": "RG23",
+      "op": "gate",
+      "title": "second pass: a stamped head is unchanged",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] Scope grew [created_at:: 2026-12-15T12:13]",
+      "minute": "2026-12-15T12:13",
+      "expect": "- [ ] Scope grew [created_at:: 2026-12-15T12:13]"
+    },
+    {
+      "id": "RG24",
+      "op": "gate",
+      "title": "a head that is not a req is unchanged",
+      "source_lines": [
+        "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
+        "\t- [ ] Born with the task",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- [ ] Written with its parent"
+      ],
+      "parent": 1,
+      "head": "- [ ] #task Not a req [created::2026-12-15]",
+      "minute": "2026-12-15T12:30",
+      "expect": "- [ ] #task Not a req [created::2026-12-15]"
+    }
+  ]
+}

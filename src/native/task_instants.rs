@@ -33,7 +33,7 @@ pub(crate) const CREATED_AT_KEY: &str = "created_at";
 /// The close-minute companion of `completion` (done) or `cancelled`.
 pub(crate) const CLOSED_AT_KEY: &str = "closed_at";
 
-const CREATED_KEY: &str = "created";
+pub(super) const CREATED_KEY: &str = "created";
 const COMPLETION_KEY: &str = "completion";
 const CANCELLED_KEY: &str = "cancelled";
 const REPEAT_KEY: &str = "repeat";
@@ -537,6 +537,13 @@ pub(crate) fn stamp_birth(line: &str, birth: Option<NaiveDateTime>) -> String {
     stamped
 }
 
+/// True iff `line` has a gated `repeat` occurrence outside inline code:
+/// the recurrence test behind `task_time_on_recurring`, shared by every
+/// writer that never stamps a recurring line or anything it owns.
+pub(crate) fn is_recurring_line(line: &str) -> bool {
+    gate_count(&mask_inline_code(line), REPEAT_KEY) > 0
+}
+
 /// Remove every exact-key `key` field outside inline code, collapsing
 /// the whitespace each removal leaves to a single space. A field that
 /// overlaps a code span stays, so a removal never re-pairs backticks. A
@@ -714,15 +721,18 @@ impl LineView {
 }
 
 /// A canonical `[key:: value]` / `(key:: value)` occurrence.
-struct CanonicalField<'a> {
-    start: usize,
-    value: &'a str,
+pub(super) struct CanonicalField<'a> {
+    /// Byte offset of the opening bracket.
+    pub(super) start: usize,
+    /// Byte offset just past the closing bracket.
+    pub(super) end: usize,
+    pub(super) value: &'a str,
 }
 
 /// The canonical form of the single gated occurrence of `key` on the
 /// masked line: a matching bracket pair, ASCII-space padding only, and
 /// the lowercase key touching `::`. The value is returned unparsed.
-fn canonical_field<'a>(
+pub(super) fn canonical_field<'a>(
     masked: &'a str,
     key: &str,
 ) -> Option<CanonicalField<'a>> {
@@ -742,12 +752,16 @@ fn canonical_field<'a>(
     let value_start = spacing.end() + "::".len();
     let close_at = value_start + masked[value_start..].find(close)?;
     let value = masked[value_start..close_at].trim_matches(' ');
-    Some(CanonicalField { start, value })
+    Some(CanonicalField {
+        start,
+        end: close_at + close.len_utf8(),
+        value,
+    })
 }
 
 /// Count `(^|[^A-Za-z0-9_-])key\s*::` (ASCII case-insensitive) on the
 /// masked line: the date-mark occurrence gate.
-fn gate_count(masked: &str, key: &str) -> usize {
+pub(super) fn gate_count(masked: &str, key: &str) -> usize {
     gate_regex(key).find_iter(masked).count()
 }
 
@@ -798,7 +812,7 @@ fn gate_regex(key: &str) -> &'static Regex {
 /// backticks closes; an unmatched run is literal text. NUL is neither a
 /// key character, a bracket, nor padding, so masked bytes never form or
 /// complete a field.
-fn mask_inline_code(line: &str) -> String {
+pub(super) fn mask_inline_code(line: &str) -> String {
     let bytes = line.as_bytes();
     let run_len = |at: usize| {
         bytes[at..].iter().take_while(|byte| **byte == b'`').count()

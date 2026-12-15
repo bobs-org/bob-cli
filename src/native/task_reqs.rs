@@ -37,7 +37,7 @@ use super::{
     capture_drawers, collect_done, markdown,
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTask, NoteTaskSettings},
-    task_dependencies, task_relations,
+    req_instants, task_dependencies, task_relations,
 };
 
 /// Safety bound for req nesting. Depth above this is reported with
@@ -223,7 +223,8 @@ pub(crate) struct ReqNode {
     pub(crate) mark: ReqMark,
     /// Derived state.
     pub(crate) state: EffectiveReqState,
-    /// Clean text: checkbox and trailing `^anchor` removed, trimmed.
+    /// Clean text: checkbox and trailing `^anchor` removed, trimmed. A
+    /// birth-minute field stays; [`req_key_text`] peels it.
     pub(crate) text: String,
     /// Trailing `^anchor` when the head line carries one.
     pub(crate) anchor: Option<String>,
@@ -238,6 +239,10 @@ pub(crate) struct ReqNode {
     pub(crate) path: Vec<usize>,
     /// True when [`depth`][Self::depth] exceeds [`MAX_REQ_DEPTH`].
     pub(crate) depth_exceeded: bool,
+    /// The head line's valid req birth minute (`[created_at::]`,
+    /// `docs/task-instants.md` §Requirements), or `None` when the line has
+    /// none or an invalid one.
+    pub(crate) created_at: Option<chrono::NaiveDateTime>,
 }
 
 /// Owner lifecycle as seen by the state model.
@@ -303,6 +308,18 @@ fn req_head_mark(line: &str, global_filter: &str) -> Option<(ReqMark, String)> {
         return None;
     }
     Some((mark, rest.to_string()))
+}
+
+/// The text after a req-shaped line's checkbox (a checkbox list item
+/// without the global filter token, never a quote line), trailing `^anchor`
+/// included, or `None` for any other line. Position is not checked.
+pub(crate) fn req_head_rest<'a>(
+    line: &'a str,
+    global_filter: &str,
+) -> Option<&'a str> {
+    let body = list_item_body(line)?;
+    let (_, rest) = parse_req_marker(body)?;
+    (!carries_global_filter(rest, global_filter)).then_some(rest)
 }
 
 /// Single-line requirement-candidate check for [`crate::native::task_children`]:
@@ -418,11 +435,13 @@ fn apply_ancestor_rule(
 /// row a key names (`docs/task-dependencies.md` §12.25).
 ///
 /// Takes [`ReqNode::text`], whose trailing `^anchor` the recognizer has
-/// already peeled, and peels a canonical note-stamp lead (a stamped note
-/// that `Ctrl+]` turned into a req keeps its lead). Date-colon and
+/// already peeled, then peels a valid req birth minute
+/// ([`req_instants::peel_req_birth`]), then a canonical note-stamp lead (a
+/// stamped note that `Ctrl+]` turned into a req keeps its lead). The order
+/// is pinned: anchor, field, lead. Invalid fields, date-colon leads, and
 /// malformed leads stay: they are what the line says.
 pub(crate) fn req_key_text(text: &str) -> &str {
-    strip_note_stamp(text)
+    strip_note_stamp(req_instants::peel_req_birth(text))
 }
 
 /// Stable row identity bound to the owner block's preimage: sibling ordinals
@@ -549,6 +568,8 @@ fn forest_for_note(
                 continue;
             };
             let (text, anchor) = clean_req_text(&rest);
+            let created_at =
+                req_instants::req_birth_in_text(&rest).ok().flatten();
             let base = base_state(mark, status);
             let parent_state =
                 parent.map(|line| nodes[node_by_line[&line]].state);
@@ -567,6 +588,7 @@ fn forest_for_note(
                 note_ranges: Vec::new(),
                 path: Vec::new(),
                 depth_exceeded: depth > MAX_REQ_DEPTH,
+                created_at,
             });
         }
     }

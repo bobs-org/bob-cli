@@ -1,17 +1,20 @@
 ---
 title: Task birth and close minutes
-description: Storage, validity, placement, and witness contract for the created_at and closed_at minute companions on task lines.
+description: Storage, validity, placement, and witness contract for the created_at and closed_at minute companions on task lines, and for a requirement's created_at birth minute.
 ---
 
 # Task birth and close minutes
 
 This page is the storage, validity, and witness contract for the two minute
 companions on `#task` lines: `created_at` (when the task was born) and
-`closed_at` (when it was done or cancelled). bob-cli owns the resolver and
-placement helper (`src/native/task_instants.rs`) and the authoritative
-[vectors](#vectors). The JavaScript twin in bob-plugins copies those vectors
-byte for byte. If an implementation disagrees with a vector, fix this page
-first in the same change.
+`closed_at` (when it was done or cancelled). It also owns the one narrower
+mode of `created_at`: a [requirement's birth minute](#requirements), when it
+was added after its task's creation session. bob-cli owns the resolvers and
+placement helpers (`src/native/task_instants.rs` and
+`src/native/req_instants.rs`) and the authoritative [vectors](#vectors). The
+JavaScript twins in bob-plugins copy those vectors byte for byte. If an
+implementation disagrees with a vector, fix this page first in the same
+change.
 
 Related contracts:
 
@@ -21,6 +24,9 @@ Related contracts:
   and the freshness group's order.
 - [Task anatomy](task-anatomy.md#roles) owns which list lines are tasks,
   requirements, drawers, link rows, logs, and notes.
+- [Task requirements](task-requirements.md#1-what-a-requirement-is) owns
+  what a requirement is; [Requirements](#requirements) below owns its birth
+  minute.
 
 ## Storage
 
@@ -285,13 +291,145 @@ newest minute first, with rows that carry no minute after the timed ones.
 | Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, a gcal sync reopening a moved meeting, JS cycler un-toggle) | — | stripped by the same pair helper |
 | Raw Tasks checkbox click or Tasks edit modal (no Bob code) | no | no; the mark shows the plain day (`✓ today`) |
 
+## Requirements
+
+A requirement (["req"](task-requirements.md#1-what-a-requirement-is)) added
+to its task after the task's creation session may carry one birth minute:
+the same `created_at` key and strict minute grammar as the task companion,
+in a narrower mode. Requirements born with their task stay plain.
+
+```markdown
+- [ ] #task Owner task [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner
+  - [ ] Born with the task
+  - [ ] Added later [created_at:: 2026-12-15T12:24]
+  - [ ] Added later, anchored [created_at:: 2026-12-15T12:24] ^anchored
+    - [ ] Written with its parent: no field
+```
+
+**Meaning.** The field records the minute Bob witnessed this line become a
+requirement of this task. Moves, re-indents, owner edits, closes, reopens,
+and syncs never touch it. A missing field claims nothing: the req was born
+with its structural parent, or before birth minutes existed. A req never
+gets a `created` partner, a `closed_at`, or any other task field (see
+[Task requirements §1](task-requirements.md#1-what-a-requirement-is)).
+
+### Requirement validity
+
+A req's `created_at` is **valid** iff all of these hold:
+
+1. The line is a req by the
+   [recognizer](task-requirements.md#1-what-a-requirement-is): a checkbox
+   list item without `#task` whose structural parent is a task or a req,
+   outside frontmatter, fences, and quotes.
+2. After [masking](#field-grammar) inline code, the key's occurrence gate
+   matches exactly once.
+3. The field is canonical in the bracket form only: `[created_at:: V]` with
+   a lowercase key touching `::`, ASCII-space padding only, and a strict
+   `YYYY-MM-DDTHH:MM` value (`T00:00` is real midnight). The paren form
+   `(created_at:: V)` is not canonical here.
+4. It sits in the **trailing slot**: only whitespace and at most one
+   trailing `^anchor` follow it, and it does not follow a `^anchor` token
+   (there it would break the anchor).
+5. The line has no gated `created` occurrence.
+6. The line has no gated `closed_at` occurrence.
+
+The resolver (`req_birth`) reads one line. It checks rule 1's line shape (a
+checkbox list item without the whole `#task` token, not a quote line); the
+req forest adds the position rules, and its nodes carry the valid minute
+(`ReqNode.created_at`). Each invalid field gets one issue, and the first
+failing row wins:
+
+| Order | Code | Fails when |
+| --- | --- | --- |
+| 1 | `req_time_duplicate` | more than one gated occurrence of `created_at` |
+| 2 | `req_time_malformed` | the single occurrence is not canonical (rule 3), or its value is not a strict minute |
+| 3 | `req_time_misplaced` | the line is not a req, or the field is not in the trailing slot |
+| 4 | `req_time_with_created` | the line also has a `created` field |
+| 5 | `req_time_with_closed_at` | the line also has a `closed_at` field |
+
+Anything invalid is absent to every reader: it renders raw with the
+[repair flag](date-marks.md#repair-flag), and nothing silently repairs or
+doubles it. The owner's recurrence does not change validity: a hand-written
+valid field under a `[repeat::]` owner still reads.
+
+### Semantic req text
+
+One function per language gives a req's semantic text: what the req says,
+without the bytes Bob writes around it. It peels, in this pinned order, the
+trailing `^anchor`, then a valid req `created_at` (with the space run before
+it), then a canonical [note-stamp](date-marks.md#stamps) lead. Invalid
+fields and date-colon or malformed leads stay: they are what the line says.
+Row keys, row matching, labels, receipts, landing comparisons, and every
+JSON or human `text` read it, so adding a valid field never re-keys a row
+([row identity](task-dependencies.md#1225-requirements-on-the-successor-card)).
+In Rust it is `task_reqs::req_key_text`.
+
+### Effective birth minute
+
+A req's **effective birth minute** is its own valid field, else its
+structural parent's effective birth minute, ending at the owner task's valid
+`created_at` (else unknown). A plain req was born with its parent, so it
+inherits the parent's minute. The reference **R** for a new req head is its
+structural parent's effective birth minute: the parent req's, or the owner
+task's when the head sits directly under the task. Rust resolves both over
+the req forest (`req_effective_birth`, `req_reference_minute`).
+
+### Write gate
+
+One rule serves every req writer. For each newly created req **head**, with
+the gesture's one minute M:
+
+1. A write that cannot witness creation (a paste, a raw edit, a sync, a
+   template) adds no field.
+2. A head written in its owner's creation session (the same capture draft
+   that created the task, or the unbroken Obsidian `O`, `Ctrl+[`, `o` chain)
+   adds no field.
+3. A head under a `[repeat::]` owner adds no field.
+4. A head that already carries any `created_at` occurrence, valid or not,
+   keeps its bytes.
+5. Otherwise resolve R. If R is known and M equals R exactly (the full
+   absolute minute, seconds ignored), add no field; else place
+   `[created_at:: M]` once. An unknown R stamps.
+
+Children written in the same gesture inherit the head and stay plain. The
+comparison is the note gate's
+([A note in its task's birth minute](capture.md#a-note-in-its-tasks-birth-minute)):
+the day or the clock time alone never matches, and an unknown minute never
+matches. Notes under a stamped req still gate against the owner task's
+`created_at`.
+
+### Requirement helpers
+
+- `place_req_birth(line, minute)` returns `{line, changed, refused}`. It
+  removes every exact-key `created_at` occurrence outside inline code, then
+  writes `[created_at:: minute]` directly before a trailing `^anchor`, or at
+  the end of the line with trailing whitespace dropped. If the resolver
+  would not accept the result with that minute (not a req, a `created` or
+  `closed_at` on the line, or a same-key field it cannot remove), the input
+  comes back unchanged with `refused` set to the resolver's code. One
+  trailing `\n` or `\r\n` survives.
+- `remove_req_birth(line)` removes every exact-key `created_at` occurrence
+  outside inline code with the same whitespace collapse. It is a no-op when
+  there are none.
+- `req_birth_stamp(head, M, R, owner_recurring, in_creation_session)` is
+  the [write gate](#write-gate) for rules 2–5. `head` is the head line,
+  optionally followed by the subtree the same gesture writes; only the head
+  line is gated, and every later byte is kept. Writers never string-append
+  the field.
+
+No writer emits a req `created_at` yet. The Obsidian date marks render the
+field before any writer does; writers append their rows to the
+[witness table](#witness-rule) as they ship. The req vectors live in
+`tests/fixtures/req_instants/` ([Vectors](#vectors)).
+
 ## Never on
 
-Companions belong to `#task` lines only. They never go on requirements,
-drawers, managed link rows, log rows, or note bullets (see the
+Companions belong to `#task` lines, plus the one narrower mode for
+[requirements](#requirements): a req's `created_at` birth minute. They never
+go on drawers, managed link rows, log rows, or note bullets (see the
 [task anatomy roles](task-anatomy.md#roles)). A requirement is met with its
-task, so it has no close minute of its own. A note's own minute is its
-[stamp](date-marks.md#stamps) lead, never a companion.
+task, so it never has a close minute or a `created` partner. A note's own
+minute is its [stamp](date-marks.md#stamps) lead, never a companion.
 
 ## History
 
@@ -468,7 +606,23 @@ case. Each case has an `id` and an `op`:
 | `remove` | `TR*` | `remove_instant`: the output line |
 
 `tests/fixtures/task_instants/README.md` documents the shape and the
-coverage list. Display vectors live in
+coverage list.
+
+`tests/fixtures/req_instants/vectors.json` pins the
+[requirement](#requirements) mode the same way: bob-cli owns it, bob-plugins
+copies it byte for byte, and `src/native/req_instants/tests.rs` runs every
+case.
+
+| Op | Ids | Checks |
+| --- | --- | --- |
+| `resolve` | `RI*` | `req_birth` output: the minute or the issue code |
+| `place` | `RP*` | `place_req_birth`: the output line and the `refused` code |
+| `remove` | `RR*` | `remove_req_birth`: the output line |
+| `key_text` | `RK*` | the semantic req text of a node's text |
+| `forest` | `RF*` | each req node's valid minute, effective birth minute, and semantic text |
+| `gate` | `RG*` | the write gate over a document: R from the parent, the owner's recurrence, and the creation session |
+
+`tests/fixtures/req_instants/README.md` documents the shape and coverage. Display vectors live in
 [Task date marks](date-marks.md#conformance-vectors) (DT1–DT11, DN10–DN17,
 RV1–RV3, RO3–RO5, T10–T18, RA2, AX1); freshness placement vectors with
 companions live in

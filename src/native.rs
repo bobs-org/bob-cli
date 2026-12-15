@@ -135,6 +135,12 @@ pub(crate) mod ref_library;
 pub(crate) mod ref_residence;
 pub(crate) mod ref_tasks;
 mod relation_labels;
+// Requirement birth minutes (`docs/task-instants.md` §Requirements): the
+// req-mode resolver, placer, write gate, and reference helper. The req
+// forest and the semantic req text read the resolver; reader and writer
+// phases wire the rest, so tests are its only other caller until then.
+#[cfg_attr(not(test), allow(dead_code))]
+mod req_instants;
 mod request_scope;
 mod reserved_tags;
 mod saved_note;

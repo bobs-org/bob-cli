@@ -12,7 +12,7 @@
 //! person writes in the minute the task's `created_at` records keeps no
 //! automatic lead.
 
-use chrono::NaiveDateTime;
+use chrono::{NaiveDateTime, Timelike};
 
 use crate::native::task_instants::task_instants;
 use crate::native::task_log_stamp::parse_task_log_stamp;
@@ -104,13 +104,30 @@ pub(crate) fn in_birth_minute(
     birth: Option<NaiveDateTime>,
     minute: &str,
 ) -> bool {
-    let Some(birth) = birth else {
-        return false;
-    };
     matches!(
         parse_task_log_stamp(minute),
-        Some((date, Some(time))) if date.and_time(time) == birth
+        Some((date, Some(time))) if is_birth_minute(birth, date.and_time(time))
     )
+}
+
+/// The one birth-minute comparison every gate shares (notes through
+/// [`in_birth_minute`], requirements through
+/// [`crate::native::req_instants::req_birth_stamp`]): true iff `minute` is
+/// the same local minute as `birth`. Seconds never count, the comparison is
+/// the full absolute minute (never the day or the clock time alone), and an
+/// unknown birth never matches.
+pub(crate) fn is_birth_minute(
+    birth: Option<NaiveDateTime>,
+    minute: NaiveDateTime,
+) -> bool {
+    birth.is_some_and(|birth| whole_minute(birth) == whole_minute(minute))
+}
+
+fn whole_minute(instant: NaiveDateTime) -> NaiveDateTime {
+    instant
+        .date()
+        .and_hms_opt(instant.hour(), instant.minute(), 0)
+        .unwrap_or(instant)
 }
 
 /// Stamp one first-level note filed on an existing task, through the

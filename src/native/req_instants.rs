@@ -1,0 +1,348 @@
+//! Requirement birth minutes: the req-mode `created_at` resolver, placer,
+//! write gate, and reference helper.
+//!
+//! `docs/task-instants.md` §Requirements is the contract and
+//! `tests/fixtures/req_instants/vectors.json` is the single source of truth
+//! for its behavior; bob-plugins copies those vectors byte for byte. A req
+//! added to its task after the task's creation session may carry one
+//! trailing `[created_at:: YYYY-MM-DDTHH:MM]`: the minute Bob witnessed the
+//! line become a requirement of that task. It is the task companion's key,
+//! grammar, and glyph in a narrower mode: it never has a `created` partner,
+//! never sits beside `closed_at`, and lives in the trailing slot directly
+//! before any trailing `^anchor`.
+//!
+//! Like the task resolver, readers judge one line at a time and never infer
+//! a minute. Only a valid field yields a minute; anything else is absent
+//! plus one issue code. [`place_req_birth`] writes through the resolver, so
+//! it can never produce a field the resolver rejects, and
+//! [`req_birth_stamp`] is the one write gate every req writer shares.
+
+use chrono::NaiveDateTime;
+
+use super::{
+    collect_done::trailing_block_id_in_line,
+    note_stamp::is_birth_minute,
+    task_fields::{format_local_minute, parse_strict_local_minute},
+    task_instants::{
+        canonical_field, gate_count, mask_inline_code, remove_instant,
+        InstantKey, CLOSED_AT_KEY, CREATED_AT_KEY, CREATED_KEY,
+    },
+    task_reqs::{req_head_rest, ReqNode},
+};
+
+/// The global filter a line-level judgement assumes, matched as a whole
+/// token the way the task resolver matches `#task`. The req forest judges
+/// with the vault's own filter.
+const GLOBAL_FILTER: &str = "#task";
+
+/// Why a req's `created_at` is not valid. Variants are in rule order: the
+/// first failing rule wins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReqBirthIssue {
+    /// More than one gated occurrence of the key.
+    Duplicate,
+    /// The single occurrence is not the canonical bracket form, or its
+    /// value is not a strict minute.
+    Malformed,
+    /// The line is not a req, or the field is not in the trailing slot:
+    /// only whitespace and at most one `^anchor` may follow it, and it may
+    /// not follow a `^anchor` (it would break the anchor).
+    Misplaced,
+    /// The line also carries a `created` field; a req never has one.
+    WithCreated,
+    /// The line also carries `closed_at`; a req is met with its task and
+    /// has no close minute.
+    WithClosedAt,
+}
+
+impl ReqBirthIssue {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Duplicate => "req_time_duplicate",
+            Self::Malformed => "req_time_malformed",
+            Self::Misplaced => "req_time_misplaced",
+            Self::WithCreated => "req_time_with_created",
+            Self::WithClosedAt => "req_time_with_closed_at",
+        }
+    }
+
+    /// Human lint text (`docs/task-instants.md` §Requirements).
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            Self::Duplicate => {
+                "more than one created_at field on a requirement; every one is ignored"
+            }
+            Self::Malformed => {
+                "created_at is not a [created_at:: YYYY-MM-DDTHH:MM] field; ignored"
+            }
+            Self::Misplaced => {
+                "created_at is not the requirement's last field (only a ^anchor may follow it); ignored"
+            }
+            Self::WithCreated => {
+                "created_at beside a created date on a requirement; ignored, since requirements never carry created"
+            }
+            Self::WithClosedAt => {
+                "created_at beside closed_at on a requirement; ignored, since requirements close with their task"
+            }
+        }
+    }
+}
+
+/// A judged req birth minute: `Ok(None)` absent, `Ok(Some)` valid, `Err`
+/// the first failing rule.
+pub(crate) type ReqBirth = Result<Option<NaiveDateTime>, ReqBirthIssue>;
+
+/// Resolve the birth minute on one req line.
+///
+/// The line is judged on its own: a checkbox list item without the `#task`
+/// token, outside a quote. Whether its structural parent makes it a req,
+/// and whether it sits in a fence or frontmatter, is the req forest's call
+/// ([`ReqNode::created_at`]); a line that is not req-shaped reports any
+/// occurrence as [`ReqBirthIssue::Misplaced`]. One trailing `\n` or `\r\n`
+/// is ignored.
+pub(crate) fn req_birth(line: &str) -> ReqBirth {
+    let body = split_eol(line).0;
+    match req_head_rest(body, GLOBAL_FILTER) {
+        Some(rest) => judge(rest, true),
+        None => judge(body, false),
+    }
+    .map(|found| found.map(|found| found.minute))
+}
+
+/// Judge the text after a recognized req's checkbox, trailing `^anchor`
+/// included. The req forest uses this with the vault's own global filter.
+pub(crate) fn req_birth_in_text(rest: &str) -> ReqBirth {
+    judge(rest, true).map(|found| found.map(|found| found.minute))
+}
+
+/// Peel a valid req `created_at` from a req's node text (checkbox and
+/// trailing `^anchor` already removed), trimming the space before it.
+/// Anything else, an invalid field included, comes back unchanged: it is
+/// what the line says. The semantic req text
+/// ([`crate::native::task_reqs::req_key_text`]) peels this, then a
+/// canonical note-stamp lead.
+pub(crate) fn peel_req_birth(text: &str) -> &str {
+    match judge(text, true) {
+        Ok(Some(found)) => text[..found.start].trim_end(),
+        _ => text,
+    }
+}
+
+/// The result of [`place_req_birth`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReqBirthPlacement {
+    /// The placed line, or the input unchanged when refused.
+    pub(crate) line: String,
+    /// Whether `line` differs from the input.
+    pub(crate) changed: bool,
+    /// The resolver's issue when the placement would not be valid; the
+    /// input is then returned unchanged.
+    pub(crate) refused: Option<ReqBirthIssue>,
+}
+
+/// Write `[created_at:: minute]` in the trailing slot of one req line.
+///
+/// Every exact-key occurrence outside inline code is removed first, then
+/// the field goes directly before a trailing `^anchor`, or at the end of
+/// the line (trailing whitespace dropped). If the resolver would not accept
+/// the result with that minute, the input comes back unchanged with
+/// `refused` set to the resolver's code. One trailing `\n` or `\r\n` is
+/// preserved.
+pub(crate) fn place_req_birth(
+    line: &str,
+    minute: NaiveDateTime,
+) -> ReqBirthPlacement {
+    let (body, eol) = split_eol(line);
+    let field = format!("[{CREATED_AT_KEY}:: {}]", format_local_minute(minute));
+    let stripped = remove_instant(body, InstantKey::CreatedAt);
+    let trimmed = stripped.trim_end();
+    let mut candidate = match trailing_block_id_in_line(trimmed) {
+        Some(anchor) => {
+            let anchor_start = trimmed.len() - anchor.len() - '^'.len_utf8();
+            format!(
+                "{} {field} {}",
+                trimmed[..anchor_start].trim_end(),
+                &trimmed[anchor_start..]
+            )
+        }
+        None => format!("{trimmed} {field}"),
+    };
+    let refusal = match req_birth(&candidate) {
+        Ok(Some(placed)) if is_birth_minute(Some(placed), minute) => {
+            candidate.push_str(eol);
+            return ReqBirthPlacement {
+                changed: candidate != line,
+                line: candidate,
+                refused: None,
+            };
+        }
+        Err(code) => code,
+        // The field never lands inside inline code and always carries the
+        // minute it was asked for; refuse rather than write if that ever
+        // stops holding.
+        Ok(_) => ReqBirthIssue::Misplaced,
+    };
+    ReqBirthPlacement {
+        line: line.to_string(),
+        changed: false,
+        refused: Some(refusal),
+    }
+}
+
+/// Remove every exact-key `created_at` field outside inline code from one
+/// req line, collapsing the whitespace each removal leaves to one space
+/// (none at the end). A line without one comes back unchanged. One
+/// trailing `\n` or `\r\n` is preserved.
+pub(crate) fn remove_req_birth(line: &str) -> String {
+    let (body, eol) = split_eol(line);
+    let mut removed = remove_instant(body, InstantKey::CreatedAt);
+    removed.push_str(eol);
+    removed
+}
+
+/// The write gate for one newly created req head
+/// (`docs/task-instants.md` §Write gate), with the gesture's minute M:
+///
+/// 1. a head written in its owner's creation session stays plain;
+/// 2. a head under a recurring (`[repeat::]`) owner stays plain;
+/// 3. a head that already carries any `created_at` occurrence keeps its
+///    bytes (a writer adds the field, it never rewrites one);
+/// 4. a known `reference` (the structural parent's effective birth minute,
+///    [`req_reference_minute`]) equal to M keeps the head plain;
+/// 5. otherwise `[created_at:: M]` is placed once through
+///    [`place_req_birth`]; a refusal keeps the head plain.
+///
+/// `head` is the head line, optionally followed by the lines of the subtree
+/// the same gesture writes under it. Only the head line is gated: children
+/// inherit its birth and every byte after the first line break is kept.
+/// One trailing `\n` or `\r\n` on the head line is preserved.
+pub(crate) fn req_birth_stamp(
+    head: &str,
+    minute: NaiveDateTime,
+    reference: Option<NaiveDateTime>,
+    owner_recurring: bool,
+    in_creation_session: bool,
+) -> String {
+    let split = head.find('\n').map_or(head.len(), |index| index + 1);
+    let (head_line, subtree) = head.split_at(split);
+    if in_creation_session
+        || owner_recurring
+        || carries_candidate(split_eol(head_line).0)
+        || is_birth_minute(reference, minute)
+    {
+        return head.to_string();
+    }
+    let placement = place_req_birth(head_line, minute);
+    if placement.refused.is_some() {
+        return head.to_string();
+    }
+    let mut stamped = placement.line;
+    stamped.push_str(subtree);
+    stamped
+}
+
+/// R for a new req head whose structural parent is `parent`: the parent
+/// req's line, or `None` when the parent is the owner task. It is the
+/// parent's effective birth minute ([`req_effective_birth`]), ending at
+/// `owner_birth` (the owner's valid `created_at`,
+/// [`crate::native::note_stamp::task_birth_minute`]). A parent line that is
+/// not a req in `forest` is unknown.
+pub(crate) fn req_reference_minute(
+    forest: &[ReqNode],
+    owner_birth: Option<NaiveDateTime>,
+    parent: Option<usize>,
+) -> Option<NaiveDateTime> {
+    let mut cursor = parent;
+    while let Some(line) = cursor {
+        let node = forest.iter().find(|node| node.line_index == line)?;
+        if node.created_at.is_some() {
+            return node.created_at;
+        }
+        cursor = node.parent;
+    }
+    owner_birth
+}
+
+/// A req's effective birth minute: its own valid `created_at`, else its
+/// structural parent's effective birth minute, ending at `owner_birth`.
+/// A plain req was born with its parent, so it inherits the parent's
+/// minute. `line_index` must be a req in `forest`; any other line is
+/// unknown.
+pub(crate) fn req_effective_birth(
+    forest: &[ReqNode],
+    owner_birth: Option<NaiveDateTime>,
+    line_index: usize,
+) -> Option<NaiveDateTime> {
+    let node = forest.iter().find(|node| node.line_index == line_index)?;
+    node.created_at
+        .or_else(|| req_reference_minute(forest, owner_birth, node.parent))
+}
+
+/// A valid field's opening-bracket offset and minute.
+struct Found {
+    start: usize,
+    minute: NaiveDateTime,
+}
+
+/// Judge `text`, the text after a req's checkbox (`is_req`) or a whole line
+/// that is not req-shaped.
+fn judge(text: &str, is_req: bool) -> Result<Option<Found>, ReqBirthIssue> {
+    let masked = mask_inline_code(text);
+    match gate_count(&masked, CREATED_AT_KEY) {
+        0 => return Ok(None),
+        1 => {}
+        _ => return Err(ReqBirthIssue::Duplicate),
+    }
+    let Some((start, end, minute)) = canonical_field(&masked, CREATED_AT_KEY)
+        .filter(|field| masked.as_bytes()[field.start] == b'[')
+        .and_then(|field| {
+            parse_strict_local_minute(field.value)
+                .map(|minute| (field.start, field.end, minute))
+        })
+    else {
+        return Err(ReqBirthIssue::Malformed);
+    };
+    if !is_req
+        || !in_trailing_slot(&masked[end..])
+        || trailing_block_id_in_line(&masked[..start]).is_some()
+    {
+        return Err(ReqBirthIssue::Misplaced);
+    }
+    if gate_count(&masked, CREATED_KEY) > 0 {
+        return Err(ReqBirthIssue::WithCreated);
+    }
+    if gate_count(&masked, CLOSED_AT_KEY) > 0 {
+        return Err(ReqBirthIssue::WithClosedAt);
+    }
+    Ok(Some(Found { start, minute }))
+}
+
+/// Whether `after` (the masked text after a field) is only whitespace, or
+/// whitespace, one `^anchor`, and whitespace. The caller also refuses a
+/// field right after a `^anchor` token: there it would break the anchor.
+fn in_trailing_slot(after: &str) -> bool {
+    let after = after.trim_end();
+    after.is_empty()
+        || (after.starts_with(char::is_whitespace)
+            && trailing_block_id_in_line(after).is_some_and(|anchor| {
+                after.trim_start() == format!("^{anchor}")
+            }))
+}
+
+/// Whether the head line carries any gated `created_at` occurrence outside
+/// inline code, valid or not.
+fn carries_candidate(line: &str) -> bool {
+    gate_count(&mask_inline_code(line), CREATED_AT_KEY) > 0
+}
+
+/// Split one trailing `\r\n` or `\n` off `line`.
+fn split_eol(line: &str) -> (&str, &str) {
+    let body = line
+        .strip_suffix("\r\n")
+        .or_else(|| line.strip_suffix('\n'))
+        .unwrap_or(line);
+    line.split_at(body.len())
+}
+
+#[cfg(test)]
+mod tests;

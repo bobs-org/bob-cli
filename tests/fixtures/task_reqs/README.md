@@ -51,7 +51,9 @@ change edits the contract and this fixture together.
   `<owner_key>/req/<path>~<8 hex>`.
 - `expect.row_keys[]` (optional, with `owner_key`): `line` (1-based),
   `key_text` (the semantic req text, `task_reqs::req_key_text`: the node
-  `text` without a canonical note-stamp lead), and the exact `key`
+  `text` without a valid req birth minute and then a canonical note-stamp
+  lead; the field cases live in `tests/fixtures/req_instants/`), and the
+  exact `key`
   (`<owner_key>/req/<path>~<first 8 hex of sha256(key_text)>`). bob-cli also
   round-trips each keyed req close card → carry with that key and checks
   that a one-minute owner edit still refuses as `req_close_stale`.

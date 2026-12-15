@@ -47,8 +47,10 @@ rollover and on agent runs. Capture and plugin tests cover it.
 
 `owner` cases pin how a note line in `doc` finds its task: `expect` is the
 0-based owning task line, or `null`. A note under a requirement belongs to
-the requirement's task; a note in a `^prj` note's `## Notes` belongs to the
-`^prj` line; a note under a nested task belongs to that task. Only the
+the requirement's task, even when the requirement carries its own birth
+minute (`NS37`): the gate still reads the task's `created_at`. A note in a
+`^prj` note's `## Notes` belongs to the `^prj` line; a note under a nested
+task belongs to that task. Only the
 plugins resolve an owner from a note's line (the `o` / `O` note scaffold),
 so only they run these cases; capture names its owner by the block ID or
 task ref it targets.

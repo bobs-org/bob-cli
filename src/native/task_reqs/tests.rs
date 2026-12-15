@@ -344,6 +344,62 @@ fn req_key_text_peels_only_a_canonical_note_lead() {
     );
 }
 
+#[test]
+fn req_key_text_peels_a_valid_birth_minute_then_the_note_lead() {
+    for (text, expected) in [
+        ("Added later [created_at:: 2026-12-15T12:24]", "Added later"),
+        (
+            "*2026-12-15 12:20* — Handles CRLF [created_at:: 2026-12-15T12:24]",
+            "Handles CRLF",
+        ),
+        // An invalid field is what the line says.
+        (
+            "Malformed [created_at:: 2026-12-15 12:24]",
+            "Malformed [created_at:: 2026-12-15 12:24]",
+        ),
+        (
+            "Mid [created_at:: 2026-12-15T12:24] text",
+            "Mid [created_at:: 2026-12-15T12:24] text",
+        ),
+    ] {
+        assert_eq!(req_key_text(text), expected, "{text}");
+    }
+    // Adding a valid birth minute never re-keys a row, so a close card
+    // read before a writer stamped the req still names it.
+    assert_eq!(
+        req_row_key("o", &[2], "Added later [created_at:: 2026-12-15T12:24]"),
+        req_row_key("o", &[2], "Added later"),
+    );
+}
+
+#[test]
+fn forest_nodes_carry_only_a_valid_birth_minute() {
+    let settings = settings();
+    let contents = "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner\n\
+\t- [ ] Born with the task\n\
+\t- [ ] Added later [created_at:: 2026-12-15T12:24] ^later\n\
+\t- [ ] Malformed [created_at:: soon]\n";
+    let forest = note_req_forest(contents, &settings);
+    let minutes: Vec<Option<String>> = forest
+        .iter()
+        .map(|node| {
+            node.created_at
+                .map(crate::native::task_fields::format_local_minute)
+        })
+        .collect();
+    assert_eq!(
+        minutes,
+        vec![None, Some("2026-12-15T12:24".to_string()), None],
+    );
+    // The node text keeps the field; only the semantic text peels it.
+    assert_eq!(
+        forest[1].text,
+        "Added later [created_at:: 2026-12-15T12:24]"
+    );
+    assert_eq!(forest[1].anchor.as_deref(), Some("later"));
+    assert_eq!(req_key_text(&forest[1].text), "Added later");
+}
+
 fn strip_req_heads(contents: &str, settings: &NoteTaskSettings) -> String {
     contents
         .split_inclusive('\n')

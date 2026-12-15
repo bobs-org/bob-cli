@@ -253,6 +253,59 @@ valid companion looks. `scheduled` never gets a minute.
 An invalid companion never folds. It stays a repair pill (see below),
 and its partner shows the plain day.
 
+## Requirement marks
+
+A requirement's [birth minute](task-instants.md#requirements), the one
+trailing `[created_at:: YYYY-MM-DDTHH:MM]` a req carries when it was added
+after its task's creation session, renders as an exact sibling of the
+task's own `+` mark. Today is `2026-12-15`:
+
+```text
+- [ ] #task Ship the exporter  + Dec 12
+	◇ Handles supported inputs                 ← born with the task: no mark
+	◇ Handles CRLF  + yesterday               ← [created_at:: 2026-12-14T09:05]
+	◇ Preserves the BOM  + 12:24              ← [created_at:: 2026-12-15T12:24]
+```
+
+- **Anatomy.** The same `span.bob-date-mark` as the task's created mark:
+  the plus glyph, interface text, `tabular-nums`, the quiet `created`
+  tone, and the hover capsule. It carries `data-field="created"`,
+  `data-subject="req"`, `data-date`, and `data-time`. The field never
+  folds into a partner: a req has no `created` date, so the mark replaces
+  the field itself.
+- **Label.** The [label grammar](#label-grammar) with the
+  [Minutes](#minutes) rule: `+ 12:24` on the day the req was added, then
+  `+ yesterday`, then `+ Dec 12`. It relabels at midnight with the
+  existing [rollover](#rollover-and-toggle), keeping `data-time`.
+- **Tooltip.** Line 1 is `Added {short date} at HH:MM · {relative}`, for
+  example `Added Tue, Dec 15 at 12:24 · today`. The verb is _Added_,
+  distinct from the task's _Created_. Line 2 appears when the owner task's
+  `created_at` is valid and earlier than the req's minute: `{lead} after
+  the task`, with the [lead-time](#minutes) units, for example
+  `12m after the task`. The tooltip never contains `::`, and it is the
+  accessible name, with the same keyboard and touch inspection as a
+  minute mark.
+- **Resting ink.** The mark follows the row's `[data-bob-req-state]`, so it
+  quiets with met, moot, excluded, and dropped rows like the req's text.
+  It is never struck through.
+- **Always shown.** A req mark is never hidden because its label matches
+  its owner's or its parent's mark: presence is the signal.
+- **Reveal and copy.** Moving the caret onto the mark reveals the raw
+  field, and copying is byte-exact. The "Toggle task date marks" command
+  governs req marks too. Source mode, and a vault without bob-ledger-tools,
+  show a plain Dataview field.
+- **Validity.** Only a [valid](task-instants.md#requirement-validity) req
+  field renders. An invalid one (malformed, duplicated, misplaced, or
+  beside `created` or `closed_at`) stays a raw pill with the
+  [repair flag](#repair-flag).
+- **Surfaces.** Live Preview reads the exact source line. Reading view
+  reads the row's own source line through section info, with the same
+  carrier pattern as [task companions](#rendered-views).
+
+No Bob writer emits a req field before bob-ledger-tools renders it. A host
+that does not run that renderer shows a req field as a raw Dataview pill
+with the repair flag.
+
 ## Repair flag
 
 While marks are on, any leftover
@@ -276,7 +329,9 @@ own line, because the cursor in one piece of a pair shows the other
 piece as an ordinary Dataview pill (see [Minutes](#minutes)). The
 pieces of a folding pair are never flagged. Every invalid companion,
 and every key the attribute does not name, keeps the flag (DN10–DN17).
-A line with no folding companion has no attribute.
+A line with no folding companion has no attribute. A valid
+[requirement birth minute](#requirement-marks) renders as a req mark and is
+never flagged; an invalid one keeps the flag.
 
 ## Recurrence (not a date)
 
