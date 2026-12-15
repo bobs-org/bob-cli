@@ -2,6 +2,42 @@
 
 All notable changes to Bob are documented here.
 
+## [0.9.1](https://github.com/bobs-org/bob-cli/compare/v0.9.0...v0.9.1) - 2026-12-15
+
+### Added
+
+- *(agents)* add the agent note species and bob agents list/show/update
+- *(tasks)* lint, tidy, and report task birth and close minutes
+- *(prose)* align an album's sections with its note's headings
+- *(tasks)* add the task-instants contract, shared vectors, and Rust readers
+- *(query)* type minute datetimes like Dataview in native DQL
+- *(prose)* plan album alignment against the post's headings
+- *(gkeep)* copy Keep pictures into img/ and embed them in pulled tasks
+- *(prose)* print reading copies from kept snapshots
+- *(prose)* compare versions and recover unread copies from git
+- *(prose)* keep a prose note's text with `bob prose snapshot`
+- *(records)* keep a prose album's draft whole on typed writes
+- *(prose)* add verified snapshot history
+- *(albums)* put a prose album's pages in story order
+- *(highlights)* print prose notes with PROSE masthead and real footnotes
+- *(props)* add prose settings contract with prose-aware parents
+- *(prose)* show the beats an album feeds a note
+- *(albums)* bind a prose album with prose.set
+- *(albums)* bind an album to the post it feeds
+- *(capture)* stamp notes added to existing tasks
+- *(records)* update several records in one guarded envelope
+
+### Fixed
+
+- *(ref)* make primary-match order a total order
+- *(split)* keep inline fields out of a split task's title, ID, and alias
+- *(prose)* file one reading task per version and speed up the preview
+- *(prose)* archive before `bob ref create` prints in a symlinked vault
+- *(freshness)* finish a note before the review walk moves on
+- *(prose)* settle prose snapshots and record them in memory
+- *(prose)* name the prose.set op when a note has no album
+- *(books)* drop the note stamp when a requirement becomes a task
+
 ## [0.9.0](https://github.com/bobs-org/bob-cli/compare/v0.8.0...v0.9.0) - 2026-12-14
 
 ### Added
