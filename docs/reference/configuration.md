@@ -97,18 +97,18 @@ See [priority and schedule rolls](../plan.md#config) and
 
 | Key | Type and allowed value | Default | Effect |
 | --- | --- | --- | --- |
-| `capture.max_saved_templates` | Integer, 0–36 | `36` | Maximum saved `%t` template definitions; `0` disables saving. |
+| `capture.max_saved_templates` | Integer, 0–36 | `36` | Maximum saved `%t` templates; `0` disables saving. |
 | `capture.clipboard_history` | `auto`, `alfred`, `clipy`, `command`, or `off` | `auto` | Provider for `%c<N>` (N ≥ 2): `auto` tries Alfred then Clipy on macOS; named managers are macOS-only; `command` uses `capture.clipboard_history_command`; `off` refuses counted reads while `%c` works. |
 | `capture.clipboard_history_command` | Non-empty list of non-empty strings | Unset | Argv for `command`; Bob appends count and expects newest-first JSON. |
 | `capture.type_leads` | Mapping: type name → one-line lead or `null` | Unset | Editor-only title text; trimmed, parser-validated, ≤64 chars ([typing tasks](../capture.md#typing-tasks-with-type)). |
 | `capture.type_accelerators` | Type → one ASCII letter from its name, or `null` | Unset | Key in `#`, `=`, and `x=` menus; duplicate letters and clock-tag prefixes warn and are skipped. |
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
 | `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys match; invalid entries warn and are skipped. |
-| `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in any configured scope. |
+| `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in configured scopes. |
 | `capture.tags` | List (below) | Built-in six | [`%o:` and Task Card Tags catalog](../capture.md#tags) |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
-An unresolved scope refuses capture; see [route scopes](../capture.md#route-scopes).
+Unresolved scopes refuse capture ([route scopes](../capture.md#route-scopes)).
 
 ```yaml
 capture:
