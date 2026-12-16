@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, and bob agents JSON.
+description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer and dispatch claims, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, the bob agents refuse warning row, and bob agents JSON.
 ---
 
 # Agent notes
@@ -341,9 +341,18 @@ command and writes nothing.
 | `declined` | `⊘ declined` |
 | `failed` | `✕ failed` |
 | `unknown` | `? unknown` |
-| `claimed`, `queued`, `held` | `◌ <state>` |
-| `needs_you` | `? asks you` |
+| `claimed`, `queued` | `◌ Queued` |
+| `held` | `◌ Held · <reason>`, or `◌ Held` without a `reason` |
+| `needs_you` | `? Needs you` |
 | `accepted`, `dropped` | `✓ accepted`, `⊘ dropped` |
+
+Only dispatch writes the reserved states and the sparse dispatch keys, so a
+manual bind's chip reads as the table's first rows. A dispatch `reason` also
+joins `failed`, `declined`, and `dropped` (`✕ Failed · launch failed`); the
+tooltip carries the whole reason. A `running` note with `observed_at` reads
+`● Running · 12m` while that sighting is at most 3 minutes old, then
+`◌ Checking · seen 4m ago`. Clicking a dispatch chip opens the view-only
+Agent Card.
 
 A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
 `evidence`), or a state the plugin does not know, shows a neutral

@@ -231,5 +231,5 @@ groups:
         summary: "Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git"
         order: 68
       - stem: agents
-        summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON"
+        summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer and dispatch claims, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, the `bob agents refuse` warning row, and `bob agents` JSON"
         order: 67
