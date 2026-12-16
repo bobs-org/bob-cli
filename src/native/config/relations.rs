@@ -401,6 +401,13 @@ fn parse_effect_labels(
             }
         };
         let key = relation_label_key(&name);
+        if matches!(key.as_str(), "recurred from" | "recurred to") {
+            warnings.push(format!(
+                "invalid relations.{field} entry {} in {path}: {name:?} is reserved for recurring task chains; skipping",
+                index + 1
+            ));
+            continue;
+        }
         if let Some(previous) = seen.get(&key) {
             if *previous != dependents {
                 warnings.push(format!(

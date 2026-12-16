@@ -473,6 +473,8 @@ stored). Named pairs the participle rule cannot produce:
 | Stored label | Shown on LINKED FROM |
 | --- | --- |
 | `merged into` | `merged from` |
+| `recurred from` | `recurred to` |
+| `recurred to` | `recurred from` |
 | `duplicate of` | `duplicated by` |
 | `follow-up of` | `followed up by` |
 | `split from` | `split into` |
