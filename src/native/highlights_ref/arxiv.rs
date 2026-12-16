@@ -454,16 +454,8 @@ mod tests {
 
     #[test]
     fn arxiv_fetch_metadata_degrades_with_a_warning() {
-        let dir = std::env::temp_dir().join(format!(
-            "bob-arxiv-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
-        fs::create_dir_all(&dir).expect("create arxiv test dir");
-        let missing = dir.join("no-such-curl-binary");
+        let dir = tempfile::tempdir().expect("create arxiv test dir");
+        let missing = dir.path().join("no-such-curl-binary");
         // Thread-local override: parallel tests never observe it.
         let _guard = crate::native::env::TestEnvGuard::set(&[(
             super::super::fetch::ENV_CURL_OVERRIDE,
@@ -471,13 +463,12 @@ mod tests {
         )]);
         let paper = ArxivPaper::parse("https://arxiv.org/abs/1706.03762")
             .expect("parse paper");
-        let (metadata, warning) = fetch_metadata(&paper, &dir, None);
+        let (metadata, warning) = fetch_metadata(&paper, dir.path(), None);
         assert_eq!(metadata, None);
         let warning = warning.expect("a warning accompanies the fallback");
         assert!(
             warning.contains("1706.03762"),
             "unexpected warning: {warning}"
         );
-        fs::remove_dir_all(&dir).ok();
     }
 }

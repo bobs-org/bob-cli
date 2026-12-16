@@ -289,7 +289,7 @@ fn help_names_docs_and_exit_codes() {
 
 #[test]
 fn completion_includes_worked() {
-    let output = bob_command()
+    let output = bob_completion_command()
         .args([
             "__complete",
             "zsh",
@@ -551,7 +551,7 @@ fn span_human_warns_about_open_past_rows() {
 
 #[test]
 fn completion_includes_gaps_and_coverage() {
-    let output = bob_command()
+    let output = bob_completion_command()
         .args([
             "__complete",
             "zsh",

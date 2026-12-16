@@ -742,14 +742,8 @@ mod tests {
 
     #[test]
     fn from_recorded_enriches_family_readings_newest_first() {
-        let root = std::env::temp_dir().join(format!(
-            "bob-duplicate-{}-{}-family",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
+        let temp = tempfile::tempdir().expect("create duplicate family dir");
+        let root = temp.path().to_path_buf();
         std::fs::create_dir_all(root.join("ref/papers")).expect("ref dir");
         for (rel, earlier) in [
             ("ref/papers/enriched.md", String::new()),

@@ -2346,10 +2346,10 @@ mod tests {
 
     #[test]
     fn archive_path_suffixes_same_day_collisions() {
-        let root = std::env::temp_dir()
-            .join(format!("bob-overwrite-archive-{}", std::process::id()));
+        let temp = tempfile::tempdir().expect("create overwrite archive dir");
+        let root = temp.path();
         let config = Config {
-            bob_dir: root.clone(),
+            bob_dir: root.to_path_buf(),
             ref_dir: root.join("ref"),
             lib_dir: root.join("lib"),
             xlib_dir: root.join("xlib"),
@@ -2361,7 +2361,6 @@ mod tests {
             allocate_archive_path(&config, "papers", "paper", "2026-10-25"),
             "ref_history/papers/paper__2026-10-25_2.md"
         );
-        let _ = fs::remove_dir_all(root);
     }
 
     #[test]

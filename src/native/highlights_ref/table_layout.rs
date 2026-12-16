@@ -167,7 +167,7 @@ pub(crate) fn emit_outcome(outcome: &ReportOutcome, styler: &Styler) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, fs, process::Command};
+    use std::{fs, process::Command};
 
     const TWELVE: &str =
         "one two three four five six seven eight nine ten eleven twelve";
@@ -175,24 +175,15 @@ mod tests {
         "one two three four five six seven eight nine ten eleven";
 
     struct TempDir {
+        _dir: tempfile::TempDir,
         path: std::path::PathBuf,
     }
 
     impl TempDir {
-        fn new(name: &str) -> Self {
-            let path = env::temp_dir().join(format!(
-                "bob-cli-table-layout-{name}-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create temp directory");
-            Self { path }
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+        fn new(_name: &str) -> Self {
+            let dir = tempfile::tempdir().expect("create temp directory");
+            let path = dir.path().to_path_buf();
+            Self { _dir: dir, path }
         }
     }
 

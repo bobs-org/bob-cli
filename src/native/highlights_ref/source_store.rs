@@ -1491,17 +1491,11 @@ mod tests {
     }
 
     fn temp_bob_dir(case: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "bob-source-store-{case}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_nanos())
-                .unwrap_or(0),
-        ));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).expect("temp dir");
-        root
+        tempfile::Builder::new()
+            .prefix(&format!("bob-source-store-{case}-"))
+            .tempdir()
+            .expect("temp dir")
+            .keep()
     }
 
     #[test]

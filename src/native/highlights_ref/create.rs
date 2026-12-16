@@ -7898,24 +7898,15 @@ mod tests {
     use super::*;
 
     struct TempDir {
+        _dir: tempfile::TempDir,
         path: PathBuf,
     }
 
     impl TempDir {
-        fn new(name: &str) -> Self {
-            let path = env::temp_dir().join(format!(
-                "bob-cli-highlights-create-{name}-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create temp directory");
-            Self { path }
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+        fn new(_name: &str) -> Self {
+            let dir = tempfile::tempdir().expect("create temp directory");
+            let path = dir.path().to_path_buf();
+            Self { _dir: dir, path }
         }
     }
 

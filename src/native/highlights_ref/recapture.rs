@@ -1700,14 +1700,11 @@ mod tests {
     use std::path::PathBuf;
 
     fn unique_root(case: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "bob-recapture-{}-{}-{case}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
+        let root = tempfile::Builder::new()
+            .prefix(&format!("bob-recapture-{case}-"))
+            .tempdir()
+            .expect("create recapture test dir")
+            .keep();
         std::fs::create_dir_all(root.join("ref/papers")).expect("ref dir");
         std::fs::create_dir_all(root.join("ref/blogs")).expect("ref dir");
         std::fs::create_dir_all(root.join("lib/papers")).expect("lib dir");

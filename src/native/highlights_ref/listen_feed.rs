@@ -305,36 +305,17 @@ fn compact_error(error: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        ffi::OsStr,
-        fs,
-        path::{Path, PathBuf},
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::{ffi::OsStr, fs, path::Path};
 
-    static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
-
-    struct TempDir(PathBuf);
+    struct TempDir(tempfile::TempDir);
 
     impl TempDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "bob-listen-feed-{}-{}",
-                std::process::id(),
-                TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).expect("create test temp dir");
-            Self(path)
+            Self(tempfile::tempdir().expect("create test temp dir"))
         }
 
         fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            self.0.path()
         }
     }
 

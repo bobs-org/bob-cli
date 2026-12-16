@@ -606,10 +606,8 @@ mod tests {
             eprintln!("skipping figure conversion: pandoc is required");
             return;
         }
-        let dir = std::env::temp_dir()
-            .join(format!("bob-web-source-figure-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).expect("create test dir");
-        let source = dir.join("source.html");
+        let dir = tempfile::tempdir().expect("create test dir");
+        let source = dir.path().join("source.html");
         fs::write(
             &source,
             "<p>Intro.</p>\n<figure><pre><code>let x = 1;</code></pre>\n\
@@ -619,7 +617,6 @@ mod tests {
         )
         .expect("write source view");
         let converted = convert_source_view(&source);
-        let _ = fs::remove_dir_all(&dir);
         let markdown =
             String::from_utf8(converted.expect("convert")).expect("utf-8");
         assert!(!markdown.contains("<figure"), "{markdown}");

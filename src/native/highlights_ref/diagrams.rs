@@ -1280,7 +1280,7 @@ pub(crate) fn write_sized_pdf(path: &Path, width_pt: f64, height_pt: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{env, ffi::OsStr, process::Command};
+    use std::{ffi::OsStr, process::Command};
 
     use crate::native::env::TestEnvGuard;
     use crate::native::highlights_ref::create::pandoc_command;
@@ -1289,24 +1289,15 @@ mod tests {
     const SEQUENCE: &str = "sequenceDiagram\n  A->>B: hi\n";
 
     struct TempDir {
+        _dir: tempfile::TempDir,
         path: PathBuf,
     }
 
     impl TempDir {
-        fn new(name: &str) -> Self {
-            let path = env::temp_dir().join(format!(
-                "bob-cli-diagrams-{name}-{}",
-                std::process::id()
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create temp directory");
-            Self { path }
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.path);
+        fn new(_name: &str) -> Self {
+            let dir = tempfile::tempdir().expect("create temp directory");
+            let path = dir.path().to_path_buf();
+            Self { _dir: dir, path }
         }
     }
 

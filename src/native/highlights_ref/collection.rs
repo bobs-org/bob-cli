@@ -2514,14 +2514,8 @@ mod tests {
 
     #[test]
     fn collection_attach_uses_the_newest_reading_in_an_exact_family() {
-        let root = std::env::temp_dir().join(format!(
-            "bob-collection-newest-attach-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos(),
-        ));
+        let temp = tempfile::tempdir().expect("create collection test dir");
+        let root = temp.path().to_path_buf();
         std::fs::create_dir_all(root.join("ref/blogs")).expect("ref directory");
         let first = "https://example.com/series-part-1";
         let second = "https://example.com/series-part-2";

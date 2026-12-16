@@ -478,16 +478,11 @@ mod tests {
     use super::*;
 
     fn test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "bob-sources-test-{}-{}-{name}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or(0),
-        ));
-        fs::create_dir_all(&dir).expect("create sources test dir");
-        dir
+        tempfile::Builder::new()
+            .prefix(&format!("bob-sources-test-{name}-"))
+            .tempdir()
+            .expect("create sources test dir")
+            .keep()
     }
 
     fn test_config(root: &Path) -> Config {

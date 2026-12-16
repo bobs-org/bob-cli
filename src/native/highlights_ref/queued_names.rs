@@ -96,7 +96,7 @@ fn lock_waiting(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     fn config(root: &Path) -> Config {
         Config {
@@ -109,8 +109,8 @@ mod tests {
 
     #[test]
     fn one_stem_is_named_by_one_print_at_a_time() {
-        let scratch: PathBuf = std::env::temp_dir()
-            .join(format!("bob-cli-names-lock-{}", std::process::id()));
+        let temp = tempfile::tempdir().expect("create names lock dir");
+        let scratch = temp.path();
         let vault = scratch.join("vault");
         let state = scratch.join("state");
         fs::create_dir_all(&vault).unwrap();
@@ -135,6 +135,5 @@ mod tests {
         // land a few microseconds after `drop`. Wait briefly, never forever.
         lock_waiting(&config, "post_261213", Duration::from_secs(5))
             .expect("free again once the first print installs");
-        let _ = fs::remove_dir_all(&scratch);
     }
 }

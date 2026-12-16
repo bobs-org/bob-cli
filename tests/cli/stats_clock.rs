@@ -343,7 +343,7 @@ fn aliases_are_hidden_and_select_the_same_report() {
 
 #[test]
 fn completion_lists_only_canonical_clock_values_with_descriptions() {
-    let output = bob_command()
+    let output = bob_completion_command()
         .args([
             "__complete",
             "zsh",
@@ -371,7 +371,7 @@ fn completion_lists_only_canonical_clock_values_with_descriptions() {
         assert!(!text.contains(hidden), "alias {hidden} leaked:\n{text}");
     }
 
-    let show = bob_command()
+    let show = bob_completion_command()
         .args([
             "__complete",
             "zsh",

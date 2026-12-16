@@ -4,7 +4,6 @@ use super::*;
 use std::{
     fs,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 fn string_value(value: &str) -> MarkerValue {
@@ -37,16 +36,11 @@ fn test_config_for_bob_dir(bob_dir: PathBuf) -> Config {
 }
 
 fn temp_bob_dir(name: &str) -> PathBuf {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("system clock before epoch")
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "bob-cli-highlights-ref-{name}-{}-{nonce}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&path).expect("create temp bob dir");
-    path
+    tempfile::Builder::new()
+        .prefix(&format!("bob-cli-highlights-ref-{name}-"))
+        .tempdir()
+        .expect("create temp bob dir")
+        .keep()
 }
 
 fn write_test_file(path: &Path, contents: &str) {

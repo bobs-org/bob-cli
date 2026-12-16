@@ -1275,7 +1275,7 @@ fn freshness_seed_stays_callable_but_hidden_from_help_and_completion() {
         .expect("run hidden seed help");
     assert_success(&seed_help);
 
-    let complete = bob_command()
+    let complete = bob_completion_command()
         .args([
             "__complete",
             "zsh",

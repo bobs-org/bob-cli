@@ -519,12 +519,11 @@ pub(crate) fn plan_structural_changes_with_override(
         } else {
             None
         };
-        // Took override: other occurrences of the selected identity never
-        // fall back to the ordinary destination. They strike in place when
-        // dedicated, or stay via the prose rule below.
-        if took_error.is_none()
-            && let Some(selected) = &took_identity
-        {
+        // Took override: the selected identity never falls back to the
+        // ordinary destination, including on validation failure. Other
+        // occurrences strike in place when dedicated, or stay via the
+        // prose rule below.
+        if let Some(selected) = &took_identity {
             let holds_selected = bullet.links.iter().any(|link| {
                 resolved.get(&link.reference).is_some_and(|reference| {
                     reference.path.clone() == selected.0

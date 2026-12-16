@@ -1383,7 +1383,7 @@ fn completion_offers_update_stems_and_input_files() {
     let temp = TempDir::new("album-update-complete");
     let vault = fixture(&temp);
 
-    let members = bob_command()
+    let members = bob_completion_command()
         .args([
             "__complete",
             "zsh",
@@ -1406,7 +1406,7 @@ fn completion_offers_update_stems_and_input_files() {
         .collect();
     assert!(names.contains(&"update"), "members: {names:?}");
 
-    let stems = bob_command()
+    let stems = bob_completion_command()
         .args([
             "__complete",
             "zsh",

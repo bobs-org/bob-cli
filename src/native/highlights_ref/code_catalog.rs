@@ -276,43 +276,29 @@ pub(crate) fn build(report_path: &Path, rendered_pdf: &Path) -> CatalogOutcome {
 mod tests {
     use super::*;
     use lopdf::{dictionary, Object, Stream};
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::path::Path;
 
-    static NEXT_TEMP: AtomicUsize = AtomicUsize::new(0);
-
-    struct TempDir(PathBuf);
+    struct TempDir(tempfile::TempDir);
 
     impl TempDir {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "bob-code-catalog-{}-{}",
-                std::process::id(),
-                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = fs::remove_dir_all(&path);
-            fs::create_dir_all(&path).expect("create temporary directory");
-            Self(path)
+            Self(tempfile::tempdir().expect("create temporary directory"))
         }
-    }
 
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+        fn path(&self) -> &Path {
+            self.0.path()
         }
     }
 
     #[test]
     fn build_reports_missing_and_invalid_inputs() {
         let temp = TempDir::new();
-        let pdf = temp.0.join("render.pdf");
+        let pdf = temp.path().join("render.pdf");
         assert_eq!(
-            build(&temp.0.join("missing.json"), &pdf),
+            build(&temp.path().join("missing.json"), &pdf),
             CatalogOutcome::Missing
         );
-        let report = temp.0.join("report.json");
+        let report = temp.path().join("report.json");
         fs::write(&report, "{broken").expect("write report");
         assert!(matches!(build(&report, &pdf), CatalogOutcome::Invalid(_)));
         fs::write(&report, r#"{"version":2,"blocks":[]}"#)
@@ -323,8 +309,8 @@ mod tests {
     #[test]
     fn build_keeps_report_records_without_matching_destinations() {
         let temp = TempDir::new();
-        let report = temp.0.join("report.json");
-        let pdf = temp.0.join("render.pdf");
+        let report = temp.path().join("report.json");
+        let pdf = temp.path().join("render.pdf");
         // A one-page PDF without names exercises records with no matching
         // anchors; real destinations are covered by render tests.
         let mut document = Document::with_version("1.4");

@@ -596,12 +596,10 @@ mod tests {
         assert!(first_dependent.is_blocked);
         let first_urgency = first_dependent.urgency;
 
-        std::fs::write(&prerequisite, "- [x] prerequisite 🆔 base\n").unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&prerequisite)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(old_mtime))
+        // Size must change: restoring the old mtime at the same byte length
+        // leaves only ctime, which on this host ticks in 4 ms and can miss
+        // an in-process rewrite.
+        std::fs::write(&prerequisite, "- [x] prerequisite 🆔 base\n\n")
             .unwrap();
         let second_now = NaiveDate::from_ymd_opt(2026, 7, 20)
             .unwrap()

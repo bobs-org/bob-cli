@@ -1034,9 +1034,6 @@ fn quoted_placeholder(template: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static SCRATCH_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
     fn test_command(template: &str) -> ListenCommand {
         ListenCommand {
@@ -1054,13 +1051,11 @@ mod tests {
     }
 
     fn scratch_dir(name: &str) -> PathBuf {
-        let nonce = SCRATCH_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "bob-cli-listen-test-{name}-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).expect("create listen test scratch dir");
-        dir
+        tempfile::Builder::new()
+            .prefix(&format!("bob-cli-listen-test-{name}-"))
+            .tempdir()
+            .expect("create listen test scratch dir")
+            .keep()
     }
 
     fn write_executable(dir: &Path, name: &str, body: &str) -> PathBuf {

@@ -569,7 +569,7 @@ fn help_completion_and_catalog_expose_snooze_commands() {
     assert!(stdout(&list_help).contains("--bob-dir"));
     assert!(stdout(&list_help).contains("--format"));
 
-    let completion = bob_command()
+    let completion = bob_completion_command()
         .args([
             "__complete",
             "zsh",

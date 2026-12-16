@@ -244,7 +244,7 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
     };
 
     let lines = task_status_hooks::logical_lines(day.contents);
-    let line_refs = lines.iter().copied().collect::<Vec<_>>();
+    let line_refs = lines.to_vec();
     let section = pomodoro::pomodoros_section_range(&line_refs)
         .ok_or(TookRefusal::NoPlaceholderLink)?;
     let model = task_status_hooks::scan_pomodoros(&line_refs, section);
@@ -272,12 +272,12 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
         &mut resolver,
         input.plan.reading_theme(),
         input.plan.default_type(),
-        &source_relative,
+        source_relative,
         line,
     )
     .map(|key| input.catalog.display_name(&key, &key));
     let clock =
-        pomodoro_homes::effective_clock(&mut resolver, &source_relative, line);
+        pomodoro_homes::effective_clock(&mut resolver, source_relative, line);
 
     Ok(TookEligible {
         identity: TookIdentity {
