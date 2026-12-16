@@ -3,7 +3,8 @@
 //! Preflight validates the whole stack against pre-stack history, then each
 //! member resolves its target, writes the canonical window, closes the
 //! explicit entry at its own clock, and files the completed block
-//! chronologically.
+//! chronologically. A side-effect-free single-member planner, a pure trim
+//! transform, and chronological block insertion are shared with Took assemble.
 
 use std::{collections::HashSet, path::Path};
 
@@ -1310,6 +1311,71 @@ pub(super) fn preflight_overlaps(
     Ok(trims)
 }
 
+/// Side-effect-free window, pin, and trim plan for one already-parsed past
+/// member. Assemble (`capture/took.rs`) applies trims, retires the source,
+/// then files the completed block; offer previews call this without writes.
+#[cfg_attr(not(test), allow(dead_code))] // capture/took.rs assemble
+#[derive(Debug, Clone)]
+pub(super) struct MemberPlacement {
+    pub(super) window: MemberWindow,
+    pub(super) pin: Option<super::pomodoro_timeline::Pin>,
+    pub(super) trims: Vec<TrimPlan>,
+    pub(super) preflight: PastPreflight,
+}
+
+/// Plan one parsed member against the staged day and windows already
+/// recorded in this capture. Uses existing stack metadata and the same
+/// preflight plus overlap path as ordinary `x=`.
+#[cfg_attr(not(test), allow(dead_code))] // capture/took.rs assemble
+pub(super) fn plan_member(
+    spec: &PomodoroPastSpec,
+    staged_day: &str,
+    today: NaiveDate,
+    now: NaiveDateTime,
+    recorded_windows: &[(i64, i64)],
+) -> Result<MemberPlacement, CaptureError> {
+    let specs = [spec.clone()];
+    let preflight = if spec.segment.is_some() {
+        compute_pinned_preflight(&specs, now, today, staged_day)?
+    } else {
+        compute_preflight(&specs, now, today)?
+    };
+    let pin = preflight.pin.clone();
+    let trims = preflight_overlaps(
+        &preflight,
+        staged_day,
+        &specs,
+        pin.as_ref(),
+        recorded_windows,
+    )?;
+    let window = preflight.members.first().cloned().ok_or_else(|| {
+        CaptureError::io("record stack invariant failed: empty preflight")
+    })?;
+    Ok(MemberPlacement {
+        window,
+        pin,
+        trims,
+        preflight,
+    })
+}
+
+/// Apply whole-stack headline trims as a pure text transform. Line numbers
+/// stay stable because only span text on existing headlines changes.
+pub(super) fn apply_trim_plans(contents: &str, trims: &[TrimPlan]) -> String {
+    if trims.is_empty() {
+        return contents.to_string();
+    }
+    let mut lines: Vec<String> =
+        contents.lines().map(|s| s.to_string()).collect();
+    for trim in trims {
+        let idx = trim.line.saturating_sub(1);
+        if idx < lines.len() {
+            lines[idx] = trim.new_headline.clone();
+        }
+    }
+    join_ledger_lines(&lines, contents)
+}
+
 /// Stage whole-stack trims on the planner before any member records.
 /// Rewrites only the headline spans; the line count never changes, so the
 /// whole batch rolls back on any later failure.
@@ -1322,25 +1388,7 @@ pub(super) fn stage_trim_plans(
         return Ok(());
     }
     let staged = planner.read_existing(day_file)?;
-    let mut lines: Vec<String> =
-        staged.lines().map(|s| s.to_string()).collect();
-    let had_final = staged.ends_with('\n');
-    for trim in trims {
-        let idx = trim.line.saturating_sub(1);
-        if idx < lines.len() {
-            lines[idx] = trim.new_headline.clone();
-        }
-    }
-    let ending = if staged.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let mut rebuilt = lines.join(ending);
-    if had_final {
-        rebuilt.push_str(ending);
-    }
-    planner.stage(day_file, rebuilt)?;
+    planner.stage(day_file, apply_trim_plans(&staged, trims))?;
     Ok(())
 }
 
@@ -1589,6 +1637,56 @@ fn close_selection_from_spec(
     )
 }
 
+fn join_ledger_lines(lines: &[String], contents: &str) -> String {
+    let ending = if contents.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+    let mut text = lines.join(ending);
+    if contents.ends_with('\n') {
+        text.push_str(ending);
+    }
+    text
+}
+
+/// Insert a completed block that is not already in `remaining_ledger`.
+/// Returns the filed day text and the 0-based headline index.
+///
+/// Took assemble (`capture/took.rs`) files the retired FreshRow here after
+/// trims; ordinary `x=` drains the closed source then calls this.
+pub(super) fn file_completed_block(
+    remaining_ledger: &str,
+    block: &str,
+    start_min: i64,
+) -> Result<(String, usize), CaptureError> {
+    let remaining_refs: Vec<&str> = remaining_ledger.lines().collect();
+    pomodoro::pomodoros_section_range(&remaining_refs).ok_or_else(|| {
+        CaptureError::io("Bob daily note has no Pomodoros section")
+    })?;
+    let block_lines: Vec<String> =
+        block.lines().map(|s| s.to_string()).collect();
+    if block_lines.is_empty() {
+        return Err(CaptureError::io("recorded Pomodoro block is empty"));
+    }
+    let remaining: Vec<String> =
+        remaining_refs.iter().map(|s| (*s).to_string()).collect();
+    let insert_at = match ledger_place::closed_insert_at(
+        remaining_ledger,
+        start_min as i32,
+    ) {
+        LedgerInsert::Before(index) => index.min(remaining.len()),
+        LedgerInsert::After(index) => (index + 1).min(remaining.len()),
+    };
+    let mut filed = remaining;
+    let mut idx = insert_at;
+    for line in &block_lines {
+        filed.insert(idx, line.clone());
+        idx += 1;
+    }
+    Ok((join_ledger_lines(&filed, remaining_ledger), insert_at))
+}
+
 /// File a completed block chronologically on the remaining ledger.
 ///
 /// When `old_next_0based` names a post-day line outside the moved block
@@ -1622,47 +1720,15 @@ fn file_recorded_block(
     let mut remaining: Vec<String> =
         lines.iter().map(|s| s.to_string()).collect();
     remaining.drain(block_range.clone());
-    let ending = if post_day.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
-    };
-    let had_final = post_day.ends_with('\n');
-    let mut remaining_text = remaining.join(ending);
-    if had_final {
-        remaining_text.push_str(ending);
-    }
-    // Insertion point on the remaining ledger.
-    let at =
-        ledger_place::closed_insert_at(&remaining_text, new_start_min as i32);
-    // Map to 0-based insertion index in `remaining` (without trailing
-    // newline split artifact).
-    let insert_at: usize = match at {
-        LedgerInsert::Before(index) => {
-            // `closed_insert_at` reports headline indices in the remaining
-            // text. Clamp to the remaining line count.
-            index.min(remaining.len())
-        }
-        LedgerInsert::After(index) => (index + 1).min(remaining.len()),
-    };
-    let mut filed = remaining.clone();
-    // Insert block lines preserving exact bytes.
-    let mut idx = insert_at;
-    for line in &block_lines {
-        filed.insert(idx, line.clone());
-        idx += 1;
-    }
-    let mut filed_text = filed.join(ending);
-    if had_final {
-        filed_text.push_str(ending);
-    }
-    // New headline index and source-slot index (continuation stays where
-    // the closed block was).
-    let new_headline = insert_at;
+    let remaining_text = join_ledger_lines(&remaining, post_day);
+    let block_text = block_lines.join("\n");
+    let (filed_text, new_headline) =
+        file_completed_block(&remaining_text, &block_text, new_start_min)?;
     // Source slot after removal: the closed block's old position now
     // holds what followed it (the continuation when carry, else the
     // next block). Report it for block tracking.
-    let source_slot = block_range.start.min(filed.len().saturating_sub(1));
+    let filed_len = remaining.len() + block_lines.len();
+    let source_slot = block_range.start.min(filed_len.saturating_sub(1));
     // Remap a continuation line outside the moved block through the same
     // drain-then-insert so the caller keeps explicit identity without a
     // by-name search. A line inside the moved block has no survivor.
@@ -1675,12 +1741,12 @@ fn file_recorded_block(
         } else {
             old
         };
-        let shifted = if remaining_idx >= insert_at {
+        let shifted = if remaining_idx >= new_headline {
             remaining_idx.saturating_add(block_lines.len())
         } else {
             remaining_idx
         };
-        (shifted < filed.len()).then_some(shifted)
+        (shifted < filed_len).then_some(shifted)
     });
     Ok((filed_text, new_headline, source_slot, new_next_0based))
 }
@@ -2331,4 +2397,278 @@ pub(super) fn record_one_member(
         req_owners: successors.req_owners,
         req_closing: successors.req_closing,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::pomodoro_timeline::{Edge, SegmentKind};
+    use super::*;
+    use crate::native::capture_language::{
+        parse_capture_text_with_options, CaptureKind, CaptureParseOptions,
+    };
+    use chrono::{NaiveDate, NaiveDateTime};
+
+    const EXAMPLE: &str = "## Pomodoros\n\
+- [x] (**0730-0800** [t:: 30m]) — PLAN\n\
+- [x] (**0830-0900** [t:: 30m]) — BUILD\n\
+- [ ] () — CHORE\n\
+- [ ] () — READ\n";
+
+    const OPEN_ONLY: &str = "## Pomodoros\n\
+- [ ] () — BUILD\n\
+- [ ] () — FIX\n";
+
+    fn spec(token: &str) -> PomodoroPastSpec {
+        let parsed = parse_capture_text_with_options(
+            token,
+            None,
+            None,
+            &CaptureParseOptions::routing_off(),
+        )
+        .unwrap_or_else(|error| panic!("{token}: {error}"));
+        match parsed.kind {
+            CaptureKind::PomodoroPast { spec } => spec,
+            other => panic!("expected past for {token}, got {other:?}"),
+        }
+    }
+
+    fn clock(hour: u32, minute: u32) -> (NaiveDate, NaiveDateTime) {
+        let today = NaiveDate::from_ymd_opt(2026, 11, 4).expect("date");
+        let now = today.and_hms_opt(hour, minute, 0).expect("time");
+        (today, now)
+    }
+
+    fn plan_at(
+        token: &str,
+        day: &str,
+        hour: u32,
+        minute: u32,
+        recorded: &[(i64, i64)],
+    ) -> Result<MemberPlacement, CaptureError> {
+        let (today, now) = clock(hour, minute);
+        plan_member(&spec(token), day, today, now, recorded)
+    }
+
+    fn plan(token: &str, day: &str, hour: u32, minute: u32) -> MemberPlacement {
+        plan_at(token, day, hour, minute, &[])
+            .unwrap_or_else(|error| panic!("{token}: {}", error.message))
+    }
+
+    fn plan_err(token: &str, day: &str, hour: u32, minute: u32) -> String {
+        plan_at(token, day, hour, minute, &[])
+            .expect_err(&format!("expected refusal for {token}"))
+            .message
+    }
+
+    #[test]
+    fn ending_now_places_the_default_run_on_the_ceil5_anchor() {
+        let placed = plan("x=", OPEN_ONLY, 9, 21);
+        assert_eq!(placed.window.window_start, "0900");
+        assert_eq!(placed.window.window_end, "0925");
+        assert_eq!(placed.window.minutes, 25);
+        assert_eq!(placed.window.closed_at, "0921");
+        assert_eq!(placed.window.range_text, "0900-0925");
+        assert!(placed.pin.is_none());
+        assert!(placed.trims.is_empty());
+        assert!(!placed.preflight.clock_pinned);
+    }
+
+    #[test]
+    fn tail_placement_fills_from_the_last_close_through_now() {
+        let placed = plan("x=~", EXAMPLE, 9, 13);
+        assert_eq!(placed.window.window_start, "0900");
+        assert_eq!(placed.window.window_end, "0915");
+        assert_eq!(placed.window.minutes, 15);
+        let pin = placed.pin.as_ref().expect("tail pin");
+        assert_eq!(pin.segment.kind, SegmentKind::Tail);
+        assert_eq!(pin.edge, Edge::Start);
+        assert_eq!(pin.at, 9 * 60);
+    }
+
+    #[test]
+    fn clock_gap_pin_identifies_the_gap_edge_by_clock() {
+        let placed = plan("x=~0800", EXAMPLE, 9, 13);
+        assert_eq!(placed.window.window_start, "0800");
+        assert_eq!(placed.window.window_end, "0830");
+        assert_eq!(placed.window.minutes, 30);
+        assert!(placed.preflight.clock_pinned);
+        let pin = placed.pin.as_ref().expect("clock pin");
+        assert_eq!(pin.segment.kind, SegmentKind::Clock);
+        assert_eq!(pin.at, 8 * 60);
+        assert_eq!(pin.far_edge, 8 * 60 + 30);
+        let extra_row = "## Pomodoros\n\
+- [x] (**0700-0710** [t:: 10m]) — WARM\n\
+- [x] (**0730-0800** [t:: 30m]) — PLAN\n\
+- [x] (**0830-0900** [t:: 30m]) — BUILD\n\
+- [ ] () — CHORE\n";
+        let after_renumber = plan("x=~0800", extra_row, 9, 13);
+        assert_eq!(after_renumber.pin.as_ref().unwrap().at, 8 * 60);
+        assert_eq!(after_renumber.window.range_text, "0800-0830");
+    }
+
+    #[test]
+    fn trim_refuses_without_repair_and_plans_with_bang() {
+        let overlapping = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0855-0920** [t:: 25m]) — PLAN\n",
+            "- [ ] () — BUILD\n",
+        );
+        let err = plan_err("x=2", overlapping, 9, 21);
+        assert!(err.contains("would take 5m from PLAN"), "{err}");
+        assert!(err.contains("add ! to take it: x=2!"), "{err}");
+        let placed = plan("x=2!", overlapping, 9, 21);
+        assert_eq!(placed.window.range_text, "0915-0925");
+        assert_eq!(placed.trims.len(), 1);
+        assert_eq!(placed.trims[0].before, "0855-0920");
+        assert_eq!(placed.trims[0].after, "0855-0915");
+        assert_eq!(placed.trims[0].taken, 5);
+        assert_eq!(placed.trims[0].line, 2);
+        let trimmed = apply_trim_plans(overlapping, &placed.trims);
+        assert_eq!(trimmed.lines().count(), overlapping.lines().count());
+        assert!(
+            trimmed.contains("(**0855-0915** [t:: 20m]) — PLAN"),
+            "{trimmed}"
+        );
+        assert!(trimmed.contains("- [ ] () — BUILD"), "{trimmed}");
+    }
+
+    #[test]
+    fn occupied_on_and_off_clock_windows_refuse() {
+        let on_err = plan_err("x=~0830", EXAMPLE, 9, 13);
+        assert!(on_err.contains("inside BUILD"), "{on_err}");
+        assert!(on_err.contains("x=~0800"), "{on_err}");
+        assert!(on_err.contains("x=~0900"), "{on_err}");
+        let off_clock = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0730-0800** [t:: 30m]) — PLAN\n",
+            "- [x] (**0830-0900** [off:: 30m]) — REST\n",
+            "- [ ] () — CHORE\n",
+        );
+        let off_err = plan_err("x=~0830", off_clock, 9, 13);
+        assert!(off_err.contains("inside REST"), "{off_err}");
+        assert!(
+            off_err.contains("already occupied") || off_err.contains("x=~0800"),
+            "{off_err}"
+        );
+    }
+
+    #[test]
+    fn protected_earlier_batch_windows_refuse_trim() {
+        let day = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0900-0925** [t:: 25m]) — BUILD\n",
+            "- [ ] () — FIX\n",
+        );
+        let recorded = [(9 * 60, 9 * 60 + 25)];
+        let error = plan_at("x=2!", day, 9, 21, &recorded)
+            .expect_err("same-capture trim must refuse")
+            .message;
+        assert!(
+            error.contains("which this capture just recorded"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn midnight_window_is_valid_and_earlier_starts_refuse() {
+        let placed = plan("x=1", OPEN_ONLY, 23, 58);
+        assert_eq!(placed.window.range_text, "2355-0000");
+        assert_eq!(placed.window.minutes, 5);
+        assert_eq!(placed.window.closed_at, "2358");
+        let err = plan_err("x=3", OPEN_ONLY, 0, 5);
+        assert!(err.contains("before midnight"), "{err}");
+    }
+
+    #[test]
+    fn file_completed_block_inserts_before_between_and_after() {
+        let two = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0810** [t:: 10m]) — EARLY\n",
+            "- [x] (**1000-1010** [t:: 10m]) — LATE\n",
+        );
+        let mid =
+            "- [x] (**0900-0910** [t:: 10m]) — MID\n  - 🍅 ~~[[dev#^a]]~~";
+        let (between, mid_at) =
+            file_completed_block(two, mid, 9 * 60).expect("between");
+        assert_eq!(mid_at, 2);
+        let lines: Vec<&str> = between.lines().collect();
+        assert!(lines[1].contains("0800-0810"), "{between}");
+        assert!(lines[2].contains("0900-0910"), "{between}");
+        assert!(lines[3].contains("🍅 ~~[[dev#^a]]~~"), "{between}");
+        assert!(lines[4].contains("1000-1010"), "{between}");
+
+        let late_only = concat!(
+            "## Pomodoros\n",
+            "- [x] (**1000-1010** [t:: 10m]) — LATE\n",
+        );
+        let early = "- [x] (**0800-0810** [t:: 10m]) — EARLY";
+        let (before, early_at) =
+            file_completed_block(late_only, early, 8 * 60).expect("before");
+        assert_eq!(early_at, 1);
+        assert!(
+            before.find("0800-0810").unwrap()
+                < before.find("1000-1010").unwrap(),
+            "{before}"
+        );
+
+        let early_only = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0800-0810** [t:: 10m]) — EARLY\n",
+        );
+        let late = "- [x] (**1000-1010** [t:: 10m]) — LATE";
+        let (after, late_at) =
+            file_completed_block(early_only, late, 10 * 60).expect("after");
+        assert_eq!(late_at, 2);
+        assert!(
+            after.find("0800-0810").unwrap() < after.find("1000-1010").unwrap(),
+            "{after}"
+        );
+    }
+
+    #[test]
+    fn file_completed_block_lands_before_open_entries() {
+        let (filed, at) = file_completed_block(
+            OPEN_ONLY,
+            "- [x] (**0900-0905** [t:: 5m]) — READ",
+            9 * 60,
+        )
+        .expect("open-only");
+        assert_eq!(at, 1);
+        let lines: Vec<&str> = filed.lines().collect();
+        assert!(lines[1].contains("[x] (**0900-0905**"), "{filed}");
+        assert!(lines[2].contains("- [ ] () — BUILD"), "{filed}");
+        assert!(lines[3].contains("- [ ] () — FIX"), "{filed}");
+    }
+
+    #[test]
+    fn file_completed_block_preserves_crlf_final_newline_and_ties() {
+        let crlf =
+            "## Pomodoros\r\n- [x] (**0800-0810** [t:: 10m]) — EARLY\r\n";
+        let (filed, _) = file_completed_block(
+            crlf,
+            "- [x] (**0900-0910** [t:: 10m]) — MID",
+            9 * 60,
+        )
+        .expect("crlf");
+        assert!(filed.contains("\r\n"), "{filed:?}");
+        assert!(filed.ends_with("\r\n"), "{filed:?}");
+        assert!(!filed.contains("\n\r"), "{filed:?}");
+
+        let tied = concat!(
+            "## Pomodoros\n",
+            "- [x] (**0900-0910** [t:: 10m]) — FIRST\n",
+            "- [x] (**0900-0920** [t:: 20m]) — SECOND\n",
+        );
+        let (filed, at) = file_completed_block(
+            tied,
+            "- [x] (**0900-0905** [t:: 5m]) — TIE",
+            9 * 60,
+        )
+        .expect("tie");
+        assert_eq!(at, 3, "{filed}");
+        let lines: Vec<&str> = filed.lines().collect();
+        assert!(lines[1].contains("FIRST"), "{filed}");
+        assert!(lines[2].contains("SECOND"), "{filed}");
+        assert!(lines[3].contains("TIE"), "{filed}");
+    }
 }
