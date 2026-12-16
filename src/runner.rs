@@ -864,6 +864,15 @@ const SNAPSHOTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "keep",
+        about:
+            "Keep a note's exact text as a version and print its reading copy",
+        leaf: Leaf {
+            native_command: NativeCommand::SnapshotsKeep,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List kept versions and their reading copies (default)",
         leaf: Leaf {
@@ -895,6 +904,7 @@ Bare `bob snapshots` runs the read-only list of every subject with history.
 Examples:
   bob snapshots                               Every subject with history
   bob snapshots list sase_blog_contents       One note's versions and drift
+  bob snapshots keep sase_blog_contents -w    Keep a version and print it
   bob snapshots show sase_blog_contents v2    Print v2's exact kept bytes
   bob snapshots diff sase_blog_contents       Latest version against the live note
   bob snapshots diff sase_blog_zettel v1 v3   Record-level album changes
@@ -1648,13 +1658,13 @@ const SUBCOMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "snapshots",
-        about: "List, show, compare, check, and recover kept versions and reading copies",
+        about: "Keep, list, show, compare, check, and recover note versions and their reading copies",
         section: Section::Vault,
         target: Target::Group(Group {
             members: SNAPSHOTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "A snapshot is the exact bytes a note's print reads, kept write-once before a reading copy is printed from them. Its membership rule: a note's kept versions and the reading copies printed from them. Bare `bob snapshots` runs the read-only list of every subject with history; `list NOTE` reads one note's history and live drift (an album, its track pages, and its records share one history). `show` prints a kept version's exact bytes. `diff` compares two versions, or one with the live note, the way the note's kind reads best (a record-level summary for an album). `check` reports damaged versions, unattached versions, interrupted keeps, and missing vault Git rules. `recover` keeps the text of old `text not kept` reading copies from exact vault Git matches; it previews until -w.",
+                "A snapshot is the exact bytes a note's print reads, kept write-once before a reading copy is printed from them. Its membership rule: a note's kept versions and the reading copies printed from them. Bare `bob snapshots` runs the read-only list of every subject with history; `list NOTE` reads one note's history and live drift (an album, its track pages, and its records share one history). `show` prints a kept version's exact bytes. `diff` compares two versions, or one with the live note, the way the note's kind reads best (a record-level summary for an album). `check` reports damaged versions, unattached versions, interrupted keeps, and missing vault Git rules. `keep` keeps a note's exact source set as a version, then prints a reading copy from it; it previews until -w. `recover` keeps the text of old `text not kept` reading copies from exact vault Git matches; it previews until -w.",
             ),
             after_help: SNAPSHOTS_AFTER_HELP,
             usage: "bob snapshots [COMMAND]",
@@ -3247,6 +3257,7 @@ mod tests {
             NativeCommand::RecordsUpdate,
             NativeCommand::SnapshotsCheck,
             NativeCommand::SnapshotsDiff,
+            NativeCommand::SnapshotsKeep,
             NativeCommand::SnapshotsList,
             NativeCommand::SnapshotsRecover,
             NativeCommand::SnapshotsShow,

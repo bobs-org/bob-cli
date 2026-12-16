@@ -58,6 +58,7 @@ mod relations_reverse;
 mod run_env;
 mod settle_acceptance;
 mod snapshots;
+mod snapshots_keep;
 mod snapshots_recover;
 mod snooze;
 mod snooze_writer_audit;

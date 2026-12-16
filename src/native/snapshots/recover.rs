@@ -804,7 +804,7 @@ fn sort_rows(recovered: &mut Recovered) {
 }
 
 /// Every file of a published version, vault-relative, for one commit.
-fn version_paths(
+pub(super) fn version_paths(
     bob_dir: &Path,
     directory: &Path,
     version: &NoteVersion,

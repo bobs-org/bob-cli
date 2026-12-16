@@ -123,9 +123,10 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob records tidy`](records.md#bob-records-tidy) | Remove empty `## Notes` sections from Record Notes |
 | [`bob records update`](records.md#bob-records-update) | Update one existing Record Note in place |
 | [`bob ref`](ref.md) | Find, list, read, rename, and plan references for today; sync Highlights PDFs into them |
-| [`bob snapshots`](snapshots.md) | List, show, compare, check, and recover kept versions and reading copies |
+| [`bob snapshots`](snapshots.md) | Keep, list, show, compare, check, and recover note versions and their reading copies |
 | [`bob snapshots check`](snapshots.md#bob-snapshots-check) | Check the snapshot stores for damage and leftovers |
 | [`bob snapshots diff`](snapshots.md#bob-snapshots-diff) | Compare kept versions, or one with the live note |
+| [`bob snapshots keep`](snapshots.md#bob-snapshots-keep) | Keep a note's exact text as a version and print its reading copy |
 | [`bob snapshots list`](snapshots.md#bob-snapshots-list) | List kept versions and their reading copies (default) |
 | [`bob snapshots recover`](snapshots.md#bob-snapshots-recover) | Keep old reading copies' text from exact vault Git matches |
 | [`bob snapshots show`](snapshots.md#bob-snapshots-show) | Print one kept version's exact bytes |
@@ -230,8 +231,8 @@ Vault:
   records      List, inspect, check, create, update, and tidy Record Notes
   ref          Find, list, read, rename, and plan references for today; sync
                Highlights PDFs into them
-  snapshots    List, show, compare, check, and recover kept versions and reading
-               copies
+  snapshots    Keep, list, show, compare, check, and recover note versions and
+               their reading copies
   tick         Run Bob's due background work in order: snooze, gcal, gmail,
                gkeep, refs, projects, tasks
   vault-sync   Reconcile the vault through Git (default: run) or show status

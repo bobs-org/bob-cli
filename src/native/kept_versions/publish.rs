@@ -76,14 +76,10 @@ pub(super) fn publish_prose_with(
     )
 }
 
-// The notes-layout writer is wired by `bob snapshots keep` (bob-cli-z0.8);
-// until then tests are the only caller.
-
 /// Publish one notes-layout version: every source-set file under `files/`
 /// plus its schema 2 manifest. Each file is read back and checked against
 /// its digest, and the version digest is recomputed by its scheme, before
 /// the folder is renamed into place.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn publish_notes(
     bob_dir: &Path,
     version: &NoteVersion,
@@ -91,7 +87,6 @@ pub(crate) fn publish_notes(
     publish_notes_with(bob_dir, version, |_| Ok(()))
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn publish_notes_with(
     bob_dir: &Path,
     version: &NoteVersion,

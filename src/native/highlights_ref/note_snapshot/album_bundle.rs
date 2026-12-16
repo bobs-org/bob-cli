@@ -1171,6 +1171,33 @@ mod tests {
     }
 
     #[test]
+    fn an_album_capture_walks_the_vault_once() {
+        // Every record embeds a note by bare name, so each one needs the
+        // vault's basename index.
+        let mut files = synthetic_files();
+        let mut records = 0;
+        for (path, text) in &mut files {
+            if path.starts_with("eat/r") {
+                text.push_str("\n![[aside]]\n");
+                records += 1;
+            }
+        }
+        assert!(records > 2, "{records} records");
+        files.push(("notes/aside.md".into(), "# Aside\n\nShared.\n".into()));
+        let vault = Vault::new(&files);
+
+        let builds =
+            crate::native::vault_links::test_resolver_index_build_count;
+        let before = builds(&vault.root);
+        let set = vault.capture("eat.md");
+        assert_eq!(
+            paths_with_role(&set, ContentRole::Embed),
+            ["notes/aside.md"]
+        );
+        assert_eq!(builds(&vault.root) - before, 1);
+    }
+
+    #[test]
     fn the_album_check_refuses_a_digest_or_member_the_print_did_not_read() {
         let vault = Vault::new(&synthetic_files());
         let set = vault.capture("eat.md");

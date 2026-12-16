@@ -93,7 +93,11 @@ fn an_ordinary_note_diffs_words_its_properties_and_its_embeds() {
     assert_eq!(value["command"], "snapshots.diff");
     assert_eq!(
         value["capabilities"],
-        serde_json::json!(["snapshots_v1", "snapshot_diff_v1"])
+        serde_json::json!([
+            "snapshots_v1",
+            "snapshot_write_v1",
+            "snapshot_diff_v1"
+        ])
     );
     assert_eq!(value["engine"], "words");
     assert_eq!(value["kind"], "note");

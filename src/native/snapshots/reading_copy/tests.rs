@@ -31,7 +31,10 @@ const CLOSED: NotePrintOptions = NotePrintOptions {
 
 /// Thread-local environment for one test: a scratch home, config, state,
 /// and cache, a fixed clock, and nothing filed at birth.
-fn hermetic(vault: &Vault, extra: &[(&str, &OsStr)]) -> TestEnvGuard {
+pub(in crate::native::snapshots) fn hermetic(
+    vault: &Vault,
+    extra: &[(&str, &OsStr)],
+) -> TestEnvGuard {
     let home = vault.root.join(".home");
     let paths = ["home", "config", "state", "cache"].map(|name| {
         let path = home.join(name);
@@ -517,7 +520,10 @@ fn a_damaged_version_is_never_printed() {
 /// Fake renderers that need no environment: pandoc copies the projected
 /// Markdown to `capture` and writes a tiny LaTeX file, and xelatex copies a
 /// one-page PDF into place.
-fn renderers(directory: &Path, capture: &Path) -> (PathBuf, PathBuf) {
+pub(in crate::native::snapshots) fn renderers(
+    directory: &Path,
+    capture: &Path,
+) -> (PathBuf, PathBuf) {
     use std::os::unix::fs::PermissionsExt;
     fs::create_dir_all(directory).unwrap();
     let pdf = directory.join("fake.pdf");
@@ -579,7 +585,7 @@ fn bare_pdf(path: &Path) {
 }
 
 /// The PDFs waiting in the vault's intake queue, vault-relative.
-fn queued_pdfs(vault: &Vault) -> Vec<String> {
+pub(in crate::native::snapshots) fn queued_pdfs(vault: &Vault) -> Vec<String> {
     let mut found = fs::read_dir(vault.root.join("xlib/notes"))
         .into_iter()
         .flatten()
@@ -594,7 +600,9 @@ fn queued_pdfs(vault: &Vault) -> Vec<String> {
 }
 
 /// Every source catalog under the vault's reference source store.
-fn catalogs(vault: &Vault) -> Vec<serde_json::Value> {
+pub(in crate::native::snapshots) fn catalogs(
+    vault: &Vault,
+) -> Vec<serde_json::Value> {
     let mut found = Vec::new();
     let mut stack = vec![vault.root.join(".bob/ref-sources")];
     while let Some(directory) = stack.pop() {

@@ -376,6 +376,18 @@ impl VaultNotes {
         current_relative: &Path,
         parsed: &ParsedLinkTarget,
     ) -> Result<ResolvedNote, NoteResolveError> {
+        self.resolve_member(current_relative, parsed, true)
+    }
+
+    /// [`Self::resolve_note`], naming near stems in a missing answer only
+    /// when `suggest` is set: suggestions scan every vault stem, so a
+    /// caller with fallbacks asks for them only once nothing answers.
+    fn resolve_member(
+        &self,
+        current_relative: &Path,
+        parsed: &ParsedLinkTarget,
+        suggest: bool,
+    ) -> Result<ResolvedNote, NoteResolveError> {
         if parsed.note.is_empty() {
             if let Some(path) = self.kept_hit(current_relative) {
                 return Ok(ResolvedNote {
@@ -421,7 +433,11 @@ impl VaultNotes {
                 // An excluded on-disk hit is not a snapshot-member note.
                 Err(NoteResolveError::Missing {
                     display,
-                    suggestions: self.member_suggestions(&parsed.note),
+                    suggestions: if suggest {
+                        self.member_suggestions(&parsed.note)
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
             1 => {
@@ -468,7 +484,7 @@ impl VaultNotes {
                 same_note: false,
             });
         }
-        match self.resolve_note(current_relative, parsed) {
+        match self.resolve_member(current_relative, parsed, false) {
             Ok(resolved) => Ok(resolved),
             Err(error @ NoteResolveError::Ambiguous { .. }) => Err(error),
             Err(NoteResolveError::Missing {
@@ -512,6 +528,15 @@ impl VaultNotes {
                                 same_note: false,
                             });
                         }
+                        // Only a link that stays missing pays for its
+                        // suggestions; an excluded or exact file answers
+                        // without them (album #hide notes link library PDFs
+                        // dozens of times).
+                        let suggestions = if parsed.note.is_empty() {
+                            suggestions
+                        } else {
+                            self.member_suggestions(&parsed.note)
+                        };
                         Err(NoteResolveError::Missing {
                             display,
                             suggestions,
@@ -1641,6 +1666,31 @@ mod tests {
         raw: &str,
     ) -> Result<ResolvedNote, NoteResolveError> {
         notes.resolve_content_target(Path::new(host), &parse_link_target(raw))
+    }
+
+    #[test]
+    fn a_content_link_that_stays_missing_still_names_near_stems() {
+        let directory = synthetic_vault(&[
+            ("Real.md", "# Real\n"),
+            ("Projects/Alpha.md", "# Alpha\n"),
+            ("lib/chat/triage.pdf", "%PDF-1.4\n"),
+        ]);
+        let (_root, notes) = vault_notes(&directory);
+
+        let error =
+            resolve_content(&notes, "Real.md", "Alpah").expect_err("missing");
+        let NoteResolveError::Missing { suggestions, .. } = error else {
+            panic!("expected missing");
+        };
+        assert!(
+            suggestions.iter().any(|stem| stem == "alpha"),
+            "{suggestions:?}"
+        );
+
+        // An exact library file answers without a suggestion pass.
+        let pdf = resolve_content(&notes, "Real.md", "lib/chat/triage.pdf")
+            .expect("exact library file");
+        assert_eq!(pdf.vault_relative_path, Path::new("lib/chat/triage.pdf"));
     }
 
     #[test]

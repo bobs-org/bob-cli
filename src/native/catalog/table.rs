@@ -2157,6 +2157,10 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
         reason: "Use Bob Prose's snapshot sheet, which saves the note first",
     },
     Excluded {
+        path: &["snapshots", "keep"],
+        reason: "Use the Snapshot sheet (gs), which saves the note first",
+    },
+    Excluded {
         path: &["snapshots", "recover"],
         reason: "One-time vault Git backfill, preview by default; review the \
                  matches and apply them with -w from a terminal",

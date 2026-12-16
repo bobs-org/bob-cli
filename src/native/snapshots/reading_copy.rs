@@ -355,4 +355,4 @@ fn shown_version(version: &VersionRow) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

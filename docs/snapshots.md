@@ -7,11 +7,11 @@ kind. `bob snapshots` reads that history: one list per **subject**, its kept
 **versions**, and the **reading copies** printed from them.
 
 This page grows with the epic. It covers eligibility, history, live drift, how a
-reading copy is printed from a kept version, the read-only commands
-`bob snapshots list`, `show`, `diff`, and `check`, and
+reading copy is printed from a kept version,
+[keeping a version](#keeping-a-version) with `bob snapshots keep`, the read-only
+commands `bob snapshots list`, `show`, `diff`, and `check`, and
 [recovering old reading copies](#recovering-old-reading-copies) from vault Git with
-`bob snapshots recover`. Keeping a version from the CLI is `bob prose snapshot` for
-prose notes today; the shared `bob snapshots keep` writer comes later.
+`bob snapshots recover`.
 
 ## Subject, version, reading copy
 
@@ -182,16 +182,21 @@ album version prints the album, any of its track pages, or any of its records.
 | Command                                  | What it does                                                                 |
 | ---------------------------------------- | ---------------------------------------------------------------------------- |
 | `bob snapshots`                          | List every subject with history (bare runs `list`).                          |
+| `bob snapshots keep NOTE`                | Keep a note's exact text as a version, then print its reading copy; previews until `-w`. |
 | `bob snapshots list [NOTE]`              | One subject's history and live drift; without NOTE, every subject.           |
 | `bob snapshots show NOTE VERSION [-F PATH]` | Print one kept version's exact bytes.                                      |
 | `bob snapshots diff NOTE [FROM] [TO]`    | Compare two versions, or one with the live note, the way the kind reads best. |
 | `bob snapshots check`                    | Report damage, unattached versions, interrupted keeps, and missing Git rules. |
 | `bob snapshots recover NOTE [-w]`        | Keep old reading copies' text from exact vault Git matches; previews until `-w`. |
 
-Every command except `recover -w` is read-only.
+Every command except `keep -w` and `recover -w` is read-only.
 
 ```bash
 bob snapshots                                              # every subject with history
+bob snapshots keep sase_blog                               # preview keeping and printing
+bob snapshots keep sase_blog -w                            # keep, then print the reading copy
+bob snapshots keep sase_blog_zettel/tracks/section/close -w  # keep the album, print Close
+bob snapshots keep sase_blog -s v3 -w                      # retry printing v3
 bob snapshots list sase_blog_contents                      # one note's history and drift
 bob snapshots list sase_blog_zettel/tracks/section/close   # the album's history, drift for Close
 bob snapshots list -f json                                 # snapshots_v1 JSON
@@ -203,6 +208,101 @@ bob snapshots diff sase_blog_zettel/tracks/section/close   # only what Close pri
 bob snapshots check -f json
 bob snapshots recover sase_blog_zettel                     # preview what vault Git holds
 bob snapshots recover sase_blog_zettel -w                  # keep it
+```
+
+### Keeping a version
+
+`bob snapshots keep NOTE` keeps the exact bytes NOTE's print reads, then prints a
+reading copy from those kept bytes. Without `-w` it previews and writes nothing. A track
+page or record keeps its whole album and prints the page NOTE named.
+
+One request runs in this order and stops at the first refusal with nothing written:
+
+1. **Resolve** NOTE to its subject and print target. Ineligible kinds are refused (see
+   [Eligibility](#eligibility)).
+2. **Freeze** the source set. A prose note is read once, as `bob prose snapshot` reads it.
+   Every other subject runs the print projection once and keeps every file it read for
+   content: the note and the notes it embeds one level deep, or the album note, every
+   record, the bound story note, and their embeds. A set of more than one file is read
+   twice, and when any file moved between the reads the capture starts over, up to three
+   times, then refuses with `text-moving`. Every read waits out Obsidian's transient
+   empty save. `-e SHA256` refuses with `stale-text` unless NOTE's own bytes have that
+   digest.
+3. **Compare and publish** under the subject's store lock. The frozen files are compared
+   with the latest kept version's whole file list, not just the digest, with the subject
+   matched by role, so a renamed note with the same bytes is unchanged. Unchanged text
+   keeps nothing and names that version (a label then can't apply, and a warning says
+   so). Changed text is published write-once and counts as kept only once every byte
+   has been read back. A failure here is `not-kept`: `keep -w` never claims a version it
+   did not verify.
+4. **Announce and commit.** With `-f json`, a `version_kept` event goes to stderr as soon
+   as the version is verified, before Git or the print starts. The version is then
+   committed to vault Git as `snapshots: keep <stem> vN`, through the same guard as every
+   snapshot commit (see [Vault Git sync](vault-git-sync.md#note-snapshots)).
+5. **Print** the reading copy from the kept bytes, unless `-m`, at most one per
+   (version, target, options) as [Reading copies](#reading-copies) describes.
+
+| Source set since the latest version                         | Default (keep and print)                                        | `-m` (Markdown only)                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------- |
+| Changed, or no version yet                                  | Keeps a new version, then prints the target                     | Keeps a new version                   |
+| Unchanged, target never printed with these options          | Prints the existing version; nothing new is kept                | Writes nothing and names that version |
+| Unchanged, target already printed                           | Writes nothing and names that copy; `-a` prints another         | Writes nothing and names that version |
+| Changed, but the target's own content is unchanged since a version that printed it | Keeps the new version and names the earlier copy; no new reading unless `-a` | Keeps a new version |
+
+A prose subject keeps writing the legacy prose store with the manifest
+`bob prose snapshot` writes, so `bob prose snapshots` lists the version and a host on an
+older bob still sees it. Every other subject writes the notes store.
+
+A single note's version digest is its own SHA-256, so a version made by editing only an
+embed has the digest of the version before it. When both are kept in the same minute,
+the new version's capture time moves to the next minute so its id stays unique.
+
+**Options.**
+
+| Option                  | Effect                                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `-a`, `--again`         | Print another reading copy even when one exists.                                            |
+| `-C`, `--closed`        | Print closed tasks and full task logs, as `bob ref create -C`.                              |
+| `-e`, `--expect SHA256` | Refuse with `stale-text` unless NOTE's bytes on disk have this digest.                      |
+| `-l`, `--label TEXT`    | One-line label for a new version; it can't be changed later.                                |
+| `-m`, `--markdown-only` | Keep the text only: no PDF, reference note, or task. Conflicts with `-a`, `-C`, `-P`, `-s`, `-U`. |
+| `-P`, `--parent NOTE`   | The area or project that owns the reading task.                                             |
+| `-s`, `--snapshot VERSION` | Print a version already kept (`vN`, `latest`, or its id). Nothing is frozen or kept.     |
+| `-U`, `--show-hidden`   | Print `#hide` notes, as `bob ref create -U`.                                                |
+| `-w`, `--write`         | Keep and print; without it, preview.                                                        |
+
+**Retrying a print.** When the version is kept but its reading copy fails, the run exits
+1 and names the version. `-s vN -w` prints it again from the kept bytes: a record edited
+since the keep does not reach the retried print.
+
+**First keep.** The first keep of a subject, and its preview, add one line: "Keeps the
+exact text, including #hide notes and closed tasks the PDF omits; kept text syncs with
+the vault." It is derived from "no kept version yet", so nothing is stored.
+
+**Refusals** exit 2 and write nothing:
+
+| Code                 | When                                                                   |
+| -------------------- | ---------------------------------------------------------------------- |
+| `label-multiline`    | The label has a line break.                                            |
+| `conflict-copy`      | NOTE is a sync conflict copy under `_conflicts/`.                       |
+| `note-not-found`     | NOTE names no vault note.                                              |
+| `not-eligible`       | NOTE is a refused kind; the JSON names its `kind`.                     |
+| `unreadable`         | The vault or the note could not be read.                               |
+| `album-invalid`      | The album's own projection error, with its hint.                       |
+| `text-moving`        | The source set kept changing while bob read it.                        |
+| `stale-text`         | NOTE's bytes are not the `-e` digest.                                  |
+| `store-busy`         | Another keep held the subject's store past the wait.                   |
+| `history-unreadable` | The subject's history could not be read.                               |
+| `not-kept`           | Publishing failed, or `-s` names a reading copy whose text was never kept. |
+| `snapshot-not-found` | `-s` names no version.                                                 |
+| `snapshot-damaged`   | `-s` names a damaged version.                                          |
+
+```text
+$ bob snapshots keep sase_blog_zettel/tracks/section/close -w
+kept      v7 · sase_blog_zettel.md · 76 records · +2 records · 2 new · 5 edited since v6
+prints    sase_blog_zettel/tracks/section/close
+reading   exists · ref/notes/sase_blog_zettel_section_close_261214.md · from v6 · -a prints another
+sync      committed
 ```
 
 ### `show`
@@ -333,6 +433,7 @@ Not recoverable
 
 | Command   | 0                                                                              | 1                                                    | 2                                                                                                       |
 | --------- | ------------------------------------------------------------------------------ | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `keep`    | kept, printed, already complete, or previewed                                  | the version is kept, but its reading copy failed or is busy | any refusal above, a usage error, or an archive failure: nothing was written                     |
 | `list`    | history listed                                                                 | —                                                    | unknown or refused NOTE, or a store could not be read                                                   |
 | `show`    | bytes written                                                                  | —                                                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, or a file not kept                    |
 | `diff`    | comparison printed                                                             | —                                                    | unknown or refused NOTE, unknown VERSION, damaged or unkept text, `--stdin` on an album, or usage error |
@@ -347,7 +448,7 @@ Not recoverable
 {
   "schema_version": 1,
   "command": "snapshots.list",
-  "capabilities": ["snapshots_v1", "snapshot_diff_v1"],
+  "capabilities": ["snapshots_v1", "snapshot_write_v1", "snapshot_diff_v1"],
   "note": "sase_blog_zettel/tracks/section/close.md",
   "target": "sase_blog_zettel/tracks/section/close",
   "subjects": [
@@ -394,8 +495,8 @@ Not recoverable
 ```
 
 - `note` and `target` appear only with NOTE: the page named and its route.
-- `capabilities` lists `snapshots_v1` and `snapshot_diff_v1` now; `snapshot_write_v1`
-  joins them when `keep` ships. Clients gate on them.
+- `capabilities` lists `snapshots_v1`, `snapshot_write_v1` (`keep`), and
+  `snapshot_diff_v1` (`diff`). Clients gate on them.
 - `kind` is `prose`, `album`, `project`, `area`, `notebook`, or `note`.
 - A version row has `id`, `ordinal`, `captured`, and `text` (`kept`, `damaged`, or
   `not_kept`). `label`, `mode` (`reading` or `markdown_only`), `store` (`prose` or
@@ -412,6 +513,71 @@ Not recoverable
 
 `bob snapshots check -f json` prints
 `{"schema_version": 1, "command": "snapshots.check", "ok": …, "findings": [{"store", "code", "path", "message"}]}`.
+
+`bob snapshots keep NOTE -f json` (`snapshot_write_v1`) follows the
+`bob prose snapshot` shape:
+
+```json
+{
+  "schema_version": 1,
+  "command": "snapshots.keep",
+  "written": true,
+  "note": "sase_blog_zettel/tracks/section/close.md",
+  "subject": "sase_blog_zettel.md",
+  "target": "sase_blog_zettel/tracks/section/close",
+  "kind": "album",
+  "version": {
+    "id": "2026-12-15_0940--8c1d0e77a2b4",
+    "ordinal": 7,
+    "created": true,
+    "unchanged": false,
+    "captured": "2026-12-15T09:40:12-0500",
+    "sha256": "8c1d0e77a2b4…",
+    "digest_scheme": "bob-album-edition-v1",
+    "store": "notes",
+    "mode": "reading",
+    "measure": {"unit": "records", "value": 76, "delta": 2},
+    "members": {"added": 2, "edited": 5, "removed": 0, "moved": 0},
+    "label": "before the Close rewrite",
+    "previous": {"id": "2026-12-14_2102--3b9e…", "ordinal": 6, "captured": "2026-12-14T21:02:40-0500"}
+  },
+  "reading": {
+    "state": "exists",
+    "target": "sase_blog_zettel/tracks/section/close",
+    "options": [],
+    "ref": "ref/notes/sase_blog_zettel_section_close_261214.md",
+    "task": null,
+    "printed_from": "2026-12-14_2102--3b9e…",
+    "error": null
+  },
+  "sync": "committed",
+  "warnings": [],
+  "error": null
+}
+```
+
+- `note` is the page NOTE named, `subject` the note that owns the history, and `target`
+  the print target's route.
+- `version.id` and `version.captured` are `null` in a preview of a new version.
+  `created` says this run published it; `unchanged` says the latest version already held
+  the text. `sha256` is the version digest under `digest_scheme` (`sha256` or
+  `bob-album-edition-v1`), `store` is `prose` or `notes`, and `measure` and `members`
+  read as in `list`. `previous` is the kept version before it.
+- `reading.state` is `would_file`, `filed`, `queued`, `exists`, `elsewhere`, `busy`,
+  `failed`, or `skipped` (`-m`). `ref` is the reference note, or a queued copy's PDF;
+  `task` is where the reading task is or would go; `printed_from` names the earlier
+  version whose copy still answers. A failed or busy reading has `error`
+  (`code`, `message`).
+- `disclosure` appears on a subject's first keep and its preview.
+- `sync` is `none`, `committed`, `pending` (a missing Git rule, a running vault sync, or a
+  Git error; see `warnings`), or `not_git` (no vault Git, or a vault nested in another
+  repository).
+- `warnings` also carries the `#hide` count of a print that will show hidden notes.
+- On a refusal, `version` and `reading` are `null` and `error` has `code`, `message`, and,
+  for `not-eligible`, `kind`.
+
+With `-f json`, a kept version is announced on stderr the moment it is verified:
+`{"event": "version_kept", "id": …, "ordinal": 7, "subject": …, "target": …}`.
 
 `bob snapshots recover NOTE -f json`:
 
@@ -469,7 +635,7 @@ envelope; `engine` names which fields follow.
 {
   "schema_version": 1,
   "command": "snapshots.diff",
-  "capabilities": ["snapshots_v1", "snapshot_diff_v1"],
+  "capabilities": ["snapshots_v1", "snapshot_write_v1", "snapshot_diff_v1"],
   "subject": "sase_blog_zettel.md",
   "kind": "album",
   "note": "sase_blog_zettel/tracks/section/close.md",

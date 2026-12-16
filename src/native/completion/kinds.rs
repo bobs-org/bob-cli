@@ -342,6 +342,31 @@ const TABLE: &[Entry] = &[
         kind: Kind::SnapshotVersion,
     },
     Entry {
+        path: &["snapshots", "keep"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["snapshots", "keep"],
+        arg: "label",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["snapshots", "keep"],
+        arg: "note",
+        kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["snapshots", "keep"],
+        arg: "parent",
+        kind: Kind::ReparentParent,
+    },
+    Entry {
+        path: &["snapshots", "keep"],
+        arg: "snapshot",
+        kind: Kind::SnapshotVersion,
+    },
+    Entry {
         path: &["snapshots", "list"],
         arg: "note",
         kind: Kind::VaultNote,

@@ -42,7 +42,9 @@ use super::{
     obsidian::SnapshotSettings,
     plan::{plan_projection, SnapshotPlan},
 };
-use crate::native::{env as bob_env, saved_note};
+use crate::native::{
+    capture::request_context::RequestScope, env as bob_env, saved_note,
+};
 
 /// Fresh captures after the first two-read disagreement.
 const STABILITY_RETRIES: usize = 3;
@@ -120,7 +122,6 @@ pub(crate) enum SourceSetError {
     TextMoving { paths: Vec<String> },
 }
 
-#[allow(dead_code)] // The snapshot keep phase reports these codes.
 impl SourceSetError {
     pub(crate) const fn code(&self) -> &'static str {
         match self {
@@ -247,7 +248,6 @@ impl<W: Fn()> SourceLoader for SavedNoteLoader<W> {
 /// the subject and every file its print reads for content, with the
 /// attachments it shows by digest. A track page or a record captures its
 /// album's whole bundle.
-#[allow(dead_code)] // The snapshot keep phase is the first production caller.
 pub(crate) fn capture_source_set(
     bob_dir: &Path,
     note: &Path,
@@ -257,14 +257,20 @@ pub(crate) fn capture_source_set(
 
 /// [`capture_source_set`] over loaders from `loader`: one per capture pass
 /// and one per second read, so no read is ever served from a cache.
-fn capture_source_set_with<L: SourceLoader>(
+pub(crate) fn capture_source_set_with<L: SourceLoader>(
     bob_dir: &Path,
     note: &Path,
     mut loader: impl FnMut() -> L,
 ) -> Result<SourceSet, SourceSetError> {
     let mut moving = BTreeSet::new();
     for _ in 0..=STABILITY_RETRIES {
-        let (set, vault_root) = capture_once(bob_dir, note, loader())?;
+        // One vault basename index per pass: an album projects every
+        // record, and each would otherwise walk the vault again. A retry
+        // opens a fresh scope, so it never resolves against stale paths.
+        let (set, vault_root) = {
+            let _request_scope = RequestScope::enter();
+            capture_once(bob_dir, note, loader())?
+        };
         if set.files.len() < 2 {
             return Ok(set);
         }

@@ -64,7 +64,11 @@ fn lists_what_prose_snapshots_lists_and_prints_only_kept_bytes() {
     assert_eq!(value["command"], "snapshots.list");
     assert_eq!(
         value["capabilities"],
-        serde_json::json!(["snapshots_v1", "snapshot_diff_v1"])
+        serde_json::json!([
+            "snapshots_v1",
+            "snapshot_write_v1",
+            "snapshot_diff_v1"
+        ])
     );
     assert_eq!(value["subjects"], serde_json::json!([]));
 
@@ -234,7 +238,11 @@ fn diff_of_a_prose_note_is_the_prose_diff() {
     assert_eq!(value["command"], "snapshots.diff");
     assert_eq!(
         value["capabilities"],
-        serde_json::json!(["snapshots_v1", "snapshot_diff_v1"])
+        serde_json::json!([
+            "snapshots_v1",
+            "snapshot_write_v1",
+            "snapshot_diff_v1"
+        ])
     );
     assert_eq!(value["engine"], "prose");
     assert_eq!(value["kind"], "prose");

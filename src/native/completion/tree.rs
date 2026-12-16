@@ -269,6 +269,9 @@ impl NativeCommand {
             NativeCommand::SnapshotsDiff => {
                 crate::native::snapshots::build_cli_diff()
             }
+            NativeCommand::SnapshotsKeep => {
+                crate::native::snapshots::build_cli_keep()
+            }
             NativeCommand::SnapshotsList => {
                 crate::native::snapshots::build_cli_list()
             }

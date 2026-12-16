@@ -24,21 +24,14 @@ mod read;
 pub(crate) use health::{
     append_doctor_rows, findings, missing_git_rules, Finding, Unresolved,
 };
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use layout::version_id;
-pub(crate) use layout::Layout;
+pub(crate) use layout::{version_id, Layout};
 pub(crate) use lock::{lock_reading, lock_subject, LockError, StoreLock};
-// The notes-layout writer API is wired by `bob snapshots keep`; until then
-// its tests are the only caller.
-#[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use manifest::{
-    DigestScheme, FileRole, Measure, MeasureUnit, NoteVersion, NoteVersionSpec,
-    SourceFile, SubjectKind,
+    DigestScheme, FileRole, ManifestAttachment, Measure, MeasureUnit,
+    NoteVersion, NoteVersionSpec, SourceFile, SubjectKind,
 };
 pub(crate) use manifest::{ProseManifest, SnapshotMode};
-#[cfg_attr(not(test), allow(unused_imports))]
-pub(crate) use publish::publish_notes;
-pub(crate) use publish::{publish_prose, Published};
+pub(crate) use publish::{publish_notes, publish_prose, Published};
 #[cfg_attr(not(test), allow(unused_imports))]
 pub(crate) use read::read_all;
 pub(crate) use read::{read_store, KeptFile, KeptVersion, TextState};

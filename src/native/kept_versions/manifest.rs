@@ -278,7 +278,6 @@ impl NoteManifest {
     }
 
     /// The digest the manifest's own per-file SHA-256s give.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn recorded_digest(&self) -> Option<String> {
         self.digest_of(|file| Some(file.sha256.clone()))
     }
@@ -293,11 +292,7 @@ fn album_edition_digest(
     album::edition_digest(&album::edition_sources(stem, album_sha256, members))
 }
 
-// The notes-layout writer is wired by `bob snapshots keep` (bob-cli-z0.8);
-// until then tests are the only caller.
-
 /// One file of a frozen source set: its vault path, role, and exact bytes.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceFile {
     pub(crate) path: String,
@@ -306,7 +301,6 @@ pub(crate) struct SourceFile {
 }
 
 /// Everything a notes-layout version records besides its files.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteVersionSpec {
     pub(crate) subject: String,
@@ -324,14 +318,12 @@ pub(crate) struct NoteVersionSpec {
 
 /// A notes-layout version ready to publish: a manifest and the bytes of
 /// each file it lists, in the same order.
-#[cfg_attr(not(test), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteVersion {
     manifest: NoteManifest,
     contents: Vec<Vec<u8>>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl NoteVersion {
     /// Freeze a source set. The subject file comes first, then the rest by
     /// path; the digest and id follow from the bytes and the scheme.

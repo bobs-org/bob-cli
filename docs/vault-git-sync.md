@@ -600,6 +600,12 @@ SHA-256, the files no longer give the recorded version digest, or the manifest i
 unreadable, or disagrees with its folder. Bob never repairs a damaged version from live
 notes. Staging directories end in `.tmp` and are reported until cleaned up.
 
+`bob snapshots keep -w` makes one local commit per version it keeps,
+`snapshots: keep <stem> vN`, holding only that version's files and manifest. It commits
+only when the vault is its own repository's top level and vault sync isn't running. A
+missing rule keeps the version locally, names the line, and commits nothing; the next
+vault sync commits it once the rule is in place.
+
 ## Stats review journal
 
 `.bob/stats/review/*.jsonl` is the per-host review-walk journal. Each
