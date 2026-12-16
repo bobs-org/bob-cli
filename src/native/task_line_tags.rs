@@ -425,7 +425,11 @@ fn checkbox_prefix(line: &str) -> Option<&str> {
         return None;
     }
     let mark = bytes[index + 1];
-    if !matches!(mark, b' ' | b'x' | b'X' | b'/' | b'-' | b'!') {
+    // Bob's checkbox vocabulary: Ready, Next, WIP, Blocked, done,
+    // canceled, and the custom `!` mark. The leading `*` bullet is
+    // already consumed above, so `* [*] …` stays a star bullet with a
+    // Next mark.
+    if !matches!(mark, b' ' | b'*' | b'/' | b'?' | b'x' | b'X' | b'-' | b'!') {
         return None;
     }
     index += 3;

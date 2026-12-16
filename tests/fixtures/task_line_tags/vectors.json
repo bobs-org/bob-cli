@@ -22,6 +22,18 @@
           "group_members": ["offclock", "on"],
           "bob_owned": ["task", "offclock"]
         }
+      },
+      {
+        "id": "blocked-line-reports-present-foreign-and-protected",
+        "input": {
+          "line": "- [?] #task Work #Hide #office #hide/sub `#off` [[#agent]] [link](url/#on) [note:: #agent]"
+        },
+        "expected": {
+          "present": ["Hide"],
+          "foreign": ["office", "hide/sub"],
+          "bob_owned": ["task"],
+          "protected": ["off", "agent", "on", "agent"]
+        }
       }
     ],
     "apply": [
@@ -90,6 +102,54 @@
           "edits": [{"add": "hide"}]
         },
         "expected": {"line": "- [ ] #task Draft #hide [created::D] ^draft\r"}
+      },
+      {
+        "id": "add-hide-to-next-line-before-created",
+        "input": {
+          "line": "- [*] #task Walk the dog [created:: 2026-12-01] ^abc123",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [*] #task Walk the dog #hide [created:: 2026-12-01] ^abc123"
+        }
+      },
+      {
+        "id": "clock-swap-on-blocked-line-in-place",
+        "input": {
+          "line": "- [?] #task Draft #on [scheduled:: 2026-12-20] ^draft",
+          "edits": [{"add": "off"}]
+        },
+        "expected": {
+          "line": "- [?] #task Draft #off [scheduled:: 2026-12-20] ^draft"
+        }
+      },
+      {
+        "id": "add-agent-to-blocked-recurring-spawn",
+        "input": {
+          "line": "- [?] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16]",
+          "edits": [{"add": "agent"}]
+        },
+        "expected": {
+          "line": "- [?] #task Brush teeth #gtd #pre #agent [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16]"
+        }
+      },
+      {
+        "id": "add-hide-to-star-bullet-next-line",
+        "input": {
+          "line": "* [*] #task Walk the dog [created:: 2026-12-01] ^abc123",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "* [*] #task Walk the dog #hide [created:: 2026-12-01] ^abc123"
+        }
+      },
+      {
+        "id": "next-line-existing-hide-is-byte-noop-with-crlf",
+        "input": {
+          "line": "- [*] #task Draft #hide  [created::D]\r",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {"line": "- [*] #task Draft #hide  [created::D]\r"}
       }
     ],
     "refuse": [
@@ -122,6 +182,14 @@
         "id": "dated-project-work-is-sync-owned",
         "input": {
           "note": "---\ntype: [[project]]\nscheduled: 2099-01-01\n---\n- [ ] #task #prj Project outcome #hide ^prj\n- [ ] #task Ordinary work #hide\n",
+          "line_index": 5
+        },
+        "expected": {"owner": "DatedProject"}
+      },
+      {
+        "id": "dated-project-next-task-is-sync-owned",
+        "input": {
+          "note": "---\ntype: [[project]]\nscheduled: 2099-01-01\n---\n- [ ] #task #prj Project outcome #hide ^prj\n- [*] #task Ordinary work #hide\n",
           "line_index": 5
         },
         "expected": {"owner": "DatedProject"}
