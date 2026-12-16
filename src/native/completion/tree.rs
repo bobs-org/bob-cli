@@ -29,6 +29,9 @@ impl NativeCommand {
             NativeCommand::AgentsList => {
                 crate::native::agents::cli::list_command()
             }
+            NativeCommand::AgentsRefuse => {
+                crate::native::agents::refuse_cli::refuse_command()
+            }
             NativeCommand::AgentsRequests => {
                 crate::native::agents::requests_cli::requests_command()
             }

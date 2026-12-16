@@ -1980,6 +1980,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  macro; never a Command Mode gesture",
     },
     Excluded {
+        path: &["agents", "refuse"],
+        reason: "Host-side dispatch writer for the SASE bridge's refusal \
+                 rows, pinned to agents.writer; never a Command Mode gesture",
+    },
+    Excluded {
         path: &["agents", "show"],
         reason: "Needs an agent stem; the agent chip and the Agent notes \
                  report cover it, so run it from a terminal",

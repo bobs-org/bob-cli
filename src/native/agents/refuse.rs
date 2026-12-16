@@ -1,0 +1,230 @@
+//! `bob agents refuse`: one self-clearing refusal row under a requested
+//! task.
+//!
+//! When the dispatch bridge declines a request it says why, inline, as one
+//! managed direct child of the task:
+//!
+//! ```text
+//! - [ ] #task Water the plants #agent
+//!     - ⚠️ AGENT: not open for dispatch · add Garden to dispatch_ok
+//! ```
+//!
+//! One refuse is one guarded write planned under the vault lock against
+//! bytes read under it. The row is the task's direct child list item whose
+//! body opens with [`AGENT_REFUSAL_MARKER`]. A new row goes directly under
+//! the task line; an existing one is replaced in place, and any duplicate
+//! is deleted, so exactly one remains. `--clear` deletes it. The task line,
+//! its tags, its lane, and every other row never change, so the task's
+//! [`intent_digest`] is the same before and after. A row under a nested
+//! child belongs to that child and is never touched.
+//!
+//! Reason and fix text is rendered inert at the write boundary, like every
+//! other agent-authored string.
+
+use std::path::PathBuf;
+
+use crate::native::{
+    capture::line_spans,
+    collect_done::leading_indent_len,
+    gmail::body::inert_single_line,
+    note_tasks::{self, NoteTask, NoteTaskSettings},
+    task_block_layout::child_indent,
+    task_children, task_warning_row,
+};
+
+use super::{
+    bind::{logical_lines, request_error, slash_path},
+    requests::{
+        self, block_digest, intent_digest, is_refusal_row, note_revision,
+        AGENT_REFUSAL_MARKER,
+    },
+    store::{AgentsError, AgentsVault},
+};
+
+/// Separates the reason from the fix inside a refusal row.
+const REASON_FIX_SEPARATOR: &str = " · ";
+
+/// Raw `bob agents refuse` input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefuseInput {
+    pub(crate) locator: String,
+    /// The refusal to show, or `None` (`--clear`) to delete the row.
+    pub(crate) refusal: Option<Refusal>,
+}
+
+/// Why a request was refused and the exact fix, as the bridge wrote them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Refusal {
+    pub(crate) reason: String,
+    pub(crate) fix: String,
+}
+
+/// What one refuse did to the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RefuseAction {
+    /// A row was written where there was none.
+    Added,
+    /// An existing row now says something else, or a duplicate went away.
+    Replaced,
+    /// `--clear` deleted the row.
+    Cleared,
+    /// The note already said exactly this; nothing was written.
+    Unchanged,
+}
+
+impl RefuseAction {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Replaced => "replaced",
+            Self::Cleared => "cleared",
+            Self::Unchanged => "unchanged",
+        }
+    }
+}
+
+/// What a refuse reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RefuseReport {
+    /// The residence note was written.
+    pub(crate) changed: bool,
+    pub(crate) action: RefuseAction,
+    /// `path#^block-id` when the task has a block ID, else the locator as
+    /// given (refuse never touches the task line, so it still resolves).
+    pub(crate) locator: String,
+    /// Vault-relative residence note.
+    pub(crate) residence: String,
+    /// One-based task line.
+    pub(crate) line: usize,
+    /// The row's text after the write, marker included and bullet and
+    /// indentation dropped, or `None` when the task has no row.
+    pub(crate) row: Option<String>,
+    /// The block digest after the write.
+    pub(crate) digest: String,
+    /// The intent digest, unchanged by the refuse.
+    pub(crate) intent_digest: String,
+    /// The residence note's revision after the write.
+    pub(crate) note_revision: String,
+}
+
+/// A planned refuse: the residence note's path, bytes as read, bytes to
+/// write, and the report.
+#[derive(Debug, Clone)]
+pub(crate) struct RefusePlan {
+    pub(crate) residence: (PathBuf, String, String),
+    pub(crate) report: RefuseReport,
+}
+
+/// Plan one refuse against the vault as it is now. Reads only.
+pub(crate) fn plan_refuse(
+    vault: &AgentsVault,
+    settings: &NoteTaskSettings,
+    input: &RefuseInput,
+) -> Result<RefusePlan, AgentsError> {
+    let row = input.refusal.as_ref().map(refusal_row).transpose()?;
+    let resolved =
+        requests::resolve_task(&vault.root, settings, &input.locator)
+            .map_err(request_error)?;
+    let residence = slash_path(&resolved.relative);
+    let task = &resolved.task;
+    let lane = resolved.lane();
+    if lane.is_closed() {
+        return Err(AgentsError::refused(
+            "task_closed",
+            format!(
+                "the task at {residence} line {} is {}; only a live task \
+                 carries a refusal row",
+                task.line_index + 1,
+                lane.as_str()
+            ),
+        ));
+    }
+    let contents = &resolved.contents;
+    let rows = refusal_rows(contents, task, settings);
+    let wanted = row.as_deref().map(|row| {
+        let indent = match rows.first() {
+            Some(&at) => {
+                let line = logical_lines(contents)[at];
+                line[..leading_indent_len(line)].to_owned()
+            }
+            None => child_indent(&line_spans(contents), task),
+        };
+        task_warning_row::warning_child(&indent, AGENT_REFUSAL_MARKER, row)
+    });
+    let after = task_warning_row::edit_rows(
+        contents,
+        task.line_index,
+        &rows,
+        wanted.as_deref(),
+    )
+    .unwrap_or_else(|| contents.clone());
+    let changed = after != *contents;
+    let action = match (changed, wanted.is_some(), rows.is_empty()) {
+        (false, _, _) => RefuseAction::Unchanged,
+        (true, true, true) => RefuseAction::Added,
+        (true, true, false) => RefuseAction::Replaced,
+        (true, false, _) => RefuseAction::Cleared,
+    };
+    let rescanned = note_tasks::scan(&after, settings);
+    let task_after = rescanned.task_at(task.line_index).unwrap_or(task);
+    let locator = match &task.block_id {
+        Some(id) => format!("{residence}#^{id}"),
+        None => input.locator.trim().to_owned(),
+    };
+    let report = RefuseReport {
+        changed,
+        action,
+        locator,
+        line: task.line_index + 1,
+        row: row.map(|row| format!("{AGENT_REFUSAL_MARKER} {row}")),
+        digest: block_digest(&after, task_after),
+        intent_digest: intent_digest(&after, task_after, &vault.folder),
+        note_revision: note_revision(&after),
+        residence,
+    };
+    Ok(RefusePlan {
+        residence: (
+            vault.root.join(&resolved.relative),
+            resolved.contents,
+            after,
+        ),
+        report,
+    })
+}
+
+/// The row body after the marker, `<reason> · <fix>`, both inert. Either
+/// part empty once rendered refuses.
+fn refusal_row(refusal: &Refusal) -> Result<String, AgentsError> {
+    let reason = inert_single_line(&refusal.reason);
+    let fix = inert_single_line(&refusal.fix);
+    for (flag, text) in [("--reason", &reason), ("--fix", &fix)] {
+        if text.is_empty() {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                format!("{flag} must not be empty"),
+            ));
+        }
+    }
+    Ok(format!("{reason}{REASON_FIX_SEPARATOR}{fix}"))
+}
+
+/// Zero-based line indexes of `task`'s refusal rows: its direct child list
+/// items that [`is_refusal_row`] recognizes, in document order. Rows under a
+/// nested subtask or note belong to it, not to `task`.
+pub(crate) fn refusal_rows(
+    contents: &str,
+    task: &NoteTask,
+    settings: &NoteTaskSettings,
+) -> Vec<usize> {
+    let lines = logical_lines(contents);
+    task_children::classify_direct_children_by_filter(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    )
+    .into_iter()
+    .map(|child| child.line_index)
+    .filter(|&at| lines.get(at).is_some_and(|line| is_refusal_row(line)))
+    .collect()
+}

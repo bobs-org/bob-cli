@@ -201,6 +201,7 @@ pub(crate) mod task_tags;
 mod task_text_escape;
 mod task_theme;
 mod task_tidy;
+mod task_warning_row;
 mod templater;
 #[cfg(test)]
 pub(crate) mod test_stub;
@@ -229,6 +230,7 @@ pub(crate) enum NativeCommand {
     AgentsAnchor,
     AgentsBind,
     AgentsList,
+    AgentsRefuse,
     AgentsRequests,
     AgentsShow,
     AgentsUpdate,
@@ -369,6 +371,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::AgentsAnchor => agents::anchor_cli::run_anchor(args),
         NativeCommand::AgentsBind => agents::bind_cli::run_bind(args),
         NativeCommand::AgentsList => agents::cli::run_list(args),
+        NativeCommand::AgentsRefuse => agents::refuse_cli::run_refuse(args),
         NativeCommand::AgentsRequests => {
             agents::requests_cli::run_requests(args)
         }

@@ -54,6 +54,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob agents anchor`](agents.md#bob-agents-anchor) | Anchor a requested task with a block ID for dispatch |
 | [`bob agents bind`](agents.md#bob-agents-bind) | Bind an agent run to its task: one guarded task-line write |
 | [`bob agents list`](agents.md#bob-agents-list) | List agent notes with state, task, project, and run (default) |
+| [`bob agents refuse`](agents.md#bob-agents-refuse) | Show or clear why dispatch refused a requested task |
 | [`bob agents requests`](agents.md#bob-agents-requests) | List live tasks tagged #agent, #agent_plan, or #agent_research |
 | [`bob agents show`](agents.md#bob-agents-show) | Show one agent note's facts, evidence, and timeline |
 | [`bob agents update`](agents.md#bob-agents-update) | Record an agent run's state, return, and events |

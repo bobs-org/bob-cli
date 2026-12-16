@@ -190,6 +190,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [writer-pinned](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
+| `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [writer-pinned](#writer-pin) ([refuse](#refuse)) |
 | `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
@@ -419,14 +420,15 @@ agents:
 ```
 
 Dispatch-origin writes check the pin before they read the vault:
-`bob agents anchor`, a [claim](#claim), and `bob agents update -O dispatch`.
-The pin fails closed: when `agents.writer` is unset, or names another host, the write
-exits 2 with `not_writer`, and the message names this host, the configured
-host, and the `agents.writer` key. A value that is not a nonempty string
-refuses with `config_invalid`. Hosts compare as the `HOSTNAME` (else
-`hostname`) slug, lower-cased. Manual binds (`origin: bind`), `list`, and
-`show` never read the pin, so `bob agents bind` keeps working on every host
-even when the pin is unset or malformed.
+`bob agents anchor`, a [claim](#claim), `bob agents update -O dispatch`, and
+`bob agents refuse`. The pin fails closed: when `agents.writer` is unset, or
+names another host, the write exits 2 with `not_writer`, and the message
+names this host, the configured host, and the `agents.writer` key. A value
+that is not a nonempty string refuses with `config_invalid`. Hosts compare
+as the `HOSTNAME` (else `hostname`) slug, lower-cased. Manual binds
+(`origin: bind`), `list`, and `show` never read the pin, so
+`bob agents bind` keeps working on every host even when the pin is unset or
+malformed.
 
 ## Anchor {#anchor}
 
@@ -462,6 +464,44 @@ each stops the writer there with exit 1 (`fault_injected`) and skips its
 cleanup, as a crash would; rerunning the same command converges. Release
 builds compile them out.
 
+## Refuse {#refuse}
+
+`bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch` explains, inline,
+why the dispatch bridge declined a request. It writes one managed refusal
+row as a direct child of the task:
+
+```markdown
+- [ ] #task Water the plants #agent
+    - ⚠️ AGENT: not open for dispatch · add Garden to dispatch_ok, or remove the tag
+```
+
+`-o dispatch` is required and [writer-pinned](#writer-pin). One refuse is
+one guarded write, planned under the vault lock against bytes read under it:
+
+- **Add.** A task without a row gets one directly under its task line,
+  indented like its first child (else one tab deeper than the task).
+- **Replace.** An existing row is rewritten in place, keeping its
+  indentation. A duplicate row is deleted, so exactly one remains.
+- **Clear.** `-c` (`--clear`) deletes the row. `-r` and `-F` may be omitted
+  and are ignored.
+
+A refusal row is a direct child list item whose text opens with
+`⚠️ AGENT:`. A row under a nested subtask or note belongs to it and is never
+touched. The task line, its tags, its lane, and every other row never
+change, so [`intent_digest`](#requests) is the same before and after: a row
+edit never looks like new intent. An id-less `path@hex8[~N]` locator still
+names the task afterwards. Gmail's `⚠️ **GMAIL ROUTE:**` rows and refusal
+rows never touch each other.
+
+Reason and fix text passes the [inert boundary](#inert-text): a `#tag`, a
+`[[link]]`, a `[k:: v]` field, a Templater `<% %>` opener, or a trailing
+`^id` stays visible text, and multi-line text collapses to one line. Either
+part empty after that exits 2 (`invalid_value`). A Done or Cancelled task
+exits 2 (`task_closed`), even with `-c`. A replay is a byte-identical no-op
+reported with `changed: false`. If the note changed after it was read,
+refuse exits 1 (`stale_note`) and writes nothing. It never commits or
+syncs.
+
 ## JSON {#json}
 
 Every `-f json` payload carries `ok` and `schema_version: 1`.
@@ -471,6 +511,7 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
+| `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
 | `bob agents requests -t` | `request`, `warnings[]` |
 | `bob agents show` | `agent_note` |
@@ -510,6 +551,13 @@ In an `anchor` payload, `locator` is `path#^block-id` after the write and
 and the note after the write, and `intent_digest` equals the `-e` that was
 passed. `block_id_minted` is true when this anchor wrote the block ID.
 
+In a `refuse` payload, `action` is `added`, `replaced`, `cleared`, or
+`unchanged`. `locator` is `path#^block-id` when the task has a block ID,
+else the `-t` value. `row` is the row's text after the write
+(`⚠️ AGENT: <reason> · <fix>`, inert, without its bullet), or null when
+the task has none. `digest` and `note_revision` describe the block and the
+note after the write; `intent_digest` is unchanged by it.
+
 Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"}}`:
 
 | Code | Exit | Cause |
@@ -522,13 +570,13 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, or an instant is not RFC 3339 |
+| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, an instant is not RFC 3339, or `refuse -r`/`-F` is empty |
 | `not_writer` | 2 | A dispatch write on a host that `agents.writer` does not name, or with `agents.writer` unset |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
-| `task_closed` | 2 | `bind` or `anchor` names a Done or Cancelled task |
+| `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
 | `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
-| `stale_note` | 1 | The task note changed while `bind` or `anchor` was planning |
+| `stale_note` | 1 | The task note changed while `bind`, `anchor`, or `refuse` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
 | `invalid_locator` | 2 | `-t` is not a task locator |
 | `task_not_found` | 2 | No live note or task matches `-t` |

@@ -21,6 +21,8 @@ pub(crate) mod cli;
 pub(crate) mod links;
 pub(crate) mod model;
 pub(crate) mod note;
+pub(crate) mod refuse;
+pub(crate) mod refuse_cli;
 pub(crate) mod requests;
 pub(crate) mod requests_cli;
 pub(crate) mod residence;
@@ -34,6 +36,8 @@ mod bind_tests;
 mod claim_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod refuse_tests;
 #[cfg(test)]
 mod requests_tests;
 #[cfg(test)]

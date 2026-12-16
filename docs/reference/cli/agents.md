@@ -11,7 +11,7 @@ Bind agents; list requests; list, show, and update agent notes
 ```text title="bob agents --help"
 Bind agents; list requests; list, show, and update agent notes
 
-Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
+Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
 
 Usage: bob agents [COMMAND]
 
@@ -19,6 +19,7 @@ Commands:
   anchor    Anchor a requested task with a block ID for dispatch
   bind      Bind an agent run to its task: one guarded task-line write
   list      List agent notes with state, task, project, and run (default)
+  refuse    Show or clear why dispatch refused a requested task
   requests  List live tasks tagged #agent, #agent_plan, or #agent_research
   show      Show one agent note's facts, evidence, and timeline
   update    Record an agent run's state, return, and events
@@ -33,6 +34,7 @@ Examples:
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
@@ -222,6 +224,64 @@ Exit codes:
   0  listed (possibly empty)
   1  vault I/O failure
   2  usage or configuration error
+
+See docs/agents.md.
+```
+
+## bob agents refuse
+
+Show or clear why dispatch refused a requested task
+
+```text title="bob agents refuse --help"
+Write one managed refusal row, '- ⚠️ AGENT: <reason> · <fix>', as a direct child of a requested task, in one guarded write under the vault lock. A new row goes directly under the task line; an existing row is replaced in place and any duplicate is deleted, so exactly one remains. --clear deletes it. A replay is a byte-identical no-op. The task line, its tags, its lane, and every other row never change, so the task's intent_digest stays the same; a row under a nested subtask belongs to that subtask. Reason and fix text is rendered inert: tags, links, fields, and Templater openers stay plain text. A Done or Cancelled task refuses. Dispatch writes are pinned to one host: agents.writer must name this host, and an unset agents.writer refuses. See docs/agents.md.
+
+Usage: bob agents refuse [OPTIONS] --origin <ORIGIN> --task <LOCATOR>
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -c, --clear
+          Delete the refusal row instead; --reason and --fix may be omitted and are ignored
+
+  -F, --fix <TEXT>
+          The exact fix, shown after the reason
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -o, --origin <ORIGIN>
+          Who writes: dispatch (pinned to agents.writer)
+
+          [possible values: dispatch]
+
+  -r, --reason <TEXT>
+          Why the request was refused
+
+  -t, --task <LOCATOR>
+          Task: the record's locator (path@hex8[~N] or path#^id), note:block-id, or [[note#^block-id]]
+
+Examples:
+  bob agents refuse -t 'work.md@1a2b3c4d' -r 'not open for dispatch' -F 'add Garden to dispatch_ok, or remove the tag' -o dispatch
+  bob agents refuse -t work.md#^gkeep-images -c -o dispatch -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  HOSTNAME         This host's name, compared with agents.writer
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  the row was written, cleared, or already right
+  1  vault I/O failure, lock busy, or the note changed mid-write
+  2  usage or configuration error, not the agents.writer host, bad locator, empty text, or a missing or closed task
 
 See docs/agents.md.
 ```

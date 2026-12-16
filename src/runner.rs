@@ -198,6 +198,14 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "refuse",
+        about: "Show or clear why dispatch refused a requested task",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsRefuse,
+            script_command: None,
+        },
+    },
+    Member {
         name: "requests",
         about: "List live tasks tagged #agent, #agent_plan, or #agent_research",
         leaf: Leaf {
@@ -231,6 +239,7 @@ Examples:
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
@@ -1465,7 +1474,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",
@@ -3159,6 +3168,7 @@ mod tests {
             NativeCommand::AgentsAnchor,
             NativeCommand::AgentsBind,
             NativeCommand::AgentsList,
+            NativeCommand::AgentsRefuse,
             NativeCommand::AgentsRequests,
             NativeCommand::AgentsShow,
             NativeCommand::AgentsUpdate,

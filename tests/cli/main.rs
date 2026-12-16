@@ -2,6 +2,7 @@
 
 mod agents;
 mod agents_claim;
+mod agents_refuse;
 mod albums;
 mod albums_create;
 mod albums_prose;

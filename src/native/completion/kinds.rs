@@ -760,6 +760,22 @@ const TABLE: &[Entry] = &[
         arg: "task",
         kind: Kind::FreeText,
     },
+    // A refusal's reason and fix come from the bridge's refusal table.
+    Entry {
+        path: &["agents", "refuse"],
+        arg: "fix",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "refuse"],
+        arg: "reason",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "refuse"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["agents", "requests"],
         arg: "task",

@@ -27,7 +27,7 @@ use super::{
     ThreadKey,
 };
 use crate::native::{
-    collect_done::{leading_indent_len, split_line_ending, task_block_end},
+    collect_done::split_line_ending,
     env as bob_env,
     gmail::{
         journal::NAMESPACE,
@@ -35,6 +35,7 @@ use crate::native::{
         save, GmailError,
     },
     pref_journal::{self, StoredEvent},
+    task_warning_row,
 };
 
 /// Quiet busy-skips fail once the last successful run is this old.
@@ -188,16 +189,16 @@ impl HealthEvent {
 
 /// The managed first-child warning line for a route problem.
 pub(crate) fn route_warning_child(problem: &RouteProblem) -> String {
-    let mut line = format!(
-        "\t- {ROUTE_WARNING_MARKER} `{}` {}",
+    let mut body = format!(
+        "`{}` {}",
         problem.label.replace('`', "\\`"),
         problem.message
     );
     if !problem.hint.is_empty() {
-        line.push_str(" — ");
-        line.push_str(&problem.hint);
+        body.push_str(" — ");
+        body.push_str(&problem.hint);
     }
-    line
+    task_warning_row::warning_child("\t", ROUTE_WARNING_MARKER, &body)
 }
 
 /// `$XDG_STATE_HOME/bob/gmail/sync-state.json`.
@@ -767,18 +768,11 @@ pub(crate) fn existing_warning(
     contents: &str,
     task_line: usize,
 ) -> Option<String> {
-    let lines: Vec<&str> = contents.lines().collect();
-    let index = task_line.checked_sub(1)?;
-    let task = lines.get(index)?;
-    let indent = leading_indent_len(task);
-    let end = task_block_end(&lines, index, indent);
-    lines[index + 1..end].iter().find_map(|line| {
-        let (content, _) = split_line_ending(line);
-        content.contains(ROUTE_WARNING_MARKER).then(|| {
-            let (trimmed, _) = split_line_ending(content);
-            trimmed.to_string()
-        })
-    })
+    task_warning_row::existing_warning(
+        contents,
+        task_line,
+        ROUTE_WARNING_MARKER,
+    )
 }
 
 /// Replace, insert, or delete the managed warning child of one task.
@@ -790,86 +784,12 @@ pub(crate) fn apply_warning_edit(
     task_line: usize,
     warning: Option<&str>,
 ) -> Option<String> {
-    let physical: Vec<&str> = contents.split_inclusive('\n').collect();
-    if physical.is_empty() {
-        return None;
-    }
-    let index = task_line.checked_sub(1)?;
-    if index >= physical.len() {
-        return None;
-    }
-    let content_lines: Vec<&str> = contents.lines().collect();
-    let task = content_lines.get(index)?;
-    let indent = leading_indent_len(task);
-    let end = task_block_end(&content_lines, index, indent);
-    let existing = content_lines[index + 1..end]
-        .iter()
-        .position(|line| line.contains(ROUTE_WARNING_MARKER))
-        .map(|offset| index + 1 + offset);
-    match (warning, existing) {
-        (Some(wanted), Some(at)) => {
-            let (current, _) = split_line_ending(content_lines[at]);
-            if current == wanted {
-                return None;
-            }
-            Some(replace_physical_line(contents, at, wanted))
-        }
-        (Some(wanted), None) => {
-            Some(insert_after_line(contents, index, wanted))
-        }
-        (None, Some(at)) => Some(remove_physical_line(contents, at)),
-        (None, None) => None,
-    }
-}
-
-fn line_ending_of(physical: &str) -> &'static str {
-    if physical.ends_with("\r\n") {
-        "\r\n"
-    } else if physical.ends_with('\n') {
-        "\n"
-    } else {
-        "\n"
-    }
-}
-
-fn replace_physical_line(contents: &str, index: usize, line: &str) -> String {
-    let mut physical: Vec<String> =
-        contents.split_inclusive('\n').map(str::to_string).collect();
-    if index >= physical.len() {
-        return contents.to_string();
-    }
-    let ending = line_ending_of(&physical[index]);
-    let had_ending = physical[index].ends_with('\n');
-    physical[index] = if had_ending {
-        format!("{line}{ending}")
-    } else {
-        line.to_string()
-    };
-    physical.concat()
-}
-
-fn insert_after_line(contents: &str, index: usize, line: &str) -> String {
-    let mut physical: Vec<String> =
-        contents.split_inclusive('\n').map(str::to_string).collect();
-    if index >= physical.len() {
-        return contents.to_string();
-    }
-    let ending = line_ending_of(&physical[index]);
-    if !physical[index].ends_with('\n') {
-        physical[index].push_str(ending);
-    }
-    physical.insert(index + 1, format!("{line}{ending}"));
-    physical.concat()
-}
-
-fn remove_physical_line(contents: &str, index: usize) -> String {
-    let mut physical: Vec<String> =
-        contents.split_inclusive('\n').map(str::to_string).collect();
-    if index >= physical.len() {
-        return contents.to_string();
-    }
-    physical.remove(index);
-    physical.concat()
+    task_warning_row::apply_warning_edit(
+        contents,
+        task_line,
+        ROUTE_WARNING_MARKER,
+        warning,
+    )
 }
 
 /// Whether `line` is an open `#task` row (same statuses scan watches).
