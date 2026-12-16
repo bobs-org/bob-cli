@@ -15,8 +15,10 @@ use super::super::{
     pomodoro as native_pomodoro,
     task_status_hooks::{
         apply_empty_pomodoro_plan, apply_structural_plan, logical_lines,
-        plan_empty_pomodoro_removals_with_options, plan_structural_changes,
-        scan_pomodoros, RemovedEmptyPomodoro, TasksSettings,
+        plan_empty_pomodoro_removals_with_options,
+        plan_structural_changes_with_override, scan_pomodoros,
+        RemovedBlockedReference, RemovedEmptyPomodoro, TasksSettings,
+        TookRetirementOverride,
     },
     task_status_hooks::{PomodoroModel, RawReference, ResolvedReference},
 };
@@ -88,6 +90,18 @@ pub(crate) struct LedgerRetirement {
     pub(crate) moved: Vec<LedgerMove>,
     pub(crate) deduplicated: Vec<LedgerDedupe>,
     pub(crate) removed_placeholders: Vec<RemovedEmptyPomodoro>,
+    /// Separate Took fresh-row block, kept outside the ledger until the
+    /// placement phase files it. `None` on the ordinary path and for
+    /// `Consume`.
+    pub(crate) took_block: Option<String>,
+    /// Explicit 1-based source lines removed for the Took override,
+    /// independent of repeated identical headings.
+    pub(crate) took_source_lines: Vec<usize>,
+    /// Single-bullet consumption for the Took zero disposition.
+    pub(crate) took_consumed: Vec<RemovedBlockedReference>,
+    /// Fail-closed override refusal. When set, the selected identity was
+    /// left out of ordinary retirement instead of falling back.
+    pub(crate) took_error: Option<String>,
 }
 
 fn entry_details(
@@ -119,6 +133,22 @@ pub(crate) fn retire_completed_links(
     link_statuses: &BTreeMap<RawReference, LinkStatus>,
     settings: &TasksSettings,
 ) -> LedgerRetirement {
+    retire_completed_links_with_override(
+        day_text,
+        completed,
+        link_statuses,
+        settings,
+        None,
+    )
+}
+
+pub(crate) fn retire_completed_links_with_override(
+    day_text: &str,
+    completed: &BTreeSet<(PathBuf, String)>,
+    link_statuses: &BTreeMap<RawReference, LinkStatus>,
+    settings: &TasksSettings,
+    took_override: Option<&TookRetirementOverride>,
+) -> LedgerRetirement {
     let unchanged = |text: &str| LedgerRetirement {
         text: text.to_string(),
         changed: false,
@@ -127,6 +157,10 @@ pub(crate) fn retire_completed_links(
         moved: Vec::new(),
         deduplicated: Vec::new(),
         removed_placeholders: Vec::new(),
+        took_block: None,
+        took_source_lines: Vec::new(),
+        took_consumed: Vec::new(),
+        took_error: None,
     };
     let lines = logical_lines(day_text);
     let Some(section) = native_pomodoro::pomodoros_section_range(&lines) else {
@@ -177,9 +211,21 @@ pub(crate) fn retire_completed_links(
         }
     }
     if resolved.is_empty() {
-        return unchanged(day_text);
+        // A Took override with no other resolved links still needs its
+        // fail-closed refusal instead of an unchanged shortcut.
+        if took_override.is_none() {
+            return unchanged(day_text);
+        }
     }
-    let plan = plan_structural_changes(
+    // The override identity must belong to this batch's retirement set.
+    // Otherwise fail closed instead of falling back.
+    let mut retirement_took_error: Option<String> = None;
+    if let Some(override_spec) = took_override
+        && !completed.contains(&override_spec.identity)
+    {
+        retirement_took_error = Some("identity_not_retired".to_string());
+    }
+    let plan = plan_structural_changes_with_override(
         &lines,
         &model,
         &resolved,
@@ -188,10 +234,53 @@ pub(crate) fn retire_completed_links(
         &BTreeSet::new(),
         true,
         &display_texts,
+        took_override,
     );
     let updated = apply_structural_plan(day_text, &model, &plan);
-    let empty_plan =
+    let mut empty_plan =
         plan_empty_pomodoro_removals_with_options(&updated, &model, true);
+    // Took override: run only-emptied cleanup against aligned entry
+    // ordinals before insertion, preserving sibling notes, nonblank
+    // indented prose, unrelated empty entries and recorded time. The
+    // shared helper already preserves recorded time and, via only-emptied,
+    // unrelated empties; guard prose here since `has_child` counts only
+    // list items.
+    if took_override.is_some() && !empty_plan.deleted_lines.is_empty() {
+        let updated_lines = logical_lines(&updated);
+        if let Some(updated_section) =
+            native_pomodoro::pomodoros_section_range(&updated_lines)
+        {
+            let updated_model = scan_pomodoros(&updated_lines, updated_section);
+            let mut guarded_deleted = BTreeSet::new();
+            for line_index in &empty_plan.deleted_lines {
+                let in_kept_entry = updated_model.entries.iter().any(|entry| {
+                    entry.line_index == *line_index
+                        && (entry.line_index + 1..entry.end_line).any(|child| {
+                            updated_lines.get(child).is_some_and(|text| {
+                                !text.trim().is_empty()
+                                    && text.as_bytes().first().is_some_and(
+                                        |byte| matches!(byte, b' ' | b'\t'),
+                                    )
+                            })
+                        })
+                });
+                if !in_kept_entry {
+                    guarded_deleted.insert(*line_index);
+                }
+            }
+            if guarded_deleted.len() != empty_plan.deleted_lines.len() {
+                let kept: BTreeSet<usize> = empty_plan
+                    .deleted_lines
+                    .difference(&guarded_deleted)
+                    .cloned()
+                    .collect();
+                empty_plan.deleted_lines = guarded_deleted;
+                empty_plan.removed.retain(|removed| {
+                    !kept.contains(&(removed.line_number - 1))
+                });
+            }
+        }
+    }
     let text = apply_empty_pomodoro_plan(&updated, &empty_plan);
     let moved = plan
         .moved
@@ -247,6 +336,28 @@ pub(crate) fn retire_completed_links(
         });
     }
     struck_in.sort_by_key(|entry| entry.line);
+    // Fresh rows stay outside the ledger; preserve CRLF when the day uses
+    // it so the placement phase can file the block byte-identically.
+    let took_block = plan.took_fresh_block.clone().map(|block| {
+        if day_text.contains("\r\n") {
+            block.replace('\n', "\r\n")
+        } else {
+            block
+        }
+    });
+    let took_error = retirement_took_error.or(plan.took_error.clone());
+    // Fail-closed refusals leave the selected source untouched: drop any
+    // reserved output that a later guard invalidated.
+    let (took_block, took_source_lines, took_consumed) = if took_error.is_some()
+    {
+        (None, Vec::new(), Vec::new())
+    } else {
+        (
+            took_block,
+            plan.took_source_lines.clone(),
+            plan.took_consumed.clone(),
+        )
+    };
     LedgerRetirement {
         changed: text != day_text,
         text,
@@ -255,5 +366,9 @@ pub(crate) fn retire_completed_links(
         moved,
         deduplicated,
         removed_placeholders: empty_plan.removed,
+        took_block,
+        took_source_lines,
+        took_consumed,
+        took_error,
     }
 }

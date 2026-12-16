@@ -196,6 +196,196 @@ pub(crate) fn plan_structural_changes(
     dedupe_into_destination: bool,
     display_texts: &BTreeMap<(PathBuf, String), String>,
 ) -> StructuralPlan {
+    plan_structural_changes_with_override(
+        lines,
+        model,
+        resolved,
+        done_statuses,
+        status_types,
+        duplicate_deleted_lines,
+        dedupe_into_destination,
+        display_texts,
+        None,
+    )
+}
+
+pub(crate) fn plan_structural_changes_with_override(
+    lines: &[&str],
+    model: &PomodoroModel,
+    resolved: &BTreeMap<RawReference, ResolvedReference>,
+    done_statuses: &BTreeSet<char>,
+    status_types: &BTreeMap<char, TaskStatusType>,
+    duplicate_deleted_lines: &BTreeSet<usize>,
+    dedupe_into_destination: bool,
+    display_texts: &BTreeMap<(PathBuf, String), String>,
+    took_override: Option<&TookRetirementOverride>,
+) -> StructuralPlan {
+    // Took scoped override: validate one dedicated source range and reserve
+    // it before ordinary move selection. Fail closed: an invalid source
+    // leaves the selected identity out of ordinary retirement instead of
+    // falling back.
+    let mut took_error: Option<String> = None;
+    let mut took_reserved: BTreeSet<usize> = BTreeSet::new();
+    let mut took_identity: Option<(PathBuf, String)> = None;
+    let mut took_fresh_block: Option<String> = None;
+    let mut took_source_lines: Vec<usize> = Vec::new();
+    let mut took_consumed: Vec<RemovedBlockedReference> = Vec::new();
+    // Early token edits / deletions for the Consume disposition, applied
+    // after the canceled-link cut so the ordinary loop can skip the source.
+    let mut took_token_edits: BTreeMap<usize, Vec<TokenEdit>> = BTreeMap::new();
+    let mut took_deleted: BTreeSet<usize> = BTreeSet::new();
+
+    if let Some(override_spec) = took_override {
+        took_identity = Some(override_spec.identity.clone());
+        let range = &override_spec.source_range;
+        let reserved_vec: Vec<usize> = (range.start..range.end).collect();
+        let bullet_opt = model.bullets.iter().find(|bullet| {
+            bullet.line_index == range.start && bullet.end_line == range.end
+        });
+        let mut valid: Option<String> = None;
+        let mut matched_link: Option<LinkOccurrence> = None;
+        match bullet_opt {
+            None => {
+                valid = Some("missing_or_changed_source".to_string());
+            }
+            Some(bullet) => {
+                if !bullet.dedicated {
+                    valid = Some("non_dedicated_source".to_string());
+                } else if bullet.links.len() != 1 {
+                    valid = Some("non_dedicated_source".to_string());
+                } else {
+                    let link = &bullet.links[0];
+                    if link.struck {
+                        valid = Some("struck_source".to_string());
+                    } else {
+                        match resolved.get(&link.reference) {
+                            None => {
+                                valid = Some(
+                                    "missing_or_changed_source".to_string(),
+                                );
+                            }
+                            Some(reference) => {
+                                let identity = (
+                                    reference.path.clone(),
+                                    link.reference.block_id.clone(),
+                                );
+                                if identity != override_spec.identity {
+                                    valid = Some(
+                                        "missing_or_changed_source".to_string(),
+                                    );
+                                } else if reference.statuses.is_empty()
+                                    || !reference.statuses.iter().all(
+                                        |status| {
+                                            is_done_status(
+                                                *status,
+                                                done_statuses,
+                                            )
+                                        },
+                                    )
+                                {
+                                    valid = Some(
+                                        "identity_not_retired".to_string(),
+                                    );
+                                } else {
+                                    matched_link = Some(link.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+                if valid.is_none() {
+                    // Range must be non-empty and inside the ledger lines.
+                    if range.is_empty() || range.end > lines.len() {
+                        valid = Some("missing_or_changed_source".to_string());
+                    }
+                }
+            }
+        }
+        if let Some(reason) = valid {
+            took_error = Some(reason);
+        } else if let Some(bullet) =
+            bullet_opt.cloned().zip(matched_link).map(|(b, _)| b)
+        {
+            // Valid source: reserve its full subtree so ordinary selection
+            // never processes descendants twice.
+            took_reserved.extend(reserved_vec.iter().cloned());
+            match &override_spec.destination {
+                TookRetirementDestination::FreshRow => {
+                    let parent_line =
+                        lines.get(bullet.line_index).copied().unwrap_or("");
+                    let link = &bullet.links[0];
+                    // Strip any embed and force the single marked retired
+                    // token. `retired_marked_token` already excludes the
+                    // leading `!` and includes the marker.
+                    let mut fresh_parent = parent_line.to_string();
+                    if link.edit_start <= link.edit_end
+                        && link.edit_end <= fresh_parent.len()
+                    {
+                        fresh_parent.replace_range(
+                            link.edit_start..link.edit_end,
+                            &link.retired_marked_token,
+                        );
+                    }
+                    let mut block_lines = vec![fresh_parent];
+                    for index in bullet.line_index + 1..bullet.end_line {
+                        if let Some(text) = lines.get(index) {
+                            block_lines.push(text.to_string());
+                        }
+                    }
+                    took_fresh_block = Some(block_lines.join("\n") + "\n");
+                    took_source_lines =
+                        reserved_vec.iter().map(|i| i + 1).collect();
+                }
+                TookRetirementDestination::Consume { clean_text } => {
+                    let has_notes = bullet_has_child(lines, &bullet);
+                    let line =
+                        lines.get(bullet.line_index).copied().unwrap_or("");
+                    let link = &bullet.links[0];
+                    let source = &model.entries[bullet.entry_index];
+                    if has_notes {
+                        took_token_edits
+                            .entry(bullet.line_index)
+                            .or_default()
+                            .push(TokenEdit {
+                                start: link.edit_start,
+                                end: link.edit_end,
+                                replacement: clean_text.clone(),
+                            });
+                        took_consumed.push(RemovedBlockedReference {
+                            target: link.reference.target.clone(),
+                            block_id: link.reference.block_id.clone(),
+                            link: raw_link_token(line, link),
+                            line_number: bullet.line_index + 1,
+                            pomodoro: source.context.clone(),
+                            pomodoro_line_number: source.line_index + 1,
+                            task_path: override_spec.identity.0.clone(),
+                            action: BlockedLinkAction::NotesKept,
+                        });
+                        took_source_lines = Vec::new();
+                    } else {
+                        took_deleted.extend(bullet.line_index..bullet.end_line);
+                        took_consumed.push(RemovedBlockedReference {
+                            target: link.reference.target.clone(),
+                            block_id: link.reference.block_id.clone(),
+                            link: raw_link_token(line, link),
+                            line_number: bullet.line_index + 1,
+                            pomodoro: source.context.clone(),
+                            pomodoro_line_number: source.line_index + 1,
+                            task_path: override_spec.identity.0.clone(),
+                            action: BlockedLinkAction::Removed,
+                        });
+                        took_source_lines =
+                            reserved_vec.iter().map(|i| i + 1).collect();
+                    }
+                }
+            }
+        } else {
+            took_error = Some("missing_or_changed_source".to_string());
+        }
+        // On validation failure the reserved set stays empty, but the
+        // selected identity is still excluded from ordinary fallback below.
+    }
+
     let current = model
         .entries
         .iter()
@@ -215,7 +405,10 @@ pub(crate) fn plan_structural_changes(
                 model
                     .bullets
                     .iter()
-                    .filter(|bullet| bullet.entry_index == target)
+                    .filter(|bullet| {
+                        bullet.entry_index == target
+                            && !took_reserved.contains(&bullet.line_index)
+                    })
                     .flat_map(|bullet| bullet.links.iter())
                     .filter_map(|link| {
                         resolved.get(&link.reference).map(|reference| {
@@ -230,7 +423,7 @@ pub(crate) fn plan_structural_changes(
         } else {
             BTreeSet::new()
         };
-    let mut token_edits: BTreeMap<usize, Vec<TokenEdit>> = BTreeMap::new();
+    let mut token_edits: BTreeMap<usize, Vec<TokenEdit>> = took_token_edits;
     let mut move_candidates = Vec::new();
     let mut struck = Vec::new();
     let mut moved = Vec::new();
@@ -239,6 +432,17 @@ pub(crate) fn plan_structural_changes(
     let mut marker_removed = Vec::new();
     let mut removed_canceled = Vec::new();
     let mut deleted_lines = duplicate_deleted_lines.clone();
+    // Reserve the Took source exactly once before ordinary selection. The
+    // fresh row stays outside the ledger; its lines are deleted here and
+    // returned separately. Consume deletions join here as well.
+    for line in &took_reserved {
+        if took_fresh_block.is_some() {
+            deleted_lines.insert(*line);
+        }
+    }
+    for line in &took_deleted {
+        deleted_lines.insert(*line);
+    }
 
     // Cut canceled links first, so every rule below reads a bullet as it will
     // stand without them. Whether a bullet left with no text goes or stays is
@@ -247,6 +451,7 @@ pub(crate) fn plan_structural_changes(
     let mut canceled_bullets: Vec<CanceledBullet> = Vec::new();
     for bullet in &mut bullets {
         if deleted_lines.contains(&bullet.line_index)
+            || took_reserved.contains(&bullet.line_index)
             || !model.entries[bullet.entry_index].open
         {
             continue;
@@ -279,7 +484,9 @@ pub(crate) fn plan_structural_changes(
             .is_some();
     }
     for bullet in &bullets {
-        if deleted_lines.contains(&bullet.line_index) {
+        if deleted_lines.contains(&bullet.line_index)
+            || took_reserved.contains(&bullet.line_index)
+        {
             continue;
         }
         let source = &model.entries[bullet.entry_index];
@@ -312,6 +519,22 @@ pub(crate) fn plan_structural_changes(
         } else {
             None
         };
+        // Took override: other occurrences of the selected identity never
+        // fall back to the ordinary destination. They strike in place when
+        // dedicated, or stay via the prose rule below.
+        if took_error.is_none()
+            && let Some(selected) = &took_identity
+        {
+            let holds_selected = bullet.links.iter().any(|link| {
+                resolved.get(&link.reference).is_some_and(|reference| {
+                    reference.path.clone() == selected.0
+                        && link.reference.block_id == selected.1
+                })
+            });
+            if holds_selected {
+                move_target = None;
+            }
+        }
         let all_in_destination = !bullet.links.is_empty()
             && bullet.links.iter().all(|link| {
                 resolved.get(&link.reference).is_some_and(|reference| {
@@ -558,6 +781,10 @@ pub(crate) fn plan_structural_changes(
         marker_removed,
         removed_canceled,
         removed_blocked: Vec::new(),
+        took_fresh_block,
+        took_source_lines,
+        took_consumed,
+        took_error,
     }
 }
 
@@ -877,6 +1104,10 @@ pub(crate) fn apply_blocked_consumption_with_options(
         marker_removed: Vec::new(),
         removed_canceled: Vec::new(),
         removed_blocked: consumed,
+        took_fresh_block: None,
+        took_source_lines: Vec::new(),
+        took_consumed: Vec::new(),
+        took_error: None,
     };
     let updated = apply_structural_plan(contents, &model, &plan);
     let empty_plan = plan_empty_pomodoro_removals_with_options(

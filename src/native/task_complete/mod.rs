@@ -44,6 +44,8 @@ pub(crate) use relation_successors::{
 pub(crate) use retirement::{
     retire_completed_links, LedgerRetirement, LinkStatus,
 };
+// Took assemble (bob-cli-109.1.1.4) calls the override entry point
+// directly via `retirement::retire_completed_links_with_override`.
 pub(crate) use successors::{
     is_inbox_note, live_link_keys, plan_successors, ClosingContext,
     ClosingContinuation, CompletedTask, DayView, OfferGroup, OfferOrderKey,

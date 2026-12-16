@@ -1,7 +1,13 @@
 //! Scoped ledger-retirement tests: strike, moves, placeholders,
-//! mixed bullets, untouched elsewhere-done links, dedupe, and CRLF.
-use super::super::super::task_status_hooks::RawReference;
-use super::super::retirement::{retire_completed_links, LinkStatus};
+//! mixed bullets, untouched elsewhere-done links, dedupe, CRLF, and the
+//! Took scoped override (fresh row vs consume).
+use super::super::super::task_status_hooks::{
+    logical_lines, scan_pomodoros, RawReference, TookRetirementDestination,
+    TookRetirementOverride,
+};
+use super::super::retirement::{
+    retire_completed_links, retire_completed_links_with_override, LinkStatus,
+};
 use super::*;
 
 fn done(path: &str) -> LinkStatus {
@@ -375,4 +381,475 @@ fn retirement_preserves_crlf() {
     );
     assert!(retirement.changed);
     assert!(retirement.text.contains("  - ~~[[sase#^done]]~~\r\n"));
+}
+
+fn took_source_range(
+    day: &str,
+    bullet_line_1based: usize,
+) -> std::ops::Range<usize> {
+    use super::super::super::pomodoro as native_pomodoro;
+    let lines = logical_lines(day);
+    let section =
+        native_pomodoro::pomodoros_section_range(&lines).expect("section");
+    let model = scan_pomodoros(&lines, section);
+    let bullet = model
+        .bullets
+        .iter()
+        .find(|bullet| bullet.line_index + 1 == bullet_line_1based)
+        .expect("took source bullet");
+    bullet.line_index..bullet.end_line
+}
+
+#[test]
+fn took_fresh_row_returns_marked_subtree_with_children() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done|same task]]\n",
+        "    - authored child\n",
+        "    continued prose\n",
+    );
+    let source = took_source_range(day, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source.clone(),
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some(concat!(
+            "  - 🍅 ~~[[sase#^done|same task]]~~\n",
+            "    - authored child\n",
+            "    continued prose\n",
+        ))
+    );
+    assert_eq!(
+        retirement.took_source_lines,
+        source.map(|index| index + 1).collect::<Vec<_>>()
+    );
+    // Source removed exactly once; ordinary fallback untouched.
+    assert!(!retirement.text.contains("sase#^done"));
+    assert!(retirement.text.contains("  - [[sase#^other]]\n"));
+    assert!(retirement.moved.is_empty());
+    assert!(retirement.took_consumed.is_empty());
+}
+
+#[test]
+fn took_fresh_row_strips_embed_and_forces_marker() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - ![[sase#^done|aliased]]\n",
+    );
+    let source = took_source_range(day, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    // Embed stripped, single marked retired token kept with alias.
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some("  - 🍅 ~~[[sase#^done|aliased]]~~\n")
+    );
+    assert!(!retirement.text.contains("sase#^done"));
+}
+
+#[test]
+fn took_fresh_row_never_dedupes_against_prior_record() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [x] Morning (0800-0830)\n",
+        "  - 🍅 ~~[[sase#^done]]~~\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^live]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]]\n",
+        "  - [[sase#^second]]\n",
+    );
+    let source = took_source_range(day, 8);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done"), ("sase.md", "second")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("sase", "second", done("sase.md")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    // Fresh row exists alongside the prior same-task record.
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some("  - 🍅 ~~[[sase#^done]]~~\n")
+    );
+    // Prior record stays; other completed identity still falls back.
+    assert_eq!(
+        retirement.text.matches("sase#^done").count(),
+        2,
+        "prior record plus fresh source check: {}",
+        retirement.text
+    );
+    assert!(retirement.text.contains("🍅 ~~[[sase#^done]]~~\n"));
+    assert_eq!(retirement.moved.len(), 1);
+    assert_eq!(retirement.moved[0].block_id, "second");
+    // Live sibling untouched.
+    assert!(retirement.text.contains("  - [[sase#^live]]\n"));
+}
+
+#[test]
+fn took_consume_keeps_notes_as_text() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]]\n",
+        "    - authored child\n",
+    );
+    let source = took_source_range(day, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::Consume {
+            clean_text: "Dropped idea".to_string(),
+        },
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert!(retirement.took_block.is_none());
+    assert_eq!(retirement.took_consumed.len(), 1);
+    assert!(retirement.text.contains("  - Dropped idea\n"));
+    assert!(retirement.text.contains("    - authored child\n"));
+    assert!(!retirement.text.contains("sase#^done"));
+    assert_eq!(retirement.struck, 0);
+    assert!(retirement.moved.is_empty());
+}
+
+#[test]
+fn took_consume_deletes_bare_bullet_and_emptied_placeholder() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]]\n",
+    );
+    let source = took_source_range(day, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source.clone(),
+        destination: TookRetirementDestination::Consume {
+            clean_text: "Done".to_string(),
+        },
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert!(retirement.took_block.is_none());
+    assert!(!retirement.text.contains("sase#^done"));
+    assert!(!retirement.text.contains("- [ ] SASE"));
+    assert_eq!(
+        retirement.took_source_lines,
+        source.map(|index| index + 1).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn took_override_fails_closed_without_silent_fallback() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]] and [[sase#^live]]\n",
+    );
+    // Non-dedicated source: mixed bullet cannot move to a fresh row.
+    let source = took_source_range(day, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert_eq!(
+        retirement.took_error.as_deref(),
+        Some("non_dedicated_source")
+    );
+    assert!(retirement.took_block.is_none());
+    assert!(retirement.took_source_lines.is_empty());
+    // No silent fallback: the mixed bullet stays struck in place.
+    assert!(retirement.moved.is_empty());
+    assert!(retirement
+        .text
+        .contains("  - ~~[[sase#^done]]~~ and [[sase#^live]]\n"));
+
+    // Struck source also fails closed.
+    let struck_day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^other]]\n",
+        "- [ ] SASE\n",
+        "  - ~~[[sase#^done]]~~\n",
+    );
+    let struck_source = took_source_range(struck_day, 6);
+    let struck_override = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: struck_source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let struck_retirement = retire_completed_links_with_override(
+        struck_day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&struck_override),
+    );
+    assert_eq!(
+        struck_retirement.took_error.as_deref(),
+        Some("struck_source")
+    );
+    assert!(struck_retirement.took_block.is_none());
+
+    // Identity outside the retirement set fails closed.
+    let valid_source = took_source_range(day, 6);
+    let outside_override = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "missing".to_string()),
+        source_range: valid_source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let outside_retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+        Some(&outside_override),
+    );
+    assert!(outside_retirement.took_error.is_some());
+    assert!(outside_retirement.took_block.is_none());
+}
+
+#[test]
+fn took_fresh_row_keeps_sibling_prose_outside_new_row() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]]\n",
+        "    - child note\n",
+        "  - sibling prose with [[sase#^done]] mention\n",
+        "  - [[sase#^live]]\n",
+    );
+    let source = took_source_range(day, 4);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some(concat!("  - 🍅 ~~[[sase#^done]]~~\n", "    - child note\n",))
+    );
+    // Sibling prose and live link stay in the ledger, outside the row.
+    assert!(retirement.text.contains("sibling prose"));
+    assert!(retirement.text.contains("[[sase#^live]]"));
+}
+
+#[test]
+fn took_fresh_row_preserves_crlf_outside_ledger() {
+    let day = concat!(
+        "## Pomodoros\r\n",
+        "\r\n",
+        "- [ ] SASE\r\n",
+        "  - [[sase#^done]]\r\n",
+        "    - child\r\n",
+    );
+    let source = took_source_range(day, 4);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done")]),
+        &statuses(&[("sase", "done", done("sase.md"))]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some("  - 🍅 ~~[[sase#^done]]~~\r\n    - child\r\n")
+    );
+    assert!(!retirement.text.contains("sase#^done"));
+}
+
+#[test]
+fn took_override_keeps_ordinary_fallback_for_other_identities() {
+    // With an existing running destination, the other identity moves.
+    let with_destination = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] CAPTURE (0900-0930)\n",
+        "  - [[sase#^live]]\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^took]]\n",
+        "  - [[sase#^other]]\n",
+    );
+    let source = took_source_range(with_destination, 6);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "took".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let with_retirement = retire_completed_links_with_override(
+        with_destination,
+        &completed(&[("sase.md", "took"), ("sase.md", "other")]),
+        &statuses(&[
+            ("sase", "took", done("sase.md")),
+            ("sase", "other", done("sase.md")),
+            ("sase", "live", live("sase.md", ' ')),
+        ]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(with_retirement.took_error.is_none());
+    assert!(with_retirement.took_block.is_some());
+    assert_eq!(with_retirement.moved.len(), 1);
+    assert_eq!(with_retirement.moved[0].block_id, "other");
+
+    // Without a running destination, the other identity strikes in place.
+    let without_destination = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^took]]\n",
+        "  - [[sase#^other]]\n",
+    );
+    let plain_source = took_source_range(without_destination, 4);
+    let plain_override = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "took".to_string()),
+        source_range: plain_source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let without_retirement = retire_completed_links_with_override(
+        without_destination,
+        &completed(&[("sase.md", "took"), ("sase.md", "other")]),
+        &statuses(&[
+            ("sase", "took", done("sase.md")),
+            ("sase", "other", done("sase.md")),
+        ]),
+        &test_settings(),
+        Some(&plain_override),
+    );
+    assert!(without_retirement.took_error.is_none());
+    assert!(without_retirement.took_block.is_some());
+    assert!(without_retirement.moved.is_empty());
+    assert!(without_retirement
+        .text
+        .contains("  - ~~[[sase#^other]]~~\n"));
+}
+
+#[test]
+fn took_fresh_row_ignores_same_name_placeholders() {
+    let day = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] SASE\n",
+        "  - [[sase#^done]]\n",
+        "- [ ] SASE\n",
+        "  - [[other#^done]]\n",
+    );
+    let source = took_source_range(day, 4);
+    let override_spec = TookRetirementOverride {
+        identity: (PathBuf::from("sase.md"), "done".to_string()),
+        source_range: source,
+        destination: TookRetirementDestination::FreshRow,
+    };
+    let retirement = retire_completed_links_with_override(
+        day,
+        &completed(&[("sase.md", "done"), ("other.md", "done")]),
+        &statuses(&[
+            ("sase", "done", done("sase.md")),
+            ("other", "done", done("other.md")),
+        ]),
+        &test_settings(),
+        Some(&override_spec),
+    );
+    assert!(retirement.took_error.is_none());
+    assert_eq!(
+        retirement.took_block.as_deref(),
+        Some("  - 🍅 ~~[[sase#^done]]~~\n")
+    );
+    // Same-name placeholder for a different task stays via ordinary path.
+    assert!(retirement.text.contains("[[other#^done]]"));
 }

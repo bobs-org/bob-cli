@@ -693,6 +693,24 @@ pub(super) enum ResolvePathError {
     ArchiveUnavailable(String),
 }
 
+// Consumed by the Took assemble phase (bob-cli-109.1.1.4); only tests
+// construct these variants until then.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TookRetirementDestination {
+    FreshRow,
+    Consume { clean_text: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TookRetirementOverride {
+    pub(crate) identity: (PathBuf, String),
+    /// Zero-based half-open bullet range (`line_index..end_line`) in the
+    /// logical ledger lines the caller validated.
+    pub(crate) source_range: Range<usize>,
+    pub(crate) destination: TookRetirementDestination,
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct StructuralPlan {
     pub(crate) token_edits: BTreeMap<usize, Vec<TokenEdit>>,
@@ -706,6 +724,20 @@ pub(crate) struct StructuralPlan {
     pub(crate) marker_removed: Vec<MarkerReference>,
     pub(crate) removed_canceled: Vec<RemovedCanceledReference>,
     pub(crate) removed_blocked: Vec<RemovedBlockedReference>,
+    /// Separate Took fresh-row block, kept outside the ledger until the
+    /// placement phase files it. `None` on the ordinary path and for
+    /// `Consume`.
+    pub(crate) took_fresh_block: Option<String>,
+    /// Zero-based logical lines reserved for the Took source. For
+    /// `FreshRow` the whole range is removed exactly once; for
+    /// `Consume` without children it is the deleted bullet range,
+    /// otherwise empty because the parent line stays as plain text.
+    pub(crate) took_source_lines: Vec<usize>,
+    /// Single-bullet consumption for the Took zero disposition.
+    pub(crate) took_consumed: Vec<RemovedBlockedReference>,
+    /// Fail-closed override refusal. When set, the selected identity was
+    /// left out of ordinary retirement instead of falling back.
+    pub(crate) took_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]

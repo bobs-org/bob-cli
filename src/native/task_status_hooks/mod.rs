@@ -336,9 +336,10 @@ pub(crate) use sync::{canonical_daily_date, daily_anchor_date};
 pub(crate) use model::{
     BlockedLinkAction, DeduplicatedCompletedReference, EmptyPomodoroPlan,
     FileScan, LinkBullet, LinkOccurrence, MovedCompletedReference,
-    PomodoroEntry, PomodoroModel, RawReference, RemovedEmptyPomodoro,
-    ResolvedReference, SettledEvent, StruckCompletedReference, StructuralPlan,
-    TaskLine,
+    PomodoroEntry, PomodoroModel, RawReference, RemovedBlockedReference,
+    RemovedEmptyPomodoro, ResolvedReference, SettledEvent,
+    StruckCompletedReference, StructuralPlan, TaskLine,
+    TookRetirementDestination, TookRetirementOverride,
 };
 
 /// Build the same explicit and project-resident dependency graph used by
@@ -528,6 +529,6 @@ pub(crate) use structure::apply_blocked_consumption;
 pub(crate) use structure::{
     apply_blocked_consumption_with_options, apply_structural_plan,
     kept_notes_display_text, plan_structural_changes,
-    BlockedConsumptionOptions,
+    plan_structural_changes_with_override, BlockedConsumptionOptions,
 };
 pub(crate) use sync::{task_dependency_states, TaskDependencyState};
