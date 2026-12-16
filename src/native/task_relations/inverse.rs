@@ -12,8 +12,8 @@ pub(crate) const NAMED_PAIRS: &[(&str, &str)] = &[
     ("duplicate of", "duplicated by"),
     ("follow-up of", "followed up by"),
     ("merged into", "merged from"),
-    ("recurred from", "recurred to"),
-    ("recurred to", "recurred from"),
+    (super::CHAIN_LABEL, super::CHAIN_INVERSE),
+    (super::CHAIN_INVERSE, super::CHAIN_LABEL),
     ("split from", "split into"),
     ("starts after", "starts before"),
 ];

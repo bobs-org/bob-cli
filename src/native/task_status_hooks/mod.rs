@@ -476,8 +476,15 @@ pub(crate) fn reconcile_merge_snapshot_for_tests(
         file.tasks = parse_tasks(&file.contents, settings);
     }
     let empty = BTreeSet::new();
+    let mut reservations =
+        crate::native::collect_done::BlockIdReservations::from_notes(
+            notes
+                .iter()
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        );
     let blocks = reconcile_blocks_lines(
         &mut files,
+        &mut reservations,
         &note_index,
         settings,
         &dependencies.explicit_edges,
@@ -485,13 +492,15 @@ pub(crate) fn reconcile_merge_snapshot_for_tests(
         None,
         &empty,
         true,
-    );
+    )
+    .expect("blocks projection");
     for file_index in &blocks.touched_files {
         let file = &mut files[*file_index];
         file.tasks = parse_tasks(&file.contents, settings);
     }
     reconcile_relation_lines(
         &mut files,
+        &mut reservations,
         &note_index,
         &[],
         settings,
@@ -500,7 +509,8 @@ pub(crate) fn reconcile_merge_snapshot_for_tests(
         &dependencies.uncertain_dependents,
         true,
         true,
-    );
+    )
+    .expect("relations projection");
     files
         .into_iter()
         .map(|file| (file.relative_path, file.contents))

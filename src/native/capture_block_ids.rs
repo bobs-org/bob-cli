@@ -4,6 +4,12 @@
 //! rule, used IDs, suggestions) backing the Block ID Picker. Bob stays the
 //! only authority for grammar, candidates, intent, used IDs, and suggestions.
 
+mod occurrence;
+
+pub(crate) use occurrence::{
+    is_minted_occurrence_id, mint_for_task_line, mint_occurrence_block_id,
+};
+
 use std::{
     collections::{HashMap, HashSet},
     path::Path,
@@ -700,6 +706,7 @@ const WEAK_TRAILING: &[&str] = &[
 /// First suggestion uses 3 content words when that join fits in this many
 /// bytes; otherwise the first 2. Vault calibration keeps mean first length
 /// ≤ 17; a higher cap trades length for Jaccard.
+const SUGGESTION_MAX_BYTES: usize = 32;
 const FIRST_SUGGESTION_MAX_BYTES: usize = 20;
 
 fn is_stopword(word: &str) -> bool {
@@ -985,10 +992,10 @@ fn join_truncated(words: &[String], marker: char) -> Option<String> {
         return None;
     }
     let joined = words.join("-");
-    let truncated = if joined.len() <= 32 {
+    let truncated = if joined.len() <= SUGGESTION_MAX_BYTES {
         joined
     } else {
-        let prefix = &joined[..32];
+        let prefix = &joined[..SUGGESTION_MAX_BYTES];
         match prefix.rfind('-') {
             Some(cut) if cut > 0 => joined[..cut].to_string(),
             _ => return None,

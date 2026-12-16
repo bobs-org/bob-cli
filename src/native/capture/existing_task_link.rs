@@ -60,6 +60,12 @@ pub(crate) fn link_existing_task(
     let relative = relative_target(Some(route));
     let target = bob_dir.join(&relative);
     let mut planner = CaptureBatchPlanner::default();
+    if !dry_run {
+        planner.id_reservations =
+            crate::native::collect_done::BlockIdReservations::for_vault(
+                bob_dir,
+            );
+    }
     let mut warnings = Vec::new();
     let mut dependency_ctx = DependencyContext::with_now(bob_dir, today, now);
     let mut task_theme_context =

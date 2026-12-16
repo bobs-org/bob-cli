@@ -11,7 +11,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::super::capture_block_ids::mint_block_id;
 use super::super::collect_done::block_ids_in_markdown;
 use super::super::task_dependencies::blocks::{BlocksEdit, BlocksLinePlan};
 use super::super::task_dependencies::format::{
@@ -39,6 +38,9 @@ use super::super::task_relations::{
     LinkedFromLine, LinksLine, RelationEntry, RelationEntryKind, MENTION_LABEL,
 };
 use super::super::vault_links::NoteIndex;
+use super::super::{
+    capture_block_ids::mint_for_task_line, collect_done::BlockIdReservations,
+};
 use super::*;
 
 /// Outcome of one LINKED FROM projection pass: content edits already
@@ -182,6 +184,7 @@ fn collect_explicit_archive_targets(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reconcile_relation_lines(
     files: &mut [FileScan],
+    reservations: &mut BlockIdReservations<'_>,
     note_index: &NoteIndex,
     archives: &[FileScan],
     settings: &TasksSettings,
@@ -190,9 +193,10 @@ pub(super) fn reconcile_relation_lines(
     uncertain_dependents: &BTreeSet<(usize, usize)>,
     enabled: bool,
     mentions_enabled: bool,
-) -> RelationsOutcome {
+) -> Result<RelationsOutcome, SyncError> {
     let mut pass = RelationsPass {
         files,
+        reservations,
         note_index,
         archives,
         settings,
@@ -212,11 +216,12 @@ pub(super) fn reconcile_relation_lines(
         },
         used: BTreeMap::new(),
     };
-    pass.run();
-    pass.outcome
+    pass.run()?;
+    Ok(pass.outcome)
 }
 
-struct RelationsPass<'a> {
+struct RelationsPass<'a, 'notes> {
+    reservations: &'a mut BlockIdReservations<'notes>,
     files: &'a mut [FileScan],
     note_index: &'a NoteIndex,
     archives: &'a [FileScan],
@@ -296,8 +301,8 @@ struct DependencyState {
     malformed_locs: BTreeSet<TaskRef>,
 }
 
-impl RelationsPass<'_> {
-    fn run(&mut self) {
+impl RelationsPass<'_, '_> {
+    fn run(&mut self) -> Result<(), SyncError> {
         let dependencies = self.collect_dependency_state();
         if self.enabled {
             self.fold_plain_links(&dependencies);
@@ -306,7 +311,7 @@ impl RelationsPass<'_> {
         let mut collected = self.collect_edges();
         self.collect_mentions(&mut collected, &dependencies);
         if self.enabled {
-            self.mint_sources(&collected.mint_needed);
+            self.mint_sources(&collected.mint_needed)?;
         }
         let owners = self.collect_owners(&collected);
         let mut planned: BTreeMap<usize, Vec<BlocksEdit>> = BTreeMap::new();
@@ -337,6 +342,7 @@ impl RelationsPass<'_> {
             let file = &mut self.files[*file_index];
             file.tasks = parse_tasks(&file.contents, self.settings);
         }
+        Ok(())
     }
 
     /// Heal hand-authored dependency/plain-link overlaps before relation
@@ -793,7 +799,10 @@ impl RelationsPass<'_> {
         false
     }
 
-    fn mint_sources(&mut self, needed: &BTreeMap<(usize, usize), MintReason>) {
+    fn mint_sources(
+        &mut self,
+        needed: &BTreeMap<(usize, usize), MintReason>,
+    ) -> Result<(), SyncError> {
         let pending: Vec<_> = needed
             .iter()
             .map(|(&(file_index, task_index), &reason)| {
@@ -804,8 +813,9 @@ impl RelationsPass<'_> {
             if self.files[file_index].tasks[task_index].block_id.is_some() {
                 continue;
             }
-            self.mint_one(file_index, task_index, reason);
+            self.mint_one(file_index, task_index, reason)?;
         }
+        Ok(())
     }
 
     fn mint_one(
@@ -813,7 +823,7 @@ impl RelationsPass<'_> {
         file_index: usize,
         task_index: usize,
         reason: MintReason,
-    ) {
+    ) -> Result<(), SyncError> {
         let relative = self.files[file_index].relative_path.clone();
         let line_index = self.files[file_index].tasks[task_index].line_index;
         let description =
@@ -821,11 +831,20 @@ impl RelationsPass<'_> {
         let used = self.used_for(file_index);
         let used_refs: HashSet<&str> =
             used.iter().map(String::as_str).collect();
-        let minted = mint_block_id(&title_for_mint(&description), &used_refs);
-        let lines = logical_lines(&self.files[file_index].contents);
+        let contents = &self.files[file_index].contents;
+        let lines = logical_lines(contents);
         let Some(current) = lines.get(line_index) else {
-            return;
+            return Ok(());
         };
+        let minted = mint_for_task_line(
+            &title_for_mint(&description),
+            current,
+            &used_refs,
+            &relative,
+            contents,
+            self.reservations,
+        )
+        .map_err(SyncError::new)?;
         let updated = append_trailing_block_id(current, &minted);
         self.touch(file_index);
         self.files[file_index].contents = replace_logical_line_text(
@@ -845,6 +864,7 @@ impl RelationsPass<'_> {
             block_id: minted,
             reason: Some(reason.as_str().to_string()),
         });
+        Ok(())
     }
 
     fn used_for(&mut self, file_index: usize) -> HashSet<String> {
@@ -1375,7 +1395,7 @@ impl RelationsPass<'_> {
     }
 }
 
-impl RelationResolveIndex for RelationsPass<'_> {
+impl RelationResolveIndex for RelationsPass<'_, '_> {
     fn resolve_note_path(
         &self,
         source_path: &Path,

@@ -23,9 +23,9 @@ mod task;
 
 pub(crate) use index::{StatsTaskParser, StatsTaskRecord};
 pub(crate) use settings::TaskFormat;
-pub(crate) use task::tasks_fingerprint;
 #[cfg(test)]
-pub(crate) use task::{parse_details, TaskDetails};
+pub(crate) use task::TaskDetails;
+pub(crate) use task::{parse_details, tasks_fingerprint};
 
 struct Execution {
     query: QueryAst,

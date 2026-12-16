@@ -565,13 +565,22 @@ impl ArchivePairIndex {
 
     /// Build from a captured contents map. No disk I/O.
     pub(crate) fn from_contents(contents: &BTreeMap<PathBuf, String>) -> Self {
-        let note_index = NoteIndex::from_paths(contents.keys().cloned());
-        Self::from_census(PairCensus {
-            facts: contents
+        Self::from_notes(
+            contents
                 .iter()
-                .map(|(path, text)| (path.clone(), note_target(path, text)))
-                .collect(),
-            note_index,
+                .map(|(path, text)| (path.as_path(), text.as_str())),
+        )
+    }
+
+    pub(super) fn from_notes<'a>(
+        notes: impl Iterator<Item = (&'a Path, &'a str)>,
+    ) -> Self {
+        let facts: BTreeMap<_, _> = notes
+            .map(|(path, text)| (path.to_owned(), note_target(path, text)))
+            .collect();
+        Self::from_census(PairCensus {
+            note_index: NoteIndex::from_paths(facts.keys().cloned()),
+            facts,
             failures: BTreeSet::new(),
         })
     }

@@ -291,10 +291,23 @@ pub(crate) fn plan_task_split(
         && settings.linked_from_lines
         && settings.linked_from_mentions
     {
-        let id = mint_block_id(
+        let line = source.lines().nth(owner.line).expect("resolved owner");
+        let mut reservations =
+            crate::native::collect_done::BlockIdReservations::from_notes(
+                snapshot
+                    .notes
+                    .iter()
+                    .map(|(path, text)| (path.as_path(), text.as_str())),
+            );
+        let id = crate::native::capture_block_ids::mint_for_task_line(
             &owner.title,
+            line,
             &used.iter().map(String::as_str).collect(),
-        );
+            &request.owner_path,
+            source,
+            &mut reservations,
+        )
+        .map_err(|message| error("split_owner_id", message))?;
         used.insert(id.clone());
         Some(id)
     } else {

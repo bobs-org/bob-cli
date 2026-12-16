@@ -253,6 +253,23 @@ fn next_raises_and_in_progress_stays() {
 }
 
 #[test]
+fn recurring_agent_anchor_avoids_the_archived_occurrence() {
+    let vault = Fixture::new();
+    vault.write("work.md", "- [ ] #task Sort the garage shelves #agent_research [repeat:: every month] [due:: 2026-12-20]\n");
+    vault.write(
+        "done/work_done.md",
+        "- [x] #task Earlier ^sort-garage-shelves-20261220\n",
+    );
+    let key = super::requests::scan_requests(&vault.root(), "agents")
+        .unwrap()
+        .requests[0]
+        .locator
+        .clone();
+    let plan = vault.bind(&input(&key, "k3", "r1"));
+    assert_eq!(plan.report.block_id, "sort-garage-shelves-20261220-2");
+}
+
+#[test]
 fn a_task_without_a_block_id_gets_one_minted_from_its_title() {
     let vault = Fixture::new();
     vault.write(

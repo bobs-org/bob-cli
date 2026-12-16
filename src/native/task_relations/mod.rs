@@ -26,6 +26,15 @@ pub(crate) const BACKLINKS_LABEL: &str = "BACKLINKS";
 pub(crate) const RELATION_SEPARATOR: &str = " • ";
 pub(crate) const MENTION_LABEL: &str = "💬 mentions";
 
+pub(crate) const CHAIN_LABEL: &str = "recurred from";
+const CHAIN_INVERSE: &str = "recurred to";
+
+/// Both directions are inert and absent from suggestions. Neither is a
+/// journal preference, so typed labels and catalog counts still work.
+pub(crate) fn is_chain_label(key: &str) -> bool {
+    matches!(key, CHAIN_LABEL | CHAIN_INVERSE)
+}
+
 const TOLERATED_EMOJI: &[&str] = &["🪢", "🔗"];
 
 /// One directed, optionally labelled relation entry.

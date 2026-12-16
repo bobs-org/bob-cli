@@ -191,6 +191,11 @@ impl Catalog {
                 .then_with(|| left.key.cmp(&right.key))
                 .then_with(|| left.name.cmp(&right.name))
         });
+        if hidden == HiddenFilter::Exclude {
+            ordered.retain(|record| {
+                !crate::native::task_relations::is_chain_label(&record.key)
+            });
+        }
         if query.is_empty() {
             return ordered;
         }

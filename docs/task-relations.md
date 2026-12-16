@@ -480,6 +480,14 @@ stored). Named pairs the participle rule cannot produce:
 | `split from` | `split into` |
 | `starts after` | `starts before` |
 
+Bob uses `recurred from` to link one occurrence of a repeating task to
+the previous one. Both directions are reserved. They never trigger a
+cancel, completion, merge, or successor offer. Bob warns and skips
+either label in any of those config lists. Neither appears in suggestions,
+shell completion, or the default `bob relations list`. You can still type
+the label, see its mirror, and see its count with `bob relations list --all`.
+This reservation writes no hide preference.
+
 Every other two-word label of the form `‹participle› by` derives an
 inverse: `inspired by` → `inspires`, `blocked by` → `blocks`,
 `verified by` → `verifies`, `cancelled by` → `cancels`,

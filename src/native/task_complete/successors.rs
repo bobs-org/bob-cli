@@ -23,10 +23,11 @@ use super::super::freshness::placement::{stamp_fresh, UnblockScope};
 use super::super::projects::edits::normalize_task_hide_tag;
 use super::super::projects::{project_surface, ProjectSurface};
 use super::super::{
-    capture_block_ids::mint_block_id,
+    capture_block_ids::mint_for_task_line,
     capture_pomodoros,
     capture_task_toggle::set_task_line_status,
     collect_done::block_ids_in_markdown,
+    collect_done::BlockIdReservations,
     config,
     note_tasks::NoteTaskSettings,
     note_tasks::{clean_description, stable_task_key},
@@ -845,8 +846,11 @@ pub(crate) enum VerdictKind {
 }
 
 /// Run the shared successor rule (§12.2) over one gesture.
-pub(crate) fn plan_successors(input: SuccessorInput) -> SuccessorPlan {
-    plan_successors_inner(input, SuccessorMode::Completion)
+pub(crate) fn plan_successors(
+    input: SuccessorInput,
+    reservations: &mut BlockIdReservations<'_>,
+) -> Result<SuccessorPlan, String> {
+    plan_successors_inner(input, SuccessorMode::Completion, reservations)
 }
 
 /// Run only the existing dependency/project recovery rules for a
@@ -866,7 +870,9 @@ pub(crate) fn plan_recovery_only(
         SuccessorMode::CancelRecovery {
             project_resident_paths: project_resident_paths.clone(),
         },
+        &mut BlockIdReservations::default(),
     )
+    .expect("cancellation recovery never mints block IDs")
 }
 
 #[derive(Debug, Clone)]
@@ -1692,7 +1698,8 @@ fn integrate_relation_offers(
 fn plan_successors_inner(
     input: SuccessorInput,
     mode: SuccessorMode,
-) -> SuccessorPlan {
+    reservations: &mut BlockIdReservations<'_>,
+) -> Result<SuccessorPlan, String> {
     // Merge the staged texts of C's notes (§12.10 Gate) over the snapshot:
     // a project note without `dependsOn`/`id::` markers is never in the
     // dependents snapshot, even when staged.
@@ -1793,7 +1800,7 @@ fn plan_successors_inner(
         && !keep_moving_eligible
         && !relation_wants_lookup
     {
-        return SuccessorPlan::default();
+        return Ok(SuccessorPlan::default());
     }
     let states = task_dependency_states(&files, &BTreeSet::new());
     let project_states =
@@ -2215,6 +2222,7 @@ fn plan_successors_inner(
 
     apply_verdicts(
         input,
+        reservations,
         files,
         verdicts,
         successor_positions,
@@ -3342,6 +3350,7 @@ pub(crate) fn successor_new_status(previous: char) -> char {
 #[allow(clippy::too_many_lines)]
 fn apply_verdicts(
     input: SuccessorInput,
+    reservations: &mut BlockIdReservations<'_>,
     files: Vec<FileScan>,
     verdicts: Vec<DependentVerdict>,
     successor_positions: Vec<usize>,
@@ -3354,7 +3363,7 @@ fn apply_verdicts(
     relation_groups: Vec<super::relation_successors::RelationOfferGroup>,
     relation_check: Option<super::relation_successors::RelationCheck>,
     relation_target_reads: usize,
-) -> SuccessorPlan {
+) -> Result<SuccessorPlan, String> {
     let mut plan = SuccessorPlan {
         ran_lookup: true,
         project_folds,
@@ -3413,7 +3422,14 @@ fn apply_verdicts(
             input.note_settings.global_filter.as_str(),
             None,
         );
-        let id = mint_block_id(&description, &used);
+        let id = mint_for_task_line(
+            &description,
+            &task.description,
+            &used,
+            &file.relative_path,
+            staged,
+            reservations,
+        )?;
         extra.insert(id.clone());
         minted.insert((file.relative_path.clone(), task.line_index), id);
     }
@@ -3853,7 +3869,7 @@ fn apply_verdicts(
             index: input.index,
         },
     );
-    plan
+    Ok(plan)
 }
 
 /// Insert successor bullets into the day text, reporting 1-based post

@@ -15,7 +15,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::*;
 use crate::native::{
-    capture_block_ids::mint_block_id,
+    capture_block_ids::mint_for_task_line,
     collect_done::block_ids_in_markdown,
     task_dependencies::{
         self, blocks as blocks_mod, format as dependency_format,
@@ -277,7 +277,15 @@ pub(super) fn mint_staged_block_id(
         &ctx.settings().global_filter,
         None,
     );
-    let minted = mint_block_id(&description, &used_refs);
+    let minted = mint_for_task_line(
+        &description,
+        task_line,
+        &used_refs,
+        dep_relative,
+        &base,
+        &mut planner.id_reservations,
+    )
+    .map_err(CaptureError::io)?;
     ctx.reserve_block_id(dep_relative.to_path_buf(), minted.clone());
     Ok(minted)
 }

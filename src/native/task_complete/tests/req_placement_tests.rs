@@ -489,7 +489,7 @@ fn closing_target_reuses_the_placeholder_ordinary_successors_created() {
         continuation: None,
     };
     let task_settings = super::test_settings();
-    let successors = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed: vec![CompletedTask {
             task_id: "fix".to_string(),
@@ -510,7 +510,8 @@ fn closing_target_reuses_the_placeholder_ordinary_successors_created() {
         selection: SuccessorSelection::All,
         index: &vault,
         relation: None,
-    });
+    };
+    let successors = plan_successors(input, &mut Default::default()).unwrap();
     let ordinary_day = successors.new_day_text.clone().expect("successor");
     assert_eq!(
         ordinary_day,

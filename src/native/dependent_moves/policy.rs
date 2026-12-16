@@ -502,8 +502,10 @@ fn mint_dependent_id(
     occurrence: &FrozenOccurrence,
     line_index: usize,
     minted_per_note: &mut BTreeMap<PathBuf, HashSet<String>>,
-) -> Option<String> {
-    let contents = staged.get(&occurrence.path)?.clone();
+) -> Result<Option<String>, MoveError> {
+    let Some(contents) = staged.get(&occurrence.path).cloned() else {
+        return Ok(None);
+    };
     let mut used_owned: HashSet<String> =
         capture_block_ids::collect_used(&contents, context.task_settings)
             .into_iter()
@@ -516,9 +518,29 @@ fn mint_dependent_id(
     }
     let used: HashSet<&str> = used_owned.iter().map(String::as_str).collect();
     let title = task_status_hooks::title_for_mint(&occurrence.description);
-    let minted = capture_block_ids::mint_block_id(&title, &used);
     let mut lines: Vec<String> = contents.lines().map(str::to_string).collect();
-    let line = lines.get_mut(line_index)?;
+    let Some(line) = lines.get_mut(line_index) else {
+        return Ok(None);
+    };
+    let mut reservations =
+        if crate::native::task_complete::is_recurring_task_line(line) {
+            crate::native::collect_done::BlockIdReservations::from_notes(
+                staged
+                    .iter()
+                    .map(|(path, text)| (path.as_path(), text.as_str())),
+            )
+        } else {
+            Default::default()
+        };
+    let minted = capture_block_ids::mint_for_task_line(
+        &title,
+        line,
+        &used,
+        &occurrence.path,
+        &contents,
+        &mut reservations,
+    )
+    .map_err(|message| MoveError::new("dependent_block_id", message))?;
     if note_tasks::scan(&contents, context.task_settings)
         .tasks()
         .iter()
@@ -530,14 +552,14 @@ fn mint_dependent_id(
     {
         *line = format!("{} ^{minted}", line.trim_end());
     } else {
-        return None;
+        return Ok(None);
     }
     staged.insert(occurrence.path.clone(), join_note_lines(&contents, &lines));
     minted_per_note
         .entry(occurrence.path.clone())
         .or_default()
         .insert(minted.clone());
-    Some(minted)
+    Ok(Some(minted))
 }
 
 /// Entry point for [`MovePolicy::LABEL`]: ordered label moves with stay
@@ -822,7 +844,8 @@ pub(crate) fn plan_label_moves(
                         occ,
                         located.line_index,
                         &mut minted_per_note,
-                    ) else {
+                    )?
+                    else {
                         push_stay(
                             &mut stayed,
                             &mut stay_meta,

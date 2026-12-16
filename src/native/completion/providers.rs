@@ -458,6 +458,9 @@ fn relation_labels(context: &Context, include_hidden: bool) -> Vec<String> {
     .unwrap_or_default();
     catalog
         .records()
+        .filter(|record| {
+            !crate::native::task_relations::is_chain_label(&record.key)
+        })
         .filter_map(|record| {
             let hidden = catalog.is_hidden(&record.key);
             if hidden && !include_hidden {

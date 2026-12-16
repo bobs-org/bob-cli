@@ -64,7 +64,7 @@ fn run_sel(
     selection: SuccessorSelection,
 ) -> super::super::successors::SuccessorPlan {
     let settings = test_settings();
-    plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed,
         snapshot: snapshot
@@ -85,7 +85,14 @@ fn run_sel(
         selection,
         index,
         relation: None,
-    })
+    };
+    let mut reservations =
+        crate::native::collect_done::BlockIdReservations::from_notes(
+            snapshot.iter().map(|(path, contents)| {
+                (std::path::Path::new(path), *contents)
+            }),
+        );
+    plan_successors(input, &mut reservations).unwrap()
 }
 
 fn day_with_fix_link() -> String {
@@ -379,6 +386,31 @@ fn sl10_mints_missing_block_id() {
         .get(&PathBuf::from("sase.md"))
         .expect("sase.md changed");
     assert!(updated.contains("[id:: book-flights] ^book-flights"));
+}
+
+#[test]
+fn recurring_successor_uses_the_occurrence_date_and_its_paired_archive() {
+    let vault_index = index(&["sase.md", "20261005.md"]);
+    let plan = run(
+        vec![pred("sase.md", "fix-apollo", "fix-apollo", "Fix apollo", true)],
+        &[
+            ("sase.md", concat!(
+                "- [x] #task Fix apollo [id:: fix-apollo] ^fix-apollo\n",
+                "- [?] #task Book flights [repeat:: every year] [due:: 2026-10-05] [dependsOn:: fix-apollo] [id:: book-flights]\n",
+            )),
+            ("done/sase_done.md", "- [x] #task Prior ^book-flights-20261005\n"),
+        ],
+        Some(&day_with_fix_link()),
+        "20261005.md",
+        true,
+        &vault_index,
+    );
+    let row = &plan.unblocked[0];
+    assert_eq!(row.block_id, "book-flights-20261005-2");
+    assert_eq!(
+        row.link.as_ref().unwrap().block_link,
+        "[[sase#^book-flights-20261005-2]]"
+    );
 }
 
 // SL11: `^prj` and `#hide` dependents recover only, never link.

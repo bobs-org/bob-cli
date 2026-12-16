@@ -809,60 +809,18 @@ fn taken_ids(
     pairs: &crate::native::collect_done::ArchivePairIndex,
     reserved: &BTreeSet<String>,
 ) -> Result<BTreeSet<String>, String> {
-    let mut taken = BTreeSet::new();
-    if let Ok(contents) = std::fs::read_to_string(dest_abs) {
-        taken.extend(crate::native::collect_done::block_ids_in_markdown(
-            &contents,
-        ));
-    }
-    let Ok(relative) = dest_abs.strip_prefix(bob_dir) else {
-        taken.extend(reserved.iter().cloned());
-        return Ok(taken);
-    };
-    let (archive_rel, required) = match pairs.for_source(relative) {
-        crate::native::collect_done::SourceLookup::Bound(pair) => {
-            (Some(pair.archive), true)
+    let contents = match std::fs::read_to_string(dest_abs) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            String::new()
         }
-        crate::native::collect_done::SourceLookup::Missing {
-            canonical_archive,
-        } => (canonical_archive, false),
-        crate::native::collect_done::SourceLookup::Refused {
-            reason,
-            related,
-            ..
-        } => {
-            return Err(format!(
-                "refusing to reserve archive IDs for {}: {reason} ({})",
-                dest_abs.display(),
-                related
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ));
+        Err(error) => {
+            return Err(format!("read {}: {error}", dest_abs.display()))
         }
     };
-    if let Some(archive_rel) = archive_rel {
-        let archive_path = bob_dir.join(&archive_rel);
-        match std::fs::read_to_string(&archive_path) {
-            Ok(archive) => {
-                taken.extend(
-                    crate::native::collect_done::block_ids_in_markdown(
-                        &archive,
-                    ),
-                );
-            }
-            Err(error)
-                if !required
-                    && error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(format!(
-                    "read {} for archive ID reservation: {error}",
-                    archive_path.display()
-                ));
-            }
-        }
-    }
+    let mut taken = crate::native::collect_done::used_block_ids(
+        bob_dir, dest_abs, &contents, pairs,
+    )?;
     taken.extend(reserved.iter().cloned());
     Ok(taken)
 }

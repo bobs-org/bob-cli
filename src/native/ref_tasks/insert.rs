@@ -21,14 +21,12 @@
 //!   (with final ID). Render the embed with
 //!   `line::managed_embed_line(residence, &result.block_id)`.
 
-use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use crate::native::capture::{insert_task_line, Placement, StagedTextFile};
 use crate::native::collect_done::{
-    block_ids_in_markdown, trailing_block_id_in_line, ArchivePairIndex,
-    SourceLookup,
+    trailing_block_id_in_line, used_block_ids, ArchivePairIndex,
 };
 
 use super::line::ReadingIdentity;
@@ -112,22 +110,10 @@ pub(crate) fn insert_ref_task_with_preferred_id(
         // Distinguish real read errors from a missing file: a missing file
         // yields empty contents above; other errors already returned.
         let existed = destination.exists();
-        // Archive read failures other than not-found propagate: a
-        // collision hidden by an unreadable archive must not mint a
-        // duplicate ID.
-        let pairs = rebind_destination(
-            &base_pairs,
-            bob_dir,
-            destination,
-            &dest_contents,
-        );
-        let archive_contents =
-            archive_contents_for(bob_dir, destination, &pairs)?;
-        let mut taken: BTreeSet<String> =
-            block_ids_in_markdown(&dest_contents).into_iter().collect();
-        if let Some(archive) = archive_contents.as_deref() {
-            taken.extend(block_ids_in_markdown(archive));
-        }
+        // A bound archive must remain readable so a hidden collision
+        // cannot mint a duplicate ID.
+        let taken =
+            used_block_ids(bob_dir, destination, &dest_contents, &base_pairs)?;
         let is_taken = |id: &str| taken.contains(id);
         let block_id = match prefer_block_id {
             Some(preferred) if !preferred.is_empty() => {
@@ -235,85 +221,6 @@ fn ref_stem_hint_from_line(line: &str) -> Option<String> {
         return None;
     }
     Some(stem.to_string())
-}
-
-/// Rebind the destination entry to freshly read bytes without disk I/O.
-///
-/// The census may hold an older copy of the destination; the retry loop reads
-/// it fresh every attempt, and the binding must follow the fresh bytes.
-/// Destinations outside the vault keep the base index (the lookup below then
-/// finds no archive).
-fn rebind_destination(
-    base: &ArchivePairIndex,
-    bob_dir: &Path,
-    destination: &Path,
-    dest_contents: &str,
-) -> ArchivePairIndex {
-    let Ok(relative) = destination.strip_prefix(bob_dir) else {
-        return base.clone();
-    };
-    base.with_contents(relative, dest_contents)
-}
-
-/// The archive bytes whose IDs stay reserved, via the shared pair index.
-///
-/// A refused binding surfaces as an insertion error rather than silently
-/// omitting the reservation and risking a duplicate ID.
-fn archive_contents_for(
-    bob_dir: &Path,
-    destination: &Path,
-    pairs: &ArchivePairIndex,
-) -> Result<Option<String>, String> {
-    let Ok(relative) = destination.strip_prefix(bob_dir) else {
-        return Ok(None);
-    };
-    let bound = match pairs.for_source(relative) {
-        SourceLookup::Bound(bound) => bound,
-        SourceLookup::Missing { canonical_archive } => {
-            return missing_archive_contents(bob_dir, canonical_archive)
-        }
-        SourceLookup::Refused {
-            reason, related, ..
-        } => {
-            return Err(format!(
-                "refusing to reserve archive IDs for {}: {reason} ({})",
-                destination.display(),
-                related
-                    .iter()
-                    .map(|path| path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-            ));
-        }
-    };
-    let archive_path = bob_dir.join(&bound.archive);
-    match fs::read_to_string(&archive_path) {
-        Ok(contents) => Ok(Some(contents)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("read {}: {error}", archive_path.display())),
-    }
-}
-
-/// Reservation bytes when the census knows no archive for the destination.
-///
-/// The canonical path usually does not exist (a missing archive reserves
-/// nothing). When something is there anyway — a directory in the archive
-/// slot, or a file that appeared after the census scan — it is read for the
-/// reservation set instead of letting a hidden collision mint a duplicate
-/// ID; anything but not-found propagates.
-fn missing_archive_contents(
-    bob_dir: &Path,
-    canonical_archive: Option<std::path::PathBuf>,
-) -> Result<Option<String>, String> {
-    let Some(relative) = canonical_archive else {
-        return Ok(None);
-    };
-    let archive_path = bob_dir.join(&relative);
-    match fs::read_to_string(&archive_path) {
-        Ok(contents) => Ok(Some(contents)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("read {}: {error}", archive_path.display())),
-    }
 }
 
 #[cfg(test)]

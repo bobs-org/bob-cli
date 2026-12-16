@@ -243,7 +243,7 @@ impl TaskDate {
         }
     }
 
-    pub(super) fn valid_date(&self) -> Option<NaiveDate> {
+    pub(crate) fn valid_date(&self) -> Option<NaiveDate> {
         self.date
     }
 }

@@ -18,7 +18,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::native::{
-    capture_block_ids::mint_block_id,
+    capture_block_ids::mint_for_task_line,
     capture_dependency_tasks,
     collect_done::block_ids_in_markdown,
     config as bob_config, env as bob_env,
@@ -755,6 +755,12 @@ fn plan_reverse(
     // Per-file used sets grow as we mint.
     let mut used_per_file: Vec<HashSet<String>> =
         files.iter().map(|file| file.used_ids.clone()).collect();
+    let mut reservations =
+        crate::native::collect_done::BlockIdReservations::from_notes(
+            files
+                .iter()
+                .map(|file| (file.relative.as_path(), file.contents.as_str())),
+        );
     // Sort resolved for deterministic minting.
     resolved.sort_by(|left, right| {
         (
@@ -794,23 +800,38 @@ fn plan_reverse(
             ));
         }
         let task = &file.scan.tasks()[edge.raw.source_task];
-        let minted = mint_block_id(
+        let line = &file.line_bodies[edge.raw.source_line];
+        let recurring =
+            crate::native::task_complete::is_recurring_task_line(line);
+        let minted = mint_for_task_line(
             &title_for_mint(&task.description),
+            line,
             &used_per_file[edge.raw.source_file]
                 .iter()
                 .map(String::as_str)
                 .collect::<HashSet<_>>(),
-        );
-        // Collision-free within the note (mint_block_id guarantees it
-        // against the used set we passed) and vault-wide best effort:
-        // ensure no other file already uses it as a task id.
+            &file.relative,
+            &file.contents,
+            &mut reservations,
+        )
+        .map_err(|message| {
+            ReverseFailure::new(
+                "source_needs_block_id",
+                message,
+                Some("assign the source a block ID and retry"),
+            )
+        })?;
+        // Ordinary mints also avoid unrelated notes on a best-effort basis.
+        // A dated ID belongs to its note and archive, never fall back to task-N.
         let mut candidate = minted;
         let mut suffix = 2u32;
-        while vault_uses_block_id(
-            &files,
-            &candidate,
-            Some(edge.raw.source_file),
-        ) {
+        while !recurring
+            && vault_uses_block_id(
+                &files,
+                &candidate,
+                Some(edge.raw.source_file),
+            )
+        {
             candidate = format!("task-{suffix}");
             suffix += 1;
             if suffix > 10000 {

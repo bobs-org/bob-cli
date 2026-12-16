@@ -63,7 +63,7 @@ fn run_sel(
     selection: SuccessorSelection,
 ) -> SuccessorPlan {
     let settings = test_settings();
-    plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed,
         snapshot: snapshot
@@ -87,7 +87,8 @@ fn run_sel(
         selection,
         index: vault_index,
         relation: None,
-    })
+    };
+    plan_successors(input, &mut Default::default()).unwrap()
 }
 
 fn project_note(body: &str) -> String {
@@ -1279,7 +1280,7 @@ fn r2_stale_blocked_cascade_needs_dependents() {
 fn r3_project_reason_carries_scheduled() {
     let vault_index = index(&["sase.md", "proj.md", "20261005.md"]);
     let settings = test_settings();
-    let plan = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed: vec![CompletedTask {
             relative_path: PathBuf::from("sase.md"),
@@ -1315,7 +1316,8 @@ fn r3_project_reason_carries_scheduled() {
         relation: None,
         selection: SuccessorSelection::All,
         index: &vault_index,
-    });
+    };
+    let plan = plan_successors(input, &mut Default::default()).unwrap();
     assert!(plan.unblocked.is_empty(), "{:?}", plan.unblocked);
     assert_eq!(plan.still_blocked.len(), 1);
     let row = &plan.still_blocked[0];

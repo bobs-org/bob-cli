@@ -96,7 +96,7 @@ pub(crate) fn plan_anchor(
     let (block_id, after) = match &resolved.task.block_id {
         Some(id) => (id.clone(), resolved.contents.clone()),
         None => {
-            let id = mint_id(&resolved, settings, &vault.folder);
+            let id = mint_id(&resolved, settings, vault)?;
             let line = logical_lines(&resolved.contents)
                 .get(index)
                 .copied()

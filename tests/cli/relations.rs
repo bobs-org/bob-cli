@@ -173,6 +173,35 @@ fn relations_lists_catalog_counts_on_scratch_vault() {
 }
 
 #[test]
+fn recurring_chain_counts_without_becoming_a_suggestion_or_hidden() {
+    let temp = TempDir::new("bob-cli-relations-chain");
+    let vault = temp.path().join("vault");
+    let cache = temp.path().join("cache");
+    write_file(
+        &vault.join("work.md"),
+        "- [ ] #task Review ^new\n  - 🪢 **LINKS:** Recurred From [[#^old]] • see [[#^other]]\n",
+    );
+    let list = |args: &[&str]| {
+        let output = relations_command(&vault, &cache)
+            .args(["relations", "list", "-f", "json"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert_success(&output);
+        serde_json::from_str::<Value>(&stdout(&output)).unwrap()
+    };
+    let default = list(&[]);
+    assert_eq!(default["counts"]["links"], 2);
+    assert_eq!(default["counts"]["labels"], 2);
+    assert_eq!(default["counts"]["hidden"], 0);
+    assert_eq!(default["labels"].as_array().unwrap().len(), 1);
+    assert_eq!(default["labels"][0]["key"], "see");
+    let all = list(&["--all", "--query", "recur"]);
+    assert_eq!(all["labels"][0]["hidden"], false);
+    assert_eq!(all["labels"][0]["inverse"], "recurred to");
+}
+
+#[test]
 fn relations_hide_unhide_round_trip_folds_across_hosts() {
     let temp = TempDir::new("bob-cli-relations-round-trip");
     let vault = temp.path().join("vault");

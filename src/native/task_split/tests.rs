@@ -390,6 +390,18 @@ fn split_repairs_cross_note_anchors_in_owned_fields_and_payload() {
 }
 
 #[test]
+fn split_uses_the_recurring_owners_date_and_archive() {
+    let notes = [
+        ("notes.md", "- [ ] #task Call back [repeat:: every day] [scheduled:: 2026-12-12]\n  - Note alpha\n"),
+        ("done/notes_done.md", "- [x] #task Earlier ^call-back-20261212\n"),
+    ];
+    let plan = split(&notes, "notes.md", 1, SplitSelection::Nth(vec![1]));
+    let after = post(&plan, "notes.md");
+    assert!(after.contains(" ^call-back-20261212-2\n"), "{after}");
+    assert!(after.contains("[[#^call-back-20261212-2]]"), "{after}");
+}
+
+#[test]
 fn split_same_note_fabricates_no_retargets() {
     let weekly_summary = "Saw [[notes#^a1]] stay.";
     let weekly = drafted_summary_note(weekly_summary, "Weekly body.\n");

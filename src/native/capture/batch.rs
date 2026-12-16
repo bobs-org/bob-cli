@@ -5,6 +5,9 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub(crate) struct CaptureBatchPlanner {
+    /// Commit batches share one lazy archive census. Live previews leave
+    /// this note-local and never open done/ for an ID.
+    pub(super) id_reservations: collect_done::BlockIdReservations<'static>,
     pub(super) files: Vec<BatchTextFile>,
     pub(super) by_path: HashMap<PathBuf, usize>,
     move_edges: Vec<(PathBuf, PathBuf)>,

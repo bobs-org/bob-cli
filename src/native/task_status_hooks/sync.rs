@@ -973,28 +973,6 @@ pub(super) fn plan_pending(
     }
     let blocks_enabled = captured_config.blocks_enabled;
     let mut pre_reconcile = reconcile.original_contents;
-    let blocks = reconcile_blocks_lines(
-        &mut files,
-        &note_index,
-        &settings,
-        &reconcile.explicit_edges,
-        &reconcile.uncertain_dependents,
-        previous_daily_file,
-        &quiet_deferred,
-        blocks_enabled,
-    );
-    for (file_index, original) in blocks.original_contents {
-        pre_reconcile.entry(file_index).or_insert(original);
-    }
-    let mut reconcile_touched = reconcile.touched_files;
-    reconcile_touched.extend(blocks.touched_files);
-    for file_index in files.iter().enumerate().map(|(index, _)| index) {
-        debug_assert_eq!(
-            files[file_index].tasks.len(),
-            task_counts[file_index],
-            "BLOCKS projection never adds or removes task lines"
-        );
-    }
     let relations_enabled = captured_config.relations_enabled;
     let mentions_enabled = captured_config.mentions_enabled;
     for snapshot in home_store.drain_extras() {
@@ -1009,8 +987,53 @@ pub(super) fn plan_pending(
     )?;
     home_store.ingest_scans(&relation_archives);
     home_resolver.refresh();
+    // Even archives without relationship lines can own a colliding ID.
+    // Use the full captured read set, including the archives excluded by
+    // the relation prefilter, for both mirror passes.
+    let mut reservations =
+        crate::native::collect_done::BlockIdReservations::from_notes(
+            inputs.iter().filter_map(|input| {
+                if !matches!(
+                    input.kind,
+                    InputKind::Note
+                        | InputKind::Daily
+                        | InputKind::PreviousDaily
+                        | InputKind::Archive
+                ) {
+                    return None;
+                }
+                Some((
+                    input.path.strip_prefix(&request.bob_dir).ok()?,
+                    std::str::from_utf8(input.bytes()?).ok()?,
+                ))
+            }),
+        );
+    let blocks = reconcile_blocks_lines(
+        &mut files,
+        &mut reservations,
+        &note_index,
+        &settings,
+        &reconcile.explicit_edges,
+        &reconcile.uncertain_dependents,
+        previous_daily_file,
+        &quiet_deferred,
+        blocks_enabled,
+    )?;
+    for (file_index, original) in blocks.original_contents {
+        pre_reconcile.entry(file_index).or_insert(original);
+    }
+    let mut reconcile_touched = reconcile.touched_files;
+    reconcile_touched.extend(blocks.touched_files);
+    for file_index in files.iter().enumerate().map(|(index, _)| index) {
+        debug_assert_eq!(
+            files[file_index].tasks.len(),
+            task_counts[file_index],
+            "BLOCKS projection never adds or removes task lines"
+        );
+    }
     let relations = reconcile_relation_lines(
         &mut files,
+        &mut reservations,
         &note_index,
         &relation_archives,
         &settings,
@@ -1019,7 +1042,7 @@ pub(super) fn plan_pending(
         &reconcile.uncertain_dependents,
         relations_enabled,
         mentions_enabled,
-    );
+    )?;
     for (file_index, original) in relations.original_contents {
         pre_reconcile.entry(file_index).or_insert(original);
     }

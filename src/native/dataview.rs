@@ -46,13 +46,13 @@ use sources::{
     native_link_target, normalize_note_path, note_stem, unquote_native_scalar,
 };
 #[cfg(test)]
-pub(crate) use tasks::{parse_details, TaskDetails};
+pub(crate) use tasks::TaskDetails;
 #[allow(unused_imports)]
 pub(crate) use tasks::{
-    query_matching_descriptions, query_rich_tasks, read_task_format,
-    scan_all_rich_tasks, tasks_fingerprint, RichTask, RichTaskIndex,
-    StatsTaskParser, StatsTaskRecord, TaskFormat, NEXT_QUERY, OPEN_QUERY,
-    PENDING_QUERY, READY_QUERY,
+    parse_details, query_matching_descriptions, query_rich_tasks,
+    read_task_format, scan_all_rich_tasks, tasks_fingerprint, RichTask,
+    RichTaskIndex, StatsTaskParser, StatsTaskRecord, TaskFormat, NEXT_QUERY,
+    OPEN_QUERY, PENDING_QUERY, READY_QUERY,
 };
 const COMMAND_NAME: &str = "bob query";
 const ENV_OBSIDIAN_COMMAND: &str = "BOB_DATAVIEW_OBSIDIAN_COMMAND";

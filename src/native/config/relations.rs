@@ -401,7 +401,7 @@ fn parse_effect_labels(
             }
         };
         let key = relation_label_key(&name);
-        if matches!(key.as_str(), "recurred from" | "recurred to") {
+        if crate::native::task_relations::is_chain_label(&key) {
             warnings.push(format!(
                 "invalid relations.{field} entry {} in {path}: {name:?} is reserved for recurring task chains; skipping",
                 index + 1
@@ -686,6 +686,30 @@ mod tests {
             parsed.warnings,
             ["relations.linked_from_mentions in /tmp/bob-config.yml must be a boolean; got 1; using relations.linked_from_mentions=true"]
         );
+    }
+
+    #[test]
+    fn recurring_chain_labels_never_trigger_effects() {
+        for field in [
+            "cancel_labels",
+            "complete_labels",
+            "merge_labels",
+            "successor_labels",
+        ] {
+            let parsed = parse_relations_config(
+                &format!("relations:\n  {field}: [' Recurred  From: ', recurred to, useful]\n"),
+                Path::new("/config.yml"),
+            ).unwrap();
+            assert!(parsed.label_effect("recurred from").is_none());
+            assert!(parsed.label_effect("recurred to").is_none());
+            assert!(parsed.label_effect("useful").is_some());
+            assert_eq!(parsed.warnings.len(), 2);
+            assert!(parsed
+                .warnings
+                .iter()
+                .all(|w| w.contains(field)
+                    && w.contains("reserved for recurring")));
+        }
     }
 
     #[test]

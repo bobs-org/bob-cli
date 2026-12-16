@@ -460,6 +460,16 @@
   ],
   "inverse": [
     {
+      "name": "recurring chain",
+      "label": "Recurred From",
+      "expected": "recurred to"
+    },
+    {
+      "name": "recurring chain inverse",
+      "label": "recurred to",
+      "expected": "recurred from"
+    },
+    {
       "name": "Merged Into",
       "label": "Merged Into",
       "expected": "merged from"

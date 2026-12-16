@@ -1,0 +1,88 @@
+{
+  "schema_version": 1,
+  "mint": [
+    {
+      "name": "first title suggestion",
+      "description": "Sort the garage shelves",
+      "existing_id": null,
+      "occurrence_date": "2026-01-09",
+      "used": [],
+      "expected": "sort-garage-shelves-20260109"
+    },
+    {
+      "name": "retain authored spelling",
+      "description": "Different title",
+      "existing_id": "AC-check",
+      "occurrence_date": "2028-02-29",
+      "used": ["AC-check"],
+      "expected": "AC-check-20280229"
+    },
+    {
+      "name": "remove old date and counter before deduping the next date",
+      "description": "Back up laptop",
+      "existing_id": "backup-20261101-12",
+      "occurrence_date": "2026-12-01",
+      "used": ["backup-20261201", "backup-20261201-2", "backup-20261201-4"],
+      "expected": "backup-20261201-3"
+    },
+    {
+      "name": "strip old date without a counter",
+      "description": "Reminder",
+      "existing_id": "review-20261231",
+      "occurrence_date": "2027-01-01",
+      "used": [],
+      "expected": "review-20270101"
+    },
+    {
+      "name": "preserve a numeric stem suffix",
+      "description": "Inspection",
+      "existing_id": "room-42",
+      "occurrence_date": "2026-12-10",
+      "used": [],
+      "expected": "room-42-20261210"
+    },
+    {
+      "name": "truncate on a word boundary",
+      "description": "Inspection",
+      "existing_id": "annual-building-safety-inspection",
+      "occurrence_date": "2026-12-10",
+      "used": [],
+      "expected": "annual-building-safety-20261210"
+    },
+    {
+      "name": "counter also fits within 32 bytes",
+      "description": "Inspection",
+      "existing_id": "annual-building-safety",
+      "occurrence_date": "2026-12-10",
+      "used": ["annual-building-safety-20261210"],
+      "expected": "annual-building-20261210-2"
+    },
+    {
+      "name": "no content words",
+      "description": "!!!",
+      "existing_id": null,
+      "occurrence_date": "2026-01-01",
+      "used": ["task-20260101"],
+      "expected": "task-20260101-2"
+    },
+    {
+      "name": "overlong single word",
+      "description": "Inspection",
+      "existing_id": "abcdefghijklmnopqrstuvwxyz",
+      "occurrence_date": "2026-01-01",
+      "used": [],
+      "expected": "task-20260101"
+    }
+  ],
+  "is_minted": [
+    { "id": "weekly-20261201", "occurrence_date": "2026-12-01", "expected": true },
+    { "id": "weekly-20261201-2", "occurrence_date": "2026-12-01", "expected": true },
+    { "id": "weekly-20261201-10", "occurrence_date": "2026-12-01", "expected": true },
+    { "id": "weekly-20261201", "occurrence_date": "2026-12-02", "expected": false },
+    { "id": "weekly-20261201-1", "occurrence_date": "2026-12-01", "expected": false },
+    { "id": "weekly-20261201-02", "occurrence_date": "2026-12-01", "expected": false },
+    { "id": "weekly-20261201-old", "occurrence_date": "2026-12-01", "expected": false },
+    { "id": "20261201", "occurrence_date": "2026-12-01", "expected": false },
+    { "id": "weekly", "occurrence_date": "2026-12-01", "expected": false }
+  ]
+}

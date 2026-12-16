@@ -1567,7 +1567,7 @@ fn run_planner_with_options<'a>(
         previous_daily,
         unavailable_targets: BTreeSet::new(),
     };
-    plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: options.bob_dir,
         completed,
         snapshot: snapshot.clone(),
@@ -1585,7 +1585,8 @@ fn run_planner_with_options<'a>(
         selection,
         index: index_static,
         relation: Some(relation),
-    })
+    };
+    plan_successors(input, &mut Default::default()).unwrap()
 }
 
 fn planner_world_from_notes(
@@ -2202,7 +2203,7 @@ fn integrate_sa15_relation_wins_but_project_recovery_remains() {
         previous_daily: None,
         unavailable_targets: BTreeSet::new(),
     };
-    let plan = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed,
         snapshot: snapshot.clone(),
@@ -2227,7 +2228,8 @@ fn integrate_sa15_relation_wins_but_project_recovery_remains() {
         selection: SuccessorSelection::All,
         index: index_static,
         relation: Some(relation),
-    });
+    };
+    let plan = plan_successors(input, &mut Default::default()).unwrap();
     assert_eq!(plan.relation_check, Some(RelationCheck::Checked));
     // The pitch resident moves to relation but keeps project recovery
     // (changed_files still shows the project recovery via Apply/Other).
@@ -2800,7 +2802,7 @@ fn integrate_snapshots_keep_legacy_recovery_safe() {
         previous_daily: None,
         unavailable_targets: BTreeSet::new(),
     };
-    let plan = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed,
         snapshot: snapshot.clone(),
@@ -2818,7 +2820,8 @@ fn integrate_snapshots_keep_legacy_recovery_safe() {
         selection: SuccessorSelection::All,
         index: index_static,
         relation: Some(relation),
-    });
+    };
+    let plan = plan_successors(input, &mut Default::default()).unwrap();
     assert!(plan.relation_successors.is_empty());
     assert_eq!(plan.relation_held.len(), 1);
 }

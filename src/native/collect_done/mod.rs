@@ -21,6 +21,8 @@ mod link_repair;
 pub(crate) mod pair;
 mod plan;
 mod report;
+mod reservations;
+pub(crate) use reservations::{used_block_ids, BlockIdReservations};
 mod snapshot;
 #[cfg(test)]
 mod tests;

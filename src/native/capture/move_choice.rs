@@ -509,19 +509,10 @@ pub(super) fn build_slot(
     }
     // Document order is already line order; keep it.
 
-    // Precompute mints for ID-less rows.
-    let mut used_for_mint: HashSet<String> = used.clone();
-    // Reserve: also avoid collisions across mints.
-    let mut mints: HashMap<usize, String> = HashMap::new();
-    for (idx, (_line, root)) in filtered.iter().enumerate() {
-        if root.block_id.is_none() {
-            let used_ref: HashSet<&str> =
-                used_for_mint.iter().map(String::as_str).collect();
-            let mint = capture_block_ids::mint_block_id(&root.title, &used_ref);
-            used_for_mint.insert(mint.clone());
-            mints.insert(idx, mint);
-        }
-    }
+    // Report candidates are provisional. Check the paired archive only
+    // when committing a picked row, never while rendering the picker.
+    let mut preview_ids =
+        crate::native::collect_done::BlockIdReservations::default();
 
     // name_needs_link: Create form with #name and no other : link.
     let form = match &parsed.kind {
@@ -637,7 +628,25 @@ pub(super) fn build_slot(
                 ordinal,
             )
         };
-        let mint = mints.get(&doc_idx).cloned();
+        let (mint, mint_error) = if root.block_id.is_none() {
+            let used_ref = used.iter().map(String::as_str).collect();
+            match capture_block_ids::mint_for_task_line(
+                &root.title,
+                raw_line,
+                &used_ref,
+                Path::new(&parent),
+                &contents,
+                &mut preview_ids,
+            ) {
+                Ok(id) => {
+                    used.insert(id.clone());
+                    (Some(id), None)
+                }
+                Err(reason) => (None, Some(reason)),
+            }
+        } else {
+            (None, None)
+        };
 
         // Locks.
         let locked: Option<MoveChoiceLock> =
@@ -665,6 +674,7 @@ pub(super) fn build_slot(
             });
         let disabled_reason = project_disabled
             .or(source_disabled)
+            .or(mint_error)
             .filter(|_| locked.is_none());
         // If locked, disabled is None (locked wins).
         let disabled_reason = if locked.is_some() {
@@ -1607,22 +1617,40 @@ fn mint_and_splice(
     }
     used.insert("prj".to_string());
 
-    // Resolve final IDs in parent order, reusing the report mint when free.
+    // Resolve final IDs in parent order. Recheck provisional recurring
+    // IDs against the paired archive before staging the move.
+    let raw_lines: Vec<_> = parent_contents.lines().collect();
     let mut finals: HashMap<usize, (String, bool)> = HashMap::new();
     for (row_idx, _) in &picks {
         let row = &slot.rows[*row_idx];
         if let Some(id) = row.block_id.as_deref() {
             finals.insert(*row_idx, (id.to_string(), false));
         } else {
-            let suggested = row.mint.clone();
-            let chosen = if let Some(candidate) = suggested
+            let raw = raw_lines
+                .get(row.line.saturating_sub(1))
+                .copied()
+                .ok_or_else(|| {
+                    CaptureError::io(
+                        "move choice invariant failed: parent line is missing",
+                    )
+                })?;
+            let chosen = if let Some(candidate) = row.mint.clone()
+                && !crate::native::task_complete::is_recurring_task_line(raw)
                 && !used.contains(&candidate)
             {
                 candidate
             } else {
                 let used_ref: HashSet<&str> =
                     used.iter().map(String::as_str).collect();
-                capture_block_ids::mint_block_id(&row.text, &used_ref)
+                capture_block_ids::mint_for_task_line(
+                    &row.text,
+                    raw,
+                    &used_ref,
+                    Path::new(&slot.parent),
+                    &parent_contents,
+                    &mut planner.id_reservations,
+                )
+                .map_err(CaptureError::io)?
             };
             used.insert(chosen.clone());
             finals.insert(*row_idx, (chosen, true));

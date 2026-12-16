@@ -120,6 +120,30 @@ fn shell_values(vault: &std::path::Path, text_words: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn recurring_chain_label_can_be_typed_but_is_never_suggested() {
+    let (temp, day_file) = fixture();
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("history.md"),
+        "- [ ] #task Latest ^current\n  - 🪢 **LINKS:** recurred from [[body#^other]]\n",
+    );
+    let prefix = "Fix trip ~body:other|rec";
+    let json = complete_json(&vault, &day_file, prefix, prefix.len());
+    assert!(json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["key"] != "recurred from"));
+    let exact = "Fix trip ~body:other|\"recurred from";
+    let json = complete_json(&vault, &day_file, exact, exact.len());
+    let row = &json["candidates"][0];
+    assert_eq!(row["key"], "recurred from", "{json}");
+    assert_eq!(row["typed"], true);
+    assert_eq!(row["count"], 1);
+    assert_eq!(row["hidden"], false);
+}
+
+#[test]
 fn relation_label_completion_marks_moving_close_labels() {
     let (temp, day_file) = fixture();
     let vault = temp.path().join("vault");

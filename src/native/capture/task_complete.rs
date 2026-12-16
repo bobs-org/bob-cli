@@ -532,7 +532,7 @@ pub(super) fn complete_existing_task(
                     relation = Some(read.input);
                 }
             }
-            successor_plan = engine::plan_successors(engine::SuccessorInput {
+            let input = engine::SuccessorInput {
                 bob_dir: Some(bob_dir),
                 completed: predecessors,
                 snapshot,
@@ -550,7 +550,10 @@ pub(super) fn complete_existing_task(
                 relation,
                 selection: request.selection.clone(),
                 index,
-            });
+            };
+            successor_plan =
+                engine::plan_successors(input, &mut planner.id_reservations)
+                    .map_err(CaptureError::io)?;
             // The engine enforces the unavailable-snapshot boundary itself:
             // legacy verdicts are suppressed before writes, while KM31
             // keep-moving rows survive. No caller-side clearing.

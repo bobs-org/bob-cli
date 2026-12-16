@@ -8,7 +8,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::super::capture_block_ids::mint_block_id;
 use super::super::collect_done::block_ids_in_markdown;
 use super::super::task_dependencies::blocks::{
     blocks_children_of, plan_blocks_line, BlocksEdit, BlocksLine,
@@ -18,6 +17,9 @@ use super::super::task_dependencies::format::{
     canonical_link, has_final_newline, note_line_ending,
 };
 use super::super::vault_links::NoteIndex;
+use super::super::{
+    capture_block_ids::mint_for_task_line, collect_done::BlockIdReservations,
+};
 use super::*;
 
 /// Outcome of one BLOCKS projection pass: content edits already
@@ -39,6 +41,7 @@ pub(super) struct BlocksOutcome {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reconcile_blocks_lines(
     files: &mut [FileScan],
+    reservations: &mut BlockIdReservations<'_>,
     note_index: &NoteIndex,
     settings: &TasksSettings,
     edges: &BTreeMap<(usize, usize), BTreeSet<(PathBuf, String)>>,
@@ -46,9 +49,10 @@ pub(super) fn reconcile_blocks_lines(
     previous_daily_file: Option<usize>,
     quiet_deferred: &BTreeSet<usize>,
     enabled: bool,
-) -> BlocksOutcome {
+) -> Result<BlocksOutcome, SyncError> {
     let mut pass = BlocksPass {
         files,
+        reservations,
         note_index,
         settings,
         edges,
@@ -65,11 +69,12 @@ pub(super) fn reconcile_blocks_lines(
         },
         used: BTreeMap::new(),
     };
-    pass.run();
-    pass.outcome
+    pass.run()?;
+    Ok(pass.outcome)
 }
 
-struct BlocksPass<'a> {
+struct BlocksPass<'a, 'notes> {
+    reservations: &'a mut BlockIdReservations<'notes>,
     files: &'a mut [FileScan],
     note_index: &'a NoteIndex,
     settings: &'a TasksSettings,
@@ -82,11 +87,11 @@ struct BlocksPass<'a> {
     used: BTreeMap<usize, HashSet<String>>,
 }
 
-impl BlocksPass<'_> {
-    fn run(&mut self) {
+impl BlocksPass<'_, '_> {
+    fn run(&mut self) -> Result<(), SyncError> {
         let owners = self.collect_owners();
         if self.enabled {
-            self.mint_dependents(&owners);
+            self.mint_dependents(&owners)?;
         }
         let mut planned: BTreeMap<usize, Vec<BlocksEdit>> = BTreeMap::new();
         for owner in &owners {
@@ -114,6 +119,7 @@ impl BlocksPass<'_> {
             let file = &mut self.files[*file_index];
             file.tasks = parse_tasks(&file.contents, self.settings);
         }
+        Ok(())
     }
 
     fn writable(&self, file_index: usize) -> bool {
@@ -185,7 +191,10 @@ impl BlocksPass<'_> {
         owners
     }
 
-    fn mint_dependents(&mut self, owners: &BTreeSet<(usize, usize)>) {
+    fn mint_dependents(
+        &mut self,
+        owners: &BTreeSet<(usize, usize)>,
+    ) -> Result<(), SyncError> {
         let by_identity = identity_lookup(self.files);
         let mut needed = BTreeSet::new();
         for ((d_file, d_task), targets) in self.edges {
@@ -215,11 +224,16 @@ impl BlocksPass<'_> {
             }
         }
         for (file_index, task_index) in needed {
-            self.mint_one(file_index, task_index);
+            self.mint_one(file_index, task_index)?;
         }
+        Ok(())
     }
 
-    fn mint_one(&mut self, file_index: usize, task_index: usize) {
+    fn mint_one(
+        &mut self,
+        file_index: usize,
+        task_index: usize,
+    ) -> Result<(), SyncError> {
         let relative = self.files[file_index].relative_path.clone();
         let line_index = self.files[file_index].tasks[task_index].line_index;
         let description =
@@ -227,11 +241,20 @@ impl BlocksPass<'_> {
         let used = self.used_for(file_index);
         let used_refs: HashSet<&str> =
             used.iter().map(String::as_str).collect();
-        let minted = mint_block_id(&title_for_mint(&description), &used_refs);
-        let lines = logical_lines(&self.files[file_index].contents);
+        let contents = &self.files[file_index].contents;
+        let lines = logical_lines(contents);
         let Some(current) = lines.get(line_index) else {
-            return;
+            return Ok(());
         };
+        let minted = mint_for_task_line(
+            &title_for_mint(&description),
+            current,
+            &used_refs,
+            &relative,
+            contents,
+            self.reservations,
+        )
+        .map_err(SyncError::new)?;
         let updated = append_trailing_block_id(current, &minted);
         self.touch(file_index);
         self.files[file_index].contents = replace_logical_line_text(
@@ -251,6 +274,7 @@ impl BlocksPass<'_> {
             block_id: minted,
             reason: None,
         });
+        Ok(())
     }
 
     fn used_for(&mut self, file_index: usize) -> HashSet<String> {

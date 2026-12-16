@@ -207,7 +207,7 @@ pub(crate) fn plan_bind(
     let existing_links = agent_link_spans(line, &vault.folder);
     let block_id = match &resolved.task.block_id {
         Some(id) => id.clone(),
-        None => mint_id(&resolved, settings, &vault.folder),
+        None => mint_id(&resolved, settings, vault)?,
     };
     let block_id_minted = resolved.task.block_id.is_none();
     let target = link_target(&resolved);
@@ -764,8 +764,9 @@ fn link_target(resolved: &ResolvedTask) -> String {
 pub(super) fn mint_id(
     resolved: &ResolvedTask,
     settings: &NoteTaskSettings,
-    folder: &str,
-) -> String {
+    vault: &AgentsVault,
+) -> Result<String, AgentsError> {
+    let folder = &vault.folder;
     let used = capture_block_ids::collect_used(&resolved.contents, settings);
     let used: HashSet<&str> =
         used.iter().map(|entry| entry.id.as_str()).collect();
@@ -777,10 +778,18 @@ pub(super) fn mint_id(
             .map(|(start, end, _)| (start, end))
             .collect::<Vec<_>>(),
     );
-    capture_block_ids::mint_block_id(
+    let lines = logical_lines(&resolved.contents);
+    capture_block_ids::mint_for_task_line(
         &task_status_hooks::title_for_mint(&without_tags),
+        lines[resolved.task.line_index],
         &used,
+        &resolved.relative,
+        &resolved.contents,
+        &mut crate::native::collect_done::BlockIdReservations::for_vault(
+            &vault.root,
+        ),
     )
+    .map_err(|message| AgentsError::refused("block_id_unavailable", message))
 }
 
 /// One task-line rewrite.

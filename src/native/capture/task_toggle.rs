@@ -508,7 +508,7 @@ fn plan_unlink_relation_successors(
         read.dependency_notes,
     );
     let snapshot: Vec<(PathBuf, String)> = Vec::new();
-    let successor_plan = engine::plan_successors(engine::SuccessorInput {
+    let input = engine::SuccessorInput {
         bob_dir: Some(bob_dir),
         completed: Vec::new(),
         snapshot,
@@ -526,7 +526,10 @@ fn plan_unlink_relation_successors(
         relation: Some(read.input),
         selection,
         index: &index,
-    });
+    };
+    let successor_plan =
+        engine::plan_successors(input, &mut planner.id_reservations)
+            .map_err(CaptureError::io)?;
     for (relative_path, text) in &successor_plan.changed_files {
         planner.stage(&bob_dir.join(relative_path), text.clone())?;
     }

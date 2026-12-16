@@ -530,6 +530,10 @@ fn plan_capture_batch_inner(
     let today = now.date();
     let roll_seed = config::roll_seed();
     let mut planner = CaptureBatchPlanner::default();
+    if !request.dry_run {
+        planner.id_reservations =
+            collect_done::BlockIdReservations::for_vault(&request.bob_dir);
+    }
     if parsed_items.iter().any(|item| item.parsed.snooze.is_some()) {
         super::snooze::guard_settings(
             &mut planner,

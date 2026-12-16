@@ -302,6 +302,53 @@ fn lr4_mints_source_id() {
 }
 
 #[test]
+fn recurring_mirrors_share_dated_ids_with_a_renamed_archive() {
+    let temp = TempDir::new("bob-cli-recurring-mirrors");
+    let vault = temp.path().join("vault");
+    let daily = write_daily(&vault);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("tasks.md"),
+        concat!(
+            "---\ndone_tasks: \"[[done/old_done]]\"\n---\n",
+            "- [ ] #task Call back [repeat:: every day] [due:: 2026-12-20]\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^t]]\n",
+            "- [ ] #task Call back [repeat:: every day] [scheduled:: 2026-12-20]\n",
+            "  - 🪢 **LINKS:** [[#^t]]\n",
+            "- [ ] #task Target ^t\n",
+            "- anchor ^call-back-20261220-2\n",
+        ),
+    );
+    // No relation markers here: the archive is filtered out of the mirror
+    // scan, but still participates in ID reservation.
+    let archived = "---\nparent: \"[[tasks]]\"\n---\n- [x] #task Call back ^call-back-20261220\n";
+    write_file(&vault.join("done/old_done.md"), archived);
+    let json = apply_json(&vault, &daily);
+    assert_eq!(
+        json["minted_dependent_block_ids"][0]["block_id"],
+        "call-back-20261220-3",
+        "{json}"
+    );
+    assert_eq!(minted_ids(&json)[0]["block_id"], "call-back-20261220-4");
+    let after = fs::read_to_string(vault.join("tasks.md")).unwrap();
+    assert!(
+        after.contains("**BLOCKS:** [[#^call-back-20261220-3]]"),
+        "{after}"
+    );
+    assert!(
+        has_linked_from(&after, "[[#^call-back-20261220-4]]"),
+        "{after}"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("done/old_done.md")).unwrap(),
+        archived
+    );
+    let next = dry_run_json(&vault, &daily);
+    assert_relations_clean(&next);
+    assert_reconciled_clean(&next);
+}
+
+#[test]
 fn lr5_quiet_interval_skips_mint_until_next_run() {
     // LR5: S needs a mint and S's note is quiet-deferred → not listed
     // this run; the next run mints and lists it.

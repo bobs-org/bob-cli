@@ -137,7 +137,7 @@ fn run_km_full(
 ) -> SuccessorPlan {
     let settings = test_settings();
     let vault_index = index(paths);
-    plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: None,
         completed,
         snapshot: snapshot
@@ -161,7 +161,8 @@ fn run_km_full(
         selection,
         index: &vault_index,
         relation: None,
-    })
+    };
+    plan_successors(input, &mut Default::default()).unwrap()
 }
 
 fn leaf_snapshot<'a>(
@@ -1511,7 +1512,7 @@ fn routing_is_lazy_and_narrow_with_shared_destination() {
         "- [x] #task Done [id:: t] ^t\n".to_string(),
     )];
     let plain_index = index(&["plain.md", "20261005.md"]);
-    let plain = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: Some(root),
         completed: vec![pred("plain.md", "t", "t", "Done")],
         snapshot: plain_snapshot.to_vec(),
@@ -1529,14 +1530,15 @@ fn routing_is_lazy_and_narrow_with_shared_destination() {
         relation: None,
         selection: SuccessorSelection::None,
         index: &plain_index,
-    });
+    };
+    let plain = plan_successors(input, &mut Default::default()).unwrap();
     assert!(plain.keep_moving.is_empty());
     assert!(plain.unblocked.is_empty());
     assert_eq!(ROUTING_LOAD_COUNT.get(root), 0);
     assert_eq!(FULL_ROOT_SCAN_COUNT.get(root), 0);
 
     // Triggering direct (!): hand_off F plus typed keep-moving P/B/A share FIX.
-    let direct = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: Some(root),
         completed: completed.clone(),
         snapshot: snapshot.to_vec(),
@@ -1554,7 +1556,8 @@ fn routing_is_lazy_and_narrow_with_shared_destination() {
         relation: None,
         selection: SuccessorSelection::None,
         index: &vault_index,
-    });
+    };
+    let direct = plan_successors(input, &mut Default::default()).unwrap();
     assert_eq!(ROUTING_LOAD_COUNT.get(root), 1);
     assert_eq!(FULL_ROOT_SCAN_COUNT.get(root), 0);
     // Mixed groups share FIX slot: hand_off first, keep-moving after.
@@ -1608,7 +1611,7 @@ fn routing_is_lazy_and_narrow_with_shared_destination() {
 
     // Pending preservation on pick-all, plus second triggering call
     // (Pomodoro-style closing) still pays no full scan.
-    let picked = plan_successors(SuccessorInput {
+    let input = SuccessorInput {
         bob_dir: Some(root),
         completed: completed.clone(),
         snapshot: snapshot.to_vec(),
@@ -1630,7 +1633,8 @@ fn routing_is_lazy_and_narrow_with_shared_destination() {
         relation: None,
         selection: SuccessorSelection::All,
         index: &vault_index,
-    });
+    };
+    let picked = plan_successors(input, &mut Default::default()).unwrap();
     assert_eq!(ROUTING_LOAD_COUNT.get(root), 2);
     assert_eq!(FULL_ROOT_SCAN_COUNT.get(root), 0);
     let pending = picked

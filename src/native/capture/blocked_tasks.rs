@@ -547,6 +547,43 @@ mod tests {
     }
 
     #[test]
+    fn recurring_mints_reserve_archived_ids_only_at_commit() {
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path();
+        write_settings(root);
+        let relative = Path::new("work.md");
+        let line =
+            "- [ ] #task Ask Kelly [repeat:: every week] [start:: 2026-12-11]";
+        write_note(root, "work.md", line);
+        write_note(
+            root,
+            "done/work_done.md",
+            "- [x] #task Earlier ^ask-kelly-20261211\n",
+        );
+        let mint = |planner: &mut CaptureBatchPlanner| {
+            let mut ctx = DependencyContext::new(root, today());
+            let mut next = || {
+                mint_staged_block_id(
+                    &mut ctx,
+                    planner,
+                    &root.join(relative),
+                    relative,
+                    line,
+                )
+                .unwrap()
+            };
+            (next(), next())
+        };
+        let mut planner = CaptureBatchPlanner::default();
+        assert_eq!(mint(&mut planner).0, "ask-kelly-20261211");
+        planner.id_reservations =
+            crate::native::collect_done::BlockIdReservations::for_vault(root);
+        let (first, second) = mint(&mut planner);
+        assert_eq!(first, "ask-kelly-20261211-2");
+        assert_eq!(second, "ask-kelly-20261211-3");
+    }
+
+    #[test]
     fn always_mints_when_blocks_lines_is_off() {
         let vault = tempfile::tempdir().expect("vault");
         let root = vault.path();
