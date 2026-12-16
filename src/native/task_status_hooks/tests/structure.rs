@@ -90,14 +90,17 @@ fn deleted_conflict_line_cannot_claim_an_unrelated_task() {
     ]);
 
     let removals = plan_duplicate_line_removals(&lines, &model, &resolved);
+    // Mixed prose lines stay so their live links survive; only the
+    // dedicated duplicate claims removal. The kept mixed line still
+    // owns its new task, so the later dedicated repeat is the duplicate.
     assert_eq!(
         removals
             .iter()
             .map(|item| item.line_number)
             .collect::<Vec<_>>(),
-        vec![4, 8]
+        vec![6]
     );
-    assert_eq!(removals[1].duplicate_tasks.len(), 2);
+    assert_eq!(removals[0].duplicate_tasks.len(), 1);
 }
 
 #[test]
@@ -130,9 +133,9 @@ fn duplicate_cleanup_ignores_distinct_unresolved_and_ineligible_links() {
 fn full_line_deletion_preserves_children_crlf_and_final_line_ending() {
     let contents = concat!(
         "- [ ] First\r\n",
-        "  - [[tasks#^alpha]] and [[tasks#^beta]]\r\n",
+        "  - [[tasks#^alpha]]\r\n",
         "- [ ] Second\r\n",
-        "  - authored [[tasks#^alpha]] plus [[tasks#^beta]]\r\n",
+        "  - [[tasks#^alpha]]\r\n",
         "    - retained child\r\n",
         "- [ ] Third\r\n",
         "  - [[tasks#^gamma]]",
@@ -141,12 +144,11 @@ fn full_line_deletion_preserves_children_crlf_and_final_line_ending() {
     let model = scan_pomodoros(&lines, 0..lines.len());
     let resolved = resolved(&[
         ("tasks", "alpha", vec![' ']),
-        ("tasks", "beta", vec![' ']),
         ("tasks", "gamma", vec![' ']),
     ]);
     let removals = plan_duplicate_line_removals(&lines, &model, &resolved);
     assert_eq!(removals.len(), 1);
-    assert_eq!(removals[0].duplicate_tasks.len(), 2);
+    assert_eq!(removals[0].duplicate_tasks.len(), 1);
     let deleted_lines = BTreeSet::from([removals[0].line_number - 1]);
     let plan = plan_structural_changes(
         &lines,
@@ -163,12 +165,51 @@ fn full_line_deletion_preserves_children_crlf_and_final_line_ending() {
         apply_structural_plan(contents, &model, &plan),
         concat!(
             "- [ ] First\r\n",
-            "  - [[tasks#^alpha]] and [[tasks#^beta]]\r\n",
+            "  - [[tasks#^alpha]]\r\n",
             "- [ ] Second\r\n",
             "    - retained child\r\n",
             "- [ ] Third\r\n",
             "  - [[tasks#^gamma]]",
         )
+    );
+}
+
+#[test]
+fn mixed_prose_duplicates_are_kept_with_children_crlf_and_final_line_ending() {
+    let contents = concat!(
+        "- [ ] First\r\n",
+        "  - [[tasks#^alpha]] and [[tasks#^beta]]\r\n",
+        "- [ ] Second\r\n",
+        "  - authored [[tasks#^alpha]] plus [[tasks#^beta]]\r\n",
+        "    - retained child\r\n",
+        "- [ ] Third\r\n",
+        "  - [[tasks#^gamma]]",
+    );
+    let lines = logical_lines(contents);
+    let model = scan_pomodoros(&lines, 0..lines.len());
+    let resolved = resolved(&[
+        ("tasks", "alpha", vec![' ']),
+        ("tasks", "beta", vec![' ']),
+        ("tasks", "gamma", vec![' ']),
+    ]);
+    // Mixed lines are not dedicated, so cross-Pomodoro duplicates stay.
+    // Live links neither strike nor move, so the ledger is unchanged.
+    let removals = plan_duplicate_line_removals(&lines, &model, &resolved);
+    assert!(removals.is_empty());
+    let plan = plan_structural_changes(
+        &lines,
+        &model,
+        &resolved,
+        &BTreeSet::from(['x', 'X']),
+        &test_settings().status_types,
+        &BTreeSet::new(),
+        false,
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(
+        apply_structural_plan(contents, &model, &plan),
+        contents.to_string()
     );
 }
 
@@ -823,8 +864,8 @@ fn canceled_link_only_bullets_keep_surviving_children_as_plain_text() {
             ("unnamed", 6, BlockedLinkAction::NotesKept),
             ("empty", 8, BlockedLinkAction::NotesKept),
             ("canceled", 10, BlockedLinkAction::Removed),
-            ("canceled", 11, BlockedLinkAction::Removed),
-            ("custom", 11, BlockedLinkAction::Removed),
+            ("canceled", 11, BlockedLinkAction::NotesKept),
+            ("custom", 11, BlockedLinkAction::NotesKept),
         ]
     );
     assert_eq!(
@@ -839,6 +880,8 @@ fn canceled_link_only_bullets_keep_surviving_children_as_plain_text() {
             "    - note without known task text\n",
             "  - empty\n",
             "    - note under a task with no words\n",
+            "  - Canceled task Custom task\n",
+            "    continuation text\n",
         )
     );
 }
@@ -930,6 +973,9 @@ fn canceled_links_compose_with_moving_bullets() {
         ]
     );
     assert_eq!(plan.deduplicated.len(), 1);
+    // The prose duplicate strikes in place instead of moving: its task
+    // already lives in the destination, and deleting the line would
+    // delete authored prose.
     assert_eq!(
         updated,
         concat!(
@@ -941,9 +987,9 @@ fn canceled_links_compose_with_moving_bullets() {
             "    - Custom task\r\n",
             "      - moved note\r\n",
             "  - 🍅 ~~[[tasks#^marked]]~~\r\n",
-            "  - prose ~~[[tasks#^copied]]~~\r\n",
             "- [ ] Future\r\n",
             "  - surviving [[tasks#^live]]\r\n",
+            "  - prose ~~[[tasks#^copied]]~~\r\n",
         )
     );
 }
@@ -1003,13 +1049,20 @@ fn duplicate_deleted_lines_do_not_report_canceled_reference_edits() {
         &BTreeMap::new(),
     );
 
-    assert_eq!(removals.len(), 1);
-    assert_eq!(plan.removed_canceled.len(), 1);
+    // Mixed prose duplicates stay, so the canceled prose line is kept
+    // as a token removal instead of being deleted as a duplicate.
+    assert!(removals.is_empty());
+    assert_eq!(plan.removed_canceled.len(), 2);
     assert_eq!(plan.removed_canceled[0].line_number, 2);
-    assert!(plan.token_edits.is_empty());
+    assert_eq!(plan.removed_canceled[0].action, BlockedLinkAction::Removed);
+    assert_eq!(plan.removed_canceled[1].line_number, 4);
+    assert_eq!(
+        plan.removed_canceled[1].action,
+        BlockedLinkAction::TokenRemoved
+    );
     assert_eq!(
         apply_structural_plan(contents, &model, &plan),
-        "- [ ] First\n- [ ] Second\n"
+        "- [ ] First\n- [ ] Second\n  - duplicate \n"
     );
 }
 
@@ -1116,7 +1169,7 @@ fn entries_emptied_by_duplicate_cleanup_are_removed_in_same_pass() {
         "- [ ] First\n",
         "  - [[tasks#^alpha]]\n",
         "- [ ] Second\n",
-        "  - duplicate [[tasks#^alpha]]\n",
+        "  - [[tasks#^alpha]]\n",
     );
     let lines = logical_lines(contents);
     let model = scan_pomodoros(&lines, 0..lines.len());
@@ -1570,6 +1623,244 @@ fn consumption_parity_keeps_notes_matches_aliases_and_removes_only_emptied_entri
         &consumption.contents,
         &resolved,
         &blocked,
+        &options,
+    );
+    assert!(second.consumed.is_empty());
+    assert_eq!(second.contents, consumption.contents);
+}
+
+// bob-cli-xd: a duplicate completed link on a prose line strikes in
+// place. The line, its sentence, and its entry stay.
+#[test]
+fn duplicate_completed_prose_line_strikes_in_place_and_keeps_entry() {
+    let contents = concat!(
+        "- [ ] Current (0900-0930)\n",
+        "  - ~~[[tasks#^done]]~~\n",
+        "- [ ] Later\n",
+        "  - wrote it up in [[tasks#^done]]\n",
+    );
+    let lines = logical_lines(contents);
+    let model = scan_pomodoros(&lines, 0..lines.len());
+    let resolved = resolved(&[("tasks", "done", vec!['x'])]);
+
+    // Mixed prose lines are not dedicated duplicates.
+    let removals = plan_duplicate_line_removals(&lines, &model, &resolved);
+    assert!(removals.is_empty());
+
+    let settings = test_settings();
+    let plan = plan_structural_changes(
+        &lines,
+        &model,
+        &resolved,
+        &settings.done_statuses,
+        &settings.status_types,
+        &BTreeSet::new(),
+        true,
+        &BTreeMap::new(),
+    );
+    assert!(plan.deleted_lines.is_empty());
+    assert!(plan.deduplicated.is_empty());
+    assert!(plan.moves.is_empty());
+    assert_eq!(plan.struck.len(), 1);
+    assert_eq!(plan.struck[0].block_id, "done");
+    let updated = apply_structural_plan(contents, &model, &plan);
+    assert_eq!(
+        updated,
+        concat!(
+            "- [ ] Current (0900-0930)\n",
+            "  - ~~[[tasks#^done]]~~\n",
+            "- [ ] Later\n",
+            "  - wrote it up in ~~[[tasks#^done]]~~\n",
+        )
+    );
+
+    // Second run is a no-op: the struck duplicate stays struck.
+    let second_lines = logical_lines(&updated);
+    let second_model = scan_pomodoros(&second_lines, 0..second_lines.len());
+    let second_removals =
+        plan_duplicate_line_removals(&second_lines, &second_model, &resolved);
+    assert!(second_removals.is_empty());
+    let second = plan_structural_changes(
+        &second_lines,
+        &second_model,
+        &resolved,
+        &settings.done_statuses,
+        &settings.status_types,
+        &BTreeSet::new(),
+        true,
+        &BTreeMap::new(),
+    );
+    assert!(second.deduplicated.is_empty());
+    assert!(second.moves.is_empty());
+    assert_eq!(
+        apply_structural_plan(&updated, &second_model, &second),
+        updated
+    );
+}
+
+// bob-cli-xd variant: a prose line with a duplicate completed link and
+// a second live link strikes only the duplicate and stays put.
+#[test]
+fn duplicate_completed_prose_line_with_live_second_link_strikes_only_done() {
+    let contents = concat!(
+        "- [ ] Current (0900-0930)\n",
+        "  - ~~[[tasks#^done]]~~\n",
+        "- [ ] Later\r\n",
+        "  - wrote it up in [[tasks#^done]] and [[tasks#^live]]\r\n",
+    );
+    let lines = logical_lines(contents);
+    let model = scan_pomodoros(&lines, 0..lines.len());
+    let resolved =
+        resolved(&[("tasks", "done", vec!['x']), ("tasks", "live", vec![' '])]);
+
+    let removals = plan_duplicate_line_removals(&lines, &model, &resolved);
+    assert!(removals.is_empty());
+
+    let settings = test_settings();
+    let plan = plan_structural_changes(
+        &lines,
+        &model,
+        &resolved,
+        &settings.done_statuses,
+        &settings.status_types,
+        &BTreeSet::new(),
+        true,
+        &BTreeMap::new(),
+    );
+    assert!(plan.deleted_lines.is_empty());
+    assert!(plan.deduplicated.is_empty());
+    assert!(plan.moves.is_empty());
+    assert_eq!(plan.struck.len(), 1);
+    assert_eq!(plan.struck[0].block_id, "done");
+    let updated = apply_structural_plan(contents, &model, &plan);
+    assert_eq!(
+        updated,
+        concat!(
+            "- [ ] Current (0900-0930)\n",
+            "  - ~~[[tasks#^done]]~~\n",
+            "- [ ] Later\r\n",
+            "  - wrote it up in ~~[[tasks#^done]]~~ and [[tasks#^live]]\r\n",
+        )
+    );
+
+    let second_lines = logical_lines(&updated);
+    let second_model = scan_pomodoros(&second_lines, 0..second_lines.len());
+    let second = plan_structural_changes(
+        &second_lines,
+        &second_model,
+        &resolved,
+        &settings.done_statuses,
+        &settings.status_types,
+        &BTreeSet::new(),
+        true,
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        apply_structural_plan(&updated, &second_model, &second),
+        updated
+    );
+}
+
+// bob-cli-xc: an indented continuation paragraph under a canceled link
+// counts as an authored note, so the bullet becomes plain text.
+#[test]
+fn canceled_link_with_continuation_paragraph_keeps_notes() {
+    let contents = concat!(
+        "- [ ] Open\n",
+        "  - [[tasks#^canceled]]\n",
+        "    a paragraph I wrote under it\n",
+    );
+    let resolved = resolved(&[("tasks", "canceled", vec!['-'])]);
+
+    let (plan, updated) = cancel_pass(contents, &resolved);
+    assert_eq!(
+        canceled_actions(&plan),
+        vec![("canceled", 2, BlockedLinkAction::NotesKept)]
+    );
+    assert_eq!(
+        updated,
+        concat!(
+            "- [ ] Open\n",
+            "  - Canceled task\n",
+            "    a paragraph I wrote under it\n",
+        )
+    );
+
+    let (second, second_updated) = cancel_pass(&updated, &resolved);
+    assert!(second.removed_canceled.is_empty());
+    assert_eq!(second_updated, updated);
+}
+
+// bob-cli-xc: a blank-only subtree is still removed, with CRLF kept.
+#[test]
+fn canceled_link_with_blank_only_subtree_still_removed() {
+    let contents = concat!(
+        "- [ ] Open\r\n",
+        "  - [[tasks#^canceled]]\r\n",
+        "    \r\n",
+        "- [ ] Kept\r\n",
+        "  - [[tasks#^live]]",
+    );
+    let resolved = resolved(&[
+        ("tasks", "canceled", vec!['-']),
+        ("tasks", "live", vec![' ']),
+    ]);
+
+    let (plan, updated) = cancel_pass(contents, &resolved);
+    assert_eq!(
+        canceled_actions(&plan),
+        vec![("canceled", 2, BlockedLinkAction::Removed)]
+    );
+    assert_eq!(
+        updated,
+        concat!("- [ ] Open\r\n", "- [ ] Kept\r\n", "  - [[tasks#^live]]",)
+    );
+}
+
+// bob-cli-xc: an indented continuation paragraph under a blocked link
+// counts as an authored note when keep_notes is on.
+#[test]
+fn blocked_link_with_continuation_paragraph_keeps_notes() {
+    let contents = concat!(
+        "## Pomodoros\n\n",
+        "- [ ] Current (0900-0930)\n",
+        "  - [[tasks#^blocked]]\n",
+        "    a paragraph I wrote under it\n",
+    );
+    let resolved = resolved(&[("tasks", "blocked", vec!['?'])]);
+    let options = BlockedConsumptionOptions {
+        keep_notes: true,
+        only_emptied: true,
+        display_texts: BTreeMap::from([(
+            (PathBuf::from("tasks.md"), "blocked".to_string()),
+            "Blocked task".to_string(),
+        )]),
+    };
+    // No final newline: the continuation paragraph still keeps the bullet.
+    let contents = contents.trim_end_matches('\n').to_string();
+    let consumption = apply_blocked_consumption_with_options(
+        &contents,
+        &resolved,
+        &blocked_set(&["blocked"]),
+        &options,
+    );
+
+    assert_eq!(consumption.consumed.len(), 1);
+    assert_eq!(consumption.consumed[0].action, BlockedLinkAction::NotesKept);
+    assert_eq!(
+        consumption.contents,
+        concat!(
+            "## Pomodoros\n\n",
+            "- [ ] Current (0900-0930)\n",
+            "  - Blocked task\n",
+            "    a paragraph I wrote under it",
+        )
+    );
+
+    let second = apply_blocked_consumption_with_options(
+        &consumption.contents,
+        &resolved,
+        &blocked_set(&["blocked"]),
         &options,
     );
     assert!(second.consumed.is_empty());

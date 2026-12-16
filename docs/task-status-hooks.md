@@ -146,19 +146,20 @@ targets, aliases, and embeds therefore compare equal when they name the same
 task; the same block ID in different notes remains distinct.
 
 Ownership follows file order. The first surviving line beneath an open
-Pomodoro owns each resolved task on that line. A line beneath a later open
-Pomodoro is removed when any task on it is already owned by a different open
-Pomodoro. Repeats within the same owning Pomodoro do not cause removal. Every
-later conflicting line is removed in one run, and a line selected for removal
-does not become the owner of its other links.
+Pomodoro owns each resolved task on that line. A dedicated link-only line
+beneath a later open Pomodoro is removed when any task on it is already owned
+by a different open Pomodoro. Repeats within the same owning Pomodoro do not
+cause removal. Every later conflicting dedicated line is removed in one run,
+and a line selected for removal does not become the owner of its other links.
 
-Removal is deliberately physical-line based: authored text and unrelated links
-on a conflicting line are removed with it, while following nested lines remain
-unless independently selected. If several duplicate tasks identify one line,
-the line is removed and reported once with every canonical task identity. Links
-beneath completed or cancelled Pomodoros, top-level entry lines, fenced
-examples, and unresolved or non-task targets are not destructive cleanup
-candidates.
+A prose line that mixes a duplicate link with other text or links stays. Its
+duplicate completed links strike in place (`~~[[...]]~~`); live duplicates
+stay live. The kept line still owns its new tasks, so later dedicated repeats
+remain duplicates. Following nested lines remain unless independently
+selected. If several duplicate tasks identify one dedicated line, the line is
+removed and reported once with every canonical task identity. Links beneath
+completed or cancelled Pomodoros, top-level entry lines, fenced examples, and
+unresolved or non-task targets are not destructive cleanup candidates.
 
 ### Canceled Task References
 
@@ -175,8 +176,8 @@ What happens to the bullet follows the rules that
 
 | Bullet | Result | `action` |
 | --- | --- | --- |
-| Only canceled links, and no child list item survives | The bullet is removed | `removed` |
-| Only canceled links, with surviving child list items | Each link becomes the task's plain text; the children stay | `notes_kept` |
+| Only canceled links, and no child list item or continuation paragraph survives | The bullet is removed | `removed` |
+| Only canceled links, with surviving child list items or continuation paragraphs | Each link becomes the task's plain text; the children stay | `notes_kept` |
 | Other text or links on the same line | Only the canceled link goes; the line and its children stay | `token_removed` |
 
 For example, when `^draft` is canceled:
@@ -855,9 +856,10 @@ unchanged `[?]` rows that still have a reason), the command removes those
 tasks' live, unstruck Task Links under **today's open** Pomodoros. Closed
 entries, `🍅` history, other days, and Depends-On links are never touched.
 
-A link-only bullet is removed when it has no child list items. With children, it
-keeps them and the task's plain text replaces the link. On any other line, only
-the link token is removed. The empty-Pomodoro rule then runs and may delete a running
+A link-only bullet is removed when it has no child list items and no
+continuation paragraphs. With children or indented continuation text, it keeps
+them and the task's plain text replaces the link. On any other line, only the
+link token is removed. The empty-Pomodoro rule then runs and may delete a running
 timed entry (accepted; matches cancel). Before removal, the link seeds
 promotion along `edges(T)` exactly as a surviving link would, so open
 prerequisites (own plus inherited) rise to at least Next. A link whose
@@ -1455,7 +1457,7 @@ Task under an unstarted placeholder. The value is an RFC 3339 timestamp.
     {
       "line_number": 9,
       "pomodoro": "- [ ] Later work",
-      "line": "  - [[Alpha#^ship|duplicate]] and [[Beta#^review]]",
+      "line": "  - [[Alpha#^ship|duplicate]]",
       "duplicate_tasks": [
         {
           "path": "Projects/Alpha.md",
@@ -1693,9 +1695,11 @@ target is effectively Blocked: the daily-note `path`, one-based `line`, owning
 `pomodoro`, the blocked `task` `{path, block_id}`, `reasons` (the §13.9
 kinds), and `promoted[]` identities raised along `edges(T)` by that
 consumption seed. Each
-`removed_duplicate_lines` item represents one physical line and contains its
-one-based original `line_number`, original `line`, owning `pomodoro`, and one or
-more canonical path-plus-block `duplicate_tasks`.
+`removed_duplicate_lines` item represents one dedicated link-only line and
+contains its one-based original `line_number`, original `line`, owning
+`pomodoro`, and one or more canonical path-plus-block `duplicate_tasks`.
+Mixed prose duplicates strike in place and report through
+`struck_completed_references`, not here.
 `removed_empty_pomodoros` contains one item per deleted Pomodoro entry in source
 document order. First-pass deletions (canceled links, completed-link
 retirement) report the original daily-note `line_number` and `line`.

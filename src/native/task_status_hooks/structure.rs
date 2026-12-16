@@ -123,25 +123,41 @@ pub(super) fn plan_duplicate_line_removals(
             continue;
         }
 
-        let duplicate_tasks = tasks
+        let duplicate_identities: BTreeSet<(PathBuf, String)> = tasks
             .iter()
             .filter(|task| {
                 owners
                     .get(*task)
                     .is_some_and(|owner| *owner != bullet.entry_index)
             })
-            .map(|(path, block_id)| DuplicateTaskIdentity {
-                path: display_path(path),
-                block_id: block_id.clone(),
-            })
-            .collect::<Vec<_>>();
-        if !duplicate_tasks.is_empty() {
-            removed.push(RemovedDuplicateLine {
-                line_number: bullet.line_index + 1,
-                pomodoro: entry.context.clone(),
-                line: lines[bullet.line_index].to_string(),
-                duplicate_tasks,
-            });
+            .cloned()
+            .collect();
+        if !duplicate_identities.is_empty() {
+            // Cross-Pomodoro duplicates delete a whole line only when the
+            // bullet is a dedicated task link. Mixed prose lines stay so
+            // their completed links can strike in place and their live
+            // links stay live; their new tasks still claim ownership.
+            if bullet.dedicated {
+                let duplicate_tasks = duplicate_identities
+                    .iter()
+                    .map(|(path, block_id)| DuplicateTaskIdentity {
+                        path: display_path(path),
+                        block_id: block_id.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                removed.push(RemovedDuplicateLine {
+                    line_number: bullet.line_index + 1,
+                    pomodoro: entry.context.clone(),
+                    line: lines[bullet.line_index].to_string(),
+                    duplicate_tasks,
+                });
+                continue;
+            }
+            for task in tasks {
+                if !duplicate_identities.contains(&task) {
+                    owners.entry(task).or_insert(bullet.entry_index);
+                }
+            }
             continue;
         }
 
@@ -262,11 +278,6 @@ pub(crate) fn plan_structural_changes(
             )
             .is_some();
     }
-    let canceled_lines = canceled_bullets
-        .iter()
-        .map(|bullet| bullet.line_index)
-        .collect::<BTreeSet<_>>();
-
     for bullet in &bullets {
         if deleted_lines.contains(&bullet.line_index) {
             continue;
@@ -284,7 +295,7 @@ pub(crate) fn plan_structural_changes(
                 })
             })
             .collect::<Vec<_>>();
-        let move_target = if !completed_links.is_empty() && source.open {
+        let mut move_target = if !completed_links.is_empty() && source.open {
             target_entry.filter(|target| {
                 if *target == bullet.entry_index {
                     return false;
@@ -301,13 +312,7 @@ pub(crate) fn plan_structural_changes(
         } else {
             None
         };
-        if dedupe_into_destination
-            && let Some(target) = move_target
-            && bullet.end_line == bullet.line_index + 1
-            && !bullet.links.is_empty()
-            // Prose that outlives a canceled link moves with its line.
-            && (bullet.dedicated
-                || !canceled_lines.contains(&bullet.line_index))
+        let all_in_destination = !bullet.links.is_empty()
             && bullet.links.iter().all(|link| {
                 resolved.get(&link.reference).is_some_and(|reference| {
                     destination_identities.contains(&(
@@ -315,7 +320,33 @@ pub(crate) fn plan_structural_changes(
                         link.reference.block_id.clone(),
                     ))
                 })
-            })
+            });
+        // A duplicate completed link on a prose line strikes in place.
+        // Moving it would duplicate the task in the destination, and
+        // deleting the line would delete authored prose. Any completed
+        // duplicate on the line pins it; the other links stay with it.
+        let has_completed_duplicate_in_destination =
+            completed_links.iter().any(|link| {
+                resolved.get(&link.reference).is_some_and(|reference| {
+                    destination_identities.contains(&(
+                        reference.path.clone(),
+                        link.reference.block_id.clone(),
+                    ))
+                })
+            });
+        if dedupe_into_destination
+            && move_target.is_some()
+            && has_completed_duplicate_in_destination
+            && !bullet.dedicated
+        {
+            move_target = None;
+        }
+        if dedupe_into_destination
+            && let Some(target) = move_target
+            && bullet.end_line == bullet.line_index + 1
+            && !bullet.links.is_empty()
+            && bullet.dedicated
+            && all_in_destination
         {
             deleted_lines.extend(bullet.line_index..bullet.end_line);
             deduplicated.push(DeduplicatedCompletedReference {
@@ -399,8 +430,10 @@ pub(crate) fn plan_structural_changes(
         moves.push(candidate);
     }
 
-    // Nested bullets come first: a child list item that is itself removed, or
-    // that moves to another Pomodoro, is not a note to keep.
+    // Nested bullets come first: a child that is itself removed, or
+    // that moves to another Pomodoro, is not a note to keep. Any
+    // nonblank indented line counts as an authored note, not just
+    // list items, so continuation paragraphs keep their bullet.
     let mut canceled_actions: BTreeMap<usize, BlockedLinkAction> =
         BTreeMap::new();
     for bullet in canceled_bullets.iter().rev() {
@@ -414,7 +447,7 @@ pub(crate) fn plan_structural_changes(
         let action = if !bullet.only_links {
             BlockedLinkAction::TokenRemoved
         } else if subtree.clone().any(|line_index| {
-            is_list_item(lines[line_index])
+            !lines[line_index].trim().is_empty()
                 && !deleted_lines.contains(&line_index)
                 && !moves_away(line_index)
         }) {
@@ -458,6 +491,58 @@ pub(crate) fn plan_structural_changes(
                 },
             };
             token_edits.entry(bullet.line_index).or_default().push(edit);
+        }
+        // NotesKept replaces links with plain task text, so a shared
+        // strikethrough that wrapped several links must go too. Exact
+        // single-link strikes are already covered by the link edit above.
+        if action == BlockedLinkAction::NotesKept {
+            let link_ranges: Vec<(usize, usize)> = bullet
+                .links
+                .iter()
+                .filter_map(|link| {
+                    token_edits.get(&bullet.line_index).and_then(|edits| {
+                        edits.iter().find_map(|edit| {
+                            (edit.start == link.edit_start
+                                && edit.end == link.edit_end)
+                                .then_some((edit.start, edit.end))
+                        })
+                    })
+                })
+                .collect();
+            for span in
+                super::super::task_dependencies::strikethrough_spans(line)
+            {
+                let open = span.start..span.start.saturating_add(2);
+                let close = span.end.saturating_sub(2)..span.end;
+                let open_covered = link_ranges
+                    .iter()
+                    .any(|(s, e)| *s <= open.start && open.end <= *e);
+                let close_covered = link_ranges
+                    .iter()
+                    .any(|(s, e)| *s <= close.start && close.end <= *e);
+                if !open_covered
+                    && line.get(open.clone()).is_some_and(|s| s == "~~")
+                {
+                    token_edits.entry(bullet.line_index).or_default().push(
+                        TokenEdit {
+                            start: open.start,
+                            end: open.end,
+                            replacement: String::new(),
+                        },
+                    );
+                }
+                if !close_covered
+                    && line.get(close.clone()).is_some_and(|s| s == "~~")
+                {
+                    token_edits.entry(bullet.line_index).or_default().push(
+                        TokenEdit {
+                            start: close.start,
+                            end: close.end,
+                            replacement: String::new(),
+                        },
+                    );
+                }
+            }
         }
     }
 
@@ -599,19 +684,17 @@ fn plan_blocked_link_removals(
 fn bullet_has_child(lines: &[&str], bullet: &LinkBullet) -> bool {
     let parent_indentation = leading_indentation_len(lines[bullet.line_index]);
     (bullet.line_index + 1..bullet.end_line).any(|line_index| {
-        after_list_marker(
-            lines[line_index],
-            leading_indentation_len(lines[line_index]),
-        )
-        .is_some()
-            && nearest_parent_list_item(lines, line_index)
-                == Some(bullet.line_index)
-            && leading_indentation_len(lines[line_index]) > parent_indentation
+        let line = lines[line_index];
+        if line.trim().is_empty() {
+            return false;
+        }
+        if leading_indentation_len(line) <= parent_indentation {
+            return false;
+        }
+        // Any nonblank direct child counts as an authored note, not just
+        // list items, so indented continuation paragraphs keep the bullet.
+        nearest_parent_list_item(lines, line_index) == Some(bullet.line_index)
     })
-}
-
-fn is_list_item(line: &str) -> bool {
-    after_list_marker(line, leading_indentation_len(line)).is_some()
 }
 
 /// The edit that drops one link from a line that stays.
