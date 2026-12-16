@@ -2,6 +2,72 @@
 
 All notable changes to Bob are documented here.
 
+## [0.10.0](https://github.com/bobs-org/bob-cli/compare/v0.9.1...v0.10.0) - 2026-12-16
+
+### Added
+
+- *(capture)* support separated type leads and route suffixes
+- *(task-recur)* add recurring close planner
+- *(tags)* add bob tags catalog report
+- *(tasks)* add task-line tag contract
+- *(tasks)* reserve dated recurring task IDs across notes and archives
+- *(agents)* add human-only accept, drop and redo verbs
+- *(task-recur)* add recurrence rule engine with Tasks-parity vectors and docs
+- *(capture)* add separated type leads and backslash alias
+- *(relations)* reserve recurring chain labels
+- *(snapshots)* land universal note snapshots tale (section options, per-target drift)
+- *(ref)* keep a snapshot version before bob ref create prints any eligible note
+- *(agents)* add bob agents refuse and the marker-parameterized warning row
+- *(agents)* add dispatch claim mode, reserved states, and true run facts
+- *(snapshots)* add bob snapshots keep to freeze, publish, commit, and print a note version
+- *(reqs)* translate note leads to req birth minutes on Ctrl+] and keep them on carry stubs
+- *(agents)* add the agents.writer pin, intent digest, and twin-safe bob agents anchor
+- *(capture)* expand %o: tags as soon as one is unique
+- *(capture)* stamp requirement roots added to existing tasks and merge heads with their birth minute
+- *(agents)* refuse #agent family adds from every remaining direct writer
+- *(snapshots)* add bob snapshots recover for exact vault-Git backfill of reading copies
+- *(capture)* load the %o:<tag> catalog from capture.tags
+- *(snapshots)* print reading copies from any kept version, one per (version, target, options)
+- *(capture)* open a TAGS completion menu on %o and alias %o; to %o:
+- *(snapshots)* add kind-aware bob snapshots diff with snapshot_diff_v1 JSON
+- *(reqs)* show req birth minutes as additive JSON, clean every req text, and repair them in tidy
+- *(snapshots)* add eligibility, derived history, live drift, and read-only bob snapshots list/show/check
+- *(reqs)* add the req birth-minute resolver, placer, gate, and shared vectors
+- *(capture)* guard misplaced %o:<tag> directives and cover grammar-50 task-tag edges
+- *(snapshots)* keep an album as one subject and print it from kept files only
+- *(snapshots)* extract a shared write-once version store with a legacy prose union reader
+- *(snapshots)* capture note source sets and verify prints from kept bytes
+- *(tasks)* place witnessed closed_at minutes in the close-field pair
+- *(ref)* stamp bob ref create and book births with created_at
+- *(tasks)* stamp Task Split, req carry, and Keep births with created_at
+- *(agents)* add bob agents bind, the line-borne agent link writer
+- *(agents)* add the read-only bob agents requests contract
+- *(capture)* reserve #agent request tags and add the %a directive
+
+### Breaking
+
+- *(capture)* [**breaking**] replace %o and %a with one %o:<tag> task-tag directive (grammar 50)
+- *(projects)* [**breaking**] stamp project cascades and task merges with one closed_at minute
+- *(capture)* [**breaking**] stamp capture closes with the draft minute
+- *(capture)* [**breaking**] leave notes filed in their task's birth minute unstamped
+- *(capture)* [**breaking**] stamp capture births with created_at
+
+### Fixed
+
+- *(task-recur)* remove needless borrows in recurrence checks
+- *(periods)* validate log stamps and handle Unicode note names
+- *(periods)* parse brief entry stamps safely
+- *(task-cancel)* preserve notes and list markers
+- *(reconcile)* keep prose lines and continuation paragraphs on unattended reconcile
+- *(albums)* keep prose_rules seeds from failing an accepted write
+- *(snapshots)* steady the queued-names lock test and retire stale phase allowances
+- *(capture)* name the typed off spelling in %o:on clock conflicts
+- *(capture)* keep %z settings guards out of the batch note table
+- *(reqs)* key req rows by one semantic text so close card and carry agree
+- *(ref)* never silently replace a queued same-day snapshot PDF
+- *(vault-git)* never commit, sync, or intake into a repository that encloses the vault
+- *(agents)* indent childless Work Logs by the note's unit, drop agent links from titles and copies, and re-point agent notes on archive
+
 ## [0.9.1](https://github.com/bobs-org/bob-cli/compare/v0.9.0...v0.9.1) - 2026-12-15
 
 ### Added
