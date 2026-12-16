@@ -689,8 +689,9 @@ const TABLE: &[Entry] = &[
         arg: "input",
         kind: Kind::Files(None),
     },
-    // Agent stems, run keys, and agent-authored return text are free
-    // text: the bridge supplies them, never a completion provider.
+    // Agent stems, run keys, request and bead IDs, run facts, instants,
+    // counts, reasons, and agent-authored return text are free text: the
+    // bridge supplies them, never a completion provider.
     // A task locator (note:block-id, [[note#^id]], or a stable key) is
     // supplied by the bridge, never completed. So are the digests, note
     // revision, and twin occurrence `anchor` copies from a request record.
@@ -721,6 +722,11 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "bind"],
+        arg: "bead",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
         arg: "expect",
         kind: Kind::FreeText,
     },
@@ -737,6 +743,11 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["agents", "bind"],
         arg: "project",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
+        arg: "request",
         kind: Kind::FreeText,
     },
     Entry {
@@ -766,7 +777,57 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "update"],
+        arg: "ended-at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
         arg: "event",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "host",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "host-artifacts",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "host-commits",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "launched-at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "model",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "observed-at",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "project",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "reason",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "request",
         kind: Kind::FreeText,
     },
     Entry {

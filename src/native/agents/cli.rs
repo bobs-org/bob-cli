@@ -2,7 +2,10 @@
 //!
 //! `list` and `show` are read-only. `update` rewrites one agent note's
 //! Bob-owned frontmatter and managed region under the vault lock and never
-//! touches a task line. None of them runs vault-sync or commits.
+//! touches a task line. `update --origin dispatch` is the dispatch loop's
+//! write: pinned to `agents.writer`, it may also write the reserved
+//! dispatch states, a reason, `observed_at`, and host-attested facts. None
+//! of them runs vault-sync or commits.
 
 use std::{
     ffi::{OsStr, OsString},
@@ -12,19 +15,21 @@ use std::{
 
 use clap::{
     builder::{OsStringValueParser, PossibleValue, PossibleValuesParser},
-    Arg, ArgAction, ArgMatches, Command as ClapCommand,
+    value_parser, Arg, ArgAction, ArgMatches, Command as ClapCommand,
 };
 use serde_json::{json, Map, Value};
 
 use super::{
-    model::{AgentOutcome, AgentState, SCHEMA_VERSION},
+    model::{
+        AgentOrigin, AgentOutcome, AgentState, HostOutcome, SCHEMA_VERSION,
+    },
     note::{
-        apply_update, parse_note, AgentNote, Evidence, EvidenceInput,
+        apply_update, parse_note, AgentNote, Evidence, EvidenceInput, RunFacts,
         UpdateError, UpdateRequest,
     },
     store::{
-        atomic_write, clock_now, lock_vault, read_note, AgentsError,
-        AgentsVault, Located,
+        atomic_write, clock_now, lock_vault, read_note,
+        require_dispatch_writer, AgentsError, AgentsVault, Located,
     },
 };
 use crate::native::{
@@ -35,6 +40,9 @@ use crate::native::{
 pub(crate) const COMMAND_LIST: &str = "bob agents list";
 pub(crate) const COMMAND_SHOW: &str = "bob agents show";
 pub(crate) const COMMAND_UPDATE: &str = "bob agents update";
+
+/// The longest `--reason`, in characters.
+pub(crate) const REASON_MAX_CHARS: usize = 60;
 
 pub(super) const ENVIRONMENT_HELP: &str = "Environment:\n  \
      BOB_DIR          Bob vault root when --bob-dir is omitted\n  \
@@ -117,8 +125,15 @@ pub(crate) fn update_command() -> ClapCommand {
              events) is rendered inert. The update is idempotent: \
              replaying it changes nothing. A --run that differs from the \
              note's run is an older generation: its event is appended to \
-             the timeline and the state is never regressed. Within one \
-             run, a terminal state never returns to running. See \
+             the timeline and the state is never regressed; a note with a \
+             request orders generations by --request instead of the run \
+             key. Within one run, a terminal state never returns to \
+             running. --host, --model, --project, --launched-at, and \
+             --ended-at correct the run facts toward what the host saw. \
+             --origin dispatch (pinned to agents.writer) also writes the \
+             dispatch states claimed, queued, held, needs_you, and \
+             dropped, a --reason, --observed-at, and the host-attested \
+             --host-outcome, --host-commits, and --host-artifacts. See \
              docs/agents.md.",
         )
         .after_help(format!(
@@ -126,23 +141,35 @@ pub(crate) fn update_command() -> ClapCommand {
              bob agents update -a bob-cli-k3 -r 202612141833 -s review -o done \\\n    \
              -S 'Pictures copy into img/' -v 'Run bob gkeep pull' -E @evidence.json\n  \
              bob agents update -a bob-cli-k3 -r 202612141833 -s failed -e 'agent exited 1'\n  \
-             bob agents update -a bob-cli-k3 -r 202612141833 -e 'asked a question' -f json\n\n\
+             bob agents update -a bob-cli-k3 -r 202612141833 -e 'asked a question' -f json\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s held -R changed\n  \
+             bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \\\n    \
+             -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00\n\n\
              Evidence JSON (-E @FILE, FILE, or - for stdin):\n  \
              [\"<sha>\", \"<url>\"]  or  {{\"evidence\": [...]}}  or  \
              {{\"no_evidence\": \"<reason>\"}}\n\n\
              {ENVIRONMENT_HELP}\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
-             ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n\n\
+             ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
+             HOSTNAME         This host's name, compared with agents.writer for --origin dispatch\n\n\
              Exit codes:\n  \
              0  updated, or already up to date\n  \
              1  vault I/O failure or lock busy\n  \
-             2  usage error, missing or damaged note, reserved state, or \
-             a terminal state regressing to running\n\n\
+             2  usage or configuration error, not the agents.writer host, \
+             missing or damaged note, reserved state, or a terminal state \
+             regressing to running\n\n\
              See docs/agents.md."
         ))
         .disable_help_flag(true)
         .arg(agent_arg())
         .arg(bob_dir_arg())
+        .arg(
+            Arg::new("ended-at")
+                .long("ended-at")
+                .short('d')
+                .value_name("RFC3339")
+                .help("When the host saw the run end; corrects ended_at"),
+        )
         .arg(
             Arg::new("event")
                 .long("event")
@@ -161,6 +188,66 @@ pub(crate) fn update_command() -> ClapCommand {
         .arg(format_arg())
         .arg(help_arg())
         .arg(
+            Arg::new("host")
+                .long("host")
+                .short('H')
+                .value_name("HOST")
+                .help("Host the run actually ran on; empty clears it"),
+        )
+        .arg(
+            dispatch_arg("host-artifacts")
+                .short('A')
+                .value_name("N")
+                .value_parser(value_parser!(u32))
+                .help("Host-attested: artifacts the host saw the run produce"),
+        )
+        .arg(
+            dispatch_arg("host-commits")
+                .short('C')
+                .value_name("N")
+                .value_parser(value_parser!(u32))
+                .help("Host-attested: commits the host saw the run make"),
+        )
+        .arg(
+            dispatch_arg("host-outcome")
+                .short('x')
+                .value_name("OUTCOME")
+                .value_parser(PossibleValuesParser::new(
+                    HostOutcome::ALL.map(HostOutcome::as_str),
+                ))
+                .help("Host-attested result: completed, failed, or unknown"),
+        )
+        .arg(
+            Arg::new("launched-at")
+                .long("launched-at")
+                .short('l')
+                .value_name("RFC3339")
+                .help("When the host launched the run; corrects launched_at"),
+        )
+        .arg(
+            Arg::new("model")
+                .long("model")
+                .short('M')
+                .value_name("MODEL")
+                .help("Model the run actually used; empty clears it"),
+        )
+        .arg(
+            dispatch_arg("observed-at")
+                .short('w')
+                .value_name("RFC3339")
+                .help("When the host last saw the run alive"),
+        )
+        .arg(
+            Arg::new("origin")
+                .long("origin")
+                .short('O')
+                .value_name("ORIGIN")
+                .value_parser(PossibleValuesParser::new([
+                    AgentOrigin::Dispatch.as_str()
+                ]))
+                .help("Who writes: dispatch (pinned to agents.writer)"),
+        )
+        .arg(
             Arg::new("outcome")
                 .long("outcome")
                 .short('o')
@@ -169,6 +256,28 @@ pub(crate) fn update_command() -> ClapCommand {
                     AgentOutcome::ALL.map(AgentOutcome::as_str),
                 ))
                 .help("The agent's verdict: done, partial, or declined"),
+        )
+        .arg(
+            Arg::new("project")
+                .long("project")
+                .short('p')
+                .value_name("PROJECT")
+                .help("Project the run actually ran in; empty clears it"),
+        )
+        .arg(
+            dispatch_arg("reason")
+                .short('R')
+                .value_name("TEXT")
+                .help(
+                    "Why the run is held, failed, or declined (at most 60 \
+                     characters); empty clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("request")
+                .short('q')
+                .value_name("ID")
+                .help("Dispatch request this update reports for"),
         )
         .arg(
             Arg::new("run")
@@ -186,10 +295,13 @@ pub(crate) fn update_command() -> ClapCommand {
                 .value_parser(PossibleValuesParser::new(
                     AgentState::ALL.map(|state| {
                         PossibleValue::new(state.as_str())
-                            .hide(!state.is_writable())
+                            .hide(!state.is_dispatch_writable())
                     }),
                 ))
-                .help("New state"),
+                .help(
+                    "New state; claimed, queued, held, needs_you, and \
+                     dropped need --origin dispatch",
+                ),
         )
         .arg(
             Arg::new("summary")
@@ -251,6 +363,12 @@ pub(super) fn parse(
             }
             code
         })
+}
+
+/// An `update` option only the dispatch loop writes: it requires
+/// `--origin dispatch`.
+fn dispatch_arg(id: &'static str) -> Arg {
+    Arg::new(id).long(id).requires("origin")
 }
 
 fn agent_arg() -> Arg {
@@ -434,6 +552,13 @@ fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "origin": facts.origin,
         "outcome": facts.outcome,
         "evidence": facts.evidence,
+        "request": facts.request,
+        "bead": facts.bead,
+        "reason": facts.reason,
+        "observed_at": facts.observed_at,
+        "host_outcome": facts.host_outcome,
+        "host_commits": facts.host_commits,
+        "host_artifacts": facts.host_artifacts,
     })
 }
 
@@ -571,6 +696,13 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "summary": facts.summary,
         "verify": facts.verify,
         "evidence": facts.evidence,
+        "request": facts.request,
+        "bead": facts.bead,
+        "reason": facts.reason,
+        "observed_at": facts.observed_at,
+        "host_outcome": facts.host_outcome,
+        "host_commits": facts.host_commits,
+        "host_artifacts": facts.host_artifacts,
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
         "no_evidence": no_evidence,
@@ -591,10 +723,24 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         }
         None => state_label(facts.state).to_owned(),
     };
+    let mut attested = Vec::new();
+    if let Some(outcome) = &facts.host_outcome {
+        attested.push(outcome.clone());
+    }
+    if let Some(commits) = facts.host_commits {
+        attested.push(format!("{commits} commits"));
+    }
+    if let Some(artifacts) = facts.host_artifacts {
+        attested.push(format!("{artifacts} artifacts"));
+    }
     let rows: Vec<(&str, Option<String>)> = vec![
         ("agent", Some(facts.agent.clone())),
         ("state", Some(paint_state(styler, facts.state, &state))),
+        ("reason", facts.reason.clone()),
+        ("observed", facts.observed_at.as_deref().map(short_instant)),
         ("run", Some(facts.run.clone())),
+        ("request", facts.request.clone()),
+        ("bead", facts.bead.clone()),
         ("task", facts.task.clone()),
         ("parent", facts.parent.clone()),
         ("project", facts.project.clone()),
@@ -604,6 +750,10 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("host", facts.host.clone()),
         ("launched", facts.launched_at.as_deref().map(short_instant)),
         ("ended", facts.ended_at.as_deref().map(short_instant)),
+        (
+            "attested",
+            (!attested.is_empty()).then(|| attested.join(" · ")),
+        ),
         ("outcome", facts.outcome.clone()),
         ("summary", facts.summary.clone()),
         ("verify", facts.verify.clone()),
@@ -666,6 +816,11 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             return report_error(COMMAND_UPDATE, format, None, &error)
         }
     };
+    if request.dispatch
+        && let Err(error) = require_dispatch_writer()
+    {
+        return report_error(COMMAND_UPDATE, format, None, &error);
+    }
     let located =
         match open_vault(matches).and_then(|vault| vault.locate(&stem)) {
             Ok(located) => located,
@@ -771,15 +926,75 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
         Some(source) => Some(read_evidence(source)?),
         None => None,
     };
+    let text = |key: &str| matches.get_one::<String>(key).cloned();
+    let count = |key: &str| matches.get_one::<u32>(key).copied();
+    let request = match text("request").map(|id| id.trim().to_owned()) {
+        Some(id) if id.is_empty() => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                "--request must not be empty".to_owned(),
+            ));
+        }
+        request => request,
+    };
+    let reason = text("reason");
+    if let Some(reason) = &reason
+        && reason.trim().chars().count() > REASON_MAX_CHARS
+    {
+        return Err(AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--reason is {} characters; keep it to {REASON_MAX_CHARS}",
+                reason.trim().chars().count()
+            ),
+        ));
+    }
     Ok(UpdateRequest {
         run,
+        dispatch: matches.contains_id("origin"),
+        request,
         state,
+        reason,
         outcome,
-        summary: matches.get_one::<String>("summary").cloned(),
-        verify: matches.get_one::<String>("verify").cloned(),
+        summary: text("summary"),
+        verify: text("verify"),
         evidence,
-        event: matches.get_one::<String>("event").cloned(),
+        event: text("event"),
+        facts: RunFacts {
+            host: text("host"),
+            model: text("model"),
+            project: text("project"),
+            launched_at: instant_arg(matches, "launched-at")?,
+            ended_at: instant_arg(matches, "ended-at")?,
+            observed_at: instant_arg(matches, "observed-at")?,
+            host_outcome: text("host-outcome").map(|word| {
+                HostOutcome::parse(&word).expect("clap-validated outcome")
+            }),
+            host_commits: count("host-commits"),
+            host_artifacts: count("host-artifacts"),
+        },
     })
+}
+
+/// An RFC 3339 instant option, trimmed and validated.
+fn instant_arg(
+    matches: &ArgMatches,
+    key: &str,
+) -> Result<Option<String>, AgentsError> {
+    let Some(raw) = matches.get_one::<String>(key) else {
+        return Ok(None);
+    };
+    let instant = raw.trim();
+    chrono::DateTime::parse_from_rfc3339(instant).map_err(|error| {
+        AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--{key} {raw:?} is not an RFC 3339 instant such as \
+                 2026-12-15T10:02:00-05:00 ({error})"
+            ),
+        )
+    })?;
+    Ok(Some(instant.to_owned()))
 }
 
 fn read_evidence(source: &OsStr) -> Result<EvidenceInput, AgentsError> {
@@ -856,13 +1071,27 @@ pub(crate) fn parse_evidence_json(
 fn update_error(located: &Located, error: UpdateError) -> AgentsError {
     match error {
         UpdateError::Damaged(damage) => damaged(located, &damage.reason),
+        UpdateError::ReservedState(state) if state.is_dispatch_writable() => {
+            AgentsError::refused(
+                "reserved_state",
+                format!(
+                    "state `{}` is reserved for the dispatch loop: only \
+                     --origin dispatch on the agents.writer host writes \
+                     {}; every writer may write {}",
+                    state.as_str(),
+                    AgentState::dispatch_only_words().join(", "),
+                    AgentState::writable_words().join(", ")
+                ),
+            )
+        }
         UpdateError::ReservedState(state) => AgentsError::refused(
             "reserved_state",
             format!(
                 "state `{}` is reserved for a later release; this release \
-                 writes {}",
+                 writes {}, and --origin dispatch also writes {}",
                 state.as_str(),
-                AgentState::writable_words().join(", ")
+                AgentState::writable_words().join(", "),
+                AgentState::dispatch_only_words().join(", ")
             ),
         ),
         UpdateError::Regression { from, to } => AgentsError::refused(
@@ -886,7 +1115,7 @@ fn state_label(state: AgentState) -> &'static str {
         AgentState::Queued => "◌ queued",
         AgentState::Held => "◌ held",
         AgentState::Running => "● running",
-        AgentState::NeedsYou => "? asks you",
+        AgentState::NeedsYou => "? needs you",
         AgentState::Review => "✓ review",
         AgentState::ReviewThin => "✓ review · no evidence",
         AgentState::Declined => "⊘ declined",

@@ -436,11 +436,23 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
     for flag in [
         "agent",
         "bob-dir",
+        "ended-at",
         "event",
         "evidence-json",
         "format",
         "help",
+        "host",
+        "host-artifacts",
+        "host-commits",
+        "host-outcome",
+        "launched-at",
+        "model",
+        "observed-at",
+        "origin",
         "outcome",
+        "project",
+        "reason",
+        "request",
         "run",
         "state",
         "summary",
@@ -448,9 +460,15 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
     ] {
         assert!(flags.contains(&flag), "missing --{flag}: {help}");
     }
-    // Reserved states parse but are not advertised.
+    // Dispatch states are advertised; `accepted` parses but is not.
     assert!(help.contains("review_thin"), "{help}");
-    assert!(!help.contains("queued"), "{help}");
+    assert!(help.contains("queued"), "{help}");
+    assert!(
+        help.contains("needs --origin dispatch")
+            || help.contains("need --origin dispatch"),
+        "{help}"
+    );
+    assert!(!help.contains("accepted"), "{help}");
 }
 
 const REQUESTS_NOTE: &str = "---
@@ -1046,6 +1064,7 @@ fn bind_help_lists_options_alphabetically_with_short_aliases() {
     let help = stdout(&output);
     let expected = [
         "-a, --agent",
+        "-B, --bead",
         "-b, --bob-dir",
         "-e, --expect",
         "-f, --format",
@@ -1053,8 +1072,11 @@ fn bind_help_lists_options_alphabetically_with_short_aliases() {
         "-H, --host",
         "-m, --mode",
         "-M, --model",
+        "-o, --origin",
         "-p, --project",
+        "-q, --request",
         "-r, --run",
+        "-s, --state",
         "-t, --task",
     ];
     let mut previous = 0;

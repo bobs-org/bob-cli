@@ -15,6 +15,10 @@ pub(crate) const SCHEMA_VERSION: u32 = 1;
 pub(crate) const CONTENT_MARKER: &str = "agent-authored";
 
 /// Frontmatter keys Bob owns, in canonical order. Unknown keys are kept.
+///
+/// The [`DISPATCH_KEYS`] after `content` were added to v1 additively and
+/// are sparse: Bob writes one only once it holds a value, so a note no
+/// dispatch write touched stays byte-identical to an epic 1 note.
 pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "parent",
     "agent",
@@ -34,14 +38,34 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "verify",
     "evidence",
     "content",
+    "request",
+    "bead",
+    "reason",
+    "observed_at",
+    "host_outcome",
+    "host_commits",
+    "host_artifacts",
+];
+
+/// The sparse dispatch keys: written only once they hold a value, and
+/// never appended to a note while empty.
+pub(crate) const DISPATCH_KEYS: &[&str] = &[
+    "request",
+    "bead",
+    "reason",
+    "observed_at",
+    "host_outcome",
+    "host_commits",
+    "host_artifacts",
 ];
 
 /// Lifecycle state of one agent run.
 ///
-/// All twelve words are reserved. This release writes only `running`,
-/// `review`, `review_thin`, `declined`, `failed`, and `unknown`; the rest
-/// belong to the dispatch loop (`claimed`, `queued`, `held`, `needs_you`)
-/// and to Bryan's settling (`accepted`, `dropped`).
+/// All twelve words are reserved. Every writer may write `running`,
+/// `review`, `review_thin`, `declined`, `failed`, and `unknown`. The
+/// dispatch loop (`--origin dispatch`, pinned to `agents.writer`) may also
+/// write `claimed`, `queued`, `held`, `needs_you`, and `dropped`.
+/// `accepted` belongs to Bryan's settling and is never written yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AgentState {
@@ -113,7 +137,7 @@ impl AgentState {
         )
     }
 
-    /// States `bob agents update` may write in this release.
+    /// States any `bob agents update` may write.
     pub(crate) fn is_writable(self) -> bool {
         matches!(
             self,
@@ -126,11 +150,36 @@ impl AgentState {
         )
     }
 
+    /// States a dispatch-origin `bob agents update` may write: every
+    /// writable state plus the dispatch loop's reserved states.
+    pub(crate) fn is_dispatch_writable(self) -> bool {
+        self.is_writable()
+            || matches!(
+                self,
+                Self::Claimed
+                    | Self::Queued
+                    | Self::Held
+                    | Self::NeedsYou
+                    | Self::Dropped
+            )
+    }
+
     /// Words `bob agents update --state` accepts, for help and errors.
     pub(crate) fn writable_words() -> Vec<&'static str> {
         Self::ALL
             .into_iter()
             .filter(|state| state.is_writable())
+            .map(Self::as_str)
+            .collect()
+    }
+
+    /// Words only a dispatch-origin update may write.
+    pub(crate) fn dispatch_only_words() -> Vec<&'static str> {
+        Self::ALL
+            .into_iter()
+            .filter(|state| {
+                state.is_dispatch_writable() && !state.is_writable()
+            })
             .map(Self::as_str)
             .collect()
     }
@@ -170,8 +219,8 @@ impl AgentMode {
 pub(crate) enum AgentOrigin {
     /// A launch gesture bound the agent to its task (`bob agents bind`).
     Bind,
-    /// The dispatch loop claimed a tagged request (a later epic).
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The dispatch loop claimed a tagged request
+    /// (`bob agents bind --state claimed --origin dispatch`).
     Dispatch,
 }
 
@@ -181,6 +230,34 @@ impl AgentOrigin {
             Self::Bind => "bind",
             Self::Dispatch => "dispatch",
         }
+    }
+}
+
+/// What the host's own records say about a finished run, as opposed to the
+/// agent's claimed `outcome`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HostOutcome {
+    Completed,
+    Failed,
+    Unknown,
+}
+
+impl HostOutcome {
+    pub(crate) const ALL: [Self; 3] =
+        [Self::Completed, Self::Failed, Self::Unknown];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|outcome| outcome.as_str() == text.trim())
     }
 }
 
@@ -235,6 +312,20 @@ pub(crate) struct AgentFacts {
     pub(crate) summary: Option<String>,
     pub(crate) verify: Option<String>,
     pub(crate) evidence: u32,
+    /// The dispatch request ID; the generation key of a dispatch note.
+    pub(crate) request: Option<String>,
+    /// The bead the dispatch request was drafted as.
+    pub(crate) bead: Option<String>,
+    /// Why the run is held, failed, or declined (at most 60 characters).
+    pub(crate) reason: Option<String>,
+    /// RFC 3339 instant the host last saw the run alive.
+    pub(crate) observed_at: Option<String>,
+    /// Host-attested: what the host's records say the run did.
+    pub(crate) host_outcome: Option<String>,
+    /// Host-attested: commits the host saw the run make.
+    pub(crate) host_commits: Option<u32>,
+    /// Host-attested: artifacts the host saw the run produce.
+    pub(crate) host_artifacts: Option<u32>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -252,6 +343,9 @@ impl AgentFacts {
             value
                 .as_ref()
                 .map_or(FactValue::Null, |text| FactValue::Text(text.clone()))
+        };
+        let count = |value: Option<u32>| {
+            value.map_or(FactValue::Null, FactValue::Count)
         };
         Some(match key {
             "parent" => text(&self.parent),
@@ -272,6 +366,13 @@ impl AgentFacts {
             "verify" => text(&self.verify),
             "evidence" => FactValue::Count(self.evidence),
             "content" => FactValue::Text(CONTENT_MARKER.to_owned()),
+            "request" => text(&self.request),
+            "bead" => text(&self.bead),
+            "reason" => text(&self.reason),
+            "observed_at" => text(&self.observed_at),
+            "host_outcome" => text(&self.host_outcome),
+            "host_commits" => count(self.host_commits),
+            "host_artifacts" => count(self.host_artifacts),
             _ => return None,
         })
     }

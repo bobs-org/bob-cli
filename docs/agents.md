@@ -90,7 +90,7 @@ existing owned key keeps its position.
 | `task` | `[[note#^block-id]]` link to the bound task |
 | `project` | The project the agent ran in |
 | `mode` | `direct`, `plan`, `research`, or `manual` |
-| `origin` | `bind` (a launch gesture) or `dispatch` (reserved for the dispatch loop) |
+| `origin` | `bind` (a launch gesture) or `dispatch` (a [claim](#claim) by the dispatch loop) |
 | `state` | Lifecycle [state](#states) |
 | `state_since` | RFC 3339 instant the state was entered |
 | `model`, `host` | Where the agent ran |
@@ -105,29 +105,47 @@ existing owned key keeps its position.
 `agent`, `run`, `state`, and `evidence` must parse; a note without them is
 damaged and refused.
 
+Seven dispatch keys follow `content`. They are sparse: Bob writes one only
+once it holds a value, so a note no dispatch write touched keeps exactly the
+keys above. A missing or unreadable dispatch key is unknown, never damage.
+
+| Key | Meaning |
+| --- | --- |
+| `request` | The dispatch request ID; it orders this note's generations |
+| `bead` | The bead the request was drafted as |
+| `reason` | Why the run is held, failed, or declined (at most 60 characters, inert) |
+| `observed_at` | RFC 3339 instant the host last saw the run alive |
+| `host_outcome` | Host-attested result: `completed`, `failed`, or `unknown` |
+| `host_commits` | Host-attested count of commits the run made |
+| `host_artifacts` | Host-attested count of artifacts the run produced |
+
+The host-attested keys record what the host's own records say. `outcome`,
+`summary`, `verify`, and `evidence` stay the agent's claims.
+
 ## States {#states}
 
 All twelve state words are reserved:
 
-| State | Terminal | Written in v1 | Callout |
+| State | Terminal | Written by | Callout |
 | --- | --- | --- | --- |
-| `claimed` | no | no | |
-| `queued` | no | no | |
-| `held` | no | no | |
-| `running` | no | yes | `[!info] ● Running` |
-| `needs_you` | no | no | |
-| `review` | yes | yes | `[!success] ✓ Review` |
-| `review_thin` | yes | yes | `[!warning] ✓ Review · no evidence` |
-| `declined` | yes | yes | `[!note] ⊘ Declined` |
-| `failed` | yes | yes | `[!failure] ✕ Failed` |
-| `unknown` | yes | yes | `[!question] ? Unknown` |
-| `accepted` | yes | no | |
-| `dropped` | yes | no | |
+| `claimed` | no | dispatch | `[!info] ◌ Claimed` |
+| `queued` | no | dispatch | `[!info] ◌ Queued` |
+| `held` | no | dispatch | `[!info] ◌ Held` |
+| `running` | no | every writer | `[!info] ● Running` |
+| `needs_you` | no | dispatch | `[!question] ? Needs you` |
+| `review` | yes | every writer | `[!success] ✓ Review` |
+| `review_thin` | yes | every writer | `[!warning] ✓ Review · no evidence` |
+| `declined` | yes | every writer | `[!note] ⊘ Declined` |
+| `failed` | yes | every writer | `[!failure] ✕ Failed` |
+| `unknown` | yes | every writer | `[!question] ? Unknown` |
+| `accepted` | yes | nobody yet | `[!success] ✓ Accepted` |
+| `dropped` | yes | dispatch | `[!note] – Dropped` |
 
-`bob agents update` refuses a state this release does not write
-(`reserved_state`). Within one run a terminal state never returns to an
-active one (`state_regression`), though it may settle into another terminal
-state.
+A dispatch state needs a [claim](#claim) or `bob agents update --origin
+dispatch` on the [writer](#writer-pin) host; any other update refuses it
+with `reserved_state`, as it refuses `accepted`. Within one run a terminal
+state never returns to an active one (`state_regression`), though it may
+settle into another terminal state.
 
 ## Body {#body}
 
@@ -135,8 +153,8 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
 `<!-- bob:agent:end -->`, in this order:
 
 1. The return callout: the state's callout head followed by
-   ` · since YYYY-MM-DD HH:MM`, then `> **Outcome:**`, `> **Summary:**`, and
-   `> **Verify:**` lines for the facts that are known.
+   ` · since YYYY-MM-DD HH:MM`, then `> **Reason:**`, `> **Outcome:**`,
+   `> **Summary:**`, and `> **Verify:**` lines for the facts that are known.
 2. The evidence list: `**Evidence (N)**` and one `- item` per entry, or
    `**Evidence** — none: <reason>` for an explicit `no_evidence` return.
    Nothing is shown before the agent reports evidence.
@@ -154,8 +172,8 @@ frontmatter.
 
 ## Inert agent text {#inert-text}
 
-Agent-authored strings (summary, verify, evidence items, events, and identity
-strings) pass through the same inert boundary as Gmail sender text before
+Agent-authored strings (summary, verify, evidence items, events, reasons, and
+identity strings) pass through the same inert boundary as Gmail sender text before
 they are written. A stray `#task` or other tag, a `[k:: v]` field, a
 `[[link]]`, a Templater `<% %>` opener, an HTML comment, `%%`, or a trailing
 `^id` renders as visible escaped text and never becomes a task, field, link,
@@ -170,28 +188,55 @@ character that would open a list, heading, or quote is escaped.
 | Command | Effect |
 | --- | --- |
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [writer-pinned](#writer-pin) ([anchor](#anchor)) |
-| `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)) |
+| `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
 `bob agents update` takes any of `-s STATE`, `-o OUTCOME`, `-S SUMMARY`,
-`-v VERIFY`, `-E EVIDENCE`, and `-e EVENT`. It rewrites only changed Bob keys
-and the managed region, under the vault lock, with an atomic write, and never
-commits:
+`-v VERIFY`, `-E EVIDENCE`, and `-e EVENT`, plus the run facts `-H HOST`,
+`-M MODEL`, `-p PROJECT`, `-l RFC3339` (`--launched-at`), and `-d RFC3339`
+(`--ended-at`). It rewrites only changed Bob keys and the managed region,
+under the vault lock, with an atomic write, and never commits:
 
-- A state change restamps `state_since`, stamps `ended_at` on the first
-  terminal state, and appends one `<state>[ · <event>]` timeline entry.
+- A state change restamps `state_since` and appends one
+  `<state>[ (<reason>)][ · <event>]` timeline entry. The first terminal state
+  of a launched run stamps `ended_at` unless `-d` gives the host's instant; a
+  run that never launched gets no `ended_at`.
+- `-H`, `-M`, `-p`, `-l`, and `-d` correct the run facts toward what the host
+  saw; an empty `-H`, `-M`, or `-p` clears the fact. Instants must be
+  RFC 3339.
 - `-E` takes evidence JSON from `@FILE`, `FILE`, or `-` (stdin): a list of
   strings, `{"evidence": [...]}`, `{"items": [...]}`, or
   `{"no_evidence": "<reason>"}`.
-- A `-r` that differs from the note's `run` is an older generation: one
-  `older run <run> · <state>[ · <event>]` entry is appended and nothing else
-  changes. The note never regresses to an older run's state.
+- **Generations.** A note with a `request` (a [claim](#claim)) is ordered by
+  it: an update whose `-q REQUEST` names another request is an older
+  generation, and the run key no longer matters, so a newer worker run is
+  never treated as older. A note without one (a manual bind) compares runs:
+  a `-r` that differs from the note's `run` is older. An older generation
+  appends one `older request <id>` or `older run <run>` entry
+  (`· <state>[ · <event>]`) and nothing else changes. The note never
+  regresses to an older generation's state.
 - Updates are idempotent. An unchanged state adds no entry, and an event
   already on the timeline is not repeated, so a replay leaves the file
   byte-identical.
+
+`-O dispatch` (`--origin`) marks a dispatch-loop write. It is
+[writer-pinned](#writer-pin), may also write `claimed`, `queued`, `held`,
+`needs_you`, and `dropped`, and unlocks the dispatch-only options:
+
+| Option | Writes |
+| --- | --- |
+| `-q ID`, `--request` | The request this update reports for (see Generations) |
+| `-R TEXT`, `--reason` | `reason`, at most 60 characters, inert. A state change without `-R` clears the reason; an empty `-R` clears it; a new reason on an unchanged state appends one `<state> (<reason>)` entry |
+| `-w RFC3339`, `--observed-at` | `observed_at`, with no timeline entry |
+| `-x WORD`, `--host-outcome` | `host_outcome`: `completed`, `failed`, or `unknown` |
+| `-C N`, `--host-commits` | `host_commits`, exactly as given |
+| `-A N`, `--host-artifacts` | `host_artifacts`, exactly as given |
+
+Without `-O dispatch` those options are usage errors (exit 2). Choosing
+`review` or `review_thin` stays the caller's call.
 
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
@@ -236,6 +281,39 @@ and exits 1 (`stale_note`). It never commits or syncs.
 
 Rebinding the same agent and run to the same task is a no-op: the files stay
 byte-identical. Binding a run to a second task exits 2 (`agent_run_bound`).
+
+### Claim mode {#claim}
+
+`bob agents bind -t LOCATOR -a BEAD -s claimed -o dispatch -q REQUEST -B BEAD`
+is the dispatch bridge's bind. The four flags are only valid together, and
+the write is [writer-pinned](#writer-pin). The task-line write is the same
+as a bind's, but the note differs:
+
+- It is written with `state: claimed`, `origin: dispatch`, `request`, and
+  `bead`, and with `run` set to the request ID (`-r`, when given, must equal
+  `-q`).
+- It records no `host` and no `launched_at`, because the worker's host is
+  not known yet (`-H` is a usage error in claim mode). The Work Log entry
+  reads `🤖 <name> picked up`.
+
+```markdown
+- [/] #task Fix images from Google Keep! [[agents/2026/sase-k3|🤖 sase-k3]] ^gkeep-images
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 19:05* — 🤖 sase-k3 picked up
+```
+
+A claim is keyed by its request:
+
+- **Exact retry.** The same agent and request returns the prior result with
+  `changed: false` and leaves every file byte-identical, from any locator
+  form. After a crash between the two writes, the retry finishes the task
+  line, so the claim converges on one note and one link.
+- **Adoption.** A later manual bind of the same agent to the same task
+  adopts the claimed note (`adopted: true`), on any host and without the pin.
+  It writes no `-2` note and no second pickup. If the claim's task-line
+  write never landed, the adopting bind writes it once.
+- **Conflict.** Another request for the same task and agent, or the same
+  request with another bead, exits 2 (`request_conflict`) and writes nothing.
 
 An agent link is identity, not title. Capture's related-task titles,
 block-ID minting, `bob capture-tasks` and `bob freshness` text, Pomodoro close
@@ -340,8 +418,9 @@ agents:
   writer: athena
 ```
 
-`bob agents anchor` checks the pin before it reads the vault. The pin fails
-closed: when `agents.writer` is unset, or names another host, the write
+Dispatch-origin writes check the pin before they read the vault:
+`bob agents anchor`, a [claim](#claim), and `bob agents update -O dispatch`.
+The pin fails closed: when `agents.writer` is unset, or names another host, the write
 exits 2 with `not_writer`, and the message names this host, the configured
 host, and the `agents.writer` key. A value that is not a nonempty string
 refuses with `config_invalid`. Hosts compare as the `HOSTNAME` (else
@@ -390,7 +469,7 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | Command | Shape |
 | --- | --- |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `agent_note` |
+| `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
 | `bob agents requests -t` | `request`, `warnings[]` |
@@ -406,8 +485,10 @@ bob agents list -f json
 ```
 
 A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
-`terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`, and
-`evidence`. `agent_note` carries every [frontmatter](#frontmatter) fact plus
+`terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`,
+`evidence`, and the seven dispatch keys (`request`, `bead`, `reason`,
+`observed_at`, `host_outcome`, `host_commits`, `host_artifacts`), null when
+unset. `agent_note` carries every [frontmatter](#frontmatter) fact plus
 `stem`, `path`, `terminal`, `evidence_reported`, `evidence_items[]`,
 `no_evidence` (the reason string, or null), and `timeline[]` as `{at, text}`
 with `at` in `YYYY-MM-DD HH:MM`. Unknown facts are null. Agent-authored
@@ -420,8 +501,9 @@ stable locator after the write (`path#^block-id`). `task_link` is the
 `[[note#^block-id]]` the agent note stores, `link` the agent link on the line,
 and `digest` the block's digest after the write. `replaced` is the stem of the
 agent note whose link was replaced, or null. `work_log` is the stamped entry,
-or null when nothing was written. `agent_note` is the bound note, in the same
-view `show` prints. `changed: false` means a replay left every file untouched.
+or null when nothing was written. `adopted` is true when a manual bind
+adopted a [claim](#claim). `agent_note` is the bound note, in the same view
+`show` prints. `changed: false` means a replay left every file untouched.
 
 In an `anchor` payload, `locator` is `path#^block-id` after the write and
 `path` the residence note. `digest` and `note_revision` describe the block
@@ -437,14 +519,15 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `agent_note_missing` | 2 | No note with that stem |
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |
 | `agent_note_damaged` | 2 | Missing identity keys or damaged markers |
-| `reserved_state` | 2 | A state v1 does not write |
+| `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r` is empty, `-e` is not a 12-hex digest, or `anchor -R` is not a 16-hex revision |
+| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, or an instant is not RFC 3339 |
 | `not_writer` | 2 | A dispatch write on a host that `agents.writer` does not name, or with `agents.writer` unset |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
 | `task_closed` | 2 | `bind` or `anchor` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
+| `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
 | `stale_note` | 1 | The task note changed while `bind` or `anchor` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
 | `invalid_locator` | 2 | `-t` is not a task locator |

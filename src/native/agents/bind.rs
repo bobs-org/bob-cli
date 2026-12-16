@@ -18,6 +18,15 @@
 //!
 //! Rebinding the same agent and run to the same task changes nothing. Every
 //! later state change goes to the agent note only (`bob agents update`).
+//!
+//! Claim mode (`--state claimed --origin dispatch --request ID --bead ID`)
+//! is the dispatch bridge's bind: writer-pinned by the caller, it writes a
+//! `claimed` note with `origin: dispatch`, the request, and the bead, with
+//! `run` set to the request ID and no host (the worker's host is not known
+//! yet). The same agent and request replays it byte-identically; a later
+//! manual bind of that agent to the same task adopts the claimed note
+//! instead of writing a `-2` note and a second pickup; another request for
+//! the same task and agent refuses (`request_conflict`).
 
 use std::{
     collections::HashSet,
@@ -35,7 +44,7 @@ use crate::native::{
 
 use super::{
     links::{agent_link, agent_link_spans, strip_agent_links_in},
-    model::{AgentMode, AgentOrigin},
+    model::{AgentFacts, AgentMode, AgentOrigin, AgentState},
     note::{new_note, parse_note, render_note, NewAgentNote},
     requests::{self, block_digest, Lane, RequestError, ResolvedTask},
     store::{clock_at, read_note, AgentsError, AgentsVault, Located},
@@ -55,6 +64,15 @@ pub(crate) struct BindInput {
     pub(crate) model: Option<String>,
     pub(crate) project: Option<String>,
     pub(crate) mode: Option<AgentMode>,
+    /// Claim mode: the dispatch request and bead. `None` is a manual bind.
+    pub(crate) claim: Option<ClaimInput>,
+}
+
+/// The dispatch identity of a claim-mode bind, raw.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct ClaimInput {
+    pub(crate) request: String,
+    pub(crate) bead: String,
 }
 
 /// What a bind changes, for the success report.
@@ -67,6 +85,11 @@ pub(crate) struct BindReport {
     pub(crate) run: String,
     pub(crate) mode: String,
     pub(crate) host: Option<String>,
+    /// The bind reused a note it did not match by run: a manual bind
+    /// adopting a dispatch claim on the same task.
+    pub(crate) adopted: bool,
+    /// A claim-mode bind (`--state claimed --origin dispatch`).
+    pub(crate) claimed: bool,
     pub(crate) stem: String,
     pub(crate) note_path: String,
     pub(crate) note_created: bool,
@@ -107,15 +130,32 @@ pub(crate) fn plan_bind(
     now: NaiveDateTime,
 ) -> Result<BindPlan, AgentsError> {
     let name = agent_name(&input.agent)?;
-    let run = match input.run.as_deref().map(str::trim) {
-        Some("") => {
+    let claim = input.claim.as_ref().map(claim_ids).transpose()?;
+    let run = match (input.run.as_deref().map(str::trim), &claim) {
+        (Some(""), _) => {
             return Err(AgentsError::refused(
                 "invalid_value",
                 "--run must not be empty".to_owned(),
             ));
         }
-        Some(run) => run.to_owned(),
-        None => name.clone(),
+        (Some(run), Some(claim)) if run != claim.request => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                format!(
+                    "a claim's run is its request: --run {run:?} must equal \
+                     --request {:?}, or be left out",
+                    claim.request
+                ),
+            ));
+        }
+        (Some(run), _) => run.to_owned(),
+        (None, Some(claim)) => claim.request.clone(),
+        (None, None) => name.clone(),
+    };
+    let host = if claim.is_some() {
+        None
+    } else {
+        input.host.as_deref()
     };
     let expect = input.expect.as_deref().map(parse_expect).transpose()?;
     let resolved =
@@ -166,23 +206,45 @@ pub(crate) fn plan_bind(
     let raw_agent = inert_single_line(input.agent.trim());
     let stored_run = inert_single_line(&run);
 
-    let slot = find_slot(vault, &name, &raw_agent, &stored_run)?;
+    let linked_notes: Vec<&str> =
+        existing_links.iter().map(|span| span.note_path()).collect();
+    let stored_claim = claim.as_ref().map(|claim| StoredClaim {
+        request: inert_single_line(&claim.request),
+        bead: inert_single_line(&claim.bead),
+    });
+    let slot = find_slot(
+        vault,
+        &SlotQuery {
+            name: &name,
+            agent: &raw_agent,
+            run: &stored_run,
+            claim: stored_claim.as_ref(),
+            task_link: &task_link,
+            linked: &linked_notes,
+        },
+    )?;
     let mut stored_mode = None;
+    let mut adopted = false;
+    let mut report_run = stored_run.clone();
     let (stem, note_relative, existing) = match slot {
-        Slot::Existing(located, note_task, note_mode) => {
-            stored_mode = note_mode;
-            let linked = existing_links
-                .iter()
-                .any(|link| link.note_path() == note_stem_path(&located));
+        Slot::Existing {
+            located,
+            facts,
+            adopted: by_adoption,
+        } => {
+            stored_mode = facts.mode;
+            adopted = by_adoption;
+            report_run = facts.run;
+            let linked = linked_notes.contains(&note_stem_path(&located));
             if !linked
-                && note_task.as_deref().is_some_and(|task| task != task_link)
+                && facts.task.as_deref().is_some_and(|task| task != task_link)
             {
                 return Err(AgentsError::refused(
                     "agent_run_bound",
                     format!(
                         "agent `{name}` run `{run}` is already bound to {} \
                          ({}); one run binds one task",
-                        note_task.unwrap_or_default(),
+                        facts.task.unwrap_or_default(),
                         located.relative
                     ),
                 ));
@@ -253,7 +315,7 @@ pub(crate) fn plan_bind(
             lane = Lane::InProgress;
         }
         after = replace_line(&after, resolved.task.line_index, &new_line);
-        let host = input.host.as_deref().map(inert_single_line);
+        let host = host.map(inert_single_line);
         let mut entry = format!("🤖 {name} picked up");
         if let Some(host) = host.as_deref().filter(|host| !host.is_empty()) {
             entry.push_str(&format!(" on {host}"));
@@ -284,7 +346,6 @@ pub(crate) fn plan_bind(
     let note = if existing {
         None
     } else {
-        let host = input.host.as_deref();
         let event = match (host, replaced.is_empty()) {
             (Some(host), true) => format!("picked up on {host}"),
             (Some(host), false) => {
@@ -296,15 +357,23 @@ pub(crate) fn plan_bind(
             }
         };
         let parent = format!("[[{target}]]");
+        let (state, origin) = if claim.is_some() {
+            (AgentState::Claimed, AgentOrigin::Dispatch)
+        } else {
+            (AgentState::Running, AgentOrigin::Bind)
+        };
         let fresh = new_note(
             &NewAgentNote {
                 agent: input.agent.trim(),
                 run: &run,
+                state,
+                request: claim.as_ref().map(|claim| claim.request.as_str()),
+                bead: claim.as_ref().map(|claim| claim.bead.as_str()),
                 parent: Some(&parent),
                 task: Some(&task_link),
                 project: input.project.as_deref(),
                 mode,
-                origin: AgentOrigin::Bind,
+                origin,
                 model: input.model.as_deref(),
                 host,
                 event: Some(&event),
@@ -323,9 +392,11 @@ pub(crate) fn plan_bind(
     let report = BindReport {
         changed,
         name,
-        run: stored_run,
+        run: report_run,
         mode: stored_mode.unwrap_or_else(|| mode.as_str().to_owned()),
-        host: input.host.as_deref().map(inert_single_line),
+        host: host.map(inert_single_line),
+        adopted,
+        claimed: claim.is_some(),
         stem,
         note_path: note_relative,
         note_created: note.is_some(),
@@ -385,6 +456,25 @@ pub(crate) fn agent_name(raw: &str) -> Result<String, AgentsError> {
     Ok(name)
 }
 
+/// The trimmed claim IDs, refusing an empty one.
+fn claim_ids(claim: &ClaimInput) -> Result<ClaimInput, AgentsError> {
+    let id = |flag: &str, raw: &str| {
+        let id = raw.trim();
+        if id.is_empty() {
+            Err(AgentsError::refused(
+                "invalid_value",
+                format!("{flag} must not be empty"),
+            ))
+        } else {
+            Ok(id.to_owned())
+        }
+    };
+    Ok(ClaimInput {
+        request: id("--request", &claim.request)?,
+        bead: id("--bead", &claim.bead)?,
+    })
+}
+
 fn parse_expect(raw: &str) -> Result<String, AgentsError> {
     let digest = raw.trim().to_ascii_lowercase();
     let valid = digest.len() == requests::DIGEST_LEN
@@ -421,27 +511,56 @@ fn mode_for(request_mode: &str) -> AgentMode {
 
 /// Where the bound run's note lives.
 enum Slot {
-    /// A note for this agent and run already exists, with its `task` link
-    /// and stored `mode`.
-    Existing(Located, Option<String>, Option<String>),
+    /// A note for this run already exists, with its facts. `adopted` when a
+    /// manual bind matched a dispatch claim on its task rather than by run.
+    Existing {
+        located: Located,
+        facts: AgentFacts,
+        adopted: bool,
+    },
     /// The first stem no note uses yet.
     Free(String),
 }
 
-/// Find the note for this agent and run: `name`, then `name-2`, `name-3`,
-/// … A note for another run (or a damaged one) keeps its stem, so the
-/// first unused stem is the new note's.
+/// A claim's IDs as the note stores them (inert).
+struct StoredClaim {
+    request: String,
+    bead: String,
+}
+
+/// What [`find_slot`] looks for.
+struct SlotQuery<'a> {
+    /// The filename-safe name: the stem's base.
+    name: &'a str,
+    /// The stored (inert) agent and run.
+    agent: &'a str,
+    run: &'a str,
+    claim: Option<&'a StoredClaim>,
+    /// The `[[note#^block-id]]` this bind stores as `task:`.
+    task_link: &'a str,
+    /// Agent-note paths (no `.md`) the task line links today.
+    linked: &'a [&'a str],
+}
+
+/// Find the note for this bind: `name`, then `name-2`, `name-3`, … A note
+/// for another run (or a damaged one) keeps its stem, so the first unused
+/// stem is the new note's.
+///
+/// * A claim matches the note carrying its request (exact retry). A note
+///   of the same agent carrying another request for the same task refuses
+///   (`request_conflict`), as does the same request drafted as another
+///   bead.
+/// * A manual bind matches the note of its agent and run, or adopts a
+///   dispatch claim of its agent on the same task.
 fn find_slot(
     vault: &AgentsVault,
-    name: &str,
-    agent: &str,
-    run: &str,
+    query: &SlotQuery<'_>,
 ) -> Result<Slot, AgentsError> {
     for ordinal in 1.. {
         let stem = if ordinal == 1 {
-            name.to_owned()
+            query.name.to_owned()
         } else {
-            format!("{name}-{ordinal}")
+            format!("{}-{ordinal}", query.name)
         };
         let located = match vault.locate(&stem) {
             Ok(located) => located,
@@ -451,14 +570,71 @@ fn find_slot(
             Err(error) => return Err(error),
         };
         let text = read_note(&located)?;
-        if let Ok(parsed) = parse_note(&text) {
-            let facts = parsed.note.facts;
-            if facts.run == run && facts.agent == agent {
-                return Ok(Slot::Existing(located, facts.task, facts.mode));
+        let Ok(parsed) = parse_note(&text) else {
+            continue;
+        };
+        let facts = parsed.note.facts;
+        if facts.agent != query.agent {
+            continue;
+        }
+        let same_task = facts.task.as_deref() == Some(query.task_link)
+            || query.linked.contains(&note_stem_path(&located));
+        let existing = |facts: AgentFacts, adopted: bool| Slot::Existing {
+            located: located.clone(),
+            facts,
+            adopted,
+        };
+        match query.claim {
+            Some(claim) => match facts.request.as_deref() {
+                Some(request) if request == claim.request => {
+                    if facts.bead.as_deref() != Some(claim.bead.as_str()) {
+                        return Err(request_conflict(
+                            &located,
+                            format!(
+                                "request `{request}` is already claimed as \
+                                 bead `{}`",
+                                facts.bead.as_deref().unwrap_or("(none)")
+                            ),
+                        ));
+                    }
+                    return Ok(existing(facts, false));
+                }
+                Some(request) if same_task => {
+                    return Err(request_conflict(
+                        &located,
+                        format!(
+                            "agent `{}` is already claimed for this task by \
+                             request `{request}`",
+                            query.agent
+                        ),
+                    ));
+                }
+                _ => {}
+            },
+            None => {
+                if facts.run == query.run {
+                    return Ok(existing(facts, false));
+                }
+                let claimed = facts.request.is_some()
+                    && facts.origin.as_deref()
+                        == Some(AgentOrigin::Dispatch.as_str());
+                if claimed && same_task {
+                    return Ok(existing(facts, true));
+                }
             }
         }
     }
     unreachable!("stem ordinals are unbounded")
+}
+
+fn request_conflict(located: &Located, detail: String) -> AgentsError {
+    AgentsError::refused(
+        "request_conflict",
+        format!(
+            "{detail} ({}); one request claims one task for one agent",
+            located.relative
+        ),
+    )
 }
 
 fn note_stem_path(located: &Located) -> &str {

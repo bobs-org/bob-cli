@@ -31,6 +31,10 @@ mod anchor_tests;
 #[cfg(test)]
 mod bind_tests;
 #[cfg(test)]
+mod claim_tests;
+#[cfg(test)]
+mod dispatch_tests;
+#[cfg(test)]
 mod requests_tests;
 #[cfg(test)]
 mod tests;

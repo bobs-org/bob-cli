@@ -1,0 +1,521 @@
+//! Dispatch-origin `bob agents update` tests on the agent-note document:
+//! the reserved states, generations ordered by request, reasons, the
+//! observation instant, host-attested facts, true run facts, and the
+//! sparse dispatch keys an epic 1 note never gains by accident.
+
+use super::{
+    model::{AgentMode, AgentOrigin, AgentState, HostOutcome},
+    note::{
+        apply_update, new_note, parse_note, render_note, Clock, NewAgentNote,
+        RunFacts, UpdateError, UpdateRequest,
+    },
+};
+
+const REQUEST: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
+const OTHER_REQUEST: &str = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
+
+fn clock(minute: &str) -> Clock {
+    Clock {
+        instant: format!("{}:00-05:00", minute.replace(' ', "T")),
+        minute: minute.to_owned(),
+    }
+}
+
+fn claimed() -> String {
+    render_note(&new_note(
+        &NewAgentNote {
+            agent: "sase-k3",
+            run: REQUEST,
+            state: AgentState::Claimed,
+            request: Some(REQUEST),
+            bead: Some("sase-k3"),
+            parent: Some("[[work]]"),
+            task: Some("[[work#^gkeep-images]]"),
+            project: Some("Bob CLI"),
+            mode: AgentMode::Direct,
+            origin: AgentOrigin::Dispatch,
+            model: None,
+            host: None,
+            event: Some("picked up"),
+        },
+        &clock("2026-12-15 10:00"),
+    ))
+}
+
+/// An epic 1 manual bind: no dispatch keys at all.
+fn manual() -> String {
+    render_note(&new_note(
+        &NewAgentNote {
+            agent: "bob-cli-k3",
+            run: "run-7f3a",
+            state: AgentState::Running,
+            request: None,
+            bead: None,
+            parent: Some("[[work]]"),
+            task: Some("[[work#^gkeep-images]]"),
+            project: Some("bob-cli"),
+            mode: AgentMode::Manual,
+            origin: AgentOrigin::Bind,
+            model: Some("opus"),
+            host: Some("athena"),
+            event: Some("picked up on athena"),
+        },
+        &clock("2026-12-14 18:33"),
+    ))
+}
+
+/// A dispatch update reporting for the claim's request.
+fn dispatch() -> UpdateRequest {
+    UpdateRequest {
+        run: REQUEST.to_owned(),
+        dispatch: true,
+        request: Some(REQUEST.to_owned()),
+        ..UpdateRequest::default()
+    }
+}
+
+fn apply(text: &str, request: &UpdateRequest, minute: &str) -> String {
+    let outcome = apply_update(text, request, &clock(minute)).expect("update");
+    let replay =
+        apply_update(&outcome.text, request, &clock("2026-12-15 23:59"))
+            .expect("replay");
+    assert!(!replay.changed, "replay changed:\n{}", replay.text);
+    outcome.text
+}
+
+fn facts(text: &str) -> super::model::AgentFacts {
+    parse_note(text).expect("parse").note.facts
+}
+
+#[test]
+fn dispatch_states_need_the_dispatch_origin() {
+    for state in AgentState::ALL {
+        let manual_write = UpdateRequest {
+            state: Some(state),
+            dispatch: false,
+            ..dispatch()
+        };
+        let result =
+            apply_update(&claimed(), &manual_write, &clock("2026-12-15 10:01"));
+        if state.is_writable() {
+            assert!(result.is_ok(), "{state:?}");
+        } else {
+            assert_eq!(
+                result.expect_err("reserved"),
+                UpdateError::ReservedState(state)
+            );
+        }
+        let dispatch_write = UpdateRequest {
+            state: Some(state),
+            ..dispatch()
+        };
+        let result = apply_update(
+            &claimed(),
+            &dispatch_write,
+            &clock("2026-12-15 10:01"),
+        );
+        if state == AgentState::Accepted {
+            assert_eq!(
+                result.expect_err("accepted stays reserved"),
+                UpdateError::ReservedState(state)
+            );
+        } else {
+            assert!(result.is_ok(), "{state:?}");
+        }
+    }
+    assert_eq!(
+        AgentState::dispatch_only_words(),
+        vec!["claimed", "queued", "held", "needs_you", "dropped"]
+    );
+}
+
+#[test]
+fn the_dispatch_lifecycle_writes_every_state_truthfully() {
+    let gated = apply(
+        &claimed(),
+        &UpdateRequest {
+            state: Some(AgentState::NeedsYou),
+            reason: Some("launch".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    assert!(gated.contains("state: needs_you\n"), "{gated}");
+    assert!(gated.ends_with(
+        "request: \"6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f\"\nbead: sase-k3\nreason: launch\n---\n<!-- bob:agent:begin v1 -->\n> [!question] ? Needs you · since 2026-12-15 10:01\n> **Reason:** launch\n\n**Timeline**\n\n- *2026-12-15 10:00* — claimed · picked up\n- *2026-12-15 10:01* — needs_you (launch)\n<!-- bob:agent:end -->\n\n## Notes\n"
+    ), "{gated}");
+
+    // A state change without a reason clears the old one.
+    let queued = apply(
+        &gated,
+        &UpdateRequest {
+            state: Some(AgentState::Queued),
+            ..dispatch()
+        },
+        "2026-12-15 10:02",
+    );
+    assert_eq!(facts(&queued).reason, None);
+    assert!(queued.contains("reason:\n"), "{queued}");
+    assert!(!queued.contains("**Reason:**"), "{queued}");
+
+    // Running, with the host's facts and observation instant.
+    let running = apply(
+        &queued,
+        &UpdateRequest {
+            state: Some(AgentState::Running),
+            facts: RunFacts {
+                host: Some("apollo".to_owned()),
+                model: Some("opus".to_owned()),
+                launched_at: Some("2026-12-15T10:03:10-05:00".to_owned()),
+                observed_at: Some("2026-12-15T10:05:00-05:00".to_owned()),
+                ..RunFacts::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:05",
+    );
+    let seen = facts(&running);
+    assert_eq!(seen.state, AgentState::Running);
+    assert_eq!(seen.host.as_deref(), Some("apollo"));
+    assert_eq!(seen.model.as_deref(), Some("opus"));
+    assert_eq!(
+        seen.launched_at.as_deref(),
+        Some("2026-12-15T10:03:10-05:00")
+    );
+    assert_eq!(
+        seen.observed_at.as_deref(),
+        Some("2026-12-15T10:05:00-05:00")
+    );
+
+    // A heartbeat moves only observed_at: no timeline entry.
+    let heartbeat = UpdateRequest {
+        state: Some(AgentState::Running),
+        facts: RunFacts {
+            observed_at: Some("2026-12-15T10:06:00-05:00".to_owned()),
+            ..RunFacts::default()
+        },
+        ..dispatch()
+    };
+    let outcome =
+        apply_update(&running, &heartbeat, &clock("2026-12-15 10:06"))
+            .expect("heartbeat");
+    assert!(outcome.changed);
+    assert_eq!(outcome.events_added, 0);
+    assert_eq!(
+        outcome.note.facts.observed_at.as_deref(),
+        Some("2026-12-15T10:06:00-05:00")
+    );
+
+    // Failed with a reason, the host's end instant, and attested counts.
+    let failed = apply(
+        &outcome.text,
+        &UpdateRequest {
+            state: Some(AgentState::Failed),
+            reason: Some("agent exited 1".to_owned()),
+            facts: RunFacts {
+                ended_at: Some("2026-12-15T10:20:30-05:00".to_owned()),
+                host_outcome: Some(HostOutcome::Failed),
+                host_commits: Some(0),
+                host_artifacts: Some(2),
+                ..RunFacts::default()
+            },
+            ..dispatch()
+        },
+        "2026-12-15 10:21",
+    );
+    let ended = facts(&failed);
+    assert_eq!(ended.reason.as_deref(), Some("agent exited 1"));
+    assert_eq!(ended.ended_at.as_deref(), Some("2026-12-15T10:20:30-05:00"));
+    assert_eq!(ended.host_outcome.as_deref(), Some("failed"));
+    assert_eq!(ended.host_commits, Some(0));
+    assert_eq!(ended.host_artifacts, Some(2));
+    assert!(failed.contains(
+        "host_outcome: failed\nhost_commits: 0\nhost_artifacts: 2\n---\n"
+    ));
+    assert!(failed.contains("— failed (agent exited 1)\n"), "{failed}");
+}
+
+#[test]
+fn a_reason_change_without_a_state_change_is_logged_once() {
+    let held = apply(
+        &claimed(),
+        &UpdateRequest {
+            state: Some(AgentState::Held),
+            reason: Some("changed".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    let handed = apply(
+        &held,
+        &UpdateRequest {
+            state: Some(AgentState::Held),
+            reason: Some("handed to triage".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 11:00",
+    );
+    let note = parse_note(&handed).expect("parse").note;
+    assert_eq!(note.facts.reason.as_deref(), Some("handed to triage"));
+    assert_eq!(
+        note.facts.state_since.as_deref(),
+        Some("2026-12-15T10:01:00-05:00")
+    );
+    let texts: Vec<&str> =
+        note.timeline.iter().map(|entry| entry.text()).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "claimed · picked up",
+            "held (changed)",
+            "held (handed to triage)"
+        ]
+    );
+    assert!(handed.contains("> **Reason:** handed to triage\n"));
+
+    // An empty reason clears it without an entry.
+    let cleared = apply(
+        &handed,
+        &UpdateRequest {
+            reason: Some(String::new()),
+            ..dispatch()
+        },
+        "2026-12-15 11:30",
+    );
+    assert_eq!(facts(&cleared).reason, None);
+    assert_eq!(parse_note(&cleared).expect("parse").note.timeline.len(), 3);
+}
+
+#[test]
+fn reasons_are_inert() {
+    let held = apply(
+        &claimed(),
+        &UpdateRequest {
+            state: Some(AgentState::Held),
+            reason: Some("#task [[x]] [k:: v] <% tp %>".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    let reason = facts(&held).reason.expect("reason");
+    assert!(!reason.contains("[[x]]"), "{reason}");
+    assert!(!reason.contains("<% "), "{reason}");
+    assert!(!held.contains(" #task"), "{held}");
+}
+
+#[test]
+fn generations_are_ordered_by_request_not_run() {
+    // A dispatch note reports for its request whatever the run key: a
+    // newer worker run is never treated as older.
+    let newer_run = UpdateRequest {
+        run: "202612151003".to_owned(),
+        state: Some(AgentState::Running),
+        dispatch: false,
+        request: None,
+        ..dispatch()
+    };
+    let outcome =
+        apply_update(&claimed(), &newer_run, &clock("2026-12-15 10:03"))
+            .expect("newer run");
+    assert!(!outcome.stale_run);
+    assert_eq!(outcome.note.facts.state, AgentState::Running);
+    assert_eq!(outcome.note.facts.run, REQUEST);
+
+    // Another request is an older generation: its event appends, and the
+    // state never regresses.
+    let review = apply(
+        &outcome.text,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            ..dispatch()
+        },
+        "2026-12-15 10:30",
+    );
+    let other = UpdateRequest {
+        request: Some(OTHER_REQUEST.to_owned()),
+        state: Some(AgentState::Queued),
+        reason: Some("late".to_owned()),
+        event: Some("late heartbeat".to_owned()),
+        ..dispatch()
+    };
+    let stale = apply_update(&review, &other, &clock("2026-12-15 10:40"))
+        .expect("other request");
+    assert!(stale.stale_run);
+    assert_eq!(stale.note.facts.state, AgentState::Review);
+    assert_eq!(stale.note.facts.reason, None);
+    assert!(stale.text.contains(&format!(
+        "— older request {OTHER_REQUEST} · queued · late heartbeat\n"
+    )));
+    let replay = apply_update(&stale.text, &other, &clock("2026-12-15 11:00"))
+        .expect("replay");
+    assert!(!replay.changed);
+
+    // A manual note still compares run keys, and a request it never had
+    // is another generation.
+    let named = UpdateRequest {
+        run: "run-7f3a".to_owned(),
+        state: Some(AgentState::Held),
+        ..dispatch()
+    };
+    let outcome = apply_update(&manual(), &named, &clock("2026-12-15 10:00"))
+        .expect("manual note");
+    assert!(outcome.stale_run);
+    assert_eq!(outcome.note.facts.state, AgentState::Running);
+}
+
+#[test]
+fn run_facts_are_corrected_toward_the_host() {
+    let manual = manual();
+    let corrected = apply(
+        &manual,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            facts: RunFacts {
+                host: Some("apollo".to_owned()),
+                model: Some("sonnet".to_owned()),
+                project: Some("Bob CLI".to_owned()),
+                launched_at: Some("2026-12-14T18:30:05-05:00".to_owned()),
+                ..RunFacts::default()
+            },
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 18:40",
+    );
+    let seen = facts(&corrected);
+    assert_eq!(seen.host.as_deref(), Some("apollo"));
+    assert_eq!(seen.model.as_deref(), Some("sonnet"));
+    assert_eq!(seen.project.as_deref(), Some("Bob CLI"));
+    assert_eq!(
+        seen.launched_at.as_deref(),
+        Some("2026-12-14T18:30:05-05:00")
+    );
+    // A launched run's first terminal state still stamps ended_at, and the
+    // host's instant corrects it later.
+    let review = apply(
+        &corrected,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            state: Some(AgentState::Review),
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:05",
+    );
+    assert_eq!(
+        facts(&review).ended_at.as_deref(),
+        Some("2026-12-14T19:05:00-05:00")
+    );
+    let attested = apply(
+        &review,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            facts: RunFacts {
+                ended_at: Some("2026-12-14T19:01:44-05:00".to_owned()),
+                ..RunFacts::default()
+            },
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:10",
+    );
+    assert_eq!(
+        facts(&attested).ended_at.as_deref(),
+        Some("2026-12-14T19:01:44-05:00")
+    );
+    // An empty host clears it rather than guessing.
+    let cleared = apply(
+        &attested,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            facts: RunFacts {
+                host: Some(String::new()),
+                ..RunFacts::default()
+            },
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:11",
+    );
+    assert_eq!(facts(&cleared).host, None);
+}
+
+#[test]
+fn a_claim_dropped_before_launch_never_gains_an_end_instant() {
+    let dropped = apply(
+        &claimed(),
+        &UpdateRequest {
+            state: Some(AgentState::Dropped),
+            reason: Some("dropped from the launch gate".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:10",
+    );
+    let seen = facts(&dropped);
+    assert_eq!(seen.state, AgentState::Dropped);
+    assert_eq!(seen.launched_at, None);
+    assert_eq!(seen.ended_at, None);
+    assert!(dropped.contains("> [!note] – Dropped · since 2026-12-15 10:10\n"));
+    // Dropped is terminal: nothing revives it.
+    let revive = UpdateRequest {
+        state: Some(AgentState::Queued),
+        ..dispatch()
+    };
+    assert_eq!(
+        apply_update(&dropped, &revive, &clock("2026-12-15 10:11"))
+            .expect_err("regression"),
+        UpdateError::Regression {
+            from: AgentState::Dropped,
+            to: AgentState::Queued,
+        }
+    );
+}
+
+#[test]
+fn dispatch_keys_stay_sparse_on_epic_one_notes() {
+    let manual = manual();
+    assert!(!manual.contains("request:"), "{manual}");
+    let review = apply(
+        &manual,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            state: Some(AgentState::Review),
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:05",
+    );
+    for key in [
+        "request:",
+        "bead:",
+        "reason:",
+        "observed_at:",
+        "host_outcome:",
+        "host_commits:",
+        "host_artifacts:",
+    ] {
+        assert!(!review.contains(key), "{key} in {review}");
+    }
+    // A dispatch fact appends only its own key, after the v1 keys.
+    let attested = apply(
+        &review,
+        &UpdateRequest {
+            run: "run-7f3a".to_owned(),
+            dispatch: true,
+            facts: RunFacts {
+                host_commits: Some(3),
+                ..RunFacts::default()
+            },
+            ..UpdateRequest::default()
+        },
+        "2026-12-14 19:06",
+    );
+    assert!(
+        attested.contains("content: agent-authored\nhost_commits: 3\n---\n"),
+        "{attested}"
+    );
+    assert_eq!(facts(&attested).host_commits, Some(3));
+}
+
+#[test]
+fn unreadable_dispatch_counts_are_unknown_not_damage() {
+    let text = claimed()
+        .replace("bead: sase-k3\n", "bead: sase-k3\nhost_commits: many\n");
+    let note = parse_note(&text).expect("still readable").note;
+    assert_eq!(note.facts.host_commits, None);
+}

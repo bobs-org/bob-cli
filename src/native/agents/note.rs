@@ -35,7 +35,7 @@ use crate::native::{
 
 use super::model::{
     AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentState, FactValue,
-    FRONTMATTER_KEYS,
+    HostOutcome, DISPATCH_KEYS, FRONTMATTER_KEYS,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
@@ -142,6 +142,11 @@ impl NoteDamage {
 pub(crate) struct NewAgentNote<'a> {
     pub(crate) agent: &'a str,
     pub(crate) run: &'a str,
+    /// `running` for a launch gesture, `claimed` for a dispatch claim.
+    pub(crate) state: AgentState,
+    /// The dispatch request ID and bead, for a dispatch claim.
+    pub(crate) request: Option<&'a str>,
+    pub(crate) bead: Option<&'a str>,
     pub(crate) parent: Option<&'a str>,
     pub(crate) task: Option<&'a str>,
     pub(crate) project: Option<&'a str>,
@@ -152,16 +157,22 @@ pub(crate) struct NewAgentNote<'a> {
     pub(crate) event: Option<&'a str>,
 }
 
-/// Build the note Bob writes when it binds an agent: state `running`, one
-/// stamped timeline entry, an empty user-owned `## Notes` section.
+/// Build the note Bob writes when it binds an agent: the given state
+/// (`running`, or `claimed` for a dispatch claim), one stamped timeline
+/// entry, an empty user-owned `## Notes` section.
+///
+/// Only a running bind stamps `launched_at`: a claimed run has not
+/// launched yet, so its launch instant stays unknown until the host
+/// reports it.
 pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
     let event = input.event.map(inert_single_line).filter(|t| !t.is_empty());
     let first = match event {
         Some(event) => {
-            format!("{}{ENTRY_SEPARATOR}{event}", AgentState::Running.as_str())
+            format!("{}{ENTRY_SEPARATOR}{event}", input.state.as_str())
         }
-        None => AgentState::Running.as_str().to_owned(),
+        None => input.state.as_str().to_owned(),
     };
+    let launched = input.state == AgentState::Running;
     AgentNote {
         facts: AgentFacts {
             parent: input.parent.map(str::to_owned),
@@ -171,16 +182,23 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             project: inert_optional(input.project),
             mode: Some(input.mode.as_str().to_owned()),
             origin: Some(input.origin.as_str().to_owned()),
-            state: AgentState::Running,
+            state: input.state,
             state_since: Some(clock.instant.clone()),
             model: inert_optional(input.model),
             host: inert_optional(input.host),
-            launched_at: Some(clock.instant.clone()),
+            launched_at: launched.then(|| clock.instant.clone()),
             ended_at: None,
             outcome: None,
             summary: None,
             verify: None,
             evidence: 0,
+            request: inert_optional(input.request),
+            bead: inert_optional(input.bead),
+            reason: None,
+            observed_at: None,
+            host_outcome: None,
+            host_commits: None,
+            host_artifacts: None,
         },
         evidence: Evidence::Unreported,
         timeline: vec![TimelineEntry::new(clock, &first)],
@@ -192,6 +210,9 @@ pub(crate) fn render_note(note: &AgentNote) -> String {
     let mut out = String::from("---\n");
     for key in FRONTMATTER_KEYS {
         let value = note.facts.value(key).expect("owned key");
+        if is_sparse_empty(key, &value) {
+            continue;
+        }
         out.push_str(&frontmatter_line(key, &value));
         out.push('\n');
     }
@@ -328,6 +349,13 @@ fn facts_from(
             NoteDamage::new("frontmatter `evidence` must be a count")
         })?,
     };
+    // The dispatch counts are additive facts: a missing or unreadable one
+    // is unknown, never damage.
+    let count = |key: &str| match stored.get(key) {
+        Some(FactValue::Count(count)) => Some(*count),
+        Some(FactValue::Text(text)) => text.trim().parse().ok(),
+        _ => None,
+    };
     Ok(AgentFacts {
         parent: text("parent"),
         agent,
@@ -346,6 +374,13 @@ fn facts_from(
         summary: text("summary"),
         verify: text("verify"),
         evidence,
+        request: text("request"),
+        bead: text("bead"),
+        reason: text("reason"),
+        observed_at: text("observed_at"),
+        host_outcome: text("host_outcome"),
+        host_commits: count("host_commits"),
+        host_artifacts: count("host_artifacts"),
     })
 }
 
@@ -444,12 +479,39 @@ fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UpdateRequest {
     pub(crate) run: String,
+    /// The writer is the dispatch loop (`--origin dispatch`, pinned to
+    /// `agents.writer`): it may also write the reserved dispatch states.
+    pub(crate) dispatch: bool,
+    /// The dispatch request this update reports for. It orders
+    /// generations on a note that carries a `request`.
+    pub(crate) request: Option<String>,
     pub(crate) state: Option<AgentState>,
+    /// Why the run is held, failed, or declined; empty clears it.
+    pub(crate) reason: Option<String>,
     pub(crate) outcome: Option<AgentOutcome>,
     pub(crate) summary: Option<String>,
     pub(crate) verify: Option<String>,
     pub(crate) evidence: Option<EvidenceInput>,
     pub(crate) event: Option<String>,
+    pub(crate) facts: RunFacts,
+}
+
+/// Run facts an update corrects toward what the host saw. Strings are raw;
+/// instants are RFC 3339, already validated by the caller.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct RunFacts {
+    /// Empty clears.
+    pub(crate) host: Option<String>,
+    /// Empty clears.
+    pub(crate) model: Option<String>,
+    /// Empty clears.
+    pub(crate) project: Option<String>,
+    pub(crate) launched_at: Option<String>,
+    pub(crate) ended_at: Option<String>,
+    pub(crate) observed_at: Option<String>,
+    pub(crate) host_outcome: Option<HostOutcome>,
+    pub(crate) host_commits: Option<u32>,
+    pub(crate) host_artifacts: Option<u32>,
 }
 
 /// Raw evidence from `--evidence-json`.
@@ -462,7 +524,8 @@ pub(crate) struct EvidenceInput {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UpdateError {
     Damaged(NoteDamage),
-    /// A reserved state this release never writes.
+    /// A reserved state this writer may not write: a dispatch state without
+    /// `--origin dispatch`, or a state no writer writes yet.
     ReservedState(AgentState),
     /// A terminal state moving back to an active one within one run.
     Regression {
@@ -490,12 +553,17 @@ pub(crate) struct UpdateOutcome {
 
 /// Apply one update to a note's bytes.
 ///
-/// * Same run: set the given fields; a state change restamps
-///   `state_since`, a first terminal state stamps `ended_at`, and each
-///   change appends one timeline entry. A terminal state never returns to
-///   an active one.
-/// * Different run: an older generation. Only one timeline entry is
-///   appended; state and every other fact stay.
+/// * Current generation: set the given fields; a state change restamps
+///   `state_since`, replaces `reason` (clearing it unless one is given),
+///   and appends one timeline entry. A terminal state never returns to an
+///   active one. The first terminal state of a launched run stamps
+///   `ended_at` unless the host reported it; `--launched-at` and
+///   `--ended-at` correct the stamped instants.
+/// * Older generation: only one timeline entry is appended; state and every
+///   other fact stay. A note with a `request` orders generations by it: an
+///   update naming another request is older, and the run key no longer
+///   matters. A note without one (a manual bind) falls back to comparing
+///   run keys.
 ///
 /// Replaying the same request leaves the bytes identical: an unchanged
 /// state adds no entry, and an event already on the timeline is not
@@ -505,10 +573,15 @@ pub(crate) fn apply_update(
     request: &UpdateRequest,
     clock: &Clock,
 ) -> Result<UpdateOutcome, UpdateError> {
-    if let Some(state) = request.state
-        && !state.is_writable()
-    {
-        return Err(UpdateError::ReservedState(state));
+    if let Some(state) = request.state {
+        let allowed = if request.dispatch {
+            state.is_dispatch_writable()
+        } else {
+            state.is_writable()
+        };
+        if !allowed {
+            return Err(UpdateError::ReservedState(state));
+        }
     }
     let parsed = parse_note(text)?;
     let mut note = parsed.note.clone();
@@ -519,10 +592,11 @@ pub(crate) fn apply_update(
         .as_deref()
         .map(inert_single_line)
         .filter(|event| !event.is_empty());
-    let stale_run = run != note.facts.run;
+    let older = older_generation(&note.facts, request, &run);
+    let stale_run = older.is_some();
     let mut entries = Vec::new();
-    if stale_run {
-        let mut parts = vec![format!("older run {run}")];
+    if let Some(older) = older {
+        let mut parts = vec![older];
         if let Some(state) = request.state {
             parts.push(state.as_str().to_owned());
         }
@@ -534,10 +608,8 @@ pub(crate) fn apply_update(
             entries.push(text);
         }
     } else {
-        let mut state_text = None;
-        if let Some(next) = request.state
-            && next != state_before
-        {
+        let next = request.state.filter(|next| *next != state_before);
+        if let Some(next) = next {
             if state_before.is_terminal() && !next.is_terminal() {
                 return Err(UpdateError::Regression {
                     from: state_before,
@@ -546,10 +618,19 @@ pub(crate) fn apply_update(
             }
             note.facts.state = next;
             note.facts.state_since = Some(clock.instant.clone());
-            if next.is_terminal() && note.facts.ended_at.is_none() {
-                note.facts.ended_at = Some(clock.instant.clone());
-            }
-            state_text = Some(next.as_str().to_owned());
+        }
+        let reason_before = note.facts.reason.clone();
+        let reason = request.reason.as_deref().map(inert_single_line);
+        if next.is_some() || reason.is_some() {
+            note.facts.reason = reason.filter(|reason| !reason.is_empty());
+        }
+        apply_run_facts(&mut note.facts, &request.facts);
+        if let Some(next) = next
+            && next.is_terminal()
+            && note.facts.ended_at.is_none()
+            && note.facts.launched_at.is_some()
+        {
+            note.facts.ended_at = Some(clock.instant.clone());
         }
         if let Some(outcome) = request.outcome {
             note.facts.outcome = Some(outcome.as_str().to_owned());
@@ -564,11 +645,20 @@ pub(crate) fn apply_update(
             note.evidence = evidence_from(input);
             note.facts.evidence = note.evidence.count();
         }
-        match (state_text, &event) {
-            (Some(state), Some(event)) => {
-                entries.push(format!("{state}{ENTRY_SEPARATOR}{event}"));
+        let reason_set =
+            note.facts.reason.is_some() && note.facts.reason != reason_before;
+        let head = (next.is_some() || reason_set).then(|| {
+            let state = note.facts.state.as_str();
+            match &note.facts.reason {
+                Some(reason) => format!("{state} ({reason})"),
+                None => state.to_owned(),
             }
-            (Some(state), None) => entries.push(state),
+        });
+        match (head, &event) {
+            (Some(head), Some(event)) => {
+                entries.push(format!("{head}{ENTRY_SEPARATOR}{event}"));
+            }
+            (Some(head), None) => entries.push(head),
             (None, Some(event)) => {
                 let suffix = format!("{ENTRY_SEPARATOR}{event}");
                 let seen = note.timeline.iter().any(|entry| {
@@ -594,6 +684,63 @@ pub(crate) fn apply_update(
         events_added,
         note,
     })
+}
+
+/// The older-generation label for an update that does not report for the
+/// note's own generation, or `None` when it does.
+///
+/// A note with a `request` (a dispatch claim) is ordered by it: an update
+/// naming another request is older, and one naming none reports for the
+/// note's request whatever its run key. A note without one falls back to
+/// comparing run keys.
+fn older_generation(
+    facts: &AgentFacts,
+    request: &UpdateRequest,
+    run: &str,
+) -> Option<String> {
+    let named = request
+        .request
+        .as_deref()
+        .map(inert_single_line)
+        .filter(|named| !named.is_empty());
+    match (named, &facts.request) {
+        (Some(named), stored) => (stored.as_deref() != Some(named.as_str()))
+            .then(|| format!("older request {named}")),
+        (None, Some(_)) => None,
+        (None, None) => (run != facts.run).then(|| format!("older run {run}")),
+    }
+}
+
+/// Correct run facts toward what the host reported.
+fn apply_run_facts(facts: &mut AgentFacts, input: &RunFacts) {
+    if let Some(host) = &input.host {
+        facts.host = inert_optional(Some(host));
+    }
+    if let Some(model) = &input.model {
+        facts.model = inert_optional(Some(model));
+    }
+    if let Some(project) = &input.project {
+        facts.project = inert_optional(Some(project));
+    }
+    let instant = |value: &str| Some(value.trim().to_owned());
+    if let Some(at) = &input.launched_at {
+        facts.launched_at = instant(at);
+    }
+    if let Some(at) = &input.ended_at {
+        facts.ended_at = instant(at);
+    }
+    if let Some(at) = &input.observed_at {
+        facts.observed_at = instant(at);
+    }
+    if let Some(outcome) = input.host_outcome {
+        facts.host_outcome = Some(outcome.as_str().to_owned());
+    }
+    if let Some(commits) = input.host_commits {
+        facts.host_commits = Some(commits);
+    }
+    if let Some(artifacts) = input.host_artifacts {
+        facts.host_artifacts = Some(artifacts);
+    }
 }
 
 /// Re-point a note's Bob-built `parent` and `task` links, for a writer that
@@ -697,6 +844,7 @@ fn splice(parsed: &ParsedNote, note: &AgentNote) -> Result<String, NoteDamage> {
                     ));
                 }
             }
+            None if is_sparse_empty(key, &value) => {}
             None => appended.push(frontmatter_line(key, &value)),
         }
     }
@@ -715,6 +863,11 @@ fn splice(parsed: &ParsedNote, note: &AgentNote) -> Result<String, NoteDamage> {
         );
     }
     Ok(yaml_spans::join_lines(&lines))
+}
+
+/// A sparse dispatch key with nothing to say: never written or appended.
+fn is_sparse_empty(key: &str, value: &FactValue) -> bool {
+    *value == FactValue::Null && DISPATCH_KEYS.contains(&key)
 }
 
 fn frontmatter_line(key: &str, value: &FactValue) -> String {
@@ -739,6 +892,9 @@ fn region_lines(note: &AgentNote) -> Vec<String> {
         .map(|minute| format!("{ENTRY_SEPARATOR}since {minute}"))
         .unwrap_or_default();
     lines.push(format!("> [!{callout}] {headline}{since}"));
+    if let Some(reason) = &facts.reason {
+        lines.push(format!("> **Reason:** {reason}"));
+    }
     if let Some(outcome) = &facts.outcome {
         lines.push(format!("> **Outcome:** {outcome}"));
     }
@@ -787,7 +943,7 @@ fn callout_head(state: AgentState) -> (&'static str, &'static str) {
         AgentState::Queued => ("info", "◌ Queued"),
         AgentState::Held => ("info", "◌ Held"),
         AgentState::Running => ("info", "● Running"),
-        AgentState::NeedsYou => ("question", "? Asks you"),
+        AgentState::NeedsYou => ("question", "? Needs you"),
         AgentState::Review => ("success", "✓ Review"),
         AgentState::ReviewThin => ("warning", "✓ Review · no evidence"),
         AgentState::Declined => ("note", "⊘ Declined"),

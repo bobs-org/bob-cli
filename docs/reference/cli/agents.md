@@ -105,13 +105,16 @@ See docs/agents.md.
 Bind an agent run to its task: one guarded task-line write
 
 ```text title="bob agents bind --help"
-Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, #agent_plan, and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A stale --expect digest or a closed task writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. See docs/agents.md.
+Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, #agent_plan, and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A stale --expect digest or a closed task writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses. See docs/agents.md.
 
 Usage: bob agents bind [OPTIONS] --agent <NAME> --task <LOCATOR>
 
 Options:
   -a, --agent <NAME>
           Agent name; the note stem is its filename-safe form
+
+  -B, --bead <BEAD>
+          Claim mode: the bead the request was drafted as
 
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
@@ -129,7 +132,7 @@ Options:
           Show help
 
   -H, --host <HOST>
-          Host the agent runs on; defaults to this host
+          Host the agent runs on; defaults to this host (never set by a claim)
 
   -m, --mode <MODE>
           Launch mode; defaults to the consumed tag's, else manual
@@ -139,11 +142,24 @@ Options:
   -M, --model <MODEL>
           Model the agent runs on
 
+  -o, --origin <ORIGIN>
+          Claim mode: dispatch (pinned to agents.writer)
+
+          [possible values: dispatch]
+
   -p, --project <PROJECT>
           Project the agent runs in
 
+  -q, --request <ID>
+          Claim mode: the dispatch request ID; the run defaults to it
+
   -r, --run <KEY>
           Run key of this agent generation; defaults to the name
+
+  -s, --state <STATE>
+          Claim mode: claimed (the default writes running)
+
+          [possible values: claimed]
 
   -t, --task <LOCATOR>
           Task: note:block-id, [[note#^block-id]], or a stable key (path#^id, path@hex8)
@@ -152,18 +168,20 @@ Examples:
   bob agents bind -t work:gkeep-images -a bob-cli-k3 -r 202612141833 -H athena
   bob agents bind -t '[[work#^gkeep-images]]' -a bob-cli-k3 -e 3f2a9c01b7de -f json
   bob agents bind -t work.md@1a2b3c4d -a research.6t.final -m research
+  bob agents bind -t work.md#^gkeep-images -a sase-k3 -e 3f2a9c01b7de -m direct \
+    -s claimed -o dispatch -q 6f1c… -B sase-k3 -p 'Bob CLI' -f json
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
   BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
   NO_COLOR         Disable colored output
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
-  HOSTNAME         Default --host
+  HOSTNAME         Default --host; compared with agents.writer in claim mode
 
 Exit codes:
-  0  bound, or already bound
+  0  bound, already bound, or claimed
   1  vault I/O failure, lock busy, or the note changed mid-write
-  2  usage error, bad locator, missing or closed task, invalid agent, damaged note, or a run already bound to another task
+  2  usage or configuration error, not the agents.writer host, bad locator, missing or closed task, invalid agent, damaged note, a run already bound to another task, or a conflicting request
   3  --expect does not match the task block's digest
 
 See docs/agents.md.
@@ -302,7 +320,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed. Within one run, a terminal state never returns to running. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, and the host-attested --host-outcome, --host-commits, and --host-artifacts. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -312,6 +330,9 @@ Options:
 
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -d, --ended-at <RFC3339>
+          When the host saw the run end; corrects ended_at
 
   -e, --event <TEXT>
           Append one stamped timeline event
@@ -328,18 +349,55 @@ Options:
   -h, --help
           Show help
 
+  -H, --host <HOST>
+          Host the run actually ran on; empty clears it
+
+  -A, --host-artifacts <N>
+          Host-attested: artifacts the host saw the run produce
+
+  -C, --host-commits <N>
+          Host-attested: commits the host saw the run make
+
+  -x, --host-outcome <OUTCOME>
+          Host-attested result: completed, failed, or unknown
+
+          [possible values: completed, failed, unknown]
+
+  -l, --launched-at <RFC3339>
+          When the host launched the run; corrects launched_at
+
+  -M, --model <MODEL>
+          Model the run actually used; empty clears it
+
+  -w, --observed-at <RFC3339>
+          When the host last saw the run alive
+
+  -O, --origin <ORIGIN>
+          Who writes: dispatch (pinned to agents.writer)
+
+          [possible values: dispatch]
+
   -o, --outcome <OUTCOME>
           The agent's verdict: done, partial, or declined
 
           [possible values: done, partial, declined]
 
+  -p, --project <PROJECT>
+          Project the run actually ran in; empty clears it
+
+  -R, --reason <TEXT>
+          Why the run is held, failed, or declined (at most 60 characters); empty clears it
+
+  -q, --request <ID>
+          Dispatch request this update reports for
+
   -r, --run <KEY>
           Run key of the reporting agent generation
 
   -s, --state <STATE>
-          New state
+          New state; claimed, queued, held, needs_you, and dropped need --origin dispatch
 
-          [possible values: running, review, review_thin, declined, failed, unknown]
+          [possible values: claimed, queued, held, running, needs_you, review, review_thin, declined, failed, unknown, dropped]
 
   -S, --summary <TEXT>
           One-line return summary; empty clears it
@@ -352,6 +410,9 @@ Examples:
     -S 'Pictures copy into img/' -v 'Run bob gkeep pull' -E @evidence.json
   bob agents update -a bob-cli-k3 -r 202612141833 -s failed -e 'agent exited 1'
   bob agents update -a bob-cli-k3 -r 202612141833 -e 'asked a question' -f json
+  bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s held -R changed
+  bob agents update -a sase-k3 -r 6f1c… -O dispatch -q 6f1c… -s running \
+    -w 2026-12-15T10:02:00-05:00 -H athena -M opus -l 2026-12-15T10:00:00-05:00
 
 Evidence JSON (-E @FILE, FILE, or - for stdin):
   ["<sha>", "<url>"]  or  {"evidence": [...]}  or  {"no_evidence": "<reason>"}
@@ -361,11 +422,12 @@ Environment:
   BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
   NO_COLOR         Disable colored output
   BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  HOSTNAME         This host's name, compared with agents.writer for --origin dispatch
 
 Exit codes:
   0  updated, or already up to date
   1  vault I/O failure or lock busy
-  2  usage error, missing or damaged note, reserved state, or a terminal state regressing to running
+  2  usage or configuration error, not the agents.writer host, missing or damaged note, reserved state, or a terminal state regressing to running
 
 See docs/agents.md.
 ```

@@ -26,6 +26,9 @@ fn input() -> NewAgentNote<'static> {
     NewAgentNote {
         agent: "bob-cli-k3",
         run: RUN,
+        state: AgentState::Running,
+        request: None,
+        bead: None,
         parent: Some("[[work]]"),
         task: Some("[[work#^gkeep-images]]"),
         project: Some("bob-cli"),

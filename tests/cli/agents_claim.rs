@@ -1,0 +1,575 @@
+//! `bob agents bind` claim mode and dispatch-origin `bob agents update`
+//! against a fixture vault: the `agents.writer` pin, the plugins-off
+//! Markdown of a claimed line, exact retry, adoption, `request_conflict`,
+//! crash convergence, reserved states, reasons, and true run facts.
+
+use crate::support::*;
+use serde_json::Value;
+use std::fs;
+use std::path::Path;
+
+const REQUEST: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
+const OTHER_REQUEST: &str = "0b9e8d7c-6a5f-4e3d-9c2b-1a0f9e8d7c6b";
+const NOTE: &str = "agents/2026/sase-k3.md";
+const PINNED: &str = "agents:\n  writer: athena\n";
+
+const WORK: &str = "\
+---
+type: \"[[area]]\"
+---
+
+## Tasks
+
+- [ ] #task Fix images from Google Keep! #agent ^gkeep-images
+  - The image should be rendered (like `%c` does) and `Z` should work on that line!
+- [ ] #task Untouched neighbor ^neighbor
+";
+
+/// The plugins-off Markdown of a claimed line: a working link, the raised
+/// lane, and one pickup that names no host.
+const CLAIMED: &str = "\
+---
+type: \"[[area]]\"
+---
+
+## Tasks
+
+- [/] #task Fix images from Google Keep! [[agents/2026/sase-k3|🤖 sase-k3]] ^gkeep-images
+  - The image should be rendered (like `%c` does) and `Z` should work on that line!
+  - 🛠️ **WORK LOG**
+    - *2026-12-14 19:05* — 🤖 sase-k3 picked up
+- [ ] #task Untouched neighbor ^neighbor
+";
+
+const CLAIM_ARGS: &[&str] = &[
+    "bind",
+    "-t",
+    "work.md#^gkeep-images",
+    "-a",
+    "sase-k3",
+    "-s",
+    "claimed",
+    "-o",
+    "dispatch",
+    "-q",
+    REQUEST,
+    "-B",
+    "sase-k3",
+    "-p",
+    "Bob CLI",
+    "-m",
+    "direct",
+    "-f",
+    "json",
+];
+
+fn vault(tag: &str) -> TempDir {
+    let vault = TempDir::new(&format!("bob-cli-agents-claim-{tag}"));
+    write_note(vault.path(), "work.md", WORK);
+    vault
+}
+
+fn write_note(vault: &Path, relative: &str, contents: &str) {
+    let path = vault.join(relative);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(path, contents).expect("write note");
+}
+
+fn read(vault: &Path, relative: &str) -> String {
+    fs::read_to_string(vault.join(relative)).expect("read note")
+}
+
+/// Run `bob agents` as `host` with `config` as the Bob config file.
+fn agents_on(
+    vault: &Path,
+    host: &str,
+    config: &str,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> std::process::Output {
+    let config_path = vault.join(".bob-config.yml");
+    fs::write(&config_path, config).expect("config");
+    let mut command = bob_command();
+    command
+        .arg("agents")
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("BOB_CONFIG_FILE", &config_path)
+        .env("HOSTNAME", host)
+        .env("BOB_NOW", "2026-12-14 19:05")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().expect("run bob agents")
+}
+
+/// Run `bob agents` on the pinned writer host.
+fn writer(vault: &Path, args: &[&str]) -> std::process::Output {
+    agents_on(vault, "athena", PINNED, &[], args)
+}
+
+fn json(output: &std::process::Output) -> Value {
+    serde_json::from_str(&stdout(output)).unwrap_or_else(|error| {
+        panic!("invalid JSON ({error}):\n{}", format_output(output))
+    })
+}
+
+fn agent_notes(vault: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(vault.join("agents/2026"))
+        .expect("agents dir")
+        .flatten()
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with('.'))
+        .collect();
+    names.sort();
+    names
+}
+
+fn update(args: &[&str]) -> Vec<String> {
+    let mut all = vec!["update", "-a", "sase-k3", "-r", REQUEST, "-f", "json"];
+    all.extend(args);
+    all.into_iter().map(str::to_owned).collect()
+}
+
+fn strs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+fn claimed_vault(tag: &str) -> TempDir {
+    let vault = vault(tag);
+    let output = writer(vault.path(), CLAIM_ARGS);
+    assert_success(&output);
+    vault
+}
+
+#[test]
+fn a_claim_is_pinned_to_agents_writer_and_fails_closed() {
+    let vault = vault("pin");
+    for (config, host, needle) in [
+        ("", "athena", "agents.writer is unset"),
+        (PINNED, "apollo", "agents.writer is athena"),
+    ] {
+        let output = agents_on(vault.path(), host, config, &[], CLAIM_ARGS);
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let payload = json(&output);
+        assert_eq!(payload["error"]["code"], "not_writer");
+        let message = payload["error"]["message"].as_str().expect("message");
+        assert!(message.contains(needle), "{message}");
+        assert_eq!(read(vault.path(), "work.md"), WORK);
+        assert!(!vault.path().join("agents").exists());
+    }
+}
+
+#[test]
+fn a_claim_writes_plain_markdown_and_replays_byte_identically() {
+    let vault = vault("write");
+    let output = writer(vault.path(), CLAIM_ARGS);
+    assert_success(&output);
+    let payload = json(&output);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["schema_version"], 1);
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["note_created"], true);
+    assert_eq!(payload["adopted"], false);
+    assert_eq!(payload["link"], "[[agents/2026/sase-k3|🤖 sase-k3]]");
+    assert_eq!(payload["lane"], "in_progress");
+    assert_eq!(
+        payload["work_log"],
+        "*2026-12-14 19:05* — 🤖 sase-k3 picked up"
+    );
+    let note = &payload["agent_note"];
+    assert_eq!(note["state"], "claimed");
+    assert_eq!(note["origin"], "dispatch");
+    assert_eq!(note["run"], REQUEST);
+    assert_eq!(note["request"], REQUEST);
+    assert_eq!(note["bead"], "sase-k3");
+    assert_eq!(note["project"], "Bob CLI");
+    assert_eq!(note["mode"], "direct");
+    assert_eq!(note["host"], Value::Null);
+    assert_eq!(note["launched_at"], Value::Null);
+    assert_eq!(note["reason"], Value::Null);
+    assert_eq!(note["terminal"], false);
+    // Plugins off, the claimed line still reads as Markdown with a working
+    // link to the note.
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+    assert!(vault.path().join(NOTE).exists());
+    let note_bytes = read(vault.path(), NOTE);
+
+    let replay = writer(vault.path(), CLAIM_ARGS);
+    assert_success(&replay);
+    let replayed = json(&replay);
+    assert_eq!(replayed["changed"], false);
+    assert_eq!(replayed["note_created"], false);
+    assert!(replayed["work_log"].is_null());
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+    assert_eq!(read(vault.path(), NOTE), note_bytes);
+
+    let text: Vec<&str> = CLAIM_ARGS
+        .iter()
+        .copied()
+        .filter(|arg| *arg != "-f" && *arg != "json")
+        .collect();
+    let again = writer(vault.path(), &text);
+    assert_success(&again);
+    assert!(
+        stdout(&again).contains("already links 🤖 sase-k3"),
+        "{}",
+        format_output(&again)
+    );
+}
+
+#[test]
+fn adoption_keeps_one_note_and_one_pickup() {
+    let vault = claimed_vault("adopt");
+    let note_bytes = read(vault.path(), NOTE);
+
+    // A claim retried by request through another locator form adopts it.
+    let mut by_request = CLAIM_ARGS.to_vec();
+    by_request[2] = "[[work#^gkeep-images]]";
+    let retry = writer(vault.path(), &by_request);
+    assert_success(&retry);
+    assert_eq!(json(&retry)["changed"], false);
+
+    // A later manual bind of the same agent to the same task adopts the
+    // claimed note on any host, without the pin.
+    let manual = agents_on(
+        vault.path(),
+        "apollo",
+        "",
+        &[],
+        &[
+            "bind",
+            "-t",
+            "work:gkeep-images",
+            "-a",
+            "sase-k3",
+            "-r",
+            "202612141910",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&manual);
+    let adopted = json(&manual);
+    assert_eq!(adopted["adopted"], true);
+    assert_eq!(adopted["changed"], false);
+    assert_eq!(adopted["agent_note"]["path"], NOTE);
+    assert_eq!(adopted["agent_note"]["state"], "claimed");
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+    assert_eq!(read(vault.path(), NOTE), note_bytes);
+    assert_eq!(agent_notes(vault.path()), vec!["sase-k3.md"]);
+    assert_eq!(CLAIMED.matches("picked up").count(), 1);
+}
+
+#[test]
+fn another_request_for_the_task_and_agent_conflicts() {
+    let vault = claimed_vault("conflict");
+    let mut other = CLAIM_ARGS.to_vec();
+    other[10] = OTHER_REQUEST;
+    let output = writer(vault.path(), &other);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(json(&output)["error"]["code"], "request_conflict");
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+    assert_eq!(agent_notes(vault.path()), vec!["sase-k3.md"]);
+}
+
+#[test]
+fn claim_flags_are_only_valid_together() {
+    let vault = vault("flags");
+    for drop in ["-s", "-o", "-q", "-B"] {
+        let at = CLAIM_ARGS
+            .iter()
+            .position(|arg| *arg == drop)
+            .expect("flag");
+        let mut args = CLAIM_ARGS.to_vec();
+        args.drain(at..=at + 1);
+        let output = writer(vault.path(), &args);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{drop}: {}",
+            format_output(&output)
+        );
+        assert!(
+            stderr(&output).contains("required"),
+            "{}",
+            format_output(&output)
+        );
+    }
+    let mut hosted = CLAIM_ARGS.to_vec();
+    hosted.extend(["-H", "athena"]);
+    let output = writer(vault.path(), &hosted);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    let mut run = CLAIM_ARGS.to_vec();
+    run.extend(["-r", "202612141910"]);
+    let output = writer(vault.path(), &run);
+    assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+    assert_eq!(json(&output)["error"]["code"], "invalid_value");
+    assert_eq!(read(vault.path(), "work.md"), WORK);
+    assert!(!vault.path().join("agents").exists());
+}
+
+#[test]
+fn a_fault_between_the_claims_two_writes_converges_on_retry() {
+    let vault = vault("fault");
+    let crashed = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[("BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE", "1")],
+        CLAIM_ARGS,
+    );
+    assert_eq!(
+        crashed.status.code(),
+        Some(1),
+        "{}",
+        format_output(&crashed)
+    );
+    assert_eq!(json(&crashed)["error"]["code"], "fault_injected");
+    assert!(vault.path().join(NOTE).exists());
+    assert_eq!(read(vault.path(), "work.md"), WORK);
+
+    let retry = writer(vault.path(), CLAIM_ARGS);
+    assert_success(&retry);
+    assert_eq!(json(&retry)["changed"], true);
+    assert_eq!(json(&retry)["note_created"], false);
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+    assert_eq!(agent_notes(vault.path()), vec!["sase-k3.md"]);
+    let again = writer(vault.path(), CLAIM_ARGS);
+    assert_eq!(json(&again)["changed"], false);
+}
+
+#[test]
+fn reserved_states_need_a_pinned_dispatch_update() {
+    let vault = claimed_vault("reserved");
+    let before = read(vault.path(), NOTE);
+    let plain = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[],
+        &strs(&update(&["-s", "queued"])),
+    );
+    assert_eq!(plain.status.code(), Some(2), "{}", format_output(&plain));
+    let payload = json(&plain);
+    assert_eq!(payload["error"]["code"], "reserved_state");
+    assert!(
+        payload["error"]["message"]
+            .as_str()
+            .expect("message")
+            .contains("--origin dispatch"),
+        "{payload}"
+    );
+
+    // Dispatch-only options are usage errors without --origin.
+    let reason = writer(vault.path(), &strs(&update(&["-R", "changed"])));
+    assert_eq!(reason.status.code(), Some(2), "{}", format_output(&reason));
+    assert!(
+        stderr(&reason).contains("--origin"),
+        "{}",
+        format_output(&reason)
+    );
+
+    // The pin fails closed for dispatch updates.
+    for (config, host) in [("", "athena"), (PINNED, "apollo")] {
+        let output = agents_on(
+            vault.path(),
+            host,
+            config,
+            &[],
+            &strs(&update(&["-O", "dispatch", "-q", REQUEST, "-s", "queued"])),
+        );
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        assert_eq!(json(&output)["error"]["code"], "not_writer");
+    }
+    assert_eq!(read(vault.path(), NOTE), before);
+
+    let held = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O", "dispatch", "-q", REQUEST, "-s", "held", "-R", "changed",
+        ])),
+    );
+    assert_success(&held);
+    let payload = json(&held);
+    assert_eq!(payload["state_before"], "claimed");
+    assert_eq!(payload["state"], "held");
+    assert_eq!(payload["agent_note"]["reason"], "changed");
+    assert!(read(vault.path(), NOTE).contains("> **Reason:** changed\n"));
+    // Dispatch updates never touch the task line.
+    assert_eq!(read(vault.path(), "work.md"), CLAIMED);
+}
+
+#[test]
+fn an_older_request_never_regresses_state() {
+    let vault = claimed_vault("older");
+    let review = writer(
+        vault.path(),
+        &strs(&update(&["-O", "dispatch", "-q", REQUEST, "-s", "review"])),
+    );
+    assert_success(&review);
+    let stale = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            OTHER_REQUEST,
+            "-s",
+            "queued",
+            "-e",
+            "late heartbeat",
+        ])),
+    );
+    assert_success(&stale);
+    let payload = json(&stale);
+    assert_eq!(payload["stale_run"], true);
+    assert_eq!(payload["state"], "review");
+    assert!(read(vault.path(), NOTE).contains(&format!(
+        "— older request {OTHER_REQUEST} · queued · late heartbeat\n"
+    )));
+
+    // A newer worker run of the same request is not older.
+    let vault = claimed_vault("newer-run");
+    let running = writer(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "sase-k3",
+            "-r",
+            "202612141906",
+            "-s",
+            "running",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&running);
+    assert_eq!(json(&running)["stale_run"], false);
+    assert_eq!(json(&running)["state"], "running");
+}
+
+#[test]
+fn dispatch_updates_record_true_run_facts() {
+    let vault = claimed_vault("facts");
+    let running = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            REQUEST,
+            "-s",
+            "running",
+            "-H",
+            "apollo",
+            "-M",
+            "opus",
+            "-l",
+            "2026-12-14T19:06:10Z",
+            "-w",
+            "2026-12-14T19:08:00Z",
+        ])),
+    );
+    assert_success(&running);
+    let failed = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            REQUEST,
+            "-s",
+            "failed",
+            "-R",
+            "agent exited 1",
+            "-d",
+            "2026-12-14T19:20:00Z",
+            "-x",
+            "failed",
+            "-C",
+            "0",
+            "-A",
+            "2",
+        ])),
+    );
+    assert_success(&failed);
+    let show = agents_on(
+        vault.path(),
+        "apollo",
+        "",
+        &[],
+        &["show", "-a", "sase-k3", "-f", "json"],
+    );
+    assert_success(&show);
+    let note = &json(&show)["agent_note"];
+    assert_eq!(note["state"], "failed");
+    assert_eq!(note["reason"], "agent exited 1");
+    assert_eq!(note["host"], "apollo");
+    assert_eq!(note["model"], "opus");
+    assert_eq!(note["launched_at"], "2026-12-14T19:06:10Z");
+    assert_eq!(note["ended_at"], "2026-12-14T19:20:00Z");
+    assert_eq!(note["observed_at"], "2026-12-14T19:08:00Z");
+    assert_eq!(note["host_outcome"], "failed");
+    assert_eq!(note["host_commits"], 0);
+    assert_eq!(note["host_artifacts"], 2);
+
+    let list =
+        agents_on(vault.path(), "apollo", "", &[], &["list", "-f", "json"]);
+    assert_success(&list);
+    let row = &json(&list)["agents"][0];
+    assert_eq!(row["request"], REQUEST);
+    assert_eq!(row["bead"], "sase-k3");
+    assert_eq!(row["reason"], "agent exited 1");
+    assert_eq!(row["host_artifacts"], 2);
+
+    let text =
+        agents_on(vault.path(), "apollo", "", &[], &["show", "-a", "sase-k3"]);
+    assert_success(&text);
+    let printed = stdout(&text);
+    assert!(printed.contains("agent exited 1"), "{printed}");
+    assert!(
+        printed.contains("failed · 0 commits · 2 artifacts"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn dispatch_values_are_validated() {
+    let vault = claimed_vault("validate");
+    let before = read(vault.path(), NOTE);
+    let long = "x".repeat(61);
+    for args in [
+        vec!["-O", "dispatch", "-s", "held", "-R", long.as_str()],
+        vec!["-O", "dispatch", "-w", "yesterday"],
+        vec!["-l", "2026-12-14 19:06"],
+        vec!["-O", "dispatch", "-q", " "],
+    ] {
+        let output = writer(vault.path(), &strs(&update(&args)));
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            format_output(&output)
+        );
+        assert_eq!(json(&output)["error"]["code"], "invalid_value", "{args:?}");
+    }
+    let sixty = "x".repeat(60);
+    let ok = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-s",
+            "held",
+            "-R",
+            sixty.as_str(),
+        ])),
+    );
+    assert_success(&ok);
+    assert_ne!(read(vault.path(), NOTE), before);
+}

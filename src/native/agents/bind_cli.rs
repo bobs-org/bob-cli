@@ -6,6 +6,10 @@
 //! it was read, or its write fails, the new agent note is removed again so a
 //! failed bind leaves no trace. Like the other `bob agents` writers it never
 //! runs vault-sync or commits.
+//!
+//! Claim mode (`--state claimed --origin dispatch --request --bead`, only
+//! valid together) is a dispatch-origin write: `agents.writer` must name
+//! this host, or it refuses with `not_writer` before reading the vault.
 
 use std::{ffi::OsString, fs, path::Path};
 
@@ -15,15 +19,16 @@ use clap::{
 use serde_json::json;
 
 use super::{
-    bind::{plan_bind, BindInput, BindPlan, BindReport},
+    bind::{plan_bind, BindInput, BindPlan, BindReport, ClaimInput},
     cli::{
         bob_dir_arg, format_arg, help_arg, note_json, open_vault,
         output_format, parse, report_error, OutputFormat, ENVIRONMENT_HELP,
     },
-    model::{AgentMode, SCHEMA_VERSION},
+    model::{AgentMode, AgentOrigin, AgentState, SCHEMA_VERSION},
     note::parse_note,
     store::{
-        atomic_write, fault_point, lock_vault, read_note, AgentsError, Located,
+        atomic_write, fault_point, lock_vault, read_note,
+        require_dispatch_writer, AgentsError, Located,
     },
 };
 use crate::native::{
@@ -31,6 +36,16 @@ use crate::native::{
 };
 
 pub(crate) const COMMAND_BIND: &str = "bob agents bind";
+
+/// The claim-mode flags; each requires the others.
+const CLAIM_FLAGS: [&str; 4] = ["bead", "origin", "request", "state"];
+
+fn claim_arg(id: &'static str) -> Arg {
+    CLAIM_FLAGS
+        .into_iter()
+        .filter(|other| *other != id)
+        .fold(Arg::new(id).long(id), Arg::requires)
+}
 
 /// Build the `bob agents bind` command.
 pub(crate) fn bind_command() -> ClapCommand {
@@ -48,22 +63,33 @@ pub(crate) fn bind_command() -> ClapCommand {
              [?] keeps its checkbox), and stamps one Work Log entry. A stale \
              --expect digest or a closed task writes nothing. Rebinding the \
              same agent and run is a no-op. Later state changes go to the \
-             agent note through bob agents update. See docs/agents.md.",
+             agent note through bob agents update. Claim mode (--state \
+             claimed --origin dispatch --request ID --bead ID, only valid \
+             together) is the dispatch bridge's bind: pinned to \
+             agents.writer, it writes a claimed note with the request and \
+             bead, run set to the request, and no host; the same request \
+             replays byte-identically, a later manual bind of that agent to \
+             the same task adopts the claimed note, and another request for \
+             the same task and agent refuses. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob agents bind -t work:gkeep-images -a bob-cli-k3 -r 202612141833 -H athena\n  \
              bob agents bind -t '[[work#^gkeep-images]]' -a bob-cli-k3 -e 3f2a9c01b7de -f json\n  \
-             bob agents bind -t work.md@1a2b3c4d -a research.6t.final -m research\n\n\
+             bob agents bind -t work.md@1a2b3c4d -a research.6t.final -m research\n  \
+             bob agents bind -t work.md#^gkeep-images -a sase-k3 -e 3f2a9c01b7de -m direct \\\n    \
+             -s claimed -o dispatch -q 6f1c… -B sase-k3 -p 'Bob CLI' -f json\n\n\
              {ENVIRONMENT_HELP}\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
-             HOSTNAME         Default --host\n\n\
+             HOSTNAME         Default --host; compared with agents.writer in claim mode\n\n\
              Exit codes:\n  \
-             0  bound, or already bound\n  \
+             0  bound, already bound, or claimed\n  \
              1  vault I/O failure, lock busy, or the note changed mid-write\n  \
-             2  usage error, bad locator, missing or closed task, invalid \
-             agent, damaged note, or a run already bound to another task\n  \
+             2  usage or configuration error, not the agents.writer host, \
+             bad locator, missing or closed task, invalid agent, damaged \
+             note, a run already bound to another task, or a conflicting \
+             request\n  \
              3  --expect does not match the task block's digest\n\n\
              See docs/agents.md."
         ))
@@ -75,6 +101,12 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .value_name("NAME")
                 .required(true)
                 .help("Agent name; the note stem is its filename-safe form"),
+        )
+        .arg(
+            claim_arg("bead")
+                .short('B')
+                .value_name("BEAD")
+                .help("Claim mode: the bead the request was drafted as"),
         )
         .arg(bob_dir_arg())
         .arg(
@@ -91,7 +123,8 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .long("host")
                 .short('H')
                 .value_name("HOST")
-                .help("Host the agent runs on; defaults to this host"),
+                .conflicts_with("state")
+                .help("Host the agent runs on; defaults to this host (never set by a claim)"),
         )
         .arg(
             Arg::new("mode")
@@ -111,6 +144,15 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .help("Model the agent runs on"),
         )
         .arg(
+            claim_arg("origin")
+                .short('o')
+                .value_name("ORIGIN")
+                .value_parser(PossibleValuesParser::new([
+                    AgentOrigin::Dispatch.as_str()
+                ]))
+                .help("Claim mode: dispatch (pinned to agents.writer)"),
+        )
+        .arg(
             Arg::new("project")
                 .long("project")
                 .short('p')
@@ -118,11 +160,26 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .help("Project the agent runs in"),
         )
         .arg(
+            claim_arg("request")
+                .short('q')
+                .value_name("ID")
+                .help("Claim mode: the dispatch request ID; the run defaults to it"),
+        )
+        .arg(
             Arg::new("run")
                 .long("run")
                 .short('r')
                 .value_name("KEY")
                 .help("Run key of this agent generation; defaults to the name"),
+        )
+        .arg(
+            claim_arg("state")
+                .short('s')
+                .value_name("STATE")
+                .value_parser(PossibleValuesParser::new([
+                    AgentState::Claimed.as_str()
+                ]))
+                .help("Claim mode: claimed (the default writes running)"),
         )
         .arg(
             Arg::new("task")
@@ -147,23 +204,38 @@ pub(crate) fn run_bind(args: Vec<OsString>) -> i32 {
 
 fn bind_input(matches: &ArgMatches) -> BindInput {
     let text = |key: &str| matches.get_one::<String>(key).cloned();
+    let claim = text("request").map(|request| ClaimInput {
+        request,
+        bead: text("bead").expect("clap requires --bead with --request"),
+    });
+    let host = if claim.is_some() {
+        None
+    } else {
+        text("host").or_else(|| Some(hostname_slug()))
+    };
     BindInput {
         locator: text("task").expect("required task"),
         agent: text("agent").expect("required agent"),
         run: text("run"),
         expect: text("expect"),
-        host: text("host").or_else(|| Some(hostname_slug())),
+        host,
         model: text("model"),
         project: text("project"),
         mode: matches
             .get_one::<String>("mode")
             .map(|word| AgentMode::parse(word).expect("clap-validated mode")),
+        claim,
     }
 }
 
 fn execute_bind(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let input = bind_input(matches);
+    if input.claim.is_some()
+        && let Err(error) = require_dispatch_writer()
+    {
+        return report_error(COMMAND_BIND, format, None, &error);
+    }
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
@@ -278,6 +350,7 @@ fn report_json(
         "replaced": report.replaced.first(),
         "work_log": report.work_log,
         "note_created": report.note_created,
+        "adopted": report.adopted,
         "agent_note": agent_note,
     })
 }
@@ -300,15 +373,25 @@ fn bound_note_json(
 fn report_text(report: &BindReport, styler: &Styler) -> String {
     let task = format!("{}#^{}", report.residence, report.block_id);
     if !report.changed {
+        let adopted = if report.adopted {
+            ", adopting its claim"
+        } else {
+            ""
+        };
         return format!(
-            "{} {task} already links 🤖 {} ({}); nothing to do\n",
+            "{} {task} already links 🤖 {} ({}{adopted}); nothing to do\n",
             styler.success_prefix(false),
             report.name,
             report.note_path
         );
     }
+    let (verb, joiner) = if report.claimed {
+        ("Claimed", "for")
+    } else {
+        ("Bound", "to")
+    };
     let mut out = format!(
-        "{} Bound {} to {task} → {}\n",
+        "{} {verb} {} {joiner} {task} → {}\n",
         styler.success_prefix(false),
         styler.bold(&format!("🤖 {}", report.name)),
         report.note_path
@@ -330,7 +413,9 @@ fn report_text(report: &BindReport, styler: &Styler) -> String {
     if !report.replaced.is_empty() {
         details.push(format!("replaced {}", report.replaced.join(", ")));
     }
-    if !report.note_created {
+    if report.adopted {
+        details.push("adopted the claimed agent note".to_owned());
+    } else if !report.note_created {
         details.push("reused the existing agent note".to_owned());
     }
     if !details.is_empty() {
