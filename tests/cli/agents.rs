@@ -447,6 +447,7 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "host-outcome",
         "launched-at",
         "model",
+        "next",
         "observed-at",
         "origin",
         "outcome",
@@ -454,9 +455,11 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "reason",
         "request",
         "run",
+        "size",
         "state",
         "summary",
         "verify",
+        "visibility",
     ] {
         assert!(flags.contains(&flag), "missing --{flag}: {help}");
     }

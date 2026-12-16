@@ -488,6 +488,10 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "host_outcome:",
         "host_commits:",
         "host_artifacts:",
+        "size:",
+        "visibility:",
+        "next:",
+        "change_request:",
     ] {
         assert!(!review.contains(key), "{key} in {review}");
     }

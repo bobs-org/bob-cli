@@ -716,6 +716,11 @@ const TABLE: &[Entry] = &[
         kind: Kind::FreeText,
     },
     Entry {
+        path: &["agents", "accept"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
         path: &["agents", "bind"],
         arg: "agent",
         kind: Kind::FreeText,
@@ -757,8 +762,29 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "bind"],
+        arg: "supersedes",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "bind"],
         arg: "task",
         kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "drop"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "redo"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    // Feedback is a file or `-` for stdin.
+    Entry {
+        path: &["agents", "redo"],
+        arg: "feedback-file",
+        kind: Kind::Files(None),
     },
     // A refusal's reason and fix come from the bridge's refusal table.
     Entry {
@@ -824,6 +850,11 @@ const TABLE: &[Entry] = &[
     Entry {
         path: &["agents", "update"],
         arg: "model",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "next",
         kind: Kind::FreeText,
     },
     Entry {

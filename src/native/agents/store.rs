@@ -68,7 +68,8 @@ pub(crate) fn require_dispatch_writer() -> Result<(), AgentsError> {
 /// Debug-build-only fault injection for crash-boundary tests.
 ///
 /// When the named variable (`BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE`,
-/// `BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE`, or
+/// `BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE`,
+/// `BOB_AGENTS_TEST_FAIL_AFTER_TASK_WRITE`, or
 /// `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`) is `1`, the writer stops at
 /// that point with `fault_injected` (exit 1) and skips its cleanup, as a
 /// crash would. Release builds compile the check out, following gkeep's

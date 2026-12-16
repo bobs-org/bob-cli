@@ -228,9 +228,12 @@ pub(crate) mod yaml_spans;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeCommand {
     Prose,
+    AgentsAccept,
     AgentsAnchor,
     AgentsBind,
+    AgentsDrop,
     AgentsList,
+    AgentsRedo,
     AgentsRefuse,
     AgentsRequests,
     AgentsShow,
@@ -369,9 +372,12 @@ pub(crate) fn command_for_script(
 pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
     match command {
         NativeCommand::Prose => prose::run(args),
+        NativeCommand::AgentsAccept => agents::accept_cli::run_accept(args),
         NativeCommand::AgentsAnchor => agents::anchor_cli::run_anchor(args),
         NativeCommand::AgentsBind => agents::bind_cli::run_bind(args),
+        NativeCommand::AgentsDrop => agents::drop_cli::run_drop(args),
         NativeCommand::AgentsList => agents::cli::run_list(args),
+        NativeCommand::AgentsRedo => agents::redo_cli::run_redo(args),
         NativeCommand::AgentsRefuse => agents::refuse_cli::run_refuse(args),
         NativeCommand::AgentsRequests => {
             agents::requests_cli::run_requests(args)

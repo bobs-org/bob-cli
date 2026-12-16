@@ -174,6 +174,14 @@ pub(crate) const ALIASES: &[Alias] = &[
 
 const AGENTS_MEMBERS: &[Member] = &[
     Member {
+        name: "accept",
+        about: "Accept a returned agent run and complete its bound task",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsAccept,
+            script_command: None,
+        },
+    },
+    Member {
         name: "anchor",
         about: "Anchor a requested task with a block ID for dispatch",
         leaf: Leaf {
@@ -190,10 +198,26 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "drop",
+        about: "Drop an agent run without touching its bound task",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsDrop,
+            script_command: None,
+        },
+    },
+    Member {
         name: "list",
         about: "List agent notes with state, task, project, and run (default)",
         leaf: Leaf {
             native_command: NativeCommand::AgentsList,
+            script_command: None,
+        },
+    },
+    Member {
+        name: "redo",
+        about: "Request changes on a returned agent run",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsRedo,
             script_command: None,
         },
     },
@@ -236,9 +260,12 @@ Bare `bob agents` runs the read-only list.
 
 Examples:
   bob agents                     List agent notes, newest state change first
+  bob agents accept -a bob-cli-k3  Settle a returned run and complete its task
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
+  bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
@@ -3165,9 +3192,12 @@ mod tests {
 
         let expected = [
             NativeCommand::Prose,
+            NativeCommand::AgentsAccept,
             NativeCommand::AgentsAnchor,
             NativeCommand::AgentsBind,
+            NativeCommand::AgentsDrop,
             NativeCommand::AgentsList,
+            NativeCommand::AgentsRedo,
             NativeCommand::AgentsRefuse,
             NativeCommand::AgentsRequests,
             NativeCommand::AgentsShow,

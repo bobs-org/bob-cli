@@ -16,9 +16,12 @@ Bare `bob agents` runs the read-only list. anchor gives a requested task a block
 Usage: bob agents [COMMAND]
 
 Commands:
+  accept    Accept a returned agent run and complete its bound task
   anchor    Anchor a requested task with a block ID for dispatch
   bind      Bind an agent run to its task: one guarded task-line write
+  drop      Drop an agent run without touching its bound task
   list      List agent notes with state, task, project, and run (default)
+  redo      Request changes on a returned agent run
   refuse    Show or clear why dispatch refused a requested task
   requests  List live tasks tagged #agent, #agent_plan, or #agent_research
   show      Show one agent note's facts, evidence, and timeline
@@ -31,9 +34,12 @@ Bare `bob agents` runs the read-only list.
 
 Examples:
   bob agents                     List agent notes, newest state change first
+  bob agents accept -a bob-cli-k3  Settle a returned run and complete its task
   bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
+  bob agents drop -a bob-cli-k3  Drop a run; the bound task stays
   bob agents list -f json        Print the agent-note list as JSON
+  bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
@@ -41,6 +47,54 @@ Examples:
 
 See docs/agents.md for the species and JSON.
 Run 'bob agents <command> --help' for more information on a command.
+```
+
+## bob agents accept
+
+Accept a returned agent run and complete its bound task
+
+```text title="bob agents accept --help"
+Settle one agent run that has returned: complete the bound task through the same engine as bob capture '!note:…', then set the agent note to accepted, with a timeline entry and state_since. Allowed only from review or review_thin. A Gmail-bound task refuses with the mail-close code; a recurring task refuses like capture. An already-accepted note is a no-op (changed: false), even when --expect-state still names the pre-accept state. Agents cannot run this command. See docs/agents.md.
+
+Usage: bob agents accept [OPTIONS] --agent <STEM>
+
+Options:
+  -a, --agent <STEM>
+          Agent note stem (the agent name)
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -s, --expect-state <STATE>
+          Refuse unless the note is still in this state (ignored when already settled)
+
+          [possible values: claimed, queued, held, running, needs_you, review, review_thin, declined, failed, unknown, accepted, dropped]
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob agents accept -a bob-cli-k3
+  bob agents accept -a bob-cli-k3 -s review -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
+  NO_COLOR         Disable colored output
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+
+Exit codes:
+  0  accepted, or already accepted
+  1  vault I/O failure or lock busy
+  2  usage error, an agent signature, a missing or damaged note, a state conflict, or a Gmail-bound or recurring task
+
+See docs/agents.md.
 ```
 
 ## bob agents anchor
@@ -107,7 +161,7 @@ See docs/agents.md.
 Bind an agent run to its task: one guarded task-line write
 
 ```text title="bob agents bind --help"
-Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, #agent_plan, and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A stale --expect digest or a closed task writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses. See docs/agents.md.
+Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, #agent_plan, and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A stale --expect digest or a closed task writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
 
 Usage: bob agents bind [OPTIONS] --agent <NAME> --task <LOCATOR>
 
@@ -158,13 +212,26 @@ Options:
   -r, --run <KEY>
           Run key of this agent generation; defaults to the name
 
+  -z, --size <SIZE>
+          Effort size: xsmall, small, medium, large, or xlarge
+
+          [possible values: xsmall, small, medium, large, xlarge]
+
   -s, --state <STATE>
           Claim mode: claimed (the default writes running)
 
           [possible values: claimed]
 
+  -U, --supersedes <STEM>
+          Claim mode: replace this stem's agent link with the new generation and set next: on the prior note
+
   -t, --task <LOCATOR>
           Task: note:block-id, [[note#^block-id]], or a stable key (path#^id, path@hex8)
+
+  -V, --visibility <VISIBILITY>
+          Who may see the note: private or public
+
+          [possible values: private, public]
 
 Examples:
   bob agents bind -t work:gkeep-images -a bob-cli-k3 -r 202612141833 -H athena
@@ -185,6 +252,54 @@ Exit codes:
   1  vault I/O failure, lock busy, or the note changed mid-write
   2  usage or configuration error, not the agents.writer host, bad locator, missing or closed task, invalid agent, damaged note, a run already bound to another task, or a conflicting request
   3  --expect does not match the task block's digest
+
+See docs/agents.md.
+```
+
+## bob agents drop
+
+Drop an agent run without touching its bound task
+
+```text title="bob agents drop --help"
+Set one agent note to dropped and append a timeline entry. Allowed from every state except running and accepted. The bound task line never changes. An already-dropped note is a no-op (changed: false), even when --expect-state still names the pre-drop state. Agents cannot run this command. See docs/agents.md.
+
+Usage: bob agents drop [OPTIONS] --agent <STEM>
+
+Options:
+  -a, --agent <STEM>
+          Agent note stem (the agent name)
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -s, --expect-state <STATE>
+          Refuse unless the note is still in this state (ignored when already settled)
+
+          [possible values: claimed, queued, held, running, needs_you, review, review_thin, declined, failed, unknown, accepted, dropped]
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob agents drop -a bob-cli-k3
+  bob agents drop -a bob-cli-k3 -s review -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
+  NO_COLOR         Disable colored output
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+
+Exit codes:
+  0  dropped, or already dropped
+  1  vault I/O failure or lock busy
+  2  usage error, an agent signature, a missing or damaged note, or a state conflict
 
 See docs/agents.md.
 ```
@@ -224,6 +339,60 @@ Exit codes:
   0  listed (possibly empty)
   1  vault I/O failure
   2  usage or configuration error
+
+See docs/agents.md.
+```
+
+## bob agents redo
+
+Request changes on a returned agent run
+
+```text title="bob agents redo --help"
+Write a change-request block (a UUID, requested_at, and the feedback rendered inert) into the managed region of one agent note, plus the sparse key change_request: <uuid>. Allowed from review, review_thin, failed, or declined. Feedback is at most 2000 characters; empty feedback is refused. Repeating the same feedback returns the same UUID with changed: false. Different feedback while one request is pending needs --replace. Agents cannot run this command. See docs/agents.md.
+
+Usage: bob agents redo [OPTIONS] --agent <STEM> --feedback-file <PATH>
+
+Options:
+  -a, --agent <STEM>
+          Agent note stem (the agent name)
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -s, --expect-state <STATE>
+          Refuse unless the note is still in this state (ignored when already settled)
+
+          [possible values: claimed, queued, held, running, needs_you, review, review_thin, declined, failed, unknown, accepted, dropped]
+
+  -F, --feedback-file <PATH>
+          Feedback text from PATH, or - for stdin (at most 2000 characters)
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -R, --replace
+          Replace a pending change request whose feedback differs
+
+Examples:
+  bob agents redo -a bob-cli-k3 -F notes.txt
+  bob agents redo -a bob-cli-k3 -F - -R -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
+  NO_COLOR         Disable colored output
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+
+Exit codes:
+  0  recorded, or already recorded with this feedback
+  1  vault I/O failure or lock busy
+  2  usage error, an agent signature, a missing or damaged note, empty or too-long feedback, a pending request without --replace, or a state conflict
 
 See docs/agents.md.
 ```
@@ -380,7 +549,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, and the host-attested --host-outcome, --host-commits, and --host-artifacts. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, and --next keys. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -429,6 +598,9 @@ Options:
   -M, --model <MODEL>
           Model the run actually used; empty clears it
 
+  -n, --next <STEM>
+          Stem of the generation that superseded this note; empty clears it
+
   -w, --observed-at <RFC3339>
           When the host last saw the run alive
 
@@ -454,6 +626,11 @@ Options:
   -r, --run <KEY>
           Run key of the reporting agent generation
 
+  -z, --size <SIZE>
+          Effort size: xsmall, small, medium, large, or xlarge
+
+          [possible values: xsmall, small, medium, large, xlarge]
+
   -s, --state <STATE>
           New state; claimed, queued, held, needs_you, and dropped need --origin dispatch
 
@@ -464,6 +641,11 @@ Options:
 
   -v, --verify <TEXT>
           One line telling Bryan how to check the result
+
+  -V, --visibility <VISIBILITY>
+          Who may see the note: private or public
+
+          [possible values: private, public]
 
 Examples:
   bob agents update -a bob-cli-k3 -r 202612141833 -s review -o done \

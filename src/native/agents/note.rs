@@ -34,8 +34,8 @@ use crate::native::{
 };
 
 use super::model::{
-    AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentState, FactValue,
-    HostOutcome, DISPATCH_KEYS, FRONTMATTER_KEYS,
+    AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentSize, AgentState,
+    AgentVisibility, FactValue, HostOutcome, DISPATCH_KEYS, FRONTMATTER_KEYS,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
@@ -44,8 +44,12 @@ const REGION_OPENER: &str = "<!-- bob:agent:";
 const NOTES_HEADING: &str = "## Notes";
 const EVIDENCE_HEADER: &str = "**Evidence";
 const NO_EVIDENCE_HEADER: &str = "**Evidence** — none";
+const CHANGE_HEADER: &str = "**Requested changes**";
 const TIMELINE_HEADER: &str = "**Timeline**";
 const ENTRY_SEPARATOR: &str = " · ";
+
+/// Longest `--feedback-file` body `bob agents redo` accepts, in characters.
+pub(crate) const FEEDBACK_MAX_CHARS: usize = 2000;
 
 /// One write's clock: the RFC 3339 instant stored in frontmatter and the
 /// Bob-local minute used for timeline stamps.
@@ -111,11 +115,21 @@ impl TimelineEntry {
     }
 }
 
+/// The pending change request `bob agents redo` wrote into the managed
+/// region. `id` matches sparse frontmatter `change_request`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ChangeRequest {
+    pub(crate) id: String,
+    pub(crate) requested_at: String,
+    pub(crate) feedback: String,
+}
+
 /// One parsed (or freshly built) agent note.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentNote {
     pub(crate) facts: AgentFacts,
     pub(crate) evidence: Evidence,
+    pub(crate) change_request: Option<ChangeRequest>,
     pub(crate) timeline: Vec<TimelineEntry>,
 }
 
@@ -199,8 +213,13 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             host_outcome: None,
             host_commits: None,
             host_artifacts: None,
+            size: None,
+            visibility: None,
+            next: None,
+            change_request: None,
         },
         evidence: Evidence::Unreported,
+        change_request: None,
         timeline: vec![TimelineEntry::new(clock, &first)],
     }
 }
@@ -278,14 +297,19 @@ pub(crate) fn parse_note(text: &str) -> Result<ParsedNote, NoteDamage> {
     }
     let facts = facts_from(&stored)?;
     let region = find_region(&lines, frontmatter_close + 1)?;
-    let (evidence, timeline) = match region {
+    let (evidence, change_request, timeline) = match region {
         Some((begin, end)) => parse_region(&lines[begin + 1..end]),
-        None => (Evidence::Unreported, Vec::new()),
+        None => (Evidence::Unreported, None, Vec::new()),
     };
+    let mut facts = facts;
+    if let Some(change) = &change_request {
+        facts.change_request = Some(change.id.clone());
+    }
     Ok(ParsedNote {
         note: AgentNote {
             facts,
             evidence,
+            change_request,
             timeline,
         },
         lines,
@@ -381,6 +405,10 @@ fn facts_from(
         host_outcome: text("host_outcome"),
         host_commits: count("host_commits"),
         host_artifacts: count("host_artifacts"),
+        size: text("size"),
+        visibility: text("visibility"),
+        next: text("next"),
+        change_request: text("change_request"),
     })
 }
 
@@ -431,14 +459,20 @@ fn find_region(
 enum Section {
     Callout,
     Evidence,
+    Changes,
     Timeline,
 }
 
-fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
+fn parse_region(
+    lines: &[Line],
+) -> (Evidence, Option<ChangeRequest>, Vec<TimelineEntry>) {
     let mut section = Section::Callout;
     let mut evidence = Evidence::Unreported;
     let mut items = Vec::new();
     let mut timeline = Vec::new();
+    let mut change_id = None;
+    let mut change_at = None;
+    let mut change_feedback = None;
     for line in lines {
         let text = line.text.trim_end();
         if let Some(rest) = text.strip_prefix(NO_EVIDENCE_HEADER) {
@@ -448,6 +482,8 @@ fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
         } else if text.starts_with(EVIDENCE_HEADER) {
             evidence = Evidence::Items(Vec::new());
             section = Section::Evidence;
+        } else if text == CHANGE_HEADER {
+            section = Section::Changes;
         } else if text == TIMELINE_HEADER {
             section = Section::Timeline;
         } else if let Some(body) = text.strip_prefix("- ") {
@@ -456,6 +492,19 @@ fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
                 Section::Evidence => {
                     if matches!(evidence, Evidence::Items(_)) {
                         items.push(body.to_owned());
+                    }
+                }
+                Section::Changes => {
+                    if let Some(id) = body.strip_prefix("**id:** ") {
+                        change_id = Some(id.trim().to_owned());
+                    } else if let Some(at) =
+                        body.strip_prefix("**requested_at:** ")
+                    {
+                        change_at = Some(at.trim().to_owned());
+                    } else if let Some(feedback) =
+                        body.strip_prefix("**feedback:** ")
+                    {
+                        change_feedback = Some(feedback.to_owned());
                     }
                 }
                 Section::Timeline => timeline.push(TimelineEntry {
@@ -471,7 +520,19 @@ fn parse_region(lines: &[Line]) -> (Evidence, Vec<TimelineEntry>) {
             Evidence::Items(items)
         };
     }
-    (evidence, timeline)
+    let change_request = match (change_id, change_at, change_feedback) {
+        (Some(id), Some(requested_at), Some(feedback))
+            if !id.is_empty() && !requested_at.is_empty() =>
+        {
+            Some(ChangeRequest {
+                id,
+                requested_at,
+                feedback,
+            })
+        }
+        _ => None,
+    };
+    (evidence, change_request, timeline)
 }
 
 /// Raw `bob agents update` input. Strings are agent-authored and raw;
@@ -494,6 +555,10 @@ pub(crate) struct UpdateRequest {
     pub(crate) evidence: Option<EvidenceInput>,
     pub(crate) event: Option<String>,
     pub(crate) facts: RunFacts,
+    pub(crate) size: Option<AgentSize>,
+    pub(crate) visibility: Option<AgentVisibility>,
+    /// Empty clears the sparse `next` key.
+    pub(crate) next: Option<String>,
 }
 
 /// Run facts an update corrects toward what the host saw. Strings are raw;
@@ -644,6 +709,15 @@ pub(crate) fn apply_update(
         if let Some(input) = &request.evidence {
             note.evidence = evidence_from(input);
             note.facts.evidence = note.evidence.count();
+        }
+        if let Some(size) = request.size {
+            note.facts.size = Some(size.as_str().to_owned());
+        }
+        if let Some(visibility) = request.visibility {
+            note.facts.visibility = Some(visibility.as_str().to_owned());
+        }
+        if let Some(next) = &request.next {
+            note.facts.next = inert_optional(Some(next));
         }
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;
@@ -921,6 +995,14 @@ fn region_lines(note: &AgentNote) -> Vec<String> {
             }
         }
     }
+    if let Some(change) = &note.change_request {
+        lines.push(String::new());
+        lines.push(CHANGE_HEADER.to_owned());
+        lines.push(String::new());
+        lines.push(format!("- **id:** {}", change.id));
+        lines.push(format!("- **requested_at:** {}", change.requested_at));
+        lines.push(format!("- **feedback:** {}", change.feedback));
+    }
     if !note.timeline.is_empty() {
         lines.push(String::new());
         lines.push(TIMELINE_HEADER.to_owned());
@@ -967,4 +1049,233 @@ fn minute_of(instant: &str) -> Option<String> {
 
 fn inert_optional(value: Option<&str>) -> Option<String> {
     value.map(inert_single_line).filter(|text| !text.is_empty())
+}
+
+/// Why a human verb (`accept`, `drop`, `redo`) cannot rewrite a note.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SettleError {
+    Damaged(NoteDamage),
+    /// The note is not in a state this verb may write.
+    StateConflict {
+        from: AgentState,
+        allowed: &'static str,
+    },
+    EmptyFeedback,
+    FeedbackTooLong(usize),
+    /// A different change request is already pending.
+    RedoPending {
+        id: String,
+    },
+}
+
+impl From<NoteDamage> for SettleError {
+    fn from(damage: NoteDamage) -> Self {
+        Self::Damaged(damage)
+    }
+}
+
+/// Set `state: accepted` from `review` or `review_thin`. Already accepted
+/// is a no-op. `update` still refuses `accepted` as reserved.
+pub(crate) fn apply_accept(
+    text: &str,
+    clock: &Clock,
+) -> Result<UpdateOutcome, SettleError> {
+    apply_human_state(
+        text,
+        clock,
+        AgentState::Accepted,
+        |state| matches!(state, AgentState::Review | AgentState::ReviewThin),
+        "review or review_thin",
+    )
+}
+
+/// Set `state: dropped` from every state except `running` and `accepted`.
+/// Already dropped is a no-op. Never touches the bound task.
+pub(crate) fn apply_drop(
+    text: &str,
+    clock: &Clock,
+) -> Result<UpdateOutcome, SettleError> {
+    apply_human_state(
+        text,
+        clock,
+        AgentState::Dropped,
+        |state| !matches!(state, AgentState::Running | AgentState::Accepted),
+        "any state except running and accepted",
+    )
+}
+
+fn apply_human_state(
+    text: &str,
+    clock: &Clock,
+    next: AgentState,
+    allowed: impl Fn(AgentState) -> bool,
+    allowed_words: &'static str,
+) -> Result<UpdateOutcome, SettleError> {
+    let parsed = parse_note(text)?;
+    let state_before = parsed.note.facts.state;
+    if state_before == next {
+        return Ok(UpdateOutcome {
+            text: text.to_owned(),
+            changed: false,
+            stale_run: false,
+            state_before,
+            events_added: 0,
+            note: parsed.note,
+        });
+    }
+    if !allowed(state_before) {
+        return Err(SettleError::StateConflict {
+            from: state_before,
+            allowed: allowed_words,
+        });
+    }
+    let mut note = parsed.note.clone();
+    note.facts.state = next;
+    note.facts.state_since = Some(clock.instant.clone());
+    if next.is_terminal()
+        && note.facts.ended_at.is_none()
+        && note.facts.launched_at.is_some()
+    {
+        note.facts.ended_at = Some(clock.instant.clone());
+    }
+    note.timeline.push(TimelineEntry::new(clock, next.as_str()));
+    let rendered = splice(&parsed, &note)?;
+    Ok(UpdateOutcome {
+        text: rendered,
+        changed: true,
+        stale_run: false,
+        state_before,
+        events_added: 1,
+        note,
+    })
+}
+
+/// Write or replace the change-request block. Same feedback on a pending
+/// request is a no-op and keeps the stored UUID.
+pub(crate) fn apply_redo(
+    text: &str,
+    stem: &str,
+    feedback: &str,
+    replace: bool,
+    clock: &Clock,
+) -> Result<UpdateOutcome, SettleError> {
+    let allowed = "review, review_thin, failed, or declined";
+    let parsed = parse_note(text)?;
+    let state_before = parsed.note.facts.state;
+    if !matches!(
+        state_before,
+        AgentState::Review
+            | AgentState::ReviewThin
+            | AgentState::Failed
+            | AgentState::Declined
+    ) {
+        return Err(SettleError::StateConflict {
+            from: state_before,
+            allowed,
+        });
+    }
+    let raw = feedback.trim();
+    if raw.is_empty() {
+        return Err(SettleError::EmptyFeedback);
+    }
+    let chars = raw.chars().count();
+    if chars > FEEDBACK_MAX_CHARS {
+        return Err(SettleError::FeedbackTooLong(chars));
+    }
+    let inert = inert_single_line(raw);
+    if inert.is_empty() {
+        return Err(SettleError::EmptyFeedback);
+    }
+    if let Some(pending) = &parsed.note.change_request {
+        if pending.feedback == inert {
+            return Ok(UpdateOutcome {
+                text: text.to_owned(),
+                changed: false,
+                stale_run: false,
+                state_before,
+                events_added: 0,
+                note: parsed.note,
+            });
+        }
+        if !replace {
+            return Err(SettleError::RedoPending {
+                id: pending.id.clone(),
+            });
+        }
+    }
+    let id = change_request_id(stem, &inert, &clock.instant);
+    let mut note = parsed.note.clone();
+    let change = ChangeRequest {
+        id: id.clone(),
+        requested_at: clock.instant.clone(),
+        feedback: inert,
+    };
+    note.facts.change_request = Some(id);
+    note.change_request = Some(change);
+    note.timeline
+        .push(TimelineEntry::new(clock, "change requested"));
+    let rendered = splice(&parsed, &note)?;
+    Ok(UpdateOutcome {
+        text: rendered,
+        changed: true,
+        stale_run: false,
+        state_before,
+        events_added: 1,
+        note,
+    })
+}
+
+/// Set sparse `next:` on a superseded note. `None` when it already names
+/// `next`.
+pub(crate) fn set_next(
+    text: &str,
+    next: &str,
+) -> Result<Option<String>, NoteDamage> {
+    let parsed = parse_note(text)?;
+    if parsed.note.facts.next.as_deref() == Some(next) {
+        return Ok(None);
+    }
+    let mut note = parsed.note.clone();
+    note.facts.next = Some(next.to_owned());
+    let rendered = splice(&parsed, &note)?;
+    Ok((rendered != text).then_some(rendered))
+}
+
+/// A v4-shaped UUID from SHA-256 of the stem, feedback, instant, and pid.
+/// Stored on the note so an exact retry reuses it instead of hashing again.
+fn change_request_id(stem: &str, feedback: &str, instant: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(stem.as_bytes());
+    hasher.update([0]);
+    hasher.update(feedback.as_bytes());
+    hasher.update([0]);
+    hasher.update(instant.as_bytes());
+    hasher.update([0]);
+    hasher.update(std::process::id().to_le_bytes());
+    let digest = hasher.finalize();
+    let mut bytes = [0u8; 16];
+    bytes.copy_from_slice(&digest[..16]);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-\
+         {:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0],
+        bytes[1],
+        bytes[2],
+        bytes[3],
+        bytes[4],
+        bytes[5],
+        bytes[6],
+        bytes[7],
+        bytes[8],
+        bytes[9],
+        bytes[10],
+        bytes[11],
+        bytes[12],
+        bytes[13],
+        bytes[14],
+        bytes[15],
+    )
 }

@@ -3,6 +3,7 @@
 mod agents;
 mod agents_claim;
 mod agents_refuse;
+mod agents_verbs;
 mod albums;
 mod albums_create;
 mod albums_prose;

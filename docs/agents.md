@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer and dispatch claims, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, the bob agents refuse warning row, and bob agents JSON.
+description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer and dispatch claims, the human-only accept, drop and redo verbs, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, the bob agents refuse warning row, and bob agents JSON.
 ---
 
 # Agent notes
@@ -105,9 +105,9 @@ existing owned key keeps its position.
 `agent`, `run`, `state`, and `evidence` must parse; a note without them is
 damaged and refused.
 
-Seven dispatch keys follow `content`. They are sparse: Bob writes one only
-once it holds a value, so a note no dispatch write touched keeps exactly the
-keys above. A missing or unreadable dispatch key is unknown, never damage.
+Sparse dispatch keys follow `content`. Bob writes one only once it holds a
+value, so a note no dispatch write touched keeps exactly the keys above. A
+missing or unreadable dispatch key is unknown, never damage.
 
 | Key | Meaning |
 | --- | --- |
@@ -118,6 +118,10 @@ keys above. A missing or unreadable dispatch key is unknown, never damage.
 | `host_outcome` | Host-attested result: `completed`, `failed`, or `unknown` |
 | `host_commits` | Host-attested count of commits the run made |
 | `host_artifacts` | Host-attested count of artifacts the run produced |
+| `size` | Effort: `xsmall`, `small`, `medium`, `large`, or `xlarge` |
+| `visibility` | Who may see the note: `private` or `public` |
+| `next` | Stem of the generation that superseded this note |
+| `change_request` | UUID of the pending [redo](#redo) change request |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -138,14 +142,15 @@ All twelve state words are reserved:
 | `declined` | yes | every writer | `[!note] ⊘ Declined` |
 | `failed` | yes | every writer | `[!failure] ✕ Failed` |
 | `unknown` | yes | every writer | `[!question] ? Unknown` |
-| `accepted` | yes | nobody yet | `[!success] ✓ Accepted` |
-| `dropped` | yes | dispatch | `[!note] – Dropped` |
+| `accepted` | yes | `bob agents accept` | `[!success] ✓ Accepted` |
+| `dropped` | yes | `bob agents drop`, dispatch | `[!note] – Dropped` |
 
 A dispatch state needs a [claim](#claim) or `bob agents update --origin
 dispatch` on the [writer](#writer-pin) host; any other update refuses it
-with `reserved_state`, as it refuses `accepted`. Within one run a terminal
-state never returns to an active one (`state_regression`), though it may
-settle into another terminal state.
+with `reserved_state`, as it refuses `accepted`. `accepted` is written only
+by [accept](#accept), never by `update`. Within one run a terminal state
+never returns to an active one (`state_regression`), though it may settle
+into another terminal state.
 
 ## Body {#body}
 
@@ -158,7 +163,10 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
 2. The evidence list: `**Evidence (N)**` and one `- item` per entry, or
    `**Evidence** — none: <reason>` for an explicit `no_evidence` return.
    Nothing is shown before the agent reports evidence.
-3. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
+3. The change-request block, when [redo](#redo) has written one:
+   `**Requested changes**` with `- **id:**`, `- **requested_at:**`, and
+   `- **feedback:**`.
+4. The timeline: `**Timeline**` and one `- *YYYY-MM-DD HH:MM* — <text>`
    entry per event, oldest first. Entries are only ever appended.
 
 The `## Notes` section and every byte outside the region and Bob's keys belong
@@ -172,9 +180,9 @@ frontmatter.
 
 ## Inert agent text {#inert-text}
 
-Agent-authored strings (summary, verify, evidence items, events, reasons, and
-identity strings) pass through the same inert boundary as Gmail sender text before
-they are written. A stray `#task` or other tag, a `[k:: v]` field, a
+Agent-authored strings (summary, verify, evidence items, events, reasons,
+redo feedback, and identity strings) pass through the same inert boundary as
+Gmail sender text before they are written. A stray `#task` or other tag, a `[k:: v]` field, a
 `[[link]]`, a Templater `<% %>` opener, an HTML comment, `%%`, or a trailing
 `^id` renders as visible escaped text and never becomes a task, field, link,
 tag, or marker. Multi-line text collapses to one line, and a line-start
@@ -187,9 +195,12 @@ character that would open a list, heading, or quote is escaped.
 
 | Command | Effect |
 | --- | --- |
+| `bob agents accept -a STEM` | Accepts a returned run: completes the bound task and sets `accepted` ([accept](#accept)). Agents are refused |
 | `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [writer-pinned](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
+| `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
+| `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [writer-pinned](#writer-pin) ([refuse](#refuse)) |
 | `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
@@ -235,9 +246,14 @@ under the vault lock, with an atomic write, and never commits:
 | `-x WORD`, `--host-outcome` | `host_outcome`: `completed`, `failed`, or `unknown` |
 | `-C N`, `--host-commits` | `host_commits`, exactly as given |
 | `-A N`, `--host-artifacts` | `host_artifacts`, exactly as given |
+| `-z SIZE`, `--size` | `size`: `xsmall`, `small`, `medium`, `large`, or `xlarge` |
+| `-V WORD`, `--visibility` | `visibility`: `private` or `public` |
+| `-n STEM`, `--next` | `next`, the stem of the generation that superseded this note; empty clears it |
 
 Without `-O dispatch` those options are usage errors (exit 2). Choosing
-`review` or `review_thin` stays the caller's call.
+`review` or `review_thin` stays the caller's call. `-o/--outcome`,
+`-S/--summary`, `-v/--verify`, and `-E/--evidence-json` stay available on
+dispatch notes.
 
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
@@ -315,6 +331,14 @@ A claim is keyed by its request:
   write never landed, the adopting bind writes it once.
 - **Conflict.** Another request for the same task and agent, or the same
   request with another bead, exits 2 (`request_conflict`) and writes nothing.
+- **Supersede.** `-U STEM` (`--supersedes`) names the generation on the
+  task line to replace. It is claim-only and [writer-pinned](#writer-pin).
+  Bind swaps that one agent link for the new stem, stamps one Work Log
+  line, and writes sparse `next: <new stem>` on the prior note, which
+  otherwise stays intact. An exact retry is a no-op.
+
+Bind also takes `-z SIZE` (`xsmall`…`xlarge`) and `-V VISIBILITY`
+(`private` or `public`); they land as sparse keys on the new note.
 
 An agent link is identity, not title. Capture's related-task titles,
 block-ID minting, `bob capture-tasks` and `bob freshness` text, Pomodoro close
@@ -325,6 +349,51 @@ moves with its line. `bob task move`, `bob task restore`, and
 `bob task archive` also re-point the agent note's `parent:` and `task:` to the
 new residence; an archived task's note names its `done/` note and the block's
 final ID.
+
+## Accept {#accept}
+
+`bob agents accept -a STEM` is Bryan's settle of a returned run. Agents
+cannot run it: an agent signature exits 2 (`agent_refused`) with "agents
+cannot settle, drop or redo agent work · ask Bryan".
+
+It is allowed from `review` or `review_thin`; any other state exits 2
+(`state_conflict`). Optional `-s STATE` (`--expect-state`) refuses unless
+the note is still in that state, so a card will not act on a note that
+changed since it rendered. An already-accepted note is a no-op
+(`changed: false`), even when `-s` still names the pre-accept state.
+
+In one vault-lock transaction it completes the bound task through the same
+engine as `bob capture '!note:…'` and sets the note to `accepted`, with a
+timeline entry and `state_since`. A Gmail-bound task refuses with
+`mail_close_confirmation_required`; a recurring task refuses like capture.
+An already-done task skips the complete and only writes the note.
+
+## Drop {#drop}
+
+`bob agents drop -a STEM` abandons a run without touching the bound task
+line. Agents cannot run it (`agent_refused`, same copy as
+[accept](#accept)). It is allowed from every state except `running` and
+`accepted`. It sets `dropped`, appends a timeline entry, and restamps
+`state_since`. An already-dropped note is a no-op (`changed: false`), even
+when `-s` still names the pre-drop state. Optional `-s STATE` is the same
+expected-state guard as accept.
+
+## Redo {#redo}
+
+`bob agents redo -a STEM --feedback-file PATH|-` records a change request
+on a returned run. Agents cannot run it (`agent_refused`, same copy as
+[accept](#accept)). It is allowed from `review`, `review_thin`, `failed`,
+or `declined`. `-F PATH` reads the feedback, or `-` for stdin. Feedback is
+at most 2000 characters after trim; empty feedback exits 2
+(`invalid_value`). The text is rendered [inert](#inert-text).
+
+Bob writes a **Requested changes** block into the managed region (a UUID,
+`requested_at`, and the inert feedback) and the sparse key
+`change_request: <uuid>`. Repeating the same feedback returns the same
+UUID with `changed: false`. Different feedback while one request is
+pending needs `-R` (`--replace`); without it, redo exits 2
+(`redo_pending`). Optional `-s STATE` is the same expected-state guard as
+accept.
 
 ## Agent chip {#agent-chip}
 
@@ -465,13 +534,15 @@ replay leaves the file byte-identical. The intent digest is the same before
 and after the anchor. If the note changed after it was read, anchor exits 1
 (`stale_note`) and writes nothing. It never commits or syncs.
 
-Debug builds honor three fault points for crash-boundary tests:
+Debug builds honor four fault points for crash-boundary tests:
 `BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE`,
 `BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE` (between bind's agent-note and
-task-note writes), and `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`. Set to `1`,
-each stops the writer there with exit 1 (`fault_injected`) and skips its
-cleanup, as a crash would; rerunning the same command converges. Release
-builds compile them out.
+task-note writes), `BOB_AGENTS_TEST_FAIL_AFTER_TASK_WRITE` (between
+accept's task-complete write and the agent-note write), and
+`BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`. Set to `1`, each stops the
+writer there with exit 1 (`fault_injected`) and skips its cleanup, as a
+crash would; rerunning the same command converges. Release builds compile
+them out.
 
 ## Refuse {#refuse}
 
@@ -517,9 +588,12 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 
 | Command | Shape |
 | --- | --- |
+| `bob agents accept` | `changed`, `path`, `state_before`, `state`, `task_changed`, `agent_note` |
 | `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `adopted`, `agent_note` |
+| `bob agents drop` | `changed`, `path`, `state_before`, `state`, `agent_note` |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
+| `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
 | `bob agents requests -t` | `request`, `warnings[]` |
@@ -536,15 +610,19 @@ bob agents list -f json
 
 A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`,
-`evidence`, and the seven dispatch keys (`request`, `bead`, `reason`,
-`observed_at`, `host_outcome`, `host_commits`, `host_artifacts`), null when
-unset. `agent_note` carries every [frontmatter](#frontmatter) fact plus
-`stem`, `path`, `terminal`, `evidence_reported`, `evidence_items[]`,
-`no_evidence` (the reason string, or null), and `timeline[]` as `{at, text}`
-with `at` in `YYYY-MM-DD HH:MM`. Unknown facts are null. Agent-authored
-strings come back exactly as stored, already inert. `changed: false` means the
-file was left byte-identical; `stale_run: true` means the update came from an
-older run and only appended a timeline entry.
+`evidence`, and the sparse dispatch keys (`request`, `bead`, `reason`,
+`observed_at`, `host_outcome`, `host_commits`, `host_artifacts`, `size`,
+`visibility`, `next`, `change_request`), null when unset.
+`change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
+block is present. `agent_note` carries every [frontmatter](#frontmatter)
+fact plus `stem`, `path`, `terminal`, `evidence_reported`,
+`evidence_items[]`, `no_evidence` (the reason string, or null), and
+`timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. Unknown facts
+are null. Agent-authored strings come back exactly as stored, already
+inert. `changed: false` means the file was left byte-identical;
+`stale_run: true` means the update came from an older run and only
+appended a timeline entry. These JSON fields are additive: `schema_version`
+stays 1.
 
 In a `bind` payload, `path` is the task's residence note and `task` its
 stable locator after the write (`path#^block-id`). `task_link` is the
@@ -577,10 +655,13 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |
 | `agent_note_damaged` | 2 | Missing identity keys or damaged markers |
 | `reserved_state` | 2 | A dispatch state without `-O dispatch`, or `accepted` |
+| `state_conflict` | 2 | `accept`, `drop`, or `redo` from a state it does not allow, or `--expect-state` no longer matches |
 | `state_regression` | 2 | A terminal state would return to an active one |
+| `agent_refused` | 2 | An agent ran `accept`, `drop`, or `redo` |
+| `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace` |
+| `mail_close_confirmation_required` | 2 | `accept` named a Gmail-bound task |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, an instant is not RFC 3339, or `refuse -r`/`-F` is empty |
-| `not_writer` | 2 | A dispatch write on a host that `agents.writer` does not name, or with `agents.writer` unset |
+| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |

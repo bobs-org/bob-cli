@@ -44,8 +44,11 @@ use crate::native::{
 
 use super::{
     links::{agent_link, agent_link_spans, strip_agent_links_in},
-    model::{AgentFacts, AgentMode, AgentOrigin, AgentState},
-    note::{new_note, parse_note, render_note, NewAgentNote},
+    model::{
+        AgentFacts, AgentMode, AgentOrigin, AgentSize, AgentState,
+        AgentVisibility,
+    },
+    note::{new_note, parse_note, render_note, set_next, NewAgentNote},
     requests::{self, block_digest, Lane, RequestError, ResolvedTask},
     store::{clock_at, read_note, AgentsError, AgentsVault, Located},
 };
@@ -66,6 +69,10 @@ pub(crate) struct BindInput {
     pub(crate) mode: Option<AgentMode>,
     /// Claim mode: the dispatch request and bead. `None` is a manual bind.
     pub(crate) claim: Option<ClaimInput>,
+    /// Claim-only: replace this stem's link with the new generation.
+    pub(crate) supersedes: Option<String>,
+    pub(crate) size: Option<AgentSize>,
+    pub(crate) visibility: Option<AgentVisibility>,
 }
 
 /// The dispatch identity of a claim-mode bind, raw.
@@ -117,6 +124,8 @@ pub(crate) struct BindReport {
 pub(crate) struct BindPlan {
     /// The agent note to create, when it does not exist yet.
     pub(crate) note: Option<(PathBuf, String)>,
+    /// The superseded note rewritten with `next:`, when `--supersedes`.
+    pub(crate) prior: Option<(PathBuf, String)>,
     /// The residence note: absolute path, bytes as read, bytes to write.
     pub(crate) residence: (PathBuf, String, String),
     pub(crate) report: BindReport,
@@ -208,6 +217,26 @@ pub(crate) fn plan_bind(
 
     let linked_notes: Vec<&str> =
         existing_links.iter().map(|span| span.note_path()).collect();
+    let supersedes = match input.supersedes.as_deref().map(str::trim) {
+        None => None,
+        Some("") => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                "--supersedes must not be empty".to_owned(),
+            ));
+        }
+        Some(_) if claim.is_none() => {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                "--supersedes is only valid with a dispatch claim".to_owned(),
+            ));
+        }
+        Some(stem) => {
+            validate_supersedes_stem(stem)?;
+            let _ = vault.locate(stem)?;
+            Some(stem.to_owned())
+        }
+    };
     let stored_claim = claim.as_ref().map(|claim| StoredClaim {
         request: inert_single_line(&claim.request),
         bead: inert_single_line(&claim.bead),
@@ -221,6 +250,7 @@ pub(crate) fn plan_bind(
             claim: stored_claim.as_ref(),
             task_link: &task_link,
             linked: &linked_notes,
+            supersedes: supersedes.as_deref(),
         },
     )?;
     let mut stored_mode = None;
@@ -264,6 +294,21 @@ pub(crate) fn plan_bind(
     let already_linked = existing_links
         .iter()
         .any(|span| span.note_path() == note_path_no_md);
+    if let Some(prior_stem) = &supersedes {
+        let currently_linked =
+            existing_links.iter().any(|span| span.stem() == prior_stem);
+        // An exact retry is already linked as the new generation, so the
+        // superseded stem is no longer on the line.
+        if !already_linked && !currently_linked {
+            return Err(AgentsError::refused(
+                "invalid_value",
+                format!(
+                    "--supersedes `{prior_stem}` is not the agent currently \
+                     linked on this task"
+                ),
+            ));
+        }
+    }
 
     let consumed: Vec<&'static str>;
     let replaced: Vec<String>;
@@ -362,7 +407,7 @@ pub(crate) fn plan_bind(
         } else {
             (AgentState::Running, AgentOrigin::Bind)
         };
-        let fresh = new_note(
+        let mut fresh = new_note(
             &NewAgentNote {
                 agent: input.agent.trim(),
                 run: &run,
@@ -380,7 +425,33 @@ pub(crate) fn plan_bind(
             },
             &clock_at(now),
         );
+        if let Some(size) = input.size {
+            fresh.facts.size = Some(size.as_str().to_owned());
+        }
+        if let Some(visibility) = input.visibility {
+            fresh.facts.visibility = Some(visibility.as_str().to_owned());
+        }
         Some((vault.root.join(&note_relative), render_note(&fresh)))
+    };
+
+    let prior = if let Some(prior_stem) = &supersedes {
+        let located = vault.locate(prior_stem)?;
+        let text = read_note(&located)?;
+        match set_next(&text, &stem) {
+            Ok(Some(updated)) => Some((located.absolute, updated)),
+            Ok(None) => None,
+            Err(damage) => {
+                return Err(AgentsError::refused(
+                    "agent_note_damaged",
+                    format!(
+                        "{} is damaged: {}",
+                        located.relative, damage.reason
+                    ),
+                ));
+            }
+        }
+    } else {
+        None
     };
 
     let rescanned = note_tasks::scan(&after, settings);
@@ -388,7 +459,8 @@ pub(crate) fn plan_bind(
         || digest_before.clone(),
         |task| block_digest(&after, task),
     );
-    let changed = note.is_some() || after != resolved.contents;
+    let changed =
+        note.is_some() || prior.is_some() || after != resolved.contents;
     let report = BindReport {
         changed,
         name,
@@ -418,6 +490,7 @@ pub(crate) fn plan_bind(
     };
     Ok(BindPlan {
         note,
+        prior,
         residence: (
             vault.root.join(&resolved.relative),
             resolved.contents,
@@ -425,6 +498,10 @@ pub(crate) fn plan_bind(
         ),
         report,
     })
+}
+
+fn validate_supersedes_stem(stem: &str) -> Result<(), AgentsError> {
+    super::store::validate_stem(stem)
 }
 
 /// The filename-safe agent name: the link alias and the note stem's base.
@@ -540,6 +617,8 @@ struct SlotQuery<'a> {
     task_link: &'a str,
     /// Agent-note paths (no `.md`) the task line links today.
     linked: &'a [&'a str],
+    /// Claim-only: the stem this claim is allowed to replace.
+    supersedes: Option<&'a str>,
 }
 
 /// Find the note for this bind: `name`, then `name-2`, `name-3`, … A note
@@ -600,6 +679,9 @@ fn find_slot(
                     return Ok(existing(facts, false));
                 }
                 Some(request) if same_task => {
+                    if query.supersedes == Some(located.stem.as_str()) {
+                        continue;
+                    }
                     return Err(request_conflict(
                         &located,
                         format!(

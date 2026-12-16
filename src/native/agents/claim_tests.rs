@@ -10,7 +10,7 @@ use chrono::NaiveDateTime;
 use super::{
     bind::{plan_bind, BindInput, BindPlan, ClaimInput},
     bind_cli::install,
-    model::AgentState,
+    model::{AgentSize, AgentState, AgentVisibility},
     note::parse_note,
     store::{clock_at, AgentsError, AgentsVault},
 };
@@ -341,4 +341,67 @@ fn claim_ids_must_be_present_and_the_run_must_be_the_request() {
     assert!(error.message.contains("--request"), "{}", error.message);
     assert_eq!(vault.read("work.md"), WORK);
     assert!(!vault.exists("agents"));
+}
+
+const NEXT: &str = "sase-k4";
+const NEXT_NOTE: &str = "agents/2026/sase-k4.md";
+
+fn claim_generation(agent: &str, request: &str, bead: &str) -> BindInput {
+    BindInput {
+        locator: "work:gkeep-images".to_owned(),
+        agent: agent.to_owned(),
+        project: Some("Bob CLI".to_owned()),
+        mode: Some(super::model::AgentMode::Direct),
+        claim: Some(ClaimInput {
+            request: request.to_owned(),
+            bead: bead.to_owned(),
+        }),
+        ..BindInput::default()
+    }
+}
+
+#[test]
+fn supersedes_swaps_the_one_agent_link_and_sets_next_on_the_prior() {
+    let vault = Fixture::new();
+    vault.bind(&claim(REQUEST, BEAD));
+    let mut next = claim_generation(NEXT, OTHER_REQUEST, NEXT);
+    next.supersedes = Some(BEAD.to_owned());
+    next.size = Some(AgentSize::Small);
+    next.visibility = Some(AgentVisibility::Private);
+    let plan = vault.bind(&next);
+    assert!(plan.report.changed);
+    assert_eq!(plan.report.replaced, vec![BEAD]);
+    assert_eq!(plan.report.stem, NEXT);
+    let work = vault.read("work.md");
+    assert!(
+        work.contains("[[agents/2026/sase-k4|🤖 sase-k4]]"),
+        "{work}"
+    );
+    assert!(
+        !work.contains("[[agents/2026/sase-k3|🤖 sase-k3]]"),
+        "{work}"
+    );
+    assert_eq!(
+        work.matches("[[agents/").count(),
+        1,
+        "exactly one agent link left: {work}"
+    );
+    assert!(
+        work.contains("🤖 sase-k4 picked up (after sase-k3)"),
+        "{work}"
+    );
+    let prior = vault.read(NOTE);
+    assert!(prior.contains("next: sase-k4"), "{prior}");
+    assert!(prior.contains("state: claimed"), "{prior}");
+    let fresh = parse_note(&vault.read(NEXT_NOTE)).expect("next note");
+    assert_eq!(fresh.note.facts.state, AgentState::Claimed);
+    assert_eq!(fresh.note.facts.size.as_deref(), Some("small"));
+    assert_eq!(fresh.note.facts.visibility.as_deref(), Some("private"));
+    assert_eq!(fresh.note.facts.request.as_deref(), Some(OTHER_REQUEST));
+
+    let replay = vault.bind(&next);
+    assert!(!replay.report.changed);
+    assert_eq!(vault.read("work.md"), work);
+    assert_eq!(vault.read(NOTE), prior);
+    assert_eq!(vault.notes(), vec!["sase-k3.md", "sase-k4.md"]);
 }

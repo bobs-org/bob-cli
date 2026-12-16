@@ -20,14 +20,23 @@ impl NativeCommand {
     pub(crate) fn command(self) -> ClapCommand {
         match self {
             NativeCommand::Prose => crate::native::prose::cli::build_cli(),
+            NativeCommand::AgentsAccept => {
+                crate::native::agents::accept_cli::accept_command()
+            }
             NativeCommand::AgentsAnchor => {
                 crate::native::agents::anchor_cli::anchor_command()
             }
             NativeCommand::AgentsBind => {
                 crate::native::agents::bind_cli::bind_command()
             }
+            NativeCommand::AgentsDrop => {
+                crate::native::agents::drop_cli::drop_command()
+            }
             NativeCommand::AgentsList => {
                 crate::native::agents::cli::list_command()
+            }
+            NativeCommand::AgentsRedo => {
+                crate::native::agents::redo_cli::redo_command()
             }
             NativeCommand::AgentsRefuse => {
                 crate::native::agents::refuse_cli::refuse_command()

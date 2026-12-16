@@ -13,14 +13,19 @@
 //! change lands in the agent note. See
 //! `docs/agents.md`.
 
+pub(crate) mod accept;
+pub(crate) mod accept_cli;
+pub(crate) mod actor;
 pub(crate) mod anchor;
 pub(crate) mod anchor_cli;
 pub(crate) mod bind;
 pub(crate) mod bind_cli;
 pub(crate) mod cli;
+pub(crate) mod drop_cli;
 pub(crate) mod links;
 pub(crate) mod model;
 pub(crate) mod note;
+pub(crate) mod redo_cli;
 pub(crate) mod refuse;
 pub(crate) mod refuse_cli;
 pub(crate) mod requests;
@@ -29,6 +34,8 @@ pub(crate) mod residence;
 pub(crate) mod store;
 
 #[cfg(test)]
+mod accept_tests;
+#[cfg(test)]
 mod anchor_tests;
 #[cfg(test)]
 mod bind_tests;
@@ -36,6 +43,10 @@ mod bind_tests;
 mod claim_tests;
 #[cfg(test)]
 mod dispatch_tests;
+#[cfg(test)]
+mod drop_tests;
+#[cfg(test)]
+mod redo_tests;
 #[cfg(test)]
 mod refuse_tests;
 #[cfg(test)]

@@ -21,11 +21,12 @@ use serde_json::{json, Map, Value};
 
 use super::{
     model::{
-        AgentOrigin, AgentOutcome, AgentState, HostOutcome, SCHEMA_VERSION,
+        AgentOrigin, AgentOutcome, AgentSize, AgentState, AgentVisibility,
+        HostOutcome, SCHEMA_VERSION,
     },
     note::{
-        apply_update, parse_note, AgentNote, Evidence, EvidenceInput, RunFacts,
-        UpdateError, UpdateRequest,
+        apply_update, parse_note, AgentNote, ChangeRequest, Evidence,
+        EvidenceInput, RunFacts, UpdateError, UpdateRequest,
     },
     store::{
         atomic_write, clock_now, lock_vault, read_note,
@@ -132,8 +133,9 @@ pub(crate) fn update_command() -> ClapCommand {
              --ended-at correct the run facts toward what the host saw. \
              --origin dispatch (pinned to agents.writer) also writes the \
              dispatch states claimed, queued, held, needs_you, and \
-             dropped, a --reason, --observed-at, and the host-attested \
-             --host-outcome, --host-commits, and --host-artifacts. See \
+             dropped, a --reason, --observed-at, the host-attested \
+             --host-outcome, --host-commits, and --host-artifacts, and \
+             the sparse --size, --visibility, and --next keys. See \
              docs/agents.md.",
         )
         .after_help(format!(
@@ -232,6 +234,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help("Model the run actually used; empty clears it"),
         )
         .arg(
+            dispatch_arg("next")
+                .short('n')
+                .value_name("STEM")
+                .help(
+                    "Stem of the generation that superseded this note; \
+                     empty clears it",
+                ),
+        )
+        .arg(
             dispatch_arg("observed-at")
                 .short('w')
                 .value_name("RFC3339")
@@ -288,6 +299,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help("Run key of the reporting agent generation"),
         )
         .arg(
+            dispatch_arg("size")
+                .short('z')
+                .value_name("SIZE")
+                .value_parser(PossibleValuesParser::new(
+                    AgentSize::ALL.map(AgentSize::as_str),
+                ))
+                .help("Effort size: xsmall, small, medium, large, or xlarge"),
+        )
+        .arg(
             Arg::new("state")
                 .long("state")
                 .short('s')
@@ -316,6 +336,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .short('v')
                 .value_name("TEXT")
                 .help("One line telling Bryan how to check the result"),
+        )
+        .arg(
+            dispatch_arg("visibility")
+                .short('V')
+                .value_name("VISIBILITY")
+                .value_parser(PossibleValuesParser::new(
+                    AgentVisibility::ALL.map(AgentVisibility::as_str),
+                ))
+                .help("Who may see the note: private or public"),
         )
 }
 
@@ -371,7 +400,7 @@ fn dispatch_arg(id: &'static str) -> Arg {
     Arg::new(id).long(id).requires("origin")
 }
 
-fn agent_arg() -> Arg {
+pub(super) fn agent_arg() -> Arg {
     Arg::new("agent")
         .long("agent")
         .short('a')
@@ -410,6 +439,20 @@ pub(super) fn help_arg() -> Arg {
         .help("Show help")
 }
 
+pub(super) fn expect_state_arg() -> Arg {
+    Arg::new("expect-state")
+        .long("expect-state")
+        .short('s')
+        .value_name("STATE")
+        .value_parser(PossibleValuesParser::new(
+            AgentState::ALL.map(AgentState::as_str),
+        ))
+        .help(
+            "Refuse unless the note is still in this state (ignored when \
+             already settled)",
+        )
+}
+
 pub(super) fn output_format(matches: &ArgMatches) -> OutputFormat {
     match matches.get_one::<String>("format").map(String::as_str) {
         Some("json") => OutputFormat::Json,
@@ -427,7 +470,7 @@ pub(super) fn open_vault(
     AgentsVault::open(root)
 }
 
-fn agent_stem(matches: &ArgMatches) -> String {
+pub(super) fn agent_stem(matches: &ArgMatches) -> String {
     let stem = matches
         .get_one::<String>("agent")
         .expect("required agent")
@@ -559,6 +602,10 @@ fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "host_outcome": facts.host_outcome,
         "host_commits": facts.host_commits,
         "host_artifacts": facts.host_artifacts,
+        "size": facts.size,
+        "visibility": facts.visibility,
+        "next": facts.next,
+        "change_request": change_request_json(note),
     })
 }
 
@@ -703,6 +750,10 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "host_outcome": facts.host_outcome,
         "host_commits": facts.host_commits,
         "host_artifacts": facts.host_artifacts,
+        "size": facts.size,
+        "visibility": facts.visibility,
+        "next": facts.next,
+        "change_request": change_request_json(note),
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
         "no_evidence": no_evidence,
@@ -757,6 +808,15 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("outcome", facts.outcome.clone()),
         ("summary", facts.summary.clone()),
         ("verify", facts.verify.clone()),
+        ("size", facts.size.clone()),
+        ("visibility", facts.visibility.clone()),
+        ("next", facts.next.clone()),
+        (
+            "changes",
+            note.change_request
+                .as_ref()
+                .map(|change| format!("{} · {}", change.id, change.feedback)),
+        ),
     ];
     for (label, value) in rows {
         if let Some(value) = value {
@@ -960,6 +1020,12 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
         verify: text("verify"),
         evidence,
         event: text("event"),
+        size: text("size")
+            .map(|word| AgentSize::parse(&word).expect("clap-validated size")),
+        visibility: text("visibility").map(|word| {
+            AgentVisibility::parse(&word).expect("clap-validated visibility")
+        }),
+        next: text("next"),
         facts: RunFacts {
             host: text("host"),
             model: text("model"),
@@ -1139,6 +1205,28 @@ fn paint_state(styler: &Styler, state: AgentState, text: &str) -> String {
         | AgentState::Held
         | AgentState::Declined
         | AgentState::Dropped => styler.dim(text),
+    }
+}
+
+fn change_request_json(note: &AgentNote) -> Value {
+    match &note.change_request {
+        Some(ChangeRequest {
+            id,
+            requested_at,
+            feedback,
+        }) => json!({
+            "id": id,
+            "requested_at": requested_at,
+            "feedback": feedback,
+        }),
+        None => match &note.facts.change_request {
+            Some(id) => json!({
+                "id": id,
+                "requested_at": Value::Null,
+                "feedback": Value::Null,
+            }),
+            None => Value::Null,
+        },
     }
 }
 

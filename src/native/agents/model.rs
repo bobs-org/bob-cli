@@ -45,6 +45,10 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "host_outcome",
     "host_commits",
     "host_artifacts",
+    "size",
+    "visibility",
+    "next",
+    "change_request",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -57,6 +61,10 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "host_outcome",
     "host_commits",
     "host_artifacts",
+    "size",
+    "visibility",
+    "next",
+    "change_request",
 ];
 
 /// Lifecycle state of one agent run.
@@ -65,7 +73,7 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
 /// `review`, `review_thin`, `declined`, `failed`, and `unknown`. The
 /// dispatch loop (`--origin dispatch`, pinned to `agents.writer`) may also
 /// write `claimed`, `queued`, `held`, `needs_you`, and `dropped`.
-/// `accepted` belongs to Bryan's settling and is never written yet.
+/// `accepted` is written only by `bob agents accept`, never by `update`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum AgentState {
@@ -288,6 +296,66 @@ impl AgentOutcome {
     }
 }
 
+/// Effort size written on a dispatch note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentSize {
+    Xsmall,
+    Small,
+    Medium,
+    Large,
+    Xlarge,
+}
+
+impl AgentSize {
+    pub(crate) const ALL: [Self; 5] = [
+        Self::Xsmall,
+        Self::Small,
+        Self::Medium,
+        Self::Large,
+        Self::Xlarge,
+    ];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Xsmall => "xsmall",
+            Self::Small => "small",
+            Self::Medium => "medium",
+            Self::Large => "large",
+            Self::Xlarge => "xlarge",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|size| size.as_str() == text.trim())
+    }
+}
+
+/// Who may see a dispatch note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AgentVisibility {
+    Private,
+    Public,
+}
+
+impl AgentVisibility {
+    pub(crate) const ALL: [Self; 2] = [Self::Private, Self::Public];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Private => "private",
+            Self::Public => "public",
+        }
+    }
+
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|visibility| visibility.as_str() == text.trim())
+    }
+}
+
 /// The v1 frontmatter facts of one agent note.
 ///
 /// Strings are stored exactly as written: Bob-built links (`parent`,
@@ -326,6 +394,14 @@ pub(crate) struct AgentFacts {
     pub(crate) host_commits: Option<u32>,
     /// Host-attested: artifacts the host saw the run produce.
     pub(crate) host_artifacts: Option<u32>,
+    /// Effort size (`xsmall`…`xlarge`).
+    pub(crate) size: Option<String>,
+    /// `private` or `public`.
+    pub(crate) visibility: Option<String>,
+    /// Stem of the generation that superseded this note.
+    pub(crate) next: Option<String>,
+    /// UUID of the pending change request written by `bob agents redo`.
+    pub(crate) change_request: Option<String>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -373,6 +449,10 @@ impl AgentFacts {
             "host_outcome" => text(&self.host_outcome),
             "host_commits" => count(self.host_commits),
             "host_artifacts" => count(self.host_artifacts),
+            "size" => text(&self.size),
+            "visibility" => text(&self.visibility),
+            "next" => text(&self.next),
+            "change_request" => text(&self.change_request),
             _ => return None,
         })
     }

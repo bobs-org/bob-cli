@@ -24,7 +24,10 @@ use super::{
         bob_dir_arg, format_arg, help_arg, note_json, open_vault,
         output_format, parse, report_error, OutputFormat, ENVIRONMENT_HELP,
     },
-    model::{AgentMode, AgentOrigin, AgentState, SCHEMA_VERSION},
+    model::{
+        AgentMode, AgentOrigin, AgentSize, AgentState, AgentVisibility,
+        SCHEMA_VERSION,
+    },
     note::parse_note,
     store::{
         atomic_write, fault_point, lock_vault, read_note,
@@ -70,7 +73,9 @@ pub(crate) fn bind_command() -> ClapCommand {
              bead, run set to the request, and no host; the same request \
              replays byte-identically, a later manual bind of that agent to \
              the same task adopts the claimed note, and another request for \
-             the same task and agent refuses. See docs/agents.md.",
+             the same task and agent refuses unless --supersedes names the \
+             prior stem, which swaps the one agent link, stamps one Work \
+             Log line, and sets next: on the prior note. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -173,6 +178,16 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .help("Run key of this agent generation; defaults to the name"),
         )
         .arg(
+            Arg::new("size")
+                .long("size")
+                .short('z')
+                .value_name("SIZE")
+                .value_parser(PossibleValuesParser::new(
+                    AgentSize::ALL.map(AgentSize::as_str),
+                ))
+                .help("Effort size: xsmall, small, medium, large, or xlarge"),
+        )
+        .arg(
             claim_arg("state")
                 .short('s')
                 .value_name("STATE")
@@ -180,6 +195,17 @@ pub(crate) fn bind_command() -> ClapCommand {
                     AgentState::Claimed.as_str()
                 ]))
                 .help("Claim mode: claimed (the default writes running)"),
+        )
+        .arg(
+            Arg::new("supersedes")
+                .long("supersedes")
+                .short('U')
+                .value_name("STEM")
+                .requires("origin")
+                .help(
+                    "Claim mode: replace this stem's agent link with the \
+                     new generation and set next: on the prior note",
+                ),
         )
         .arg(
             Arg::new("task")
@@ -191,6 +217,16 @@ pub(crate) fn bind_command() -> ClapCommand {
                     "Task: note:block-id, [[note#^block-id]], or a stable key \
                      (path#^id, path@hex8)",
                 ),
+        )
+        .arg(
+            Arg::new("visibility")
+                .long("visibility")
+                .short('V')
+                .value_name("VISIBILITY")
+                .value_parser(PossibleValuesParser::new(
+                    AgentVisibility::ALL.map(AgentVisibility::as_str),
+                ))
+                .help("Who may see the note: private or public"),
         )
 }
 
@@ -225,6 +261,12 @@ fn bind_input(matches: &ArgMatches) -> BindInput {
             .get_one::<String>("mode")
             .map(|word| AgentMode::parse(word).expect("clap-validated mode")),
         claim,
+        supersedes: text("supersedes"),
+        size: text("size")
+            .map(|word| AgentSize::parse(&word).expect("clap-validated size")),
+        visibility: text("visibility").map(|word| {
+            AgentVisibility::parse(&word).expect("clap-validated visibility")
+        }),
     }
 }
 
@@ -294,34 +336,40 @@ pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
         fault_point("BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE")?;
     }
     let (path, before, after) = &plan.residence;
-    if after == before {
-        return Ok(());
-    }
-    let undo_note = || {
-        if let Some((note, _)) = &plan.note {
-            let _ = fs::remove_file(note);
+    if after != before {
+        let undo_note = || {
+            if let Some((note, _)) = &plan.note {
+                let _ = fs::remove_file(note);
+            }
+        };
+        let live = fs::read_to_string(path).map_err(|error| {
+            undo_note();
+            AgentsError::io(
+                "io_error",
+                format!("read {}: {error}", path.display()),
+            )
+        })?;
+        if live != *before {
+            undo_note();
+            return Err(AgentsError::io(
+                "stale_note",
+                format!(
+                    "{} changed while bind was planning; nothing was written, \
+                     run bind again",
+                    plan.report.residence
+                ),
+            ));
         }
-    };
-    let live = fs::read_to_string(path).map_err(|error| {
-        undo_note();
-        AgentsError::io("io_error", format!("read {}: {error}", path.display()))
-    })?;
-    if live != *before {
-        undo_note();
-        return Err(AgentsError::io(
-            "stale_note",
-            format!(
-                "{} changed while bind was planning; nothing was written, \
-                 run bind again",
-                plan.report.residence
-            ),
-        ));
+        fault_point("BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE")?;
+        atomic_write(path, after).map_err(|error| {
+            undo_note();
+            io(path, error)
+        })?;
     }
-    fault_point("BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE")?;
-    atomic_write(path, after).map_err(|error| {
-        undo_note();
-        io(path, error)
-    })
+    if let Some((path, text)) = &plan.prior {
+        atomic_write(path, text).map_err(|error| io(path, error))?;
+    }
+    Ok(())
 }
 
 /// The bind payload. `agent_note` is the full note view `show` and
