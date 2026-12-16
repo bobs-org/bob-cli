@@ -32,7 +32,7 @@ pub(crate) use manifest::{
 };
 pub(crate) use manifest::{ProseManifest, SnapshotMode};
 pub(crate) use publish::{publish_notes, publish_prose, Published};
-#[cfg_attr(not(test), allow(unused_imports))]
+#[cfg(test)]
 pub(crate) use read::read_all;
 pub(crate) use read::{read_store, KeptFile, KeptVersion, TextState};
 

@@ -130,7 +130,10 @@ mod tests {
             .expect("another stem is free");
 
         drop(held);
-        lock_waiting(&config, "post_261213", Duration::ZERO)
+        // A subprocess another test forks at this instant can inherit the
+        // flock'd descriptor until its exec closes it, so the release can
+        // land a few microseconds after `drop`. Wait briefly, never forever.
+        lock_waiting(&config, "post_261213", Duration::from_secs(5))
             .expect("free again once the first print installs");
         let _ = fs::remove_dir_all(&scratch);
     }

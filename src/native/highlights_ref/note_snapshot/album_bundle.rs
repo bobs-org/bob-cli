@@ -501,7 +501,6 @@ fn member_file_stem<'a>(stem: &str, path: &'a str) -> Option<&'a str> {
 /// album (the one `subject` file) and every `member`, computed exactly as
 /// assembly computes it. `None` when the set holds no single root-level
 /// album. Story and embed files never enter the digest.
-#[allow(dead_code)] // The version store and post-render check consume this.
 pub(crate) fn album_family_digest(files: &[SourceFile]) -> Option<String> {
     let mut subjects = files
         .iter()
@@ -603,7 +602,6 @@ fn linked_album<L: SourceLoader>(
 ///
 /// Track and record surfaces compare these per-file digests between versions
 /// to say "unchanged since", never the album-wide digest alone.
-#[allow(dead_code)] // The history and reading-copy phases consume this.
 pub(crate) fn target_sources(
     edition: &AlbumEdition,
     target: &str,

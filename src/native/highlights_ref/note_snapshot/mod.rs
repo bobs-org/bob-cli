@@ -32,10 +32,9 @@ pub(crate) mod tests;
 pub(crate) use album::{
     edition_digest, edition_dry_run_omitted, edition_masthead_omitted,
 };
-#[allow(unused_imports)]
-pub(crate) use album_bundle::{
-    album_family_digest, resolve_subject, target_sources, SnapshotSubject,
-};
+#[cfg(test)]
+pub(crate) use album_bundle::album_family_digest;
+pub(crate) use album_bundle::{resolve_subject, target_sources};
 #[allow(unused_imports)]
 pub(crate) use bob::{apply_bob_task_rows, BobTaskContext};
 #[cfg(test)]
@@ -70,11 +69,9 @@ pub(crate) use resolve::{
 };
 #[allow(unused_imports)]
 pub(crate) use serialize::serialize_projected_markdown;
-#[allow(unused_imports)]
 pub(crate) use source_set::{
     capture_source_set, printed_source_set, verify_album_rendered_from,
-    verify_note_rendered_from, verify_rendered_from, AttachmentDigest,
-    DigestScheme, RenderedFromError, SourceSet, SourceSetError,
+    verify_note_rendered_from, RenderedFromError, SourceSet, SourceSetError,
 };
 #[allow(unused_imports)]
 pub(crate) use transclusion::{

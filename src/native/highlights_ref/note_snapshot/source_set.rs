@@ -66,7 +66,6 @@ pub(crate) enum DigestScheme {
     AlbumEdition,
 }
 
-#[allow(dead_code)] // The version store records this in its manifest.
 impl DigestScheme {
     pub(crate) const fn as_str(self) -> &'static str {
         match self {
@@ -95,7 +94,6 @@ pub(crate) struct SourceSet {
     pub digest: String,
 }
 
-#[allow(dead_code)] // The snapshot keep and reading-copy phases consume this.
 impl SourceSet {
     /// The subject note's own file.
     pub(crate) fn subject(&self) -> &SourceFile {

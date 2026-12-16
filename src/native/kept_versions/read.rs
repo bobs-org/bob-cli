@@ -77,7 +77,6 @@ pub(crate) struct KeptVersion {
 }
 
 impl KeptVersion {
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn file(&self, path: &str) -> Option<&KeptFile> {
         self.files.iter().find(|file| file.path == path)
     }
@@ -102,7 +101,7 @@ impl KeptVersion {
 }
 
 /// Every version in both layouts, in capture order.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn read_all(bob_dir: &Path) -> Result<Vec<KeptVersion>, String> {
     let mut versions = Vec::new();
     for layout in Layout::ALL {
