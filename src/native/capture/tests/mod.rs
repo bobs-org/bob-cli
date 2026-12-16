@@ -38,6 +38,7 @@ mod grammar;
 mod note_stamp_gate;
 mod placement;
 mod preview_context;
+mod req_birth_gate;
 mod started;
 mod template;
 mod type_marker;

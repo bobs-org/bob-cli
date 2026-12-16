@@ -803,10 +803,21 @@ pub(super) fn plan_explicit_merge(
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let drawers = capture_drawers::load_drawer_catalog(&request.bob_dir)
         .unwrap_or_default();
+    // A task target this draft created is the merged req's creation
+    // session: its new req head stays plain.
+    let target_born_in_gesture = match &target {
+        crate::native::task_merge::MergeContainer::Task(locator) => planner
+            .task_was_created(
+                &request.bob_dir.join(format!("{}.md", locator.note)),
+                &locator.block_id,
+            ),
+        _ => false,
+    };
     let context = MergeContext {
         today: ctx.today,
         stamp: ctx.stamp.clone(),
         close_minute: Some(ctx.now),
+        target_born_in_gesture,
         daily_read: snapshot
             .notes
             .get(&daily_path)

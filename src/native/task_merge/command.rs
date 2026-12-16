@@ -423,6 +423,7 @@ fn merge_context<'a>(
         today,
         stamp: crate::native::task_log_stamp::task_log_stamp(now),
         close_minute: Some(now),
+        target_born_in_gesture: false,
         daily_path: daily_rel.clone(),
         daily_read: DailyNoteReadState::NotRead,
         task_settings,

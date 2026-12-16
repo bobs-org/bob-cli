@@ -142,10 +142,17 @@ pub(super) fn plan_relation_merges(
             .cloned()
             .map(DailyNoteReadState::Read)
             .unwrap_or(DailyNoteReadState::Missing);
+        // A `~~` merge into the task this draft creates is the merged
+        // req's creation session: its new req head stays plain.
+        let target_born_in_gesture = planner.task_was_created(
+            &request.bob_dir.join(&first.target.path),
+            &first.target.block_id,
+        );
         let merge_context = MergeContext {
             today: ctx.today,
             stamp: ctx.stamp.clone(),
             close_minute: Some(ctx.now),
+            target_born_in_gesture,
             daily_path: daily_path.clone(),
             daily_read: day_read,
             task_settings: &settings,

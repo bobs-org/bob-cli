@@ -235,7 +235,7 @@ fn a_multi_note_existing_task_writes_requirements_at_their_depth() {
     let note = fs::read_to_string(vault.join("work.md")).expect("work note");
     assert!(
         note.contains(
-            "\t- [ ] a\n\t\t- [ ] b\n\t\t\t- [ ] c\n\t\t\t\t- note c\n"
+            "\t- [ ] a [created_at:: 2026-06-15T00:00]\n\t\t- [ ] b\n\t\t\t- [ ] c\n\t\t\t\t- note c\n"
         ),
         "{note}"
     );
@@ -253,7 +253,7 @@ fn the_same_line_form_writes_its_requirement_chain_at_depth() {
     let note = fs::read_to_string(vault.join("work.md")).expect("work note");
     assert!(
         note.contains(
-            "\t- [ ] Handles CRLF\n\t\t- [ ] sub\n\t\t\t- [ ] subsub\n\t\t\t\t- why\n"
+            "\t- [ ] Handles CRLF [created_at:: 2026-06-15T00:00]\n\t\t- [ ] sub\n\t\t\t- [ ] subsub\n\t\t\t\t- why\n"
         ),
         "{note}"
     );

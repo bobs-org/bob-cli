@@ -161,7 +161,7 @@ fn first_req_scoops_a_loose_prj_note_into_notes() {
             "type: \"[[project]]\"\n",
             "---\n",
             "- [ ] #task #prj Pm root ^prj\n",
-            "\t- [ ] only req\n",
+            "\t- [ ] only req [created_at:: 2026-06-15T00:00]\n",
             "\n",
             "## Tasks\n",
             "- [ ] #task Row a\n",

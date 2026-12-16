@@ -5549,12 +5549,13 @@ fn plan_capture_item_inner(
                         child_indent_unit(planner, &target)
                             .unwrap_or_else(|_| "\t".to_string())
                     });
-                let block = render_same_line_req_block(
+                let rendered = render_same_line_req_block(
                     &parsed.body,
                     &parsed.sub_bullets,
                     &clip_sites,
                     &indent,
                 )?;
+                let mut blocks = [rendered.clone()];
                 let (plan, report) = plan_insert_reqs_capture(
                     planner,
                     &request.bob_dir,
@@ -5562,9 +5563,17 @@ fn plan_capture_item_inner(
                     route,
                     effective_target,
                     section.as_ref(),
-                    &[block],
+                    &mut blocks,
+                    now,
                     request.dry_run,
                 )?;
+                // `task_line` reads the gated head, so the preview shows
+                // the `created_at` the commit writes.
+                if blocks[0] != rendered
+                    && let Some(head) = blocks[0].split('\n').next()
+                {
+                    block_first_line = head.to_string();
+                }
                 requirement_writes.push(report);
                 plan
             } else {
@@ -7062,19 +7071,15 @@ fn stamp_capture_note_block(
     if planner.loaded_texts(target).is_none() {
         let _ = planner.current_contents(target)?;
     }
-    let Some((original, current)) = planner.loaded_texts(target) else {
+    let Some((_, current)) = planner.loaded_texts(target) else {
         return Ok(rows.to_vec());
     };
-    // Only a note this draft already wrote can hold a task it created, so
-    // the common capture never scans the original text.
-    if let SubBulletTarget::BlockId(block_id) = sub_bullet_target
-        && original != current
-        && (planner.task_was_created(target, block_id) || block_id == "prj")
-        && !matches!(
-            note_tasks::scan(&original, task_settings).by_block_id(block_id),
-            note_tasks::BlockIdLookup::Found(_)
-        )
-    {
+    if sub_bullet::owner_born_in_draft(
+        planner,
+        target,
+        sub_bullet_target,
+        task_settings,
+    )? {
         return Ok(rows.to_vec());
     }
     let gmail_folder = &task_settings.gmail_folder;
@@ -7613,14 +7618,14 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     let mut filed = MultiNoteFiling::default();
     let mut placed = HashSet::new();
     let mut requirement_writes = Vec::new();
-    let req_rows = render_existing_req_groups(
+    let mut req_rows = render_existing_req_groups(
         &parsed.sub_bullets,
         &clip_sites,
         &child_indent,
         &mut placed,
     )?;
     if !req_rows.is_empty() {
-        let req_blocks = req_rows
+        let mut req_blocks = req_rows
             .iter()
             .map(|rows| block_text(rows))
             .collect::<Vec<_>>();
@@ -7631,10 +7636,20 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             &route,
             &effective_target,
             glued_section.as_ref(),
-            &req_blocks,
+            &mut req_blocks,
+            now,
             request.dry_run,
         )?;
         filed.record_parent(&plan);
+        // The gate rewrites only each block's head line, so the preview
+        // rows take the written head and keep every other row.
+        for (rows, block) in req_rows.iter_mut().zip(&req_blocks) {
+            if let (Some(head), Some(written)) =
+                (rows.first_mut(), block.split('\n').next())
+            {
+                head.text = written.to_string();
+            }
+        }
         for rows in &req_rows {
             filed.preview_requirement(rows);
         }

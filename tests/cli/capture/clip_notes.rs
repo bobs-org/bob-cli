@@ -616,12 +616,20 @@ fn same_line_requirement_nests_clip_under_new_requirement() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^goog-exit\n",
-            "\t- [ ] Fix issue\n",
+            "\t- [ ] Fix issue [created_at:: 2026-07-31T13:14]\n",
             "\t\t- COPIED EVIDENCE\n",
             "\t- **Notes**\n",
             "\t\t- existing note\n",
         )
     );
+    // The requirement root records the draft's minute (the parent has no
+    // birth minute): `task_line` and the task block carry it, `text` stays
+    // as typed.
+    assert_eq!(
+        json["task_line"], "- [ ] Fix issue [created_at:: 2026-07-31T13:14]",
+        "{json}"
+    );
+    assert_eq!(json["text"], "[ ] Fix issue", "{json}");
     // The previewed block carries the clip at its row.
     let lines: Vec<&str> = json["task_blocks"][0]["lines"]
         .as_array()
@@ -632,6 +640,10 @@ fn same_line_requirement_nests_clip_under_new_requirement() {
     assert!(
         lines.contains(&"\t\t- COPIED EVIDENCE"),
         "preview should nest the clip under the requirement: {lines:?}"
+    );
+    assert!(
+        lines.contains(&"\t- [ ] Fix issue [created_at:: 2026-07-31T13:14]"),
+        "task_blocks carry the written field: {lines:?}"
     );
 
     // An authored child stays ahead of the clip.
@@ -653,7 +665,7 @@ fn same_line_requirement_nests_clip_under_new_requirement() {
         fs::read_to_string(vault.join("cash.md")).expect("read note"),
         concat!(
             "- [ ] #task Parent ^goog-exit\n",
-            "\t- [ ] Fix issue\n",
+            "\t- [ ] Fix issue [created_at:: 2026-07-31T13:14]\n",
             "\t\t- detail note\n",
             "\t\t- COPIED EVIDENCE\n",
             "\t- **Notes**\n",

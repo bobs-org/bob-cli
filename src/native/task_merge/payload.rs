@@ -12,6 +12,7 @@ use super::{
         markdown, note_tasks,
         note_tasks::NoteTaskSettings,
         project_dependencies, projects,
+        req_instants::OwnerReqGate,
         task_block_layout::{self, ReqTarget},
         task_children, task_complete,
         task_dependencies::inline_code_spans,
@@ -491,6 +492,19 @@ pub(crate) fn prepare_task_merge(
                     "task target line is missing",
                 )
             })?;
+        // S's description becomes a new depth-1 req head on T, gated at
+        // the merge's one clock against T's birth minute. The reqs and
+        // notes copied under it keep their bytes.
+        if let Some(minute) = context.close_minute {
+            let gate = OwnerReqGate::new(
+                target_line,
+                minute,
+                context.target_born_in_gesture,
+            );
+            for payload in &mut prepared_payloads {
+                payload.contents = gate.stamp(&payload.contents);
+            }
+        }
         let blocks: Vec<String> = prepared_payloads
             .iter()
             .map(|payload| payload.contents.clone())

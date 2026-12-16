@@ -75,7 +75,7 @@ fn screenshot_draft_places_the_clip_under_the_requirement() {
     assert!(
         bob_note(&surfaces).contains(concat!(
             "- [ ] #task gap-time ^gap-time\n",
-            "\t- [ ] Fix issue\n",
+            "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n",
             "\t\t- hello from clipboard\n",
             "- [ ] #task other ^other\n",
         )),
@@ -89,7 +89,9 @@ fn screenshot_draft_places_the_clip_under_the_requirement() {
         .expect("task block lines");
     let req = lines
         .iter()
-        .position(|line| line["text"] == "\t- [ ] Fix issue")
+        .position(|line| {
+            line["text"] == "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]"
+        })
         .expect("requirement row");
     assert_eq!(lines[req + 1]["text"], "\t\t- hello from clipboard");
     assert_eq!(lines[req + 1]["depth"], 2);
@@ -510,7 +512,7 @@ fn screenshot_draft_nests_multi_line_clipboards() {
     );
     assert_eq!(
         requirement_block(&run),
-        "\t- [ ] Fix issue\n\t\t- first\n\t\t- second\n\t\t- third\n"
+        "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n\t\t- first\n\t\t- second\n\t\t- third\n"
     );
     assert_eq!(run.json["clips"][0]["anchor"]["kind"], "requirement");
 }
@@ -533,7 +535,7 @@ fn screenshot_draft_nests_an_image_attachment() {
     assert_eq!(run.json["clip"]["mode"], "attachments");
     let block = requirement_block(&run);
     assert!(
-        block.starts_with("\t- [ ] Fix issue\n\t\t- ![[img/shot.png"),
+        block.starts_with("\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n\t\t- ![[img/shot.png"),
         "{block}"
     );
     assert!(run.vault.join("img/shot.png").exists());
@@ -553,7 +555,7 @@ fn screenshot_draft_nests_a_snippet_link() {
     let reference = snippet.strip_suffix(".md").unwrap_or(snippet);
     assert_eq!(
         requirement_block(&run),
-        format!("\t- [ ] Fix issue\n\t\t- [[{reference}]]\n")
+        format!("\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n\t\t- [[{reference}]]\n")
     );
     assert!(run.files.contains_key(snippet), "{snippet}");
 }
@@ -574,7 +576,7 @@ fn screenshot_draft_nests_counted_history_in_order() {
     assert_eq!(run.json["clip"]["mode"], "history");
     assert_eq!(
         requirement_block(&run),
-        "\t- [ ] Fix issue\n\t\t- live\n\t\t- older\n\t\t- oldest\n"
+        "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n\t\t- live\n\t\t- older\n\t\t- oldest\n"
     );
 }
 
@@ -597,7 +599,8 @@ fn screenshot_draft_dry_run_without_clip_reports_not_read() {
         .as_array()
         .expect("task block lines");
     assert!(
-        lines.iter().any(|line| line["text"] == "\t- [ ] Fix issue"),
+        lines.iter().any(|line| line["text"]
+            == "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]"),
         "{lines:?}"
     );
 }
@@ -615,7 +618,7 @@ fn clipboard_bytes_under_a_requirement_stay_inert() {
     assert_eq!(
         block,
         concat!(
-            "\t- [ ] Fix issue\n",
+            "\t- [ ] Fix issue [created_at:: 2026-07-15T12:00]\n",
             "\t\t- \\[ ] copied task @bob+other %c\n",
             "\t\t- __Bold Title__\n",
         ),

@@ -140,8 +140,8 @@ fn first_req_scoops_only_preexisting_notes_before_planning_new_notes() {
         fs::read_to_string(&target).expect("read target"),
         concat!(
             "- [ ] #task Existing [created::2026-01-01] ^ex\n",
-            "\t- [ ] Add the export checksum\n",
-            "\t- [ ] Verify the manifest\n",
+            "\t- [ ] Add the export checksum [created_at:: 2026-06-15T00:00]\n",
+            "\t- [ ] Verify the manifest [created_at:: 2026-06-15T00:00]\n",
             "\t- **Notes**\n",
             "\t\t- old note one\n",
             "\t\t- old note two\n",
@@ -167,7 +167,7 @@ fn req_only_capture_keeps_notes_drawer_nonempty_and_existing_reqs_append() {
     let after_empty = fs::read_to_string(&target).expect("read work note");
     assert!(
         after_empty.contains(
-            "- [ ] #task Empty owner ^empty\n\t- [ ] First req\n- [ ] #task Has req"
+            "- [ ] #task Empty owner ^empty\n\t- [ ] First req [created_at:: 2026-06-15T00:00]\n- [ ] #task Has req"
         ),
         "{after_empty}"
     );
@@ -185,10 +185,10 @@ fn req_only_capture_keeps_notes_drawer_nonempty_and_existing_reqs_append() {
         fs::read_to_string(&target).expect("read work note"),
         concat!(
             "- [ ] #task Empty owner ^empty\n",
-            "\t- [ ] First req\n",
+            "\t- [ ] First req [created_at:: 2026-06-15T00:00]\n",
             "- [ ] #task Has req ^has\n",
             "\t- [ ] Existing req\n",
-            "\t- [ ] Added req\n",
+            "\t- [ ] Added req [created_at:: 2026-06-15T00:00]\n",
             "\t- **Notes**\n",
             "\t\t- Existing context\n",
             "\t\t- *2026-06-15 00:00* — note to file\n",
@@ -212,7 +212,7 @@ fn same_line_req_and_its_children_insert_as_one_block() {
         fs::read_to_string(&target).expect("read work note"),
         concat!(
             "- [ ] #task Owner ^ex\n",
-            "\t- [ ] Handles CRLF\n",
+            "\t- [ ] Handles CRLF [created_at:: 2026-06-15T00:00]\n",
             "\t\t- [ ] Windows line endings\n",
             "\t\t\t- Fixture: windows.csv\n",
             "\t- **Notes**\n",
@@ -243,11 +243,11 @@ fn nested_requirements_count_at_every_depth_like_new_blocks() {
         fs::read_to_string(&target).expect("read work note"),
         concat!(
             "- [ ] #task Owner ^ex\n",
-            "\t- [ ] Outer\n",
+            "\t- [ ] Outer [created_at:: 2026-06-15T00:00]\n",
             "\t\t- [ ] Inner\n",
             "\t\t\t- [ ] Deepest\n",
             "\t\t- note of outer\n",
-            "\t- [ ] Second\n",
+            "\t- [ ] Second [created_at:: 2026-06-15T00:00]\n",
         )
     );
 }
@@ -280,10 +280,17 @@ fn forced_task_and_task_ref_targets_write_same_line_requirements() {
     assert_success(&ref_capture);
     let note = fs::read_to_string(&target).expect("read work note");
     assert!(
-        note.contains("\t- [ ] Forced requirement\n\t\t- [ ] Forced child\n"),
+        note.contains(
+            "\t- [ ] Forced requirement [created_at:: 2026-06-15T00:00]\n\t\t- [ ] Forced child\n"
+        ),
         "{note}"
     );
-    assert!(note.contains("\t- [ ] Ref requirement\n"), "{note}");
+    assert!(
+        note.contains(
+            "\t- [ ] Ref requirement [created_at:: 2026-06-15T00:00]\n"
+        ),
+        "{note}"
+    );
 }
 
 #[test]
@@ -361,7 +368,7 @@ fn project_root_task_accepts_existing_requirement_groups() {
     assert_requirement(&json, "#prj Project root", 1, 0, false, false);
     let note = fs::read_to_string(target).expect("read project note");
     assert!(
-        note.contains("\t- [ ] First project requirement\n"),
+        note.contains("\t- [ ] First project requirement [created_at:: 2026-06-15T00:00]\n"),
         "{note}"
     );
 }

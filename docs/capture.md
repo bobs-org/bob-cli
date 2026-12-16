@@ -1666,8 +1666,12 @@ notes from the same draft file into `NOTES`. The same-line `@route+id [ ]
 text` form inserts the item and its authored children as one requirement
 block. Both forms preview the scoop and report the requirements added.
 
-Requirements and their authored children are never stamped; the notes are. See
-[Task-note stamps](#task-note-stamps).
+Requirements never get a note-stamp lead; the notes do (see
+[Task-note stamps](#task-note-stamps)). A requirement written with its new
+task stays plain. A requirement root added to an existing task records the
+minute it was added as a trailing `[created_at:: …]`, and its authored
+children stay plain; see
+[Requirement birth minutes](#requirement-birth-minutes).
 
 In an editor, typing the space in an eligible dash-bullet start `- [` expands
 it to `- [ ] ` through `bob capture-rewrite`; the shared resolver decides
@@ -8502,7 +8506,7 @@ bytes do not change.
 | Each top-level clipboard row (`%c`, `--clip`) filed there, including image embeds | Yes |
 | Note opened in Obsidian directly under an existing requirement | Yes |
 | Bullets nested under a note | No; they belong to that note |
-| Requirements and any bullets written under them in the same gesture | No |
+| Requirements and any bullets written under them in the same gesture | No lead; a requirement root added to an existing task records its own [birth minute](#requirement-birth-minutes) as a trailing field instead |
 | Drawer headers, managed links, logs, and subtasks | No |
 | Notes written in the same draft that creates their task or project note | No |
 | Plain note filed in the minute its task's `created_at` records | No; see [the birth minute](#a-note-in-its-tasks-birth-minute) |
@@ -8569,6 +8573,53 @@ becomes its own task, [Task Split](task-split.md#2-what-it-writes) drops the
 stamp from the title, alias, and ID. A stamped requirement that becomes a task
 through [project](projects.md) or [book](books.md) promotion loses the stamp
 from its title too.
+
+##### Requirement birth minutes {#requirement-birth-minutes}
+
+A requirement added to a task that already exists records the minute it was
+added too, as one trailing
+[`[created_at:: YYYY-MM-DDTHH:MM]`](task-instants.md#requirements) field
+rather than a lead. Obsidian shows it as a quiet `+ 19:24` after the
+requirement ([Requirement marks](date-marks.md#requirement-marks)). Capture
+at 19:24 `@work+dentist [ ] Bring the X-rays` on a task born at 19:15:
+
+```markdown
+- [ ] #task Call the dentist [created_at:: 2026-12-14T19:15] [created::2026-12-14] ^dentist
+	- [ ] Bring the X-rays [created_at:: 2026-12-14T19:24]
+```
+
+The note-less `@route+id` requirement groups, the same-line
+`@route+id [ ] text` form, and the authored bullets after an existing-task
+link all gate each requirement root they insert with the draft's one minute,
+the minute its notes are stamped with. The rules, in order:
+
+1. Only the root of each written requirement subtree is gated. The
+   requirements and notes nested under it were born with it and stay plain.
+2. A requirement written in the draft that created its task, or the project
+   note whose `^prj` line owns it, stays plain, even across a minute
+   rollover.
+3. A requirement under a recurring (`[repeat::]`) task stays plain.
+4. A root that already carries any `created_at`, valid or not, keeps its
+   bytes.
+5. Otherwise the root stays plain only when the draft's minute equals the
+   task's valid `created_at` exactly. A task with no valid `created_at`, or
+   the same clock time on another day, gets the field. There is no grace
+   minute.
+
+Requirements in a new task's block are never stamped: they are born with the
+task. A merge into an existing task (`>`, a merge label or `~~`, and
+`bob task merge`) writes the source's title as a new requirement root on the
+target the same way, at the merge's minute; the requirements and notes it
+carries keep their bytes. A `<` merge-in folds sources into the task its
+draft creates, so their roots stay plain. See
+[Task merge](task-merge.md#2-the-fate-of-everything-a-merge-touches).
+
+In JSON, `text` and `sub_bullets` stay as typed; `task_line` and
+`task_blocks` carry the written field, and a dry run shows exactly what a
+commit at the same minute writes. Every other reader shows the requirement's
+text without the field
+([Requirement readers](task-instants.md#requirement-readers)). The rule and
+its shared vectors live in [Task birth and close minutes](task-instants.md#write-gate).
 
 #### Several notes at once
 

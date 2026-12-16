@@ -287,6 +287,7 @@ newest minute first, with rows that carry no minute after the timed ones.
 | Gesture-born creation: capture (CLI, Mac Capture, agents), project-note capture, `O` open-line task, `#task` snippet, Task Split, promote, project seed (child bullets and req seeds), `bob ref create` reading tasks, book births, successor/Close Card creations | yes — the gesture's clock | — |
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
 | Requirement heads added after the owner's creation session: Obsidian `o` / `O` req scaffolds and the `- [` assist | yes — the scaffold flush's clock, through the [req write gate](#write-gate) | — |
+| Requirement roots added to an existing task: capture's `@route+id` requirement groups, the same-line `@route+id [ ] text` form, and existing-task link bullets; a task merge's new requirement head (`bob task merge`, `>`, merge labels) | yes, the [req mode](#requirements) — the gesture's clock, through the [write gate](#write-gate), on the root only | — |
 | Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), task merge retirement, mail close | — | yes, iff the close date equals the wall-clock date |
 | `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
 | Reconstructions: gmail/gcal sync, born-done and past-day event closes, the tasks a past Pomodoro recording completes (it closes an earlier session), reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
@@ -419,9 +420,10 @@ matches. Notes under a stamped req still gate against the owner task's
   line is gated, and every later byte is kept. Writers never string-append
   the field.
 
-The Obsidian `o` / `O` req scaffolds and the `- [` assist are the first
-writers ([Rollout](#rollout)). The Obsidian date marks rendered the field
-before any writer emitted it; writers append their rows to the
+The Obsidian `o` / `O` req scaffolds and the `- [` assist were the first
+writers, and Rust capture and task merges now emit the field too
+([Rollout](#rollout)). The Obsidian date marks shipped first, so no writer
+emits a field a client cannot render. Writers append their rows to the
 [witness table](#witness-rule) as they ship. The req vectors live in
 `tests/fixtures/req_instants/` ([Vectors](#vectors)).
 
@@ -664,6 +666,33 @@ first: the additive [requirement JSON](#requirement-readers), clean req
 text on every Rust surface, the human `+ {label}`, and the
 [requirement repair](#requirement-repair) in `bob task tidy`. Later changes
 append their writers here.
+
+Rust req birth-minute writers (a req's `created_at`; the bob-plugins
+requirement writers are listed above):
+
+- Rust capture (CLI, Mac Capture, agents) gates every requirement root it
+  inserts on an existing task with the draft's one minute: note-less
+  `@route+id` requirement groups, the same-line `@route+id [ ] text` form,
+  and the authored bullets after an existing-task link. The capture layer
+  places the field on each root before `insert_reqs`, which stays
+  byte-pure, and the preview (`task_line`, the requirement rows, and
+  `task_blocks`) reads the same gated bytes. A root in its owner's creation
+  session (a task or `^prj` project note the same draft created), under a
+  recurring owner, already carrying the key, or written in the owner's
+  exact birth minute stays plain; children never get a field. Requirements
+  in a new task's block are creation reqs and stay plain. See
+  [Requirement birth minutes](capture.md#requirement-birth-minutes).
+- Task merges (`bob task merge` and capture's `>` merges, merge labels, and
+  `<` merge-ins) gate the new requirement head S's description becomes on
+  T at the merge's one minute, the minute S's `closed_at` gets, against T's
+  birth minute. A target the capture draft created (every `<` merge-in)
+  keeps the head plain, and S's copied reqs move byte for byte. See
+  [Task merge](task-merge.md#2-the-fate-of-everything-a-merge-touches).
+
+The cost on the capture preview lane is O(1) per inserted root: the owner
+line the insert already reads gives R and the recurrence test, and the
+creation-session check scans the note's original text only when the draft
+already created the target.
 
 ## Vectors
 

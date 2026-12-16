@@ -206,16 +206,23 @@ fn merge_into_req_owning_task_leaves_task_tidy_with_no_changes() {
             "\t\t- Existing note\n",
         ),
     );
-    let merged = run_merge(
+    let merged = configured(
         &temp,
         &vault,
-        &["-o", "-f", "json", "-i", "dest:target", "src:src"],
+        &["merge", "-o", "-f", "json", "-i", "dest:target", "src:src"],
         None,
-    );
+    )
+    .env("BOB_NOW", "2026-12-14 19:42:10")
+    .output()
+    .expect("run bob task merge");
     assert_exit(&merged, 0);
     let dest = fs::read_to_string(vault.join("dest.md")).expect("read dest");
+    // The new requirement head records the merge minute (the target has no
+    // birth minute); the copied note stays as written, and tidy accepts it.
     assert!(
-        dest.contains("\t- [ ] New requirement\n\t\t- Source note\n"),
+        dest.contains(
+            "\t- [ ] New requirement [created_at:: 2026-12-14T19:42]\n\t\t- Source note\n"
+        ),
         "{dest}"
     );
 

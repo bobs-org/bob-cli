@@ -294,9 +294,50 @@ fn stampable_note_text<'a>(
     Some(text)
 }
 
+/// Whether the existing task a capture write targets was created by an
+/// earlier item of this same draft, its creation session: a task the draft
+/// recorded as created, or a `^prj` line whose project note the draft
+/// wrote, and either way absent from the note's original text. Notes and
+/// requirements written on it belong to its birth and are never stamped.
+/// The cheap checks run first, so the common capture never copies or scans
+/// the original text.
+pub(super) fn owner_born_in_draft(
+    planner: &mut CaptureBatchPlanner,
+    target: &Path,
+    sub_bullet_target: &SubBulletTarget,
+    task_settings: &note_tasks::NoteTaskSettings,
+) -> Result<bool, CaptureError> {
+    let SubBulletTarget::BlockId(block_id) = sub_bullet_target else {
+        return Ok(false);
+    };
+    if !planner.task_was_created(target, block_id) && block_id != "prj" {
+        return Ok(false);
+    }
+    if planner.loaded_texts(target).is_none() {
+        let _ = planner.current_contents(target)?;
+    }
+    let Some((original, current)) = planner.loaded_texts(target) else {
+        return Ok(false);
+    };
+    Ok(original != current
+        && !matches!(
+            note_tasks::scan(&original, task_settings).by_block_id(block_id),
+            note_tasks::BlockIdLookup::Found(_)
+        ))
+}
+
 /// Insert requirement blocks under an existing task and report the
 /// first-requirement scoop. Capture calls this before planning any notes in
 /// the same draft, so only notes that existed before this item are scooped.
+///
+/// Each block's head goes through the req write gate first
+/// (`docs/task-instants.md` §Write gate) with the draft's one clock `now`:
+/// a head written outside the owner's creation session, at a minute other
+/// than the owner's valid `created_at`, gains `[created_at:: now]`; its
+/// subtree stays plain. `blocks` is gated in place, so the caller's preview
+/// reads exactly the bytes the commit writes; `insert_reqs` stays
+/// byte-pure.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_insert_reqs_capture(
     planner: &mut CaptureBatchPlanner,
     bob_dir: &Path,
@@ -304,7 +345,8 @@ pub(super) fn plan_insert_reqs_capture(
     route: &str,
     sub_bullet_target: &SubBulletTarget,
     section_selector: Option<&DrawerSelector>,
-    blocks: &[String],
+    blocks: &mut [String],
+    now: chrono::NaiveDateTime,
     dry_run: bool,
 ) -> Result<(CaptureWritePlan, RequirementWriteJson), CaptureError> {
     if section_selector.is_some() {
@@ -326,6 +368,14 @@ pub(super) fn plan_insert_reqs_capture(
                 "sub-bullet capture invariant failed: parent line is missing",
             )
         })?;
+    let gate = crate::native::req_instants::OwnerReqGate::new(
+        parent_preimage,
+        now,
+        owner_born_in_draft(planner, target, sub_bullet_target, &settings)?,
+    );
+    for block in blocks.iter_mut() {
+        *block = gate.stamp(block);
+    }
     let write = task_block_layout::insert_reqs(
         &contents,
         task_block_layout::ReqTarget {

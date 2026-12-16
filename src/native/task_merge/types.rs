@@ -81,10 +81,15 @@ pub(crate) struct MergeContext<'a> {
     pub(crate) today: NaiveDate,
     /// Minute stamp for Cancel Log entries written by this merge.
     pub(crate) stamp: String,
-    /// The witnessed `[closed_at::]` minute for every source this merge
-    /// retires, from the same clock as `stamp`; `None` writes the date
-    /// alone.
+    /// The merge's one witnessed minute, from the same clock as `stamp`:
+    /// the `[closed_at::]` of every source it retires and the req
+    /// `[created_at::]` its new requirement head may gain on a task
+    /// target. `None` writes the close date alone and no req field.
     pub(crate) close_minute: Option<NaiveDateTime>,
+    /// The task target was created by the same gesture (a capture draft
+    /// that wrote it), so a requirement merged into it is born with it and
+    /// its head stays plain.
+    pub(crate) target_born_in_gesture: bool,
     pub(crate) daily_path: PathBuf,
     pub(crate) daily_read: DailyNoteReadState,
     pub(crate) task_settings: &'a NoteTaskSettings,

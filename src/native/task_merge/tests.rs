@@ -41,13 +41,25 @@ fn prepare(
     snapshot: &VaultSnapshot,
     request: &MergeRequest,
 ) -> Result<PreparedMerge, MergeError> {
+    prepare_at(snapshot, request, None, false)
+}
+
+/// [`prepare`] with the merge's witnessed minute and whether the gesture
+/// created the target.
+fn prepare_at(
+    snapshot: &VaultSnapshot,
+    request: &MergeRequest,
+    close_minute: Option<chrono::NaiveDateTime>,
+    target_born_in_gesture: bool,
+) -> Result<PreparedMerge, MergeError> {
     let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
     let note_index = NoteIndex::from_paths(snapshot.notes.keys().cloned());
     let catalog = BTreeMap::new();
     let context = MergeContext {
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
-        close_minute: None,
+        close_minute,
+        target_born_in_gesture,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -79,6 +91,7 @@ fn plan_with_policy(
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
+        target_born_in_gesture: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -197,6 +210,7 @@ fn assert_planner_invariants(
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
+        target_born_in_gesture: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -488,6 +502,84 @@ fn mg1_title_only_source_lands_as_one_requirement() {
     );
     assert_eq!(plan.sources[0].disposition, SourceDisposition::Open);
     assert_eq!(plan.sources[0].moved_notes, 0);
+}
+
+fn merge_minute() -> chrono::NaiveDateTime {
+    NaiveDate::from_ymd_opt(2026, 11, 3)
+        .and_then(|date| date.and_hms_opt(14, 32, 0))
+        .expect("valid minute")
+}
+
+/// Merge `src:src` into `dest:target` (`target_line` plus a newline) at
+/// the merge minute and return the target's postimage.
+fn merged_target(target_line: &str, born: bool) -> String {
+    let snapshot = snapshot(&[
+        (
+            "src.md",
+            concat!(
+                "- [ ] #task Source [created_at:: 2026-10-01T08:00] [created::2026-10-01] ^src\n",
+                "\t- [ ] Old req [created_at:: 2026-10-02T09:00]\n",
+                "\t\t- [ ] Born with old req\n",
+                "\t- [ ] Plain req\n",
+            ),
+        ),
+        ("dest.md", &format!("{target_line}\n")),
+    ]);
+    let plan = prepare_at(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+        Some(merge_minute()),
+        born,
+    )
+    .expect("merge payload");
+    post(&plan, "dest.md").to_string()
+}
+
+#[test]
+fn merge_gates_the_new_req_head_at_its_minute_and_moves_copied_reqs_verbatim() {
+    let target = "- [ ] #task Target [created_at:: 2026-11-03T09:00] [created::2026-11-03] ^target";
+    assert_eq!(
+        merged_target(target, false),
+        format!(
+            concat!(
+                "{}\n",
+                "\t- [ ] Source [created_at:: 2026-11-03T14:32]\n",
+                "\t\t- [ ] Old req [created_at:: 2026-10-02T09:00]\n",
+                "\t\t\t- [ ] Born with old req\n",
+                "\t\t- [ ] Plain req\n",
+            ),
+            target
+        )
+    );
+
+    // An unknown target minute stamps too.
+    let legacy = "- [ ] #task Target [created::2026-11-01] ^target";
+    assert!(merged_target(legacy, false)
+        .contains("\t- [ ] Source [created_at:: 2026-11-03T14:32]\n"),);
+}
+
+#[test]
+fn merge_keeps_the_new_req_head_plain_in_the_target_birth_minute_or_session() {
+    let cases = [
+        (
+            "- [ ] #task Target [created_at:: 2026-11-03T14:32] [created::2026-11-03] ^target",
+            false,
+        ),
+        ("- [ ] #task Target [created::2026-11-03] ^target", true),
+        (
+            "- [ ] #task Target [repeat:: every week] [created::2026-11-01] ^target",
+            false,
+        ),
+    ];
+    for (target, born) in cases {
+        let merged = merged_target(target, born);
+        assert!(merged.contains("\t- [ ] Source\n"), "{target}: {merged}");
+        assert_eq!(
+            merged.matches("created_at").count(),
+            usize::from(target.contains("created_at")) + 1,
+            "{target}: {merged}"
+        );
+    }
 }
 
 #[test]
@@ -1567,6 +1659,7 @@ fn retire_with_policies(
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
+        target_born_in_gesture: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,
@@ -1612,6 +1705,7 @@ fn classify(
         today: NaiveDate::from_ymd_opt(2026, 11, 3).expect("valid date"),
         stamp: "2026-11-03 14:32".to_string(),
         close_minute: None,
+        target_born_in_gesture: false,
         daily_path: PathBuf::from("daily/2026-11-03.md"),
         daily_read: DailyNoteReadState::NotRead,
         task_settings: &settings,

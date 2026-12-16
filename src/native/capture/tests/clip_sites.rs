@@ -480,7 +480,7 @@ fn existing_task_notes_and_same_line_requirements_place_child_sites() {
         work.trim_end(),
         block(&[
             "- [ ] #task Parent ^parent",
-            "\t- [ ] Fix issue",
+            "\t- [ ] Fix issue [created_at:: 2026-07-15T10:00]",
             "\t\t- detail",
             "\t\t\t- \\[ ] pasted",
             "\t\t- [ ] pasted",
@@ -1042,21 +1042,80 @@ fn capture_stamps_each_top_level_multi_note_and_leaves_nested_rows_plain() {
 }
 
 #[test]
-fn capture_keeps_requirement_blocks_plain_and_stamps_the_following_note() {
+fn capture_keeps_requirements_born_with_their_task_plain() {
+    let fixture = ClipFixture::new("unused", &[]);
+
+    let (_, inbox) = fixture.staged(
+        "Plan trip\n- [ ] Need a review\n  - [ ] Cover edge cases\n  - Include edge cases\n- context",
+        INBOX_FILE,
+    );
+
+    assert!(
+        inbox.contains(&format!("- [ ] #task Plan trip {BORN}\n")),
+        "{inbox}"
+    );
+    assert!(inbox.contains("\t- [ ] Need a review\n"), "{inbox}");
+    assert!(inbox.contains("\t\t- [ ] Cover edge cases\n"), "{inbox}");
+    assert!(inbox.contains("\t\t- Include edge cases\n"), "{inbox}");
+    assert!(inbox.contains("\t\t- context\n"), "{inbox}");
+    assert_eq!(inbox.matches("2026-07-15T10:00").count(), 1, "{inbox}");
+}
+
+#[test]
+fn capture_stamps_a_requirement_root_on_an_existing_task_and_the_following_note(
+) {
     let fixture = ClipFixture::new("unused", &[]);
     fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
 
     let (_, work) = fixture.staged(
-        "@work+parent\n- [ ] Need a review\n  - Include edge cases\n- context",
+        "@work+parent\n- [ ] Need a review\n  - [ ] Cover edge cases\n  - Include edge cases\n- context",
         "work.md",
     );
 
-    assert!(work.contains("\t- [ ] Need a review\n"), "{work}");
-    assert!(work.contains("\t\t- Include edge cases\n"), "{work}");
+    assert!(
+        work.contains(
+            "\t- [ ] Need a review [created_at:: 2026-07-15T10:00]\n\t\t- [ ] Cover edge cases\n\t\t- Include edge cases\n"
+        ),
+        "{work}"
+    );
     assert!(work.contains("\t- **Notes**\n"), "{work}");
     assert!(
         work.contains("\t\t- *2026-07-15 10:00* — context\n"),
         "{work}"
+    );
+}
+
+#[test]
+fn a_requirement_preview_shows_the_stamped_head_the_commit_writes() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    fixture.write_note("work.md", "- [ ] #task Parent ^parent\n");
+
+    let (batch, work) = fixture
+        .staged("@work+parent\n- [ ] Handles CRLF %c\n  - detail", "work.md");
+
+    let head = "- [ ] Handles CRLF [created_at:: 2026-07-15T10:00]";
+    assert_eq!(
+        work.trim_end(),
+        block(&[
+            "- [ ] #task Parent ^parent",
+            &format!("\t{head}"),
+            "\t\t- detail",
+            "\t\t- pasted",
+        ])
+    );
+    let preview = batch.items[0]
+        .result
+        .notes
+        .iter()
+        .find(|note| note.print_only)
+        .expect("requirement preview with clip rows");
+    assert_eq!(
+        preview
+            .rows
+            .iter()
+            .map(|row| row.text.as_str())
+            .collect::<Vec<_>>(),
+        [head, "\t- detail", "\t- pasted"]
     );
 }
 

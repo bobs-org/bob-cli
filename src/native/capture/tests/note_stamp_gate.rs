@@ -10,13 +10,13 @@ use std::ffi::OsStr;
 
 const BORN: &str = "[created_at:: 2026-12-14T19:15] [created::2026-12-14]";
 
-struct Fixture {
+pub(super) struct Fixture {
     _temp: tempfile::TempDir,
-    vault: PathBuf,
+    pub(super) vault: PathBuf,
     config: PathBuf,
 }
 
-fn fixture(work: &str) -> Fixture {
+pub(super) fn fixture(work: &str) -> Fixture {
     let temp = tempfile::tempdir().expect("tempdir");
     let vault = temp.path().join("vault");
     std::fs::create_dir_all(&vault).expect("vault");
@@ -31,7 +31,7 @@ fn fixture(work: &str) -> Fixture {
     }
 }
 
-fn env_guard(
+pub(super) fn env_guard(
     fixture: &Fixture,
     now: &str,
     agent: Option<&str>,
@@ -45,7 +45,7 @@ fn env_guard(
     ])
 }
 
-fn request(vault: &Path, raw_text: &str) -> CaptureRequest {
+pub(super) fn request(vault: &Path, raw_text: &str) -> CaptureRequest {
     CaptureRequest {
         bob_dir: vault.to_path_buf(),
         dry_run: true,

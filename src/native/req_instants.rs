@@ -244,6 +244,52 @@ pub(crate) fn req_birth_stamp(
     stamped
 }
 
+/// The write gate's owner facts for the new depth-1 req heads one gesture
+/// writes directly under one task line: Rust capture's existing-task req
+/// inserts and a task merge's new req head. A depth-1 head's structural
+/// parent is the owner, so R is the owner's own valid `created_at`
+/// ([`crate::native::note_stamp::task_birth_minute`]), read from the owner
+/// line the writer already holds: O(1) per head, no forest scan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct OwnerReqGate {
+    minute: NaiveDateTime,
+    reference: Option<NaiveDateTime>,
+    owner_recurring: bool,
+    in_creation_session: bool,
+}
+
+impl OwnerReqGate {
+    /// The gate for heads written under `owner_line` at the gesture's one
+    /// `minute`. `in_creation_session` is true when the same gesture (a
+    /// capture draft) created the owner, so its reqs were born with it.
+    pub(crate) fn new(
+        owner_line: &str,
+        minute: NaiveDateTime,
+        in_creation_session: bool,
+    ) -> Self {
+        Self {
+            minute,
+            reference: super::note_stamp::task_birth_minute(owner_line),
+            owner_recurring: super::task_instants::is_recurring_line(
+                owner_line,
+            ),
+            in_creation_session,
+        }
+    }
+
+    /// Gate one new req block: its head line through [`req_birth_stamp`],
+    /// every later byte (the subtree written with it) kept.
+    pub(crate) fn stamp(&self, block: &str) -> String {
+        req_birth_stamp(
+            block,
+            self.minute,
+            self.reference,
+            self.owner_recurring,
+            self.in_creation_session,
+        )
+    }
+}
+
 /// R for a new req head whose structural parent is `parent`: the parent
 /// req's line, or `None` when the parent is the owner task. It is the
 /// parent's effective birth minute ([`req_effective_birth`]), ending at

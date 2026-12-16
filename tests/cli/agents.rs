@@ -938,7 +938,9 @@ fn copies_and_listed_titles_drop_the_agent_link_the_line_keeps_it() {
     let inbox =
         fs::read_to_string(vault.path().join("inbox.md")).expect("inbox");
     assert!(
-        inbox.contains("- [ ] Fix images from Google Keep!\n"),
+        inbox.contains(
+            "- [ ] Fix images from Google Keep! [created_at:: 2026-12-14T19:30]\n"
+        ),
         "{inbox}"
     );
     assert!(!inbox.contains("agents/2026"), "{inbox}");

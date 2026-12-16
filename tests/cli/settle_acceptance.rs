@@ -492,8 +492,8 @@ fn merge_into_req_owning_task_leaves_nothing_note_local() {
     assert_success(&merge);
     let alpha = fs::read_to_string(vault.join("alpha.md")).expect("read alpha");
     assert!(
-        alpha.contains("- [ ] Alpha second\n"),
-        "source becomes a requirement under the req-owning target:\n{alpha}"
+        alpha.contains("- [ ] Alpha second [created_at:: 2026-11-25T09:30]\n"),
+        "source becomes a stamped requirement under the req-owning target:\n{alpha}"
     );
     assert_settled(&temp, &vault, &daily, "merge into req-owning task");
 }

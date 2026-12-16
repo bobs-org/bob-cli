@@ -859,9 +859,16 @@ fn transfer_merge_task_copies_retires_and_keeps_source_notes() {
         !target.contains("Try pgbench ^detail"),
         "copy strips descendant anchors: {target}"
     );
+    // S's title lands as a new requirement head stamped with the draft's
+    // minute (the target has no birth minute).
     assert!(
         target.find("Dump production").unwrap()
-            < target.find("Benchmark logical replication\n").unwrap()
+            < target
+                .find(
+                    "- [ ] Benchmark logical replication [created_at:: 2026-11-03T09:30]\n"
+                )
+                .unwrap(),
+        "{target}"
     );
     assert!(!target.contains("old schedule"));
     let source = fs::read_to_string(vault.join("inbox.md")).unwrap();
