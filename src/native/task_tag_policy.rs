@@ -59,7 +59,7 @@ pub(crate) fn existing_task_error(
     tag: Option<&TaskTagEntry>,
 ) -> String {
     format!(
-        "`{token}` {}; this item edits an existing task — edit the task line to add {}",
+        "`{token}` {}; this item edits an existing task — press `g` on its Task Card (or edit the line) to add {}",
         tags_a_new_task(tag),
         tag_text(tag)
     )
@@ -252,7 +252,7 @@ fn refuse_shape(
         }
         CaptureShape::Project => project_hint(tag),
         CaptureShape::SubBullet => format!(
-            "files under an existing task — edit the task line to add {}",
+            "files under an existing task — press `g` on its Task Card (or edit the line) to add {}",
             tag_text(tag)
         ),
         CaptureShape::Bullet => "files a note bullet, not a task".to_string(),
@@ -323,9 +323,9 @@ mod tests {
 
     /// `%o:off` copy, one entry per shape in [`SHAPES`].
     const PERCENT_O_OFF: [&str; 9] = [
-        "`%o:off` tags a new task off-clock; this item edits an existing task — edit the task line to add #off",
+        "`%o:off` tags a new task off-clock; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #off",
         "`%o:off` tags a new task off-clock; this item creates a project — set `offclock: true` in the new project note to default its tasks off-clock",
-        "`%o:off` tags a new task off-clock; this item files under an existing task — edit the task line to add #off",
+        "`%o:off` tags a new task off-clock; this item files under an existing task — press `g` on its Task Card (or edit the line) to add #off",
         "`%o:off` tags a new task off-clock; this item files a note bullet, not a task",
         "`%o:off` tags a new task off-clock; this item moves tasks, it does not create one",
         "`%o:off` tags a new task off-clock; this item files a reference, not a task",
@@ -336,9 +336,9 @@ mod tests {
 
     /// `%o:agent` copy, one entry per shape in [`SHAPES`].
     const PERCENT_O_AGENT: [&str; 9] = [
-        "`%o:agent` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
+        "`%o:agent` tags a new task #agent; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #agent",
         "`%o:agent` tags a new task #agent; this item creates a project — add #agent to a task in the new project note",
-        "`%o:agent` tags a new task #agent; this item files under an existing task — edit the task line to add #agent",
+        "`%o:agent` tags a new task #agent; this item files under an existing task — press `g` on its Task Card (or edit the line) to add #agent",
         "`%o:agent` tags a new task #agent; this item files a note bullet, not a task",
         "`%o:agent` tags a new task #agent; this item moves tasks, it does not create one",
         "`%o:agent` tags a new task #agent; this item files a reference, not a task",
@@ -370,7 +370,7 @@ mod tests {
         assert_eq!(
             refuse_shape(CaptureShape::ExistingTask, "%o:", None).as_deref(),
             Some(
-                "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+                "`%o:` tags a new task; this item edits an existing task — press `g` on its Task Card (or edit the line) to add the tag"
             )
         );
         assert_eq!(
@@ -381,7 +381,7 @@ mod tests {
         );
         assert_eq!(
             existing_task_error("%o:hide", Some(entry("hide"))),
-            "`%o:hide` tags a new task #hide; this item edits an existing task — edit the task line to add #hide"
+            "`%o:hide` tags a new task #hide; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #hide"
         );
     }
 

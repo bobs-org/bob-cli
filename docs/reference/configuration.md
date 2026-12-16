@@ -105,7 +105,7 @@ See [priority and schedule rolls](../plan.md#config) and
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
 | `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys match; invalid entries warn and are skipped. |
 | `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in any configured scope. |
-| `capture.tags` | List (below) | Built-in six | [`%o:` catalog](../capture.md#tags) |
+| `capture.tags` | List (below) | Built-in six | [`%o:` and Task Card Tags catalog](../capture.md#tags) |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
 An unresolved scope refuses capture; see [route scopes](../capture.md#route-scopes).

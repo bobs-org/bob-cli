@@ -846,9 +846,10 @@ The clock tags `#off`, `#on`, `#offclock`, `#off-clock`, and `#untracked`
 stay as typed at either item edge and are written onto a newly captured task.
 They are not task types, even if a matching type exists in configuration or
 history. `%o:off` writes the same `#off` without typing it (see
-[Tags](#tags)); new tasks only — an existing task still needs a line edit.
-Capture cannot add a clock tag to an existing task: use Obsidian to edit
-that task line. The same spellings are reserved in `types:` and rejected by
+[Tags](#tags)); new tasks only — on an existing task, press `g` on its Task
+Card to open Tags, or edit the line. Capture cannot add a clock tag to an
+existing task; use that Task Card action or edit the task line. The same
+spellings are reserved in `types:` and rejected by
 `bob types rename` and `bob types split`.
 
 The agent request tags `#agent`, `#agent_plan`, and `#agent_research` are
@@ -857,7 +858,8 @@ reserved the same way. Only these exact spellings are reserved: `#agents` or
 one-letter accelerators for other `a…` types keep working. Typed at either
 item edge, a family tag stays in the new task's text and is never a type. An
 item that names an existing task (`^block`, `@route+block`) refuses with
-`agent_tag_on_existing_task`; edit the task line to add the tag. `%o:agent`
+`agent_tag_on_existing_task`; press `g` on its Task Card or edit the line to
+add the tag. `%o:agent`
 writes the same `#agent` without typing it, on new tasks only. When the agent
 signature resolves (`agent.name_env`; see [Agent-signed
 notes](records.md#agent-signed-notes)), every Bob writer refuses a write that
@@ -1062,8 +1064,8 @@ task text and any leading `[fresh::]` / `[created_at::]` stamps, and before
 `[created::]`, priority, `[scheduled::]`, and the block ID.
 
 **New tasks only.** A tag directive tags the task its own line writes. It
-refuses on an item that edits or files under an existing task (edit that
-task line instead), on an item that writes a note, record, or reference or
+refuses on an item that edits or files under an existing task (press `g` on
+its Task Card to open Tags, or edit the line), on an item that writes a note, record, or reference or
 moves or pulls tasks rather than creating one, and on a child line that
 writes no task ("put it on the task's line"). On a new project, set
 `offclock: true` in the project note to default its tasks off-clock, or add

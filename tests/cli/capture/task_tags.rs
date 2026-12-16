@@ -365,11 +365,11 @@ fn shape_refusals_report_the_first_typed_tag() {
     for (draft, message) in [
         (
             "@cash:bench %o:agent %o:off",
-            "`%o:agent` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
+            "`%o:agent` tags a new task #agent; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #agent",
         ),
         (
             "@cash:bench %o:off",
-            "`%o:off` tags a new task off-clock; this item edits an existing task — edit the task line to add #off",
+            "`%o:off` tags a new task off-clock; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #off",
         ),
         (
             "@work#notes Note text %o:agent",
@@ -812,15 +812,15 @@ fn existing_task_and_child_line_refusals_name_the_typed_tag() {
     for (draft, message) in [
         (
             "^cash:bench %o:agent",
-            "`%o:agent` tags a new task #agent; this item edits an existing task — edit the task line to add #agent",
+            "`%o:agent` tags a new task #agent; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #agent",
         ),
         (
             "@cash:bench %o:hide",
-            "`%o:hide` tags a new task #hide; this item edits an existing task — edit the task line to add #hide",
+            "`%o:hide` tags a new task #hide; this item edits an existing task — press `g` on its Task Card (or edit the line) to add #hide",
         ),
         (
             "@cash+bench Note %o:agent",
-            "`%o:agent` tags a new task #agent; this item files under an existing task — edit the task line to add #agent",
+            "`%o:agent` tags a new task #agent; this item files under an existing task — press `g` on its Task Card (or edit the line) to add #agent",
         ),
     ] {
         assert_eq!(refusal(draft), message, "{draft}");

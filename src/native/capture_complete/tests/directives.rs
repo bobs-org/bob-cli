@@ -144,7 +144,7 @@ fn task_directive_menu_groups_rows_and_carries_continuation_metadata() {
             assert_eq!(
                 row.disabled_reason.as_deref(),
                 Some(
-                    "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+                    "`%o:` tags a new task; this item edits an existing task — press `g` on its Task Card (or edit the line) to add the tag"
                 )
             );
             assert!(row.replacement.is_empty());

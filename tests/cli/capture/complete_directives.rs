@@ -64,7 +64,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
     assert_eq!(tag["kind"], "task_tag");
     assert_eq!(
         tag["disabled_reason"],
-        "`%o:` tags a new task; this item edits an existing task — edit the task line to add the tag"
+        "`%o:` tags a new task; this item edits an existing task — press `g` on its Task Card (or edit the line) to add the tag"
     );
     assert_eq!(tag["replacement"], "");
     let snooze = rows.iter().find(|row| row["token"] == "%z").unwrap();
