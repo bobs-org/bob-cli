@@ -171,8 +171,8 @@ fn run_vector(vector: Vector) {
         Path::new(&vector.task_path),
         TookEligibilityInput {
             identity: TookIdentity {
-                path: PathBuf::from(vector.identity.path),
-                block_id: vector.identity.block_id,
+                path: PathBuf::from(&vector.identity.path),
+                block_id: vector.identity.block_id.clone(),
             },
             task_contents,
             day,
