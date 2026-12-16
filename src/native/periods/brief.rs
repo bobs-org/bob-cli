@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use serde_json::{json, Value};
 
 use super::{
@@ -26,6 +26,7 @@ use super::{
     rotten_log::{newest_reason, RottenLogs},
 };
 use crate::native::{
+    capture::list_item_body,
     config,
     daily_headline::{flatten_wikilinks, wikilink_display},
     env as bob_env,
@@ -42,6 +43,7 @@ use crate::native::{
         series::format_minutes,
         span::SpanCache,
     },
+    task_log_stamp::parse_task_log_stamp,
 };
 
 const COMMAND_NAME: &str = "bob periods brief";
@@ -2103,27 +2105,6 @@ fn wikilinks(line: &str) -> Vec<String> {
     links
 }
 
-/// Text of a `*YYYY-MM-DD …* — reason` drawer entry, without the date.
-pub(super) fn dated_entry_text(line: &str) -> Option<String> {
-    let star = line.find('*')?;
-    let after = &line[star + 1..];
-    let end = after.find('*')?;
-    let stamp = after[..end].trim();
-    parse_entry_stamp(stamp)?;
-    let rest = after[end + 1..].trim();
-    let rest = rest
-        .strip_prefix(['—', '-', ':'])
-        .map(str::trim)
-        .unwrap_or(rest);
-    // Drop a trailing `· kept N×` tally: the keeps count rides beside.
-    let reason = rest.split('·').next().unwrap_or(rest).trim().to_string();
-    if reason.is_empty() {
-        None
-    } else {
-        Some(reason)
-    }
-}
-
 /// Year only: recurring `#gtd` rows created, cancelled, or
 /// finished in the year, plus the review-closed rate per quarter.
 fn practice_section(ctx: &Ctx) -> Value {
@@ -2322,11 +2303,13 @@ fn work_log_entries(ctx: &Ctx) -> Vec<Value> {
                 in_work_log = line.contains("WORK LOG");
                 continue;
             }
-            if let Some((date, text)) = stamped_entry(line)
+            let body =
+                list_item_body(line).unwrap_or_else(|| line.trim_start());
+            if let Some((date, _, text)) = stamped_entry(body)
                 && date >= ctx.span_start
                 && date <= end
             {
-                let quote = flatten_wikilinks(&text);
+                let quote = flatten_wikilinks(text);
                 entries.push(json!({
                     "date": date.format("%Y-%m-%d").to_string(),
                     "link": note_link(path, &short_description(&quote, 80)),
@@ -2338,22 +2321,17 @@ fn work_log_entries(ctx: &Ctx) -> Vec<Value> {
     entries
 }
 
-/// A stamped `*YYYY-MM-DD[ HH:MM]* — text` entry line.
-fn stamped_entry(line: &str) -> Option<(NaiveDate, String)> {
-    let text = dated_entry_text(line)?;
-    let star = line.find('*')?;
-    let after = &line[star + 1..];
-    let end = after.find('*')?;
-    let stamp = after[..end].trim();
-    let date = parse_entry_stamp(stamp)?;
-    Some((date, text))
-}
-
-/// Parse the date component of a drawer stamp without slicing UTF-8 by byte
-/// offsets. A Work Log lead may contain arbitrary Unicode before the stamp.
-fn parse_entry_stamp(stamp: &str) -> Option<NaiveDate> {
-    let day = stamp.split_whitespace().next()?;
-    NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
+/// A Work or Rotten Log entry body: `*YYYY-MM-DD[ HH:MM]* — text`.
+pub(super) fn stamped_entry(
+    body: &str,
+) -> Option<(NaiveDate, Option<NaiveTime>, &str)> {
+    let (stamp, rest) = body.strip_prefix('*')?.split_once('*')?;
+    let (date, time) = parse_task_log_stamp(stamp)?;
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix(['—', '-', ':']).unwrap_or(rest);
+    // Drop a trailing `· kept N×` tally: the keeps count rides beside.
+    let text = rest.split('·').next()?.trim();
+    (!text.is_empty()).then_some((date, time, text))
 }
 
 /// Free-text Pomodoro child bullets (not Task Links), chronological.
@@ -3806,11 +3784,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dated_entry_text_handles_multibyte_stamp_lead() {
-        assert_eq!(dated_entry_text("*é2026-12-16* — reason"), None);
+    fn stamped_entry_handles_multibyte_leads() {
+        for lead in [
+            "the—italic lead",
+            "a📌 reminder",
+            "é2026-12-16",
+            "2026-12-1…",
+        ] {
+            assert_eq!(stamped_entry(&format!("*{lead}* — reason")), None);
+        }
         assert_eq!(
-            dated_entry_text("*2026-12-16 09:30* — reason"),
-            Some("reason".to_string())
+            stamped_entry("*2026-12-16 09:30* — reason")
+                .map(|(_, _, text)| text),
+            Some("reason")
         );
     }
 

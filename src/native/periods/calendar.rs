@@ -60,9 +60,10 @@ impl PeriodId {
         }
         let mut stem = trimmed;
         // Strip a trailing .md (case-insensitive).
-        if stem.len() > 3 && stem[stem.len() - 3..].eq_ignore_ascii_case(".md")
+        if let Some((base, extension)) = stem.rsplit_once('.')
+            && extension.eq_ignore_ascii_case("md")
         {
-            stem = &stem[..stem.len() - 3];
+            stem = base;
         }
         // A vault-relative path parses as its file stem.
         if let Some(slash) = stem.rfind('/') {

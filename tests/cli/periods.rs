@@ -193,6 +193,19 @@ fn list_shows_review_states_and_filters() {
 }
 
 #[test]
+fn list_ignores_unicode_filenames_that_are_not_periods() {
+    let vault = vault_dir("list-unicode");
+    write_file(&vault.path().join("📌.md"), "pinned notes\n");
+    write_file(&vault.path().join("2026/2026-📌.md"), "more notes\n");
+
+    let output = list(vault.path(), &["-f", "json"]);
+    assert_success(&output);
+    let body: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("list JSON parses");
+    assert_eq!(body["rows"], serde_json::json!([]));
+}
+
+#[test]
 fn intentions_fields_reach_period_list_and_report_projections() {
     let vault = vault_dir("intentions-fields");
     write_dataview_tasks_settings(vault.path());
@@ -1623,6 +1636,33 @@ fn brief_finished_groups_share_the_budget_round_robin() {
         "alpha tail:\n{text}"
     );
     assert!(text.len() / 4 <= 6000, "week budget: {}", text.len() / 4);
+}
+
+#[test]
+fn brief_skips_invalid_work_log_stamps_and_keeps_dated_entries() {
+    let vault = vault_dir("brief-work-log-stamps");
+    write_dataview_tasks_settings(vault.path());
+    fs::write(
+        vault.path().join("tasks.md"),
+        "- [ ] #task Live ^live\n\
+         \t- 🛠️ **WORK LOG**\n\
+         \t\t- *the—italic lead* then prose\n\
+         \t\t- *é… more prose* — accent\n\
+         \t\t- *📌 reminder* — pin\n\
+         \t\t- *2026-07-1…* — truncated date\n\
+         \t\t- *2026-07-14 9:05* — malformed time\n\
+         \t\t- *2026-07-14 09:05* — shipped 📌\n\
+         \t\t- *2026-07-13* — legacy entry\n",
+    )
+    .unwrap();
+
+    let body = brief_json(vault.path(), "2026-W29");
+    let words = body["bryans_words"].as_array().expect("words");
+    assert_eq!(words.len(), 2, "{words:?}");
+    assert_eq!(words[0]["date"], "2026-07-13");
+    assert_eq!(words[0]["text"], "legacy entry");
+    assert_eq!(words[1]["date"], "2026-07-14");
+    assert_eq!(words[1]["text"], "shipped 📌");
 }
 
 #[test]

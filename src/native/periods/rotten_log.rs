@@ -21,7 +21,6 @@ use crate::native::{
     task_children::{
         classify_direct_children_by_filter, ManagedLogKind, TaskChildKind,
     },
-    task_log_stamp::parse_task_log_stamp,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,13 +145,12 @@ fn note_entries(
 
 /// A `*YYYY-MM-DD[ HH:MM]* — reason` row. Any other stamp is not an entry.
 fn parse_entry(line: &str) -> Option<RottenEntry> {
-    let body = list_item_body(line)?;
-    let (stamp, _) = body.strip_prefix('*')?.split_once('*')?;
-    let (date, time) = parse_task_log_stamp(stamp)?;
+    let (date, time, reason) =
+        super::brief::stamped_entry(list_item_body(line)?)?;
     Some(RottenEntry {
         date,
         time: time.unwrap_or_default(),
-        reason: super::brief::dated_entry_text(body)?,
+        reason: reason.to_string(),
     })
 }
 
