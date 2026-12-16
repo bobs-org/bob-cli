@@ -595,7 +595,7 @@ top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   `prose_albums_v1` for the [`prose` object](#the-prose-object), and
   `prose_align_v1` for [`bob prose align`](#aligning-sections-with-headings);
   readers decode a `description` when present. See
-[JSON outputs](reference/json-outputs.md#album-reports).
+[JSON outputs](reference/json-capture.md#album-reports).
 
 Each album's ordered `fields[]` includes its label, kind, flags, typed default
 when set, optional numeric `min`/`max`, optional `description`, the 1-based
@@ -1639,7 +1639,7 @@ index edit (`album_files` in JSON) and neighbour edits (`walk_files`). A later-i
 including an incomplete record after a task, writes nothing. Duplicate paths
 refuse with `record_exists` and never add a suffix. See
 [Capture](capture.md#record-notes) and
-[JSON outputs](reference/json-outputs.md#record-notes).
+[JSON outputs](reference/json-capture.md#record-notes).
 
 ## Record links
 
@@ -2039,9 +2039,9 @@ setup path.
 - [Capture](capture.md#record-notes)
 - [Capture syntax](reference/capture-syntax.md#record-notes)
 - [Highlights create: album editions](highlights-create.md#album-editions)
-- [JSON outputs](reference/json-outputs.md#album-reports)
-- [JSON outputs](reference/json-outputs.md#record-reports)
-- [JSON outputs](reference/json-outputs.md#record-notes)
+- [JSON outputs](reference/json-capture.md#album-reports)
+- [JSON outputs](reference/json-capture.md#record-reports)
+- [JSON outputs](reference/json-capture.md#record-notes)
 - [Task types](task-types.md)
 - [`bob albums` CLI](reference/cli/albums.md)
 - [`bob records` CLI](reference/cli/records.md)

@@ -166,7 +166,7 @@ Dry-run and commit share the same plan and bytes; each item carries
 Routes to other note types keep their existing behavior. `bob capture-targets`
 and route completion list notebook destinations after projects through the
 opt-in scanner; notebook notes have no Similar-tasks band. See
-[JSON outputs](reference/json-outputs.md#capture-and-protocol-helpers) for the
+[JSON outputs](reference/json-capture.md#capture-and-protocol-helpers) for the
 parse spans.
 
 Completion assists live in [Capture](capture.md#bob-capture-complete): notebook route rows, H2-only sections with a `New section` create row, `@nb^`/`#section^` IDs with `destination_kind`, `@nb+` note bullets with `item_kind: "note"` and ID assignment through `capture-task-id`, the `New notebook` `%n` row, and the lexical `@@route` collapse in [Capture-rewrite](capture.md#bob-capture-rewrite).
@@ -402,7 +402,7 @@ Missing ownership or dates are null, and `summary` is the decoded YAML
 string. Invalid notebooks are retained.
 `counts` matches the reported set after list filtering and includes host
 catalog findings once. `sync` and `create` print their own envelopes (see
-[JSON outputs](reference/json-outputs.md#notebook-reports)) with `ok`,
+[JSON outputs](reference/json-capture.md#notebook-reports)) with `ok`,
 `dry_run`, `changed`, `changes[]`, `catalogs`, `findings`, `commit`, `sync`,
 and `warnings`; `create` adds `notebook`, and failures add `error`.
 
@@ -426,4 +426,4 @@ projects with `kind: notebook`, `title`, `summary`, `owner`, and
 `breadcrumb`; it never changes what the base scan offers as task homes.
 
 See `docs/reference/vault-format.md` for note types and
-`docs/reference/json-outputs.md` for the report schema.
+`docs/reference/json-capture.md` for the report schema.

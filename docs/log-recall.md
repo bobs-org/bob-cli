@@ -181,5 +181,5 @@ plus its normalized `key`, `uses`, `last_used`, `recency_rank`, and optional
 phrase is always an explicit row choice and replaces only the summary.
 
 The typed-date `scheduled` stage and relation stages are excluded. Capture has
-no Schedule or Rotten prompt. See [JSON outputs](reference/json-outputs.md#task-log-reports)
+no Schedule or Rotten prompt. See [JSON outputs](reference/json-capture.md#task-log-reports)
 for the catalog response shape.

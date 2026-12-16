@@ -287,4 +287,4 @@ human preamble. List and check share one report shape; `check` uses
   least one row.
 
 See `docs/reference/vault-format.md` for note types and
-`docs/reference/json-outputs.md` for the report schema.
+`docs/reference/json-capture.md` for the report schema.

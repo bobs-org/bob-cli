@@ -924,7 +924,7 @@ and defaults to `true`, independently of `stats.bank_badge`. Nothing is
 written to notes, `bob periods brief`, `bob stats`, or Mac surfaces.
 
 See [Report charts](#report-charts) for the `charts` contract and
-[JSON outputs](reference/json-outputs.md#bank-reports).
+[JSON outputs](reference/json-capture.md#bank-reports).
 
 ## Account status
 
@@ -1364,4 +1364,4 @@ with bob's breakdown `share`; `kind` is `category`, `cash`, or
   `totals.out_cents`, `waiting.period`, and the period's row count.
 - `series[]` plus `rest` sum to `totals.out_cents`.
 
-See [JSON outputs](reference/json-outputs.md#bank-reports).
+See [JSON outputs](reference/json-capture.md#bank-reports).

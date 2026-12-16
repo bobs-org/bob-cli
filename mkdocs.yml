@@ -314,6 +314,7 @@ nav:
           # END GENERATED: cli nav
       - Configuration: reference/configuration.md
       - JSON outputs: reference/json-outputs.md
+      - Capture JSON outputs: reference/json-capture.md
       - Releases and versions: reference/releases.md
       - Requirements and compatibility: reference/compatibility.md
       - Glossary: reference/glossary.md

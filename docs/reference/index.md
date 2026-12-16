@@ -20,7 +20,7 @@ decision pages that stay in lockstep with the tools.
 - [Vault format](vault-format.md) for task lines, lanes, fields, and notes.
 - [Note properties](../props.md) for frontmatter inspection, ownership, and guarded edits.
 - [Task requirements](../task-requirements.md) for task scope, close choices,
-  ordering task contents, and renaming drawers (named groups of task notes).
+  ordering task contents, and renaming drawers.
 - [Task drawers](../task-drawers.md) for named groups of task notes, matching, and capture completion.
 - [Task anatomy](../task-anatomy.md) for every list-line role under a `#task` and the guarantee that only note bullets wear the default dot.
 - [Task birth and close minutes](../task-instants.md) for the `created_at` and `closed_at` minutes beside a task's created, done, and cancelled dates.
@@ -39,6 +39,7 @@ decision pages that stay in lockstep with the tools.
 - [Background work](../tick.md) for ordered sync steps, cadence, waits, and recovery.
 - [Configuration](configuration.md) for config keys, environment, and runtimes.
 - [JSON outputs](json-outputs.md) for every machine-readable command envelope.
+- [Capture JSON outputs](json-capture.md) for capture and protocol envelopes.
 - [Releases and versions](releases.md) for GitHub Releases, 0.x numbering,
   package versus binary names, and how to check `bob --version`.
 - [Requirements and compatibility](compatibility.md) for the tested snapshot,

@@ -797,7 +797,7 @@ note line when the active row remains. `route`, `block_id`, and `daily_file`
 identify the task and daily note for every action. Dry-run reports the same
 planned snooze object as a real capture, without writing. Human output says
 `snoozed until 13:00` or `dropped snooze`; link-now uses the ordinary link
-summary. See [JSON outputs](reference/json-outputs.md#capture-snooze).
+summary. See [JSON outputs](reference/json-capture.md#capture-snooze).
 
 #### Fresh tasks with `%f` {#fresh-tasks}
 
@@ -7150,7 +7150,7 @@ target `source` is `placeholder` when a named member reuses an open untimed matc
 and `created` otherwise. The batch `pomodoro_blocks` marks `recorded` and `trimmed` rows;
 each trim also has warning code `pomodoro_past_trim`. A past record has no
 top-level `pomodoro_close`, because it is not a close of the running row.
-See [Capture JSON](reference/json-outputs.md#capture-and-protocol-helpers).
+See [Capture JSON](reference/json-capture.md#capture-and-protocol-helpers).
 
 At `BOB_NOW=2026-11-04 09:21`, the boundary is 09:25:
 
@@ -7665,7 +7665,7 @@ returned and the picker stays closed.
 The capture preview leaves the project unchanged and adds a moves-band line:
 `↪ Asks about cash.md's 25 open tasks on ↩`. Its ghost hint is
 `choose from cash.md's 25 open tasks on ↩`. The structured rows and their copy
-are described in the [move-choice JSON contract](reference/json-outputs.md#move-choice-results).
+are described in the [move-choice JSON contract](reference/json-capture.md#move-choice-results).
 With 12 available parent tasks and no authored move bullets, `move_hint` is
 `{parent, open_count: 12}` and the human hint reads: `hint: '- ^' moves one of cash.md's 12 open tasks into this project; '- ^^' lets you choose several`.
 
@@ -7721,7 +7721,7 @@ The remaining refusal is `unused_project_note_pomodoro`: when a `#name` needs
 a link and no other `:` link exists, the answers must add a Task Link under
 that name. A `:` choice with `adds_link: false` does not satisfy it. Capture's
 exact refusal ordering and row fields are in the
-[move-choice JSON contract](reference/json-outputs.md#move-choice-results).
+[move-choice JSON contract](reference/json-capture.md#move-choice-results).
 
 An unanswered terminal preview starts with:
 `- ^^ on line N asks which of P's K open tasks move in:`
@@ -8262,7 +8262,7 @@ filename. Record-only drafts do not touch the daily note or `mac_inbox.md`.
 
 Exact token forms live in
 [Capture syntax](reference/capture-syntax.md#record-notes). Wire examples
-live in [JSON outputs](reference/json-outputs.md#record-notes).
+live in [JSON outputs](reference/json-capture.md#record-notes).
 
 #### Guided fields
 
@@ -10585,7 +10585,7 @@ and need `record_title`; missing required values need `record_value`, and a keyl
 `key:: value` to set a declared field. The parser resolves defaults and
 validates typed values through the records planner without writing a note.
 See [Record notes](#record-notes) and
-[JSON outputs](reference/json-outputs.md#record-notes).
+[JSON outputs](reference/json-capture.md#record-notes).
 
 `bob capture-targets` lists inbox, area, project, and notebook routes, then
 album record folders sorted by folder.
