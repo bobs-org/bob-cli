@@ -1437,6 +1437,17 @@ fn build_result_inner(
             editor_item.as_ref(),
             &editor_options,
         ),
+        _ if field.context == CompletionContext::TaskTag => {
+            super::auto_apply::decorate_task_tag(
+                &mut candidates,
+                editor_options.task_tag_catalog(),
+                raw_text,
+                cursor,
+                &field,
+                editor_item.as_ref(),
+                &editor_options,
+            )
+        }
         _ => super::auto_apply::decorate(
             &mut candidates,
             auto_configured_types.as_deref(),

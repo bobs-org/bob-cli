@@ -18,6 +18,7 @@ use crate::native::{
     capture_pomodoros::{PomodoroScan, PomodoroState},
     plan_budget::normalize_component,
     pomodoro_themes::Catalog,
+    task_tags::{TaskTagCatalog, TaskTagEntry},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -389,6 +390,243 @@ pub(super) fn decorate_route_scope(
             cursor_after: peel_cursor,
         },
         overtype,
+    })
+}
+
+/// Task-tag sibling of [`decorate`] for the TAGS menu (`task_tag`
+/// context). Sets each row's `accelerator` (enabled rows only) and returns
+/// a proposal
+/// only when the typed name proves exactly one catalog tag (see
+/// [`tag_target`]) and Bob's editor parser proves the row's replacement:
+/// a nonempty, unquoted, unescaped query must end the token at the caret,
+/// the target must be a listed, enabled row whose replacement changes the
+/// draft, and the reparse must keep the item's mode, add no diagnostic,
+/// leave no `task_tag` need, and name the target in a `task_tag` span.
+/// Competitors are the whole catalog: unlisted built-ins and disabled rows
+/// block uniqueness but are never the target. An exact name is already
+/// complete, so it never proposes, even when only its case differs. Tags
+/// have no lead and no trailing space; `overtype` carries the rest of the
+/// name after the matched prefix or segment, so letters typed on absorb.
+/// Uniqueness is catalog-only and the one reparse runs only for a
+/// proposal, so the menu stays `O(|catalog|)` with no vault reads.
+pub(super) fn decorate_task_tag(
+    candidates: &mut Candidates,
+    catalog: &TaskTagCatalog,
+    raw_text: &str,
+    cursor: usize,
+    field: &CompletionField,
+    editor_item: Option<&EditorItemParse>,
+    options: &EditorParseOptions<'_>,
+) -> Option<AutoApply> {
+    if field.context != CompletionContext::TaskTag {
+        return None;
+    }
+    let Candidates::TaskTag(rows) = candidates else {
+        return None;
+    };
+    // Row accelerators are catalog facts, independent of the draft. A
+    // disabled row can never be applied, so it carries no underline; its
+    // claimed letter still blocks every other tag.
+    for row in rows.iter_mut() {
+        row.accelerator = if row.disabled_reason.is_some() {
+            None
+        } else {
+            catalog
+                .lookup(&row.name)
+                .and_then(|entry| shortest_tag_query(catalog, entry))
+        };
+    }
+
+    if cursor != field.replacement.1
+        || !expandable_query(raw_text, cursor, field)
+    {
+        return None;
+    }
+    let query_lower = field.query.to_ascii_lowercase();
+    let target = tag_target(catalog, &query_lower)?;
+    if !target.listed || target.name.eq_ignore_ascii_case(&field.query) {
+        return None;
+    }
+    let index = rows.iter().position(|row| row.name == target.name)?;
+    let row = &rows[index];
+    let original = raw_text.get(field.replacement.0..field.replacement.1)?;
+    if row.disabled_reason.is_some()
+        || row.replacement.is_empty()
+        || row.replacement == original
+        || !task_tag_lands(
+            raw_text,
+            field,
+            catalog,
+            target,
+            &row.replacement,
+            editor_item,
+            options,
+        )
+    {
+        return None;
+    }
+    let (peel_text, peel_cursor) = peel(raw_text, cursor, field.replacement)?;
+    Some(AutoApply {
+        index,
+        peel: AutoApplyPeel {
+            text: peel_text,
+            cursor_after: peel_cursor,
+        },
+        overtype: tag_letters_after(&target.name, &query_lower),
+    })
+}
+
+/// The one catalog tag `query_lower` (ASCII-lowercased) proves, asked over
+/// the full catalog in order: a claimed accelerator letter wins outright,
+/// even when its tag cannot be applied; else the one tag whose name starts
+/// with the query; else, when no name starts with it, the one tag with a
+/// `_`, `-`, or `/` segment that starts with it. Two name prefixes never
+/// fall through to a segment match, and substrings prove nothing.
+fn tag_target<'a>(
+    catalog: &'a TaskTagCatalog,
+    query_lower: &str,
+) -> Option<&'a TaskTagEntry> {
+    use super::task_tags::{tag_match, TagMatch};
+
+    if query_lower.is_empty() {
+        return None;
+    }
+    let matches = catalog
+        .entries()
+        .iter()
+        .filter_map(|entry| {
+            tag_match(entry, query_lower).map(|tier| (tier, entry))
+        })
+        .collect::<Vec<_>>();
+    if let Some((_, claimant)) = matches
+        .iter()
+        .find(|(tier, _)| *tier == TagMatch::Accelerator)
+    {
+        return Some(*claimant);
+    }
+    let unique = |tiers: &[TagMatch]| {
+        let mut found = matches.iter().filter(|(tier, _)| tiers.contains(tier));
+        let first = found.next().map(|(_, entry)| *entry);
+        (first, found.next().is_none())
+    };
+    match unique(&[TagMatch::Exact, TagMatch::Prefix]) {
+        (Some(entry), true) => Some(entry),
+        (Some(_), false) => None,
+        (None, _) => match unique(&[TagMatch::Segment]) {
+            (Some(entry), true) => Some(entry),
+            _ => None,
+        },
+    }
+}
+
+/// A listed tag's row `accelerator`: its claimed letter, else the shortest
+/// query that [`tag_target`] proves for it, trying the name's prefixes and
+/// each segment's prefixes, shorter first, then the leftmost start. A query
+/// equal to the whole name never counts, since an exact name does not
+/// expand.
+fn shortest_tag_query(
+    catalog: &TaskTagCatalog,
+    entry: &TaskTagEntry,
+) -> Option<String> {
+    if !entry.listed {
+        return None;
+    }
+    if let Some(letter) = entry.accelerator {
+        let query = letter.to_string();
+        return tag_target(catalog, &query.to_ascii_lowercase())
+            .is_some_and(|target| target.name == entry.name)
+            .then_some(query);
+    }
+    let name_lower = entry.name.to_ascii_lowercase();
+    let starts = std::iter::once(0)
+        .chain(super::task_tags::segment_starts(&name_lower))
+        .collect::<Vec<_>>();
+    for length in 1..name_lower.len() {
+        for start in &starts {
+            let Some(query) = name_lower.get(*start..*start + length) else {
+                continue;
+            };
+            if tag_target(catalog, query)
+                .is_some_and(|target| target.name == entry.name)
+            {
+                return Some(query.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The rest of `name` after the place `query_lower` matched it: after the
+/// name's start, else after the leftmost `_`/`-`/`/` segment that starts
+/// with it (`p` on `agent_plan` leaves `lan`). `None` when nothing is left
+/// or the query (a claimed letter inside a word) matched at no boundary.
+fn tag_letters_after(name: &str, query_lower: &str) -> Option<String> {
+    let name_lower = name.to_ascii_lowercase();
+    let start = std::iter::once(0)
+        .chain(super::task_tags::segment_starts(&name_lower))
+        .find(|start| {
+            name_lower
+                .get(*start..)
+                .is_some_and(|rest| rest.starts_with(query_lower))
+        })?;
+    let rest = name.get(start + query_lower.len()..)?;
+    (!rest.is_empty()).then(|| rest.to_string())
+}
+
+/// The reparse proof for a tag proposal: applying `replacement` keeps the
+/// item's mode, adds no diagnostic, leaves no `task_tag` need, and parses
+/// the token's name as a `task_tag` span ending the replacement that
+/// resolves to `target`.
+fn task_tag_lands(
+    before_text: &str,
+    field: &CompletionField,
+    catalog: &TaskTagCatalog,
+    target: &TaskTagEntry,
+    replacement: &str,
+    supplied_before: Option<&EditorItemParse>,
+    options: &EditorParseOptions<'_>,
+) -> bool {
+    let Some(after_text) = splice(before_text, field.replacement, replacement)
+    else {
+        return false;
+    };
+    let before_parse;
+    let before_item = if let Some(item) = supplied_before {
+        item
+    } else {
+        before_parse =
+            capture_language::parse_for_editor_with(before_text, options);
+        let Some(item) = before_parse.items.iter().find(|item| {
+            item.start <= field.replacement.0 && field.replacement.1 <= item.end
+        }) else {
+            return false;
+        };
+        item
+    };
+    let after_parse =
+        capture_language::parse_for_editor_with(&after_text, options);
+    let Some(after_item) = after_parse
+        .items
+        .iter()
+        .find(|item| item.index == before_item.index)
+    else {
+        return false;
+    };
+    if before_item.mode != after_item.mode
+        || gained_diagnostic(before_item, after_item)
+        || after_item.needs.contains(&Need::TaskTag)
+    {
+        return false;
+    }
+    let applied_end = field.replacement.0 + replacement.len();
+    after_item.spans.iter().any(|span| {
+        span.kind == SpanKind::TaskTag
+            && span.start > field.replacement.0
+            && span.end == applied_end
+            && after_text
+                .get(span.start..span.end)
+                .and_then(|name| catalog.lookup(name))
+                .is_some_and(|entry| entry.name == target.name)
     })
 }
 

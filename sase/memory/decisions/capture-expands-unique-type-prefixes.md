@@ -5,6 +5,7 @@ metadata:
     - decisions:capture-type-expansion-types-the-lead
     - decisions:type-accelerators-claim-one-letter
     - decisions:route-scopes-expand-unique-word-boundary-matches
+    - decisions:task-tags-expand-unique-matches
   requested: project
   aliases:
     - configured type prefix expansion
@@ -54,7 +55,9 @@ clause and shortest-prefix `accelerator` clause are retired by
 [[decisions:type-accelerators-claim-one-letter]]. The "only for
 `task_type`, `pomodoro_start_name`, and `pomodoro_past_name`" clause no longer
 covers configured `@<digit>` route scopes, which expand under the sibling
-[[decisions:route-scopes-expand-unique-word-boundary-matches]].
+[[decisions:route-scopes-expand-unique-word-boundary-matches]]. Nor does it cover
+the `task_tag` context, whose `%o:` tags expand under
+[[decisions:task-tags-expand-unique-matches]].
 
 Existing Pomodoro-name selection keeps its established prefix fallback when
 no `auto_apply` proposal applies. This decision does not require an exact

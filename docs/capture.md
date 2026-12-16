@@ -984,7 +984,9 @@ way), so `\o;` reaches the menu without Shift. With nothing typed after
 name ranks a claimed accelerator letter (`a` for `#agent`), then an exact
 name, a name prefix, a `_`/`-`/`/` segment prefix (`plan` finds
 `#agent_plan`), and finally a substring. Choosing a row writes the whole
-`%o:<tag>` with no trailing space. When the typed name is already a
+`%o:<tag>` with no trailing space. As soon as the typed name identifies one
+tag, the editor expands it (`\o;p` becomes `%o:agent_plan`; see
+[Tag expansion](#tag-expansion)). When the typed name is already a
 complete tag, nothing is selected, so Return submits. Tags capture would
 refuse stay in the menu, greyed with the reason: a child line or an item
 that writes no new task, a tag the line already has (typed as `#tag` or
@@ -1104,6 +1106,69 @@ does not seed them: PRE and POST checklist rows carry them in the lead slot
 right after `#task` (`#task #gtd #pre Brush teeth`), and `%o:` writes only
 after the task text. You can list them in `capture.tags`, but a tag `%o:`
 writes after the title does not make a checklist row.
+
+#### Tag expansion {#tag-expansion}
+
+`bob capture-complete` expands a tag as soon as the typed name identifies
+it, through the same additive `auto_apply` proposal that
+[configured types](#typing-tasks-with-type) and
+[route scopes](#route-scope-expansion) use. Bob asks the whole catalog, in
+this order, counting the reserved tags a `capture.tags` list leaves out and
+the rows the menu shows disabled:
+
+1. A claimed accelerator letter wins outright: `a` is `#agent` even though
+   `#agent_plan` and `#agent_research` also start with `a`. A claimed letter
+   never reaches another tag, even while its own tag is disabled.
+2. Otherwise, the one tag whose name starts with the typed name.
+3. Otherwise, when no name starts with it, the one tag with a `_`-, `-`-, or
+   `/`-delimited segment that starts with it: `p` is `#agent_plan`, and
+   `deep` is `#work/deep-focus`.
+
+Two names that start with the typed name keep the menu, and a substring
+match never counts. Bob proposes the tag only when all of these hold:
+
+- The caret ends the `%o:` token, and the typed name is nonempty, unquoted,
+  and unescaped.
+- The tag is a listed, enabled row. A reserved tag the list leaves out
+  still blocks other tags but never expands, and neither does a row the
+  capture would refuse.
+- The typed name is not already the whole name. `%o:on` and `%o:agent` are
+  complete: nothing is selected, and Return submits.
+- Reparsing the draft with the row's `%o:<tag>` keeps the item's mode, adds
+  no diagnostic, and names that tag.
+
+The proposal's `peel` restores the token minus its last character (`%o:of`
+peels to `%o:o`). Tags have no lead and get no trailing space. `overtype`
+holds the rest of the name after the matched prefix or segment, so the
+letters you keep typing are absorbed: `%o:a` expands to `%o:agent` with
+`overtype: "gent"`, typing `_p` after it expands to `%o:agent_plan`, and
+typing `%o:agent_plan` in full also needs no Backspace. `overtype` is `null`
+when nothing is left, or when a claimed letter sits inside a word.
+Expansion never submits. `bob capture` still checks the exact name, so a
+stale or pasted `%o:r` refuses with `tag_not_configured` instead of writing
+`#agent_research`.
+
+Each enabled row carries `accelerator`: its claimed letter, or else the
+shortest typed name that expands to it (shorter first, then the name's
+start, then the leftmost segment). Clients underline it where it begins.
+Disabled rows carry none, and neither does a tag that only its whole name
+identifies (`#on`).
+
+With the built-in catalog, where `\` types `%` and `;` types `:` in the
+editor:
+
+| Tag | Keys | Why |
+| --- | --- | --- |
+| `#agent` | `\o;a` | `agent` claims the accelerator `a` |
+| `#agent_plan` | `\o;p` | `plan` is the only segment that starts with `p` |
+| `#agent_research` | `\o;r` | `research` is the only segment that starts with `r` |
+| `#off` | `\o;of` | `o` starts both `off` and `on`; `of` starts only `off` |
+| `#on` | `\o;on` | The exact name; Return submits |
+| `#hide` | `\o;h` | The only name that starts with `h` |
+
+Vocabulary changes fail safe to the menu: adding `hint` to `capture.tags`
+turns `\o;h` back into a menu, and the `#hide` row's underline grows to
+`hid`.
 
 ### Route scopes
 
@@ -12097,9 +12162,11 @@ and whenever the caret sits inside the prefix). Rows list the catalog's
 listed tags only, with no vault reads. Each row carries `tag` (`#agent`),
 `name` (`agent`), `summary` (`Tag this task #agent`), the catalog
 `description`, `origin` (`builtin` or `config`), an optional `accelerator`
-letter, an optional `hue` (`violet` for the agent tags, `green` for `#on`;
-absent means the muted tag ink), `replacement` (the whole `%o:<tag>` token,
-no trailing space), and `cursor_after`. An empty query keeps catalog order;
+(the claimed letter or shortest typed name that expands to the row), an
+optional `hue` (`violet` for the agent tags, `green` for `#on`; absent
+means the muted tag ink), `replacement` (the whole `%o:<tag>` token, no
+trailing space), and `cursor_after`. A typed name that identifies one tag
+adds `auto_apply` (see [Tag expansion](#tag-expansion)). An empty query keeps catalog order;
 a typed query keeps only matching tags, ranked claimed accelerator, exact
 name, name prefix, `_`/`-`/`/` segment prefix, then substring, catalog
 order within a rank. `initial_selection` is `"none"` for an empty query,
@@ -12234,7 +12301,9 @@ Shell completion puts these rows in the `task types` group. `bob capture Fix it
 Capture completion can also prove a configured-type prefix for `task_type`,
 `pomodoro_start_name`, and `pomodoro_past_name`. Configured `@<digit>` route
 scopes use a sibling word-boundary rule in the `route` context; see
-[Route scope expansion](#route-scope-expansion). It adds `auto_apply` only
+[Route scope expansion](#route-scope-expansion), and the `task_tag` context
+proves one tag over the whole catalog; see [Tag expansion](#tag-expansion).
+For types and Pomodoro names, it adds `auto_apply` only
 when the nonempty query before the caret is one unquoted, unescaped component,
 uniquely prefixes exactly one configured type (hidden types count as
 competitors but cannot be selected), and the visible candidate's existing

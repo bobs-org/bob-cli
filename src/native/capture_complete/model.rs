@@ -1090,7 +1090,9 @@ pub(super) struct TaskTagCandidate {
     pub(super) description: String,
     /// `builtin` or `config`.
     pub(super) origin: &'static str,
-    /// The letter this tag claims for instant expansion, if any.
+    /// The shortest typed name that expands to this tag: its claimed
+    /// letter, else the shortest name or segment prefix only it matches.
+    /// Absent on disabled rows and when only the whole name identifies it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) accelerator: Option<String>,
     /// Draft hue; absent paints the muted tag ink.

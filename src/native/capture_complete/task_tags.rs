@@ -82,7 +82,9 @@ pub(super) fn tag_match(
 
 /// Byte offsets where each `_`, `-`, or `/` segment after the first begins.
 /// The name's own start is the prefix tier, not a segment.
-fn segment_starts(name_lower: &str) -> impl Iterator<Item = usize> + '_ {
+pub(super) fn segment_starts(
+    name_lower: &str,
+) -> impl Iterator<Item = usize> + '_ {
     name_lower
         .char_indices()
         .filter(|(_, ch)| matches!(ch, '_' | '-' | '/'))
@@ -147,7 +149,9 @@ pub(super) fn rows(
                 summary: format!("Tag this task {}", entry.tag),
                 description: entry.description.clone(),
                 origin: entry.origin.as_str(),
-                accelerator: entry.accelerator.map(String::from),
+                // The expansion pass sets the claimed letter or shortest
+                // proving query (`auto_apply::decorate_task_tag`).
+                accelerator: None,
                 hue: entry.hue,
                 disabled_reason: disabled,
                 cursor_after: field.replacement.0 + replacement.len(),

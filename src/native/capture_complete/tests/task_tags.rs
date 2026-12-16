@@ -3,7 +3,7 @@
 
 use super::{
     super::model::{Candidates, CaptureCompleteResult, TaskTagCandidate},
-    result, TempDir,
+    result, result_with_config, write_file, TempDir,
 };
 use crate::native::capture_language::{self, CompletionContext, Severity};
 
@@ -219,5 +219,286 @@ fn enabled_rows_reparse_clean_and_disabled_rows_reparse_with_an_error() {
                 row.disabled_reason
             );
         }
+    }
+}
+
+/// Complete `raw` at its end under a config file holding `tags_yaml` as the
+/// `capture.tags` list.
+fn tags_with_config(tags_yaml: &str, raw: &str) -> CaptureCompleteResult {
+    let temp = TempDir::new("bob-cli-capture-complete-tags-config");
+    let config = temp.path().join("bob-config.yml");
+    write_file(&config, &format!("capture:\n  tags:\n{tags_yaml}"));
+    result_with_config(temp.path(), &config, raw, raw.len())
+}
+
+/// The tag a proposal applies, with its overtype, after checking the
+/// proposal against the row it names: the row's replacement spliced over
+/// the token, and the peel equal to the token minus its last character.
+fn expansion(
+    raw: &str,
+    value: &CaptureCompleteResult,
+) -> Option<(String, Option<String>)> {
+    let proposal = value.auto_apply.as_ref()?;
+    let row = &rows_of(value)[proposal.index];
+    assert!(row.disabled_reason.is_none(), "{raw:?}: {row:?}");
+    let (start, end) = (value.replacement.start, value.replacement.end);
+    assert_eq!(end, raw.len(), "{raw:?}");
+    let token = &raw[start..end];
+    assert_eq!(
+        proposal.peel.text,
+        token[..token.len() - 1],
+        "{raw:?}: peel is the token minus its last character"
+    );
+    assert_eq!(proposal.peel.cursor_after, end - 1, "{raw:?}");
+    assert_eq!(row.replacement, format!("%o:{}", row.name), "{raw:?}");
+    Some((row.name.clone(), proposal.overtype.clone()))
+}
+
+/// Apply `value`'s proposal to `raw` and require the built-in catalog's
+/// parse of the result to be clean: no diagnostic, no `task_tag` need.
+fn assert_applied_parses_clean(raw: &str, value: &CaptureCompleteResult) {
+    let Some(proposal) = value.auto_apply.as_ref() else {
+        return;
+    };
+    let mut applied = raw.to_string();
+    applied.replace_range(
+        value.replacement.start..value.replacement.end,
+        &rows_of(value)[proposal.index].replacement,
+    );
+    let parsed = capture_language::parse_for_editor(&applied);
+    assert!(
+        parsed.items.iter().all(|item| item.diagnostics.is_empty()
+            && !item.needs.contains(&capture_language::Need::TaskTag)),
+        "{applied:?}: {parsed:?}"
+    );
+}
+
+fn expected(
+    name: &str,
+    overtype: Option<&str>,
+) -> Option<(String, Option<String>)> {
+    Some((name.to_string(), overtype.map(str::to_string)))
+}
+
+#[test]
+fn seed_catalog_expands_each_tag_as_soon_as_it_is_unique() {
+    for (query, want) in [
+        // `agent` claims `a`, beating the two longer names it prefixes.
+        ("a", expected("agent", Some("gent"))),
+        ("A", expected("agent", Some("gent"))),
+        // Unique `_` segments.
+        ("p", expected("agent_plan", Some("lan"))),
+        ("pl", expected("agent_plan", Some("an"))),
+        ("r", expected("agent_research", Some("esearch"))),
+        // `o` starts both clock tags; `of` is unique.
+        ("o", None),
+        ("of", expected("off", Some("f"))),
+        ("h", expected("hide", Some("ide"))),
+        ("HI", expected("hide", Some("de"))),
+        // Continued letters reach the longer names with no Backspace.
+        ("ag", None),
+        ("agent_", None),
+        ("agent_p", expected("agent_plan", Some("lan"))),
+        ("agent_r", expected("agent_research", Some("esearch"))),
+        // An exact name is complete: nothing to expand, whatever its case,
+        // and `agent` also prefixes two longer names.
+        ("on", None),
+        ("ON", None),
+        ("agent", None),
+        ("hide", None),
+        // Substrings and misses prove nothing.
+        ("e", None),
+        ("lan", None),
+        ("x", None),
+    ] {
+        let raw = format!("Fix sink %o:{query}");
+        let value = tags_at(&raw, raw.len());
+        assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
+        assert_applied_parses_clean(&raw, &value);
+    }
+}
+
+#[test]
+fn rows_underline_the_claimed_letter_or_shortest_proving_query() {
+    let value = tags_at("Fix sink %o:", 12);
+    let accelerators = rows_of(&value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.accelerator.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        accelerators,
+        [
+            ("agent", Some("a")),
+            ("agent_plan", Some("p")),
+            ("agent_research", Some("r")),
+            ("off", Some("of")),
+            // Only the whole name identifies `on`, and an exact name never
+            // expands.
+            ("on", None),
+            ("hide", Some("h")),
+        ]
+    );
+    // Each underline is a query that expands to its own row.
+    for (name, accelerator) in accelerators {
+        let Some(accelerator) = accelerator else {
+            continue;
+        };
+        let raw = format!("Fix sink %o:{accelerator}");
+        let value = tags_at(&raw, raw.len());
+        assert_eq!(
+            expansion(&raw, &value).map(|(target, _)| target).as_deref(),
+            Some(name),
+            "{raw:?}"
+        );
+    }
+}
+
+#[test]
+fn expansion_needs_the_caret_at_the_token_end() {
+    // A caret inside the name leaves a partial query mid-token.
+    let raw = "Fix sink %o:ag";
+    let value = tags_at(raw, raw.len() - 1);
+    assert_eq!(value.query.as_deref(), Some("a"));
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    // A caret inside the prefix has an empty query.
+    let value = tags_at("Fix sink %o:h", 11);
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    // Bare `%o` and `%o:` have nothing typed.
+    for raw in ["Fix sink %o", "Fix sink %o:"] {
+        assert!(tags_at(raw, raw.len()).auto_apply.is_none(), "{raw:?}");
+    }
+}
+
+#[test]
+fn leading_edge_and_colon_typo_tokens_expand_over_the_whole_token() {
+    let raw = "%o:h";
+    let value = tags_at(&format!("{raw} é Fix sink"), raw.len());
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    let row = &rows_of(&value)[proposal.index];
+    assert_eq!(row.replacement, "%o:hide");
+    assert_eq!(row.cursor_after, 7);
+    assert_eq!(proposal.peel.text, "%o:");
+    assert_eq!(proposal.peel.cursor_after, 3);
+    assert_eq!(proposal.overtype.as_deref(), Some("ide"));
+
+    // The `%o;` typo (pasted, or before the editor's alias lands) expands
+    // to the canonical token; peel restores what was typed.
+    let raw = "Fix sink %o;a";
+    let value = tags_at(raw, raw.len());
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(rows_of(&value)[proposal.index].replacement, "%o:agent");
+    assert_eq!(proposal.peel.text, "%o;");
+    assert_eq!(proposal.overtype.as_deref(), Some("gent"));
+}
+
+#[test]
+fn disabled_rows_never_expand_but_still_compete() {
+    // The target is disabled: a second agent mode on the line.
+    let raw = "Fix sink %o:agent %o:p";
+    let value = tags_at(raw, raw.len());
+    let rows = rows_of(&value);
+    assert!(reason(rows, "agent_plan").is_some(), "{value:?}");
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    assert!(
+        rows.iter().all(|row| row.accelerator.is_none()),
+        "disabled rows carry no underline: {rows:?}"
+    );
+    // The line already carries `#hide`.
+    let raw = "Fix #hide sink %o:h";
+    let value = tags_at(raw, raw.len());
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    // A child line disables every row.
+    let raw = "Fix sink\n- note %o:h";
+    assert!(tags_at(raw, raw.len()).auto_apply.is_none());
+
+    // A disabled competitor still blocks: `#hint` is already on the line,
+    // so `h` stays a menu even though only `hide` could be written.
+    let tags = "    - hide\n    - hint\n";
+    let raw = "Fix #hint sink %o:h";
+    let value = tags_with_config(tags, raw);
+    let rows = rows_of(&value);
+    assert!(reason(rows, "hint").is_some(), "{value:?}");
+    assert_eq!(reason(rows, "hide"), None, "{value:?}");
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    let raw = "Fix #hint sink %o:hid";
+    let value = tags_with_config(tags, raw);
+    assert_eq!(expansion(raw, &value), expected("hide", Some("e")));
+}
+
+#[test]
+fn vocabulary_drift_fails_safe_to_the_menu() {
+    // Adding `hint` turns `h` back into a menu; `hid` still expands.
+    let tags = "    - hide\n    - hint\n";
+    let value = tags_with_config(tags, "Fix sink %o:h");
+    assert!(value.auto_apply.is_none(), "{value:?}");
+    let accelerators = rows_of(&value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.accelerator.as_deref()))
+        .collect::<Vec<_>>();
+    assert_eq!(accelerators, [("hide", Some("hid")), ("hint", Some("hin"))]);
+    let raw = "Fix sink %o:hin";
+    assert_eq!(
+        expansion(raw, &tags_with_config(tags, raw)),
+        expected("hint", Some("t"))
+    );
+}
+
+#[test]
+fn a_configured_accelerator_beats_a_shared_prefix() {
+    let tags = "    - tag: waiting\n      accelerator: w\n    - work\n";
+    let raw = "Fix sink %o:w";
+    let value = tags_with_config(tags, raw);
+    assert_eq!(expansion(raw, &value), expected("waiting", Some("aiting")));
+    let accelerators = rows_of(&value)
+        .iter()
+        .map(|row| (row.name.as_str(), row.accelerator.as_deref()))
+        .collect::<Vec<_>>();
+    // `work` can never be reached by `w`: its shortest proof is `wo`.
+    assert_eq!(accelerators, [("waiting", Some("w")), ("work", Some("wo"))]);
+    // A claimed letter inside a word expands with nothing to overtype.
+    let tags = "    - tag: waiting\n      accelerator: t\n";
+    let raw = "Fix sink %o:t";
+    assert_eq!(
+        expansion(raw, &tags_with_config(tags, raw)),
+        expected("waiting", None)
+    );
+}
+
+#[test]
+fn unlisted_built_ins_compete_but_never_expand() {
+    // The list leaves the reserved five out: they still parse, so they
+    // block uniqueness, but they are never the target.
+    let tags = "    - onboarding\n    - offsite\n";
+    for (query, want) in [
+        ("on", None),
+        ("onb", expected("onboarding", Some("oarding"))),
+        ("of", None),
+        ("off", None),
+        ("offs", expected("offsite", Some("ite"))),
+        ("ag", None),
+        ("p", None),
+    ] {
+        let raw = format!("Fix sink %o:{query}");
+        let value = tags_with_config(tags, &raw);
+        assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
+    }
+}
+
+#[test]
+fn nested_tags_expand_on_slash_and_dash_segments() {
+    let tags = "    - work/deep-focus\n    - home/chores\n";
+    for (query, want) in [
+        ("w", expected("work/deep-focus", Some("ork/deep-focus"))),
+        ("d", expected("work/deep-focus", Some("eep-focus"))),
+        ("f", expected("work/deep-focus", Some("ocus"))),
+        ("c", expected("home/chores", Some("hores"))),
+        ("home/", expected("home/chores", Some("chores"))),
+        // A name prefix wins before segments are asked: `h` starts
+        // `home/chores` and is a segment of nothing else.
+        ("h", expected("home/chores", Some("ome/chores"))),
+    ] {
+        let raw = format!("Fix sink %o:{query}");
+        let value = tags_with_config(tags, &raw);
+        assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
     }
 }

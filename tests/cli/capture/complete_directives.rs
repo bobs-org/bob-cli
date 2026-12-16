@@ -283,11 +283,15 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
             "cursor_after": "Walk the dog %o:agent".len(),
         })
     );
-    // `#off` and `#hide` paint the muted tag ink: no hue on the wire.
+    // `#off` and `#hide` paint the muted tag ink: no hue on the wire. A
+    // row without a claimed letter underlines its shortest proving query;
+    // `#on` has none, since only its whole name identifies it.
     let off = &json["candidates"][3];
     assert_eq!(off["tag"], "#off");
     assert!(off.get("hue").is_none(), "{off}");
-    assert!(off.get("accelerator").is_none(), "{off}");
+    assert_eq!(off["accelerator"], "of", "{off}");
+    assert!(json["candidates"][4].get("accelerator").is_none(), "{json}");
+    assert!(json.get("auto_apply").is_none(), "{json}");
 
     // A typed query ranks accelerator, exact, prefix, segment, substring,
     // and preselects the best row.
@@ -300,6 +304,35 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
     let json = complete_json(&vault, &config, raw, raw.len());
     assert_eq!(names(&json), ["agent_research"]);
     assert_eq!(json["candidates"][0]["replacement"], "%o:agent_research");
+
+    // A typed name that identifies one tag adds the additive `auto_apply`
+    // proposal: the row to accept, the token minus its last character to
+    // peel back to, and the rest of the name to absorb as it is typed.
+    for (raw, index, peel, overtype) in [
+        ("Walk the dog %o:a", 0, "%o:", "gent"),
+        ("Walk the dog %o:res", 0, "%o:re", "earch"),
+        ("Walk the dog %o:of", 0, "%o:o", "f"),
+    ] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert_eq!(
+            json["auto_apply"],
+            serde_json::json!({
+                "index": index,
+                "peel": {"text": peel, "cursor_after": 13 + peel.len()},
+                "overtype": overtype,
+            }),
+            "{raw}: {json}"
+        );
+    }
+    // `o` starts both clock tags, and an exact name is already complete.
+    for raw in [
+        "Walk the dog %o:o",
+        "Walk the dog %o:on",
+        "Walk the dog %o:agent",
+    ] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
+    }
 
     // An exact complete tag at the token end selects nothing, so Return
     // submits, even when it prefixes longer names.
@@ -412,6 +445,34 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
     assert!(rows[3..]
         .iter()
         .all(|row| row.get("disabled_reason").is_none()));
+    // Refused agent rows lose their underline and never expand; `a` stays
+    // claimed by `#agent`, so it reaches no other tag either.
+    assert!(rows[..3].iter().all(|row| row.get("accelerator").is_none()));
+    let signed = |raw: &str| {
+        let output = bob_command()
+            .arg("capture-complete")
+            .arg("-b")
+            .arg(&vault)
+            .arg("-c")
+            .arg(raw.len().to_string())
+            .arg("-f")
+            .arg("json")
+            .arg("--")
+            .arg(raw)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", "2026-11-30 12:00:00")
+            .env("BOB_TEST_AGENT_NAME", "tester")
+            .output()
+            .expect("run signed TAGS completion");
+        assert_success(&output);
+        serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
+            .expect("completion JSON")
+    };
+    for raw in ["Walk the dog %o:a", "Walk the dog %o:p"] {
+        let json = signed(raw);
+        assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
+    }
+    assert!(signed("Walk the dog %o:h").get("auto_apply").is_some());
     // Without a signer the same rows are enabled.
     let unsigned = complete_json(&vault, &config, raw, raw.len());
     assert!(unsigned["candidates"]
