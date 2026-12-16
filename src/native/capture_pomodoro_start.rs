@@ -93,7 +93,17 @@ pub(crate) fn list_queued_links(
     contents: &str,
     entry_index: usize,
 ) -> Vec<StartLink> {
-    list_session_links(&prepare_session_scan(contents), entry_index, false)
+    list_queued_links_from_scan(&prepare_session_scan(contents), entry_index)
+}
+
+/// List unstruck direct-child Task Links from a prepared per-note scan.
+/// Took eligibility shares this path so it uses exactly the same line and
+/// fence tables when scanning each placeholder on one daily note.
+pub(crate) fn list_queued_links_from_scan(
+    scan: &PreparedSessionScan<'_>,
+    entry_index: usize,
+) -> Vec<StartLink> {
+    list_session_links(scan, entry_index, false)
 }
 
 /// List the same direct-child Task Links as [`list_queued_links`], including

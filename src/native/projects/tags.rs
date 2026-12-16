@@ -12,7 +12,7 @@ pub(super) fn contains_hide_tag(text: &str) -> bool {
     contains_tag(text, HIDE_TAG)
 }
 
-pub(super) fn contains_tag(text: &str, tag: &str) -> bool {
+pub(crate) fn contains_tag(text: &str, tag: &str) -> bool {
     tag_span(text, tag).is_some()
 }
 

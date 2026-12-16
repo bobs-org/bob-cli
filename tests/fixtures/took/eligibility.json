@@ -1,0 +1,1084 @@
+{
+  "version": 1,
+  "today": "2026-12-16",
+  "now": "2026-12-16T14:53",
+  "cases": [
+    {
+      "name": "plain-live-link",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "embedded-aliased-link-and-child-subtree",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — BUILD\n\t- ![[tasks#^target|Implement the work]]\n\t\t- child note\n\t- [[other#^sibling]]\n",
+        "other.md": "- [ ] #task Sibling ^sibling\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "BUILD",
+        "sibling_link_count": 2,
+        "bullet_range": [
+          2,
+          4
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "unnamed-placeholder-keeps-typed-task-type",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item [type:: CODE] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] ()\n\t- [[tasks#^target]]\n"
+      },
+      "catalog": [
+        [
+          "code",
+          "Code"
+        ]
+      ],
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": null,
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": "Code",
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "already-done-today",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "already_done_today",
+      "notes": {
+        "tasks.md": "- [x] #task Finished [completion:: 2026-12-16] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "local-link-resolves-from-day-note",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "2026/20261216.md",
+      "identity": {
+        "path": "2026/20261216.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "2026/20261216.md": "- [ ] #task Local task ^target\n## Pomodoros\n- [ ] () — DEV\n\t- [[#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          3,
+          4
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 3
+      }
+    },
+    {
+      "name": "unique-basename-resolves-to-task",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "projects/tasks.md",
+      "identity": {
+        "path": "projects/tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "projects/tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "staged-new-task-note-resolves",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "staged_only": [
+        "tasks.md"
+      ],
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "inherited-type-and-note-clock-default",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "areas/life.md",
+      "identity": {
+        "path": "areas/life.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "areas/life.md": "---\ntype: \"[[area]]\"\ntask_type: \"CODE\"\noffclock: true\n---\n- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[life#^target]]\n"
+      },
+      "catalog": [
+        [
+          "code",
+          "Code"
+        ]
+      ],
+      "expected": {
+        "reason": null,
+        "source_line": 6,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": "Code",
+        "clock": {
+          "off_clock": true,
+          "source": "note",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "typed-default-filters-note-clock",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "areas/life.md",
+      "identity": {
+        "path": "areas/life.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "areas/life.md": "---\ntype: \"[[area]]\"\ntask_type: \"CODE\"\noffclock_types: [code]\n---\n- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[life#^target]]\n"
+      },
+      "catalog": [
+        [
+          "code",
+          "Code"
+        ]
+      ],
+      "expected": {
+        "reason": null,
+        "source_line": 5,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": "Code",
+        "clock": {
+          "off_clock": true,
+          "source": "note",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "plan-default-type-filters-clock",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "areas/life.md",
+      "identity": {
+        "path": "areas/life.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "areas/life.md": "---\ntype: \"[[area]]\"\noffclock_types: [focus]\n---\n- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[life#^target]]\n"
+      },
+      "plan": {
+        "default_type": "FOCUS"
+      },
+      "catalog": [
+        [
+          "focus",
+          "Focus"
+        ]
+      ],
+      "expected": {
+        "reason": null,
+        "source_line": 4,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": "Focus",
+        "clock": {
+          "off_clock": true,
+          "source": "note",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "explicit-off-clock-tag",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item #off ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": true,
+          "source": "off_tag",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "explicit-on-wins-conflicting-off-tag",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item #off #on ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "on_tag",
+          "conflict": true
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "in-progress-open-task",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [/] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": null,
+        "source_line": 1,
+        "name": "DEV",
+        "sibling_link_count": 1,
+        "bullet_range": [
+          2,
+          3
+        ],
+        "effective_type": null,
+        "clock": {
+          "off_clock": false,
+          "source": "default",
+          "conflict": false
+        },
+        "ledger_line": 2
+      }
+    },
+    {
+      "name": "non-task-checkbox-is-not-a-task",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] Checklist item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "not_task"
+      }
+    },
+    {
+      "name": "canceled-task",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [-] #task Canceled ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "canceled"
+      }
+    },
+    {
+      "name": "configured-canceled-status",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [C] #task Canceled ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "settings": {
+        "status_types": {
+          "C": "cancelled"
+        }
+      },
+      "expected": {
+        "reason": "canceled"
+      }
+    },
+    {
+      "name": "event-task-is-ineligible",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "2026/20261216.md",
+      "identity": {
+        "path": "2026/20261216.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "2026/20261216.md": "## Events\n- [ ] #task **1400-1500** #meet Design review ^target\n## Pomodoros\n- [ ] () — DEV\n\t- [[#^target]]\n"
+      },
+      "expected": {
+        "reason": "event_task"
+      }
+    },
+    {
+      "name": "recurring-task-is-ineligible",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "2026/20261216.md",
+      "identity": {
+        "path": "2026/20261216.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Recurring [repeat:: every day] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "recurring"
+      }
+    },
+    {
+      "name": "pre-checklist-is-ineligible",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task #gtd #pre Read this ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "checklist"
+      }
+    },
+    {
+      "name": "post-checklist-is-ineligible",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task #gtd #post Reflect ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "checklist"
+      }
+    },
+    {
+      "name": "already-done-without-completion-date",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "already_done_today",
+      "notes": {
+        "tasks.md": "- [x] #task Finished ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "already-done-on-another-date",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "already_done_today",
+      "notes": {
+        "tasks.md": "- [x] #task Finished [completion:: 2026-12-15] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "missing-day-cannot-authorize-today",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n"
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "wrong-day-ledger-cannot-authorize-today",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261215.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261215.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "custom-open-status-not-completable",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [>] #task Custom task ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "settings": {
+        "status_types": {
+          ">": "todo"
+        }
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "elapsed-open-timer-with-no-children-blocks",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1410) — DEV\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "multiple-open-timers-block",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1300-1325) — DEV\n- [ ] (1330-1355) — READ\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    },
+    {
+      "name": "no-live-placeholder-link",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[other#^sibling]]\n",
+        "other.md": "- [ ] #task Sibling ^sibling\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "struck-link-is-not-live",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- ~~[[tasks#^target]]~~\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "prose-mention-is-not-a-link",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- Worked on [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "deeper-link-is-not-a-direct-child",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- Parent note\n\t\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "fenced-link-is-not-live",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n```markdown\n- [ ] () — DEV\n  - [[tasks#^target]]\n```\n- [ ] () — DEV\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "managed-depends-line-is-not-a-queued-link",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- **DEPENDS ON:** [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "managed-links-and-linked-from-lines-are-not-queued",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- 🪢 **LINKS:** [[tasks#^target]]\n\t- ↩ **LINKED FROM:** [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "closed-history-link-is-not-live",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [x] (14:00-14:25) — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "same-block-id-in-another-note-does-not-match",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[other#^target]]\n",
+        "other.md": "- [ ] #task Other identity ^target\n"
+      },
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "ambiguous-basename-is-unresolved",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "one/Focus.md",
+      "identity": {
+        "path": "one/Focus.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "one/Focus.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[Focus#^target]]\n",
+        "two/Focus.md": "- [ ] #task Another item ^other\n"
+      },
+      "rust_only": true,
+      "expected": {
+        "reason": "no_placeholder_link"
+      }
+    },
+    {
+      "name": "repeated-target-in-one-placeholder-is-duplicate",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n\t- ![[tasks#^target|again]]\n"
+      },
+      "expected": {
+        "reason": "duplicate_link"
+      }
+    },
+    {
+      "name": "same-target-across-placeholders-is-duplicate",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n- [ ] () — READ\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "duplicate_link"
+      }
+    },
+    {
+      "name": "canceled-precedes-recurring-and-checklist",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [-] #task #gtd #pre Canceled [repeat:: weekly] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "canceled"
+      }
+    },
+    {
+      "name": "event-precedes-recurring-and-checklist",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "2026/20261216.md",
+      "identity": {
+        "path": "2026/20261216.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "2026/20261216.md": "## Events\n- [ ] #task **1400-1500** #gtd #pre #meet Meeting [repeat:: weekly] ^target\n## Pomodoros\n- [ ] () — DEV\n\t- [[#^target]]\n"
+      },
+      "expected": {
+        "reason": "event_task"
+      }
+    },
+    {
+      "name": "recurring-precedes-checklist",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task #gtd #pre Recurring [repeat:: weekly] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "recurring"
+      }
+    },
+    {
+      "name": "checklist-precedes-invalid-completion-day",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "already_done_today",
+      "notes": {
+        "tasks.md": "- [x] #task #gtd #post Finished [completion:: 2026-12-15] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] () — DEV\n\t- [[tasks#^target]]\n"
+      },
+      "expected": {
+        "reason": "checklist"
+      }
+    },
+    {
+      "name": "not-today-precedes-running-session",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "already_done_today",
+      "notes": {
+        "tasks.md": "- [x] #task Finished [completion:: 2026-12-15] ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1425) — DEV\n"
+      },
+      "expected": {
+        "reason": "not_today"
+      }
+    },
+    {
+      "name": "running-session-precedes-no-link",
+      "today": "2026-12-16",
+      "now": "2026-12-16T14:53",
+      "task_path": "tasks.md",
+      "identity": {
+        "path": "tasks.md",
+        "block_id": "target"
+      },
+      "day_path": "2026/20261216.md",
+      "mode": "open_close",
+      "notes": {
+        "tasks.md": "- [ ] #task Work item ^target\n",
+        "2026/20261216.md": "## Pomodoros\n- [ ] (1400-1425) — DEV\n"
+      },
+      "expected": {
+        "reason": "running_session"
+      }
+    }
+  ]
+}
