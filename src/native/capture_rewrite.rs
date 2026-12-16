@@ -209,8 +209,9 @@ Go To Tasks and Go To Notes. Typing '\\' becomes '%' wherever a bare '%' would \
 open the directive menu: at either edge of an item line with only other \
 markers between it and that edge. A '\\' at a line start does not become '%'. \
 At an empty item start, '\\' becomes '#' where the swapped '#' opens \
-task_type; spaces or tabs may follow the caret. A continuation line or a \
-'\\' before existing title text stays literal, so '\\#fix' keeps its escape. \
+task_type. A space or tab immediately after the caret may precede existing \
+title text, which stays in place. A continuation line, glued '\\word' or \
+'\\#fix' stays literal, as does a doubled key. \
 Glued to a word, doubled after another '\\', or anywhere the swapped '%' \
 would not open that menu stays literal. For example, 'Buy milk \\' becomes \
 'Buy milk %'. For example, '@cash,' becomes '@cash+', '@cash+goog-exit,' becomes \

@@ -670,6 +670,36 @@ fn editor_lead_wire_bytes_cover_the_worked_table() {
         "{spaced}"
     );
 
+    // A separated title already present after the caret is preserved and
+    // the lead is inserted after its first authored separator.
+    let hosted = "#f stranded escalations! @sase:";
+    let hosted_result = complete(temp.path(), &vault, &config, hosted, 2);
+    let fix = row(&hosted_result, "FIX");
+    assert_eq!(fix["replacement"], "#fix", "{hosted_result}");
+    assert_eq!(fix["cursor_after"], 4, "{hosted_result}");
+    assert_eq!(
+        fix["lead"],
+        serde_json::json!({
+            "text": "Fix",
+            "insert_at": 5,
+            "insertion": "Fix ",
+            "cursor_after": 9,
+        }),
+        "{hosted_result}"
+    );
+    let tabbed = "#f\t  stranded escalations!";
+    let tabbed_result = complete(temp.path(), &vault, &config, tabbed, 2);
+    assert_eq!(
+        row(&tabbed_result, "FIX")["lead"],
+        serde_json::json!({
+            "text": "Fix",
+            "insert_at": 5,
+            "insertion": "Fix ",
+            "cursor_after": 9,
+        }),
+        "{tabbed_result}"
+    );
+
     // A child below: the marker owns no trailing space, so the lead
     // brings its own leading one.
     let child = complete(temp.path(), &vault, &config, "#f\n  - child", 2);
@@ -798,6 +828,19 @@ fn lead_stays_off_everything_but_an_empty_new_task_start() {
     assert_no_leads(&trailing);
     let followed = complete(temp.path(), &vault, &config, "#f @sase", 2);
     assert_no_leads(&followed);
+
+    for draft in ["#f Fix it", "#d dEeP wOrK from here"] {
+        let duplicate = complete(temp.path(), &vault, &config, draft, 2);
+        let name = if draft.contains("dEeP") {
+            "DEEP WORK"
+        } else {
+            "FIX"
+        };
+        assert!(
+            row(&duplicate, name).get("lead").is_none(),
+            "an authored title already beginning with its lead is not doubled: {duplicate}"
+        );
+    }
 
     // Existing subjects retype only.
     for draft in ["@dev:current #f", "@dev+current #f"] {

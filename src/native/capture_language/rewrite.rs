@@ -1994,12 +1994,13 @@ fn expand_item_start_route_alias(
 }
 
 /// Typing `key` at an empty item start aliases `#` only where a bare `#`
-/// would open the task-type menu. The physical line must otherwise be empty
-/// (spaces or tabs may follow the caret); later lines of the same item, such
-/// as child bullets, may exist. A continuation line, `key` before existing
-/// title text, and any item start where the swapped `#` would not open
-/// `task_type` stay literal. This path only asks the lexical completion
-/// grammar for the replacement field and does no vault I/O.
+/// would open the task-type menu. The physical line may end at the caret or
+/// have a space or tab immediately after it; later text after that separator
+/// stays in place. Later lines of the same item, such as child bullets, may
+/// exist. A continuation line, glued suffix, and any item start where the
+/// swapped `#` would not open `task_type` stay literal. This path only asks
+/// the lexical completion grammar for the replacement field and does no
+/// vault I/O.
 fn expand_item_start_hash_alias(
     raw_text: &str,
     start: usize,
@@ -2013,7 +2014,11 @@ fn expand_item_start_hash_alias(
         .find('\n')
         .map_or(raw_text.len(), |index| cursor + index);
     let suffix = raw_text.get(cursor..line_end)?;
-    if !suffix.bytes().all(|byte| byte == b' ' || byte == b'\t') {
+    if suffix
+        .as_bytes()
+        .first()
+        .is_some_and(|byte| !matches!(byte, b' ' | b'\t'))
+    {
         return None;
     }
     let mut candidate = raw_text.to_string();

@@ -897,23 +897,29 @@ A link-close suffix (`@route:id=x`) also refuses: remove the close gesture
 to capture a task.
 
 Type leads: accepting a configured task type from the `#` menu at the start
-of an empty new-task item also types that type's lead word (`#f` accepts to
-`#fix Fix ▌`, with the caret after the typed word). A unique-prefix expansion
-that selects a row with a lead applies both the marker and lead in one typed
-key (`#w` → `#write Write ▌` when `WRITE: Write` is configured). At an empty
-item start, type `\` to open the menu. Configure leads with the
-`capture.type_leads` mapping of type to one-line lead; without it the menu
-behaves exactly as before. A lead applies only at the start of an empty
+of a new-task item also types that type's lead word (`#f` accepts to
+`#fix Fix ▌`, with the caret after the typed word). A separated title already
+after the caret is preserved, with the lead inserted after its first space or
+tab (`#f stranded escalations` becomes `#fix Fix stranded escalations`). A
+unique-prefix expansion that selects a row with a lead applies both the marker
+and lead in one typed key (`#w` → `#write Write ▌` when `WRITE: Write` is
+configured). At an empty item start, type `\` to open the menu; a space or tab
+immediately after the caret may precede existing title text. Configure leads
+with the `capture.type_leads` mapping of type to one-line lead; without it the
+menu behaves exactly as before. A lead applies only at the start of a
 new-task item — an empty panel, a route-first item, any item of a bulk draft,
 or after an edge clock tag — never on a child bullet or continuation line,
 after existing title text, on an existing or refused subject, or on template,
-record, notebook, or project-note items. Shell completion and every write
-path stay lead-free. The inserted word is ordinary editable title text: on a
-unique-prefix expansion, Backspace or ⌘Z first removes the lead and a second
-press peels the marker; Tab is consumed, and Return / ⌃↩ / ⌘↩ stay consumed
-while the lead is untouched. In the `#` menu, Backspace or ⌘Z right after an
-untouched lead removes it, and accepting with ⌃↩/⌘↩ skips the lead and keeps
-today's "needs a task" refusal.
+record, notebook, or project-note items. A lone trailing route token such as
+`#f @sase` stays lead-free because adding a title could change the token's
+meaning; a title followed by a destination placeholder may receive the lead
+when the parser preserves its incomplete destination. Shell completion and
+every write path stay lead-free. The inserted word is ordinary editable title
+text: on a unique-prefix expansion, Backspace or ⌘Z first removes the lead and
+a second press peels the marker; Tab is consumed, and Return / ⌃↩ / ⌘↩ stay
+consumed while the lead is untouched. In the `#` menu, Backspace or ⌘Z right
+after an untouched lead removes it, and accepting with ⌃↩/⌘↩ skips the lead
+and keeps today's "needs a task" refusal.
 
 Type accelerators: configure a one-letter key drawn from each type's name in
 `capture.type_accelerators`. For example, `CHORE: c` and `CLEAN: l` make `#c`
@@ -11457,11 +11463,13 @@ item line, with only other markers between it and that edge. A backslash at
 a line start does not become `%`. Glued to a word, doubled after another
 backslash, or anywhere the swapped `%` would not open that menu stays
 literal. For example, `Buy milk \` becomes `Buy milk %`. Former slash-literal
-hash positions such as `=/` and `[[cash/` remain literal. A backslash typed
-in front of existing title text remains a literal capture escape; a second
+hash positions such as `=/` and `[[cash/` remain literal. A backslash glued to existing title text remains a literal capture escape; a second
 slash after slash also restores one literal slash in the editor. At an empty
 item start, typing `\` becomes `#` wherever the swapped `#` opens the
-task-type menu; spaces or tabs may follow the caret. The item-start `\`
+task-type menu. A space or tab immediately after the caret may be followed by
+existing title text; `\ stranded` becomes `# stranded`, preserving the suffix.
+Glued text such as `\word` or `\#fix`, doubled keys, and continuation lines
+stay literal. The item-start `\`
 alias reports lesson id `hash_item_start` with `key: "\\"`. In the editor,
 Undo restores the backslash, a second `\` at any speed leaves one literal
 backslash (so `\\#fix` types `\#fix`), and Space or Escape on the still-empty

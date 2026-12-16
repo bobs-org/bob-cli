@@ -453,6 +453,26 @@ fn sigil_alias_tip_stays_silent_for_the_negative_corpus() {
 }
 
 #[test]
+fn sigil_alias_tip_covers_a_separated_type_title_suffix() {
+    let raw = "# stranded title";
+    let cursor = 1;
+    let tip = sigil_alias_tip_with(raw, cursor, RewritePolicies::default())
+        .expect(
+            "item-start backslash remains available before a separated title",
+        );
+    assert_eq!(tip.id, AliasId::HashItemStart);
+    assert_eq!(tip.range, (0, 1));
+    assert_eq!(tip.keys, ["\\"]);
+
+    let mut typed = raw.to_string();
+    typed.replace_range(tip.range.0..tip.range.1, &tip.keys[0]);
+    let rewrite = rewrite_draft(&typed, Some(cursor));
+    assert_eq!(rewrite.rule, Some(RewriteRule::ExpandSigilAlias));
+    assert_eq!(rewrite.text, raw);
+    assert_eq!(rewrite.cursor, Some(cursor));
+}
+
+#[test]
 fn sigil_alias_tip_agrees_with_the_forward_rewrite_for_every_prefix() {
     // Whatever bob teaches must really work: swapping the first proved key in
     // and rewriting yields the draft again, byte for byte.

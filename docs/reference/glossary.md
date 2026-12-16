@@ -428,8 +428,10 @@ key. The aliases:
   stays literal. As a whole draft, `/` opens Go To
   Tasks and `//` opens Go To Notes; those are picker actions, not sigil aliases.
 - `\` → `#` at an empty item start wherever a bare `#` opens the task-type
-  picker (type leads). Only spaces or tabs may follow it on that
-  line; a continuation line or a backslash before title text stays literal.
+  picker (type leads). The key may end the physical line or be followed
+  immediately by a space or tab; text after that separator stays in place
+  (`\ stranded` → `# stranded`). A glued `\word`, `\#fix`, doubled key, or
+  continuation line stays literal.
 - `\` → `%` wherever a bare `%` would open the directive menu (`Buy milk \` →
   `Buy milk %`). Never at a line start (an empty item start types `#`), glued to a
   word, or after another `\`.

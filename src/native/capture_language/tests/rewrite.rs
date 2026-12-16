@@ -1397,6 +1397,11 @@ fn rewrite_draft_expands_item_start_backslash_hash_alias() {
         ("x\n\n\\", "x\n\n#"),
         ("\\\n- child", "#\n- child"),
         ("\\  ", "#  "),
+        ("\\ Buy milk", "# Buy milk"),
+        (
+            "\\ stranded escalations! @sase:",
+            "# stranded escalations! @sase:",
+        ),
     ] {
         let cursor = raw.find('\\').expect("item-start backslash") + 1;
         let rewrite = rewrite_draft(raw, Some(cursor));
@@ -1421,13 +1426,7 @@ fn rewrite_draft_expands_item_start_backslash_hash_alias() {
         assert_eq!(again.text, expected, "idempotent {raw:?}");
     }
 
-    for raw in [
-        "\\Buy milk",
-        "\\ Buy milk",
-        "\\#fix",
-        "Buy milk\n\\",
-        "\\\\",
-    ] {
+    for raw in ["\\Buy milk", "\\#fix", "Buy milk\n\\", "\\\\"] {
         let rewrite = rewrite_draft(raw, Some(raw.find('\\').unwrap() + 1));
         assert_eq!(rewrite.rule, None, "{raw:?}");
         assert_eq!(rewrite.text, raw, "{raw:?}");

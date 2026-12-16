@@ -385,14 +385,13 @@ fn subject_refusal(
 }
 
 /// Attach the optional editor-only `lead` object to eligible `task_type`
-/// candidates. A candidate carries a lead iff all of these hold: it is not
-/// refused and its key has a configured lead, the subject is a new task,
-/// the completion marker is leading on its item's first physical line with
-/// only whitespace after it, and one parser probe over the simulated
-/// accept plus the inserted lead still reads as a plain new task. Shell
-/// completion never reaches here (it passes no leads config), and refused
-/// rows never gain one. The caller has already checked that the subject is
-/// `new` and the marker is leading.
+/// candidates. A candidate carries a lead only when it is not refused, its
+/// key has a configured lead, the marker is leading on the item's first
+/// physical line, and the editor parser proves that inserting the lead
+/// preserves the item's mode and every authored marker. Shell completion
+/// never reaches here (it passes no leads config), and refused rows never
+/// gain one. The caller has already checked that the subject is `new` and
+/// the marker is leading.
 fn attach_leads(
     bob_dir: &Path,
     raw_text: &str,
@@ -449,8 +448,9 @@ fn attach_leads(
 
 /// Gate 3: the marker sits on its capture item's first physical line (never
 /// a child or continuation line, even though the marker lexer marks those
-/// leading too) and every byte from the replacement end to the end of that
-/// physical line is whitespace. Returns the line end on success.
+/// leading too). After the marker, allow an empty/whitespace-only suffix or
+/// authored text separated from it by one space or tab. Returns the line end
+/// on success.
 fn lead_anchor_line_end(
     raw_text: &str,
     field: &crate::native::capture_language::CompletionField,
@@ -473,7 +473,12 @@ fn lead_anchor_line_end(
         return None;
     }
     let rest = raw_text.get(marker_end..anchor.end)?;
-    if !rest.bytes().all(|byte| byte.is_ascii_whitespace()) {
+    if !rest.bytes().all(|byte| byte.is_ascii_whitespace())
+        && !rest
+            .as_bytes()
+            .first()
+            .is_some_and(|byte| matches!(byte, b' ' | b'\t'))
+    {
         return None;
     }
     Some(anchor.end)
@@ -481,12 +486,10 @@ fn lead_anchor_line_end(
 
 /// Gate 4 plus the wire bytes: build D0 (the draft with `replacement`
 /// applied) and D1 (D0 with the computed `insertion` at `insert_at`), then
-/// run Bob's own parser over D1. The lead applies only when the item with
-/// the same index still reads as a plain new task: mode `Task` with no `%`
-/// directive span (`%t` template rows still report `Task`), a `task_type`
-/// span covering the accepted marker, no diagnostic code the same D0 item
-/// lacks (ignoring `type_marker_needs_task`, which D1 legitimately clears),
-/// and a trimmed body equal to the lead text or ending with `" " + text`.
+/// run Bob's own parser over both. The lead applies only when the same item
+/// retains its task/Pomodoro/incomplete mode, destinations, outstanding
+/// needs, and other marker meanings, while the parsed body proves the lead
+/// was inserted at that point and every original body word remains in order.
 fn probe_lead(
     raw_text: &str,
     field: &crate::native::capture_language::CompletionField,
@@ -522,7 +525,14 @@ fn probe_lead(
     let probed = capture_language::parse_for_editor_with(&d1, options);
     let before = baseline.items.iter().find(|item| item.index == index)?;
     let after = probed.items.iter().find(|item| item.index == index)?;
-    if after.mode != EditorMode::Task {
+    if before.mode != after.mode
+        || !matches!(
+            after.mode,
+            EditorMode::Task
+                | EditorMode::PomodoroTask
+                | EditorMode::Incomplete
+        )
+    {
         return None;
     }
     // A `%` directive on the item (`%t` template rows, `%c` clipboard reads,
@@ -542,9 +552,14 @@ fn probe_lead(
     }) {
         return None;
     }
-    let before_codes: std::collections::BTreeSet<&str> = before
+    if before.route != after.route || before.block_id != after.block_id {
+        return None;
+    }
+
+    let before_codes: BTreeSet<&str> = before
         .diagnostics
         .iter()
+        .filter(|diagnostic| diagnostic.code != "type_marker_needs_task")
         .map(|diagnostic| diagnostic.code)
         .collect();
     if after.diagnostics.iter().any(|diagnostic| {
@@ -553,8 +568,68 @@ fn probe_lead(
     }) {
         return None;
     }
-    let trimmed = after.body.trim();
-    if trimmed != text && !trimmed.ends_with(&format!(" {text}")) {
+
+    let empty_title_exception = before.mode != EditorMode::Incomplete
+        && before.needs.contains(&capture_language::Need::Task)
+        && before
+            .needs
+            .iter()
+            .filter(|need| **need != capture_language::Need::Task)
+            .eq(after.needs.iter());
+    if !empty_title_exception && before.needs != after.needs {
+        return None;
+    }
+    if after.mode == EditorMode::Incomplete
+        && !incomplete_destination_survives(&d0, &d1, before, after)
+    {
+        return None;
+    }
+    if marker_meaning_signatures(&d0, before)
+        != marker_meaning_signatures(&d1, after)
+    {
+        return None;
+    }
+
+    let before_words = before.body.split_whitespace().collect::<Vec<_>>();
+    let after_words = after.body.split_whitespace().collect::<Vec<_>>();
+    let lead_words = text.split_whitespace().collect::<Vec<_>>();
+    if lead_words.is_empty() {
+        return None;
+    }
+    let prefix_words = body_words_before_marker(&d0, before, marker_start)?;
+    let title_words = &before_words[prefix_words..];
+    if !title_words.is_empty()
+        && title_words.iter().all(|word| word.starts_with('@'))
+    {
+        return None;
+    }
+    if !empty_title_exception && !contains_authored_title_word(title_words) {
+        return None;
+    }
+    if before_words
+        .get(prefix_words..prefix_words + lead_words.len())
+        .is_some_and(|existing| words_equal_folded(existing, &lead_words))
+    {
+        return None;
+    }
+    let mut expected_words =
+        Vec::with_capacity(before_words.len() + lead_words.len());
+    expected_words.extend_from_slice(&before_words[..prefix_words]);
+    expected_words.extend_from_slice(&lead_words);
+    expected_words.extend_from_slice(&before_words[prefix_words..]);
+    if after_words != expected_words {
+        return None;
+    }
+    // A newly typed title may clear the parser's empty-title need, but a
+    // route-only suffix remains body text in D0 and may not be converted to
+    // a destination by adding the lead. The body proof above rejects that
+    // role change; this also keeps the exception limited to the lone need.
+    if empty_title_exception
+        && before
+            .needs
+            .iter()
+            .any(|need| *need != capture_language::Need::Task)
+    {
         return None;
     }
 
@@ -565,6 +640,108 @@ fn probe_lead(
         insertion,
         cursor_after,
     })
+}
+
+fn words_equal_folded(left: &[&str], right: &[&str]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(left, right)| left.eq_ignore_ascii_case(right))
+}
+
+fn contains_authored_title_word(words: &[&str]) -> bool {
+    words.iter().any(|word| {
+        !word.starts_with('@')
+            && !matches!(word.to_ascii_lowercase().as_str(), "#off" | "#on")
+    })
+}
+
+/// Count the body words that precede the type marker. This lets the probe
+/// place the offered lead after transparent prefixes such as a route or a
+/// clock tag, then compare the complete parsed body before and after.
+fn body_words_before_marker(
+    draft: &str,
+    item: &EditorItemParse,
+    marker_start: usize,
+) -> Option<usize> {
+    let body_words = item.body.split_whitespace().collect::<Vec<_>>();
+    let mut count = 0;
+    for token in capture_language::tokenize_with_spans(draft)
+        .into_iter()
+        .filter(|token| item.start <= token.start && token.end <= marker_start)
+    {
+        if body_words
+            .get(count)
+            .is_some_and(|word| *word == token.text)
+        {
+            count += 1;
+            continue;
+        }
+        if item.spans.iter().any(|span| {
+            span.start < token.end
+                && token.start < span.end
+                && span.kind != SpanKind::TaskType
+        }) {
+            continue;
+        }
+        return None;
+    }
+    Some(count)
+}
+
+fn marker_meaning_signatures(
+    draft: &str,
+    item: &EditorItemParse,
+) -> Vec<(SpanKind, String)> {
+    item.spans
+        .iter()
+        .filter(|span| span.kind != SpanKind::TaskType)
+        .map(|span| {
+            (
+                span.kind,
+                draft
+                    .get(span.start..span.end)
+                    .unwrap_or_default()
+                    .to_string(),
+            )
+        })
+        .collect()
+}
+
+fn incomplete_destination_survives(
+    before_draft: &str,
+    after_draft: &str,
+    before: &EditorItemParse,
+    after: &EditorItemParse,
+) -> bool {
+    use capture_language::Need;
+
+    if before.needs != after.needs
+        || before.needs.is_empty()
+        || before.needs.iter().any(|need| {
+            !matches!(need, Need::Route | Need::BlockId | Need::PomodoroId)
+        })
+    {
+        return false;
+    }
+    let trailing_destination = |draft: &str, item: &EditorItemParse| {
+        let line_end = item.line_end.min(draft.len());
+        item.spans.iter().any(|span| {
+            matches!(
+                span.kind,
+                SpanKind::Route
+                    | SpanKind::TaskBlockIdRoute
+                    | SpanKind::TaskBlockId
+                    | SpanKind::PomodoroRoute
+                    | SpanKind::PomodoroBlockId
+            ) && draft.get(span.end..line_end).is_some_and(|suffix| {
+                suffix.bytes().all(|byte| byte.is_ascii_whitespace())
+            })
+        })
+    };
+    trailing_destination(before_draft, before)
+        && trailing_destination(after_draft, after)
 }
 
 fn rows_in_empty_order(
