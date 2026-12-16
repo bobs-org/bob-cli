@@ -420,5 +420,5 @@ nav:
               - "Bank": bank.md
               - "Note properties": props.md
               - "Agent notes": agents.md
-              - "Note snapshots": snapshots.md
+              - "Note snapshots and reading copies": snapshots.md
           # END GENERATED: contracts nav

@@ -324,4 +324,4 @@ See docs/snapshots.md for the version selectors.
 
 ## Related
 
-- [Note snapshots](../../snapshots.md)
+- [Note snapshots and reading copies](../../snapshots.md)

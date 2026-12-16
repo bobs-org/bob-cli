@@ -40,7 +40,7 @@ groups:
         summary: "Web article and collection capture into Highlights intake PDFs"
         order: 16
       - stem: highlights-create
-        summary: "`bob ref create` vault-note snapshots, Markdown, PDFs, and URL collections"
+        summary: "`bob ref create` reading copies of vault notes, Markdown, PDFs, and URL collections"
         order: 17
         reader: concepts/reference-library.md
       - stem: highlights-ref-sync
@@ -228,7 +228,7 @@ groups:
         summary: "Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON"
         order: 57
       - stem: snapshots
-        summary: "Note snapshots: eligibility and teaching refusals, keeping a version and printing from it with `bob snapshots keep`, derived per-subject history, reading-copy joins, live drift per print target, kind-aware version comparison, `bob snapshots list` / `show` / `diff` / `check`, exact-match vault Git recovery with `bob snapshots recover`, and `snapshots_v1` / `snapshot_write_v1` / `snapshot_diff_v1` JSON"
+        summary: "Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git"
         order: 68
       - stem: agents
         summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON"

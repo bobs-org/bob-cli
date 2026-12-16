@@ -1,18 +1,38 @@
-# Note snapshots
+# Note snapshots and reading copies
 
-A snapshot is the exact bytes a note's print reads, kept write-once so a reading copy
-can always be traced back to the text it was printed from. Prose notes have kept
-snapshots since `bob prose snapshot`; this page is the contract for every eligible note
-kind. `bob snapshots` reads that history: one list per **subject**, its kept
-**versions**, and the **reading copies** printed from them.
+A **snapshot** (or **version**) keeps the exact Markdown you chose to save. A
+**reading copy** gives you a PDF to annotate in Highlights, a reference note, and a
+reading task. You can keep a version without printing it, or print it later even
+after the live note changes.
 
-This page grows with the epic. It covers eligibility, history, live drift, how a
-reading copy is printed from a kept version,
-[keeping a version](#keeping-a-version) with `bob snapshots keep` and
-[from `bob ref create`](#keeping-from-bob-ref-create), the read-only
-commands `bob snapshots list`, `show`, `diff`, and `check`, and
-[recovering old reading copies](#recovering-old-reading-copies) from vault Git with
-`bob snapshots recover`.
+## Keep and review a version
+
+On desktop, press `gs` in Vim normal mode or choose **Snapshot this note**. The
+[Snapshot sheet](reference/plugins/prose-card.md#every-eligible-note) shows what
+Bob will keep, what will print, and where the task will go. You can give the
+version a one-line label. For example, on the Close track, Bob keeps the whole
+album and prints just Close.
+
+| Goal | Desktop Obsidian | Terminal |
+| --- | --- | --- |
+| Preview | Open the sheet | `bob snapshots keep NOTE` |
+| Keep and print | Enter | `bob snapshots keep NOTE -w` |
+| Keep Markdown only | Shift+Enter | `bob snapshots keep NOTE -m -w` |
+| Print a kept version after a failure | **Retry** | `bob snapshots keep NOTE -s v3 -w` |
+| Compare a version with the current note | **Changes since** | `bob snapshots diff NOTE v3` |
+
+Check the button before pressing Enter. When the page already has a reading
+copy, **Print again** requests an extra copy (`-a` in the terminal). When only
+another track changed, Bob can keep a new album version and point to Close's
+existing copy. If a print fails, the version is already safe. Retry uses that
+version.
+
+Once the note has history, open the [Snapshots cabinet](reference/plugins/cabinets.md#snapshots)
+at the top of the card's stack. Choose a version to read it, or a reading chip to open
+its reference. The [Printed from strip](reference/plugins/ref-card.md#printed-from)
+on the reference opens **Changes since**. For a note without a card, use
+`bob snapshots list NOTE` and `bob snapshots show NOTE v3`. For an older copy
+marked `text not kept`, [check vault Git for an exact match](#recovering-old-reading-copies).
 
 ## Subject, version, reading copy
 
@@ -85,6 +105,18 @@ hosts on an older bob still see every prose version. Both stores need their vaul
 rules; see [Vault Git sync](vault-git-sync.md#note-snapshots) and its
 [prose snapshots](vault-git-sync.md#prose-snapshots) section.
 
+In the notes store, `snapshot.json` records the subject, capture time, mode, label
+if supplied, measure, digest and digest scheme. Each entry in `files[]` gives its
+vault path, byte count, SHA-256 and role (`subject`, `member`, `story`, or `embed`).
+The album digest covers the album note and records. The story note and embeds
+have their own file hashes, so two versions can share an album digest. Use the
+version id to select the exact set.
+
+Bob records attachment paths and hashes in `attachments[]` without copying the
+attachments. Link labels and parent breadcrumbs can still come from live notes.
+The archive preserves source text. The [reference source store](highlights-create.md#saved-markdown)
+separately keeps the Markdown prepared for a particular PDF.
+
 ## History
 
 A subject's history is derived, never stored:
@@ -139,10 +171,10 @@ shows, with the same ids, ordinals, capture times, and reading copies.
 
 ## Reading copies
 
-A reading copy is printed only from a kept version, through ordinary Highlights intake:
-a PDF, a reference note, and a reading task, named and filed exactly as
-`bob ref create` files a vault note. One version can print several **targets**: an
-album version prints the album, any of its track pages, or any of its records.
+`bob snapshots keep` prints from a verified version. Highlights intake names and
+files the PDF, reference note and reading task just as it does for `bob ref create`.
+One version can print several **targets**. An album version prints the album,
+any of its track pages, or any of its records.
 
 - **Printed from the kept text.** A version in the notes store prints from its kept
   files alone. The album's records come from the version, never from the live album
@@ -217,7 +249,8 @@ bob snapshots recover sase_blog_zettel -w                  # keep it
 reading copy from those kept bytes. Without `-w` it previews and writes nothing. A track
 page or record keeps its whole album and prints the page NOTE named.
 
-One request runs in this order and stops at the first refusal with nothing written:
+Bob checks the request before publishing. Once published, a version survives a
+failed print.
 
 1. **Resolve** NOTE to its subject and print target. Ineligible kinds are refused (see
    [Eligibility](#eligibility)).

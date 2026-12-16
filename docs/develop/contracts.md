@@ -20,7 +20,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Bob Gkeep](../gkeep.md) — `bob gkeep` Keep inbox drain into tasks or inline reference clips
 - [Bob Gmail](../gmail.md) — `bob gmail` Gmail threads as inert mail notes, linked from tasks
 - [Web article capture (`bob ref create <URL> [<URL>…]`)](../highlights-clip.md) — Web article and collection capture into Highlights intake PDFs
-- [`bob ref create` — vault notes, Markdown, PDF, and URL targets](../highlights-create.md) — `bob ref create` vault-note snapshots, Markdown, PDFs, and URL collections
+- [`bob ref create` — vault notes, Markdown, PDF, and URL targets](../highlights-create.md) — `bob ref create` reading copies of vault notes, Markdown, PDFs, and URL collections
 - [Highlights Reference Note Sync](../highlights-ref-sync.md) — `bob ref` PDF intake and reference notes
 - [Bob Plugins](../plugins.md) — `bob plugins` list and vault deploy
 - [Command catalog protocol](../command-catalog.md) — Command catalog protocol: `bob __catalog --protocol 1` handshake, fields, inclusion, and coverage
@@ -86,4 +86,4 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Bank](../bank.md) — Bank hub, month notes, row grammar, reports, acknowledgements, guarded OFX/CSV imports, journal, and JSON
 - [Note properties](../props.md) — Note properties: ordered frontmatter inventory, ownership roles, guarded `bob props show` / `update`, undo, and JSON
 - [Agent notes](../agents.md) — Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON
-- [Note snapshots](../snapshots.md) — Note snapshots: eligibility and teaching refusals, keeping a version and printing from it with `bob snapshots keep`, derived per-subject history, reading-copy joins, live drift per print target, kind-aware version comparison, `bob snapshots list` / `show` / `diff` / `check`, exact-match vault Git recovery with `bob snapshots recover`, and `snapshots_v1` / `snapshot_write_v1` / `snapshot_diff_v1` JSON
+- [Note snapshots and reading copies](../snapshots.md) — Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git

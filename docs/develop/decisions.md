@@ -2936,6 +2936,45 @@ notice scope.
 
 Amended in place 2026-10-04 at Bryan's request: the freshness trial was removed; nothing waits on it.
 
+## Note Snapshots Freeze the Print Source Set {#note-snapshots-freeze-the-print-source-set}
+
+**Status:** Accepted
+
+Keep the print source set before rendering a reading copy. An album, its tracks and its records share one history.
+
+**Applies to.** `bob snapshots`, `bob ref create`, the desktop Snapshot sheet and
+the Bob vault. Extends [Prose Snapshots Are Archive-First](#prose-snapshots-are-archive-first).
+
+**Claim.** A version freezes the Markdown sources of a print, write-once, before
+rendering. Prose keeps its original single-file store. Projects, areas, notebooks
+and ordinary notes keep their text and content embeds. An album is one subject.
+Starting from a track or record keeps the album note, every record and any story
+and embed inputs. The chosen page selects what prints. A reading copy adds a
+PDF, reference note and task. History and print associations are derived on read.
+An explicit keep fails closed. An eligible `bob ref create` attempts the keep
+first and warns if it has to continue without one.
+
+**Why.** The blog album's 73-comment edition had no kept text. Copying the live
+files after printing can preserve a later edit, and a failed render would leave
+nothing to retry. Separate track archives would freeze generated pages and lose
+the shared edition identity already recorded by every album print. The album
+digest covers its note and records. Comparing the files in each target's scope
+lets an unrelated edit create a version without duplicating a track's reading
+task. This follows [Album Tracks Are Stored Projections](#album-tracks-are-stored-projections). The
+projected input kept under [Reference Sources Are Preserved Write-Once](#reference-sources-are-preserved-write-once)
+cannot recover omitted source text.
+
+**Cost.** Each album version repeats the bundle. The archive syncs even hidden
+text. Attachments have hashes only, and the story and embed files need their
+own hashes alongside the edition digest.
+
+**Reopens when.** The store reaches about 50 MB on a host, or readers find the
+distinction between an album version and a target's changes confusing.
+
+**Evidence.** `plan:202612/universal_note_snapshots.md` (eligibility, album
+identity and keep-first decisions), bob-cli `36c7ed81c`, `9afe5a6ba`, `c8a1ebc92`
+and `02f9dc362`, and `docs/snapshots.md`.
+
 ## A Notebook Route Writes Notes; `@@` Stays Draft-Wide {#notebook-routes-write-notes}
 
 **Status:** Accepted
@@ -5392,6 +5431,38 @@ research sidecar (`202610/capture_similar_tasks_band/calibration.md`,
 [Capture Links A Dependency-Blocked Task By Dropping Its Prerequisites](#capture-link-drops-blocking-deps)
 
 [An Empty Capture Draft Shows Today's Ledger Agenda](#idle-capture-shows-ledger-agenda)
+
+## Snapshots Top the Cabinet Stack {#snapshots-top-the-cabinet-stack}
+
+**Status:** Accepted
+
+Snapshots sits first on every eligible card with history so adding it preserves existing bottom-up cabinet keys.
+
+**Applies to.** Desktop property cards in Bob Ledger Tools.
+
+**Claim.** Put the Snapshots [Cabinet](../reference/glossary.md#cabinet) first, above Areas, on every
+eligible card with history. Derive it from cached history, including older
+reading copies whose text was never kept. A track or record shows only its own
+prints from the shared album history. The cabinet replaces no stored section
+and painting it starts no process.
+
+**Why.** Properties is always `-0` and numbered cabinets count up from the
+bottom. In the old Prose slot, gaining history would change the keys of
+everything above Snapshots. Putting it first preserves the other cabinet keys
+when history appears, even if a reading copy arrives from another host.
+
+**Cost.** Existing Prose stacks change order once. If nine other numbered
+cabinets are present, Snapshots gets no digit.
+
+**Reopens when.** A card needs more than nine numbered cabinets or the
+bottom-up key convention changes.
+
+Follows [Cabinets Absorb Catalogs At Render Time](#cabinets-absorb-catalogs-at-render-time) and
+[Note Snapshots Freeze the Print Source Set](#note-snapshots-freeze-the-print-source-set).
+
+**Evidence.** `plan:202612/universal_note_snapshots.md` (`cabinet_rank = top`),
+bob-plugins `671e6343` (rank 5 and before/after numbering tests) and the
+[cabinet reference](../reference/plugins/cabinets.md#snapshots).
 
 ## Start Now Shows The Gap It Brackets {#start-now-shows-the-gap-it-brackets}
 

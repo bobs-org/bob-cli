@@ -304,12 +304,13 @@ A named, independently collapsible compartment at the bottom of a
 [Property Card](#property-card). It has one header row (chevron, noun, a one-line summary
 that still says what a closed cabinet holds, any attention chip or stamp,
 and a keycap) over a body that opens in place. Cabinets stack in one fixed
-order, with the **Properties** cabinet always last and numbered `0`. Above it
-come content cabinets (Areas, Projects, Notebooks, Albums, and Prose on an
-[Area Card](#area-card) or [Project Card](#project-card); Outline and Tracks on a [Track Card](#track-card); Prose, Beats,
-Snapshots, and Outline on a [Prose Card](#prose-card); Branches on the [Root Card](#root-card); Areas on the
-Root Card when `root.md` stores the `[!areas]` catalog), then configuration
-cabinets (Schema on an album card, Setup on the [Bank Card](#bank-card)). The Prose cabinet lists
+order, with the **Properties** cabinet always last and numbered `0`. Content
+cabinets come first. An [Area Card](#area-card) or [Project Card](#project-card) can show Snapshots,
+Areas, Projects, Notebooks, Albums, and Prose. A [Track Card](#track-card) can show Snapshots,
+Tracks, and Outline. A [Prose Card](#prose-card) can show Snapshots, Prose, Beats, and Outline.
+The [Root Card](#root-card) has Branches and can show Areas when `root.md` stores the
+`[!areas]` catalog. Configuration cabinets (Schema on an [Album Card](#album-card), Setup
+on the [Bank Card](#bank-card)) follow content. The Prose cabinet lists
 direct child [Prose Note](#prose-note)s derived from their `parent:` keys, with each child's
 summary shown and a `＋ Add summary` ghost when it is missing; when any child lacks
 one the header carries a missing-summary attention chip counting them. It stands in for no callout and hides nothing.
@@ -318,8 +319,12 @@ placed counts, only on a bob without `prose_align_v1`; otherwise Outline carries
 beats under their headings, Beats does not mount, and a `cabinets:` beats rule applies
 to Outline when Outline has no rule of its own. It stands in for no callout and hides
 nothing.
-The Snapshots cabinet lists the note's [Prose Snapshot](#prose-snapshot)s newest first, with each one's
-word change and reading copy; it too stands in for no callout and hides nothing.
+The Snapshots cabinet lists a note's kept versions and reading copies newest first,
+including older prints marked `text not kept`. It sits at the top of the stack
+on every eligible card with history (Prose, Album, Track, Record, Project including
+terminal, Area, and Notebook). The album owns one history. Track and Record cards
+show only the versions that printed that page. The cabinet hides no callout.
+See [Snapshots Top the Cabinet Stack](../develop/decisions.md#snapshots-top-the-cabinet-stack).
 The Root Card's Branches cabinet lists every direct child of `root.md` that
 LIFE and TIME do not show, each with its summary or a `＋ Add summary` ghost;
 a missing-summary attention chip counts children that lack one. It stands in

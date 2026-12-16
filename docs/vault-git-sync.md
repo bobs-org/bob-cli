@@ -90,7 +90,7 @@ checkout:
 
 - `bob vault-sync` refuses with
   `Bob directory is not its own Git repository: <vault> sits inside <repo>; nothing committed or pushed`.
-- `bob prose snapshot` keeps the version, reports `"sync": "not_git"`, and warns
+- `bob snapshots keep` and `bob prose snapshot` keep the version, report `"sync": "not_git"`, and warn
   `vault is not its own Git repository; kept locally, nothing committed`.
 - Inline intake leaves the printed PDF queued in `xlib/` with reason `not_a_worktree`.
 - Every other write that would commit either refuses, as `bob ref rename` does, or keeps
@@ -606,6 +606,27 @@ that version's files and manifest. Each commits only when the vault is its own
 repository's top level and vault sync isn't running. A missing rule keeps the version
 locally, names the line, and commits nothing; the next vault sync commits it once the
 rule is in place.
+
+[`bob snapshots recover NOTE`](snapshots.md#recovering-old-reading-copies) previews
+exact matches in this vault's Git history. Add `-w` to publish the matched versions
+in one local commit. Naming the album covers its track and record prints too.
+Missing digests and incomplete matches leave the reading copies marked `text not kept`.
+
+After sync, run these checks on both hosts with a Bob that supports `snapshots`.
+
+```bash
+bob vault-sync status --json
+bob snapshots check
+bob snapshots list sase_blog_zettel -f json
+bob snapshots show sase_blog_zettel VERSION -F sase_blog_zettel.md | shasum -a 256
+```
+
+Confirm that both hosts have synced the commit and that `check` finds no problems.
+Replace `VERSION` with the same stable `id` from `list` on both hosts. Compare the
+hashes of the verified bytes for the same path, repeating `-F` for other files as
+needed. A single file's hash differs from the composite album digest. A new
+arrival can move a `vN` number. A queued PDF stays in that host's `xlib/` until
+intake files it, even when the kept version has already synced.
 
 ## Stats review journal
 

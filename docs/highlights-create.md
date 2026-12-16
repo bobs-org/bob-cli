@@ -6,9 +6,10 @@ Highlights-ready reference.
 By default, create files the PDF in `lib/`, writes the `ref/` note and reading
 task, commits those paths together, and pushes. If intake is kept or cannot
 run safely, create leaves the PDF in `xlib/` with a queue reason for
-`bob ref scan -i` or the host's local timer to drain later. Vault notes become
-projected reading snapshots; other Markdown uses pandoc, a PDF is stamped as
-is, a Spotify episode prints as an episode dossier, and web article URLs run
+`bob ref scan -i` or the host's local timer to drain later. For eligible vault notes,
+Bob first keeps a [snapshot](snapshots.md), then prints a **reading copy**
+(the PDF, reference note, and task). Other Markdown uses pandoc. Bob stamps
+a PDF as is, prints a Spotify episode as a dossier, and runs web article URLs
 through the web-article engine.
 
 ```bash
@@ -87,8 +88,8 @@ writes `[created_at:: YYYY-MM-DDTHH:MM]` directly left of `[created::]`
 `abandoned`) keeps the companion beside its date-only close field and
 never gets `closed_at`. The same clock stamps a book birth's `^prj` owner
 and first chapter (see [Book births](#book-births)), a reread's new
-reading, a collection, a meeting filing, and a `bob prose snapshot`
-reading copy. A kept or queued PDF filed later by `bob ref scan`, a
+reading, a collection, a meeting filing, and reading copies from `bob snapshots keep`
+or `bob prose snapshot`. A kept or queued PDF filed later by `bob ref scan`, a
 `--listen` attach that files an earlier capture, a capture ref job or
 Keep import, an overwrite, and a reopen are not the birth moment and stay
 date-only. See [Task birth and close minutes](task-instants.md#witness-rule).
@@ -98,8 +99,8 @@ date-only. See [Task birth and close minutes](task-instants.md#witness-rule).
 A target may be an exact vault-relative route, a unique case-insensitive note
 basename, a simple `[[route|alias]]` wikilink, or an existing in-vault Markdown
 path. Existing filesystem paths keep precedence. Dot-directories, `_conflicts/`,
-`xlib/`, `lib/`, `lit_review/`, and shared excluded note directories are not
-snapshot notes. An excluded Markdown path keeps the regular Markdown route.
+`xlib/`, `lib/`, `lit_review/`, and other excluded directories are outside
+the vault-note route. An excluded Markdown path keeps the regular Markdown route.
 
 For a vault note, the default parent is the note itself if it is an eligible
 root area or non-terminal project. Otherwise create follows its `parent:` links
@@ -113,7 +114,7 @@ in tests. `-N/--name` overrides the dated stem, while `-o/--output` chooses the
 complete PDF path. The identity title comes from `-T`, frontmatter `title`, the
 first H1 outside fences and comments, then a humanized filename stem. The
 selected H1 is removed from the projected body only when it supplied the title.
-Without `-T`, the snapshot date is appended to the identity title. `-T` is the
+Without `-T`, the print date is appended to the identity title. `-T` is the
 exact identity title.
 
 Prose notes (`type: [[prose]]`, plus the legacy `[[article]]` alias) print with
@@ -140,56 +141,56 @@ By default, closed tasks are summarized as omitted and managed schedule/work
 logs are condensed. `-C/--closed` restores closed tasks in an appendix and full
 logs. Blocked `[?]` tasks with open dependencies, a `#prj_is_blocked` project,
 or no future date stay in a Waiting on lane; tasks blocked only by a
-`scheduled` date after the snapshot day become compact Scheduled rows grouped
+`scheduled` date after the print day become compact Scheduled rows grouped
 This week, This month, and Later. `-M/--plain` uses the existing plain
 Markdown renderer, while keeping the vault-note parent, naming, title, and
 `source_note` provenance. `-C` and `-M` only accept one vault-note target
 and conflict with each other.
 Repeat `-S/--section HEADING` to keep only named projected sections; names match
 case-insensitively, and the dry-run section summary reflects the selection.
-Dry run lists earlier snapshots of the same note newest-first as
+Dry run lists earlier reading copies of the same note newest-first as
 `earlier: <stem> (<status>, N highlights)`. Both dry run and a real create print
 `hint: earlier snapshot <stem> is still unread (0 highlights)` for each earlier
-snapshot that is still `ready` with 0 highlights. Create never changes, closes,
-or abandons those notes.
+copy that is still `ready` with 0 highlights. Here the CLI's older wording
+refers to the reading copy. Create never changes, closes, or abandons it.
 
 Status glyphs are open ○, next ◉, in progress ◐, blocked ⊘, done ✓, and
 canceled ⊗. Chips show priority, `sched`, `repeats`, `ref`, and `moved N×`
 metadata, along with `Keep` and `quote` links where available.
 
-In area and project snapshots, generated `## Projects` catalogs retain
-links to open child projects and their completion criteria. Scheduled,
+Area and project reading copies carry the `AREA` or `PROJECT` kicker.
+Generated `## Projects` catalogs retain links to open child projects
+and their completion criteria. Scheduled,
 blocked, and warning rows show `scheduled`, `blocked`, and `needs ^prj`
 chips; the warning means the child has no valid project task. Done and
 canceled catalog rows are omitted even with `-C/--closed`, which restores
 closed tasks, not catalog rows. A catalog with no open rows is omitted from
 the PDF. `-M/--plain` bypasses this catalog filtering and chip conversion.
 
-Vault-note snapshots print callouts with the same tinted, iconed, page-breakable
+Vault-note PDFs print callouts with the same tinted, iconed, page-breakable
 style as the generic Markdown route. Embedded notes keep their left rule and
 can continue across page breaks. Images, including tall images, are scaled to
-fit the page. If TeX
-reports a page box clipped by more than 2 pt, snapshot creation refuses before
+fit the page. If TeX reports a page box clipped by more than 2 pt, Bob stops before
 installing the PDF and suggests `-M/--plain` as an escape hatch. `bob-bank`
 fences print as live-query placeholders; Bob does not run the query.
 
-Note snapshot and research-report Markdown PDFs use a clean text layer: ragged
+Vault-note and research-report PDFs use a clean text layer: ragged
 right, no hyphenation, `Ligatures=NoCommon` for serif, sans, and mono fonts,
-and no Type 3 body fonts. Snapshots render through pandoc and XeLaTeX because
+and no Type 3 body fonts. Bob prints vault notes through pandoc and XeLaTeX because
 the PDFKit measurements found that Chromium/Skia with variable fonts damages
 some extracted words.
 
-A second snapshot of the same note on the same day refuses with `already
+A second print of the same note on the same day fails with `already
 queued` (use `-f` to replace it) or `already captured` (`-f` rereads it as
 `<dated-root>__vN`). A `-f` that replaces the waiting PDF says so with
 `replaced queued <path>` (`would replace queued <path>` in a dry run). Pass
-`-N` for a deliberate second snapshot under a different name that day; a
-new-day snapshot is an ordinary dated create that needs no force. Older
-plain-Markdown renders of a note stay where they are when note snapshots are
-created.
+`-N` for a second reading copy under a different name that day. On a new
+day, a dated print needs no force. Older plain-Markdown renders of the note
+stay where they are.
 
-A reading copy printed by [`bob prose snapshot`](prose.md#snapshots) never
-replaces a queued PDF. While the day's first copy still waits in `xlib/`, the
+[`bob snapshots keep`](snapshots.md#reading-copies) and
+[`bob prose snapshot`](prose.md#snapshots) never replace a queued PDF.
+While the day's first reading copy still waits in `xlib/`, the
 next one takes the next free `<dated-root>__vN`, as if the first were already
 filed, and stamps that name as its `id`. `bob ref scan` files the queue in
 reading order, so each `__vN` copy files after the one before it and lists it
@@ -209,7 +210,7 @@ Dry runs show the selected title, parent, destination, projection summary, and
 warnings without running pandoc, xelatex, or listen; they end with `writes:
 none`. Set `BOB_HIGHLIGHTS_KEEP_WORKDIR=1` to retain projected Markdown, TeX,
 logs, fonts, and staged assets for debugging. `-L/--listen` passes the rendered
-`projected.md` as `{target}` and the snapshot PDF as `{pdf}`. In `-M` mode,
+`projected.md` as `{target}` and the rendered PDF as `{pdf}`. In `-M` mode,
 `{target}` is the original Markdown.
 
 ```bash
@@ -306,7 +307,7 @@ Creation fails closed: an invalid album, an unreadable member, a damaged
 Records region, or a clipped page refuses before anything is installed. After
 the render, a coverage check requires every record destination in the PDF and
 refuses with `album edition lost N records (<first 5>)` when any are missing.
-The snapshot `source_note_sha256` is the composite edition digest over the
+The reading copy's `source_note_sha256` is the composite edition digest over the
 album note and every record; track pages never enter it. A prose album's
 bound story note decides whether story order applies, but it stays outside
 the digest, so an edition can change order under the same digest when that
@@ -405,8 +406,7 @@ Two to twenty web-article URLs passed to one `create` invocation become one
 reference and one PDF. The URLs stay in argument order. The collection has one
 reading task when `create` files it, one annotation space, and one optional listen
 episode. Use it for material you'll read as one unit; capture an ongoing series
-part by part under the same `-P`. A collection is a snapshot: `create` does not
-add parts to an existing collection.
+part by part under the same `-P`. A collection's parts are fixed at creation.
 
 ```bash
 bob ref create URL1 URL2 -P sase
@@ -518,12 +518,12 @@ the `PATH` bob runs with.
 
 Bob's headers require `fvextra`, `lineno`, `upquote`, `needspace`, `pgf`
 (`tikz.sty`), `framed` (`framed.sty`), and `footnotehyper`
-(`footnotehyper.sty`). The note snapshot print profile additionally requires
+(`footnotehyper.sty`). The vault-note print profile additionally requires
 `titlesec`, `enumitem`, `fancyhdr`, `lastpage`, `refcount`, and `xurl`.
 Doctor also checks the packages used by pandoc's LaTeX template, including
 table and image support. Doctor does not check whether the DejaVu fonts are
 installed. If XeLaTeX cannot find DejaVu Serif, DejaVu Sans, or DejaVu Sans
-Mono, install them for the host's font system before retrying. Note snapshots
+Mono, install them for the host's font system before retrying. Vault-note PDFs
 bundle their own fonts (`Source Serif 4`, `Inter`, `JetBrains Mono`, Noto
 Emoji) and write them to the scratch `fonts/` directory, so no system-font
 install is needed for that route.
@@ -536,9 +536,9 @@ its right edge. Doctor checks that the package exists, not its version.
 ### Mermaid diagrams
 
 `bob ref create` renders explicit Mermaid code blocks as fitted vector figures
-on both Markdown routes: ordinary Markdown imports and vault-note snapshots,
+on both Markdown routes: ordinary Markdown imports and vault-note PDFs,
 including `-M, --plain`. Local SVG image embeds on the generic Markdown route
-share that same browser launch and print as vector PDFs; vault-note snapshots
+share that same browser launch and print as vector PDFs; vault-note PDFs
 keep their SVG placeholder. A block must be tagged as Mermaid: a backtick fence
 labelled `mermaid`, a tilde fence labelled `mermaid`, or a backtick fence with
 `{.mermaid}`; fences nested in lists and blockquotes
@@ -795,7 +795,7 @@ new layout, and nothing bulk re-renders.
 ## Code blocks
 
 Markdown-born PDFs (plain `.md`, `-M`/`--plain` vault-note renders, and
-vault-note snapshots) keep every code block inside the page's text area.
+vault-note PDFs) keep every code block inside the page's text area.
 
 - **Long lines wrap.** A line breaks at a space when it can. A token longer
   than a row, such as a hash, a URL, or minified JSON, breaks inside the
@@ -822,7 +822,7 @@ fails the render.
 ## Callouts
 
 Markdown-born PDFs (plain `.md`, `-M`/`--plain` vault-note renders, and
-vault-note snapshots) print Obsidian and GitHub callouts as tinted, iconed
+vault-note PDFs) print Obsidian and GitHub callouts as tinted, iconed
 boxes that break across pages.
 
 A blockquote is a callout when the first thing on its first line is
@@ -934,7 +934,7 @@ carries a Highlights marker is refused before any write:
 
 ## Code and link catalog
 
-Markdown, `-M` vault-note renders, and note snapshots record each code block
+Markdown, `-M` vault-note renders, and projected vault notes record each code block
 from the Markdown AST before Mermaid diagrams are swapped for images. The
 catalog keeps the original code text, language and other attributes, section,
 and the PDF pages marked by invisible destinations; it does not change the
@@ -968,7 +968,7 @@ Footnote links count at their reference position.
 
 Pandoc reads these sources with `--preserve-tabs` plus
 `markdown+autolink_bare_uris` for the plain `.md` and `-M` routes and
-`commonmark_x-tex_math_dollars-emoji+autolink_bare_uris+alerts` for snapshots, so
+`commonmark_x-tex_math_dollars-emoji+autolink_bare_uris+alerts` for projected notes, so
 bare URLs render as clickable `BobLinkInk` links, breakable at slashes,
 instead of unbreakable plain text. A render filter expands tabs
 to four-column stops in code blocks and inline code, preserving the current
@@ -996,7 +996,7 @@ leave the PDF capture usable without a saved source.
 | --- | --- | --- | --- |
 | Plain `.md` | `markdown` | Input file bytes | — |
 | `-M` vault note | `plain_note` | Original note bytes | Note route + digest |
-| Snapshot | `note_snapshot` | Projected Markdown bytes | Note route + digest |
+| Projected vault note | `note_snapshot` | Projected Markdown bytes | Note route + digest |
 | Web article | `web_article` | pandoc GFM of the printed article HTML | — |
 | Web collection | `web_collection` | pandoc GFM of the composed collection HTML | — |
 
@@ -1004,7 +1004,7 @@ leave the PDF capture usable without a saved source.
 (`n`, `url`, `text`, `title`, `autolink`, `context`, `section`, `page`,
 `page_source`). A missing `links` array means the catalog predates link
 recording; an empty array means no links. Older bobs ignore the new field.
-A vault-note print (snapshot or `-M`) records its `source` as
+A vault-note print (projected or `-M`) records its `source` as
 `source_note` (the printed note's route), `source_note_sha256` (the version
 digest it printed), and, when it used non-default print options,
 `source_note_options`: a sorted list of `closed` (`-C`), `plain` (`-M`), and
@@ -1013,8 +1013,10 @@ digest it printed), and, when it used non-default print options,
 (version, target, options).
 
 For plain Markdown and `-M`, hidden content such as HTML comments and
-frontmatter is preserved verbatim. Snapshot sources contain the projected
-Markdown; web sources contain the converted article HTML. Sources sync
+frontmatter is preserved verbatim. For projected vault-note PDFs, `note_snapshot`
+identifies the Markdown prepared for that PDF. The [kept version](snapshots.md#the-stores)
+separately preserves the original Markdown. Web sources contain the converted
+article HTML. Sources sync
 through vault git (`source.md` via `!*.md`, `code.json` via
 `!/.bob/ref-sources/**/*.json`). `rename` never moves a store; a reread
 makes a new store and an in-place overwrite makes a new store when the
@@ -1678,7 +1680,7 @@ captures it as usual. `-N` must name a reading of the same family (a free
 recaptures in place; `-o` on a captured reread exits 2
 (`a reread is named <root>__vN; drop -o`). Every supported single-source
 route (Markdown, original local PDF, PDF URL, arXiv, web article with or
-without `-H`, same-day vault-note snapshots) creates a complete new
+without `-H`, same-day vault-note PDFs) creates a complete new
 bundle and task on explicit reread, with durable `earlier:` lineage, stable
 aliases, and safe naming; old notes, PDFs, sidecars, assets, audio, and
 reading task lines keep their bytes. A plain reread (no `-L` or `-a`) of a
@@ -1690,7 +1692,7 @@ with `-f` (copying highlights into the next reading is forbidden): reread
 from its recorded `source_url` or the original file instead, while `-L`
 without force still attaches to the newest reading and `-f -L` narrates
 the new reading. `-f overwrite` on a filed Markdown file, original local
-PDF, same-day vault-note snapshot, or single-URL web capture (article,
+PDF, same-day vault-note reading copy, or single-URL web capture (article,
 saved HTML, PDF URL, arXiv) replaces that reading in place: the note
 path, stem, id, and reading task stay, and `captured` refreshes to the
 overwrite time. Companion audio is preserved unless `-a` or `-L` (which
@@ -1738,10 +1740,10 @@ run. A dry run on any host previews the archive path, highlight and
 inbound-link counts, and `annotated PDF retained: <path>`, then
 `writes: none`. No force is needed for a URL recorded only by legacy
 notes without a Highlights PDF (it warns and captures a fresh copy) or
-for a new-day vault-note snapshot (an ordinary dated create).
+for a new-day vault-note reading copy (an ordinary dated create).
 
 A filed overwrite reports the same plan on dry runs and real runs, ending
-dry runs with `writes: none`. The dry run of a vault-note snapshot without
+dry runs with `writes: none`. The dry run of a vault-note print without
 `-M` also prints `source_markdown:` with the saved source it would point at:
 
 ```text
@@ -1890,7 +1892,7 @@ scratch directory (`TMPDIR` when short, else `/tmp`) until the final atomic
 installs, because `create`, `scan`, and the per-host intake drain treat every
 file in `xlib/` as input.
 It is removed on drop, kept with `BOB_HIGHLIGHTS_KEEP_WORKDIR=1` (or the
-legacy `BOB_WEB_CLIP_KEEP_WORKDIR=1`). The note snapshot renderer keeps the
+legacy `BOB_WEB_CLIP_KEEP_WORKDIR=1`). The vault-note renderer keeps the
 same ownership: with the keep flag set, the scratch directory retains
 `projected.md`, `note-profile.tex`, `note.lua`, `fonts/`, `glyphs.lua`, the
 pandoc-generated `note.tex`, `note.log`, and `note.pdf` for debugging.
@@ -1907,7 +1909,7 @@ the same keep flag retains those files for inspection.
 | `BOB_HIGHLIGHTS_KEEP_WORKDIR` | `1` keeps the scratch directory for debugging |
 | `BOB_HIGHLIGHTS_DIAGRAMS` | `off`, `0`, `false`, or `no` skips Mermaid and SVG vector rendering; skipped Mermaid blocks print as source without a fallback note, and SVG images still use the sibling or placeholder guard |
 | `BOB_PANDOC_COMMAND` | Overrides pandoc for the Markdown route |
-| `BOB_XELATEX_COMMAND` | Overrides xelatex for the note snapshot print profile (test seam, like `BOB_PANDOC_COMMAND`) |
+| `BOB_XELATEX_COMMAND` | Overrides xelatex for the vault-note print profile (test seam, like `BOB_PANDOC_COMMAND`) |
 | `BOB_HIGHLIGHTS_AUDIO_LIBRARY` | sase-listen library for Markdown audio discovery |
 | `BOB_HIGHLIGHTS_LISTEN_COMMAND` | Overrides `highlights.listen_command` for `--listen` |
 
@@ -1926,7 +1928,7 @@ resolved-address check. A missing `curl` hints at
 
 ## Verified on athena and the Mac
 
-The extended note snapshot corpus gate ran on athena on 2026-10-17 from this
+The extended vault-note PDF corpus gate ran on athena on 2026-10-17 from this
 branch (working-tree parent `860f0be` plus working-tree resolver, visibility,
 corpus-gate, and docs changes), with pandoc 3.1.11.1 and XeTeX
 3.141592653-2.6-0.999996 (TeX Live 2025/dev/Debian):

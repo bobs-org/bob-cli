@@ -395,6 +395,16 @@ substring, then resolves links against the vault. `--dry-run` shows inbound diff
 
 ## Snapshots
 
+In desktop Obsidian, press `gs` to open the [Snapshot sheet](reference/plugins/prose-card.md#snapshot-sheet).
+Enter keeps a version and prints a reading copy. Shift+Enter keeps Markdown only.
+The [Snapshots cabinet](reference/plugins/cabinets.md#snapshots) sits above Prose,
+Beats (when present), and Outline. Choose a row to compare versions or its chip to
+read the reference.
+
+[`bob snapshots keep`](snapshots.md#keeping-a-version) and `bob prose snapshot` use
+the same prose history. To keep the records that feed a post, name the **album**
+or one of its tracks instead. The album has its own [version history](snapshots.md#history).
+
 A prose snapshot is a deliberate, write-once copy of a note's exact Markdown bytes.
 Bob stores it under `.bob/prose-snapshots/<note-stem>/<version-id>/` as
 `original.md` and `snapshot.json`. A version id is the local capture time to the minute,

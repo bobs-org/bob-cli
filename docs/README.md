@@ -48,7 +48,7 @@ queued intake; full scans also synchronize annotations. The
 | [gkeep.md](gkeep.md) | `bob gkeep` Keep inbox drain into tasks or inline reference clips |
 | [gmail.md](gmail.md) | `bob gmail` Gmail threads as inert mail notes, linked from tasks |
 | [highlights-clip.md](highlights-clip.md) | Web article and collection capture into Highlights intake PDFs |
-| [highlights-create.md](highlights-create.md) | `bob ref create` vault-note snapshots, Markdown, PDFs, and URL collections |
+| [highlights-create.md](highlights-create.md) | `bob ref create` reading copies of vault notes, Markdown, PDFs, and URL collections |
 | [highlights-ref-sync.md](highlights-ref-sync.md) | `bob ref` PDF intake and reference notes |
 | [obsidian-sync-exclusions.md](obsidian-sync-exclusions.md) | Historical: Obsidian Sync folder-exclusion semantics, kept for reference now that the vault syncs through git only |
 | [plan.md](plan.md) | Plan budget, Today, and lanes definition, `bob plan` JSON, lints, and conformance examples |
@@ -99,7 +99,7 @@ queued intake; full scans also synchronize annotations. The
 | [books.md](books.md) | Book projects: chapter tasks, chapter sources, reading state, gestures, catalog upkeep, and moves |
 | [task-instants.md](task-instants.md) | Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors |
 | [agents.md](agents.md) | Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON |
-| [snapshots.md](snapshots.md) | Note snapshots: eligibility and teaching refusals, keeping a version and printing from it with `bob snapshots keep`, derived per-subject history, reading-copy joins, live drift per print target, kind-aware version comparison, `bob snapshots list` / `show` / `diff` / `check`, exact-match vault Git recovery with `bob snapshots recover`, and `snapshots_v1` / `snapshot_write_v1` / `snapshot_diff_v1` JSON |
+| [snapshots.md](snapshots.md) | Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and
