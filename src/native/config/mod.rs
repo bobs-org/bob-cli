@@ -41,7 +41,7 @@ pub(crate) use capture::{
     load_route_scopes_config, load_task_tags_config,
     load_type_accelerators_config, load_type_capture_configs,
     load_type_leads_config, ClipboardHistorySetting, CopyTemplateConfig,
-    TypeAcceleratorsConfig, DEFAULT_MAX_SAVED_TEMPLATES,
+    TaskTagsConfig, TypeAcceleratorsConfig, DEFAULT_MAX_SAVED_TEMPLATES,
 };
 pub(crate) use day_timezone::load_day_timezone;
 pub(crate) use dependencies::load_dependencies_config;

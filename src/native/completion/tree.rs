@@ -315,6 +315,7 @@ impl NativeCommand {
             NativeCommand::StatsShow => {
                 crate::native::stats::cli::show_command()
             }
+            NativeCommand::TagsList => crate::native::tags::build_cli(),
             NativeCommand::TaskMerge => crate::native::task_merge::build_cli(),
             NativeCommand::TaskMove => crate::native::task_move::build_cli(),
             NativeCommand::TaskRelate => {

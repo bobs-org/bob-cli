@@ -116,6 +116,10 @@ pub(crate) struct RouteScopesConfig {
 pub(crate) struct TaskTagsConfig {
     pub(crate) catalog: TaskTagCatalog,
     pub(crate) warnings: Vec<String>,
+    /// True when the YAML mapping contains a `capture.tags` key, including
+    /// `null` and a present empty or malformed list. False when the file,
+    /// `capture:` mapping, or `tags` key is absent.
+    pub(crate) key_present: bool,
 }
 
 impl Default for TaskTagsConfig {
@@ -123,6 +127,7 @@ impl Default for TaskTagsConfig {
         Self {
             catalog: TaskTagCatalog::builtin(),
             warnings: Vec::new(),
+            key_present: false,
         }
     }
 }
@@ -592,7 +597,11 @@ fn task_tags_from_root(
         return TaskTagsConfig::default();
     };
     if raw_tags.is_null() {
-        return TaskTagsConfig::default();
+        return TaskTagsConfig {
+            catalog: TaskTagCatalog::builtin(),
+            warnings: Vec::new(),
+            key_present: true,
+        };
     }
     let mut warnings = Vec::new();
     let Some(raw_tags) = raw_tags.as_sequence() else {
@@ -604,6 +613,7 @@ fn task_tags_from_root(
         return TaskTagsConfig {
             catalog: TaskTagCatalog::builtin(),
             warnings,
+            key_present: true,
         };
     };
 
@@ -689,6 +699,7 @@ fn task_tags_from_root(
                 .collect(),
         ),
         warnings,
+        key_present: true,
     }
 }
 

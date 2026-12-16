@@ -549,6 +549,8 @@ fn all_top_level_subcommand_help_is_safe_and_plain() {
         (&["plugins", "--help"], "bob plugins"),
         (&["pomodoro", "--help"], "Usage: bob pomodoro"),
         (&["projects", "--help"], "bob projects"),
+        (&["tags", "--help"], "bob tags"),
+        (&["tags", "list", "--help"], "bob tags list"),
         (&["ready", "--help"], "Usage: bob ready"),
         (&["stats", "--help"], "Usage: bob stats"),
         (&["stats", "overview", "--help"], "bob stats overview"),

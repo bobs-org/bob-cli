@@ -271,6 +271,7 @@ nav:
               - "bob logs": reference/cli/logs.md
               - "bob projects": reference/cli/projects.md
               - "bob relations": reference/cli/relations.md
+              - "bob tags": reference/cli/tags.md
               - "bob task": reference/cli/task.md
           - "Vault":
               - "bob albums": reference/cli/albums.md

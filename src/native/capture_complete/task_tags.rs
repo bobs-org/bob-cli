@@ -22,6 +22,10 @@ use crate::native::{
     task_tags::{TaskTagCatalog, TaskTagEntry},
 };
 
+pub(super) use crate::native::task_tags::{
+    segment_starts, tag_match, TagMatch,
+};
+
 /// What the TAGS menu reads about the draft, computed once per completion
 /// by the directive module's item probe.
 pub(super) struct TagMenuProbe {
@@ -33,63 +37,6 @@ pub(super) struct TagMenuProbe {
     /// Raw names of the other complete `%o:<name>` directives on the
     /// token's physical line, in typed order.
     pub(super) sibling_names: Vec<String>,
-}
-
-/// How a typed query matched one catalog entry, best first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum TagMatch {
-    /// The one-letter query is the tag's claimed accelerator.
-    Accelerator,
-    /// The query is the whole name.
-    Exact,
-    /// The name starts with the query.
-    Prefix,
-    /// A `_`, `-`, or `/` segment of the name starts with the query.
-    Segment,
-    /// The query occurs inside the name. Listed, never proof.
-    Substring,
-}
-
-/// Match `query_lower` (already ASCII-lowercased, nonempty) against one
-/// entry's name, ignoring ASCII case like catalog lookup.
-pub(super) fn tag_match(
-    entry: &TaskTagEntry,
-    query_lower: &str,
-) -> Option<TagMatch> {
-    let name = entry.name.to_ascii_lowercase();
-    let mut letters = query_lower.chars();
-    if let (Some(letter), None) = (letters.next(), letters.next())
-        && entry
-            .accelerator
-            .is_some_and(|claimed| claimed.eq_ignore_ascii_case(&letter))
-    {
-        return Some(TagMatch::Accelerator);
-    }
-    if name == query_lower {
-        Some(TagMatch::Exact)
-    } else if name.starts_with(query_lower) {
-        Some(TagMatch::Prefix)
-    } else if segment_starts(&name)
-        .any(|start| name[start..].starts_with(query_lower))
-    {
-        Some(TagMatch::Segment)
-    } else if name.contains(query_lower) {
-        Some(TagMatch::Substring)
-    } else {
-        None
-    }
-}
-
-/// Byte offsets where each `_`, `-`, or `/` segment after the first begins.
-/// The name's own start is the prefix tier, not a segment.
-pub(super) fn segment_starts(
-    name_lower: &str,
-) -> impl Iterator<Item = usize> + '_ {
-    name_lower
-        .char_indices()
-        .filter(|(_, ch)| matches!(ch, '_' | '-' | '/'))
-        .map(|(index, ch)| index + ch.len_utf8())
-        .filter(|start| *start < name_lower.len())
 }
 
 /// The TAGS rows for `field`: listed catalog entries, filtered and ranked

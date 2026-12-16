@@ -397,7 +397,7 @@ pub(super) fn decorate_route_scope(
 /// context). Sets each row's `accelerator` (enabled rows only) and returns
 /// a proposal
 /// only when the typed name proves exactly one catalog tag (see
-/// [`tag_target`]) and Bob's editor parser proves the row's replacement:
+/// [`TaskTagCatalog::target`]) and Bob's editor parser proves the row's replacement:
 /// a nonempty, unquoted, unescaped query must end the token at the caret,
 /// the target must be a listed, enabled row whose replacement changes the
 /// draft, and the reparse must keep the item's mode, add no diagnostic,
@@ -433,7 +433,7 @@ pub(super) fn decorate_task_tag(
         } else {
             catalog
                 .lookup(&row.name)
-                .and_then(|entry| shortest_tag_query(catalog, entry))
+                .and_then(|entry| catalog.accelerator(entry))
         };
     }
 
@@ -443,7 +443,7 @@ pub(super) fn decorate_task_tag(
         return None;
     }
     let query_lower = field.query.to_ascii_lowercase();
-    let target = tag_target(catalog, &query_lower)?;
+    let target = catalog.target(&query_lower)?;
     if !target.listed || target.name.eq_ignore_ascii_case(&field.query) {
         return None;
     }
@@ -474,86 +474,6 @@ pub(super) fn decorate_task_tag(
         },
         overtype: tag_letters_after(&target.name, &query_lower),
     })
-}
-
-/// The one catalog tag `query_lower` (ASCII-lowercased) proves, asked over
-/// the full catalog in order: a claimed accelerator letter wins outright,
-/// even when its tag cannot be applied; else the one tag whose name starts
-/// with the query; else, when no name starts with it, the one tag with a
-/// `_`, `-`, or `/` segment that starts with it. Two name prefixes never
-/// fall through to a segment match, and substrings prove nothing.
-fn tag_target<'a>(
-    catalog: &'a TaskTagCatalog,
-    query_lower: &str,
-) -> Option<&'a TaskTagEntry> {
-    use super::task_tags::{tag_match, TagMatch};
-
-    if query_lower.is_empty() {
-        return None;
-    }
-    let matches = catalog
-        .entries()
-        .iter()
-        .filter_map(|entry| {
-            tag_match(entry, query_lower).map(|tier| (tier, entry))
-        })
-        .collect::<Vec<_>>();
-    if let Some((_, claimant)) = matches
-        .iter()
-        .find(|(tier, _)| *tier == TagMatch::Accelerator)
-    {
-        return Some(*claimant);
-    }
-    let unique = |tiers: &[TagMatch]| {
-        let mut found = matches.iter().filter(|(tier, _)| tiers.contains(tier));
-        let first = found.next().map(|(_, entry)| *entry);
-        (first, found.next().is_none())
-    };
-    match unique(&[TagMatch::Exact, TagMatch::Prefix]) {
-        (Some(entry), true) => Some(entry),
-        (Some(_), false) => None,
-        (None, _) => match unique(&[TagMatch::Segment]) {
-            (Some(entry), true) => Some(entry),
-            _ => None,
-        },
-    }
-}
-
-/// A listed tag's row `accelerator`: its claimed letter, else the shortest
-/// query that [`tag_target`] proves for it, trying the name's prefixes and
-/// each segment's prefixes, shorter first, then the leftmost start. A query
-/// equal to the whole name never counts, since an exact name does not
-/// expand.
-fn shortest_tag_query(
-    catalog: &TaskTagCatalog,
-    entry: &TaskTagEntry,
-) -> Option<String> {
-    if !entry.listed {
-        return None;
-    }
-    if let Some(letter) = entry.accelerator {
-        let query = letter.to_string();
-        return tag_target(catalog, &query.to_ascii_lowercase())
-            .is_some_and(|target| target.name == entry.name)
-            .then_some(query);
-    }
-    let name_lower = entry.name.to_ascii_lowercase();
-    let starts = std::iter::once(0)
-        .chain(super::task_tags::segment_starts(&name_lower))
-        .collect::<Vec<_>>();
-    for length in 1..name_lower.len() {
-        for start in &starts {
-            let Some(query) = name_lower.get(*start..*start + length) else {
-                continue;
-            };
-            if tag_target(catalog, query)
-                .is_some_and(|target| target.name == entry.name)
-            {
-                return Some(query.to_string());
-            }
-        }
-    }
-    None
 }
 
 /// The rest of `name` after the place `query_lower` matched it: after the

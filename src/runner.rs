@@ -1080,6 +1080,26 @@ Examples:
 See docs/task-relations.md for the label-vocabulary contract.
 Run 'bob relations <command> --help' for more information on a command.";
 
+const TAGS_MEMBERS: &[Member] = &[Member {
+    name: "list",
+    about: "List the task-tag catalog (default)",
+    leaf: Leaf {
+        native_command: NativeCommand::TagsList,
+        script_command: None,
+    },
+}];
+
+const TAGS_AFTER_HELP: &str = "\
+Bare `bob tags` runs the read-only list.
+
+Examples:
+  bob tags                           List the task-tag catalog
+  bob tags list                      Same as bare `bob tags`
+  bob tags -f json                   Print the catalog as JSON
+
+See docs/capture.md#tags
+Run 'bob tags <command> --help' for more information on a command.";
+
 const TYPES_MEMBERS: &[Member] = &[
     Member {
         name: "color",
@@ -1542,6 +1562,18 @@ const SUBCOMMANDS: &[Subcommand] = &[
             ),
             after_help: RELATIONS_AFTER_HELP,
             usage: "bob relations [COMMAND]",
+        }),
+    },
+    Subcommand {
+        name: "tags",
+        about: "List the task tags `%o:` and the Task Card can write",
+        section: Section::TasksAndProjects,
+        target: Target::Group(Group {
+            members: TAGS_MEMBERS,
+            default: Some("list"),
+            extra_about: Some("Bare `bob tags` runs the read-only list."),
+            after_help: TAGS_AFTER_HELP,
+            usage: "bob tags [COMMAND]",
         }),
     },
     Subcommand {
@@ -3304,6 +3336,7 @@ mod tests {
             NativeCommand::Stats,
             NativeCommand::StatsMetrics,
             NativeCommand::StatsShow,
+            NativeCommand::TagsList,
             NativeCommand::SnoozeAdd,
             NativeCommand::SnoozeDrop,
             NativeCommand::SnoozeList,

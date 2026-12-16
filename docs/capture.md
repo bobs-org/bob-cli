@@ -1023,6 +1023,10 @@ A present list is authoritative: its tags, in list order, are the menu, and
 each has only the description and accelerator its entry gives (built-ins
 keep Bob's description unless the entry sets one). Personal tags write the
 spelling you configure, carry no hue, and conflict only with themselves.
+Inspect the effective catalog with `bob tags` (`bob tags -f json` for the
+machine report: `source`, `tags`, `deprecated`, `bob_owned`, and
+`warnings`; hue is lowercase, matching capture-complete, and unlisted
+reserved rows carry `accelerator: null`).
 The five reserved tags always parse: one the list leaves out still writes,
 but it is not a menu row and never an expansion target. `hide` is not
 reserved, so a list without it makes `%o:hide` refuse with
@@ -1054,8 +1058,8 @@ still keeps a literal tag in the title.
 catalog spelling: `%o:AGENT` writes `#agent`. Several distinct tags compose
 on one line, and they land in the order you typed them, whichever edge holds
 each one: `%o:hide Fix it %o:agent` writes `#hide #agent`. Tags go after the
-task text and before `[created::]`, priority, `[scheduled::]`, the fresh
-stamp, and the block ID.
+task text and any leading `[fresh::]` / `[created_at::]` stamps, and before
+`[created::]`, priority, `[scheduled::]`, and the block ID.
 
 **New tasks only.** A tag directive tags the task its own line writes. It
 refuses on an item that edits or files under an existing task (edit that

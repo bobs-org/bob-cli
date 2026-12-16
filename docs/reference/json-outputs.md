@@ -488,27 +488,28 @@ vault-relative Markdown path (optional `.md`) or an absolute path inside the vau
 | `bob props show NOTE` | `-f json` | Path, note kind, `props_v1` plus the kind-specific `props_contract_v1` or `props_ref_contract_v1`, semantic fingerprint, frontmatter state, ordered properties with values, kinds, styles, ownership roles, diagnostics, settings `contract` | [Show report](../props.md#show-report), [Settings contract](../props.md#settings-contract), [Reference settings](../props.md#reference-settings) |
 | `bob props update NOTE` | `-i FILE` (`-` for stdin), `-f json`; `-d` previews | Path, dry-run/changed flags, before/after fingerprints, inverse operations, frontmatter diff, warnings, `effects`, resulting properties, settings `contract` on area/project/reference notes | [Update envelope](../props.md#update-envelope-and-operations), [Settings contract](../props.md#settings-contract), [Reference settings](../props.md#reference-settings) |
 
-`show` may succeed with damaged YAML; frontmatter state and diagnostics identify
-repairs needed. An update's `expect` comes from `show`'s fingerprint, identifying
-the property values read. Stale fingerprints and edits to owned keys are refused.
-Neither command commits or syncs the vault.
+`show` may succeed with damaged YAML. An update's `expect` is `show`'s
+fingerprint. Stale fingerprints and owned-key edits are refused. Neither
+command commits or syncs.
 
 ## Task types and relation labels
 
-Bare `bob types` and `bob relations` run their `list` command. Lists read
-the vault and may update disposable local caches. Hide, unhide, and color
-commands write preference journals; rename, split, and migrate preview with `-d` and
-otherwise rewrite matching vault content in a verified transaction.
+Bare `bob types`, `bob relations`, and `bob tags` run their `list` command.
+Lists read the vault and may update disposable local caches; `bob tags` is
+config-only. Hide, unhide, and color commands write preference journals;
+rename, split, and migrate preview with `-d` and otherwise rewrite matching
+vault content in a verified transaction.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob types list` | `-f json` | `today`, `window_days`, `counts`, `themes` (optional `lead`), hue-collision `hints`, `renamed_reappeared`, and `warnings`; no success `ok` field | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
+| `bob types list` | `-f json` | `today`, `window_days`, `counts`, `themes` (optional `lead`), hue-collision `hints`, `renamed_reappeared`, `warnings`; no `ok` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types hide`, `bob types unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types color` | `-f json` | `ok`, `name`, `hue`, `pinned`, and `via`; `auto` returns `hue: null` and `pinned: false` | `schema_version: 1` | [Task types](../task-types.md#json-contract) |
 | `bob types migrate` | `-f json` | `fields`, `defaults`, `files` (`{path, fields, defaults}`), `needs_repair`, `conflicts`; writes add `mode`, `commit`, and `sync` | `schema_version: 1` | [Migrating theme spellings](../task-types.md#migrating-theme-spellings) |
 | `bob types rename` | `-f json` | `mode`, `changed`, `from`, `to`, `merge`, affected `files` and `entries`, `state`, `color`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Global rename](../task-types.md#pt10-global-rename) |
 | `bob types split` | `-f json` | template: `mode: "template"`, `theme`, `entries`; preview/write: `mode`, `theme`, `targets` (`new`, `exempt`), `kept`, `unmapped`, `remaining`, `files` with `{line, ref, before, after}`, `commit`, `sync`, and `warnings` | `schema_version: 1` | [Split by entry](../task-types.md#pt11-split-by-entry) |
-| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`; `-a` includes zero-use configured labels. Top-level `cancel_labels` / `complete_labels` / `moving_labels` count configured effects | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
+| `bob tags list` | `-f json` | `source` (`builtin` or `config`), `tags`, `deprecated`, `bob_owned`, `warnings`; no `ok` | `schema_version: 1` | [Tags](../capture.md#tags) |
+| `bob relations list` | `-f json` | `ok`, `counts`, `labels` with spelling variants and replacement strings, `renamed_reappeared`, and `warnings`. Rows carry `cancels_source`, `completes_source`, `moves_dependents`, and `configured`; `-a` includes zero-use configured labels | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts), [cancel labels](../task-relations.md#17-cancel-labels), [complete labels](../task-relations.md#18-complete-labels) |
 | `bob relations hide`, `bob relations unhide` | `-f json` | `ok`, `hidden` or `unhidden` names, and `via` | `schema_version: 1` | [Relation vocabulary](../task-relations.md#rv7-contracts) |
 | `bob attachments import` | `-f json` | `attachments` (`{source, display, saved, kind (image\|video\|file), reused, embed, size_bytes, sha256}`), `warnings` (`string[]`); errors: `missing`, `not_a_file`, `not_absolute`, `too_many`, `too_large`, `not_synced`, `lock_busy`, `io` | `schema_version: 1` | [Attachment origins](../attachments.md#bob-attachments) |
 | `bob attachments origin` | `-f json` | `path`, `origin` (`{source, display, host, ts, via, state}`) or `null`, and `warnings` | `schema_version: 1` | [Attachment origins](../attachments.md#resolution) |

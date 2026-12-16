@@ -1,0 +1,33 @@
+List the task tags `%o:` and the Task Card can write.
+
+The catalog is the same vocabulary capture loads from `capture.tags`, or Bob's built-in default when that key is absent. The report is read-only: it never writes the vault. Bare `bob tags` runs this command.
+
+Listed rows carry each tag's accelerator, hue, group, and description. Reserved built-ins the list leaves out still parse; they appear unlisted. Bob-owned tags, including the deprecated clock spellings, are never catalog names.
+
+Usage: bob tags list [OPTIONS]
+
+Options:
+  -f, --format <FORMAT>
+          Output format: text or json
+          
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+Examples:
+  bob tags
+  bob tags list
+  bob tags -f json
+  bob tags list -f text
+
+Environment:
+  BOB_CONFIG_FILE         Exact Bob config file; defaults to ~/.config/bob/config.yml
+  NO_COLOR                  Disable colored output
+
+Exit codes:
+  0  list
+  2  usage error
+
+See docs/capture.md#tags for the tag catalog contract.

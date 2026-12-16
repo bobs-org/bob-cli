@@ -339,6 +339,138 @@ impl TaskTagCatalog {
             .map(|(_, _, name)| name)
             .collect()
     }
+
+    /// The one catalog tag `query_lower` (ASCII-lowercased) proves, asked
+    /// over the full catalog in order: a claimed accelerator letter wins
+    /// outright, even when its tag is unlisted; else the one tag whose
+    /// name starts with the query; else, when no name starts with it, the
+    /// one tag with a `_`, `-`, or `/` segment that starts with it. Two
+    /// name prefixes never fall through to a segment match, and substrings
+    /// prove nothing.
+    pub(crate) fn target(&self, query_lower: &str) -> Option<&TaskTagEntry> {
+        if query_lower.is_empty() {
+            return None;
+        }
+        let matches = self
+            .entries()
+            .iter()
+            .filter_map(|entry| {
+                tag_match(entry, query_lower).map(|tier| (tier, entry))
+            })
+            .collect::<Vec<_>>();
+        if let Some((_, claimant)) = matches
+            .iter()
+            .find(|(tier, _)| *tier == TagMatch::Accelerator)
+        {
+            return Some(*claimant);
+        }
+        let unique = |tiers: &[TagMatch]| {
+            let mut found =
+                matches.iter().filter(|(tier, _)| tiers.contains(tier));
+            let first = found.next().map(|(_, entry)| *entry);
+            (first, found.next().is_none())
+        };
+        match unique(&[TagMatch::Exact, TagMatch::Prefix]) {
+            (Some(entry), true) => Some(entry),
+            (Some(_), false) => None,
+            (None, _) => match unique(&[TagMatch::Segment]) {
+                (Some(entry), true) => Some(entry),
+                _ => None,
+            },
+        }
+    }
+
+    /// A listed tag's row accelerator: its claimed letter, else the
+    /// shortest query that [`Self::target`] proves for it. Unlisted rows
+    /// and tags only their whole name identifies carry none.
+    pub(crate) fn accelerator(&self, entry: &TaskTagEntry) -> Option<String> {
+        if !entry.listed {
+            return None;
+        }
+        if let Some(letter) = entry.accelerator {
+            let query = letter.to_string();
+            return self
+                .target(&query.to_ascii_lowercase())
+                .is_some_and(|target| target.name == entry.name)
+                .then_some(query);
+        }
+        let name_lower = entry.name.to_ascii_lowercase();
+        let starts = std::iter::once(0)
+            .chain(segment_starts(&name_lower))
+            .collect::<Vec<_>>();
+        for length in 1..name_lower.len() {
+            for start in &starts {
+                let Some(query) = name_lower.get(*start..*start + length)
+                else {
+                    continue;
+                };
+                if self
+                    .target(query)
+                    .is_some_and(|target| target.name == entry.name)
+                {
+                    return Some(query.to_string());
+                }
+            }
+        }
+        None
+    }
+}
+
+/// How a typed query matched one catalog entry, best first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TagMatch {
+    /// The one-letter query is the tag's claimed accelerator.
+    Accelerator,
+    /// The query is the whole name.
+    Exact,
+    /// The name starts with the query.
+    Prefix,
+    /// A `_`, `-`, or `/` segment of the name starts with the query.
+    Segment,
+    /// The query occurs inside the name. Listed, never proof.
+    Substring,
+}
+
+/// Match `query_lower` (already ASCII-lowercased, nonempty) against one
+/// entry's name, ignoring ASCII case like catalog lookup.
+pub(crate) fn tag_match(
+    entry: &TaskTagEntry,
+    query_lower: &str,
+) -> Option<TagMatch> {
+    let name = entry.name.to_ascii_lowercase();
+    let mut letters = query_lower.chars();
+    if let (Some(letter), None) = (letters.next(), letters.next())
+        && entry
+            .accelerator
+            .is_some_and(|claimed| claimed.eq_ignore_ascii_case(&letter))
+    {
+        return Some(TagMatch::Accelerator);
+    }
+    if name == query_lower {
+        Some(TagMatch::Exact)
+    } else if name.starts_with(query_lower) {
+        Some(TagMatch::Prefix)
+    } else if segment_starts(&name)
+        .any(|start| name[start..].starts_with(query_lower))
+    {
+        Some(TagMatch::Segment)
+    } else if name.contains(query_lower) {
+        Some(TagMatch::Substring)
+    } else {
+        None
+    }
+}
+
+/// Byte offsets where each `_`, `-`, or `/` segment after the first begins.
+/// The name's own start is the prefix tier, not a segment.
+pub(crate) fn segment_starts(
+    name_lower: &str,
+) -> impl Iterator<Item = usize> + '_ {
+    name_lower
+        .char_indices()
+        .filter(|(_, ch)| matches!(ch, '_' | '-' | '/'))
+        .map(|(index, ch)| index + ch.len_utf8())
+        .filter(|start| *start < name_lower.len())
 }
 
 /// Inputs this long or shorter get one edit of slack in
@@ -436,6 +568,11 @@ pub(crate) fn bob_owned_tag(name: &str) -> Option<BobOwnedTag> {
         .iter()
         .find(|entry| entry.name.eq_ignore_ascii_case(name))
         .copied()
+}
+
+/// Tags Bob's own writers own, including deprecated clock spellings.
+pub(crate) fn bob_owned_tags() -> &'static [BobOwnedTag] {
+    &BOB_OWNED_TAGS
 }
 
 /// The task-tag name rule: one or more `/`-separated nonempty segments of
@@ -642,5 +779,31 @@ mod tests {
                 .count(),
             reserved.len()
         );
+    }
+
+    #[test]
+    fn listed_accelerators_are_the_claimed_letter_or_shortest_proving_query() {
+        let catalog = TaskTagCatalog::builtin_ref();
+        let accelerators = catalog
+            .entries()
+            .iter()
+            .map(|entry| (entry.name.as_str(), catalog.accelerator(entry)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            accelerators,
+            [
+                ("agent", Some("a".into())),
+                ("agent_plan", Some("p".into())),
+                ("agent_research", Some("r".into())),
+                ("off", Some("of".into())),
+                ("on", None),
+                ("hide", Some("h".into())),
+            ]
+        );
+        let empty = TaskTagCatalog::configured(Vec::new());
+        for entry in empty.entries() {
+            assert!(!entry.listed, "{}", entry.name);
+            assert_eq!(empty.accelerator(entry), None, "{}", entry.name);
+        }
     }
 }

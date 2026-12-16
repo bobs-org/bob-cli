@@ -48,7 +48,7 @@ fn protocol_1_parses_with_schema_version_one() {
         ])
     );
     let entries = json["entries"].as_array().expect("entries");
-    assert_eq!(entries.len(), 132);
+    assert_eq!(entries.len(), 133);
     assert!(entries.iter().any(|entry| {
         entry["id"] == "prose-snapshots"
             && entry["path"] == serde_json::json!(["prose", "snapshots"])
@@ -67,6 +67,12 @@ fn protocol_1_parses_with_schema_version_one() {
         entry["id"] == "clipboard"
             && entry["path"] == serde_json::json!(["clipboard"])
             && entry["effect"] == "reads"
+    }));
+    assert!(entries.iter().any(|entry| {
+        entry["id"] == "tags-list"
+            && entry["path"] == serde_json::json!(["tags", "list"])
+            && entry["effect"] == "reads"
+            && entry["presentation"] == "report"
     }));
     assert!(entries.iter().any(|entry| {
         entry["id"] == "bank-check"

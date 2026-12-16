@@ -154,6 +154,7 @@ mod spinner;
 mod stats;
 pub(crate) mod style;
 mod subprocess_runner;
+mod tags;
 mod tick;
 // Shared cancel-label policy and pure effect engine.
 // Later epic phases connect these primitives to explicit relation gestures.
@@ -330,6 +331,7 @@ pub(crate) enum NativeCommand {
     Stats,
     StatsMetrics,
     StatsShow,
+    TagsList,
     TaskStatusHooks,
     ThemesColor,
     ThemesHide,
@@ -486,6 +488,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::Stats => stats::cli::run_overview(args),
         NativeCommand::StatsMetrics => stats::cli::run_metrics(args),
         NativeCommand::StatsShow => stats::cli::run_show(args),
+        NativeCommand::TagsList => tags::run(args),
         NativeCommand::TaskStatusHooks => task_status_hooks::run(args),
         NativeCommand::RelationsHide => relation_labels::run_hide(args),
         NativeCommand::RelationsList => relation_labels::run_list(args),

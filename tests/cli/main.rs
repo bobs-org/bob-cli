@@ -68,6 +68,7 @@ mod snooze_writer_audit;
 mod stats;
 mod stats_clock;
 mod support;
+mod tags;
 mod task_drawer_rename;
 mod task_merge;
 mod task_move;

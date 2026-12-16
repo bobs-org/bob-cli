@@ -1,0 +1,21 @@
+List the task tags `%o:` and the Task Card can write
+
+Bare `bob tags` runs the read-only list.
+
+Usage: bob tags [COMMAND]
+
+Commands:
+  list  List the task-tag catalog (default)
+
+Options:
+  -h, --help  Print help
+
+Bare `bob tags` runs the read-only list.
+
+Examples:
+  bob tags                           List the task-tag catalog
+  bob tags list                      Same as bare `bob tags`
+  bob tags -f json                   Print the catalog as JSON
+
+See docs/capture.md#tags
+Run 'bob tags <command> --help' for more information on a command.

@@ -69,6 +69,8 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | [`bob relations list`](relations.md#bob-relations-list) | List relation labels in the vault (default) |
 | [`bob relations rename`](relations.md#bob-relations-rename) | Rename a relation label everywhere in one commit |
 | [`bob relations unhide`](relations.md#bob-relations-unhide) | Show hidden relation labels in suggestions again |
+| [`bob tags`](tags.md) | List the task tags `%o:` and the Task Card can write |
+| [`bob tags list`](tags.md#bob-tags-list) | List the task-tag catalog (default) |
 | [`bob task`](task.md) | Task maintenance: archive, merge, move, reconcile, reroll, split, tidy, and more |
 | [`bob task archive`](task.md#bob-task-archive) | Move done and canceled tasks from area and project notes |
 | [`bob task merge`](task.md#bob-task-merge) | Fold tasks into a task, drawer, or note section |
@@ -217,6 +219,7 @@ Tasks and projects:
   logs         List and search phrase history from task logs and Gap Notes
   projects     List and sync project notes via their ^prj tasks
   relations    List, hide, unhide, and rename relation labels
+  tags         List the task tags `%o:` and the Task Card can write
   task         Task maintenance: archive, merge, move, reconcile, reroll, split,
                tidy, and more
 

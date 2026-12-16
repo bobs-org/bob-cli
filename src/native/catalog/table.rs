@@ -657,6 +657,14 @@ pub(crate) const ENTRIES: &[Row] = &[
             180,
         )
     },
+    reads(
+        "tags-list",
+        &["tags", "list"],
+        "Task tags",
+        &["tags", "list", "catalog", "task"],
+        Presentation::Report,
+        60,
+    ),
     Row {
         invalidates: &["tasks"],
         ..writes(
