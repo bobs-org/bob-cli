@@ -100,6 +100,7 @@ queued intake; full scans also synchronize annotations. The
 | [task-instants.md](task-instants.md) | Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors |
 | [agents.md](agents.md) | Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer and dispatch claims, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, the `bob agents refuse` warning row, and `bob agents` JSON |
 | [snapshots.md](snapshots.md) | Keep and print versions with `gs` or `bob snapshots`, compare reading copies with live notes, and recover exact matches from vault Git |
+| [recurring-tasks.md](recurring-tasks.md) | Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, and the refusals that name the rule |
 <!-- END GENERATED: contract table -->
 
 `bob <command> --help` is the concise usage source for that command, and

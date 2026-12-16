@@ -66,6 +66,7 @@ These pages specify behavior that Bob components and their tests must agree on.
 - [Task anatomy](../task-anatomy.md) — Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot
 - [Gap Notes: what filled each gap](../gap-notes.md) — Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors
 - [Task birth and close minutes](../task-instants.md) — Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors
+- [Recurring tasks](../recurring-tasks.md) — Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, and the refusals that name the rule
 
 ## References
 

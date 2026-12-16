@@ -134,6 +134,9 @@ groups:
       - stem: task-anatomy
         summary: "Task anatomy: closed role model for every list line under a #task, TA vectors, marker grammar, and the guarantee that only note bullets wear the default dot"
         order: 63
+      - stem: recurring-tasks
+        summary: "Recurring tasks: the recurrence rules Bob understands, Bob's shorthand, Tasks 8.7.0 golden vectors, and the refusals that name the rule"
+        order: 69
       - stem: snooze
         summary: "Snoozed tasks: later-today Task Links, the ## Snoozed row grammar, the injected zoned time grammar, resolved-state classification, live_targets, and conformance vectors"
         order: 61

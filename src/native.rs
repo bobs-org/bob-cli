@@ -184,6 +184,7 @@ mod task_instants;
 mod task_locator;
 mod task_merge;
 mod task_move;
+pub(crate) mod task_recur;
 mod task_relate;
 pub(crate) mod task_relations;
 // Later epic phases (reader-hardening, block-layout, close-engine) build on

@@ -128,6 +128,7 @@ plugins:
           - task-requirements.md
           - task-drawers.md
           - task-anatomy.md
+          - recurring-tasks.md
           - snooze.md
           - snooze-marks.md
           - task-relations.md
@@ -404,6 +405,7 @@ nav:
               - "Task anatomy": task-anatomy.md
               - "Gap Notes: what filled each gap": gap-notes.md
               - "Task birth and close minutes": task-instants.md
+              - "Recurring tasks": recurring-tasks.md
           - "References":
               - "bob query": dataview.md
               - "Reference library (`bob ref`)": ref.md

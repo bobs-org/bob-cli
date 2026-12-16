@@ -1,0 +1,19 @@
+//! Pure recurrence rule engine pinned to Tasks 8.7.0 by golden vectors.
+//!
+//! This module owns Bob's side of recurring dates: parsing Tasks' English
+//! `[repeat::]` grammar, computing the next dates with Tasks' reference and
+//! offset rules, and describing rules in plain English. It is pure:
+//! [`NaiveDate`] in and out, no IO.
+//!
+//! The contract lives in `tests/fixtures/task_recur/rule_vectors.json`, whose
+//! expected dates were computed by Tasks 8.7.0's own `Recurrence` (see
+//! `tests/fixtures/task_recur/generator/` and `README.md` there). The
+//! shorthand grammar and the `describe` labels are Bob-owned and pinned by
+//! hand-authored unit tests instead.
+
+pub(crate) mod rule;
+pub(crate) mod shorthand;
+#[cfg(test)]
+pub(crate) mod tests;
+
+pub(crate) use rule::normalize_rule_text;
