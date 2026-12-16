@@ -2109,12 +2109,7 @@ pub(super) fn dated_entry_text(line: &str) -> Option<String> {
     let after = &line[star + 1..];
     let end = after.find('*')?;
     let stamp = after[..end].trim();
-    if stamp.len() < 10
-        || !stamp[..4].chars().all(|ch| ch.is_ascii_digit())
-        || stamp[..4].parse::<i32>().is_err()
-    {
-        return None;
-    }
+    parse_entry_stamp(stamp)?;
     let rest = after[end + 1..].trim();
     let rest = rest
         .strip_prefix(['—', '-', ':'])
@@ -2350,9 +2345,15 @@ fn stamped_entry(line: &str) -> Option<(NaiveDate, String)> {
     let after = &line[star + 1..];
     let end = after.find('*')?;
     let stamp = after[..end].trim();
-    let day = stamp.get(..10)?;
-    let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
+    let date = parse_entry_stamp(stamp)?;
     Some((date, text))
+}
+
+/// Parse the date component of a drawer stamp without slicing UTF-8 by byte
+/// offsets. A Work Log lead may contain arbitrary Unicode before the stamp.
+fn parse_entry_stamp(stamp: &str) -> Option<NaiveDate> {
+    let day = stamp.split_whitespace().next()?;
+    NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()
 }
 
 /// Free-text Pomodoro child bullets (not Task Links), chronological.
@@ -3803,6 +3804,15 @@ fn enforce_budget(ctx: &Ctx, json: &mut Value, markdown: &mut String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dated_entry_text_handles_multibyte_stamp_lead() {
+        assert_eq!(dated_entry_text("*é2026-12-16* — reason"), None);
+        assert_eq!(
+            dated_entry_text("*2026-12-16 09:30* — reason"),
+            Some("reason".to_string())
+        );
+    }
 
     fn test_settings(vault: &Path) {
         let path =
