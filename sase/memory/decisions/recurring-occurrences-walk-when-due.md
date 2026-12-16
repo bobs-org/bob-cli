@@ -10,8 +10,9 @@ summary:
   (never stamped); schema 13 retired REFERENCES so refs use ordinary
   groups; a ^prj walks in PROJECTS only when it lacks #hide."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-10-27
+  superseded_by: decisions:bob-owns-recurring-occurrence-spawn
 ---
 
 **Applies to.** bob-cli, bob-plugins, vault.
@@ -93,4 +94,7 @@ snooze).
 Links [[decisions/review-walk-is-tiered]] (the older nine-tier order,
 blanket recurring exclusion, and REFERENCES claim this record
 supersedes in part) and [[decisions/answering-advances-the-walk]]
-(RECURRING answers stay; Ctrl+Alt+F refuses).
+(RECURRING answers stay; Ctrl+Alt+F refuses), and
+[[decisions:bob-owns-recurring-occurrence-spawn]] (retires the clause that a recurring
+task leaves the walk through cancellation by Obsidian Tasks; the walk tier and
+no-stamp rules remain).
