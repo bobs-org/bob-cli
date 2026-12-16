@@ -352,6 +352,33 @@ fn a_copy_waiting_in_the_queue_counts_for_its_target_and_options_only() {
 }
 
 #[test]
+fn a_sectioned_copy_does_not_answer_a_default_request() {
+    let vault = note_vault();
+    let _env = hermetic(&vault, &[]);
+    let (v1, digest) = vault.keep(
+        "notes/host.md",
+        "2026-12-14T09:00:00+0000",
+        SnapshotMode::MarkdownOnly,
+    );
+    vault.reading(
+        "host_261214",
+        "notes/host",
+        Some(&digest),
+        "2026-12-14T09:05:00+0000",
+        &["section:Intro"],
+    );
+    let history = vault.history("notes/host.md");
+    let version = row(&history, &v1);
+    assert_eq!(version.readings.len(), 1);
+    assert_eq!(
+        version.readings[0].options,
+        vec!["section:Intro".to_string()]
+    );
+    let default = print(&request(&vault, &history, version, "notes/host.md"));
+    assert_state(&default, "would_file");
+}
+
+#[test]
 fn a_version_another_host_kept_for_reading_is_printed_there() {
     let vault = note_vault();
     let _env = hermetic(&vault, &[]);

@@ -349,10 +349,22 @@ fn option_names(closed: bool, plain: bool, show_hidden: bool) -> Vec<String> {
 
 /// The `source_note_options` a vault-note print records: its non-default
 /// print options, sorted, or `None` for the defaults so a default print's
-/// catalog stays byte-identical.
+/// catalog stays byte-identical. Each `-S` selection becomes a
+/// `section:<name>` entry (names exactly as passed), sorted and deduped
+/// with the other options.
 fn source_note_options(options: &CreateOptions) -> Option<Vec<String>> {
-    let names =
+    let mut names =
         option_names(options.closed, options.plain, options.show_hidden);
+    let mut sections: Vec<String> = options
+        .sections
+        .iter()
+        .map(|name| format!("section:{name}"))
+        .collect();
+    sections.sort();
+    sections.dedup();
+    names.extend(sections);
+    names.sort();
+    names.dedup();
     (!names.is_empty()).then_some(names)
 }
 
@@ -8004,6 +8016,35 @@ mod tests {
             "{}",
             error.message
         );
+    }
+
+    #[test]
+    fn section_selections_become_sorted_section_options() {
+        let mut with_sections = options();
+        with_sections.sections = vec![
+            "Intro".to_string(),
+            "Close".to_string(),
+            "Intro".to_string(),
+        ];
+        assert_eq!(
+            source_note_options(&with_sections),
+            Some(vec![
+                "section:Close".to_string(),
+                "section:Intro".to_string()
+            ])
+        );
+        let mut combined = options();
+        combined.closed = true;
+        combined.sections = vec!["Intro".to_string(), "Close".to_string()];
+        assert_eq!(
+            source_note_options(&combined),
+            Some(vec![
+                "closed".to_string(),
+                "section:Close".to_string(),
+                "section:Intro".to_string()
+            ])
+        );
+        assert_eq!(source_note_options(&options()), None);
     }
 
     #[test]

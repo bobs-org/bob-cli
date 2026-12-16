@@ -192,7 +192,9 @@ any of its track pages, or any of its records.
 - **Options.** `-C/--closed` and `-U/--show-hidden` change what prints. The reference's
   source catalog records them as `source_note_options`, sorted (`["closed",
   "show_hidden"]`); an absent field means the defaults, so a default print's catalog is
-  unchanged. A `-M` print records `plain`. History shows them as `readings[].options`.
+  unchanged. A `-M` print records `plain`. Each `-S` selection becomes a
+  `section:<name>` entry (names as passed, sorted and deduped), so a sectioned
+  print never joins a default copy. History shows them as `readings[].options`.
 - **One copy per (version, target, options).** A new copy is printed only when none
   exists. One exists when this version has a reading copy of the same target and
   options (`exists`), when one is waiting in this host's intake queue (`queued`), or
@@ -570,9 +572,15 @@ Not recoverable
   `members` (album family), `pending` (`queued` or `elsewhere`), `reference` (on a
   `not_kept` row), and `recovered` (a vault Git commit) appear only when they apply.
 - `readings[]` has `path`, `target`, `options` (print options, sorted; empty is the
-  defaults), and `status`, read live from the reference.
+  defaults), and `status`, read live from the reference. Album-family readings
+  also carry the target-scoped `measure` at that version (track: records in
+  scope; record: its words; album: the album measure); other kinds omit it.
 - `live` is `null` when the subject is not in the vault. `targets{}` maps each route to
   `changed` and, when the live content matches the latest version, `unchanged_since`.
+  Album-family targets also carry `members` (added/edited/removed/moved in that
+  target's scope since the latest version) and `measure` (track: records in
+  scope; record: its words; album: the album measure); other kinds omit them
+  and use the top-level `measure_delta`.
 - On failure, `subjects` is empty and `error` has `code` (`note-not-found`,
   `not-eligible`, `unreadable`, or `history-unreadable`), `message`, and, for
   `not-eligible`, `kind`.

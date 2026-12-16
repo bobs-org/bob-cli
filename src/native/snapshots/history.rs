@@ -22,7 +22,7 @@ use std::{
 use serde::Serialize;
 
 use super::{
-    drift::Live,
+    drift::{is_track_target, Live, Scopes},
     eligibility::{self, route_of, Eligible},
     readings::{self, JoinVersion, ReadingCopy},
 };
@@ -48,6 +48,11 @@ pub(crate) struct ReadingRow {
     /// The reference note's `status:` right now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) status: Option<String>,
+    /// Album family only: this target's measure at the version it was
+    /// printed from (track: records in scope; record: its words; album:
+    /// the album measure). Single-note subjects omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) measure: Option<MeasureRow>,
 }
 
 impl ReadingRow {
@@ -57,6 +62,7 @@ impl ReadingRow {
             target: copy.target_route().unwrap_or_default(),
             options: copy.options.clone(),
             status: copy.status.clone(),
+            measure: None,
         }
     }
 }
@@ -344,6 +350,7 @@ fn from_prose(
                 target: String::new(),
                 options: Vec::new(),
                 status: None,
+                measure: None,
             })
     };
     let subject = history.note;
@@ -668,7 +675,7 @@ fn notes_history(
         || versions.iter().any(|version| {
             version.digest_scheme == Some(DigestScheme::AlbumEditionV1)
         });
-    let rows = rows_from(bob_dir, versions, group.readings, album);
+    let rows = rows_from(bob_dir, &subject, versions, group.readings, album);
     SubjectHistory {
         subject,
         kind,
@@ -681,6 +688,7 @@ fn notes_history(
 /// Join reading copies to kept versions and number the rows.
 fn rows_from(
     bob_dir: &Path,
+    subject: &str,
     versions: Vec<KeptVersion>,
     readings: Vec<ReadingCopy>,
     album: bool,
@@ -729,10 +737,75 @@ fn rows_from(
     }));
     number(&mut rows);
     fill_changes(&mut rows, album);
+    if album {
+        fill_reading_measures(bob_dir, subject, &mut rows);
+    }
     for row in &mut rows {
         row.pending = pending(bob_dir, row);
     }
     rows
+}
+
+/// Each album-family reading's target-scoped measure at its version: the
+/// album's record count, a track's records in scope, or a record's words.
+/// Single-note subjects omit the field.
+fn fill_reading_measures(
+    bob_dir: &Path,
+    subject: &str,
+    rows: &mut [VersionRow],
+) {
+    let subject_route = route_of(subject).to_string();
+    let scopes = Scopes::new(bob_dir, route_of(subject), true);
+    for row in rows.iter_mut() {
+        if !row.is_kept() {
+            continue;
+        }
+        let album_measure = row.measure;
+        for reading in row.readings.iter_mut() {
+            if reading.measure.is_some() {
+                continue;
+            }
+            let target = reading.target.clone();
+            if target.is_empty() {
+                continue;
+            }
+            if target.eq_ignore_ascii_case(&subject_route) {
+                reading.measure = album_measure.map(|measure| MeasureRow {
+                    delta: None,
+                    ..measure
+                });
+                continue;
+            }
+            if is_track_target(&target) {
+                let scope = scopes.files(&row.files, &target);
+                if let Some(scope) = scope {
+                    let records = scope
+                        .keys()
+                        .filter(|route| {
+                            !route.eq_ignore_ascii_case(&subject_route)
+                        })
+                        .count() as u64;
+                    reading.measure = Some(MeasureRow {
+                        unit: MeasureUnit::Records,
+                        value: records,
+                        delta: None,
+                    });
+                }
+                continue;
+            }
+            let path = format!("{target}.md");
+            if let Some(file) = row.files.iter().find(|file| file.path == path)
+                && let Some(bytes) = file.bytes.as_deref()
+            {
+                let text = String::from_utf8_lossy(bytes);
+                reading.measure = Some(MeasureRow {
+                    unit: MeasureUnit::Words,
+                    value: crate::native::prose::note_words(&text) as u64,
+                    delta: None,
+                });
+            }
+        }
+    }
 }
 
 fn row_from_kept(version: KeptVersion) -> VersionRow {

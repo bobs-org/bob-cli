@@ -1008,7 +1008,8 @@ A vault-note print (projected or `-M`) records its `source` as
 `source_note` (the printed note's route), `source_note_sha256` (the version
 digest it printed), and, when it used non-default print options,
 `source_note_options`: a sorted list of `closed` (`-C`), `plain` (`-M`), and
-`show_hidden` (`-U`). An absent `source_note_options` means the defaults.
+`show_hidden` (`-U`), plus one `section:<name>` entry per `-S` selection (names
+as passed, sorted and deduped). An absent `source_note_options` means the defaults.
 [Note snapshots](snapshots.md#reading-copies) key reading copies on
 (version, target, options).
 

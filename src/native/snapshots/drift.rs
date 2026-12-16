@@ -19,7 +19,9 @@ use serde::Serialize;
 
 use super::{
     eligibility::route_of,
-    history::{member_changes, MemberChanges, SubjectHistory, VersionRow},
+    history::{
+        member_changes, MeasureRow, MemberChanges, SubjectHistory, VersionRow,
+    },
     measure,
 };
 use crate::native::{
@@ -58,11 +60,20 @@ pub(crate) struct TargetDrift {
     /// the live note, hold this target's content set unchanged.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) unchanged_since: Option<String>,
+    /// Album family only: record changes in this target's scope since the
+    /// latest version. Single-note subjects omit it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) members: Option<MemberChanges>,
+    /// Album family only: this target's live measure (track: records in its
+    /// scope; record: its words; album: the album measure). Single-note
+    /// subjects omit it and use the top-level `measure_delta`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) measure: Option<super::history::MeasureRow>,
 }
 
 /// The live note as drift reads it: every file the latest version kept,
 /// read again, and for an album its live edition.
-struct LiveSet {
+pub(crate) struct LiveSet {
     /// Each file's live digest, the subject keyed by its role. A kept file
     /// that can no longer be read is absent, which is a change.
     scope: Scope,
@@ -75,7 +86,7 @@ struct LiveSet {
 
 /// A content set: each file's digest by path, with the subject keyed by
 /// its role so a renamed note with the same bytes compares equal.
-type Scope = BTreeMap<String, String>;
+pub(crate) type Scope = BTreeMap<String, String>;
 
 const SUBJECT_KEY: &str = "\u{0}subject";
 
@@ -107,6 +118,8 @@ pub(crate) fn live(
                         TargetDrift {
                             changed: true,
                             unchanged_since: None,
+                            members: None,
+                            measure: None,
                         },
                     )
                 })
@@ -128,10 +141,19 @@ pub(crate) fn live(
         )
     });
     let mut scopes = Scopes::new(bob_dir, route_of(&history.subject), album);
+    let subject_route = route_of(&history.subject).to_string();
     let targets = targets
         .iter()
         .map(|target| {
-            let drift = target_drift(&mut scopes, &kept, &live, target);
+            let drift = target_drift(
+                bob_dir,
+                &mut scopes,
+                &kept,
+                &live,
+                target,
+                &subject_route,
+                album,
+            );
             (target.clone(), drift)
         })
         .collect();
@@ -185,15 +207,20 @@ pub(crate) fn unchanged_target_run<'h>(
 }
 
 fn target_drift(
+    bob_dir: &Path,
     scopes: &mut Scopes<'_>,
     kept: &[&VersionRow],
     live: &LiveSet,
     target: &str,
+    subject_route: &str,
+    album: bool,
 ) -> TargetDrift {
     let Some(now) = scopes.live(live, target) else {
         return TargetDrift {
             changed: true,
             unchanged_since: None,
+            members: None,
+            measure: None,
         };
     };
     let mut unchanged_since = None;
@@ -205,14 +232,105 @@ fn target_drift(
     }
     // The walk starts at the latest version, so the target is unchanged
     // exactly when the latest version already held its live content.
+    let changed = unchanged_since.is_none();
+    if !album {
+        return TargetDrift {
+            changed,
+            unchanged_since,
+            members: None,
+            measure: None,
+        };
+    }
+    let latest = match kept.last() {
+        Some(latest) => latest,
+        None => {
+            return TargetDrift {
+                changed,
+                unchanged_since,
+                members: None,
+                measure: None,
+            };
+        }
+    };
+    let latest_index = kept.len().saturating_sub(1);
+    let before = scopes.version(latest_index, latest, target);
+    let members = before.as_ref().map(|before_scope| {
+        target_member_changes(before_scope, &now, subject_route)
+    });
+    let measure =
+        target_live_measure(bob_dir, &now, target, subject_route, live);
     TargetDrift {
-        changed: unchanged_since.is_none(),
+        changed,
         unchanged_since,
+        members,
+        measure,
     }
 }
 
+/// Record changes in one target's scope: the album note never counts, only
+/// its records. Routes compare case-sensitively like the scope itself.
+fn target_member_changes(
+    before: &Scope,
+    after: &Scope,
+    subject_route: &str,
+) -> MemberChanges {
+    let strip = |scope: &Scope| {
+        scope
+            .iter()
+            .filter(|(route, _)| !route.eq_ignore_ascii_case(subject_route))
+            .map(|(route, sha)| (route.clone(), sha.clone()))
+            .collect::<BTreeMap<String, String>>()
+    };
+    member_changes(&strip(before), &strip(after))
+}
+
+/// A track holds its records' count, a record its words, and the album its
+/// album-wide record count. Single-note subjects omit the field.
+fn target_live_measure(
+    bob_dir: &Path,
+    scope: &Scope,
+    target: &str,
+    subject_route: &str,
+    live: &LiveSet,
+) -> Option<MeasureRow> {
+    use crate::native::kept_versions::MeasureUnit;
+    if target.eq_ignore_ascii_case(subject_route) {
+        return Some(MeasureRow {
+            unit: MeasureUnit::Records,
+            value: live.members.len() as u64,
+            delta: None,
+        });
+    }
+    if is_track_target(target) {
+        let records = scope
+            .keys()
+            .filter(|route| !route.eq_ignore_ascii_case(subject_route))
+            .count() as u64;
+        return Some(MeasureRow {
+            unit: MeasureUnit::Records,
+            value: records,
+            delta: None,
+        });
+    }
+    let bytes = saved_note::read(&bob_dir.join(format!("{target}.md"))).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(MeasureRow {
+        unit: MeasureUnit::Words,
+        value: crate::native::prose::note_words(&text) as u64,
+        delta: None,
+    })
+}
+
+/// Track pages live under `<album>/tracks/…`, the layout `bob albums sync`
+/// writes. Everything else in an album family is the album or a record.
+pub(crate) fn is_track_target(target: &str) -> bool {
+    target
+        .split('/')
+        .any(|segment| segment.eq_ignore_ascii_case("tracks"))
+}
+
 /// Content sets per target, from each version's own album edition.
-struct Scopes<'a> {
+pub(crate) struct Scopes<'a> {
     bob_dir: &'a Path,
     vault_root: PathBuf,
     album_route: &'a str,
@@ -221,7 +339,11 @@ struct Scopes<'a> {
 }
 
 impl<'a> Scopes<'a> {
-    fn new(bob_dir: &'a Path, album_route: &'a str, album: bool) -> Self {
+    pub(crate) fn new(
+        bob_dir: &'a Path,
+        album_route: &'a str,
+        album: bool,
+    ) -> Self {
         Self {
             bob_dir,
             vault_root: bob_dir
@@ -233,7 +355,7 @@ impl<'a> Scopes<'a> {
         }
     }
 
-    fn live(&self, live: &LiveSet, target: &str) -> Option<Scope> {
+    pub(crate) fn live(&self, live: &LiveSet, target: &str) -> Option<Scope> {
         if !self.album {
             return Some(live.scope.clone());
         }
@@ -241,7 +363,11 @@ impl<'a> Scopes<'a> {
     }
 
     /// One set of kept files' content for `target`, uncached.
-    fn files(&self, files: &[KeptFile], target: &str) -> Option<Scope> {
+    pub(crate) fn files(
+        &self,
+        files: &[KeptFile],
+        target: &str,
+    ) -> Option<Scope> {
         if !self.album {
             return Some(scope_of_kept(files));
         }

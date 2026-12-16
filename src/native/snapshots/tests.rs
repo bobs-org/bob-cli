@@ -371,6 +371,59 @@ fn an_album_history_joins_readings_and_tracks_drift_per_target() {
 }
 
 #[test]
+fn per_target_members_count_only_their_own_scope() {
+    let vault = Vault::album();
+    let (v1, _) =
+        vault.keep("eat", "2026-12-01T09:00:00-0500", SnapshotMode::Reading);
+    // Sibling edit outside the inner track's scope.
+    vault.write(
+        "eat/r5.md",
+        &record("Box Card", "extra_child", Some("seed"), "", "More.\n"),
+    );
+    let (_v2, _) =
+        vault.keep("eat", "2026-12-02T09:00:00-0500", SnapshotMode::Reading);
+    // Live: one record inside WHAT changes.
+    vault.write(
+        "eat/r1.md",
+        &record("What Full", "what", Some("seed"), "", "Edited.\n"),
+    );
+    let history = vault.history(INNER);
+    let live = history.live.as_ref().unwrap();
+    // Sibling edit left the inner track untouched: zero members, unchanged.
+    let inner = &live.targets[INNER];
+    assert!(!inner.changed);
+    assert_eq!(inner.unchanged_since.as_deref(), Some(v1.as_str()));
+    assert_eq!(inner.members, Some(MemberChanges::default()));
+    // In-scope edit reports edited:1 for WHAT.
+    let mut targets = BTreeSet::new();
+    targets.insert(INNER.to_string());
+    targets.insert(WHAT.to_string());
+    let live = drift::live(&vault.root, &history, &targets).unwrap();
+    assert!(!live.targets[INNER].changed);
+    assert_eq!(live.targets[INNER].members, Some(MemberChanges::default()));
+    assert!(live.targets[WHAT].changed);
+    assert_eq!(
+        live.targets[WHAT].members,
+        Some(MemberChanges {
+            edited: 1,
+            ..MemberChanges::default()
+        })
+    );
+    // Measures: track targets count records, album counts all members.
+    let inner_measure = live.targets[INNER].measure.unwrap();
+    assert_eq!(
+        inner_measure.unit,
+        crate::native::kept_versions::MeasureUnit::Records
+    );
+    let what_measure = live.targets[WHAT].measure.unwrap();
+    assert_eq!(
+        what_measure.unit,
+        crate::native::kept_versions::MeasureUnit::Records
+    );
+    assert!(what_measure.value >= inner_measure.value);
+}
+
+#[test]
 fn a_renamed_note_keeps_its_history_and_a_copy_takes_none() {
     let vault = Vault::new();
     let text =
