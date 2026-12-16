@@ -3251,3 +3251,54 @@ fn limited_and_id_pulls_still_record_the_default_count() {
     assert_eq!(doc["observation"]["pull"]["total"], 2);
     assert_eq!(doc["observation"]["source"], "pull");
 }
+
+/// Agents cannot request agents: a Keep note whose text would add an
+/// `#agent` family tag refuses the pull under an agent signature, dry runs
+/// included, and leaves the note in Keep for Bryan; untagged notes still
+/// pull for an agent.
+#[test]
+fn agent_pulls_refuse_notes_that_add_request_tags() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-agent-tag");
+    let config = fs::read_to_string(env.config()).expect("read config");
+    env.write_config(&format!(
+        "{config}agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n"
+    ));
+    let account = config
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("email: "))
+        .expect("gkeep email")
+        .to_string();
+    let agent = [("BOB_TEST_AGENT_NAME", "worker.7"), ("HOSTNAME", "apollo")];
+    let tagged = note("Fix the build #agent")
+        .id("note-agent")
+        .created("2026-09-27T21:14:03Z")
+        .build();
+    fake.respond("snapshot", &snapshot_ok(&account, vec![tagged]));
+    fake.respond("archive", &archive_ok(vec![("note-agent", "archived")]));
+    let before = read_target(env.vault());
+
+    for args in [&["-d"][..], &["-n"][..]] {
+        let out = run_pull(&env, &fake, &state, args, &agent);
+        assert_eq!(out.status.code(), Some(2), "{}", stderr(&out));
+        let text = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(
+            text.contains(
+                "agents cannot request agents — ask Bryan to add `#agent`"
+            ),
+            "{text}"
+        );
+        assert_eq!(read_target(env.vault()), before, "refusal writes nothing");
+    }
+    assert_eq!(fake.op_count("archive"), 0, "the note stays in Keep");
+
+    // An untagged note still pulls for an agent.
+    let plain = note("Fix the build")
+        .id("note-plain")
+        .created("2026-09-27T21:14:03Z")
+        .build();
+    fake.respond("snapshot", &snapshot_ok(&account, vec![plain]));
+    let out = run_pull(&env, &fake, &state, &["-n"], &agent);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(read_target(env.vault()).contains("Fix the build"));
+    assert!(!read_target(env.vault()).contains("#agent"));
+}

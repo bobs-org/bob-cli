@@ -275,6 +275,7 @@ struct NameWarning {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AssignmentPlan {
     target: PathBuf,
+    original: String,
     updated: String,
     result: CapturePomodoroNameResult,
     retype_writes: Vec<RetypeWrite>,
@@ -304,6 +305,13 @@ fn assign_capture_pomodoro_name_at(
     day_file: &Path,
 ) -> Result<CapturePomodoroNameResult, CapturePomodoroNameError> {
     let plan = plan_assignment(&request, day_file)?;
+    refuse_agent_requests(
+        std::iter::once((plan.original.as_str(), plan.updated.as_str())).chain(
+            plan.retype_writes
+                .iter()
+                .map(|write| (write.before.as_str(), write.after.as_str())),
+        ),
+    )?;
     if !request.dry_run {
         for write in &plan.retype_writes {
             if let Err(error) = write_retype_file(write) {
@@ -323,6 +331,23 @@ fn assign_capture_pomodoro_name_at(
         )?;
     }
     Ok(plan.result)
+}
+
+/// Agents cannot request agents: refuse, dry runs included, a naming whose
+/// daily-note write or task retypes add an `#agent` family tag while
+/// `agent.name_env` names an agent. Each retype replaces one whole task
+/// line, so its line pair counts exactly what it changes.
+fn refuse_agent_requests<'a>(
+    writes: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Result<(), CapturePomodoroNameError> {
+    crate::native::agent_tags::refuse_added_for_agent(writes).map_err(
+        |message| {
+            CapturePomodoroNameError::usage_code(
+                message,
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+            )
+        },
+    )
 }
 
 fn write_retype_file(write: &RetypeWrite) -> std::io::Result<()> {
@@ -491,6 +516,7 @@ fn plan_assignment(
 
     Ok(AssignmentPlan {
         target: day_file.to_path_buf(),
+        original,
         updated,
         result: CapturePomodoroNameResult {
             ok: true,
@@ -1010,6 +1036,55 @@ mod tests {
     #[test]
     fn build_cli_renders_without_panicking() {
         build_cli().debug_assert();
+    }
+
+    #[test]
+    fn agents_name_pomodoros_but_never_add_request_tags() {
+        use std::ffi::OsStr;
+        let temp = TempDir::new("bob-cli-capture-pomodoro-name-agent");
+        let config = temp.path().join("config.yml");
+        write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+            ("HOSTNAME", Some(OsStr::new("apollo"))),
+        ]);
+        // A write set that adds a family tag refuses with the code.
+        let error = refuse_agent_requests([
+            (
+                "## Pomodoros\n- [ ] ()\n",
+                "## Pomodoros\n- [ ] () — BUILD\n",
+            ),
+            ("- [ ] #task Fix ^fix", "- [ ] #task Fix #agent ^fix"),
+        ])
+        .expect_err("agent refuses");
+        assert_eq!(error.code, Some("agent_request_refused"));
+        assert_eq!(
+            error.message,
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(error.kind, CapturePomodoroNameErrorKind::Usage);
+        // Removing a tag on a retyped line stays allowed.
+        refuse_agent_requests([(
+            "- [ ] #task Fix #agent ^fix",
+            "- [ ] #task Fix ^fix",
+        )])
+        .expect("removal passes");
+
+        // A real naming under an agent signature lands.
+        let day_file = temp.path().join("2026/20261130.md");
+        let original = "## Pomodoros\n- [ ] ()\n";
+        write_file(&day_file, original);
+        let result = assign_at(
+            &day_file,
+            request(temp.path(), pomodoro_ref_for(original, 2), "BUILD", false),
+        )
+        .expect("agent names a Pomodoro");
+        assert_eq!(result.name, "BUILD");
+        assert_eq!(
+            fs::read_to_string(&day_file).unwrap(),
+            "## Pomodoros\n- [ ] () — BUILD\n"
+        );
     }
 
     #[test]

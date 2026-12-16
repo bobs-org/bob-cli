@@ -861,10 +861,13 @@ item that names an existing task (`^block`, `@route+block`) refuses with
 writes the same `#agent` without typing it, on new tasks only. When the agent
 signature resolves (`agent.name_env`; see [Agent-signed
 notes](records.md#agent-signed-notes)), every Bob writer refuses a write that
-would add a family tag the file did not already have — capture, task edits,
-and record notes — with `agent_request_refused`: agents cannot request agents,
-so ask Bryan to add `#agent`. Removing a family tag and editing beside one
-that is already present stay allowed.
+would add a family tag the file did not already have, or reopen a closed task
+that carries one, with `agent_request_refused`: agents cannot request agents,
+so ask Bryan to add `#agent`. That covers capture, task edits (move, restore,
+merge, relate, tidy, drawer rename), record notes, vault-wide renames and
+catalog syncs, Gap Notes, Pomodoro naming, period drafts and updates, and gcal
+and gkeep pulls. Removing a family tag and editing beside one that is already
+present stay allowed.
 
 The marker types a new task with an explicit block ID
 (`Fix it @sase^fix-x #fix`). A separate `#type` token on `@route+block-id`

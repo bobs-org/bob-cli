@@ -16,7 +16,9 @@ mod staging;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use apply::{apply_plan, apply_reconcile_plan};
+pub(crate) use apply::{
+    apply_plan, apply_reconcile_plan, refuse_agent_requests,
+};
 pub(crate) use model::{
     new_run_id, ApplyError, ApplyOutcome, ApplySession, CaptureError,
     InputKind, InputSnapshot, PlannedWrite, ReasonCode, WritePlan,

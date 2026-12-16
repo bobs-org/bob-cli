@@ -10,8 +10,13 @@
 //!
 //! Agents cannot request agents. While `agent.name_env` resolves, every
 //! writer that could add a family tag refuses through
-//! [`refuse_added_for_agent`]. Removing a family tag stays allowed, because
-//! `bob agents bind` consumes the tag from inside a launch's macro steps.
+//! [`refuse_added_for_agent`]: capture, records, guarded task-edit plans
+//! (task move, restore, merge, relate, ...), the shared `vault_rewrite` and
+//! `host_catalog` transactions, gaps, Pomodoro naming, periods update and
+//! draft, and gcal and gkeep pulls. Reopening a closed tagged task counts as
+//! adding one, because it turns the tag back into a live request. Removing a
+//! family tag stays allowed, because `bob agents bind` consumes the tag from
+//! inside a launch's macro steps.
 
 use crate::native::agent_signature;
 use crate::native::clock_tags::{is_tag_right_boundary, live_hash_tokens};
@@ -119,11 +124,14 @@ pub(crate) fn line_tag_spans(
 /// Family tag counts for one Markdown file, per tag in
 /// [`AGENT_REQUEST_TAGS`] order. `lines` counts every live tag; `task_lines`
 /// counts only those on list task lines, so promoting a tagged bullet into a
-/// task still counts as adding a request.
+/// task still counts as adding a request; `open_task_lines` counts only
+/// those on task lines that are not Done or Cancelled, so reopening a
+/// closed tagged task (`task restore --reopen`, a toggle) counts too.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FamilyTagCounts {
     lines: [usize; 3],
     task_lines: [usize; 3],
+    open_task_lines: [usize; 3],
 }
 
 impl FamilyTagCounts {
@@ -161,15 +169,18 @@ impl FamilyTagCounts {
             if tags.is_empty() {
                 continue;
             }
-            let task = is_task_line(line);
+            let mark = task_line_mark(line);
             for entry in tags {
                 let slot = AGENT_REQUEST_TAGS
                     .iter()
                     .position(|candidate| candidate.tag == entry.tag)
                     .unwrap_or(0);
                 counts.lines[slot] += 1;
-                if task {
+                if let Some(mark) = mark {
                     counts.task_lines[slot] += 1;
+                    if !is_closed_mark(mark) {
+                        counts.open_task_lines[slot] += 1;
+                    }
                 }
             }
         }
@@ -180,23 +191,31 @@ impl FamilyTagCounts {
         for slot in 0..AGENT_REQUEST_TAGS.len() {
             self.lines[slot] += other.lines[slot];
             self.task_lines[slot] += other.task_lines[slot];
+            self.open_task_lines[slot] += other.open_task_lines[slot];
         }
     }
 }
 
-/// A list task line, after any blockquote markers.
-fn is_task_line(line: &str) -> bool {
+/// The checkbox mark of a list task line, after any blockquote markers.
+fn task_line_mark(line: &str) -> Option<char> {
     let mut rest = line.trim_start();
     while let Some(inner) = rest.strip_prefix('>') {
         rest = inner.trim_start();
     }
-    crate::native::ref_tasks::task_mark(rest).is_some()
+    crate::native::ref_tasks::task_mark(rest)
+}
+
+/// Done (`x`/`X`) and Cancelled (`-`) never list as requests. Every other
+/// mark, custom ones included, may, so the scan treats it as open.
+fn is_closed_mark(mark: char) -> bool {
+    matches!(mark, 'x' | 'X' | '-')
 }
 
 /// The first family tag a set of whole-file writes adds, comparing summed
 /// counts before and after. Each pair is one file's `(before, after)` text;
 /// a created file's `before` is empty. Moving a tagged task between files
-/// adds nothing; creating one, or promoting a tagged bullet to a task, does.
+/// adds nothing; creating one, promoting a tagged bullet to a task, or
+/// reopening a closed tagged task does.
 pub(crate) fn first_added_tag<'a>(
     writes: impl IntoIterator<Item = (&'a str, &'a str)>,
 ) -> Option<&'static AgentRequestTag> {
@@ -215,8 +234,16 @@ pub(crate) fn first_added_tag<'a>(
         .find(|(slot, _)| {
             after.lines[*slot] > before.lines[*slot]
                 || after.task_lines[*slot] > before.task_lines[*slot]
+                || after.open_task_lines[*slot] > before.open_task_lines[*slot]
         })
         .map(|(_, entry)| entry)
+}
+
+/// Whether a write target is a Markdown note, the only file kind the family
+/// scan reads. Shared transaction boundaries filter their writes with it.
+pub(crate) fn is_markdown_path(path: &std::path::Path) -> bool {
+    path.extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
 }
 
 /// The teaching refusal an agent sees when a write would add `entry`.
@@ -337,6 +364,55 @@ mod tests {
         let counts = FamilyTagCounts::of_text(text);
         assert_eq!(counts.lines, [2, 1, 0]);
         assert_eq!(counts.task_lines, [1, 1, 0]);
+        assert_eq!(counts.open_task_lines, [1, 1, 0]);
+    }
+
+    #[test]
+    fn open_counts_skip_done_and_cancelled_marks_only() {
+        let text = concat!(
+            "- [x] #task Done #agent\n",
+            "- [X] #task Done #agent\n",
+            "- [-] #task Cancelled #agent\n",
+            "- [ ] #task Ready #agent_plan\n",
+            "- [/] #task Running #agent_plan\n",
+            "- [?] #task Blocked #agent_research\n",
+            "- [>] #task Custom #agent_research\n",
+        );
+        let counts = FamilyTagCounts::of_text(text);
+        assert_eq!(counts.task_lines, [3, 2, 2]);
+        assert_eq!(counts.open_task_lines, [0, 2, 2]);
+    }
+
+    #[test]
+    fn reopening_a_tagged_task_adds_a_request() {
+        let done = "- [x] #task Fix #agent [completion:: 2026-12-01] ^fix\n";
+        let open = "- [ ] #task Fix #agent ^fix\n";
+        let cancelled = "- [-] #task Fix #agent ^fix\n";
+        // Reopening in place or across notes turns the tag live again.
+        assert_eq!(
+            first_added_tag([(done, open)]).map(|entry| entry.tag),
+            Some("#agent")
+        );
+        assert_eq!(
+            first_added_tag([(done, ""), ("", open)]).map(|entry| entry.tag),
+            Some("#agent")
+        );
+        // Closing, cancelling, or moving between open lanes adds nothing.
+        assert_eq!(first_added_tag([(open, done)]), None);
+        assert_eq!(first_added_tag([(open, cancelled)]), None);
+        assert_eq!(first_added_tag([(done, cancelled)]), None);
+        assert_eq!(
+            first_added_tag([(open, "- [/] #task Fix #agent ^fix\n")]),
+            None
+        );
+        // Reopening an untagged task is ordinary.
+        assert_eq!(
+            first_added_tag([(
+                "- [x] #task Fix [completion:: 2026-12-01]\n",
+                "- [ ] #task Fix\n"
+            )]),
+            None
+        );
     }
 
     #[test]

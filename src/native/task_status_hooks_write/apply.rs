@@ -51,8 +51,12 @@ fn utf8_or_empty(bytes: Option<&[u8]>) -> &str {
 
 /// Agents cannot request agents: refuse, before any lock wait or staging,
 /// a plan whose Markdown writes add an `#agent` family tag while
-/// `agent.name_env` names an agent. Moves and removals add nothing.
-fn refuse_agent_requests(plan: &WritePlan) -> Result<(), ApplyError> {
+/// `agent.name_env` names an agent. Moves and removals add nothing;
+/// reopening a closed tagged task does. Dry-run previews call this too, so a
+/// preview never shows a write the live run would refuse.
+pub(crate) fn refuse_agent_requests(
+    plan: &WritePlan,
+) -> Result<(), ApplyError> {
     let markdown = |output: &&PlannedWrite| {
         output
             .path

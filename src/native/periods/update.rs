@@ -275,6 +275,7 @@ fn execute(matches: &clap::ArgMatches) -> Result<UpdateReport, UpdateError> {
     let (patch, touched) = plan_ops(&before, &envelope.ops)?;
     let proposed = write::apply(&original, &patch)
         .map_err(|error| UpdateError::usage(error.code, error.message))?;
+    refuse_agent_requests(&original, &proposed)?;
     let proposed_fields =
         crate::native::intentions::read(&proposed, subject.subject);
     let fingerprint_after = fingerprint(&proposed_fields);
@@ -330,6 +331,7 @@ fn execute(matches: &clap::ArgMatches) -> Result<UpdateReport, UpdateError> {
     // field fingerprint stale and therefore survive this write.
     let final_markdown = write::apply(&current, &patch)
         .map_err(|error| UpdateError::usage(error.code, error.message))?;
+    refuse_agent_requests(&current, &final_markdown)?;
     let final_fields =
         crate::native::intentions::read(&final_markdown, subject.subject);
     let final_fingerprint = fingerprint(&final_fields);
@@ -349,6 +351,24 @@ fn execute(matches: &clap::ArgMatches) -> Result<UpdateReport, UpdateError> {
         after: final_fields,
         changed: final_markdown != current,
     })
+}
+
+/// Agents cannot request agents: refuse, dry runs included, an update
+/// whose note write adds an `#agent` family tag while `agent.name_env`
+/// names an agent. The owned fields live in frontmatter, which the family
+/// scan never counts (an intention is not a task), so today this guard
+/// only holds the line if a field ever reaches the body.
+fn refuse_agent_requests(before: &str, after: &str) -> Result<(), UpdateError> {
+    crate::native::agent_tags::refuse_added_for_agent([(before, after)])
+        .map_err(|message| {
+            let mut error = UpdateError::usage(
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+                message,
+            );
+            error.hint =
+                "Only Bryan adds agent requests; leave the tag out.".to_owned();
+            error
+        })
 }
 
 fn check_expect(envelope: &Envelope, current: &str) -> Result<(), UpdateError> {
@@ -711,6 +731,38 @@ mod tests {
 
     fn day() -> NoteSubject {
         NoteSubject::Day(NaiveDate::from_ymd_opt(2026, 11, 19).unwrap())
+    }
+
+    #[test]
+    fn agent_refusal_reads_the_body_and_never_the_owned_fields() {
+        use std::ffi::OsStr;
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .unwrap();
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+            ("HOSTNAME", Some(OsStr::new("apollo"))),
+        ]);
+        // Were a field ever to reach the body, an added tag refuses.
+        let error = refuse_agent_requests(
+            "---\nintentions: [Plan]\n---\nbody\n",
+            "---\nintentions: [Plan]\n---\nbody\n- [ ] #task Fix #agent\n",
+        )
+        .expect_err("agent refuses a body tag");
+        assert_eq!(error.code, "agent_request_refused");
+        assert_eq!(
+            error.message,
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(error.exit_code, 2);
+        // Owned frontmatter fields are never requests.
+        refuse_agent_requests(
+            "---\nintentions: [Plan]\n---\nbody\n",
+            "---\nintentions: [Ship the #agent loop]\n---\nbody\n",
+        )
+        .expect("frontmatter text passes");
     }
 
     #[test]

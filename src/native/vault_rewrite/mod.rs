@@ -50,7 +50,8 @@ const LOCK_WAIT: Duration = Duration::from_secs(3);
 /// (`vault_mismatch`, `lock_busy`, `not_a_worktree`, `sync_failed`, `stale_note`,
 /// `dirty_paths`, `verify_failed`, plus `recovery_pending` for an
 /// interrupted rewrite recovery could not roll back, plus `io` for the Git
-/// status read).
+/// status read, plus `agent_request_refused` when an agent's rewrite would
+/// add an `#agent` family tag).
 /// `kind` is an additive machine-readable failure kind (`"network"` when
 /// the vault remote was unreachable); `None` preserves the old untyped
 /// shape.
@@ -321,6 +322,7 @@ pub(crate) fn run<C>(
             })?;
         }
     }
+    refuse_agent_requests(&ready.files)?;
     let touched_relative: BTreeSet<PathBuf> = ready
         .files
         .iter()
@@ -583,6 +585,36 @@ const CRASH_INJECTED_CODE: &str = "crash_injected";
 
 /// Build the crash intent for one transaction: every path with its action
 /// and live before/after bytes, plus the recorded base HEAD.
+/// Agents cannot request agents: refuse, before any snapshot, intent, or
+/// write, a rewrite whose Markdown files add an `#agent` family tag while
+/// `agent.name_env` names an agent. A trash entry writes nothing, so it
+/// counts as removing its file; a rename that only moves a tagged task adds
+/// nothing.
+fn refuse_agent_requests(files: &[FileRewrite]) -> Result<(), TxnFailure> {
+    use crate::native::agent_tags;
+    agent_tags::refuse_added_for_agent(
+        files
+            .iter()
+            .filter(|file| agent_tags::is_markdown_path(Path::new(&file.path)))
+            .map(|file| {
+                let before = file.before_contents.as_deref().unwrap_or("");
+                let after = if file.trash {
+                    ""
+                } else {
+                    file.after_contents.as_str()
+                };
+                (before, after)
+            }),
+    )
+    .map_err(|message| {
+        TxnFailure::new(
+            agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+            None::<String>,
+        )
+    })
+}
+
 fn persist_txn_intent<C>(
     vault: &Path,
     ready: &ReadyPlan<C>,
@@ -1463,6 +1495,99 @@ mod tests {
         assert!(outcome.post_sync_warning.is_none());
         assert!(outcome.dirty_warning.is_none());
         assert!(committed.get(), "on_committed ran");
+    }
+
+    fn rewrite_plan(files: Vec<FileRewrite>) -> ReadyPlan<()> {
+        ReadyPlan {
+            files,
+            subject: "test: rewrite".to_string(),
+            post_write: Box::new(|| Ok(Vec::new())),
+            verify: Box::new(|| Ok(())),
+            on_committed: Box::new(|| {}),
+            context: (),
+        }
+    }
+
+    #[test]
+    fn agent_rewrites_that_add_request_tags_refuse_before_any_write() {
+        let (temp, vault, _guard) = scratch_vault("txn-agent");
+        let config = temp.path().join("agent-config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .expect("config");
+        let agent = |name: Option<&'static str>| {
+            TestEnvGuard::set(&[
+                ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+                ("BOB_TEST_AGENT_NAME", name.map(OsStr::new)),
+                ("HOSTNAME", Some(OsStr::new("apollo"))),
+            ])
+        };
+        let child_env = ob::ChildEnv::new();
+        let tagged = "- [ ] #task Fix #agent_research ^fix\n";
+        {
+            let _env = agent(Some("worker.7"));
+            // An added family tag refuses before the intent, write, or
+            // commit, with the teaching message.
+            let failure =
+                run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                    Ok(rewrite_plan(one_file_plan("hello\n", tagged)))
+                })
+                .expect_err("agent refuses");
+            assert_eq!(failure.code, "agent_request_refused");
+            assert_eq!(
+                failure.message,
+                "agents cannot request agents — ask Bryan to add `#agent_research`"
+            );
+            assert_eq!(
+                fs::read_to_string(vault.join("note.md")).unwrap(),
+                "hello\n"
+            );
+            assert_eq!(commit_count(&vault), 1);
+            assert!(!has_pending(&vault).unwrap_or(true));
+
+            // An unrelated rewrite still commits for an agent.
+            run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                Ok(rewrite_plan(one_file_plan("hello\n", "hello world\n")))
+            })
+            .expect("unrelated rewrite commits");
+            assert_eq!(commit_count(&vault), 2);
+        }
+        // Bryan's own rewrite adds the tag.
+        {
+            let _env = agent(None);
+            run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                Ok(rewrite_plan(one_file_plan("hello world\n", tagged)))
+            })
+            .expect("human rewrite commits");
+        }
+        let _env = agent(Some("worker.7"));
+        // Moving the tagged task into a created note, then trashing the
+        // old one, adds nothing; neither does removing the tag.
+        run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+            Ok(rewrite_plan(vec![
+                FileRewrite {
+                    path: "moved.md".to_string(),
+                    before_contents: None,
+                    after_contents: tagged.to_string(),
+                    trash: false,
+                },
+                FileRewrite {
+                    path: "note.md".to_string(),
+                    before_contents: Some(tagged.to_string()),
+                    after_contents: String::new(),
+                    trash: true,
+                },
+            ]))
+        })
+        .expect("move commits");
+        run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+            Ok(rewrite_plan(vec![FileRewrite {
+                path: "moved.md".to_string(),
+                before_contents: Some(tagged.to_string()),
+                after_contents: "- [ ] #task Fix ^fix\n".to_string(),
+                trash: false,
+            }]))
+        })
+        .expect("tag removal commits");
     }
 
     #[test]

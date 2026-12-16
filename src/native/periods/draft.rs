@@ -71,6 +71,17 @@ impl DraftError {
         }
     }
 
+    fn agent_request_refused(message: String) -> Self {
+        Self {
+            code: crate::native::agent_tags::AGENT_REQUEST_REFUSED.to_string(),
+            message,
+            hint: "Draft the Review without the tag; only Bryan adds agent requests."
+                .to_string(),
+            exit_code: 2,
+            extra: None,
+        }
+    }
+
     fn failed(code: &str, message: String, exit_code: i32) -> Self {
         Self {
             code: code.to_string(),
@@ -382,6 +393,17 @@ fn execute(matches: &clap::ArgMatches) -> Result<DraftReport, DraftError> {
                 "the Review of {canonical_id} already has content: a summary-only draft needs an explicit redo, with -F"
             ),
         ));
+    }
+    // Agents cannot request agents: a period Review body is Markdown, so a
+    // draft whose new Review adds an `#agent` family tag refuses while
+    // `agent.name_env` names an agent, dry runs included. The summary and
+    // the stamps are frontmatter, which never carries a request.
+    if matches!(subject, NoteSubject::Period(_)) {
+        crate::native::agent_tags::refuse_added_for_agent([(
+            fields.review_body.as_str(),
+            draft.review.as_str(),
+        )])
+        .map_err(DraftError::agent_request_refused)?;
     }
     let today_text = today.format("%Y-%m-%d").to_string();
     let summary_digest = intentions::digest(&draft.summary);

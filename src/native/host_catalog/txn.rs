@@ -955,6 +955,64 @@ fn rollback_appends(appends: &[AppliedAppend]) -> Vec<String> {
     left
 }
 
+/// Agents cannot request agents: refuse, before the first write, a plan
+/// whose Markdown files, appends, and removals together add an `#agent`
+/// family tag while `agent.name_env` names an agent. Summing the whole plan
+/// lets a host-catalog move carry a tagged task between notes.
+fn refuse_agent_requests(
+    files: &[StagedTextFile],
+    appends: &[PlannedAppend],
+    removals: &[PlannedRemoval],
+) -> Result<(), TxnFailure> {
+    use crate::native::agent_tags;
+    let text = |bytes: Option<&[u8]>| {
+        bytes
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default()
+    };
+    let mut writes: Vec<(String, String)> = Vec::new();
+    for append in appends {
+        if append.suffix.is_empty()
+            || !agent_tags::is_markdown_path(&append.target)
+        {
+            continue;
+        }
+        let before = append.original_target.as_deref();
+        writes.push((
+            text(before),
+            text(Some(&append_postimage(before, &append.suffix))),
+        ));
+    }
+    for removal in removals {
+        if agent_tags::is_markdown_path(&removal.target) {
+            writes.push((text(Some(&removal.original)), String::new()));
+        }
+    }
+    agent_tags::refuse_added_for_agent(
+        files
+            .iter()
+            .filter(|staged| agent_tags::is_markdown_path(&staged.target))
+            .map(|staged| {
+                (
+                    staged.original_target.as_str(),
+                    staged.updated_target.as_str(),
+                )
+            })
+            .chain(
+                writes
+                    .iter()
+                    .map(|(before, after)| (before.as_str(), after.as_str())),
+            ),
+    )
+    .map_err(|message| {
+        TxnFailure::new(
+            agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+            None::<String>,
+        )
+    })
+}
+
 /// Install, verify, and commit one plan. No lock, no vault-sync cycles.
 pub(crate) fn apply_and_commit<T>(
     vault: &Path,
@@ -977,6 +1035,7 @@ pub(crate) fn apply_and_commit<T>(
     {
         return Ok((None, context));
     }
+    refuse_agent_requests(&files, &appends, &removals)?;
     let mut relatives: Vec<PathBuf> = files
         .iter()
         .map(|staged| relative_of(vault, &staged.target))
@@ -1395,6 +1454,146 @@ mod tests {
 
     fn head(vault: &Path) -> String {
         git(vault, &["rev-parse", "HEAD"])
+    }
+
+    fn agent_env(
+        config: &Path,
+        name: Option<&'static str>,
+    ) -> crate::native::env::TestEnvGuard {
+        use std::ffi::OsStr;
+        crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", name.map(OsStr::new)),
+            ("HOSTNAME", Some(OsStr::new("apollo"))),
+        ])
+    }
+
+    #[test]
+    fn agent_plans_that_add_request_tags_refuse_before_any_write() {
+        let (temp, vault) = scratch();
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .unwrap();
+        let tagged = "- [ ] #task Fix #agent ^fix\n";
+        let base = head(&vault);
+        {
+            let _env = agent_env(&config, Some("worker.7"));
+            // A host rewrite that adds a family tag refuses with the
+            // teaching message before any file or commit lands.
+            let error = apply_and_commit(
+                &vault,
+                &Vec::new(),
+                plan(
+                    &vault,
+                    staged(&vault, "host\n", tagged),
+                    deps("ancestor\n"),
+                ),
+            )
+            .expect_err("agent refuses");
+            assert_eq!(error.code, "agent_request_refused");
+            assert_eq!(
+                error.message,
+                "agents cannot request agents — ask Bryan to add `#agent`"
+            );
+            assert_eq!(
+                fs::read_to_string(vault.join("host.md")).unwrap(),
+                "host\n"
+            );
+            assert!(!vault.join("new_note.md").exists());
+            assert_eq!(head(&vault), base);
+
+            // An append into a Markdown journal counts too.
+            let mut appended = plan(&vault, Vec::new(), deps("ancestor\n"));
+            appended.appends.push(PlannedAppend {
+                target: vault.join("host.md"),
+                original_target: Some(b"host\n".to_vec()),
+                suffix: b"- [ ] #task Logged #agent_plan\n".to_vec(),
+            });
+            let error = apply_and_commit(&vault, &Vec::new(), appended)
+                .expect_err("agent append refuses");
+            assert_eq!(error.code, "agent_request_refused");
+            assert_eq!(
+                fs::read_to_string(vault.join("host.md")).unwrap(),
+                "host\n"
+            );
+
+            // An unrelated write still lands for an agent.
+            let (commit, ()) = apply_and_commit(
+                &vault,
+                &Vec::new(),
+                plan(
+                    &vault,
+                    staged(&vault, "host\n", "host+\n"),
+                    deps("ancestor\n"),
+                ),
+            )
+            .expect("unrelated write applies");
+            assert!(commit.is_some());
+        }
+        // Bryan's own run adds the tag.
+        let _env = agent_env(&config, None);
+        let files = vec![StagedTextFile {
+            target: vault.join("host.md"),
+            target_existed: true,
+            original_target: "host+\n".to_string(),
+            updated_target: tagged.to_string(),
+        }];
+        apply_and_commit(
+            &vault,
+            &Vec::new(),
+            plan(&vault, files, deps("ancestor\n")),
+        )
+        .expect("human applies");
+        assert_eq!(fs::read_to_string(vault.join("host.md")).unwrap(), tagged);
+    }
+
+    #[test]
+    fn agents_may_remove_or_move_request_tags() {
+        let (temp, vault) = scratch();
+        let config = temp.path().join("config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .unwrap();
+        let tagged = "- [ ] #task Fix #agent ^fix\n";
+        fs::write(vault.join("host.md"), tagged).unwrap();
+        git(&vault, &["commit", "-qam", "tag"]);
+        let _env = agent_env(&config, Some("worker.7"));
+        // Moving the tagged task into a created note adds nothing.
+        let moved = vec![
+            StagedTextFile {
+                target: vault.join("host.md"),
+                target_existed: true,
+                original_target: tagged.to_string(),
+                updated_target: String::new(),
+            },
+            StagedTextFile {
+                target: vault.join("new_note.md"),
+                target_existed: false,
+                original_target: String::new(),
+                updated_target: tagged.to_string(),
+            },
+        ];
+        apply_and_commit(
+            &vault,
+            &Vec::new(),
+            plan(&vault, moved, deps("ancestor\n")),
+        )
+        .expect("move applies");
+        // Removing the tag applies.
+        let removed = vec![StagedTextFile {
+            target: vault.join("new_note.md"),
+            target_existed: true,
+            original_target: tagged.to_string(),
+            updated_target: "- [ ] #task Fix ^fix\n".to_string(),
+        }];
+        apply_and_commit(
+            &vault,
+            &Vec::new(),
+            plan(&vault, removed, deps("ancestor\n")),
+        )
+        .expect("removal applies");
+        assert!(!fs::read_to_string(vault.join("new_note.md"))
+            .unwrap()
+            .contains("#agent"));
     }
 
     #[test]

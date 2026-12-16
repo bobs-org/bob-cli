@@ -385,3 +385,46 @@ fn show_accepts_daily_subjects_and_returns_all_three_fields_and_state() {
     assert!(stdout(&human).contains("2026/20261118.md"));
     assert!(stdout(&human).contains("Review state  reflected"));
 }
+
+/// Agents cannot request agents, but intentions, summary, and reflection
+/// are frontmatter, never tasks: an agent's update whose text mentions a
+/// family tag is not a request and still lands.
+#[test]
+fn agent_updates_land_because_owned_fields_never_carry_requests() {
+    let vault = vault("agent-fields");
+    write_day(
+        vault.path(),
+        "---\nintentions: [old]\n---\n- [ ] #task Body ^body\n",
+    );
+    let config = vault.path().join("agent-config.yml");
+    fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+        .unwrap();
+    let input = vault.path().join("agent-envelope.json");
+    fs::write(
+        &input,
+        json!({
+            "schema_version": 1,
+            "expect": current_fingerprint(vault.path()),
+            "ops": [{"op": "intentions.set", "values": ["Ship the #agent loop"]}],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let output = bob_command()
+        .args(["periods", "update", "yesterday", "-i"])
+        .arg(&input)
+        .args(["-f", "json"])
+        .env("BOB_DIR", vault.path())
+        .env("BOB_NOW", NOW)
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.path().join("vault.lock"))
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_TEST_AGENT_NAME", "worker.7")
+        .env("HOSTNAME", "apollo")
+        .env("NO_COLOR", "1")
+        .output()
+        .expect("run bob periods update");
+    assert_success(&output);
+    let after = fs::read_to_string(day_path(vault.path())).unwrap();
+    assert!(after.contains("Ship the #agent loop"), "{after}");
+    assert!(after.ends_with("- [ ] #task Body ^body\n"), "{after}");
+}

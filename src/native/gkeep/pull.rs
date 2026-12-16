@@ -389,6 +389,14 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             .unwrap_or_else(|| "\t".to_string());
         pictures.preview(&bob_dir, &plan);
         let writes = build_writes(&plan, &clips, &pictures, &indent);
+        let joined = writes
+            .iter()
+            .map(|item| item.markdown.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Err(error) = refuse_agent_requests("", &joined) {
+            return ui::report_error("pull", &error, format_name);
+        }
         return print_dry_run(
             args, &config, &plan, &writes, &clips, &pictures, &styler,
         );
@@ -721,6 +729,11 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
             capture::insert_task_line(&target_contents, &joined);
         (settle_target(inserted), placement)
     };
+    // Refuse before the prepared record or any vault byte lands.
+    if let Err(error) = refuse_agent_requests(&target_contents, &first_contents)
+    {
+        return ui::report_error("pull", &error, format_name);
+    }
     let mut prepared = build_prepared_transaction(
         &writes,
         &target_rel,
@@ -850,6 +863,9 @@ pub(crate) fn run(args: &PullArgs) -> i32 {
         let (replanned_inserted, _) =
             capture::insert_task_line(&fresh, &fresh_joined);
         let replanned = settle_target(replanned_inserted);
+        if let Err(error) = refuse_agent_requests(&fresh, &replanned) {
+            return ui::report_error("pull", &error, format_name);
+        }
         // Update the prepared record to the fresh input/output before the
         // second rename attempt, keeping the original transaction id so
         // recovery sees one batch, not two. An aborted CAS never leaves a
@@ -2747,6 +2763,22 @@ fn append_journal(
     if let Err(error) = Journal::append(&path, &records) {
         ui::warn(&format!("append the gkeep journal: {error}"));
     }
+}
+
+/// Agents cannot request agents: a pull whose imported Keep text would add
+/// an `#agent` family tag to the target note refuses while `agent.name_env`
+/// names an agent, dry runs included. The notes stay in Keep for Bryan.
+fn refuse_agent_requests(before: &str, after: &str) -> Result<(), GkeepError> {
+    crate::native::agent_tags::refuse_added_for_agent([(before, after)])
+        .map_err(|message| {
+            GkeepError::setup(
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+                message,
+            )
+            .with_hint(
+                "only Bryan adds agent requests; run `bob gkeep pull` yourself",
+            )
+        })
 }
 
 fn print_dry_run(

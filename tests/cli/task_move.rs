@@ -1143,3 +1143,85 @@ fn restore_reopen_strips_the_close_minute_end_to_end() {
         Vec::<serde_json::Value>::new()
     );
 }
+
+/// Agents cannot request agents: `bob task restore -r` of a closed task that
+/// carries an `#agent` family tag refuses under an agent signature, dry runs
+/// included, even though the tag count does not change. Restoring it closed,
+/// or reopening an untagged task, stays allowed.
+#[test]
+fn restore_reopen_of_a_tagged_task_refuses_for_an_agent() {
+    let temp = TempDir::new("bob-task-restore-agent-tag");
+    let vault = temp.path().join("vault");
+    write_file(
+        &vault.join("work.md"),
+        "---\ntype: [[area]]\ndone_tasks: \"[[done/work_done]]\"\n---\n## Tasks\n",
+    );
+    let archive = concat!(
+        "---\nparent: \"[[work]]\"\ntype: \"[[done]]\"\n---\n\n",
+        "- [x] #task Fix the build #agent [completion:: 2026-12-14] ^a\n",
+        "- [x] #task Plain chore [completion:: 2026-12-14] ^p\n",
+    );
+    write_file(&vault.join("done/work_done.md"), archive);
+    write_blocked_tasks_settings(&vault);
+    let config = temp.path().join("config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    let restore = |args: &[&str], agent: Option<&str>| {
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).expect("create isolated home");
+        let mut command = bob_command();
+        command
+            .args(["task", "restore", "-f", "json", "done/work_done"])
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("HOSTNAME", "apollo")
+            .env("HOME", home)
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("BOB_NOW", "2026-12-15 08:00:00")
+            .env("NO_COLOR", "1");
+        match agent {
+            Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
+            None => command.env_remove("BOB_TEST_AGENT_NAME"),
+        };
+        command.output().expect("run bob task restore")
+    };
+
+    for args in [&["-n", "-r", "-b", "a"][..], &["-r", "-b", "a"][..]] {
+        let output = restore(args, Some("worker.7"));
+        assert!(!output.status.success(), "{}", format_output(&output));
+        let text = stdout(&output);
+        assert!(text.contains("\"agent_request_refused\""), "{text}");
+        assert!(
+            text.contains(
+                "agents cannot request agents — ask Bryan to add `#agent`"
+            ),
+            "{text}"
+        );
+        assert_eq!(
+            fs::read_to_string(vault.join("done/work_done.md")).unwrap(),
+            archive,
+            "a refused restore writes nothing"
+        );
+    }
+
+    // Reopening an untagged task, and restoring the tagged one closed,
+    // stay allowed for an agent.
+    assert_success(&restore(&["-r", "-b", "p"], Some("worker.7")));
+    assert_success(&restore(&["-b", "a"], Some("worker.7")));
+    let work = fs::read_to_string(vault.join("work.md")).expect("read work");
+    assert!(work.contains("- [ ] #task Plain chore ^p\n"), "{work}");
+    assert!(
+        work.contains(
+            "- [x] #task Fix the build #agent [completion:: 2026-12-14] ^a\n"
+        ),
+        "{work}"
+    );
+}

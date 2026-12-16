@@ -544,3 +544,67 @@ fn check_duplicate_and_later_section_rows_offer_no_destructive_fix() {
         "later-section rows get hand-edit guidance: {later}"
     );
 }
+
+/// Agents cannot request agents: a Gap Note that adds an `#agent` family
+/// tag refuses under an agent signature, dry runs included; Bryan's note
+/// lands, and an agent may still clear it or write an untagged note.
+#[test]
+fn note_refuses_agent_request_tags_for_an_agent() {
+    let vault = vault();
+    write_file(
+        &vault.path().join("bob-config.yml"),
+        "timezone: America/New_York\nagent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+    );
+    let date = "2026-12-01";
+    write_day(
+        vault.path(),
+        date,
+        "## Pomodoros\n\n- [x] (**0800-0900** [t:: 60m]) — MEET\n- [x] (**1100-1200** [t:: 60m]) — BUILD\n",
+    );
+    let path = vault.path().join("2026/20261201.md");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let note = |args: &[&str], agent: Option<&str>| {
+        let mut command = bob_command();
+        command
+            .args(["gaps", "note", "-D", date, "-a", "0930", "-f", "json"])
+            .args(args)
+            .env("BOB_DIR", vault.path())
+            .env("BOB_NOW", NOW)
+            .env("BOB_CONFIG_FILE", vault.path().join("bob-config.yml"))
+            .env("HOSTNAME", "apollo")
+            .env("NO_COLOR", "1");
+        match agent {
+            Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
+            None => command.env_remove("BOB_TEST_AGENT_NAME"),
+        };
+        command.output().expect("run bob gaps note")
+    };
+
+    for args in [
+        &["-d", "--", "fix the build #agent"][..],
+        &["--", "fix the build #agent"][..],
+    ] {
+        let output = note(args, Some("worker.7"));
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let report = parse_json(&output);
+        assert_eq!(report["error"]["code"], "agent_request_refused");
+        assert_eq!(
+            report["error"]["message"],
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    // Bryan's own note carries the tag.
+    assert_success(&note(&["--", "fix the build #agent"], None));
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("- **0930** fix the build #agent"));
+    // An agent may clear it (a removal) and write an untagged note.
+    assert_success(&note(&["-c"], Some("worker.7")));
+    assert!(!std::fs::read_to_string(&path).unwrap().contains("#agent"));
+    assert_success(&note(&["--", "lunch"], Some("worker.7")));
+    assert!(std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("- **0930** lunch"));
+}

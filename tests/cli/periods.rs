@@ -4311,3 +4311,61 @@ fn brief_heavy_day_stays_in_budget_without_private_titles() {
         "budget includes instructions"
     );
 }
+
+/// Agents cannot request agents: a period draft whose Review body adds an
+/// `#agent` family tag refuses under an agent signature, dry runs included,
+/// and writes nothing; an untagged draft still lands for an agent.
+#[test]
+fn draft_refuses_agent_request_tags_in_the_review_for_an_agent() {
+    let vault = vault_dir("draft-agent-request");
+    write_reviews_fixture(vault.path());
+    let config = vault.path().join("agent-config.yml");
+    fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+        .unwrap();
+    let agent_draft = |input: &std::path::Path, extra: &[&str]| {
+        bob_command()
+            .args(["periods", "draft", "2026-W44", "-i"])
+            .arg(input)
+            .args(["-f", "json"])
+            .args(extra)
+            .arg("-b")
+            .arg(vault.path())
+            .env("BOB_DIR", vault.path())
+            .env("BOB_NOW", REVIEWS_NOW)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_TEST_AGENT_NAME", "worker.7")
+            .env("HOSTNAME", "apollo")
+            .env("NO_COLOR", "1")
+            .output()
+            .expect("run bob periods draft")
+    };
+    let note = vault.path().join("2026/2026-W44.md");
+    let before = fs::read_to_string(&note).expect("week note");
+    let tagged = write_review(
+        vault.path(),
+        "tagged.md",
+        "**Summary:** Shipped the widget slice.\n\n- [ ] #task Follow up on the widget #agent_plan\n",
+    );
+    for extra in [&["-n"][..], &[][..]] {
+        let output = agent_draft(&tagged, extra);
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let body: serde_json::Value =
+            serde_json::from_str(&stdout(&output)).expect("error JSON");
+        assert_eq!(body["error"]["code"], "agent_request_refused");
+        assert_eq!(
+            body["error"]["message"],
+            "agents cannot request agents — ask Bryan to add `#agent_plan`"
+        );
+        assert_eq!(fs::read_to_string(&note).unwrap(), before);
+    }
+
+    let plain = write_review(
+        vault.path(),
+        "plain.md",
+        "**Summary:** Shipped the widget slice.\n\n- Follow up on the widget\n",
+    );
+    assert_success(&agent_draft(&plain, &[]));
+    assert!(fs::read_to_string(&note)
+        .unwrap()
+        .contains("## Review\n\n- Follow up on the widget\n"));
+}

@@ -440,7 +440,11 @@ With `-r/--reopen` the restored root returns open (`[ ]`) with its
 `[completion::]`/`[cancelled::]` field and any `[closed_at::]` minute
 ([Task instants](task-instants.md)) removed. Without it the task returns
 closed. Reopen never auto-links today's Pomodoros; reconcile derives Blocked
-from the task's own dependencies and schedule afterwards.
+from the task's own dependencies and schedule afterwards. While the agent
+signature resolves, reopening a task that carries `#agent`, `#agent_plan`, or
+`#agent_research` refuses with `agent_request_refused` (dry runs too): it
+would turn the tag back into a live request. Restoring it closed stays
+allowed.
 
 Restore refuses recurring occurrences (`restore_recurring_task`), merged-task
 tombstones (`restore_merge_tombstone`), and `^prj` lines (`move_project_task`).

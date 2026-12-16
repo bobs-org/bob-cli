@@ -1643,6 +1643,17 @@ fn commit_note(
     after: &str,
     dry_run: bool,
 ) -> Result<(), GapError> {
+    // Agents cannot request agents: a Gap Note (or a sync rewrite) that
+    // adds an `#agent` family tag refuses while `agent.name_env` names an
+    // agent. Dry runs refuse too, so a preview never shows a write the
+    // commit would refuse.
+    crate::native::agent_tags::refuse_added_for_agent([(before, after)])
+        .map_err(|message| {
+            GapError::new(
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+                message,
+            )
+        })?;
     if dry_run || before == after {
         return Ok(());
     }

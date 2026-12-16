@@ -567,6 +567,7 @@ fn sync_day(
         Some(&mut *resolver),
     );
     apply_empty_gap_bullets(&mut plan, &contents, day, now.date(), now);
+    refuse_agent_requests(&contents, &plan.contents)?;
 
     if args.dry_run {
         let diff = unified_diff(&contents, &plan.contents, &display_path);
@@ -658,6 +659,7 @@ fn sync_day(
             // is already byte-identical, so write nothing to it.
             break;
         }
+        refuse_agent_requests(&current, &plan.contents)?;
         let staged = StagedTextFile {
             target: note_path.clone(),
             target_existed: true,
@@ -842,6 +844,21 @@ fn sync_day(
 
 /// Apply a just-saved private note through the same sync planner used by
 /// `bob gcal sync`, without printing a second command report.
+/// Agents cannot request agents: an event title or note that would add an
+/// `#agent` family tag to the daily note refuses the day while
+/// `agent.name_env` names an agent, dry runs included. `gcal note` writes
+/// through the same day sync, so it inherits the refusal.
+fn refuse_agent_requests(before: &str, after: &str) -> Result<(), GcalError> {
+    crate::native::agent_tags::refuse_added_for_agent([(before, after)])
+        .map_err(|message| {
+            GcalError::setup(
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+                message,
+            )
+            .with_hint("only Bryan adds agent requests; rename the event or run the sync yourself")
+        })
+}
+
 pub(super) fn apply_note_day(
     vault: &std::path::Path,
     day: NaiveDate,
@@ -3032,6 +3049,47 @@ pub(super) fn human_time(time: &str) -> String {
         )
     } else {
         time.to_string()
+    }
+}
+
+#[cfg(test)]
+mod agent_request_tests {
+    use super::*;
+    use std::ffi::OsStr;
+
+    #[test]
+    fn day_writes_that_add_a_live_family_tag_refuse_for_an_agent() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = temp.path().join("config.yml");
+        std::fs::write(
+            &config,
+            "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+        )
+        .unwrap();
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+        ]);
+        let before = "## Events\n- [x] #task **0800-0900** Fix #agent ^fix\n";
+        // Reopening a closed tagged Event Task turns the tag live again.
+        let error = refuse_agent_requests(
+            before,
+            "## Events\n- [ ] #task **0800-0900** Fix #agent ^fix\n",
+        )
+        .expect_err("agent refuses");
+        assert_eq!(error.kind(), "agent_request_refused");
+        assert_eq!(
+            error.message(),
+            "agents cannot request agents — ask Bryan to add `#agent`"
+        );
+        assert_eq!(error.exit_code(), 2);
+        // Escaped title text, a close, or a removal adds nothing.
+        refuse_agent_requests(
+            "",
+            "- [ ] #task **0800-0900** Fix \\#agent ^fix\n",
+        )
+        .expect("escaped tag passes");
+        refuse_agent_requests(before, "## Events\n").expect("removal passes");
     }
 }
 

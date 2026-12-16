@@ -6654,3 +6654,39 @@ fn unchanged_today_does_not_write_because_of_bullets() {
         "an in-sync day never writes because of bullets"
     );
 }
+
+/// Agents cannot request agents: gcal escapes every `#` in a title, so an
+/// event named with a family tag lands as inert `\#agent` text under an
+/// agent signature and never becomes a request. (The sync's own refusal
+/// for a write that would add a live tag is unit-tested in `gcal::sync`.)
+#[test]
+fn agent_syncs_write_escaped_titles_that_never_become_requests() {
+    let env = GcalEnv::new("bob-cli-gcal-sync-agent-tag");
+    prepare(&env);
+    env.write_config(
+        "timezone: America/New_York\ngcal:\n  account: you@example.com\n  writer: test-host\n  colors:\n    tomato: job\nagent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+    );
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(
+        &json!({
+            "events": [simple_event(
+                "agent-meeting",
+                "Fix the build #agent",
+                "2026-10-30T08:00:00-04:00",
+                "2026-10-30T09:00:00-04:00",
+            )]
+        })
+        .to_string(),
+    );
+    let mut command = env.command();
+    command.env("BOB_TEST_AGENT_NAME", "worker.7");
+    let output = fake
+        .install(&mut command)
+        .args(["gcal", "sync", "-f", "json"])
+        .output()
+        .expect("run sync");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let note = today_note(&env);
+    assert!(note.contains("Fix the build \\#agent"), "{note}");
+    assert!(!note.contains(" #agent"), "{note}");
+}

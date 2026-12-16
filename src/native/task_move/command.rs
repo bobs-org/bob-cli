@@ -12,6 +12,7 @@ use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command as ClapCommand};
 use serde_json::{json, Value};
 
 use crate::native::{
+    agent_tags::AGENT_REQUEST_REFUSED,
     capture_pomodoros::{self},
     collect_done::link_repair_markdown_files,
     config::{self},
@@ -23,9 +24,9 @@ use crate::native::{
     style::Styler,
     task_command_shell::{self, TaskCommandShell},
     task_status_hooks_write::{
-        apply_plan, capture_required, planned_write, ApplyOutcome,
-        ApplySession, CaptureError, InputKind, InputSnapshot, ReasonCode,
-        WritePlan,
+        apply_plan, capture_required, planned_write, refuse_agent_requests,
+        ApplyOutcome, ApplySession, CaptureError, InputKind, InputSnapshot,
+        ReasonCode, WritePlan,
     },
     task_theme::parse_task_theme,
     vault_links::NoteIndex,
@@ -452,6 +453,9 @@ pub(crate) fn execute(report: &mut Report, request: &MoveRequest) -> i32 {
                         );
                     }
                 }
+                if report.error.is_none() {
+                    refuse_agent_requests_in_preview(report, &scan, &plan);
+                }
             }
             Err((code, error)) => report.fail("plan", &code, error, None),
         }
@@ -551,6 +555,9 @@ fn execute_many(report: &mut Report, dest_raw: &str, tasks: &[String]) -> i32 {
                             None,
                         );
                     }
+                }
+                if report.error.is_none() {
+                    refuse_agent_requests_in_preview(report, &scan, &plan);
                 }
             }
             Err((code, error)) => report.fail("plan", &code, error, None),
@@ -875,6 +882,15 @@ fn plan_and_apply_many(
                     report.recovery_directory =
                         Some(recovery.display().to_string());
                 }
+                if error.reason == ReasonCode::AgentRequestRefused {
+                    report.fail(
+                        "apply",
+                        AGENT_REQUEST_REFUSED,
+                        error.message,
+                        None,
+                    );
+                    return None;
+                }
                 if error.applied_files.is_empty() {
                     report.fail("apply", "guarded_write_failed", error.message, Some("no move files were written; resolve the reported condition and retry"));
                     return None;
@@ -918,6 +934,22 @@ fn finish_after_writes(
         1
     } else {
         0
+    }
+}
+
+/// Agents cannot request agents: run the guarded apply's refusal over the
+/// dry-run plan, so a preview of a move or `task restore --reopen` never
+/// shows a write the live run would refuse.
+fn refuse_agent_requests_in_preview(
+    report: &mut Report,
+    scan: &Scan,
+    plan: &MovePlan,
+) {
+    let Ok(write_plan) = build_write_plan(report, scan, plan) else {
+        return;
+    };
+    if let Err(error) = refuse_agent_requests(&write_plan) {
+        report.fail("plan", AGENT_REQUEST_REFUSED, error.message, None);
     }
 }
 
@@ -1107,6 +1139,15 @@ fn plan_and_apply_with_hooks(
                 if let Some(recovery) = &error.recovery_directory {
                     report.recovery_directory =
                         Some(recovery.display().to_string());
+                }
+                if error.reason == ReasonCode::AgentRequestRefused {
+                    report.fail(
+                        "apply",
+                        AGENT_REQUEST_REFUSED,
+                        error.message,
+                        None,
+                    );
+                    return None;
                 }
                 if error.applied_files.is_empty() {
                     report.fail("apply", "guarded_write_failed", error.message, Some("no move files were written; resolve the reported condition and retry"));
