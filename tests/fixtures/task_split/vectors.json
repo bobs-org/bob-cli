@@ -3613,6 +3613,184 @@
         },
         "notice": "✂ Split 1 note into tasks · ◯ Ping Alice about the cutover window"
       }
+    },
+    {
+      "id": "SP75",
+      "title": "a carried requirement's [>] stub keeps its birth minute and its moved descendants keep theirs",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created_at:: 2026-12-01T09:00] [created:: 2026-12-01] ^export\n  - [ ] Handles supported inputs\n  - [ ] Handles Windows files [created_at:: 2026-12-15T12:24]\n    - [ ] Preserves CRLF [created_at:: 2026-12-15T12:30]\n    - [ ] Handles BOMs\n  - [ ] Benchmarks within 5% of v1\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-12-16",
+        "now": "2026-12-16T08:05",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created_at:: 2026-12-01T09:00] [created:: 2026-12-01] ^export\n  - [ ] Handles supported inputs\n  - [>] [[#^handles-windows|Handles Windows files]] [created_at:: 2026-12-15T12:24]\n  - [ ] Benchmarks within 5% of v1\n- [ ] #task Handles Windows files [created_at:: 2026-12-16T08:05] [created:: 2026-12-16] ^handles-windows\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n  - [ ] Preserves CRLF [created_at:: 2026-12-15T12:30]\n  - [ ] Handles BOMs\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "handles-windows",
+            "title": "Handles Windows files",
+            "anchor_reused": false,
+            "child_lines": 2,
+            "req_depth": 1,
+            "moves": [
+              {
+                "from": 4,
+                "to": 7
+              },
+              {
+                "from": 5,
+                "to": 8
+              }
+            ]
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [>] [[#^handles-windows|Handles Windows files]] [created_at:: 2026-12-15T12:24]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 5
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Handles Windows files",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP76",
+      "title": "a nested carried requirement's stub keeps its birth minute while its anchor becomes the task's ID",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n    - [ ] Handles empty input [created_at:: 2026-12-15T12:24] ^empty\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 3
+        },
+        "today": "2026-12-16",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Handles supported inputs\n    - [>] [[#^empty|Handles empty input]] [created_at:: 2026-12-15T12:24]\n- [ ] #task Handles empty input [created:: 2026-12-16] ^empty\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "empty",
+            "title": "Handles empty input",
+            "anchor_reused": true,
+            "child_lines": 0,
+            "req_depth": 2,
+            "moves": []
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 3,
+            "text": "- [>] [[#^empty|Handles empty input]] [created_at:: 2026-12-15T12:24]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 4
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Handles empty input",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
+    },
+    {
+      "id": "SP77",
+      "title": "an invalid requirement birth minute stays off both the stub and the new task",
+      "input": {
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [ ] Docs cover every flag [created_at:: 2026-12-15 12:24]\n"
+        },
+        "owner": {
+          "line": 1,
+          "path": "db.md"
+        },
+        "selection": {
+          "kind": "cursor",
+          "line": 2
+        },
+        "today": "2026-12-16",
+        "settings": {
+          "inbox_route": "inbox.md",
+          "linked_from_lines": true,
+          "linked_from_mentions": true
+        }
+      },
+      "expect": {
+        "ok": true,
+        "files": {
+          "db.md": "- [ ] #task Ship the exporter [created:: 2026-10-20] ^export\n  - [>] [[#^docs-cover-every|Docs cover every flag]]\n- [ ] #task Docs cover every flag [created:: 2026-12-16] ^docs-cover-every\n  - 🪢 **LINKED FROM:** [[#^export]] (💬 mentions)\n"
+        },
+        "tasks": [
+          {
+            "path": "db.md",
+            "block_id": "docs-cover-every",
+            "title": "Docs cover every flag",
+            "anchor_reused": false,
+            "child_lines": 0,
+            "req_depth": 1,
+            "moves": []
+          }
+        ],
+        "stubs": [
+          {
+            "path": "db.md",
+            "line": 2,
+            "text": "- [>] [[#^docs-cover-every|Docs cover every flag]]"
+          }
+        ],
+        "cursor": {
+          "path": "db.md",
+          "line": 3
+        },
+        "notice": "✂ Split 1 requirement into tasks · ◯ Docs cover every flag",
+        "placement": {
+          "kind": "below_owner",
+          "path": "db.md"
+        }
+      }
     }
   ]
 }

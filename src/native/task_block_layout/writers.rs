@@ -17,9 +17,12 @@ use super::{
             list_item_body, nearest_shallower_list_item_parent,
         },
         capture_drawers,
+        note_stamp::task_birth_minute,
         note_tasks::{NoteTask, NoteTaskSettings},
+        req_instants,
         task_children::{self, TaskChildKind},
         task_dependencies::blocks::is_cancel_log,
+        task_instants::is_recurring_line,
         task_reqs::{
             self, EffectiveReqState, ReqExcludeCause, ReqMark, ReqNode,
             MAX_REQ_DEPTH,
@@ -446,6 +449,14 @@ fn req_to_note(
     let physical = physical_lines(contents);
     let note = rewrite_checkbox(lines[node.line_index].text, None)
         .ok_or_else(|| WriteRefusal::new("not_a_req", "Not a requirement"))?;
+    let note = match list_item_body(&note) {
+        Some(body) => req_instants::note_line_from_req(
+            &note[..note.len() - body.len()],
+            body,
+            node.created_at,
+        ),
+        None => note,
+    };
     if node.depth >= 2 {
         let mut out: Vec<String> =
             physical.iter().map(|line| (*line).to_string()).collect();
@@ -513,13 +524,13 @@ fn note_to_req(
 
     let parent = nearest_shallower_list_item_parent(&lines, target.line_index)
         .ok_or_else(refuse_parent)?;
-    let (owner_line, depth) =
+    let (owner_line, depth, parent_req) =
         if let Some(owner) = find_task(contents, parent, settings) {
-            (owner.line_index, 1)
+            (owner.line_index, 1, None)
         } else if let Some(req) =
             forest.iter().find(|node| node.line_index == parent)
         {
-            (req.owner_line, req.depth + 1)
+            (req.owner_line, req.depth + 1, Some(parent))
         } else {
             // A drawer entry lifts into the reqs zone (drawer_scope = any). The
             // parent must be a recognized task drawer of the grandparent task;
@@ -551,8 +562,8 @@ fn note_to_req(
         return Err(WriteRefusal::new("req_depth", task_reqs::copy::REQ_DEPTH));
     }
 
-    let prefix = &text[..text.len() - body.len()];
-    let converted = format!("{prefix}[ ] {body}");
+    let converted =
+        req_from_note(text, body, lines[owner_line].text, forest, parent_req);
     let physical = physical_lines(contents);
     if depth >= 2 {
         let mut out: Vec<String> =
@@ -662,8 +673,8 @@ fn lift_drawer_note(
             "Only a note can become a requirement",
         ));
     };
-    let prefix = &text[..text.len() - body.len()];
-    let converted = format!("{prefix}[ ] {body}");
+    let converted =
+        req_from_note(text, body, lines[task.line_index].text, &[], None);
     let entry_end = drawer_entry_content_end(&lines, target.line_index);
     let block = TaskBlock::read(
         contents,
@@ -732,6 +743,28 @@ fn lift_drawer_note(
         scooped,
         notes_created,
     })
+}
+
+/// The req line Ctrl+] writes for the note `line` (list-item `body`) whose
+/// owner task reads `owner_text`: a translatable note lead becomes the
+/// req's birth minute when the write gate keeps it
+/// ([`req_instants::req_line_from_note`]). The reference is the structural
+/// parent's effective birth minute: the req at `parent_req` in `forest`,
+/// else the owner's valid `created_at`.
+fn req_from_note(
+    line: &str,
+    body: &str,
+    owner_text: &str,
+    forest: &[ReqNode],
+    parent_req: Option<usize>,
+) -> String {
+    let owner_birth = task_birth_minute(owner_text);
+    req_instants::req_line_from_note(
+        &line[..line.len() - body.len()],
+        body,
+        req_instants::req_reference_minute(forest, owner_birth, parent_req),
+        is_recurring_line(owner_text),
+    )
 }
 
 /// The last depth-1 req of the owner: where a req inserted at the end of the

@@ -8,9 +8,10 @@ use chrono::NaiveDateTime;
 use serde_json::{json, Value};
 
 use super::{
-    peel_req_birth, place_req_birth, remove_req_birth, repair_req_birth,
-    req_birth, req_birth_label, req_birth_stamp, req_birth_suffix,
-    req_effective_birth, req_reference_minute, ReqBirth, ReqBirthIssue,
+    note_line_from_req, peel_req_birth, place_req_birth, remove_req_birth,
+    repair_req_birth, req_birth, req_birth_label, req_birth_stamp,
+    req_birth_suffix, req_effective_birth, req_line_from_note,
+    req_reference_minute, translatable_note_lead, ReqBirth, ReqBirthIssue,
 };
 use crate::native::{
     note_stamp::task_birth_minute,
@@ -498,4 +499,110 @@ fn repair_keeps_the_line_ending() {
     let repair =
         repair_req_birth("  - [ ] Lf [created_at:: bad]\n").expect("malformed");
     assert_eq!(repair.line, "  - [ ] Lf\n");
+}
+
+#[test]
+fn only_a_plain_unsigned_timed_lead_translates() {
+    assert_eq!(
+        translatable_note_lead("*2026-12-15 12:24* — foobar"),
+        Some((strict("2026-12-15T12:24"), "foobar"))
+    );
+    for text in [
+        "foobar",
+        "*2026-12-15 12:24 · 🤖 research.91.grk* — signed",
+        "*2026-12-15 00:00* — backdated to the day",
+        "2026-12-15 12:24: date-colon",
+        "2026-12-15: date only",
+        "*2026-12-15 12:24* —",
+        "*2026-12-15 12:24*— no space",
+        "*2026-13-15 12:24* — no such month",
+    ] {
+        assert_eq!(translatable_note_lead(text), None, "{text}");
+    }
+}
+
+#[test]
+fn note_to_req_translation_never_mints_a_minute() {
+    let birth = Some(strict("2026-12-15T12:12"));
+    let to_req = |body: &str, reference, recurring| {
+        req_line_from_note("\t- ", body, reference, recurring)
+    };
+    // The lead's own minute becomes the field.
+    assert_eq!(
+        to_req("*2026-12-15 12:24* — foobar ^fb", birth, false),
+        "\t- [ ] foobar [created_at:: 2026-12-15T12:24] ^fb"
+    );
+    // In the reference minute the lead is redundant.
+    assert_eq!(
+        to_req("*2026-12-15 12:12* — at birth", birth, false),
+        "\t- [ ] at birth"
+    );
+    // An unknown reference stamps.
+    assert_eq!(
+        to_req("*2026-12-15 12:12* — legacy owner", None, false),
+        "\t- [ ] legacy owner [created_at:: 2026-12-15T12:12]"
+    );
+    // A recurring owner keeps the lead, and nothing else ever gains a field.
+    for (body, recurring) in [
+        ("*2026-12-15 12:24* — recurring", true),
+        ("plain note", false),
+        ("*2026-12-15 00:00* — backdated", false),
+        ("*2026-12-15 12:24 · 🤖 research.91.grk* — signed", false),
+        (
+            "*2026-12-15 12:24* — odd [created_at:: 2026-12-15T12:30]",
+            false,
+        ),
+    ] {
+        assert_eq!(to_req(body, birth, recurring), format!("\t- [ ] {body}"));
+    }
+}
+
+#[test]
+fn req_to_note_translation_writes_the_canonical_lead_once() {
+    let minute = Some(strict("2026-12-15T12:24"));
+    assert_eq!(
+        note_line_from_req(
+            "\t- ",
+            "foobar [created_at:: 2026-12-15T12:24] ^fb",
+            minute
+        ),
+        "\t- *2026-12-15 12:24* — foobar ^fb"
+    );
+    // No valid field, an existing lead, or a blank body keep every byte.
+    for body in [
+        "foobar [created_at:: 2026-12-15T12:24]",
+        "*2026-12-10 09:00* — led [created_at:: 2026-12-15T12:24]",
+        "2026-12-10: dated [created_at:: 2026-12-15T12:24]",
+        "[created_at:: 2026-12-15T12:24]",
+    ] {
+        let birth = if body.starts_with("foobar") {
+            None
+        } else {
+            minute
+        };
+        assert_eq!(
+            note_line_from_req("\t- ", body, birth),
+            format!("\t- {body}")
+        );
+    }
+}
+
+#[test]
+fn a_translated_toggle_round_trips_byte_for_byte() {
+    let birth = Some(strict("2026-12-15T12:12"));
+    for note in [
+        "*2026-12-15 12:24* — foobar",
+        "*2026-12-15 12:24* — anchored ^fb",
+        "*2026-12-16 09:05* — `code [created_at:: x]` stays",
+    ] {
+        let req = req_line_from_note("- ", note, birth, false);
+        assert_ne!(req, format!("- [ ] {note}"), "{note} translates");
+        let body = req.strip_prefix("- [ ] ").expect("req body");
+        assert!(req_birth(&req).ok().flatten().is_some(), "{req}");
+        assert_eq!(
+            note_line_from_req("- ", body, req_birth(&req).ok().flatten()),
+            format!("- {note}"),
+            "{note}"
+        );
+    }
 }

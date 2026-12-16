@@ -282,7 +282,7 @@ link, ↻ repair, and ⚠ warning.
 Each case carries `{id, title, input, expect}` where `input` holds
 `{files, owner, selection, today, settings}` plus an optional
 `now: "YYYY-MM-DDTHH:MM"`, the gesture's birth minute (absent means no
-minute, so SP1–SP69 are date-only), and `expect` holds either
+minute, so SP1–SP69, SP76, and SP77 are date-only), and `expect` holds either
 `{ok: true, files, tasks, cursor, notice}` or `{ok: false, code, message}`.
 A carried requirement's task adds `req_depth` and `moves`, and cases from
 SP32 on also pin `stubs` and `placement`.
@@ -364,3 +364,6 @@ bob-plugins copies the file byte-for-byte; bob-cli is authoritative.
 | SP72 | `now`: a carried requirement branch is born with the minute; the stub, NOTES, and moves are unchanged |
 | SP73 | `now`: section bullets routed to `## Tasks` are born with the minute |
 | SP74 | `now` on another day than `today` writes no companion |
+| SP75 | A carried requirement's `[>]` stub keeps its valid `[created_at::]` birth minute, and its moved descendant reqs keep theirs |
+| SP76 | A nested carried requirement's stub keeps its birth minute while its `^anchor` becomes the task ID |
+| SP77 | An invalid requirement birth minute stays off both the stub and the new task |

@@ -29,6 +29,7 @@ use crate::native::{
     note_stamp::strip_note_stamp,
     note_tasks::{self, NoteTaskSettings},
     periods::note::carry_rewrite_digests,
+    req_instants::place_req_birth,
     task_children::{self, TaskChildKind},
     task_dependencies::dependency_id,
     task_instants::stamp_birth,
@@ -343,9 +344,17 @@ pub(crate) fn plan_task_split(
         let original_line = transformed_source[candidate.line].clone();
         let (_, ending) = split_ending(&original_line);
         // A carried requirement keeps its place as a `[>]` stub; any other
-        // bullet keeps today's plain stub.
+        // bullet keeps today's plain stub. The stub is still a req row, so
+        // it keeps the req's valid birth minute (reviewer decision
+        // `carry_stub_keeps_field = yes`): the owner's scope timeline
+        // survives the carry.
         let marker = if candidate.req.is_some() { "[>] " } else { "" };
-        let stub = format!("{}- {marker}{link}{ending}", candidate.indent);
+        let mut stub = format!("{}- {marker}{link}{ending}", candidate.indent);
+        if let Some(minute) =
+            candidate.req.as_ref().and_then(|req| req.created_at)
+        {
+            stub = place_req_birth(&stub, minute).line;
+        }
         transformed_source[candidate.line] = stub.clone();
         for row in candidate.line + 1..=candidate.end {
             transformed_source[row].clear();

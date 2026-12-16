@@ -288,6 +288,7 @@ newest minute first, with rows that carry no minute after the timed ones.
 | Google Keep import | yes — Keep's own creation instant projected to Bob's zone | — |
 | Requirement heads added after the owner's creation session: Obsidian `o` / `O` req scaffolds and the `- [` assist | yes — the scaffold flush's clock, through the [req write gate](#write-gate) | — |
 | Requirement roots added to an existing task: capture's `@route+id` requirement groups, the same-line `@route+id [ ] text` form, and existing-task link bullets; a task merge's new requirement head (`bob task merge`, `>`, merge labels) | yes, the [req mode](#requirements) — the gesture's clock, through the [write gate](#write-gate), on the root only | — |
+| Ctrl+] note → req (`toggle_note_req` and its Obsidian twin) | only by [translating](#translation-carry-and-promotion) a plain, unsigned, timed note lead through the req write gate; never a fresh clock | — |
 | Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), task merge retirement, mail close | — | yes, iff the close date equals the wall-clock date |
 | `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
 | Reconstructions: gmail/gcal sync, born-done and past-day event closes, the tasks a past Pomodoro recording completes (it closes an earlier session), reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
@@ -400,6 +401,36 @@ comparison is the note gate's
 the day or the clock time alone never matches, and an unknown minute never
 matches. Notes under a stamped req still gate against the owner task's
 `created_at`.
+
+### Translation, carry, and promotion
+
+Three gestures move an existing req line rather than create one. None of
+them samples a clock.
+
+- **Ctrl+] note → req.** A plain, unsigned `*YYYY-MM-DD HH:MM* — ` note
+  lead whose time is not `00:00` already records a minute Bob witnessed:
+  the note's arrival. The toggle removes the lead and gates its minute M as
+  the new head's M (rules 3–5). M equal to R is redundant and leaves the
+  req plain. When the gate places nothing for another reason (a recurring
+  owner, a `created_at` already on the line, or a refused placement), the
+  lead stays verbatim, so no minute is lost. Signed, `00:00`, and
+  date-colon leads never translate. In Rust this is
+  `req_instants::req_line_from_note`.
+- **Ctrl+] req → note.** A valid field becomes the canonical lead
+  `*YYYY-MM-DD HH:MM* — ` (`note_line_from_req`). An invalid field, or a
+  body that already opens with a lead, keeps every byte. A translated
+  toggle round-trips byte for byte.
+- **Carry.** The `[>]` stub that replaces a carried req is still a req row,
+  so it keeps the req's valid field (reviewer decision
+  `carry_stub_keeps_field = yes`). The new task's title drops every
+  bracketed field, and the task gets its own birth minute.
+- **Promotion.** The project seed removes a req's `created_at` from a
+  promoted row before the new task's own birth minute is placed, with or
+  without bob-ledger-tools. Descendant reqs that stay reqs keep theirs.
+
+The [Task requirements](task-requirements.md#33-requirement-line-writers)
+contract owns the bytes, and the RW (`RW70`–`RW85`) and split
+(`SP75`–`SP77`) vectors pin them.
 
 ### Requirement helpers
 

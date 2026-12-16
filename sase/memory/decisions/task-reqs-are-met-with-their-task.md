@@ -9,7 +9,8 @@ summary:
   or moot with its owner and never written as completed; only drop and carry
   write to it."
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:requirements-carry-their-birth-minute
   decided: 2026-11-21
 ---
 
@@ -65,3 +66,7 @@ own fields.
 [[decisions:capture-bullets-mirror-the-task-block]],
 [[glossary:task-requirement]], [[glossary:task-drawer]],
 [[glossary:task-split]], and [[glossary:successor-offer]].
+
+The "reqs need their own fields" trigger fired: a req may now carry one
+Bob-owned `[created_at::]` birth minute (still never a `[req::]` identity
+field); see [[decisions:requirements-carry-their-birth-minute]].

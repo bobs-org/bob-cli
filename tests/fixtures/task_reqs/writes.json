@@ -1582,6 +1582,373 @@
         "scooped": 1,
         "notes_created": true
       }
+    },
+    {
+      "id": "RW70",
+      "title": "a stamped note toggled at depth 1 takes its lead's minute as the req's birth minute",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-15 12:24* — foobar"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] foobar [created_at:: 2026-12-15T12:24]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW71",
+      "title": "a stamped note in its task's birth minute becomes a plain req",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- *2026-12-15 12:12* — scoped at birth"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] scoped at birth"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW72",
+      "title": "a lead on another day at the task's clock time still translates",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-14T12:24] [created::2026-12-14] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-15 12:24* — next day"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-14T12:24] [created::2026-12-14] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] next day [created_at:: 2026-12-15T12:24]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW73",
+      "title": "an owner without a birth minute takes the lead as the req's field",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Legacy [created::2026-12-01] ^legacy",
+        "\t- [ ] old req",
+        "\t- *2026-12-15 12:24* — added later"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Legacy [created::2026-12-01] ^legacy",
+          "\t- [ ] old req",
+          "\t- [ ] added later [created_at:: 2026-12-15T12:24]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW74",
+      "title": "a note under a stamped req in that req's minute toggles in place and stays plain",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+        "\t\t- *2026-12-15 12:24* — written with its parent"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Added later [created_at:: 2026-12-15T12:24]",
+          "\t\t- [ ] written with its parent"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW75",
+      "title": "a nested note's lead lands before its trailing anchor and keeps CRLF",
+      "op": "toggle",
+      "eol": "crlf",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t\t- *2026-12-15 12:30* — nested later ^nested"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t\t- [ ] nested later [created_at:: 2026-12-15T12:30] ^nested"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW76",
+      "title": "a signed lead stays verbatim",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-15 12:24 · 🤖 research.91.grk* — agent note"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] *2026-12-15 12:24 · 🤖 research.91.grk* — agent note"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW77",
+      "title": "a 00:00 backdated lead stays verbatim",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-10 00:00* — backdated"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] *2026-12-10 00:00* — backdated"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW78",
+      "title": "a date-colon lead stays verbatim",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- 2026-12-10 09:30: dated"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] 2026-12-10 09:30: dated"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW79",
+      "title": "a recurring owner keeps the lead verbatim",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Water the plants [repeat:: every day] [created::2026-12-01] ^water",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-15 12:24* — use the blue can"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Water the plants [repeat:: every day] [created::2026-12-01] ^water",
+          "\t- [ ] Born with the task",
+          "\t- [ ] *2026-12-15 12:24* — use the blue can"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW80",
+      "title": "a note that already carries created_at keeps its lead",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- *2026-12-15 12:24* — odd [created_at:: 2026-12-15T12:30]"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- [ ] *2026-12-15 12:24* — odd [created_at:: 2026-12-15T12:30]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW81",
+      "title": "a depth-1 req's birth minute becomes the lead of the note filed under Notes",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t- [ ] foobar [created_at:: 2026-12-15T12:24] ^fb"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 4,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t- **Notes**",
+          "\t\t- *2026-12-15 12:24* — foobar ^fb"
+        ],
+        "notes_created": true,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW82",
+      "title": "a nested req leaf's birth minute becomes its note lead in place",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t\t- [ ] nested later [created_at:: 2026-12-15T12:30]"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "req-to-note",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t\t- *2026-12-15 12:30* — nested later"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW83",
+      "title": "a req whose text already opens with a lead keeps its field",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t\t- [ ] *2026-12-10 09:00* — led [created_at:: 2026-12-15T12:30]"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "req-to-note",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t\t- *2026-12-10 09:00* — led [created_at:: 2026-12-15T12:30]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW84",
+      "title": "an invalid req field stays verbatim on the note",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] Born with the task",
+        "\t\t- [ ] [created_at:: 2026-12-15T12:30] misplaced"
+      ],
+      "expect": {
+        "depth": 2,
+        "direction": "req-to-note",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] Born with the task",
+          "\t\t- [created_at:: 2026-12-15T12:30] misplaced"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW85",
+      "title": "a lone Notes entry's lead lifts into the req's birth minute and its drawer goes",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- **Notes**",
+        "\t\t- *2026-12-15 12:24* — lifted"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- [ ] lifted [created_at:: 2026-12-15T12:24]"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

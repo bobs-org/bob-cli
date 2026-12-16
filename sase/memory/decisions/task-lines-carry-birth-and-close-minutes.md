@@ -10,7 +10,8 @@ summary:
   Bob writes a minute only when it witnesses the moment, and a plain note
   filed in the recorded birth minute is unstamped."
 metadata:
-  status: accepted
+  status: superseded-in-part
+  superseded_by: decisions:requirements-carry-their-birth-minute
   decided: 2026-12-14
 ---
 
@@ -62,3 +63,6 @@ week shows most closes bypass Bob and lack `closed_at`.
 
 Links [[decisions/task-log-entries-are-stamped-at-write]],
 [[decisions/task-block-anatomy]], [[glossary:note-bullet]].
+
+`created_at` is no longer `#task`-only: requirements carry it too, in a
+narrower req mode; see [[decisions:requirements-carry-their-birth-minute]].

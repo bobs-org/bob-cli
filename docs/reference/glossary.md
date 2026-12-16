@@ -1985,8 +1985,10 @@ log), and carry (the line becomes a `[>]` stub via [Task Split](#task-split)). A
 under a dropped or carried ancestor is Excluded, never called met. A req never has
 `#task`, `[created::]`, a lane, freshness, priority, a schedule, dependencies,
 [Task Link](#task-link)s, walk rows, Ready-cap or Today membership, or stats. It may have
-child notes, child reqs, a trailing `^anchor`, and a Cancel Log when dropped.
-Depth above 16 is refused.
+child notes, child reqs, a trailing `^anchor`, a Cancel Log when dropped, and one
+trailing `[created_at::]` birth minute (before any `^anchor`) when Bob witnessed it
+being added after its task's creation session; reqs born with their task stay plain
+([Requirements Carry Their Birth Minute Only When It Is News](../develop/decisions.md#requirements-carry-their-birth-minute)). Depth above 16 is refused.
 
 Obsidian and Bob Mac Capture draw one constant requirement mark in the owner's ink
 (teal on the Mac). It is a hollow `◇` while pending, a filled `◆` when met, faded when

@@ -17,11 +17,13 @@
 //! it can never produce a field the resolver rejects, and
 //! [`req_birth_stamp`] is the one write gate every req writer shares.
 
-use chrono::{Datelike, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 
 use super::{
     collect_done::trailing_block_id_in_line,
-    note_stamp::is_birth_minute,
+    note_stamp::{
+        classify_note_text, is_birth_minute, strip_note_stamp, NoteLead,
+    },
     task_fields::{
         all_inline_fields, format_local_minute, parse_strict_local_minute,
     },
@@ -30,6 +32,7 @@ use super::{
         self_contained, without_companions, InstantKey, InstantRepairAction,
         CLOSED_AT_KEY, CREATED_AT_KEY, CREATED_KEY,
     },
+    task_log_stamp::{parse_task_log_stamp, task_log_stamp},
     task_reqs::{req_head_rest, ReqNode},
 };
 
@@ -288,6 +291,89 @@ impl OwnerReqGate {
             self.in_creation_session,
         )
     }
+}
+
+/// Ctrl+] note → req (`docs/task-requirements.md` §3.3): the req line for a
+/// note whose list-item `body` follows `prefix` (its indent and marker),
+/// with the note's lead translated into the req's birth minute.
+///
+/// Only a plain, unsigned canonical lead `*YYYY-MM-DD HH:MM* — ` whose time
+/// is not `00:00` translates ([`translatable_note_lead`]). The lead goes
+/// and its minute M passes the write gate ([`req_birth_stamp`]) against
+/// `reference` (the new req's structural parent's effective birth minute,
+/// [`req_reference_minute`]): M equal to a known reference is redundant
+/// and leaves the req plain, and any other M becomes the trailing
+/// `[created_at:: M]`. When the gate neither places the field nor finds
+/// the lead redundant (a recurring owner, a body that already carries a
+/// `created_at`, or a refused placement), the lead stays byte for byte.
+/// Signed, backdated (`00:00` or date-colon), and absent leads always stay.
+/// The toggle never mints a minute: M is the lead's own.
+pub(crate) fn req_line_from_note(
+    prefix: &str,
+    body: &str,
+    reference: Option<NaiveDateTime>,
+    owner_recurring: bool,
+) -> String {
+    let plain = format!("{prefix}[ ] {body}");
+    let Some((minute, rest)) = translatable_note_lead(body) else {
+        return plain;
+    };
+    let unled = format!("{prefix}[ ] {rest}");
+    let gated =
+        req_birth_stamp(&unled, minute, reference, owner_recurring, false);
+    if gated != unled || is_birth_minute(reference, minute) {
+        gated
+    } else {
+        plain
+    }
+}
+
+/// Ctrl+] req → note (`docs/task-requirements.md` §3.3): the note line for a
+/// req whose list-item `body` (checkbox already removed) follows `prefix`,
+/// with the req's valid birth minute `birth` ([`ReqNode::created_at`])
+/// translated into the canonical lead `*YYYY-MM-DD HH:MM* — `. The field
+/// goes, the whitespace it leaves collapses, and every other byte stays (a
+/// trailing `^anchor` included). A req without a valid field keeps its
+/// bytes, and so does one whose body already opens with a note lead
+/// (canonical or date-colon) or would leave a blank body: a lead is never
+/// doubled and never written without a body.
+pub(crate) fn note_line_from_req(
+    prefix: &str,
+    body: &str,
+    birth: Option<NaiveDateTime>,
+) -> String {
+    let kept = format!("{prefix}{body}");
+    let Some(birth) = birth else {
+        return kept;
+    };
+    if classify_note_text(body).is_some() {
+        return kept;
+    }
+    let led =
+        format!("*{}* — {}", task_log_stamp(birth), remove_req_birth(body));
+    match classify_note_text(&led) {
+        Some(NoteLead::Canonical { signer: None }) => format!("{prefix}{led}"),
+        _ => kept,
+    }
+}
+
+/// The minute and the rest of a note text whose lead the Ctrl+] toggle
+/// may translate into a req birth minute: a plain, unsigned canonical
+/// `*YYYY-MM-DD HH:MM* — rest` whose time is not `00:00` (a `00:00` lead
+/// is a date-only backdate, not a witnessed minute). `None` for anything
+/// else.
+pub(crate) fn translatable_note_lead(
+    text: &str,
+) -> Option<(NaiveDateTime, &str)> {
+    if !matches!(
+        classify_note_text(text),
+        Some(NoteLead::Canonical { signer: None })
+    ) {
+        return None;
+    }
+    let (date, time) = parse_task_log_stamp(text.get(1..17)?)?;
+    let time = time.filter(|time| *time != NaiveTime::MIN)?;
+    Some((date.and_time(time), strip_note_stamp(text)))
 }
 
 /// R for a new req head whose structural parent is `parent`: the parent

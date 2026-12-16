@@ -60,7 +60,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL65`) and `writes.json` (`RW1`–`RW69`) pin the task
+`layout.json` (`RL1`–`RL65`) and `writes.json` (`RW1`–`RW85`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -74,6 +74,14 @@ req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
 tidy, and the first-req scoop; `RL65` also covers the managed REOPEN LOG.
 `RW35` and `RW58`–`RW68` pin the Ctrl+] drawer lift: any recognized drawer
 entry becomes a req, and a drawer the gesture empties loses its header.
+`RW70`–`RW85` pin the Ctrl+] birth-minute translation
+(`docs/task-requirements.md` §5): a plain, unsigned, timed note lead becomes
+the req's trailing `[created_at::]` through the write gate (plain in the
+reference minute, stamped on another day or under an owner without a birth
+minute, before a trailing `^anchor`, CRLF, and through a drawer lift);
+signed, `00:00`, date-colon, recurring-owner, and already-fielded leads stay
+verbatim; and a valid req field becomes the note's canonical lead, while an
+invalid field or an existing lead keeps every byte.
 
 ## `layout.json`
 

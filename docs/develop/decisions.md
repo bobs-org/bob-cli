@@ -4726,6 +4726,75 @@ the day.
 **Reopens when.** release-plz changes its tag-bounded walk, or the repository
 moves to PRs.
 
+## Requirements Carry Their Birth Minute Only When It Is News {#requirements-carry-their-birth-minute}
+
+**Status:** Accepted
+
+A req added after its task's creation session carries one trailing [created_at::] minute, written only through one witness gate and shown as a quiet + date mark; reqs born with their task stay plain, and the field never enters titles, row keys, or JSON text.
+
+**Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and the vault.
+
+**Claim.** A [Task Requirement](../reference/glossary.md#task-requirement) added to its task after the
+task's creation session may carry one trailing
+`[created_at:: YYYY-MM-DDTHH:MM]`, directly before any trailing `^anchor`:
+the minute Bob witnessed the line become a requirement of that task. It
+never has a `[created::]` partner or a `closed_at`, and reqs born with their
+task stay plain. Every writer passes one gate per new req head. There is no
+field for a write that cannot witness creation (paste, raw edit, sync,
+template), for the owner's creation session, under a `[repeat::]` owner, on
+a line already carrying the key, or when the gesture minute equals the
+structural parent's effective birth minute (the parent req's field, else
+the owner's `created_at`). An unknown reference stamps, and children written
+in the same gesture inherit their head. Ctrl+] translates a plain, unsigned,
+timed note lead into the field and back, but never mints a minute. A carried
+`[>]` stub keeps the field, and promotion strips it from new task titles.
+Obsidian shows a quiet `+ 12:24` date mark beside the req, a sibling of the
+task's own. Every Rust row key, title, agenda, snapshot, and JSON `text`
+uses the semantic req text without the field, and JSON adds an optional
+`created_at`.
+
+**Why.** Bryan's task `bob.md#^task-req-create-times` asked for a req's
+creation time when it differs from its task's. About 30% of req additions
+land on existing tasks, about 98% of them in Obsidian. Notes and logs said
+when they arrived; reqs could not. This is the "reqs need their own fields"
+trigger of [Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task). It reuses the
+witness rule, strict-minute gate, no-backfill rule, and minute grammar of
+[Task Lines Carry Their Birth And Close Minutes](#task-lines-carry-birth-and-close-minutes) for one more role.
+The epic's reviewed decisions were `storage_key = created_at`,
+`session_idle_cap = two_minutes`, `echo_suppression = no`, and
+`carry_stub_keeps_field = yes`. Rejected alternatives:
+
+- **A separate `req_added` key.** A second key for the same fact, when
+  Dataview, the CSS, and the date marks already read `created_at`.
+- **Stamping every req.** A req born with its task would repeat the task's
+  minute; the field's presence is the signal.
+- **A leading note-style stamp.** It would sit in the req's text, titles,
+  and row keys. Reqs mirror the note gate's mechanics, not its storage.
+- **A full datetime label.** The task mark grammar (`+ 12:24`,
+  `+ yesterday`, `+ Dec 12`) reads quieter; the tooltip carries the instant.
+- **Hiding a mark whose label echoes its reference's.** Labels that vanish
+  at midnight surprise.
+- **Backfilling, or minting a minute on Ctrl+].** Invented precision.
+
+**Cost.** About 32 more characters on a later-added req. One more resolver,
+gate, and vector family is twinned in every plugin. Reqs typed raw, pasted,
+or written outside the `o` / `O` scaffolds and the `- [` assist stay
+unstamped. Reqs under recurring owners never stamp in v1, and the Mac shows
+no badge yet.
+
+**Reopens when.** Raw-typed reqs need an insert-session witness, reqs under
+recurring owners need minutes, or Bryan finds the marks noisy enough to want
+echo suppression.
+
+**Evidence.** `plan:202612/req_birth_minutes.md`;
+`research:202612/req_birth_minutes/req_birth_minutes__final.md`; epic
+`bob-cli-z1`; bob-cli commits `93f8d2b0` (row identity), `f503e0b7`
+(resolver and gate), `1ca8a2f5` (readers), and `3fe83329` (capture and
+merge); bob-plugins `0e453ee7` (date mark) and `4d3394bd` (`o` / `O` and
+`- [`); `docs/task-instants.md` §Requirements and
+`docs/task-requirements.md` §3.3. See also
+[A Task Block Has One Anatomy, And Only Notes Wear The Dot](#task-block-anatomy) and [Note Bullet](../reference/glossary.md#note-bullet).
+
 ## Review Attention Follows The ]s Walk {#review-attention-follows-the-walk}
 
 **Status:** Accepted
@@ -5917,7 +5986,7 @@ of age-based Next decay — consent-based ladder steps are not age-based — see
 
 ## Task Lines Carry Their Birth And Close Minutes {#task-lines-carry-birth-and-close-minutes}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute)
 
 A #task line records its birth and close minute in optional Bob-owned [created_at::] / [closed_at::] companions beside Tasks' date-only fields; Bob writes a minute only when it witnesses the moment, and a plain note filed in the recorded birth minute is unstamped.
 
@@ -5969,6 +6038,9 @@ week shows most closes bypass Bob and lack `closed_at`.
 
 Links [Task Log Entries Are Stamped At Write](#task-log-entries-are-stamped-at-write),
 [A Task Block Has One Anatomy, And Only Notes Wear The Dot](#task-block-anatomy), [Note Bullet](../reference/glossary.md#note-bullet).
+
+`created_at` is no longer `#task`-only: requirements carry it too, in a
+narrower req mode; see [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute).
 
 ## Task Log Entries Are Stamped At Write {#task-log-entries-are-stamped-at-write}
 
@@ -6072,7 +6144,7 @@ of) and [Review Walk Is Tiered With Daily Lane Review](#review-walk-is-tiered) (
 
 ## Task Requirements Are Met With Their Task {#task-reqs-are-met-with-their-task}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute)
 
 A req is a non-#task checkbox child of a task or of another req; it is met or moot with its owner and never written as completed; only drop and carry write to it.
 
@@ -6128,6 +6200,10 @@ own fields.
 [Capture Bullets Mirror The Task Block](#capture-bullets-mirror-the-task-block),
 [Task Requirement](../reference/glossary.md#task-requirement), [Task Drawer](../reference/glossary.md#task-drawer),
 [Task Split](../reference/glossary.md#task-split), and [Successor Offer](../reference/glossary.md#successor-offer).
+
+The "reqs need their own fields" trigger fired: a req may now carry one
+Bob-owned `[created_at::]` birth minute (still never a `[req::]` identity
+field); see [Requirements Carry Their Birth Minute Only When It Is News](#requirements-carry-their-birth-minute).
 
 ## Active Task Statuses Are Derived, Not Authored {#task-status-is-derived}
 

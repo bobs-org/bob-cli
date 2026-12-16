@@ -272,6 +272,28 @@ writes req completion.
   drawer the gesture empties loses its header. A req becomes a note: a leaf
   converts in place at depth 2 or more, and at depth 1 the line and its
   subtree move into `NOTES`. A req with descendant reqs refuses.
+
+  The toggle translates a dated note's lead into the req's
+  [birth minute](task-instants.md#requirements) and back, and it never
+  mints a minute:
+
+  - **Note to req.** A plain, unsigned `*YYYY-MM-DD HH:MM* — ` lead whose
+    time is not `00:00` leaves the text, and its minute M passes the
+    [write gate](task-instants.md#write-gate) against the new req's
+    structural parent (the parent req's effective birth minute, else the
+    task's valid `created_at`). M equal to that reference is redundant and
+    the req stays plain; any other M, or an unknown reference, becomes the
+    trailing `[created_at:: M]`, directly before any trailing `^anchor`.
+    `- *2026-12-15 12:24* — foobar` under a task born at 12:12 becomes
+    `- [ ] foobar [created_at:: 2026-12-15T12:24]`.
+  - **Req to note.** A valid `created_at` becomes the canonical lead:
+    `- [ ] foobar [created_at:: 2026-12-15T12:24] ^fb` becomes
+    `- *2026-12-15 12:24* — foobar ^fb`.
+  - **What stays verbatim.** Signed leads, `00:00` and date-colon
+    backdates, and plain notes keep their bytes, and so does a lead under a
+    recurring (`[repeat::]`) owner or on a note that already carries a
+    `created_at`. A req whose text already opens with a lead, or whose
+    field is invalid, keeps its field as written.
 - **`insert_reqs`** inserts depth-1 req blocks (relative indentation, each
   opening with `- [ ] text`) at the end of the reqs zone and runs the
   first-req scoop when the task had no req before.
@@ -629,7 +651,7 @@ as one undo step; a refusal writes nothing and shows its copy:
 
 | Gesture | On a req line |
 | ------- | ------------- |
-| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`) or a note into the reqs zone; a drawer note lifts into the reqs zone, and an emptied drawer header goes; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`) |
+| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`) or a note into the reqs zone; a drawer note lifts into the reqs zone, and an emptied drawer header goes; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`); a note's `*YYYY-MM-DD HH:MM* — ` lead and the req's birth minute translate into each other (§3.3) |
 | Alt+[ | Opens a reason prompt (`Why drop it? (optional)`) and drops the req with its nested branch; reports `⊘ Dropped “{T}”` (plus `· {k} nested go with it` when `k > 0`) |
 | Alt+] | Restores a dropped req (`↺ Restored “{T}”`); on a pending req refuses with the owner copy below |
 | Ctrl+Enter | Refuses — `Requirements are met when “{Owner}” closes — Ctrl+Enter on the task` |
@@ -637,11 +659,11 @@ as one undo step; a refusal writes nothing and shows its copy:
 | Alt+N, Alt+F, Ctrl+Alt+F, Ctrl+Shift+], Ctrl+Shift+Enter, counted cycles, other lane/schedule gestures | Refuse — `Requirements have no lane or schedule — Ctrl+Shift+T makes it a task` |
 | Any gesture on a carried `[>]` stub | Refuses — `Carried — open the linked task`, and never deletes the stub's link |
 | `o` / `O` | Continues any req line with `- [ ] `, never copying `[-]` or `[>]` |
+| Typing `- [` then space | Expands to `- [ ] ` on any list-item start (autopair on or off, Vim insert included); a `]` typed right after the expansion is absorbed, and so is a space typed right after that `]`; Backspace right after a bullet-start `[ ] ` removes the whole marker; one Undo returns the plain-space bytes; the typed req takes its birth minute like an `o` req |
 
 `o` on the owner task's headline opens a new req at the end of the reqs zone.
 On a task's first req it runs the first-req scoop in the same undo step. `O`
 continues reqs only from a req line. A req it writes on an existing task gets its [birth minute](task-instants.md#write-gate) when you leave insert; reqs written in the new task's `O`, `Ctrl+[`, `o` creation session stay plain.
-| Typing `- [` then space | Expands to `- [ ] ` on any list-item start (autopair on or off, Vim insert included); a `]` typed right after the expansion is absorbed, and so is a space typed right after that `]`; Backspace right after a bullet-start `[ ] ` removes the whole marker; one Undo returns the plain-space bytes; the typed req takes its birth minute like an `o` req |
 
 A line that changed under an open prompt refuses with `The line changed —
 try again`. In Obsidian, Ctrl+Shift+T on a requirement carries it now through
@@ -684,7 +706,12 @@ requirement side lives in `task_split/carry.rs`.
   loose notes of the new task.
 - **The stub.** The req line becomes `- [>] [[#^id|Alias]]`, or the
   cross-note form, at the same position. The alias follows Task Split's
-  rules.
+  rules. The stub is still a req row, so a req with a valid
+  [birth minute](task-instants.md#requirements) keeps it:
+  `- [>] [[#^id|Alias]] [created_at:: M]` (reviewer decision
+  `carry_stub_keeps_field = yes`), and the owner's scope timeline survives
+  the carry. An invalid field does not survive, and the new task's title
+  never carries one.
 - **The back-link.** The new task gets
   `🪢 LINKED FROM: [[Owner]] (💬 mentions)`, naming the real owner.
 - **No inheritance and no dependency.** Nothing is inherited. Carry never
@@ -707,8 +734,9 @@ requirement side lives in `task_split/carry.rs`.
   jump landing uses. A stale key or digest refuses as `split_stale_ref`, a
   line that is no req as `not_a_req`.
 
-The SP32–SP50 cases in `tests/fixtures/task_split/vectors.json` pin carry
-byte for byte (see [Task Split](task-split.md) §6).
+The SP32–SP50 and SP75–SP77 cases in `tests/fixtures/task_split/vectors.json`
+pin carry byte for byte, the stub's kept birth minute included (see
+[Task Split](task-split.md) §6).
 
 ## 7. The close card
 
@@ -761,7 +789,11 @@ stay reqs), dropped roots become `[-]` rows, legacy `[x]` rows keep their
 mark, `[>]` stubs become `## Notes` lines verbatim, and loose notes plus
 `NOTES` merge into one `## Notes` section — even on tasks with no reqs.
 A req's [task-note stamp](capture.md#task-note-stamps) is dropped from the new
-row's title. (Shipped in the `promotion` phase.)
+row's title, and so is its `[created_at::]`
+[birth minute](task-instants.md#requirements), with or without
+bob-ledger-tools: the row is a new task born at the promotion minute, so it
+gets its own `created_at` when the gesture witnesses one. Descendant reqs
+that stay reqs keep their fields. (Shipped in the `promotion` phase.)
 
 ## 9. Vault migration
 
@@ -789,11 +821,13 @@ and `vault-migration` phases.)
 - **RW** (`tests/fixtures/task_reqs/writes.json`): drop, restore, toggle,
   insert, the first-req scoop, the `with_first_note` NOTES birth (created
   headers are `- **Notes**`; pre-existing `- NOTES` headers are reused
-  as-is), CRLF notes, every refusal code (§3.3), and the `^prj` `## Notes`
-  writers (`RW54`–`RW57`).
-- **SP32–SP50** (`tests/fixtures/task_split/vectors.json`): carry — `[>]`
-  stubs, whole-branch moves with rebased depth, the NOTES rule on the new
-  task, move maps, daily-note owners, and the carry refusals (§6).
+  as-is), CRLF notes, every refusal code (§3.3), the `^prj` `## Notes`
+  writers (`RW54`–`RW57`), and the Ctrl+] birth-minute translation in both
+  directions (`RW70`–`RW85`).
+- **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
+  carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
+  with rebased depth, the NOTES rule on the new task, move maps, daily-note
+  owners, and the carry refusals (§6).
 - **RV** (`tests/fixtures/req_close/vectors.json`): close-card row building,
   verdict bytes, overlaps, staleness, jump landings, and copy strings —
   inventoried in [Task dependency
