@@ -1406,13 +1406,17 @@ the reason `🍂 decayed past <level> after <n> roll(s)` — just
 
 Side effects apply immediately, for feedback. Every live link to a cancelled
 task with a block ID is removed from today's open Pomodoros with the same
-dedicated-bullet/token semantics as the deferral prune above (a dedicated
-link bullet goes with its subtree; otherwise only the link token goes).
+dedicated-bullet/token semantics as direct Task Card cancellation: a dedicated
+link bullet with no authored child content goes with its subtree. When a child
+list item or nonblank continuation text survives, the link becomes the task's
+clean display text and the child content stays; other bullets lose only the
+link token.
 Struck links, closed Pomodoros, and other days' notes stay.
 [`bob task reconcile`](task-status-hooks.md#canceled-task-references) does
 not re-derive that same cleanup: its canceled-reference pass also removes
 struck links, which this immediate prune keeps, and it keeps child notes under
-a dedicated link bullet, which this immediate prune deletes.
+a dedicated link bullet by replacing the link with the task's clean display
+text.
 Reconcile stays authoritative for later healing. After the writes land, the
 picker reuses the Task Status Cycler
 `api.recoverBlockedDependents` recovery: a Blocked dependent with no

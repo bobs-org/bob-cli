@@ -313,6 +313,31 @@
       "targets": [
         {
           "path": "cash.md",
+          "blockId": "sell-stocks",
+          "displayText": "Sell stocks"
+        }
+      ],
+      "keepNotes": true,
+      "expected": {
+        "changed": true,
+        "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - Sell stocks\n    - nested detail\n    - [[cash#^other]]\n  - keep me\n- [x] Done (0930-1000)",
+        "removedLinkCount": 1,
+        "removedBulletCount": 0,
+        "removedEntryCount": 0,
+        "unresolvedCount": 0
+      }
+    },
+    {
+      "name": "deferral-dedicated-bullet-with-children",
+      "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^sell-stocks]]\n    - nested detail\n    - [[cash#^other]]\n  - keep me\n- [x] Done (0930-1000)",
+      "dailyPath": "2026/20261022.md",
+      "notePaths": [
+        "2026/20261022.md",
+        "cash.md"
+      ],
+      "targets": [
+        {
+          "path": "cash.md",
           "blockId": "sell-stocks"
         }
       ],
@@ -321,6 +346,103 @@
         "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - keep me\n- [x] Done (0930-1000)",
         "removedLinkCount": 1,
         "removedBulletCount": 1,
+        "removedEntryCount": 0,
+        "unresolvedCount": 0
+      }
+    },
+    {
+      "name": "cancel-keeps-continuation-paragraph",
+      "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^sell-stocks]]\n    a paragraph I wrote under it",
+      "dailyPath": "2026/20261022.md",
+      "notePaths": [
+        "2026/20261022.md",
+        "cash.md"
+      ],
+      "targets": [
+        {
+          "path": "cash.md",
+          "blockId": "sell-stocks",
+          "displayText": "Sell stocks"
+        }
+      ],
+      "keepNotes": true,
+      "expected": {
+        "changed": true,
+        "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - Sell stocks\n    a paragraph I wrote under it",
+        "removedLinkCount": 1,
+        "removedBulletCount": 0,
+        "removedEntryCount": 0,
+        "unresolvedCount": 0
+      }
+    },
+    {
+      "name": "leading-link-comma-keeps-list-marker",
+      "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^sell-stocks]], [[cash#^other]]",
+      "dailyPath": "2026/20261022.md",
+      "notePaths": [
+        "2026/20261022.md",
+        "cash.md"
+      ],
+      "targets": [
+        {
+          "path": "cash.md",
+          "blockId": "sell-stocks"
+        }
+      ],
+      "cancelKeepsNotes": true,
+      "expected": {
+        "changed": true,
+        "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^other]]",
+        "removedLinkCount": 1,
+        "removedBulletCount": 0,
+        "removedEntryCount": 0,
+        "unresolvedCount": 0
+      }
+    },
+    {
+      "name": "middle-link-space-separator",
+      "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^before]] [[cash#^sell-stocks]] [[cash#^after]]",
+      "dailyPath": "2026/20261022.md",
+      "notePaths": [
+        "2026/20261022.md",
+        "cash.md"
+      ],
+      "targets": [
+        {
+          "path": "cash.md",
+          "blockId": "sell-stocks"
+        }
+      ],
+      "cancelKeepsNotes": true,
+      "expected": {
+        "changed": true,
+        "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^before]] [[cash#^after]]",
+        "removedLinkCount": 1,
+        "removedBulletCount": 0,
+        "removedEntryCount": 0,
+        "unresolvedCount": 0
+      }
+    },
+    {
+      "name": "trailing-link-middle-dot-separator",
+      "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^before]] · [[cash#^sell-stocks]]",
+      "dailyPath": "2026/20261022.md",
+      "notePaths": [
+        "2026/20261022.md",
+        "cash.md"
+      ],
+      "targets": [
+        {
+          "path": "cash.md",
+          "blockId": "sell-stocks"
+        }
+      ],
+      "cancelKeepsNotes": true,
+      "expected": {
+        "changed": true,
+        "content": "## Pomodoros\n\n- [ ] Current (0900-0930)\n  - [[cash#^before]]",
+        "removedLinkCount": 1,
+        "removedBulletCount": 0,
         "removedEntryCount": 0,
         "unresolvedCount": 0
       }

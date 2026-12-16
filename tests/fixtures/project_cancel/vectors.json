@@ -38,7 +38,7 @@
     },
     {
       "path": "2026/20261206.md",
-      "contents": "## Pomodoros\n\n- [ ] Focus (0900-0930)\n  - [[projects/parent#^draft]]\n  - Keep this authored note\n"
+      "contents": "## Pomodoros\n\n- [ ] Focus (0900-0930)\n  - [[projects/parent#^draft]]\n    - Note nested under the project task link\n  - Keep this authored note\n"
     }
   ],
   "entry_vectors": [

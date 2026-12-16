@@ -65,8 +65,28 @@ struct PruneVector {
     content: String,
     daily_path: String,
     note_paths: Vec<String>,
-    targets: Vec<TaskIdentity>,
+    #[serde(default)]
+    keep_notes: bool,
+    targets: Vec<PruneTarget>,
     expected: PruneExpected,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PruneTarget {
+    path: PathBuf,
+    block_id: String,
+    #[serde(default)]
+    display_text: Option<String>,
+}
+
+impl PruneTarget {
+    fn identity(&self) -> TaskIdentity {
+        TaskIdentity {
+            path: self.path.clone(),
+            block_id: self.block_id.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -284,17 +304,33 @@ fn cancel_vectors_drive_the_real_source_writer_and_plan() {
 #[test]
 fn prune_vectors_use_task_identity_and_immediate_pomodoro_semantics() {
     let vectors = vectors();
-    assert_eq!(vectors.prune.len(), 9);
+    assert_eq!(vectors.prune.len(), 14);
     for vector in vectors.prune {
         let daily_path = PathBuf::from(&vector.daily_path);
         let index =
             NoteIndex::from_paths(vector.note_paths.iter().map(PathBuf::from));
-        let targets = vector.targets.into_iter().collect::<BTreeSet<_>>();
-        let result = prune::prune_daily(
+        let targets = vector
+            .targets
+            .iter()
+            .map(PruneTarget::identity)
+            .collect::<BTreeSet<_>>();
+        let display_texts = if vector.keep_notes {
+            vector
+                .targets
+                .iter()
+                .filter_map(|target| {
+                    Some((target.identity(), target.display_text.clone()?))
+                })
+                .collect::<BTreeMap<_, _>>()
+        } else {
+            BTreeMap::new()
+        };
+        let result = prune::prune_daily_with_display_texts(
             &daily_path,
             Some(&vector.content),
             &targets,
             &index,
+            &display_texts,
         );
         assert_eq!(result.changed, vector.expected.changed, "{}", vector.name);
         assert_eq!(
@@ -1022,6 +1058,50 @@ fn source_and_daily_overlap_produce_one_coherent_postimage() {
     assert!(plan.source_postimage.contains("- [-] #task Self-linked"));
     assert!(!plan.source_postimage.contains("[[2026/20261022#^self]]"));
     assert!(plan.source_postimage.contains("- [ ] Focus (0900-0930)"));
+}
+
+#[test]
+fn direct_cancel_keeps_authored_notes_under_its_pomodoro_link() {
+    let settings = tasks_settings();
+    let source_path = PathBuf::from("cash.md");
+    let daily_path = PathBuf::from("2026/20261022.md");
+    let source = "- [ ] #task Sell stocks ^sell-stocks\n";
+    let daily = concat!(
+        "## Pomodoros\n\n",
+        "- [ ] Focus (0900-0930)\n",
+        "  - [[cash#^sell-stocks]]\n",
+        "    - keep this authored note\n",
+    );
+    let index =
+        NoteIndex::from_paths([source_path.clone(), daily_path.clone()]);
+    let plan = plan_task_cancel(TaskCancelInput {
+        source_path: source_path.clone(),
+        source_block_id: Some("sell-stocks".into()),
+        source_line_index: 0,
+        source_text: source.into(),
+        source_is_new: false,
+        ordered_reasons: Vec::new(),
+        today: date("2026-10-22"),
+        stamp: minute_stamp("2026-10-22"),
+        close_minute: None,
+        note_index: &index,
+        tasks_settings: &settings,
+        note_settings: &settings,
+        daily_path,
+        daily_state: DailyReadState::Present(daily.into()),
+        dependency_snapshots: vec![(source_path, source.into())],
+    })
+    .expect("direct cancel plan");
+
+    assert_eq!(
+        plan.daily_postimage.as_deref(),
+        Some(concat!(
+            "## Pomodoros\n\n",
+            "- [ ] Focus (0900-0930)\n",
+            "  - Sell stocks\n",
+            "    - keep this authored note\n",
+        ))
+    );
 }
 
 #[test]

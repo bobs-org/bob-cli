@@ -272,6 +272,12 @@ fn cascade_plans_the_full_tree_and_composes_prune_and_outside_recovery() {
     assert!(!plan.postimages.contains_key(Path::new("other-note.md")));
     let daily = &plan.postimages[&value.daily_path];
     assert!(!daily.contains("[[projects/parent#^draft]]"));
+    assert!(
+        daily.contains(
+            "  - Draft copy\n    - Note nested under the project task link"
+        ),
+        "project-cancel Pomodoro postimage:\n{daily}"
+    );
     assert!(daily.contains("Keep this authored note"));
     let outside = &plan.postimages[Path::new("outside.md")];
     assert!(outside.starts_with("- [ ] #task External dependent"));

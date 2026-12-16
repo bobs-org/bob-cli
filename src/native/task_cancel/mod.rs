@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use chrono::{NaiveDate, NaiveDateTime};
 
 use crate::native::{
-    note_tasks::NoteTaskSettings, task_status_hooks::TasksSettings,
+    note_tasks::NoteTaskSettings,
+    task_status_hooks::{kept_notes_display_text, TasksSettings},
     vault_links::NoteIndex,
 };
 
@@ -176,11 +177,35 @@ pub(crate) fn plan_task_cancel(
             }])
         })
         .unwrap_or_default();
-    let prune = prune::prune_daily(
+    let display_texts = input
+        .source_block_id
+        .as_ref()
+        .map(|block_id| {
+            let identity = TaskIdentity {
+                path: input.source_path.clone(),
+                block_id: block_id.clone(),
+            };
+            let display_text = kept_notes_display_text(
+                source_line,
+                &input.note_settings.global_filter,
+                Some(block_id),
+            );
+            BTreeMap::from([(
+                identity,
+                if display_text.trim().is_empty() {
+                    block_id.clone()
+                } else {
+                    display_text
+                },
+            )])
+        })
+        .unwrap_or_default();
+    let prune = prune::prune_daily_with_display_texts(
         &input.daily_path,
         daily_base,
         &targets,
         input.note_index,
+        &display_texts,
     );
 
     let mut snapshots = input

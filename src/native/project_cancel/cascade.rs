@@ -17,14 +17,17 @@ use crate::native::{
     task_anatomy::{task_anatomy, AnatomyRole},
     task_cancel::{
         line::edit_source_create_log,
-        prune::{prune_daily, TaskIdentity},
+        prune::{prune_daily_with_display_texts, TaskIdentity},
         DailyReadState,
     },
     task_complete::successors::{
         plan_recovery_only, CompletedTask, SuccessorInput, SuccessorSelection,
     },
     task_log_stamp::parse_task_log_stamp,
-    task_status_hooks::{logical_lines, parse_tasks, FileScan, TasksSettings},
+    task_status_hooks::{
+        kept_notes_display_text, logical_lines, parse_tasks, FileScan,
+        TasksSettings,
+    },
 };
 
 #[derive(Debug, Clone)]
@@ -185,12 +188,52 @@ pub(crate) fn plan_cascade(
             })
         })
         .collect::<BTreeSet<_>>();
+    let display_texts = planned
+        .iter()
+        .filter_map(|member| {
+            let block_id = member.block_id.as_ref()?;
+            Some((
+                TaskIdentity {
+                    path: member.path.clone(),
+                    block_id: block_id.clone(),
+                },
+                {
+                    let display_text = working
+                        .iter()
+                        .find(|file| file.relative_path == member.path)
+                        .and_then(|file| {
+                            logical_lines(&file.contents)
+                                .get(member.line_index)
+                                .copied()
+                        })
+                        .map(|line| {
+                            kept_notes_display_text(
+                                line,
+                                &input.note_settings.global_filter,
+                                Some(block_id),
+                            )
+                        })
+                        .unwrap_or_default();
+                    if display_text.trim().is_empty() {
+                        block_id.clone()
+                    } else {
+                        display_text
+                    }
+                },
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
     let daily_base = overlay
         .get(&input.daily_path)
         .map(String::as_str)
         .or(daily_preimage.as_deref());
-    let prune =
-        prune_daily(&input.daily_path, daily_base, &targets, input.note_index);
+    let prune = prune_daily_with_display_texts(
+        &input.daily_path,
+        daily_base,
+        &targets,
+        input.note_index,
+        &display_texts,
+    );
     if let Some(text) = &prune.content {
         overlay.insert(input.daily_path.clone(), text.clone());
     }
