@@ -69,6 +69,46 @@ pub(super) fn parse_project_at(
         .map(|core| core.into_project(today))
 }
 
+/// Whether project sync owns `#hide` on one zero-based physical line of a
+/// project note. Keep the decision beside the project's own schedule model
+/// so the task-card reader cannot drift from the sync writer.
+pub(crate) fn task_hide_owner(
+    contents: &str,
+    line_index: usize,
+) -> Option<super::super::task_line_tags::HideOwner> {
+    let today = bob_env::current_datetime().date();
+    let mut issues = Vec::new();
+    let project = parse_project_at(
+        Path::new("task-tags.md"),
+        contents,
+        today,
+        &mut issues,
+    )?;
+    if project.status.is_terminal() {
+        return None;
+    }
+    let line_number = line_index.checked_add(1)?;
+    let task = project
+        .task_lines
+        .iter()
+        .find(|task| task.line_number == line_number)?;
+
+    if task.is_prj && project.prj_task.state == PrjTaskState::Open {
+        return Some(super::super::task_line_tags::HideOwner::Prj);
+    }
+
+    let schedule =
+        super::sync::project_schedule_for_sync(&project, &project.status)?;
+    let policy = TaskSchedulePolicy::for_schedule(schedule.date, today);
+    let mut probe = *task;
+    // Sync's removal predicate includes current presence. Set one only on
+    // this local copy to ask whether this line would lose a newly added tag.
+    probe.hide_tag_count = 1;
+    policy
+        .ordinary_hide_needs_removal(probe)
+        .then_some(super::super::task_line_tags::HideOwner::DatedProject)
+}
+
 pub(super) fn parse_project_core(
     relative_path: &Path,
     contents: &str,

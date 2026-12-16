@@ -181,6 +181,10 @@ mod task_fields;
 // only caller until then.
 #[cfg_attr(not(test), allow(dead_code))]
 mod task_instants;
+// Pure line contract consumed by the Task Card JavaScript twin in the
+// navigation-hotkeys repository; Rust vectors are its canonical source.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod task_line_tags;
 mod task_locator;
 mod task_merge;
 mod task_move;

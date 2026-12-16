@@ -1,0 +1,146 @@
+{
+  "schema_version": 1,
+  "groups": {
+    "read": [
+      {
+        "id": "whole-tags-and-protected-ranges",
+        "input": {
+          "line": "- [ ] #task Work #Hide #office #hide/sub `#off` [[#agent]] [link](url/#on) [note:: #agent]"
+        },
+        "expected": {
+          "present": ["Hide"],
+          "foreign": ["office", "hide/sub"],
+          "bob_owned": ["task"],
+          "protected": ["off", "agent", "on", "agent"]
+        }
+      },
+      {
+        "id": "deprecated-off-is-a-clock-member",
+        "input": {"line": "- [ ] #task Work #offclock #on"},
+        "expected": {
+          "present": ["on"],
+          "group_members": ["offclock", "on"],
+          "bob_owned": ["task", "offclock"]
+        }
+      }
+    ],
+    "apply": [
+      {
+        "id": "insert-after-birth-stamps",
+        "input": {
+          "line": "- [ ] #task Draft [fresh:: D] [created_at:: 2026-12-16T09:12] [created::2026-12-16] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft [fresh:: D] [created_at:: 2026-12-16T09:12] #hide [created::2026-12-16] ^draft"
+        }
+      },
+      {
+        "id": "add-before-task-link-fields-and-preserve-spaces",
+        "input": {
+          "line": "- [ ] () — Sync  [t:: 25m] ^meet",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {"line": "- [ ] () — Sync  #hide [t:: 25m] ^meet"}
+      },
+      {
+        "id": "swap-agent-member-in-place",
+        "input": {
+          "line": "- [ ] #task Draft #agent ^draft",
+          "edits": [{"add": "agent_plan"}]
+        },
+        "expected": {"line": "- [ ] #task Draft #agent_plan ^draft"}
+      },
+      {
+        "id": "remove-preserves-double-field-spacing",
+        "input": {
+          "line": "- [ ] #task Draft  #hide [created::D] ^draft",
+          "edits": [{"remove": "hide"}]
+        },
+        "expected": {"line": "- [ ] #task Draft  [created::D] ^draft"}
+      },
+      {
+        "id": "remove-leading-clock-tag",
+        "input": {
+          "line": "- [ ] #task #off Walk the dog",
+          "edits": [{"remove": "off"}]
+        },
+        "expected": {"line": "- [ ] #task Walk the dog"}
+      },
+      {
+        "id": "remove-clock-conflict-members",
+        "input": {
+          "line": "- [ ] #task Draft #off #on ^draft",
+          "edits": [{"remove": "off"}]
+        },
+        "expected": {"line": "- [ ] #task Draft ^draft"}
+      },
+      {
+        "id": "adding-an-existing-tag-is-byte-noop",
+        "input": {
+          "line": "- [ ] #task Draft #hide  [created::D]",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {"line": "- [ ] #task Draft #hide  [created::D]"}
+      },
+      {
+        "id": "crlf-is-preserved",
+        "input": {
+          "line": "- [ ] #task Draft [created::D] ^draft\r",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {"line": "- [ ] #task Draft #hide [created::D] ^draft\r"}
+      }
+    ],
+    "refuse": [
+      {
+        "id": "protected-only-removal",
+        "input": {"line": "- [ ] #task Draft `#hide`", "edits": [{"remove": "hide"}]},
+        "expected": {"code": "protected_tag"}
+      },
+      {
+        "id": "non-task-layout",
+        "input": {"line": "#task prose", "edits": [{"add": "hide"}]},
+        "expected": {"code": "unfamiliar_layout"}
+      },
+      {
+        "id": "bob-owned-add-refuses",
+        "input": {"line": "- [ ] #task prose", "edits": [{"add": "prj"}]},
+        "expected": {"code": "bob_owned_tag"}
+      }
+    ],
+    "hide_owner": [
+      {
+        "id": "open-project-task-is-sync-owned",
+        "input": {
+          "note": "---\ntype: [[project]]\n---\n- [ ] #task #prj Project outcome #hide ^prj\n- [ ] #task Ordinary work #hide [scheduled:: 2099-01-01]\n",
+          "line_index": 3
+        },
+        "expected": {"owner": "Prj"}
+      },
+      {
+        "id": "dated-project-work-is-sync-owned",
+        "input": {
+          "note": "---\ntype: [[project]]\nscheduled: 2099-01-01\n---\n- [ ] #task #prj Project outcome #hide ^prj\n- [ ] #task Ordinary work #hide\n",
+          "line_index": 5
+        },
+        "expected": {"owner": "DatedProject"}
+      }
+    ],
+    "capture_parity": [
+      {
+        "id": "capture-writer-order-and-birth-stamp",
+        "input": {
+          "body": "Plan the release #off #agent",
+          "body_without_tags": "Plan the release",
+          "tags": ["off", "agent"],
+          "created": "2026-12-16",
+          "birth": "2026-12-16T09:12"
+        },
+        "expected": {
+          "task_line": "- [ ] #task Plan the release [created_at:: 2026-12-16T09:12] #off #agent [created::2026-12-16]"
+        }
+      }
+    ]
+  }
+}

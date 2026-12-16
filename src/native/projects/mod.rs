@@ -540,7 +540,7 @@ pub(crate) use scan::{
     frontmatter_value, is_excluded_directory, is_markdown_file,
     is_prose_type_name, list_item_content, open_task_count, parse_frontmatter,
     parse_offclock_types, project_is_finished, project_name_aliases,
-    trim_yaml_scalar, walk_typed_notes, wikilink_path_target,
+    task_hide_owner, trim_yaml_scalar, walk_typed_notes, wikilink_path_target,
     wikilink_spans_in_line, FrontmatterScalar, OffclockTypesParsed,
 };
 pub(crate) use surface::{
