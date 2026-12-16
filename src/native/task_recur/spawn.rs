@@ -252,15 +252,15 @@ pub(crate) fn plan_recurring_close(
                         })
                         .collect::<Vec<_>>();
                     let has_once = branch.iter().any(|node| {
-                        has_tag(&lines[node.line_index].text, "#once")
+                        has_tag(lines[node.line_index].text, "#once")
                     });
                     let all_open =
                         branch.iter().all(|node| node.mark == ReqMark::Open);
-                    if has_tag(&lines[child.line].text, "#once") {
+                    if has_tag(lines[child.line].text, "#once") {
                         summary.kept_once += branch
                             .iter()
                             .filter(|node| {
-                                has_tag(&lines[node.line_index].text, "#once")
+                                has_tag(lines[node.line_index].text, "#once")
                             })
                             .count();
                     } else if all_open && !has_once {
@@ -565,7 +565,7 @@ fn reset_req_branch(
     let mut output = raw.to_vec();
     let excluded = branch
         .iter()
-        .filter(|node| has_tag(&lines[node.line_index].text, "#once"))
+        .filter(|node| has_tag(lines[node.line_index].text, "#once"))
         .map(|node| (node.line_index, node.subtree_end))
         .collect::<Vec<_>>();
     let mut reset = 0;
