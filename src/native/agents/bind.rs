@@ -403,7 +403,7 @@ fn parse_expect(raw: &str) -> Result<String, AgentsError> {
     }
 }
 
-fn request_error(error: RequestError) -> AgentsError {
+pub(super) fn request_error(error: RequestError) -> AgentsError {
     AgentsError {
         code: error.code,
         message: error.message,
@@ -503,7 +503,7 @@ fn link_target(resolved: &ResolvedTask) -> String {
 
 /// Mint a block ID from the task's title (agent links and family tags
 /// excluded) that no anchor in the note uses yet.
-fn mint_id(
+pub(super) fn mint_id(
     resolved: &ResolvedTask,
     settings: &NoteTaskSettings,
     folder: &str,
@@ -649,7 +649,7 @@ fn raise_checkbox(line: &str) -> String {
 }
 
 /// Logical lines with endings dropped, indexed like `note_tasks::scan`.
-fn logical_lines(contents: &str) -> Vec<&str> {
+pub(super) fn logical_lines(contents: &str) -> Vec<&str> {
     contents
         .split_inclusive('\n')
         .map(|segment| {
@@ -660,7 +660,11 @@ fn logical_lines(contents: &str) -> Vec<&str> {
 }
 
 /// `contents` with logical line `index` replaced, its ending kept.
-fn replace_line(contents: &str, index: usize, new_line: &str) -> String {
+pub(super) fn replace_line(
+    contents: &str,
+    index: usize,
+    new_line: &str,
+) -> String {
     let mut out = String::with_capacity(contents.len() + new_line.len());
     for (current, segment) in contents.split_inclusive('\n').enumerate() {
         if current == index {
@@ -680,7 +684,7 @@ fn replace_line(contents: &str, index: usize, new_line: &str) -> String {
     out
 }
 
-fn slash_path(path: &Path) -> String {
+pub(super) fn slash_path(path: &Path) -> String {
     path.components()
         .filter_map(|component| component.as_os_str().to_str())
         .collect::<Vec<_>>()

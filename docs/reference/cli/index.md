@@ -51,6 +51,7 @@ Every `bob` command, generated from the same help text `bob --help` prints.
 | Command | What it does |
 | --- | --- |
 | [`bob agents`](agents.md) | Bind agents; list requests; list, show, and update agent notes |
+| [`bob agents anchor`](agents.md#bob-agents-anchor) | Anchor a requested task with a block ID for dispatch |
 | [`bob agents bind`](agents.md#bob-agents-bind) | Bind an agent run to its task: one guarded task-line write |
 | [`bob agents list`](agents.md#bob-agents-list) | List agent notes with state, task, project, and run (default) |
 | [`bob agents requests`](agents.md#bob-agents-requests) | List live tasks tagged #agent, #agent_plan, or #agent_research |

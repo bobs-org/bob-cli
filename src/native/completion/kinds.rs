@@ -667,7 +667,28 @@ const TABLE: &[Entry] = &[
     // Agent stems, run keys, and agent-authored return text are free
     // text: the bridge supplies them, never a completion provider.
     // A task locator (note:block-id, [[note#^id]], or a stable key) is
-    // supplied by the bridge, never completed.
+    // supplied by the bridge, never completed. So are the digests, note
+    // revision, and twin occurrence `anchor` copies from a request record.
+    Entry {
+        path: &["agents", "anchor"],
+        arg: "expect",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "anchor"],
+        arg: "occurrence",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "anchor"],
+        arg: "revision",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "anchor"],
+        arg: "task",
+        kind: Kind::FreeText,
+    },
     Entry {
         path: &["agents", "bind"],
         arg: "agent",

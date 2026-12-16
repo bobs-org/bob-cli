@@ -20,6 +20,9 @@ impl NativeCommand {
     pub(crate) fn command(self) -> ClapCommand {
         match self {
             NativeCommand::Prose => crate::native::prose::cli::build_cli(),
+            NativeCommand::AgentsAnchor => {
+                crate::native::agents::anchor_cli::anchor_command()
+            }
             NativeCommand::AgentsBind => {
                 crate::native::agents::bind_cli::bind_command()
             }

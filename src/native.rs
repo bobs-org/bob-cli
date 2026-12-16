@@ -220,11 +220,13 @@ pub(crate) use vault_sync::{
 mod vault_task_loss;
 mod walks;
 pub(crate) mod worker_threads;
+pub(crate) mod writer_pin;
 pub(crate) mod yaml_spans;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NativeCommand {
     Prose,
+    AgentsAnchor,
     AgentsBind,
     AgentsList,
     AgentsRequests,
@@ -363,6 +365,7 @@ pub(crate) fn command_for_script(
 pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
     match command {
         NativeCommand::Prose => prose::run(args),
+        NativeCommand::AgentsAnchor => agents::anchor_cli::run_anchor(args),
         NativeCommand::AgentsBind => agents::bind_cli::run_bind(args),
         NativeCommand::AgentsList => agents::cli::run_list(args),
         NativeCommand::AgentsRequests => {

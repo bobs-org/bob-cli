@@ -13,6 +13,8 @@
 //! change lands in the agent note. See
 //! `docs/agents.md`.
 
+pub(crate) mod anchor;
+pub(crate) mod anchor_cli;
 pub(crate) mod bind;
 pub(crate) mod bind_cli;
 pub(crate) mod cli;
@@ -24,6 +26,8 @@ pub(crate) mod requests_cli;
 pub(crate) mod residence;
 pub(crate) mod store;
 
+#[cfg(test)]
+mod anchor_tests;
 #[cfg(test)]
 mod bind_tests;
 #[cfg(test)]

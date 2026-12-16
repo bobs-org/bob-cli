@@ -1,3 +1,6 @@
+BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE: "Debug-build fault-injection hook used by agents anchor tests after the task-line write."
+BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE: "Debug-build fault-injection hook used by agents bind tests between the agent-note and task-note writes."
+BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE: "Debug-build fault-injection hook used by agents bind and anchor tests before the task-note write."
 BOB_BUILD_VERSION: "Compile-time rustc env baked into bob --version by just install and the release binary job; runtime bob ignores it. Documented in docs/reference/releases.md."
 BOB_COMPLETE_DEADLINE_MS: "Hidden shell-completion test override for the fixed prompt deadline."
 BOB_COMPLETION_PROBE: "Private child-process marker used by shell-completion verification."

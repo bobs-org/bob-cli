@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer, the bob agents requests contract, and bob agents JSON.
+description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, and bob agents JSON.
 ---
 
 # Agent notes
@@ -169,6 +169,7 @@ character that would open a list, heading, or quote is escaped.
 
 | Command | Effect |
 | --- | --- |
+| `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [writer-pinned](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)) |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
@@ -305,6 +306,9 @@ Each record carries:
 | `block_id` | The trailing block ID, or null |
 | `residence`, `line` | Vault-relative note path and one-based line |
 | `digest` | 12 hex of SHA-256 over the task line and its child subtree, trailing whitespace dropped; any edit inside the block changes it |
+| `occurrence` | Zero-based index of this task among the note's identical task lines (compared as `intent_digest` reads the task line), in document order |
+| `note_revision` | 16 hex of SHA-256 over the residence note's bytes; any edit to the note changes it |
+| `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
 | `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
 | `eligible` | The lane allows dispatch |
@@ -318,12 +322,74 @@ A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
 and logs.
 
+`intent_digest` is what the task asks for. Anchoring a block ID, binding an
+agent link, and writing, replacing, or clearing a managed
+`- ⚠️ AGENT: <reason> · <fix>` refusal row never change it, so the dispatch
+bridge never mistakes its own writes for new intent; any other edit inside
+the block does. `occurrence` tells identical twin lines apart: two task
+lines are twins when they read the same once agent links and the trailing
+block ID are dropped, so anchoring one twin never renumbers the other.
+
+## Writer pin {#writer-pin}
+
+Dispatch-origin writes run on one host only. `agents.writer` in the Bob
+config names that host:
+
+```yaml
+agents:
+  writer: athena
+```
+
+`bob agents anchor` checks the pin before it reads the vault. The pin fails
+closed: when `agents.writer` is unset, or names another host, the write
+exits 2 with `not_writer`, and the message names this host, the configured
+host, and the `agents.writer` key. A value that is not a nonempty string
+refuses with `config_invalid`. Hosts compare as the `HOSTNAME` (else
+`hostname`) slug, lower-cased. Manual binds (`origin: bind`), `list`, and
+`show` never read the pin, so `bob agents bind` keeps working on every host
+even when the pin is unset or malformed.
+
+## Anchor {#anchor}
+
+`bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` gives
+one requested task a block ID, so every later dispatch write names it as
+`path#^block-id`. Pass the `locator`, `intent_digest`, `note_revision`, and
+`occurrence` of the task's [requests](#requests) record. `-o dispatch` is
+required and [writer-pinned](#writer-pin). One anchor is one guarded write,
+planned under the vault lock against bytes read under it:
+
+1. **Resolve.** When the note still has `-R`, the locator resolves exactly.
+   When the note changed, a block-ID locator still names its task, but an
+   id-less `path@hex8[~N]` key may now name another twin or nothing, so the
+   task is re-resolved in that note as the one whose `intent_digest` is `-e`
+   and whose `occurrence` is `-n`.
+2. **Check.** A Done or Cancelled task exits 2 (`task_closed`). An intent
+   digest other than `-e`, or (for an id-less key) an occurrence other than
+   `-n`, exits 3 (`digest_mismatch`). Neither writes anything.
+3. **Mint.** A task without a block ID gets one, minted the way
+   [bind](#bind) mints it, appended to the task line with one atomic write.
+   Nothing else in the note changes.
+
+A task that already has a block ID is reported with `changed: false`, so a
+replay leaves the file byte-identical. The intent digest is the same before
+and after the anchor. If the note changed after it was read, anchor exits 1
+(`stale_note`) and writes nothing. It never commits or syncs.
+
+Debug builds honor three fault points for crash-boundary tests:
+`BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE`,
+`BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE` (between bind's agent-note and
+task-note writes), and `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`. Set to `1`,
+each stops the writer there with exit 1 (`fault_injected`) and skips its
+cleanup, as a crash would; rerunning the same command converges. Release
+builds compile them out.
+
 ## JSON {#json}
 
 Every `-f json` payload carries `ok` and `schema_version: 1`.
 
 | Command | Shape |
 | --- | --- |
+| `bob agents anchor` | `changed`, `locator`, `block_id`, `block_id_minted`, `path`, `line`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents bind` | `changed`, `path`, `task`, `line`, `block_id`, `block_id_minted`, `task_link`, `lane_before`, `lane`, `lane_raised`, `digest_before`, `digest`, `link`, `consumed_tags[]`, `replaced`, `work_log`, `note_created`, `agent_note` |
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
@@ -357,11 +423,16 @@ agent note whose link was replaced, or null. `work_log` is the stamped entry,
 or null when nothing was written. `agent_note` is the bound note, in the same
 view `show` prints. `changed: false` means a replay left every file untouched.
 
+In an `anchor` payload, `locator` is `path#^block-id` after the write and
+`path` the residence note. `digest` and `note_revision` describe the block
+and the note after the write, and `intent_digest` equals the `-e` that was
+passed. `block_id_minted` is true when this anchor wrote the block ID.
+
 Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"}}`:
 
 | Code | Exit | Cause |
 | --- | --- | --- |
-| `config_invalid` | 2 | Bad `agents:` config |
+| `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` on a dispatch write |
 | `invalid_agent` | 2 | Stem is empty, padded, hidden, ends in `.md`, or has a path separator, `:`, or control character |
 | `agent_note_missing` | 2 | No note with that stem |
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |
@@ -369,11 +440,13 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `reserved_state` | 2 | A state v1 does not write |
 | `state_regression` | 2 | A terminal state would return to an active one |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r` is empty, or `-e` is not a 12-hex digest |
-| `digest_mismatch` | 3 | `bind -e` no longer matches the task block |
-| `task_closed` | 2 | `bind` names a Done or Cancelled task |
+| `invalid_value` | 2 | `-r` is empty, `-e` is not a 12-hex digest, or `anchor -R` is not a 16-hex revision |
+| `not_writer` | 2 | A dispatch write on a host that `agents.writer` does not name, or with `agents.writer` unset |
+| `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
+| `task_closed` | 2 | `bind` or `anchor` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
-| `stale_note` | 1 | The task note changed while `bind` was planning |
+| `stale_note` | 1 | The task note changed while `bind` or `anchor` was planning |
+| `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
 | `invalid_locator` | 2 | `-t` is not a task locator |
 | `task_not_found` | 2 | No live note or task matches `-t` |
 | `ambiguous_note` / `ambiguous_task` | 2 | `-t` names more than one note, or a duplicated block ID |

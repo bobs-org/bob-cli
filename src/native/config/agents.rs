@@ -1,9 +1,14 @@
-//! `agents:` config block: where agent-run notes live.
+//! `agents:` config block: where agent-run notes live and which host may
+//! write for dispatch.
 //!
 //! `agents.folder` names the vault folder that holds
-//! `<folder>/<YYYY>/<stem>.md` agent notes (default `agents`). It is
-//! unrelated to the `agent:` signature block, which names the environment
-//! variables whose values sign record notes.
+//! `<folder>/<YYYY>/<stem>.md` agent notes (default `agents`).
+//! `agents.writer` names the one host whose dispatch-origin writes
+//! (`bob agents anchor`, and later dispatch binds, updates, and refusals)
+//! are allowed; unset refuses every dispatch write (fail closed). Manual
+//! binds never read it. The block is unrelated to the `agent:` signature
+//! block, which names the environment variables whose values sign record
+//! notes.
 
 use std::path::{Component, Path};
 
@@ -19,12 +24,39 @@ pub(crate) struct AgentsConfig {
     /// Vault-relative folder, validated: nonempty, relative, and made only
     /// of ordinary path segments.
     pub(crate) folder: String,
+    /// `agents.writer`: the host allowed to make dispatch-origin writes.
+    pub(crate) writer: WriterPin,
+}
+
+/// The `agents.writer` value. Only dispatch-origin writes read it, so a
+/// malformed value refuses those writes without breaking `list`, `show`,
+/// or manual binds.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum WriterPin {
+    /// Absent or null: every dispatch write refuses (fail closed).
+    #[default]
+    Unset,
+    /// A trimmed, nonempty host label.
+    Host(String),
+    /// Not a nonempty string; the message names the key and the file.
+    Invalid(String),
+}
+
+impl WriterPin {
+    /// The configured host, when one is set and valid.
+    pub(crate) fn host(&self) -> Option<&str> {
+        match self {
+            Self::Host(host) => Some(host),
+            Self::Unset | Self::Invalid(_) => None,
+        }
+    }
 }
 
 impl Default for AgentsConfig {
     fn default() -> Self {
         Self {
             folder: DEFAULT_AGENTS_FOLDER.to_owned(),
+            writer: WriterPin::Unset,
         }
     }
 }
@@ -76,10 +108,14 @@ pub(crate) fn parse_agents_config(
             path.display()
         )));
     };
+    let writer = parse_writer(&mapping, path);
     let key = serde_yaml::Value::String("folder".to_owned());
     let folder = match mapping.get(&key) {
         None | Some(serde_yaml::Value::Null) => {
-            return Ok(AgentsConfig::default());
+            return Ok(AgentsConfig {
+                writer,
+                ..AgentsConfig::default()
+            });
         }
         Some(serde_yaml::Value::String(folder)) => folder.trim().to_owned(),
         Some(_) => {
@@ -104,7 +140,26 @@ pub(crate) fn parse_agents_config(
     }
     Ok(AgentsConfig {
         folder: folder.trim_end_matches('/').to_owned(),
+        writer,
     })
+}
+
+/// `agents.writer`: a nonempty host label, or unset (null or absent).
+/// Any other value is [`WriterPin::Invalid`], never a load error.
+fn parse_writer(mapping: &serde_yaml::Mapping, path: &Path) -> WriterPin {
+    let key = serde_yaml::Value::String("writer".to_owned());
+    match mapping.get(&key) {
+        None | Some(serde_yaml::Value::Null) => WriterPin::Unset,
+        Some(serde_yaml::Value::String(writer))
+            if !writer.trim().is_empty() =>
+        {
+            WriterPin::Host(writer.trim().to_owned())
+        }
+        Some(_) => WriterPin::Invalid(format!(
+            "agents.writer in {} must be a nonempty host label",
+            path.display()
+        )),
+    }
 }
 
 /// A relative path made only of ordinary segments: no root, no `.`/`..`,
@@ -150,6 +205,41 @@ mod tests {
         let config = parse("agents:\n  folder: ' runs/agents/ '\n")
             .expect("valid folder");
         assert_eq!(config.folder, "runs/agents");
+    }
+
+    #[test]
+    fn writer_is_an_optional_trimmed_host_label() {
+        assert_eq!(
+            parse("agents: {}\n").expect("empty").writer,
+            WriterPin::Unset
+        );
+        assert_eq!(
+            parse("agents:\n  writer: null\n").expect("null").writer,
+            WriterPin::Unset
+        );
+        let config = parse("agents:\n  writer: ' athena '\n").expect("writer");
+        assert_eq!(config.writer.host(), Some("athena"));
+        assert_eq!(config.folder, DEFAULT_AGENTS_FOLDER);
+        let config = parse("agents:\n  folder: bots\n  writer: athena\n")
+            .expect("both keys");
+        assert_eq!(config.folder, "bots");
+        assert_eq!(config.writer.host(), Some("athena"));
+    }
+
+    #[test]
+    fn a_malformed_writer_never_breaks_the_folder() {
+        for text in [
+            "agents:\n  writer: ''\n",
+            "agents:\n  writer: 3\n",
+            "agents:\n  folder: bots\n  writer: [athena]\n",
+        ] {
+            let config = parse(text).expect(text);
+            let WriterPin::Invalid(message) = &config.writer else {
+                panic!("{text}: {:?}", config.writer);
+            };
+            assert!(message.contains("agents.writer"), "{text}: {message}");
+            assert_eq!(config.writer.host(), None);
+        }
     }
 
     #[test]

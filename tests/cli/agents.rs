@@ -1068,3 +1068,404 @@ fn bind_help_lists_options_alphabetically_with_short_aliases() {
     assert!(help.contains("Exit codes:"), "{help}");
     assert!(help.contains("3  --expect"), "{help}");
 }
+
+// -------------------------------------------------------------- anchor
+
+const TWINS: &str = "\
+---
+type: \"[[area]]\"
+---
+- [ ] #task Water the plants #agent
+  - the ferns too
+- [ ] #task Water the plants #agent
+  - the ferns too
+- [ ] #task Other ^other
+";
+
+/// Run `bob agents` as `host` with `config` as the Bob config file, plus
+/// extra environment.
+fn agents_on(
+    vault: &Path,
+    host: &str,
+    config: &str,
+    env: &[(&str, &str)],
+    args: &[&str],
+) -> std::process::Output {
+    let config_path = vault.join(".bob-config.yml");
+    fs::write(&config_path, config).expect("config");
+    let mut command = bob_command();
+    command
+        .arg("agents")
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("BOB_CONFIG_FILE", &config_path)
+        .env("HOSTNAME", host)
+        .env("BOB_NOW", "2026-12-14 19:05")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"));
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().expect("run bob agents")
+}
+
+const PINNED: &str = "agents:\n  writer: athena\n";
+
+/// The `anchor` arguments a bridge builds from one `requests` record.
+fn anchor_args(record: &Value) -> Vec<String> {
+    vec![
+        "anchor".into(),
+        "-t".into(),
+        record["locator"].as_str().expect("locator").into(),
+        "-e".into(),
+        record["intent_digest"].as_str().expect("intent").into(),
+        "-R".into(),
+        record["note_revision"].as_str().expect("revision").into(),
+        "-n".into(),
+        record["occurrence"].to_string(),
+        "-o".into(),
+        "dispatch".into(),
+        "-f".into(),
+        "json".into(),
+    ]
+}
+
+fn twin_records(vault: &Path) -> Vec<Value> {
+    let output = agents(vault, &["requests", "-f", "json"]);
+    assert_success(&output);
+    json(&output)["requests"]
+        .as_array()
+        .expect("requests")
+        .clone()
+}
+
+fn strs(args: &[String]) -> Vec<&str> {
+    args.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn requests_records_carry_occurrence_revision_and_intent_digest() {
+    let vault = TempDir::new("bob-cli-agents-anchor-fields");
+    write_note(vault.path(), "work.md", TWINS);
+    let records = twin_records(vault.path());
+    assert_eq!(records.len(), 2);
+    assert_eq!(records[0]["occurrence"], 0);
+    assert_eq!(records[1]["occurrence"], 1);
+    assert_eq!(records[0]["intent_digest"], records[1]["intent_digest"]);
+    assert_eq!(records[0]["intent_digest"], records[0]["digest"]);
+    assert_eq!(records[0]["note_revision"], records[1]["note_revision"]);
+    assert_eq!(
+        records[0]["note_revision"]
+            .as_str()
+            .expect("revision")
+            .len(),
+        16
+    );
+}
+
+#[test]
+fn anchor_is_pinned_to_agents_writer_and_fails_closed() {
+    let vault = TempDir::new("bob-cli-agents-anchor-pin");
+    write_note(vault.path(), "work.md", TWINS);
+    let args = anchor_args(&twin_records(vault.path())[1]);
+
+    for (config, host, needle) in [
+        ("", "athena", "agents.writer is unset"),
+        (
+            "agents:\n  folder: agents\n",
+            "athena",
+            "agents.writer is unset",
+        ),
+        (PINNED, "apollo", "agents.writer is athena"),
+    ] {
+        let output = agents_on(vault.path(), host, config, &[], &strs(&args));
+        assert_eq!(output.status.code(), Some(2), "{}", format_output(&output));
+        let payload = json(&output);
+        assert_eq!(payload["error"]["code"], "not_writer");
+        let message = payload["error"]["message"].as_str().expect("message");
+        assert!(message.contains(needle), "{message}");
+        assert!(message.contains(&format!("({host})")), "{message}");
+        assert_eq!(
+            fs::read_to_string(vault.path().join("work.md")).expect("work"),
+            TWINS
+        );
+    }
+    let text =
+        agents_on(vault.path(), "apollo", PINNED, &[], &strs(&args[..11]));
+    assert_eq!(text.status.code(), Some(2));
+    assert!(
+        stderr(&text).contains("bob agents anchor: this host (apollo)"),
+        "{}",
+        format_output(&text)
+    );
+
+    let output = agents_on(vault.path(), "athena", PINNED, &[], &strs(&args));
+    assert_success(&output);
+    let payload = json(&output);
+    assert_eq!(payload["ok"], true);
+    assert_eq!(payload["schema_version"], 1);
+    assert_eq!(payload["changed"], true);
+    assert_eq!(payload["block_id_minted"], true);
+    assert_eq!(payload["path"], "work.md");
+    assert_eq!(payload["line"], 6);
+    let block_id = payload["block_id"].as_str().expect("block id");
+    assert_eq!(payload["locator"], format!("work.md#^{block_id}"));
+    assert_eq!(
+        payload["intent_digest"],
+        twin_records(vault.path())[1]["intent_digest"]
+    );
+    let work = fs::read_to_string(vault.path().join("work.md")).expect("work");
+    assert_eq!(
+        work,
+        TWINS.replacen(
+            "- [ ] #task Water the plants #agent\n  - the ferns too\n- [ ] #task Other",
+            &format!(
+                "- [ ] #task Water the plants #agent ^{block_id}\n  - the ferns too\n- [ ] #task Other"
+            ),
+            1
+        )
+    );
+}
+
+#[test]
+fn manual_binds_never_consult_the_writer_pin() {
+    for (tag, config) in [("unset", ""), ("elsewhere", PINNED)] {
+        let vault = bind_vault(&format!("pin-{tag}"));
+        let mut args = BIND_ARGS.to_vec();
+        args.extend(["-f", "json"]);
+        let output = agents_on(vault.path(), "apollo", config, &[], &args);
+        assert_success(&output);
+        assert_eq!(json(&output)["agent_note"]["origin"], "bind");
+        assert_eq!(
+            fs::read_to_string(vault.path().join("work.md")).expect("work"),
+            BOUND
+        );
+    }
+}
+
+#[test]
+fn anchor_replay_is_byte_identical() {
+    let vault = TempDir::new("bob-cli-agents-anchor-replay");
+    write_note(vault.path(), "work.md", TWINS);
+    let record = twin_records(vault.path())[0].clone();
+    let first = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[],
+        &strs(&anchor_args(&record)),
+    );
+    assert_success(&first);
+    let anchored =
+        fs::read_to_string(vault.path().join("work.md")).expect("work");
+
+    // The same record again, and the anchored record, both change nothing.
+    let again = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[],
+        &strs(&anchor_args(&record)),
+    );
+    assert_success(&again);
+    assert_eq!(json(&again)["changed"], false);
+    assert_eq!(json(&again)["locator"], json(&first)["locator"]);
+    let locator = json(&first)["locator"]
+        .as_str()
+        .expect("locator")
+        .to_owned();
+    let now = agents(vault.path(), &["requests", "-t", &locator, "-f", "json"]);
+    let replay = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[],
+        &strs(&anchor_args(&json(&now)["request"])),
+    );
+    assert_success(&replay);
+    assert_eq!(json(&replay)["changed"], false);
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        anchored
+    );
+    let text = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[],
+        &strs(&anchor_args(&record)[..11]),
+    );
+    assert_success(&text);
+    assert!(
+        stdout(&text).contains("is already anchored"),
+        "{}",
+        format_output(&text)
+    );
+}
+
+#[test]
+fn a_fault_after_the_anchor_write_leaves_a_rerunnable_state() {
+    let vault = TempDir::new("bob-cli-agents-anchor-fault");
+    write_note(vault.path(), "work.md", TWINS);
+    let record = twin_records(vault.path())[1].clone();
+    let args = anchor_args(&record);
+
+    let before = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[("BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE", "1")],
+        &strs(&args),
+    );
+    assert_eq!(before.status.code(), Some(1), "{}", format_output(&before));
+    assert_eq!(json(&before)["error"]["code"], "fault_injected");
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        TWINS
+    );
+
+    let crashed = agents_on(
+        vault.path(),
+        "athena",
+        PINNED,
+        &[("BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE", "1")],
+        &strs(&args),
+    );
+    assert_eq!(
+        crashed.status.code(),
+        Some(1),
+        "{}",
+        format_output(&crashed)
+    );
+    assert_eq!(json(&crashed)["error"]["code"], "fault_injected");
+    let written =
+        fs::read_to_string(vault.path().join("work.md")).expect("work");
+    assert_ne!(written, TWINS);
+
+    // The retry with the same record finds the anchored twin and writes
+    // nothing more.
+    let retry = agents_on(vault.path(), "athena", PINNED, &[], &strs(&args));
+    assert_success(&retry);
+    let payload = json(&retry);
+    assert_eq!(payload["changed"], false);
+    assert_eq!(payload["line"], 6);
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        written
+    );
+    let records = twin_records(vault.path());
+    assert!(records[0]["block_id"].is_null());
+    assert_eq!(records[1]["locator"], payload["locator"]);
+}
+
+#[test]
+fn a_fault_between_binds_two_writes_converges_on_replay() {
+    for fault in [
+        "BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE",
+        "BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE",
+    ] {
+        let vault = bind_vault(&fault.to_ascii_lowercase());
+        let mut args = BIND_ARGS.to_vec();
+        args.extend(["-f", "json"]);
+        let crashed =
+            agents_on(vault.path(), "athena", "", &[(fault, "1")], &args);
+        assert_eq!(
+            crashed.status.code(),
+            Some(1),
+            "{}",
+            format_output(&crashed)
+        );
+        assert_eq!(json(&crashed)["error"]["code"], "fault_injected");
+        // The crash leaves the orphan note and an untouched task line.
+        assert!(vault.path().join(NOTE).exists(), "{fault}");
+        assert_eq!(
+            fs::read_to_string(vault.path().join("work.md")).expect("work"),
+            WORK
+        );
+
+        let replay = agents_on(vault.path(), "athena", "", &[], &args);
+        assert_success(&replay);
+        assert_eq!(json(&replay)["changed"], true);
+        assert_eq!(json(&replay)["note_created"], false);
+        assert_eq!(
+            fs::read_to_string(vault.path().join("work.md")).expect("work"),
+            BOUND
+        );
+        let notes: Vec<_> = fs::read_dir(vault.path().join("agents/2026"))
+            .expect("agents dir")
+            .flatten()
+            .filter(|entry| {
+                !entry.file_name().to_string_lossy().starts_with('.')
+            })
+            .collect();
+        assert_eq!(notes.len(), 1, "{fault}");
+    }
+}
+
+#[test]
+fn anchor_help_lists_options_alphabetically_with_short_aliases() {
+    let output = agents(Path::new("/nonexistent"), &["anchor", "--help"]);
+    assert_success(&output);
+    let help = stdout(&output);
+    let expected = [
+        "-b, --bob-dir",
+        "-e, --expect",
+        "-f, --format",
+        "-h, --help",
+        "-n, --occurrence",
+        "-o, --origin",
+        "-R, --revision",
+        "-t, --task",
+    ];
+    let mut previous = 0;
+    for option in expected {
+        let position = help
+            .find(option)
+            .unwrap_or_else(|| panic!("missing {option}:\n{help}"));
+        assert!(position >= previous, "options out of order:\n{help}");
+        previous = position;
+    }
+    assert!(help.contains("agents.writer"), "{help}");
+    assert!(help.contains("3  the task's intent digest"), "{help}");
+}
+
+#[test]
+fn a_malformed_writer_refuses_dispatch_but_not_manual_binds() {
+    let vault = bind_vault("pin-malformed");
+    write_note(vault.path(), "twins.md", TWINS);
+    let config = "agents:\n  writer: [athena]\n";
+    let records = twin_records(vault.path());
+    let anchor = agents_on(
+        vault.path(),
+        "athena",
+        config,
+        &[],
+        &strs(&anchor_args(&records[0])),
+    );
+    assert_eq!(anchor.status.code(), Some(2), "{}", format_output(&anchor));
+    let payload = json(&anchor);
+    assert_eq!(payload["error"]["code"], "config_invalid");
+    assert!(
+        payload["error"]["message"]
+            .as_str()
+            .expect("message")
+            .contains("agents.writer"),
+        "{payload}"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.path().join("twins.md")).expect("twins"),
+        TWINS
+    );
+
+    let bind = agents_on(vault.path(), "athena", config, &[], BIND_ARGS);
+    assert_success(&bind);
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).expect("work"),
+        BOUND
+    );
+    let list =
+        agents_on(vault.path(), "athena", config, &[], &["list", "-f", "json"]);
+    assert_success(&list);
+    assert_eq!(json(&list)["count"], 1);
+}

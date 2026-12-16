@@ -537,6 +537,9 @@ fn json_schema_snapshot() {
            - a note\n",
     );
     let request = vault.one("work:snap");
+    assert_eq!(request.note_revision.len(), 16);
+    // The block's own `^snap` is not intent.
+    assert_ne!(request.intent_digest, request.digest);
     let value = serde_json::to_value(&request).expect("serialize");
     assert_eq!(
         value,
@@ -546,6 +549,9 @@ fn json_schema_snapshot() {
             "residence": "work.md",
             "line": 5,
             "digest": request.digest,
+            "occurrence": 0,
+            "note_revision": request.note_revision,
+            "intent_digest": request.intent_digest,
             "lane": "next",
             "status_symbol": "*",
             "blocked_reason": null,

@@ -174,6 +174,14 @@ pub(crate) const ALIASES: &[Alias] = &[
 
 const AGENTS_MEMBERS: &[Member] = &[
     Member {
+        name: "anchor",
+        about: "Anchor a requested task with a block ID for dispatch",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsAnchor,
+            script_command: None,
+        },
+    },
+    Member {
         name: "bind",
         about: "Bind an agent run to its task: one guarded task-line write",
         leaf: Leaf {
@@ -220,6 +228,7 @@ Bare `bob agents` runs the read-only list.
 
 Examples:
   bob agents                     List agent notes, newest state change first
+  bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents list -f json        Print the agent-note list as JSON
   bob agents requests -f json    Print every #agent-tagged live task as JSON
@@ -1446,7 +1455,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. bind is the one task-line writer: it links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",
@@ -3137,6 +3146,7 @@ mod tests {
 
         let expected = [
             NativeCommand::Prose,
+            NativeCommand::AgentsAnchor,
             NativeCommand::AgentsBind,
             NativeCommand::AgentsList,
             NativeCommand::AgentsRequests,

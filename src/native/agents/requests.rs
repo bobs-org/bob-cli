@@ -48,6 +48,14 @@ use crate::native::{
 /// `bob:req:<digest>`, so the digest is wider than a line ref's 8 hex.
 pub(crate) const DIGEST_LEN: usize = 12;
 
+/// Length of the hex [`note_revision`].
+pub(crate) const REVISION_LEN: usize = 16;
+
+/// The marker that opens a managed agent refusal row, the one child bullet
+/// `- ⚠️ AGENT: <reason> · <fix>` the dispatch bridge writes under a task
+/// it refused. Such rows never count as intent ([`intent_digest`]).
+pub(crate) const AGENT_REFUSAL_MARKER: &str = "⚠️ AGENT:";
+
 /// Longest `parent` chain walked before the walk stops (cycle guard).
 const MAX_CHAIN_DEPTH: usize = 16;
 
@@ -95,6 +103,14 @@ pub(crate) struct Request {
     pub(crate) line: usize,
     /// Digest of the task line plus its child subtree ([`block_digest`]).
     pub(crate) digest: String,
+    /// Zero-based index of this task among the note's identical task lines
+    /// ([`intent_line`]), in document order.
+    pub(crate) occurrence: usize,
+    /// [`note_revision`] of the residence note's bytes.
+    pub(crate) note_revision: String,
+    /// [`block_digest`] without managed rows, the line's own block ID, and
+    /// agent links ([`intent_digest`]).
+    pub(crate) intent_digest: String,
     pub(crate) lane: &'static str,
     pub(crate) status_symbol: String,
     /// Why a Blocked task is held; null on every other lane.
@@ -290,6 +306,100 @@ pub(crate) fn block_digest(contents: &str, task: &NoteTask) -> String {
         hasher.update(line.trim_end().as_bytes());
     }
     hex::encode(hasher.finalize())[..DIGEST_LEN].to_string()
+}
+
+/// The digest of what the task asks for: [`block_digest`] computed after
+/// dropping managed refusal rows ([`AGENT_REFUSAL_MARKER`]) from the
+/// subtree and reading the task line as its [`intent_line`] (its own
+/// trailing block ID and its agent links removed). Anchoring a block ID,
+/// binding a link, or writing, replacing, or clearing a refusal row never
+/// changes it; any other edit inside the block does. A block with none of
+/// those has `intent_digest == digest`.
+pub(crate) fn intent_digest(
+    contents: &str,
+    task: &NoteTask,
+    agents_folder: &str,
+) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for (index, line) in block_lines(contents, task).into_iter().enumerate() {
+        if index == 0 {
+            lines.push(intent_line(
+                line,
+                task.block_id.as_deref(),
+                agents_folder,
+            ));
+        } else if !is_refusal_row(line) {
+            lines.push(line.trim_end().to_owned());
+        }
+    }
+    while lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
+        lines.pop();
+    }
+    let mut hasher = Sha256::new();
+    for (index, line) in lines.iter().enumerate() {
+        if index > 0 {
+            hasher.update(b"\n");
+        }
+        hasher.update(line.as_bytes());
+    }
+    hex::encode(hasher.finalize())[..DIGEST_LEN].to_string()
+}
+
+/// A task line as intent: trailing whitespace, its own trailing `^id`
+/// block-ID token, and every agent link under `agents_folder` (with the
+/// space before it) removed. Two task lines are twins when these agree.
+pub(crate) fn intent_line(
+    line: &str,
+    block_id: Option<&str>,
+    agents_folder: &str,
+) -> String {
+    let mut text = line.trim_end();
+    if let Some(id) = block_id
+        && let Some(stripped) = text.strip_suffix(&format!("^{id}"))
+        && (stripped.is_empty() || stripped.ends_with([' ', '\t']))
+    {
+        text = stripped.trim_end();
+    }
+    super::links::strip_agent_links_in(text, agents_folder)
+        .trim_end()
+        .to_owned()
+}
+
+/// A managed refusal row: a list item whose body opens with
+/// [`AGENT_REFUSAL_MARKER`].
+pub(crate) fn is_refusal_row(line: &str) -> bool {
+    list_item_body(line)
+        .is_some_and(|body| body.starts_with(AGENT_REFUSAL_MARKER))
+}
+
+/// The first [`REVISION_LEN`] hex of SHA-256 over a note's bytes.
+pub(crate) fn note_revision(contents: &str) -> String {
+    hex::encode(Sha256::digest(contents.as_bytes()))[..REVISION_LEN].to_string()
+}
+
+/// Zero-based index of `task` among the scanned tasks whose
+/// [`intent_line`] equals its own, in document order. Anchoring one twin
+/// never renumbers the other, because the block ID is not part of the
+/// intent line.
+pub(crate) fn twin_occurrence(
+    lines: &[&str],
+    scan: &NoteTaskScan,
+    task: &NoteTask,
+    agents_folder: &str,
+) -> usize {
+    let line_of = |task: &NoteTask| {
+        intent_line(
+            lines.get(task.line_index).copied().unwrap_or(""),
+            task.block_id.as_deref(),
+            agents_folder,
+        )
+    };
+    let wanted = line_of(task);
+    scan.tasks()
+        .iter()
+        .take_while(|other| other.line_index < task.line_index)
+        .filter(|other| line_of(other) == wanted)
+        .count()
 }
 
 /// The task line and every line of its block, in order, trailing blank
@@ -596,6 +706,121 @@ pub(crate) fn resolve_task(
     })
 }
 
+/// Exit status when a guarded task no longer matches what was read.
+pub(crate) const EXIT_STALE_INTENT: i32 = 3;
+
+/// What a guarded writer (`bob agents anchor`) read from a `requests`
+/// record: the task's `intent_digest`, its residence `note_revision`, and
+/// its twin `occurrence`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TaskGuard {
+    pub(crate) intent_digest: String,
+    pub(crate) revision: String,
+    pub(crate) occurrence: usize,
+}
+
+/// Resolve `locator` to the live task `guard` describes, refusing when the
+/// task changed since it was read.
+///
+/// When the residence note still has `guard.revision`, the locator resolves
+/// exactly. When it changed, a block-ID locator still names its task, but
+/// an id-less key (`path@hex8[~N]`) may now name another twin or nothing,
+/// so the task is re-resolved inside the locator's note as the one whose
+/// [`intent_digest`] and [`twin_occurrence`] match the guard. Either way
+/// the task must be open (exit 2, `task_closed`) and its intent digest,
+/// and for an id-less key its occurrence, must still match (exit 3,
+/// `digest_mismatch`).
+pub(crate) fn resolve_guarded_task(
+    root: &Path,
+    settings: &NoteTaskSettings,
+    agents_folder: &str,
+    locator: &str,
+    guard: &TaskGuard,
+) -> Result<ResolvedTask, RequestError> {
+    let parsed = ParsedLocator::parse(locator)?;
+    let paths = live_notes(root)?;
+    let note_index =
+        NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
+    let (relative, contents) = read_located_note(root, &note_index, &parsed)?;
+    let path = slash_path(&relative);
+    let keyed = matches!(parsed, ParsedLocator::Keyed { .. });
+    let stale = |detail: String| RequestError {
+        code: "digest_mismatch",
+        message: format!(
+            "the task at {path} changed since it was read ({detail}); read \
+             it again with `bob agents requests` and anchor again"
+        ),
+        exit_code: EXIT_STALE_INTENT,
+    };
+    let task = {
+        let note = NoteView::new(&contents, settings);
+        let occurrence = |task: &NoteTask| {
+            twin_occurrence(&note.lines, &note.scan, task, agents_folder)
+        };
+        let task = if keyed && note_revision(&contents) != guard.revision {
+            let twin = note.scan.tasks().iter().find(|task| {
+                intent_digest(&contents, task, agents_folder)
+                    == guard.intent_digest
+                    && occurrence(task) == guard.occurrence
+            });
+            match twin {
+                Some(task) => task,
+                None => {
+                    if let Ok(task) = parsed.find(&relative, &note, settings)
+                        && task_lane(task).is_closed()
+                    {
+                        return Err(closed_task(&path, task));
+                    }
+                    return Err(stale(format!(
+                        "no task has intent digest {} at occurrence {}",
+                        guard.intent_digest, guard.occurrence
+                    )));
+                }
+            }
+        } else {
+            parsed.find(&relative, &note, settings)?
+        };
+        if task_lane(task).is_closed() {
+            return Err(closed_task(&path, task));
+        }
+        let intent = intent_digest(&contents, task, agents_folder);
+        if intent != guard.intent_digest {
+            return Err(stale(format!(
+                "line {}: expected intent digest {}, now {intent}",
+                task.line_index + 1,
+                guard.intent_digest
+            )));
+        }
+        let now = occurrence(task);
+        if keyed && now != guard.occurrence {
+            return Err(stale(format!(
+                "line {}: expected occurrence {}, now {now}",
+                task.line_index + 1,
+                guard.occurrence
+            )));
+        }
+        task.clone()
+    };
+    Ok(ResolvedTask {
+        relative,
+        contents,
+        task,
+        note_index,
+    })
+}
+
+fn closed_task(path: &str, task: &NoteTask) -> RequestError {
+    RequestError::refused(
+        "task_closed",
+        format!(
+            "the task at {path} line {} is {}; only a live task can be \
+             anchored",
+            task.line_index + 1,
+            task_lane(task).as_str()
+        ),
+    )
+}
+
 /// Resolve the locator's note through `note_index` and read it.
 fn read_located_note(
     root: &Path,
@@ -882,6 +1107,18 @@ impl Vault<'_> {
             residence: slash_path(relative),
             line: task.line_index + 1,
             digest: block_digest(note.contents, task),
+            occurrence: twin_occurrence(
+                &note.lines,
+                &note.scan,
+                task,
+                self.agents_folder,
+            ),
+            note_revision: note_revision(note.contents),
+            intent_digest: intent_digest(
+                note.contents,
+                task,
+                self.agents_folder,
+            ),
             lane: lane.as_str(),
             status_symbol: task.status_symbol.to_string(),
             blocked_reason,

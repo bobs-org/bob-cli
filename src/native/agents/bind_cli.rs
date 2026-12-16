@@ -22,7 +22,9 @@ use super::{
     },
     model::{AgentMode, SCHEMA_VERSION},
     note::parse_note,
-    store::{atomic_write, lock_vault, read_note, AgentsError, Located},
+    store::{
+        atomic_write, fault_point, lock_vault, read_note, AgentsError, Located,
+    },
 };
 use crate::native::{
     env as bob_env, note_tasks, style::Styler, vault_sync::hostname_slug,
@@ -194,6 +196,11 @@ fn execute_bind(matches: &ArgMatches) -> i32 {
 }
 
 /// Write the planned files: the new agent note, then the residence note.
+///
+/// The debug-only fault points `BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE`
+/// (between the two writes) and `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`
+/// stop here without removing the new note, as a crash would; a replay of
+/// the same bind heals the orphan.
 pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
     let io = |path: &std::path::Path, error: std::io::Error| {
         AgentsError::io(
@@ -212,6 +219,7 @@ pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
             ));
         }
         atomic_write(path, text).map_err(|error| io(path, error))?;
+        fault_point("BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE")?;
     }
     let (path, before, after) = &plan.residence;
     if after == before {
@@ -237,6 +245,7 @@ pub(super) fn install(plan: &BindPlan) -> Result<(), AgentsError> {
             ),
         ));
     }
+    fault_point("BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE")?;
     atomic_write(path, after).map_err(|error| {
         undo_note();
         io(path, error)

@@ -13,7 +13,7 @@ use std::{
 
 use chrono::{NaiveDateTime, TimeZone};
 
-use crate::native::{config, env as bob_env, ob};
+use crate::native::{config, env as bob_env, ob, writer_pin};
 
 use super::note::Clock;
 
@@ -43,6 +43,56 @@ impl AgentsError {
             message,
             exit_code: 1,
         }
+    }
+}
+
+/// The config key that pins dispatch-origin writes to one host.
+pub(crate) const AGENTS_WRITER_KEY: &str = "agents.writer";
+
+/// Refuse a dispatch-origin write (`origin: dispatch`) unless
+/// `agents.writer` names this host. Fail closed: an unset pin refuses with
+/// exit 2 and `not_writer`. Manual binds (`origin: bind`) never call this.
+/// A malformed `agents.writer` refuses with `config_invalid`.
+pub(crate) fn require_dispatch_writer() -> Result<(), AgentsError> {
+    let settings = config::load_agents_config(&config::config_path()).map_err(
+        |error| AgentsError::refused("config_invalid", error.to_string()),
+    )?;
+    if let config::WriterPin::Invalid(message) = &settings.writer {
+        return Err(AgentsError::refused("config_invalid", message.clone()));
+    }
+    writer_pin::check_writer(AGENTS_WRITER_KEY, settings.writer.host()).map_err(
+        |refusal| AgentsError::refused("not_writer", refusal.message()),
+    )
+}
+
+/// Debug-build-only fault injection for crash-boundary tests.
+///
+/// When the named variable (`BOB_AGENTS_TEST_FAIL_AFTER_ANCHOR_WRITE`,
+/// `BOB_AGENTS_TEST_FAIL_AFTER_NOTE_WRITE`, or
+/// `BOB_AGENTS_TEST_FAIL_BEFORE_TASK_WRITE`) is `1`, the writer stops at
+/// that point with `fault_injected` (exit 1) and skips its cleanup, as a
+/// crash would. Release builds compile the check out, following gkeep's
+/// `BOB_GKEEP_TEST_FAIL_AFTER_*` precedent.
+pub(crate) fn fault_point(name: &'static str) -> Result<(), AgentsError> {
+    if fault_injected(name) {
+        Err(AgentsError::io(
+            "fault_injected",
+            format!("test fault {name} stopped the write here"),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+fn fault_injected(name: &str) -> bool {
+    #[cfg(debug_assertions)]
+    {
+        bob_env::var(name).is_ok_and(|value| value.trim() == "1")
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        let _ = name;
+        false
     }
 }
 

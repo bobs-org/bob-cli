@@ -231,5 +231,5 @@ groups:
         summary: "Note snapshots: eligibility and teaching refusals, derived per-subject history, reading-copy joins, live drift per print target, kind-aware version comparison, `bob snapshots list` / `show` / `diff` / `check`, exact-match vault Git recovery with `bob snapshots recover`, and `snapshots_v1` / `snapshot_diff_v1` JSON"
         order: 68
       - stem: agents
-        summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, and `bob agents` JSON"
+        summary: "Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON"
         order: 67

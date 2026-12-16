@@ -11,11 +11,12 @@ Bind agents; list requests; list, show, and update agent notes
 ```text title="bob agents --help"
 Bind agents; list requests; list, show, and update agent notes
 
-Bare `bob agents` runs the read-only list. bind is the one task-line writer: it links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
+Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
 
 Usage: bob agents [COMMAND]
 
 Commands:
+  anchor    Anchor a requested task with a block ID for dispatch
   bind      Bind an agent run to its task: one guarded task-line write
   list      List agent notes with state, task, project, and run (default)
   requests  List live tasks tagged #agent, #agent_plan, or #agent_research
@@ -29,6 +30,7 @@ Bare `bob agents` runs the read-only list.
 
 Examples:
   bob agents                     List agent notes, newest state change first
+  bob agents anchor -t 'work.md@1a2b3c4d' -e DIGEST -R REV -n 0 -o dispatch
   bob agents bind -t work:x -a k3  Link an agent on its task's line, once
   bob agents list -f json        Print the agent-note list as JSON
   bob agents requests -f json    Print every #agent-tagged live task as JSON
@@ -37,6 +39,65 @@ Examples:
 
 See docs/agents.md for the species and JSON.
 Run 'bob agents <command> --help' for more information on a command.
+```
+
+## bob agents anchor
+
+Anchor a requested task with a block ID for dispatch
+
+```text title="bob agents anchor --help"
+Give one requested task a block ID in one guarded write under the vault lock, so later dispatch writes name it as path#^block-id. Pass the --expect, --revision, and --occurrence values from the task's bob agents requests record. When the note changed since that read, an id-less locator is re-resolved by intent digest plus occurrence, so identical twin lines are never confused; a task whose intent changed writes nothing and exits 3. A task that already has a block ID is reported unchanged, so a replay is a byte-identical no-op. Only the task line's trailing block ID is written. Dispatch writes are pinned to one host: agents.writer must name this host, and an unset agents.writer refuses. See docs/agents.md.
+
+Usage: bob agents anchor [OPTIONS] --expect <DIGEST> --occurrence <N> --origin <ORIGIN> --revision <REVISION> --task <LOCATOR>
+
+Options:
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -e, --expect <DIGEST>
+          The record's intent_digest; exit 3 when the task's differs
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -n, --occurrence <N>
+          The record's occurrence among identical task lines
+
+  -o, --origin <ORIGIN>
+          Who writes: dispatch (pinned to agents.writer)
+
+          [possible values: dispatch]
+
+  -R, --revision <REVISION>
+          The record's note_revision of the residence note
+
+  -t, --task <LOCATOR>
+          Task: the record's locator (path@hex8[~N] or path#^id), note:block-id, or [[note#^block-id]]
+
+Examples:
+  bob agents anchor -t 'work.md@1a2b3c4d~2' -e 3f2a9c01b7de -R 9c1e0a7b5d3f2e48 -n 1 -o dispatch
+  bob agents anchor -t work.md#^gkeep-images -e 3f2a9c01b7de -R 9c1e0a7b5d3f2e48 -n 0 -o dispatch -f json
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host
+  BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock
+  HOSTNAME         This host's name, compared with agents.writer
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  anchored, or already anchored
+  1  vault I/O failure, lock busy, or the note changed mid-write
+  2  usage or configuration error, not the agents.writer host, bad locator, or a missing or closed task
+  3  the task's intent digest or occurrence no longer matches
+
+See docs/agents.md.
 ```
 
 ## bob agents bind

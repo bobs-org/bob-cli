@@ -1970,6 +1970,11 @@ pub(crate) const ENTRIES: &[Row] = &[
 /// member are added automatically at assemble time.
 pub(crate) const EXCLUDED: &[Excluded] = &[
     Excluded {
+        path: &["agents", "anchor"],
+        reason: "Host-side dispatch writer for the SASE bridge, pinned to \
+                 agents.writer; never a Command Mode gesture",
+    },
+    Excluded {
         path: &["agents", "bind"],
         reason: "Host-side task-line writer for the SASE bridge's launch \
                  macro; never a Command Mode gesture",

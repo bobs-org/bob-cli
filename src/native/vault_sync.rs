@@ -3034,20 +3034,7 @@ pub(crate) fn hostname_slug() -> String {
                 })
         })
         .filter(|value| !value.is_empty())
-        .map(|value| {
-            value
-                .chars()
-                .map(|ch| {
-                    if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
-                        ch.to_ascii_lowercase()
-                    } else {
-                        '-'
-                    }
-                })
-                .collect::<String>()
-                .trim_matches('-')
-                .to_string()
-        })
+        .map(|value| super::writer_pin::host_slug(&value))
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "unknown".to_string())
 }

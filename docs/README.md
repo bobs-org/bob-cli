@@ -98,7 +98,7 @@ queued intake; full scans also synchronize annotations. The
 | [gap-notes.md](gap-notes.md) | Gap Notes: pin-keyed annotations saying what filled each gap, the ## Gaps row grammar, writer rules, configuration, and conformance vectors |
 | [books.md](books.md) | Book projects: chapter tasks, chapter sources, reading state, gestures, catalog upkeep, and moves |
 | [task-instants.md](task-instants.md) | Task birth and close minutes: created_at/closed_at storage, field grammar, placement, validity codes, resolver, placement helper, witness rule, and TI/TM/TP/TR vectors |
-| [agents.md](agents.md) | Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, and `bob agents` JSON |
+| [agents.md](agents.md) | Agent notes: the `agents/<YYYY>/<stem>.md` species, v1 frontmatter, states, Bob-managed region, inert agent text, the `bob agents bind` task-line writer, the `bob agents requests` contract, the `agents.writer` pin, the `bob agents anchor` writer, and `bob agents` JSON |
 | [snapshots.md](snapshots.md) | Note snapshots: eligibility and teaching refusals, derived per-subject history, reading-copy joins, live drift per print target, kind-aware version comparison, `bob snapshots list` / `show` / `diff` / `check`, exact-match vault Git recovery with `bob snapshots recover`, and `snapshots_v1` / `snapshot_diff_v1` JSON |
 <!-- END GENERATED: contract table -->
 
