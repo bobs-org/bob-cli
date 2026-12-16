@@ -302,7 +302,10 @@ task's own `+` mark. Today is `2026-12-15`:
   field renders. An invalid one (malformed, duplicated, misplaced, or
   beside `created` or `closed_at`) stays a raw pill with the
   [repair flag](#repair-flag).
-- **Surfaces.** Live Preview reads the exact source line. Reading view
+- **Surfaces.** Live Preview reads the exact source line, and the mark
+  follows owner and parent edits: changing the owner's minute, or adding
+  or removing a `#task` above the req, updates the unchanged req's mark,
+  lead, and repair flag at once. Reading view
   reads the row's own source line through section info, with the same
   carrier pattern as [task companions](#rendered-views).
 
