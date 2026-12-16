@@ -13,7 +13,14 @@
 
 pub(crate) mod rule;
 pub(crate) mod shorthand;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod spawn;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub(crate) use rule::normalize_rule_text;
+#[allow(unused_imports)]
+pub(crate) use spawn::{
+    plan_recurring_close, CloseKind, GestureClock, RecurCloseInput,
+    RecurClosePlan, RecurCloseSummary, RecurRefusal, RecurRefusalKind,
+};

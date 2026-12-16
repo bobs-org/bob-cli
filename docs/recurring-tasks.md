@@ -1,6 +1,6 @@
 ---
 title: Recurring tasks
-description: The recurrence rules Bob understands, Bob's shorthand, and what refuses by name.
+description: Recurrence rules, occurrence planning, recipe movement, and chain links.
 ---
 
 # Recurring tasks
@@ -35,9 +35,10 @@ Date math follows Tasks: the reference date is the due date, then scheduled,
 then start. Other present dates keep their day offset from the reference —
 a task due two days after its scheduled date keeps that gap. `when done`
 counts from the gesture day instead (closing late pushes the next occurrence
-out; closing early pulls it in). Fixed-cadence rules step once from the
-reference, even when that date is still past: a missed run stays visible
-rather than silently fast-forwarding.
+out; closing early pulls it in). Fixed-cadence rules step from the reference
+date, even when that date is still past. The close planner advances one more
+run when the resulting reference is still on or before the gesture day; any
+remaining overdue run is reported with `still_due`.
 
 Month-end clamps instead of skipping: `every month` from January 31 lands on
 February 28. A rule that names its day skips months without one: `every
@@ -75,3 +76,50 @@ A close on a recurring row never guesses. Two refusals name the rule:
 
 A refused close writes nothing. Later phases teach the lints that flag these
 rows before close time and the Task Card stage that repairs them.
+
+## Done planning
+
+For a managed Done, Bob closes the current occurrence and plans its next
+occurrence in the same postimage. The next task is placed immediately above
+the closed task. Its checkbox is `[?]` when its earliest date is in the
+future and `[ ]` otherwise. Fixed cadence advances from the current reference
+date; `when done` advances from the gesture day. If a fixed cadence still
+lands on or before the gesture day, Bob advances one additional run and marks
+`still_due` in the close summary.
+
+The spawn keeps the description, tags, repeat rule, type, priority, refresh
+setting, and other ordinary fields. It gets `[created:: today]` and the next
+start, scheduled, and due dates with their original offsets. Bob strips
+per-occurrence fields (`fresh`, `keeps`, `unblocked`, `created_at`,
+`closed_at`, `completion`, `cancelled`, `id`, `dependsOn`, and snooze fields),
+the old block ID, `#prj_is_blocked`, and `#awaiting_reply`. The closed task
+keeps its IDs and dependency fields.
+
+Recipe rows move to the spawn in task-block zone order:
+
+| Row | Result |
+| --- | --- |
+| A depth-one requirement subtree where every requirement is open and none is `#once` | Moves intact, including attached notes. |
+| A requirement subtree with a dropped, carried, completed, or `#once` row | Stays as the record; a reset copy moves with requirements reopened, `#once` branches omitted, and req IDs and `created_at` removed. |
+| A depth-one `#once` requirement | Stays and is not copied. |
+| A named drawer other than Notes | Moves intact. Put standing instructions in a named drawer. |
+| Notes drawer and loose notes | Stay with the closed occurrence. |
+| Open nested task | Moves with its task block. |
+| Closed nested task, Gmail wire, managed links, or logs | Stays with the closed occurrence. |
+
+### Occurrence chain
+
+`recur.auto_link` controls whether Bob adds the inert `recurred from`
+relation. Its values are `smart` (default), `all`, `non_checklist`, and
+`off`. `smart` links every non-checklist task, plus a PRE/POST checklist
+when the closed occurrence has a staying record row or an authored `^id`.
+The new task receives `🪢 **LINKS:** recurred from [[#^<old-id>]]`; the
+closed task receives the canonical `🪢 **LINKED FROM:**` mirror. When a
+link is created, Bob keeps an authored ID or mints an occurrence-dated ID
+for each side, checking the current note and paired `done/` archive for
+collisions. Existing IDs with the minted date shape for that occurrence
+remain stable.
+
+The relation is history only. It never becomes a dependency or task link.
+`bob task reconcile` keeps both lines byte-stable, and archive link repair
+keeps the pair resolvable after either task moves to `done/`.

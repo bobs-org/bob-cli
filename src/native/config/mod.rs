@@ -23,6 +23,8 @@ pub(crate) mod gmail;
 pub(crate) mod meetings;
 pub(crate) mod plan;
 pub(crate) mod plugins;
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) mod recur;
 pub(crate) mod relations;
 pub(crate) mod snooze;
 pub(crate) mod stats;
@@ -64,6 +66,7 @@ pub(crate) use plan::{load_plan_config, parse_plan_config, PlanConfig};
 pub(crate) use plugins::{
     load_plugins_config, parse_plugins_config, PluginsConfig,
 };
+pub(crate) use recur::AutoLink;
 // Relation-successor authoring consumers use `LabelEffect`; this phase
 // publishes the policy type before those consumers land.
 pub(crate) use gaps::{load_gaps_config, NotePrompt};
@@ -598,6 +601,8 @@ pub(crate) struct RawConfig {
     pub(crate) freshness: Option<serde_yaml::Value>,
     #[serde(default)]
     pub(crate) relations: Option<serde_yaml::Value>,
+    #[serde(default)]
+    pub(crate) recur: Option<serde_yaml::Value>,
     #[allow(dead_code)]
     #[serde(default)]
     pub(crate) stats: Option<serde_yaml::Value>,

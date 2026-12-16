@@ -102,12 +102,33 @@ pub(crate) fn set_close(
     date: &str,
     minute: Option<NaiveDateTime>,
 ) -> String {
+    set_close_inner(line, status, date, minute, false)
+}
+
+/// Planner-only close writer for an occurrence that is being replaced by a
+/// new recurring occurrence in the same planned edit.
+pub(crate) fn set_recurring_close(
+    line: &str,
+    status: CloseStatus,
+    date: &str,
+    minute: Option<NaiveDateTime>,
+) -> String {
+    set_close_inner(line, status, date, minute, true)
+}
+
+fn set_close_inner(
+    line: &str,
+    status: CloseStatus,
+    date: &str,
+    minute: Option<NaiveDateTime>,
+    allow_recurring: bool,
+) -> String {
     let line = strip_close_minute(line.to_string());
     let dated = match status {
         CloseStatus::Done => append_done_field(&line, date),
         CloseStatus::Cancelled => upsert_cancelled_field(&line, date),
     };
-    place_close_minute(dated, date, minute)
+    place_close_minute(dated, date, minute, allow_recurring)
 }
 
 /// Insert `[key:: DATE] ` at byte offset `at` unless `line` already
@@ -141,7 +162,7 @@ pub(crate) fn insert_close_at(
 ) -> String {
     let dated =
         format!("{}{} {}", &line[..at], status.field(date), &line[at..]);
-    place_close_minute(strip_close_minute(dated), date, minute)
+    place_close_minute(strip_close_minute(dated), date, minute, false)
 }
 
 /// Strip every Done and Cancelled close date from a reopened line: each
@@ -220,12 +241,13 @@ fn place_close_minute(
     dated: String,
     date: &str,
     minute: Option<NaiveDateTime>,
+    allow_recurring: bool,
 ) -> String {
     let Some(minute) = minute else {
         return dated;
     };
     if parse_strict_calendar_date(date) != Some(minute.date())
-        || is_recurring_task_line(&dated)
+        || (!allow_recurring && is_recurring_task_line(&dated))
     {
         return dated;
     }

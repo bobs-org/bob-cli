@@ -1,0 +1,221 @@
+{
+  "schema_version": 1,
+  "clock": "2026-12-16T10:35:00",
+  "cases": [
+    {
+      "name": "bare daily PRE",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {
+        "spawn_line": "- [?] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16]",
+        "chain_target": null,
+        "minted_ids": [],
+        "still_due": false,
+        "contains": ["- [x] #task Brush teeth", "[completion:: 2026-12-16]", "[closed_at:: 2026-12-16T10:35]"],
+        "omits": ["LINKS", "LINKED FROM"]
+      }
+    },
+    {
+      "name": "checklist day with a note and authored id",
+      "contents": "- [ ] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-16] ^morning\n\t- note from this occurrence\n",
+      "auto_link": "smart",
+      "used_ids": ["morning"],
+      "expect": {
+        "spawn_line": "- [?] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-23] [created:: 2026-12-16] ^morning-20261223",
+        "chain_target": "morning",
+        "minted_ids": ["morning-20261223"],
+        "contains": ["recurred from [[#^morning]]", "- 🪢 **LINKED FROM:** [[#^morning-20261223]] (recurred from)", "note from this occurrence"]
+      }
+    },
+    {
+      "name": "bare checklist with authored id links under smart scope",
+      "contents": "- [ ] #task Water plants #gtd #pre [repeat:: every day] [due:: 2026-12-16] ^plants\n",
+      "auto_link": "smart",
+      "used_ids": ["plants"],
+      "expect": {
+        "chain_target": "plants",
+        "minted_ids": ["plants-20261217"],
+        "contains": ["recurred from [[#^plants]]", "^plants\n"]
+      }
+    },
+    {
+      "name": "chip-heavy long-title review strips per-occurrence state",
+      "contents": "- [ ] Review aged inbox links and write the weekly summary #task #gtd #pre #awaiting_reply #prj_is_blocked [fresh:: 2026-12-10] [keeps:: 3] [unblocked:: 2026-12-12] [created_at:: 2026-12-01] [priority:: high] [repeat:: every week] [due:: 2026-12-16] ^weekly-review\n",
+      "auto_link": "smart",
+      "used_ids": ["weekly-review"],
+      "expect": {
+        "chain_target": "weekly-review",
+        "contains": ["[priority:: high]", "[created:: 2026-12-16]", "recurred from [[#^weekly-review]]"],
+        "spawn_omits": ["[fresh::", "[keeps::", "[unblocked::", "[created_at::", "#awaiting_reply", "#prj_is_blocked"]
+      }
+    },
+    {
+      "name": "Jenika recipe shape moves requirements and Template but keeps record anatomy",
+      "contents": "- [ ] #task Daily inbox review [repeat:: every day] [due:: 2026-12-16] ^daily-review\n\t- [ ] Triage the inbox\n\t- [ ] Review follow-ups\n\t- **Template**\n\t\t- [[mail/jenika-thread.md#^mail-reply|✉️ Reply to Jenika]]\n\t\t- `copy: Reply with the approved wording`\n\t- [ ] One-time migration #once\n\t- **Notes**\n\t\t- Last run found two urgent messages\n\t- 🗓️ **SCHEDULE LOG**\n\t\t- *2026-12-15* — completed yesterday\n",
+      "auto_link": "smart",
+      "used_ids": ["daily-review"],
+      "expect": {
+        "chain_target": "daily-review",
+        "contains": ["Triage the inbox", "Review follow-ups", "**Template**", "Reply to Jenika", "`copy: Reply with the approved wording`", "One-time migration #once", "**Notes**", "Last run found two urgent messages", "SCHEDULE LOG", "completed yesterday"],
+        "moved_drawers": ["Template"],
+        "moved_requirements": 2,
+        "kept_once": 1,
+        "kept_notes": 1,
+        "kept_logs": 2
+      }
+    },
+    {
+      "name": "overdue fixed-date chore advances one run and reports still due",
+      "contents": "- [ ] #task Feed the sourdough starter [repeat:: every day] [due:: 2026-12-01]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {
+        "spawn_line": "- [ ] #task Feed the sourdough starter [repeat:: every day] [due:: 2026-12-03] [created:: 2026-12-16]",
+        "still_due": true
+      }
+    },
+    {
+      "name": "every day when done counts from the gesture date",
+      "contents": "- [ ] #task Take vitamins [repeat:: every day when done] [due:: 2026-12-01]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {
+        "spawn_line": "- [?] #task Take vitamins [repeat:: every day when done] [due:: 2026-12-17] [created:: 2026-12-16]",
+        "still_due": false
+      }
+    },
+    {
+      "name": "drop carry and nested once route by requirement branch",
+      "contents": "- [ ] #task Daily prep [repeat:: every day] [due:: 2026-12-16] ^daily-prep\n\t- [ ] Keep open\n\t\t- [ ] One-time child #once\n\t\t\t- nested once detail\n\t- [-] Dropped step\n\t\t- note beneath dropped step\n\t- [>] Carried step\n",
+      "auto_link": "off",
+      "used_ids": ["daily-prep"],
+      "expect": {
+        "contains": ["- [ ] Keep open", "- [ ] Dropped step", "- [ ] Carried step", "One-time child #once", "nested once detail", "[-] Dropped step", "[>] Carried step"],
+        "spawn_omits": ["One-time child", "nested once detail"],
+        "reset_requirements": 3,
+        "kept_once": 1,
+        "kept_stubs": 2
+      }
+    },
+    {
+      "name": "open and closed subtasks with Gmail wire and Depends-On id stay attached",
+      "contents": "- [ ] #task Check account [id:: account] [repeat:: every day] [due:: 2026-12-16] ^account\n\t- [ ] #task Open subtask ^open-subtask\n\t\t- child recipe\n\t- [x] #task Closed subtask ^closed-subtask\n\t- [[mail/lender.md|✉️ Reply to the lender]]\n\t- ⛓️ **DEPENDS ON:** [[tasks#^dependency]]\n",
+      "auto_link": "all",
+      "used_ids": ["account", "open-subtask", "closed-subtask", "dependency"],
+      "expect": {
+        "contains": ["#task Open subtask", "child recipe", "#task Closed subtask", "[[mail/lender.md|✉️ Reply to the lender]]", "**DEPENDS ON:**", "[[tasks#^dependency]]"],
+        "moved_subtasks": 1,
+        "closed_contains": ["#task Closed subtask", "[[mail/lender.md|✉️ Reply to the lender]]", "DEPENDS ON:"]
+      }
+    },
+    {
+      "name": "existing LINKS and LINKED FROM merge with the chain and five logs stay",
+      "contents": "- [ ] #task Keep the lab notebook [repeat:: every week] [due:: 2026-12-16] ^lab\n\t- 🪢 **LINKS:** inspired by [[#^idea]]\n\t- 🪢 **LINKED FROM:** [[#^parent]] (prompted by)\n\t- ❌ **CANCEL LOG**\n\t\t- *2026-12-10* — kept for audit\n\t- 🗓️ **SCHEDULE LOG**\n\t\t- *2026-12-11* — moved to Friday\n\t- 🛠️ **WORK LOG**\n\t\t- *2026-12-12 09:00* — 25m\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-12-13* — reset\n\t- 📬 **REOPEN LOG**\n\t\t- *2026-12-14 09:00* — reopened\n",
+      "auto_link": "all",
+      "used_ids": ["lab", "idea", "parent"],
+      "expect": {
+        "contains": ["inspired by [[#^idea]]", "(prompted by)", "CANCEL LOG", "SCHEDULE LOG", "WORK LOG", "ROTTEN LOG", "REOPEN LOG", "kept for audit", "moved to Friday", "25m", "reset", "reopened"],
+        "chain_target": "lab",
+        "kept_logs": 10
+      }
+    },
+    {
+      "name": "archive id collision chooses the next available minted occurrence id",
+      "contents": "- [ ] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-16] ^morning\n",
+      "auto_link": "all",
+      "used_ids": ["morning", "morning-20261223"],
+      "expect": {
+        "chain_target": "morning",
+        "minted_ids": ["morning-20261223-2"],
+        "contains": ["^morning-20261223-2", "recurred from [[#^morning]]"]
+      }
+    },
+    {
+      "name": "smart scope does not link a checklist with no surviving record",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {"chain_target": null, "minted_ids": [], "omits": ["LINKS", "LINKED FROM"]}
+    },
+    {
+      "name": "all scope links a checklist with no surviving record",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "all",
+      "used_ids": [],
+      "expect": {"chain_target": "brush-teeth-gtd-20261216", "minted_ids": ["brush-teeth-gtd-20261216", "brush-teeth-gtd-20261217"], "contains": ["recurred from"]}
+    },
+    {
+      "name": "non-checklist scope skips checklist chains",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "non_checklist",
+      "used_ids": [],
+      "expect": {"chain_target": null, "minted_ids": [], "omits": ["LINKS", "LINKED FROM"]}
+    },
+    {
+      "name": "off scope never links",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"chain_target": null, "minted_ids": [], "omits": ["LINKS", "LINKED FROM"]}
+    },
+    {
+      "name": "unsupported rule refusal",
+      "contents": "- [ ] #task T [repeat:: every 3 weekdays] [due:: 2026-12-16]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "invalid_rule"}
+    },
+    {
+      "name": "undated rule refusal",
+      "contents": "- [ ] #task T [repeat:: every day]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "undated"}
+    },
+    {
+      "name": "not recurring refusal",
+      "contents": "- [ ] #task T [due:: 2026-12-16]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "not_recurring"}
+    },
+    {
+      "name": "already closed refusal",
+      "contents": "- [x] #task T [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "task_not_open"}
+    },
+    {
+      "name": "duplicate block id refusal",
+      "contents": "- [ ] #task T [repeat:: every day] [due:: 2026-12-16] ^same\n- [ ] #task Other ^same\n",
+      "auto_link": "all",
+      "used_ids": ["same"],
+      "expect": {"refusal": "duplicate_block_id"}
+    },
+    {
+      "name": "malformed relation refusal",
+      "contents": "- [ ] #task T [repeat:: every day] [due:: 2026-12-16] ^same\n\t- 🪢 **LINKED FROM:** trailing prose [[#^old]]\n",
+      "auto_link": "all",
+      "used_ids": ["same", "old"],
+      "expect": {"refusal": "malformed_relation"}
+    },
+    {
+      "name": "missing task line refusal",
+      "contents": "- [ ] #task T [repeat:: every day] [due:: 2026-12-16]\n",
+      "task_line": 2,
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "task_missing"}
+    },
+    {
+      "name": "unsupported close kind refusal",
+      "contents": "- [ ] #task T [repeat:: every day] [due:: 2026-12-16]\n",
+      "kind": "skip",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {"refusal": "unsupported_close_kind"}
+    }
+  ]
+}

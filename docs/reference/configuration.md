@@ -240,12 +240,12 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 
 | Key | Type | Default | Effect |
 | --- | --- | --- | --- |
-| `relations.linked_from_lines` | Boolean | `true` | Write `🪢 LINKED FROM` mirrors. `false` removes writable mirrors, suppresses mints, and disables the plain-link fold. |
-| `relations.linked_from_mentions` | Boolean | `true` | Write inert [(💬 mentions)](../task-relations.md#19-text-mentions) for task-text block links. `false` removes writable mention entries and emptied lines; mints nothing. |
-| `relations.cancel_labels` | List of relation labels | `[]` | Committing a matching link [cancels its source](../task-relations.md#17-cancel-labels); case, spacing, and trailing colon are ignored. |
-| `relations.complete_labels` | List of relation labels | `[]` | Committing a matching link [completes its source](../task-relations.md#18-complete-labels). Same matching rules as `cancel_labels`. |
-| `relations.successor_labels` | List of relation labels | `[]` | Offer eligible source tasks when a Bob action parks or completes their target with `plan.link_unblocked` enabled. Adding the relation afterward makes no offer; linking requires explicit selection ([successor labels](../task-relations.md#20-successor-labels)). |
-| `relations.merge_labels` | List of relation labels | `[]` | Committing the label merges an existing open source into the target. Capture `>` and `<` use the first effective configured label, or `merged into` when empty. `bob task merge` uses `merged into` ([merge labels](../task-relations.md#21-merge-labels)). |
+| `relations.linked_from_lines` | Boolean | `true` | Write `🪢 LINKED FROM` mirrors; `false` removes writable mirrors, suppresses mints, and disables plain-link folding. |
+| `relations.linked_from_mentions` | Boolean | `true` | Write inert [(💬 mentions)](../task-relations.md#19-text-mentions); `false` removes writable mention entries and mints nothing. |
+| `relations.cancel_labels` | List of relation labels | `[]` | A matching committed link [cancels its source](../task-relations.md#17-cancel-labels); matching ignores case, spacing, and trailing colon. |
+| `relations.complete_labels` | List of relation labels | `[]` | A matching committed link [completes its source](../task-relations.md#18-complete-labels); matching ignores case, spacing, and trailing colon. |
+| `relations.successor_labels` | List of relation labels | `[]` | Offer eligible sources when Bob parks or completes their target with `plan.link_unblocked` enabled; later links make no offer ([successor labels](../task-relations.md#20-successor-labels)). |
+| `relations.merge_labels` | List of relation labels | `[]` | Merge an open source into the target on commit; capture and `bob task merge` default to `merged into` ([merge labels](../task-relations.md#21-merge-labels)). |
 
 Invalid `linked_from_*` values warn, falling back to `true`. See
 [Task relations](../task-relations.md#12-kill-switch-outputs-and-warnings).
@@ -260,6 +260,13 @@ suggestions only; its effect still applies.
 Cancel and complete lists also accept `{label, dependents: free|move}`
 ([§23](../task-relations.md#23-moving-dependents)). A bad mapping is skipped
 whole (link only). Merge always moves dependents; no `dependents` key.
+
+### `recur`
+
+`recur.auto_link`: `smart` (default), `all`, `non_checklist`, or `off`.
+`smart` links non-checklist tasks plus PRE/POST checklists with records or
+authored IDs. Invalid values error; see
+[Recurring tasks](../recurring-tasks.md#occurrence-chain).
 
 ### `freshness`
 
