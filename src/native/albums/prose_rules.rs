@@ -466,12 +466,14 @@ impl Write<'_> {
                 let fact = &self.new[*fold];
                 let left_behind = departure != Departure::Moved
                     || fact.section != anchor.section;
-                // Already apart before the write, so this isn't its doing.
+                // A fold that already sat in a different section was wrong
+                // before this write.
                 let apart = self.was[*fold].is_some_and(|fold| {
                     let fold = &self.old[fold];
                     fold.stage.is_active()
                         && fold.role == Some(Role::Fold)
                         && fold.host == HostLink::Record(was)
+                        && fold.section.is_some()
                         && fold.section != old.section
                 });
                 *fold != index
@@ -897,6 +899,25 @@ record:
     }
 
     #[test]
+    fn parking_an_anchor_refuses_a_fold_that_has_no_section() {
+        let before =
+            album(&["a to_write anchor memory - -", "d to_write fold - a -"]);
+        assert_eq!(
+            codes(&refusals(&before, &["a seed - - - -"])),
+            [("a", "prose_anchor_has_folds")]
+        );
+        let apart = album(&[
+            "a to_write anchor memory - -",
+            "d to_write fold runs a -",
+        ]);
+        assert_eq!(
+            refusals(&apart, &["a seed - - - -"]),
+            [],
+            "a fold already in another section was wrong before this write"
+        );
+    }
+
+    #[test]
     fn parking_is_free_and_coming_back_is_checked_in_full() {
         let broken = album(&[
             "webs to_write anchor memory - -",
@@ -1229,6 +1250,32 @@ record:
         lines.iter().map(String::as_str).collect()
     }
 
+    fn scalar<'a>(record: &'a GroupingRecord, key: &str) -> Option<&'a str> {
+        record.fields.iter().find_map(|(name, value)| match value {
+            IndexedFieldValue::Scalar(text) if name == key => {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+    }
+
+    /// The facts `check` looks at on one record: role, host, section, or an
+    /// active status. Order and a rewrite of the same line do not count.
+    fn write_touched(
+        old: Option<&GroupingRecord>,
+        new: &GroupingRecord,
+    ) -> bool {
+        let Some(old) = old else {
+            return true;
+        };
+        let active =
+            matches!(scalar(new, "status"), Some("to_write" | "placed"));
+        scalar(old, "role") != scalar(new, "role")
+            || scalar(old, "section") != scalar(new, "section")
+            || scalar(old, "host") != scalar(new, "host")
+            || (active && scalar(old, "status") != scalar(new, "status"))
+    }
+
     proptest! {
         /// From a clean draft, whatever the rules let through is clean too.
         #[test]
@@ -1272,8 +1319,15 @@ record:
             let refused = rules.check(&before, &after);
             if refused.is_empty() {
                 for (stem, code) in problems(&after) {
-                    let touched =
-                        edits.iter().any(|line| line.starts_with(&stem));
+                    let new = after
+                        .iter()
+                        .find(|record| record.stem == stem)
+                        .expect("after");
+                    let old = before.iter().find(|record| record.stem == stem);
+                    // Role, host, section, or an active status — the facts
+                    // check() looks at. A rewrite of the same line, or of
+                    // order alone, is not a touch.
+                    let touched = write_touched(old, new);
                     prop_assert!(
                         match code {
                             // Placing an anchor never cascades, so it can

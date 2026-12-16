@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc d15588048ded03c04e8e13b45522473d39e52e5fcb10e60183ebd5896a280a27 # shrinks to HostRequired on fold b
+cc a6e9ca559d5bd3211f5060f7316a7ab96d32f657defecd8af606cf90412f4413 # shrinks to HostInvalid on fold d
