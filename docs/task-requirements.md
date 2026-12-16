@@ -352,6 +352,12 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
   canonical order or misplaced moves to its slot just left of the Tasks
   fields, and an invalid one is dropped. The task line is the only line this
   rewrites; closed lines keep their companions as history.
+- **Recurring leaks.** On an open recurring `#task` line, tidy also
+  strips leaked per-occurrence fields the spawn would drop:
+  `[fresh::]`, `[keeps::]`, `[unblocked::]`, and `[created_at::]`.
+  JSON lists them per task as `stale_fields`. Closed recurring lines
+  keep every byte. The freshness scan reports the same leak as
+  `recurring_stale_fields` ([Task freshness](freshness.md#4-evaluation)).
 - **Req birth minutes.** Under an open owner, tidy also repairs each req's
   `created_at` ([Requirement repair](task-instants.md#requirement-repair)):
   a misplaced field, or duplicates with one minute, moves to the trailing
@@ -388,7 +394,8 @@ into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
 - **Safety.** A planned note must keep every nonblank line exactly once,
   indentation aside, and may only add the `- **Notes**` headers it reports
   (or `## Notes` on a `^prj` owner). A task line it repairs may differ only in
-  its minute companions and the spacing around them. A note
+  its minute companions, leaked recurring per-occurrence fields, and
+  the spacing around them. A note
   that fails the check, or that a second pass would still change, is left
   unchanged with a warning.
 - **Idempotent.** A second run reports nothing.

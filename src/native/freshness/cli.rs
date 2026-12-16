@@ -453,7 +453,8 @@ fn collect_list(snapshot: &Snapshot) -> ListReport {
 
     let counts = review_counts(snapshot);
 
-    let mut warnings = collect_warnings(&snapshot.all, today, config);
+    let mut warnings =
+        collect_warnings(&snapshot.all, today, config, &snapshot.file_contents);
     // One deprecation diagnostic per loaded config — never one per
     // task — when the removed `stale_daily_budget` key supplied the
     // budget or was ignored beside the canonical key.
@@ -967,8 +968,12 @@ fn run_seed_command(matches: &ArgMatches) -> i32 {
         Err(error) => return print_scan_error(&error, format),
     };
     let warnings = {
-        let mut warnings =
-            collect_warnings(&snapshot.all, snapshot.today, &snapshot.config);
+        let mut warnings = collect_warnings(
+            &snapshot.all,
+            snapshot.today,
+            &snapshot.config,
+            &snapshot.file_contents,
+        );
         warnings.extend(snapshot.today_warnings.clone());
         warnings
     };

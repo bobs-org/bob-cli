@@ -16,10 +16,12 @@
 //! companions (`created_at` / `closed_at`, `docs/task-instants.md`) with
 //! [`repair_open_instants`] before planning its block: a companion out of
 //! canonical order or misplaced moves to its slot, and an invalid one is
-//! dropped. It then repairs the invalid req birth minutes of that open
+//! dropped. On an open recurring line it also strips leaked per-occurrence
+//! fields (`fresh` / `keeps` / `unblocked` / `created_at`) that the spawn
+//! rules drop. It then repairs the invalid req birth minutes of that open
 //! owner's requirements ([`repair_req_birth`], `docs/task-instants.md`
 //! §Requirement repair) the same way. Those are the only lines a minute
-//! repair rewrites, and only their `created_at` / `closed_at` fields change.
+//! or leaked-field repair rewrites.
 //!
 //! The command shell (scope, the dry-run report, and the one-commit apply)
 //! lives in [`command`].
@@ -29,11 +31,14 @@ use std::collections::BTreeMap;
 use super::{
     capture::line_spans,
     note_tasks::{self, NoteTask, NoteTaskSettings},
+    projects::edits::remove_all_inline_fields,
     req_instants::{repair_req_birth, ReqBirthFix},
     task_block_layout::{
         block_last_line, find_task, line_offset, plan_tidy, TidyPolicy,
         NOTES_SECTION_TITLE, NOTES_TITLE,
     },
+    task_complete::is_recurring_task_line,
+    task_fields::{present_fields, RECURRING_STALE_FIELDS},
     task_instants::{repair_open_instants, without_companions, InstantFix},
     task_reqs,
 };
@@ -62,6 +67,8 @@ pub(crate) struct TaskRepair {
     pub(crate) notes_created: bool,
     /// The task line's companion repair, when its minutes needed one.
     pub(crate) instants: Option<LineRepair>,
+    /// Per-occurrence fields stripped from an open recurring line.
+    pub(crate) stale_fields: Vec<String>,
     /// The owner's req lines whose birth minute needed a repair, in
     /// document order.
     pub(crate) req_minutes: Vec<ReqLineRepair>,
@@ -181,7 +188,7 @@ pub(crate) fn tidy_note(
             // then runs on the repaired note.
             let instants = repair_task_line(&current, task, settings);
             let (base, base_task) = match &instants {
-                Some((text, repaired, _)) => (text.as_str(), repaired),
+                Some((text, repaired, _, _)) => (text.as_str(), repaired),
                 None => (current.as_str(), task),
             };
             // Then the open owner's req birth minutes, still before the
@@ -214,7 +221,13 @@ pub(crate) fn tidy_note(
                 moves,
                 notes_filed,
                 notes_created,
-                instants: instants.map(|(_, _, repair)| repair),
+                instants: instants
+                    .as_ref()
+                    .map(|(_, _, repair, _)| repair.clone()),
+                stale_fields: instants
+                    .as_ref()
+                    .map(|(_, _, _, keys)| keys.clone())
+                    .unwrap_or_default(),
                 req_minutes: reqs
                     .map(|(_, _, repairs)| repairs)
                     .unwrap_or_default(),
@@ -234,21 +247,30 @@ pub(crate) fn tidy_note(
     }
 }
 
-/// Repair `task`'s own line with [`repair_open_instants`]: the repaired
-/// note, the task rescanned there, and the line repair. `None` when the
-/// line needs nothing or the rescan cannot find the task again.
+/// Repair `task`'s own line: minute companions via
+/// [`repair_open_instants`], then leaked per-occurrence fields on an
+/// open recurring row. `None` when the line needs nothing or the rescan
+/// cannot find the task again.
 fn repair_task_line(
     contents: &str,
     task: &NoteTask,
     settings: &NoteTaskSettings,
-) -> Option<(String, NoteTask, LineRepair)> {
+) -> Option<(String, NoteTask, LineRepair, Vec<String>)> {
     let lines = line_spans(contents);
     let line = lines.get(task.line_index)?.text;
-    let repair = repair_open_instants(line)?;
+    let (after_stale, stale_fields) = strip_recurring_stale_fields(line);
+    let instants = repair_open_instants(&after_stale);
+    if instants.is_none() && stale_fields.is_empty() {
+        return None;
+    }
+    let after = instants
+        .as_ref()
+        .map(|repair| repair.line.clone())
+        .unwrap_or(after_stale);
     let start = line_offset(&lines, task.line_index);
     let mut updated = String::with_capacity(contents.len() + 32);
     updated.push_str(&contents[..start]);
-    updated.push_str(&repair.line);
+    updated.push_str(&after);
     updated.push_str(&contents[start + line.len()..]);
     let repaired = find_task(&updated, task.line_index, settings)?;
     Some((
@@ -256,10 +278,28 @@ fn repair_task_line(
         repaired,
         LineRepair {
             before: line.to_string(),
-            after: repair.line,
-            fixes: repair.fixes,
+            after,
+            fixes: instants.map(|repair| repair.fixes).unwrap_or_default(),
         },
+        stale_fields,
     ))
+}
+
+/// Strip spawn-leaked per-occurrence fields from an open recurring line.
+/// Non-recurring lines come back unchanged.
+fn strip_recurring_stale_fields(line: &str) -> (String, Vec<String>) {
+    if !is_recurring_task_line(line) {
+        return (line.to_string(), Vec::new());
+    }
+    let keys = present_fields(line, RECURRING_STALE_FIELDS);
+    if keys.is_empty() {
+        return (line.to_string(), Vec::new());
+    }
+    let mut current = line.to_string();
+    for key in &keys {
+        current = remove_all_inline_fields(&current, key);
+    }
+    (current, keys.into_iter().map(str::to_string).collect())
 }
 
 /// Repair the req birth minutes under the open owner `task` with
@@ -338,13 +378,26 @@ fn is_created_notes_header(line: &str) -> bool {
     line == notes_header() || line == notes_section_header()
 }
 
+/// Tokens that a task-line repair must leave unchanged: companions and,
+/// on an open recurring line, leaked per-occurrence fields may go.
+fn tidy_line_tokens(line: &str) -> Vec<String> {
+    let stripped = if is_recurring_task_line(line) {
+        strip_recurring_stale_fields(line).0
+    } else {
+        line.to_string()
+    };
+    without_companions(&stripped)
+}
+
 /// Check that a tidy only moved, re-indented, and filed lines, and
-/// rewrote task lines' companions and req lines' birth minutes: every
-/// nonblank line of `before` survives exactly once (indentation aside)
-/// except each `line_repairs` line, which becomes its repaired twin; and the
-/// only new lines are those twins and the `drawers_created` notes headers
-/// (`- **Notes**` or, on a `^prj` owner, `## Notes`). A repaired twin may
-/// differ from its line only in `created_at` / `closed_at` fields and the
+/// rewrote task lines' companions, leaked recurring fields, and req
+/// lines' birth minutes: every nonblank line of `before` survives
+/// exactly once (indentation aside) except each `line_repairs` line,
+/// which becomes its repaired twin; and the only new lines are those
+/// twins and the `drawers_created` notes headers (`- **Notes**` or, on
+/// a `^prj` owner, `## Notes`). A repaired twin may differ from its
+/// line only in `created_at` / `closed_at` fields, leaked recurring
+/// `fresh` / `keeps` / `unblocked` / `created_at` fields, and the
 /// spacing around them. Blank separator lines are ignored.
 pub(crate) fn content_preserved(
     before: &str,
@@ -364,11 +417,9 @@ pub(crate) fn content_preserved(
         *balance.entry(line).or_default() -= 1;
     }
     for repair in line_repairs {
-        if without_companions(&repair.before)
-            != without_companions(&repair.after)
-        {
+        if tidy_line_tokens(&repair.before) != tidy_line_tokens(&repair.after) {
             return Err(format!(
-                "it would change more than the minute fields of {:?}",
+                "it would change more than the minute or leaked recurring fields of {:?}",
                 repair.before.trim()
             ));
         }

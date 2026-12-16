@@ -689,7 +689,17 @@ so the unused lint fires only for a real typo on either side.
 checklist tags, a lane status, outside `_templates`/`_conflicts`, and
 no valid `scheduled`, `due`, or `start`: "recurring task has no
 scheduled, due, or start date; the review walk cannot tell when it
-comes due". Task minute lints (`task_time_duplicate`,
+comes due". `recurring_invalid_rule` fires for an open row whose
+`[repeat::]` the engine refuses (keyed off the raw field, because
+`RichTask.is_recurring` is false for invalid rules); the message
+quotes the rule. `recurring_stale_fields` fires for an open recurring
+row that still carries any spawn-stripped per-occurrence companion
+(`fresh`, `keeps`, `unblocked`, `created_at`); `bob task tidy` removes
+them. `recurring_recipe_stranded` is report-only: an open and a closed
+recurring row sit adjacent at the same indent, share a rule and
+normalized description, the open row's `created` equals the closed
+row's close date, and the closed row still has reqs or named drawers
+while the open clone has none. The message names both lines. Task minute lints (`task_time_duplicate`,
 `task_time_malformed`, `task_time_misplaced`, `task_time_on_recurring`,
 `closed_at_on_open_task`, `task_time_mismatch`) fire on any task, open
 or closed, for each invalid `created_at` / `closed_at` companion; see
@@ -1387,7 +1397,8 @@ unless noted. "→ none" means no tier and `state` null.
   → `pre`, never `recurring`. CL1–CL12 are unchanged.
 - **RC11 a stray stamp is ignored:** `[fresh:: 2026-10-08] [scheduled:: 2026-10-01]` on
   a recurring row → still `recurring`, with null `state`. Stamping that line is still
-  refused.
+  refused. Rust `bob freshness list` also reports `recurring_stale_fields` for the
+  leaked `[fresh::]`.
 - **RC12 order and counts:** the RECURRING rows are:
   - `b.md:3` scheduled 10-05
   - `a.md:9` scheduled 10-05
@@ -1403,7 +1414,11 @@ unless noted. "→ none" means no tier and `state` null.
   (next), `a.md:2`, `a.md:9`, `b.md:3` (recurring), `t.md:1` (tickler).
 
 Lints are Rust-only (`bob freshness list` LINTS). They apply only to open tasks, not to
-done or cancelled lines in archives.
+done or cancelled lines in archives. The recurring lints (`recurring_undated`,
+`recurring_invalid_rule`, `recurring_stale_fields`, `recurring_recipe_stranded`)
+never write; `bob task tidy` is the repair for leaked per-occurrence fields.
+`recurring_recipe_stranded` stays report-only until the raw-click backstop
+repairs the pair.
 
 **Note grouping (NR1–NR8).** Today `2026-10-08`, default config. Rows are written
 `path:line`. NR6–NR8 need the remembered places (§4), so only the bob-ledger-tools

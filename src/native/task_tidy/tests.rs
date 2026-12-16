@@ -475,7 +475,70 @@ fn content_check_accepts_only_minute_field_rewrites() {
         &[repair(before.trim_end(), retitled.trim_end())]
     )
     .unwrap_err()
-    .contains("minute fields"));
+    .contains("minute or leaked recurring fields"));
+}
+
+#[test]
+fn open_recurring_lines_strip_leaked_occurrence_fields() {
+    let contents = note(&[
+        "- [ ] #task Pay salary [repeat:: every month] [fresh:: 2026-10-01] [keeps:: 2] [unblocked:: 2026-09-15] [created_at:: 2026-09-01T09:00] [scheduled:: 2026-10-01] [created:: 2026-09-01]",
+        "- [ ] #task Ordinary [fresh:: 2026-10-01] [created:: 2026-09-01]",
+        "- [x] #task Closed pay [repeat:: every month] [fresh:: 2026-09-01] [scheduled:: 2026-09-01] [completion:: 2026-09-01]",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Pay salary [repeat:: every month] [scheduled:: 2026-10-01] [created:: 2026-09-01]",
+                "- [ ] #task Ordinary [fresh:: 2026-10-01] [created:: 2026-09-01]",
+                "- [x] #task Closed pay [repeat:: every month] [fresh:: 2026-09-01] [scheduled:: 2026-09-01] [completion:: 2026-09-01]",
+            ])
+            .as_str()
+        )
+    );
+    assert_eq!(pass.repairs.len(), 1);
+    let repair = &pass.repairs[0];
+    assert_eq!(
+        repair.stale_fields,
+        vec!["fresh", "keeps", "unblocked", "created_at"]
+    );
+    assert!(repair.moves == 0);
+}
+
+#[test]
+fn content_check_accepts_stripped_recurring_fields() {
+    let before = note(&[
+        "- [ ] #task Pay [repeat:: every month] [fresh:: 2026-10-01] [scheduled:: 2026-10-01]",
+    ]);
+    let after = note(&[
+        "- [ ] #task Pay [repeat:: every month] [scheduled:: 2026-10-01]",
+    ]);
+    let repair = |from: &str, to: &str| LineRepair {
+        before: from.to_string(),
+        after: to.to_string(),
+        fixes: Vec::new(),
+    };
+    assert!(content_preserved(
+        &before,
+        &after,
+        0,
+        &[repair(before.trim_end(), after.trim_end())]
+    )
+    .is_ok());
+    let ordinary_before = note(&["- [ ] #task Ordinary [fresh:: 2026-10-01]"]);
+    let ordinary_after = note(&["- [ ] #task Ordinary"]);
+    assert!(content_preserved(
+        &ordinary_before,
+        &ordinary_after,
+        0,
+        &[repair(
+            ordinary_before.trim_end(),
+            ordinary_after.trim_end()
+        )]
+    )
+    .unwrap_err()
+    .contains("minute or leaked recurring fields"));
 }
 
 #[test]

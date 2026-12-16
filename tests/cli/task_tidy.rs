@@ -649,3 +649,60 @@ fn open_owners_repair_req_birth_minutes_and_closed_owners_stay() {
     let rerun = run(&vault, &temp, &["reqs", "-f", "json"]);
     assert_eq!(json_of(&rerun)["changes"], json!([]));
 }
+
+#[test]
+fn open_recurring_rows_strip_leaked_occurrence_fields() {
+    let temp = TempDir::new("task-tidy-recurring-stale");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write(
+        &vault,
+        "recur.md",
+        "- [ ] #task Pay salary [repeat:: every month] [fresh:: 2026-10-01] [keeps:: 2] [unblocked:: 2026-09-15] [created_at:: 2026-09-01T09:00] [scheduled:: 2026-10-01] [created:: 2026-09-01]\n\
+- [ ] #task Ordinary [fresh:: 2026-10-01] [created:: 2026-09-01]\n\
+- [x] #task Closed pay [repeat:: every month] [fresh:: 2026-09-01] [scheduled:: 2026-09-01] [completion:: 2026-09-01]\n",
+    );
+    git_in(&vault, ["add", "-A"]);
+    git_in(&vault, ["commit", "-q", "-m", "recurring stale fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let preview = run(&vault, &temp, &["recur", "-f", "json"]);
+    assert_success(&preview);
+    let payload = json_of(&preview);
+    assert_eq!(payload["ok"], true, "{payload}");
+    assert_eq!(payload["counts"]["tasks_changed"], 1, "{payload}");
+    let task = &payload["changes"][0]["tasks"][0];
+    assert_eq!(task["text"], "Pay salary");
+    assert_eq!(
+        task["stale_fields"],
+        json!(["fresh", "keeps", "unblocked", "created_at"]),
+        "{payload}"
+    );
+    assert_eq!(
+        task["after"][0],
+        "- [ ] #task Pay salary [repeat:: every month] [scheduled:: 2026-10-01] [created:: 2026-09-01]"
+    );
+
+    let human = run(&vault, &temp, &["recur"]);
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(text.contains("fresh stripped"), "{text}");
+    assert!(text.contains("keeps stripped"), "{text}");
+    assert!(text.contains("unblocked stripped"), "{text}");
+    assert!(text.contains("created_at stripped"), "{text}");
+
+    let applied = run(&vault, &temp, &["recur", "-a", "-f", "json"]);
+    assert_eq!(
+        applied.status.code(),
+        Some(0),
+        "{}",
+        format_output(&applied)
+    );
+    assert_eq!(
+        read(&vault, "recur.md"),
+        "- [ ] #task Pay salary [repeat:: every month] [scheduled:: 2026-10-01] [created:: 2026-09-01]\n\
+- [ ] #task Ordinary [fresh:: 2026-10-01] [created:: 2026-09-01]\n\
+- [x] #task Closed pay [repeat:: every month] [fresh:: 2026-09-01] [scheduled:: 2026-09-01] [completion:: 2026-09-01]\n"
+    );
+    let rerun = run(&vault, &temp, &["recur", "-f", "json"]);
+    assert_eq!(json_of(&rerun)["changes"], json!([]));
+}

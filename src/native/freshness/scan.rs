@@ -15,14 +15,20 @@ use chrono::NaiveDate;
 
 use super::super::{
     config::{self, ConfigError, FreshnessConfig},
-    dataview::{self, DataviewError, RichTask, TaskFormat},
+    dataview::{self, parse_details, DataviewError, RichTask, TaskFormat},
     env as bob_env, note_tasks,
     plan_budget::today::today_tasks,
     pomodoro,
     projects::{frontmatter_value, parse_frontmatter},
     snooze,
+    task_block_layout::{TaskBlock, Zone},
+    task_complete::is_recurring_task_line,
+    task_fields::{inline_fields, present_fields, RECURRING_STALE_FIELDS},
     task_instants::task_instants,
-    task_status_hooks::{canonical_daily_date, daily_anchor_date},
+    task_recur::rule::parse_rule,
+    task_status_hooks::{
+        canonical_daily_date, daily_anchor_date, parse_tasks_settings,
+    },
     vault_links::VaultLinkResolver,
 };
 use super::{
@@ -293,9 +299,9 @@ pub(crate) fn scan(bob_dir: &Path) -> Result<Snapshot, ScanError> {
     }
     let mut all = Vec::with_capacity(all_tasks.len());
     for task in &all_tasks {
-        // Files behind done tasks are only needed for warnings, which
-        // read the scanned lines, not the files; still record them so
-        // the map covers the vault uniformly.
+        // Files behind done tasks feed `recurring_recipe_stranded`,
+        // which reads the closed occurrence's children; still record
+        // them so the map covers the vault uniformly.
         all.push(context(task)?);
     }
 
@@ -484,6 +490,115 @@ fn recurring_undated(task: &RichTask) -> Option<String> {
     Some("recurring_undated".to_string())
 }
 
+/// Scan-side lint for an open row whose `[repeat::]` the engine refuses
+/// (`docs/freshness.md` §4). Keys off the raw field, because
+/// `RichTask.is_recurring` is false for invalid rules.
+fn recurring_invalid_rule(task: &RichTask) -> Option<String> {
+    if !is_open_for_checklist_lint(task) {
+        return None;
+    }
+    if !is_recurring_task_line(&task.original_markdown) {
+        return None;
+    }
+    if task.path.contains("_templates") || task.path.contains("_conflicts") {
+        return None;
+    }
+    let rule = repeat_rule_text(&task.original_markdown)?;
+    match parse_rule(&rule) {
+        Ok(_) => None,
+        Err(_) => Some(rule),
+    }
+}
+
+/// Scan-side lint for an open recurring row that still carries a
+/// per-occurrence field the spawn strips (`docs/freshness.md` §4).
+fn recurring_stale_fields(task: &RichTask) -> Option<Vec<&'static str>> {
+    if !is_open_for_checklist_lint(task) {
+        return None;
+    }
+    if !is_recurring_task_line(&task.original_markdown) {
+        return None;
+    }
+    if task.path.contains("_templates") || task.path.contains("_conflicts") {
+        return None;
+    }
+    let keys = present_fields(&task.original_markdown, RECURRING_STALE_FIELDS);
+    (!keys.is_empty()).then_some(keys)
+}
+
+/// The first `[repeat::]` / `(repeat::)` value on `line`.
+fn repeat_rule_text(line: &str) -> Option<String> {
+    inline_fields(line, "repeat")
+        .into_iter()
+        .next()
+        .map(|field| field.value)
+}
+
+/// Indent prefix of a source line, so adjacency compares authored depth.
+fn line_indent(line: &str) -> &str {
+    let trimmed_len = line.trim_start().len();
+    &line[..line.len() - trimmed_len]
+}
+
+fn is_closed_status(task: &RichTask) -> bool {
+    let symbol = task.status_symbol.chars().next().unwrap_or(' ');
+    matches!(symbol, 'x' | 'X' | '-')
+        || task.status_type == "DONE"
+        || task.status_type == "CANCELLED"
+}
+
+fn close_date(line: &str) -> Option<chrono::NaiveDate> {
+    let details = parse_details(line, TaskFormat::Dataview);
+    details
+        .done
+        .as_ref()
+        .and_then(|date| date.valid_date())
+        .or_else(|| {
+            details
+                .cancelled
+                .as_ref()
+                .and_then(|date| date.valid_date())
+        })
+}
+
+fn same_repeat_rule(left: &str, right: &str) -> bool {
+    let (Some(left_rule), Some(right_rule)) =
+        (repeat_rule_text(left), repeat_rule_text(right))
+    else {
+        return false;
+    };
+    match (parse_rule(&left_rule), parse_rule(&right_rule)) {
+        (Ok(left_parsed), Ok(right_parsed)) => {
+            left_parsed.canonical == right_parsed.canonical
+        }
+        _ => left_rule.eq_ignore_ascii_case(&right_rule),
+    }
+}
+
+/// Direct reqs or named drawers (not Notes) under the task at 1-based
+/// `line`, using the same classifier as the spawn planner.
+fn has_traveling_recipe(
+    contents: &str,
+    line: u32,
+    settings: &note_tasks::NoteTaskSettings,
+) -> bool {
+    let index = (line as usize).saturating_sub(1);
+    let scan = note_tasks::scan(contents, settings);
+    let Some(task) = scan.task_at(index) else {
+        return false;
+    };
+    let block = TaskBlock::read(
+        contents,
+        task,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
+    block.children.iter().any(|child| {
+        child.zone == Zone::Reqs
+            || (child.zone == Zone::Drawers && !child.is_notes_drawer())
+    })
+}
+
 /// Bucket and confirmation date for one Ready-lane row, sharing
 /// the single `RowCtx::freshness_row(true)` construction so
 /// `note_ready` never duplicates it.
@@ -502,6 +617,7 @@ pub(crate) fn collect_warnings(
     rows: &[RowCtx],
     today: NaiveDate,
     config: &FreshnessConfig,
+    file_contents: &HashMap<String, String>,
 ) -> Vec<Warning> {
     let mut warnings = Vec::new();
     for row in rows {
@@ -546,6 +662,22 @@ pub(crate) fn collect_warnings(
                 message: lint_message(&lint),
             });
         }
+        if let Some(rule) = recurring_invalid_rule(&row.task) {
+            warnings.push(Warning {
+                code: "recurring_invalid_rule".to_string(),
+                path: row.task.path.clone(),
+                line: Some(row.task.line),
+                message: invalid_rule_message(&rule),
+            });
+        }
+        if let Some(keys) = recurring_stale_fields(&row.task) {
+            warnings.push(Warning {
+                code: "recurring_stale_fields".to_string(),
+                path: row.task.path.clone(),
+                line: Some(row.task.line),
+                message: stale_fields_message(&keys),
+            });
+        }
         // Birth and close minute companions on any task, open or closed
         // (`docs/task-instants.md` §Validity): one warning per invalid
         // key, `created_at` first.
@@ -558,6 +690,7 @@ pub(crate) fn collect_warnings(
             });
         }
     }
+    warnings.extend(recurring_recipe_stranded(rows, file_contents));
     warnings
 }
 
@@ -698,8 +831,122 @@ pub(crate) fn lint_message(code: &str) -> String {
             "recurring task has no scheduled, due, or start date; the review walk cannot tell when it comes due"
                 .to_string()
         }
+        "recurring_invalid_rule" => {
+            "recurring rule is unsupported; the engine will refuse a close"
+                .to_string()
+        }
+        "recurring_stale_fields" => {
+            "open recurring task still carries per-occurrence fields the spawn strips; bob task tidy removes them"
+                .to_string()
+        }
+        "recurring_recipe_stranded" => {
+            "the recipe stayed on the closed occurrence; the open clone has none"
+                .to_string()
+        }
         other => format!("{other}: see docs/freshness.md"),
     }
+}
+
+fn invalid_rule_message(rule: &str) -> String {
+    format!("unsupported recurrence rule: '{rule}'")
+}
+
+fn stale_fields_message(keys: &[&str]) -> String {
+    format!(
+        "open recurring task still carries {}; bob task tidy strips them",
+        keys.join(", ")
+    )
+}
+
+/// Report-only detector for a raw-click clone: an open and a closed
+/// recurring row sit on adjacent lines at the same indent, share a
+/// rule and normalized description, the open row's `created` equals
+/// the closed row's close date, and the closed row still has reqs or
+/// named drawers while the open row has none.
+fn recurring_recipe_stranded(
+    rows: &[RowCtx],
+    file_contents: &HashMap<String, String>,
+) -> Vec<Warning> {
+    let mut by_path: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        if row.task.path.contains("_templates")
+            || row.task.path.contains("_conflicts")
+        {
+            continue;
+        }
+        by_path
+            .entry(row.task.path.as_str())
+            .or_default()
+            .push(index);
+    }
+    let settings = parse_tasks_settings(Path::new("tasks.json"), None);
+    let mut warnings = Vec::new();
+    for (path, indices) in by_path {
+        let Some(contents) = file_contents.get(path) else {
+            continue;
+        };
+        let mut ordered = indices;
+        ordered.sort_by_key(|index| rows[*index].task.line);
+        for pair in ordered.windows(2) {
+            let left = &rows[pair[0]].task;
+            let right = &rows[pair[1]].task;
+            if right.line != left.line + 1 {
+                continue;
+            }
+            if line_indent(&left.original_markdown)
+                != line_indent(&right.original_markdown)
+            {
+                continue;
+            }
+            let (open, closed) = if is_open_for_checklist_lint(left)
+                && is_closed_status(right)
+            {
+                (left, right)
+            } else if is_open_for_checklist_lint(right)
+                && is_closed_status(left)
+            {
+                (right, left)
+            } else {
+                continue;
+            };
+            if !is_recurring_task_line(&open.original_markdown)
+                || !is_recurring_task_line(&closed.original_markdown)
+            {
+                continue;
+            }
+            if open.text != closed.text {
+                continue;
+            }
+            if !same_repeat_rule(
+                &open.original_markdown,
+                &closed.original_markdown,
+            ) {
+                continue;
+            }
+            let Some(created) = open.created else {
+                continue;
+            };
+            if close_date(&closed.original_markdown) != Some(created) {
+                continue;
+            }
+            if has_traveling_recipe(contents, open.line, &settings) {
+                continue;
+            }
+            if !has_traveling_recipe(contents, closed.line, &settings) {
+                continue;
+            }
+            warnings.push(Warning {
+                code: "recurring_recipe_stranded".to_string(),
+                path: open.path.clone(),
+                line: Some(open.line),
+                message: format!(
+                    "open line {} is a clone of closed line {}; the recipe (reqs or named drawers) stayed on the closed occurrence",
+                    open.line, closed.line
+                ),
+            });
+        }
+    }
+    warnings
 }
 
 /// A task is Today's when its block ID matches a ledger link, or —

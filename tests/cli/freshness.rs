@@ -2074,3 +2074,84 @@ fn list_reports_created_at_and_minute_companion_lints() {
         "{value}"
     );
 }
+
+#[test]
+fn list_reports_recurring_rule_stale_and_stranded_lints() {
+    let temp = TempDir::new("bob-cli-freshness-recurring-lints");
+    let vault = vault_dir(&temp);
+    write_blocked_tasks_settings(&vault);
+    write_file(
+        &vault.join("chores.md"),
+        "- [ ] #task Odd chore [repeat:: every week on Funday] [scheduled:: 2026-10-01]\n\
+- [ ] #task Pay salary [repeat:: every month] [fresh:: 2026-10-01] [keeps:: 2] [unblocked:: 2026-09-15] [scheduled:: 2026-10-01] [created:: 2026-09-01]\n\
+- [ ] #task Review Jenika [repeat:: every week] [created:: 2026-10-08] [scheduled:: 2026-10-15]\n\
+- [x] #task Review Jenika [repeat:: every week] [created:: 2026-10-01] [scheduled:: 2026-10-08] [completion:: 2026-10-08]\n\
+\t- [ ] Standing req\n\
+\t- **Template**\n\
+\t\t- copy chip\n\
+- [ ] #task Kept recipe [repeat:: every week] [created:: 2026-10-08] [scheduled:: 2026-10-15]\n\
+\t- [ ] Still here\n\
+- [x] #task Kept recipe [repeat:: every week] [created:: 2026-10-01] [scheduled:: 2026-10-08] [completion:: 2026-10-08]\n\
+\t- [ ] Still here too\n\
+- [ ] #task Other title [repeat:: every week] [created:: 2026-10-08] [scheduled:: 2026-10-15]\n\
+- [x] #task Different [repeat:: every week] [created:: 2026-10-01] [scheduled:: 2026-10-08] [completion:: 2026-10-08]\n\
+\t- [ ] Lost req\n",
+    );
+    let (_, value) = list_json(&temp, &[]);
+    assert_eq!(value["ok"], true);
+    let warnings = value["warnings"].as_array().expect("warnings");
+    let by_code = |code: &str| {
+        warnings
+            .iter()
+            .filter(|warning| warning["code"] == code)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    let invalid = by_code("recurring_invalid_rule");
+    assert_eq!(invalid.len(), 1, "{value}");
+    assert_eq!(invalid[0]["path"], "chores.md");
+    assert_eq!(invalid[0]["line"], 1);
+    assert_eq!(
+        invalid[0]["message"],
+        "unsupported recurrence rule: 'every week on Funday'"
+    );
+
+    let stale = by_code("recurring_stale_fields");
+    assert_eq!(stale.len(), 1, "{value}");
+    assert_eq!(stale[0]["line"], 2);
+    assert!(
+        stale[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("fresh, keeps, unblocked"),
+        "{stale:?}"
+    );
+
+    let stranded = by_code("recurring_recipe_stranded");
+    assert_eq!(stranded.len(), 1, "{value}");
+    assert_eq!(stranded[0]["line"], 3);
+    assert_eq!(
+        stranded[0]["message"],
+        "open line 3 is a clone of closed line 4; the recipe (reqs or named drawers) stayed on the closed occurrence"
+    );
+
+    let human = bob_command()
+        .arg("freshness")
+        .arg("list")
+        .env("BOB_DIR", vault_dir(&temp))
+        .env("BOB_NOW", NOW)
+        .output()
+        .expect("run bob freshness list");
+    assert_success(&human);
+    let text = stdout(&human);
+    assert!(
+        text.contains("unsupported recurrence rule: 'every week on Funday'"),
+        "{text}"
+    );
+    assert!(text.contains("fresh, keeps, unblocked"), "{text}");
+    assert!(
+        text.contains("the recipe (reqs or named drawers) stayed on the closed occurrence"),
+        "{text}"
+    );
+}

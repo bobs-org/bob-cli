@@ -74,8 +74,15 @@ A close on a recurring row never guesses. Two refusals name the rule:
 - `recurring task has no due, scheduled, or start date for rule '<rule>'` —
   the rule parsed but there is no date to count from.
 
-A refused close writes nothing. Later phases teach the lints that flag these
-rows before close time and the Task Card stage that repairs them.
+A refused close writes nothing. `bob freshness list` flags the same rows
+before close time:
+
+| Code | When | Repair |
+| --- | --- | --- |
+| `recurring_invalid_rule` | An open row's `[repeat::]` is outside the grammar. The message quotes the rule. | Edit the field. The Task Card Repeat stage will own this once it ships. |
+| `recurring_stale_fields` | An open recurring row still carries `[fresh::]`, `[keeps::]`, `[unblocked::]`, or `[created_at::]`. | `bob task tidy` strips those fields. |
+| `recurring_recipe_stranded` | An open clone sits adjacent to a closed occurrence that still has the recipe (reqs or named drawers) while the open row has none. Report only; names both lines. | Leave the pair; the next epic's raw-click backstop repairs it. |
+| `recurring_undated` | An open recurring row has no scheduled, due, or start date. | Add a date. |
 
 ## Done planning
 

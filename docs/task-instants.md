@@ -236,8 +236,10 @@ Tidy never writes a field it cannot remove exactly. A companion spelled
 with another key case, a field that straddles inline code, or a value that
 holds a bracket (which could swallow the next field) stays as written and
 keeps its lint. The repaired line may differ from the original only in its
-companions and the spacing around them, so a repair never moves, adds, or
-removes any other byte of the line. Tidy's JSON lists each change per task
+companions, leaked recurring per-occurrence fields (`fresh`, `keeps`,
+`unblocked`, `created_at` on an open `[repeat::]` line), and the spacing
+around them, so a repair never moves, adds, or removes any other byte of
+the line. Tidy's JSON lists each change per task
 as `minutes: [{key, code, action}]`, where `action` is `placed` or `dropped`
 and `code` is `null` for a valid companion that only moved; `counts` adds
 `minutes_repaired`. An open owner's reqs get their own

@@ -90,6 +90,22 @@ pub(crate) fn has_any_field(line: &str, keys: &[&str]) -> bool {
         .any(|field| keys.contains(&field.key.as_str()))
 }
 
+/// Per-occurrence companions the spawn strips and that must not leak onto
+/// an open recurring row: `[fresh::]`, `[keeps::]`, `[unblocked::]`, and
+/// `[created_at::]`. `bob task tidy` removes them; `recurring_stale_fields`
+/// reports them.
+pub(crate) const RECURRING_STALE_FIELDS: &[&str] =
+    &["fresh", "keeps", "unblocked", "created_at"];
+
+/// The subset of [`RECURRING_STALE_FIELDS`] present on `line`, in that
+/// order, so lints and tidy reports name the same keys.
+pub(crate) fn present_fields<'a>(line: &str, keys: &[&'a str]) -> Vec<&'a str> {
+    keys.iter()
+        .copied()
+        .filter(|key| !inline_fields(line, key).is_empty())
+        .collect()
+}
+
 /// A strict `YYYY-MM-DD` calendar date; anything else (including
 /// out-of-range months and days) is `None`.
 pub(crate) fn parse_strict_calendar_date(value: &str) -> Option<NaiveDate> {

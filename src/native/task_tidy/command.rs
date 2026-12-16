@@ -460,6 +460,7 @@ impl TidyReport {
                         "code": fix.code.map(|code| code.as_str()),
                         "action": fix.action.as_str(),
                     })).collect::<Vec<_>>(),
+                    "stale_fields": repair.stale_fields,
                     "req_minutes": repair.req_minutes.iter().map(|req| json!({
                         "line": req.line_index + 1,
                         "text": req.text,
@@ -667,6 +668,12 @@ fn repair_counts(repair: &TaskRepair) -> String {
                 req.fix.code.as_str()
             )
         }))
+        .chain(
+            repair
+                .stale_fields
+                .iter()
+                .map(|key| format!("{key} stripped")),
+        )
         .collect();
     if repair.moves > 0 {
         parts.push(counted(repair.moves, "move", "moves"));
@@ -947,6 +954,7 @@ mod tests {
             notes_filed: 2,
             notes_created: true,
             instants: None,
+            stale_fields: Vec::new(),
             req_minutes: Vec::new(),
             before: Vec::new(),
             after: Vec::new(),
