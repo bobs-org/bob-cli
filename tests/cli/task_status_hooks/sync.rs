@@ -153,7 +153,7 @@ fn reconcile_raises_ready_with_keeps_to_next_without_keeps() {
 }
 
 #[test]
-fn task_status_hooks_syncs_fixture_and_is_idempotent() {
+fn task_status_hooks_syncs_fixture_with_mixed_prose_and_is_idempotent() {
     let temp = TempDir::new("bob-cli-task-status-hooks-sync");
     let vault = temp.path().join("vault");
     let daily = vault.join("2026/20260710.md");
@@ -260,7 +260,7 @@ fn task_status_hooks_syncs_fixture_and_is_idempotent() {
             .as_array()
             .unwrap()
             .len(),
-        2
+        3
     );
     assert!(json["struck_completed_references"]
         .as_array()
@@ -276,31 +276,16 @@ fn task_status_hooks_syncs_fixture_and_is_idempotent() {
         json["marker_removed_references"].as_array().unwrap().len(),
         2
     );
-    assert_eq!(json["removed_duplicate_lines"].as_array().unwrap().len(), 1);
+    assert_eq!(json["removed_duplicate_lines"].as_array().unwrap().len(), 0);
     let consumed = json["consumed_blocked_references"].as_array().unwrap();
-    assert_eq!(consumed.len(), 1, "{consumed:?}");
+    assert_eq!(consumed.len(), 2, "{consumed:?}");
     assert_eq!(consumed[0]["path"], "2026/20260710.md");
     assert_eq!(consumed[0]["task"]["path"], "dev.md");
     assert_eq!(consumed[0]["task"]["block_id"], "promote");
+    assert_eq!(consumed[1]["line"], 10);
     assert_eq!(
         consumed[0]["reasons"],
         serde_json::json!(["local_dependency"])
-    );
-    assert_eq!(json["removed_duplicate_lines"][0]["line_number"], 10);
-    assert_eq!(
-        json["removed_duplicate_lines"][0]["pomodoro"],
-        "- [ ] Future session"
-    );
-    assert_eq!(
-        json["removed_duplicate_lines"][0]["line"],
-        "    - Finish [[dev#^done|completed work]] with [[dev#^promote]]"
-    );
-    assert_eq!(
-        json["removed_duplicate_lines"][0]["duplicate_tasks"],
-        serde_json::json!([
-            {"path": "dev.md", "block_id": "done"},
-            {"path": "dev.md", "block_id": "promote"}
-        ])
     );
     assert!(json["unresolved_references"].as_array().unwrap().is_empty());
     let marked = json["marked_next"].as_array().unwrap();
@@ -323,7 +308,7 @@ fn task_status_hooks_syncs_fixture_and_is_idempotent() {
         report.contains("marked next")
             && report.contains("marked Pomodoro references")
             && report.contains("unmarked Pomodoro references")
-            && report.contains("removed duplicate task-link lines")
+            && !report.contains("removed duplicate task-link lines")
             && report.contains("(dependency)")
             && report.contains(
                 "Summary: 1 marked next, 0 marked in progress, 0 cleared"
@@ -371,6 +356,7 @@ fn task_status_hooks_syncs_fixture_and_is_idempotent() {
         "  - Work on [[Projects/Alpha#^working]] and [[dev#^already]]\n",
         "  - ~~[[dev#^done|already embedded]]~~\n",
         "- [ ] Future session\n",
+        "    - Finish ~~[[dev#^done|completed work]]~~ with \n",
         "      - Keep this nested detail with the moved bullet.\n",
     )));
     assert!(daily_contents.contains(concat!(
@@ -1364,7 +1350,7 @@ fn task_status_hooks_propagates_strongest_rank_and_reports_in_progress_promotion
 }
 
 #[test]
-fn task_status_hooks_prunes_duplicate_lines_before_dependency_sync() {
+fn task_status_hooks_preserves_mixed_prose_duplicate_lines() {
     let temp = TempDir::new("bob-cli-task-status-hooks-prune-duplicates");
     let vault = temp.path().join("vault");
     let config = temp.path().join("config.yml");
@@ -1411,12 +1397,7 @@ fn task_status_hooks_prunes_duplicate_lines_before_dependency_sync() {
     assert_eq!(json["dependency_references"], 0);
     assert_eq!(json["marked_next"].as_array().unwrap().len(), 1);
     assert_eq!(json["cleared"].as_array().unwrap().len(), 1);
-    assert_eq!(json["removed_duplicate_lines"].as_array().unwrap().len(), 1);
-    assert_eq!(json["removed_duplicate_lines"][0]["line_number"], 8);
-    assert_eq!(
-        json["removed_duplicate_lines"][0]["duplicate_tasks"][0],
-        serde_json::json!({"path": "tasks.md", "block_id": "alpha"})
-    );
+    assert_eq!(json["removed_duplicate_lines"].as_array().unwrap().len(), 0);
 
     let human_dry_run = bob_command()
         .args(["task", "reconcile"])
@@ -1429,9 +1410,9 @@ fn task_status_hooks_prunes_duplicate_lines_before_dependency_sync() {
         .expect("human dry-run duplicate Pomodoro cleanup");
     assert_success(&human_dry_run);
     assert!(
-        stdout(&human_dry_run)
+        !stdout(&human_dry_run)
             .contains("would remove duplicate task-link lines"),
-        "unexpected duplicate cleanup dry-run report:\n{}",
+        "mixed prose duplicate was reported for deletion:\n{}",
         format_output(&human_dry_run)
     );
     assert_eq!(fs::read_to_string(&daily).unwrap(), daily_before);
@@ -1447,9 +1428,8 @@ fn task_status_hooks_prunes_duplicate_lines_before_dependency_sync() {
         .expect("apply duplicate Pomodoro cleanup");
     assert_success(&applied);
     assert!(
-        stdout(&applied).contains("removed duplicate task-link lines")
-            && stdout(&applied).contains("1 duplicate-line removals"),
-        "unexpected duplicate cleanup report:\n{}",
+        !stdout(&applied).contains("removed duplicate task-link lines"),
+        "mixed prose duplicate was reported for deletion:\n{}",
         format_output(&applied)
     );
     assert_eq!(
@@ -1460,6 +1440,7 @@ fn task_status_hooks_prunes_duplicate_lines_before_dependency_sync() {
             "- [ ] First owner (0900-0930)\n",
             "  - [[tasks#^alpha]]\n",
             "- [ ] Later owner\n",
+            "  - authored [[tasks#^alpha|duplicate]] and ![[tasks#^beta]]\n",
             "    - retained child\n\n",
             "## Tasks\n\n",
             "- [ ] #task Daily stale task ^daily-stale\n",

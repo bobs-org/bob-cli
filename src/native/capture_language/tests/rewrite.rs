@@ -1397,6 +1397,7 @@ fn rewrite_draft_expands_item_start_backslash_hash_alias() {
         ("x\n\n\\", "x\n\n#"),
         ("\\\n- child", "#\n- child"),
         ("\\  ", "#  "),
+        ("\\ foo", "# foo"),
         ("\\ Buy milk", "# Buy milk"),
         (
             "\\ stranded escalations! @sase:",
@@ -2417,11 +2418,6 @@ fn rewrite_draft_leaves_backslash_directive_alias_literal() {
         assert_eq!(rewrite.text, raw, "{raw:?}");
     }
 
-    let raw = "\\ foo";
-    let rewrite = rewrite_draft(raw, Some(1));
-    assert_eq!(rewrite.rule, None);
-    assert_eq!(rewrite.text, raw);
-
     let raw = "foo \\alpha";
     let cursor = "foo \\".len();
     let rewrite = rewrite_draft(raw, Some(cursor));
@@ -2467,7 +2463,6 @@ fn rewrite_draft_leaves_item_start_slash_literal() {
 fn rewrite_draft_leaves_item_start_backslash_literal() {
     for (raw, cursor) in [
         ("Buy milk\n\\", "Buy milk\n\\".len()),
-        ("\\ foo", 1),
         ("\\foo", 1),
         ("\\\\", 2),
     ] {

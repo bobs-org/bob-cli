@@ -552,7 +552,18 @@ fn probe_lead(
     }) {
         return None;
     }
-    if before.route != after.route || before.block_id != after.block_id {
+    let prefix_words = body_words_before_marker(&d0, before, marker_start)?;
+    let promoted_route = promoted_leading_route_token(
+        &d0,
+        &d1,
+        before,
+        after,
+        marker_start,
+        prefix_words,
+    );
+    if (before.route != after.route && promoted_route.is_none())
+        || before.block_id != after.block_id
+    {
         return None;
     }
 
@@ -584,9 +595,15 @@ fn probe_lead(
     {
         return None;
     }
-    if marker_meaning_signatures(&d0, before)
-        != marker_meaning_signatures(&d1, after)
-    {
+    let before_markers = marker_meaning_signatures(&d0, before);
+    let mut after_markers = marker_meaning_signatures(&d1, after);
+    if let Some(route_token) = &promoted_route {
+        let route_marker = after_markers.iter().position(|(kind, text)| {
+            *kind == SpanKind::Route && text == route_token
+        })?;
+        after_markers.remove(route_marker);
+    }
+    if before_markers != after_markers {
         return None;
     }
 
@@ -596,14 +613,22 @@ fn probe_lead(
     if lead_words.is_empty() {
         return None;
     }
-    let prefix_words = body_words_before_marker(&d0, before, marker_start)?;
     let title_words = &before_words[prefix_words..];
+    let clock_tag_prefix = !before_words[..prefix_words].is_empty()
+        && before_words[..prefix_words].iter().all(|word| {
+            word.eq_ignore_ascii_case("#off")
+                || word.eq_ignore_ascii_case("#on")
+        });
     if !title_words.is_empty()
         && title_words.iter().all(|word| word.starts_with('@'))
     {
         return None;
     }
-    if !empty_title_exception && !contains_authored_title_word(title_words) {
+    if !empty_title_exception
+        && promoted_route.is_none()
+        && !clock_tag_prefix
+        && !contains_authored_title_word(title_words)
+    {
         return None;
     }
     if before_words
@@ -612,11 +637,20 @@ fn probe_lead(
     {
         return None;
     }
+    let mut original_words = before_words.clone();
+    let mut insertion_prefix = prefix_words;
+    if let Some(route_token) = &promoted_route {
+        let route_word = original_words[..insertion_prefix]
+            .iter()
+            .position(|word| *word == route_token.as_str())?;
+        original_words.remove(route_word);
+        insertion_prefix -= 1;
+    }
     let mut expected_words =
-        Vec::with_capacity(before_words.len() + lead_words.len());
-    expected_words.extend_from_slice(&before_words[..prefix_words]);
+        Vec::with_capacity(original_words.len() + lead_words.len());
+    expected_words.extend_from_slice(&original_words[..insertion_prefix]);
     expected_words.extend_from_slice(&lead_words);
-    expected_words.extend_from_slice(&before_words[prefix_words..]);
+    expected_words.extend_from_slice(&original_words[insertion_prefix..]);
     if after_words != expected_words {
         return None;
     }
@@ -690,6 +724,49 @@ fn body_words_before_marker(
     Some(count)
 }
 
+/// A leading `@route` can be body text in the empty D0 draft and become the
+/// same destination once the offered lead makes the new task explicit. Keep
+/// that narrow parser transition transparent while requiring the route token
+/// itself to be unchanged and to sit before the type marker.
+fn promoted_leading_route_token(
+    before_draft: &str,
+    after_draft: &str,
+    before: &EditorItemParse,
+    after: &EditorItemParse,
+    marker_start: usize,
+    prefix_words: usize,
+) -> Option<String> {
+    if before.route.is_some() || prefix_words == 0 {
+        return None;
+    }
+    let route = after.route.as_deref()?;
+    let span = after.spans.iter().find(|span| {
+        span.kind == SpanKind::Route
+            && before.start <= span.start
+            && span.end <= marker_start
+    })?;
+    let token = after_draft.get(span.start..span.end)?;
+    let route_token = token.strip_prefix('@')?;
+    if !route.eq_ignore_ascii_case(route_token)
+        || !before
+            .body
+            .split_whitespace()
+            .take(prefix_words)
+            .any(|word| word == token)
+        || !before_draft
+            .get(before.start..span.start)?
+            .bytes()
+            .all(|byte| byte.is_ascii_whitespace())
+        || !before_draft
+            .get(span.end..marker_start)?
+            .bytes()
+            .all(|byte| byte.is_ascii_whitespace())
+    {
+        return None;
+    }
+    Some(token.to_string())
+}
+
 fn marker_meaning_signatures(
     draft: &str,
     item: &EditorItemParse,
@@ -726,8 +803,25 @@ fn incomplete_destination_survives(
         return false;
     }
     let trailing_destination = |draft: &str, item: &EditorItemParse| {
-        let line_end = item.line_end.min(draft.len());
-        item.spans.iter().any(|span| {
+        let line_end = capture_language::split_physical_lines(draft)
+            .into_iter()
+            .find(|line| {
+                line.start <= item.line_start && item.line_start <= line.end
+            })
+            .map_or_else(|| item.line_end.min(draft.len()), |line| line.end);
+        let trailing_whitespace = |start: usize| {
+            draft.get(start..line_end).is_some_and(|suffix| {
+                suffix.bytes().all(|byte| byte.is_ascii_whitespace())
+            })
+        };
+        let placeholder_text =
+            |span: &&crate::native::capture_language::Span| {
+                span.kind == SpanKind::InteractivePlaceholder
+                    && draft
+                        .get(span.start..span.end)
+                        .is_some_and(|text| matches!(text, ":" | "^" | "@"))
+            };
+        let destination_spans = item.spans.iter().filter(|span| {
             matches!(
                 span.kind,
                 SpanKind::Route
@@ -735,10 +829,33 @@ fn incomplete_destination_survives(
                     | SpanKind::TaskBlockId
                     | SpanKind::PomodoroRoute
                     | SpanKind::PomodoroBlockId
-            ) && draft.get(span.end..line_end).is_some_and(|suffix| {
-                suffix.bytes().all(|byte| byte.is_ascii_whitespace())
-            })
-        })
+            )
+        });
+        let routed_destination = destination_spans.into_iter().any(|route| {
+            trailing_whitespace(route.end)
+                || item.spans.iter().filter(placeholder_text).any(
+                    |placeholder| {
+                        route.end <= placeholder.start
+                            && draft
+                                .get(route.end..placeholder.start)
+                                .is_some_and(|gap| {
+                                    gap.bytes()
+                                        .all(|byte| byte.is_ascii_whitespace())
+                                })
+                            && trailing_whitespace(placeholder.end)
+                    },
+                )
+        });
+        let bare_route = item.needs.contains(&Need::Route)
+            && item
+                .spans
+                .iter()
+                .filter(placeholder_text)
+                .any(|placeholder| {
+                    draft.get(placeholder.start..placeholder.end) == Some("@")
+                        && trailing_whitespace(placeholder.end)
+                });
+        routed_destination || bare_route
     };
     trailing_destination(before_draft, before)
         && trailing_destination(after_draft, after)

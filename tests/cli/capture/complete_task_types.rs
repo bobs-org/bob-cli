@@ -687,6 +687,20 @@ fn editor_lead_wire_bytes_cover_the_worked_table() {
         }),
         "{hosted_result}"
     );
+    for suffix in ["@dev:", "@dev^", "@"] {
+        let hosted = format!("#f stranded escalations! {suffix}");
+        let result = complete(temp.path(), &vault, &config, &hosted, 2);
+        assert_eq!(
+            row(&result, "FIX")["lead"],
+            serde_json::json!({
+                "text": "Fix",
+                "insert_at": 5,
+                "insertion": "Fix ",
+                "cursor_after": 9,
+            }),
+            "{hosted}"
+        );
+    }
     let tabbed = "#f\t  stranded escalations!";
     let tabbed_result = complete(temp.path(), &vault, &config, tabbed, 2);
     assert_eq!(
