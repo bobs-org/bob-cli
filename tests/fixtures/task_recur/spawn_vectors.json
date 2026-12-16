@@ -160,6 +160,78 @@
       "expect": {"chain_target": null, "minted_ids": [], "omits": ["LINKS", "LINKED FROM"]}
     },
     {
+      "name": "skip bare daily PRE",
+      "kind": "skip",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {
+        "spawn_line": "- [?] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16]",
+        "chain_target": null,
+        "minted_ids": [],
+        "still_due": false,
+        "skipped": true,
+        "stopped": false,
+        "contains": ["- [-] #task Brush teeth", "[cancelled:: 2026-12-16]", "[closed_at:: 2026-12-16T10:35]", "❌ **CANCEL LOG**", "*2026-12-16 10:35* — skipped this occurrence"],
+        "omits": ["LINKS", "LINKED FROM", "[completion::"]
+      }
+    },
+    {
+      "name": "skip with custom cancel reason",
+      "kind": "skip",
+      "reason": "out of town",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {
+        "skipped": true,
+        "contains": ["*2026-12-16 10:35* — out of town"],
+        "omits": ["skipped this occurrence"]
+      }
+    },
+    {
+      "name": "skip overdue fixed-date chore advances one run and reports still due",
+      "kind": "skip",
+      "contents": "- [ ] #task Feed the sourdough starter [repeat:: every day] [due:: 2026-12-01]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {
+        "spawn_line": "- [ ] #task Feed the sourdough starter [repeat:: every day] [due:: 2026-12-03] [created:: 2026-12-16]",
+        "still_due": true,
+        "skipped": true,
+        "contains": ["[-] #task Feed the sourdough starter", "skipped this occurrence"]
+      }
+    },
+    {
+      "name": "stop ends the series without a spawn",
+      "kind": "stop",
+      "contents": "- [ ] #task Daily inbox review [repeat:: every day] [due:: 2026-12-16] ^daily-review\n\t- [ ] Triage the inbox\n\t- **Template**\n\t\t- standing text\n\t- **Notes**\n\t\t- Last run found two urgent messages\n",
+      "auto_link": "smart",
+      "used_ids": ["daily-review"],
+      "expect": {
+        "spawn_line": "",
+        "chain_target": null,
+        "minted_ids": [],
+        "skipped": false,
+        "stopped": true,
+        "contains": ["- [-] #task Daily inbox review", "[cancelled:: 2026-12-16]", "[closed_at:: 2026-12-16T10:35]", "Triage the inbox", "**Template**", "standing text", "**Notes**", "Last run found two urgent messages", "❌ **CANCEL LOG**", "🛑 series ended"],
+        "omits": ["[?]", "[created::", "LINKS", "LINKED FROM", "[completion::"]
+      }
+    },
+    {
+      "name": "stop with extra reason",
+      "kind": "stop",
+      "reason": "retired the habit",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "off",
+      "used_ids": [],
+      "expect": {
+        "stopped": true,
+        "contains": ["🛑 series ended · retired the habit"],
+        "omits": ["[?]"]
+      }
+    },
+    {
       "name": "unsupported rule refusal",
       "contents": "- [ ] #task T [repeat:: every 3 weekdays] [due:: 2026-12-16]\n",
       "auto_link": "off",
@@ -208,14 +280,6 @@
       "auto_link": "off",
       "used_ids": [],
       "expect": {"refusal": "task_missing"}
-    },
-    {
-      "name": "unsupported close kind refusal",
-      "contents": "- [ ] #task T [repeat:: every day] [due:: 2026-12-16]\n",
-      "kind": "skip",
-      "auto_link": "off",
-      "used_ids": [],
-      "expect": {"refusal": "unsupported_close_kind"}
     }
   ]
 }

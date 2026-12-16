@@ -21,6 +21,7 @@ pub(crate) mod tests;
 pub(crate) use rule::normalize_rule_text;
 #[allow(unused_imports)]
 pub(crate) use spawn::{
-    plan_recurring_close, CloseKind, GestureClock, RecurCloseInput,
-    RecurClosePlan, RecurCloseSummary, RecurRefusal, RecurRefusalKind,
+    plan_recurring_close, plan_reopen_reversal, CloseKind, GestureClock,
+    RecurCloseInput, RecurClosePlan, RecurCloseSummary, RecurRefusal,
+    RecurRefusalKind, RecurReopenInput, ReopenReversal,
 };

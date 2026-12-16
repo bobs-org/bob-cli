@@ -6,12 +6,17 @@ use std::{
     path::Path,
 };
 
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, Timelike};
 use serde::Serialize;
 
 use crate::native::{
-    capture::line_spans,
+    capture::{
+        first_child_indentation, leading_spaces_or_tabs_len, line_spans,
+        parse_managed_task_log_marker, ManagedTaskLogKind,
+    },
     capture_block_ids::{is_minted_occurrence_id, mint_occurrence_block_id},
+    capture_schedule_log,
+    capture_task_toggle::child_block_end_line,
     collect_done::block_id_occurrences_in_text,
     config::AutoLink,
     dataview::{parse_details, TaskFormat},
@@ -20,28 +25,87 @@ use crate::native::{
     note_tasks::{self, NoteTask},
     task_anatomy::{self, AnatomyRole},
     task_block_layout::{TaskBlock, Zone},
+    task_children::{ManagedLinkKind, TaskChildKind},
     task_close_fields::{self, CloseStatus},
+    task_dependencies::blocks::{direct_child_lines, is_cancel_log},
     task_fields::format_calendar_date,
-    task_recur::rule::{next_dates, parse_rule, RuleError, TaskDates},
+    task_log_stamp,
+    task_recur::rule::{
+        next_dates, normalize_rule_text, parse_rule, RuleError, TaskDates,
+    },
     task_relations::{
         self,
         format::{
             format_linked_from_line, format_links_line, relation_insert_slot,
             RelationSlotKind,
         },
-        LinkedFromLine,
+        LinkedFromLine, LinksLine,
     },
     task_reqs::{self, ReqMark, ReqNode},
-    task_status_hooks::TasksSettings,
+    task_status_hooks::{self, TasksSettings},
 };
 
-/// Close gesture supported by the spawn planner. Skip and Stop are reserved
-/// for the lifecycle-planner phase.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+const SKIP_REASON: &str = "skipped this occurrence";
+const STOP_REASON: &str = "🛑 series ended";
+const REOPEN_LOG_MARKER: &str = "📬 **REOPEN LOG**";
+const REOPEN_LOG_BODY: &str = "reopened";
+
+/// Close gesture for the recurring planner.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CloseKind {
     Done,
-    Skip,
-    Stop,
+    Skip { reason: Option<String> },
+    Stop { reason: Option<String> },
+}
+
+impl CloseKind {
+    fn is_stop(&self) -> bool {
+        matches!(self, Self::Stop { .. })
+    }
+
+    fn skipped(&self) -> bool {
+        matches!(self, Self::Skip { .. })
+    }
+
+    fn stopped(&self) -> bool {
+        self.is_stop()
+    }
+
+    fn cancel_log_reason(&self) -> Option<String> {
+        match self {
+            Self::Done => None,
+            Self::Skip { reason } => Some(
+                reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or(SKIP_REASON)
+                    .to_string(),
+            ),
+            Self::Stop { reason } => match reason
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                Some(extra) => Some(format!("{STOP_REASON} · {extra}")),
+                None => Some(STOP_REASON.to_string()),
+            },
+        }
+    }
+
+    fn close_mark(&self) -> char {
+        match self {
+            Self::Done => 'x',
+            Self::Skip { .. } | Self::Stop { .. } => '-',
+        }
+    }
+
+    fn close_status(&self) -> CloseStatus {
+        match self {
+            Self::Done => CloseStatus::Done,
+            Self::Skip { .. } | Self::Stop { .. } => CloseStatus::Cancelled,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -50,6 +114,7 @@ pub(crate) enum RecurRefusalKind {
     TaskMissing,
     TaskNotOpen,
     NotRecurring,
+    #[allow(dead_code)]
     UnsupportedCloseKind,
     InvalidRule,
     Undated,
@@ -98,6 +163,8 @@ pub(crate) struct RecurCloseSummary {
     pub(crate) spawn_line: String,
     pub(crate) next_dates: Option<DateSummary>,
     pub(crate) still_due: bool,
+    pub(crate) skipped: bool,
+    pub(crate) stopped: bool,
     pub(crate) moved_requirements: usize,
     pub(crate) moved_drawers: Vec<String>,
     pub(crate) moved_subtasks: usize,
@@ -116,6 +183,24 @@ pub(crate) struct RecurClosePlan {
     pub(crate) summary: RecurCloseSummary,
 }
 
+/// Outcome of reversing a managed recurring close.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReopenReversal {
+    Pristine { postimage: String },
+    SpawnEdited,
+    NoSpawnFound,
+}
+
+pub(crate) struct RecurReopenInput<'a> {
+    pub(crate) contents: &'a str,
+    pub(crate) closed_line: usize,
+    pub(crate) clock: GestureClock,
+    pub(crate) auto_link: AutoLink,
+    /// IDs from this note and its paired `done/` archive.
+    pub(crate) used_ids: &'a HashSet<String>,
+    pub(crate) settings: &'a TasksSettings,
+}
+
 pub(crate) struct RecurCloseInput<'a> {
     pub(crate) contents: &'a str,
     pub(crate) note_path: &'a Path,
@@ -131,12 +216,6 @@ pub(crate) struct RecurCloseInput<'a> {
 pub(crate) fn plan_recurring_close(
     input: RecurCloseInput<'_>,
 ) -> Result<RecurClosePlan, RecurRefusal> {
-    if input.kind != CloseKind::Done {
-        return Err(refusal(
-            RecurRefusalKind::UnsupportedCloseKind,
-            "this planner currently supports Done; Skip and Stop are handled by the lifecycle planner",
-        ));
-    }
     let scan = note_tasks::scan(input.contents, input.settings);
     let task = scan.task_at(input.task_line).ok_or_else(|| {
         refusal(
@@ -163,6 +242,9 @@ pub(crate) fn plan_recurring_close(
             RecurRefusalKind::NotRecurring,
             "task has no recurrence rule",
         ));
+    }
+    if input.kind.is_stop() {
+        return plan_stop(&input, &original_line);
     }
     // The Tasks parser consumes recognized suffix fields from the right;
     // peel the trailing block link first so a valid repeat field remains
@@ -216,6 +298,8 @@ pub(crate) fn plan_recurring_close(
     let mut summary = RecurCloseSummary {
         next_dates: Some(next.into()),
         still_due,
+        skipped: input.kind.skipped(),
+        stopped: input.kind.stopped(),
         ..RecurCloseSummary::default()
     };
     let mut moved_children: BTreeMap<Zone, Vec<Vec<String>>> = BTreeMap::new();
@@ -354,7 +438,7 @@ pub(crate) fn plan_recurring_close(
             format!("block ID ^{id} is duplicated in this note"),
         ));
     }
-    let mut closed_line = set_checkbox(&original_line, 'x');
+    let mut closed_line = set_checkbox(&original_line, input.kind.close_mark());
     let mut spawn_id = None;
     let mut mirror = None;
     if make_chain {
@@ -391,7 +475,7 @@ pub(crate) fn plan_recurring_close(
 
     closed_line = task_close_fields::set_recurring_close(
         &closed_line,
-        CloseStatus::Done,
+        input.kind.close_status(),
         &format_calendar_date(input.clock.at.date()),
         Some(input.clock.at),
     );
@@ -468,10 +552,718 @@ pub(crate) fn plan_recurring_close(
             );
         }
     }
+    let insertion_len = insertion.len();
     output_lines.splice(input.task_line..input.task_line, insertion);
-    let postimage = output_lines.concat();
+    let mut postimage = output_lines.concat();
+    if let Some(reason) = input.kind.cancel_log_reason() {
+        let closed_line_index = input.task_line + insertion_len;
+        postimage = insert_cancel_log(
+            &postimage,
+            closed_line_index,
+            &task_log_stamp::task_log_stamp(input.clock.at),
+            &reason,
+        );
+    }
     let _ = input.note_path;
     Ok(RecurClosePlan { postimage, summary })
+}
+
+fn plan_stop(
+    input: &RecurCloseInput<'_>,
+    original_line: &str,
+) -> Result<RecurClosePlan, RecurRefusal> {
+    let mut closed_line = set_checkbox(original_line, '-');
+    closed_line = task_close_fields::set_recurring_close(
+        &closed_line,
+        CloseStatus::Cancelled,
+        &format_calendar_date(input.clock.at.date()),
+        Some(input.clock.at),
+    );
+    let spans = line_spans(input.contents);
+    let mut raw = raw_lines(input.contents, &spans);
+    if let Some(line) = raw.get_mut(input.task_line) {
+        *line = replace_logical(line, &closed_line);
+    }
+    let mut postimage = raw.concat();
+    let reason = input
+        .kind
+        .cancel_log_reason()
+        .expect("Stop always writes a Cancel Log reason");
+    postimage = insert_cancel_log(
+        &postimage,
+        input.task_line,
+        &task_log_stamp::task_log_stamp(input.clock.at),
+        &reason,
+    );
+    Ok(RecurClosePlan {
+        postimage,
+        summary: RecurCloseSummary {
+            stopped: true,
+            ..RecurCloseSummary::default()
+        },
+    })
+}
+
+fn insert_cancel_log(
+    contents: &str,
+    task_line: usize,
+    stamp: &str,
+    reason: &str,
+) -> String {
+    if reason.is_empty() {
+        return contents.to_string();
+    }
+    let stamp = task_log_stamp::require_minute_stamp(stamp);
+    let mut segments = contents
+        .split_inclusive('\n')
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if segments.get(task_line).is_none() {
+        return contents.to_string();
+    }
+    let lines = task_status_hooks::logical_lines(contents);
+    let fenced = task_status_hooks::fenced_lines(&lines, 0..lines.len());
+    if let Some(log_line_index) = direct_child_lines(&lines, &fenced, task_line)
+        .into_iter()
+        .find(|index| is_cancel_log(lines[*index]))
+    {
+        let header = lines[log_line_index];
+        let indent = lines
+            .get(log_line_index + 1)
+            .filter(|line| {
+                line.chars().take_while(|ch| ch.is_whitespace()).count()
+                    > header.chars().take_while(|ch| ch.is_whitespace()).count()
+            })
+            .map(|line| {
+                line.chars()
+                    .take_while(|ch| ch.is_whitespace())
+                    .collect::<String>()
+            })
+            .unwrap_or_else(|| {
+                format!(
+                    "{}  ",
+                    header
+                        .chars()
+                        .take_while(|ch| ch.is_whitespace())
+                        .collect::<String>()
+                )
+            });
+        let entry = format!("{indent}- *{stamp}* — {reason}");
+        insert_segment_after(
+            &mut segments,
+            log_line_index,
+            &entry,
+            predominant_eol(contents),
+        );
+        return segments.concat();
+    }
+
+    let spans = line_spans(contents);
+    let Some(task_line_span) = spans.get(task_line) else {
+        return contents.to_string();
+    };
+    let task_indent_len = leading_spaces_or_tabs_len(task_line_span.text);
+    let task_indent = task_line_span.text[..task_indent_len].to_string();
+    let task_end_offset = spans[child_block_end_line(&spans, task_line)].end;
+    let header_indent = first_child_indentation(
+        &spans,
+        task_line,
+        task_end_offset,
+        &task_indent,
+    )
+    .unwrap_or_else(|| format!("{task_indent}\t"));
+    let entry_indent = format!("{header_indent}\t");
+    let header = format!("{header_indent}- ❌ **CANCEL LOG**");
+    let entry = format!("{entry_indent}- *{stamp}* — {reason}");
+    let newline = predominant_eol(contents);
+    insert_segment_after(&mut segments, task_line, &entry, newline);
+    insert_segment_after(&mut segments, task_line, &header, newline);
+    segments.concat()
+}
+
+fn strip_close_cancel_log(
+    contents: &str,
+    task_line: usize,
+    stamp: &str,
+) -> String {
+    let hook_lines = task_status_hooks::logical_lines(contents);
+    let fenced =
+        task_status_hooks::fenced_lines(&hook_lines, 0..hook_lines.len());
+    let Some(header) = direct_child_lines(&hook_lines, &fenced, task_line)
+        .into_iter()
+        .find(|index| is_cancel_log(hook_lines[*index]))
+    else {
+        return contents.to_string();
+    };
+    let spans = line_spans(contents);
+    let mut raw = raw_lines(contents, &spans);
+    let lines = logical_lines(contents);
+    let Some(header_line) = lines.get(header) else {
+        return contents.to_string();
+    };
+    let header_indent = header_line
+        .chars()
+        .take_while(|ch| ch.is_whitespace())
+        .count();
+    let needle = format!("*{stamp}*");
+    let mut remaining = false;
+    let mut index = header + 1;
+    while index < lines.len() {
+        let indent = lines[index]
+            .chars()
+            .take_while(|ch| ch.is_whitespace())
+            .count();
+        if indent <= header_indent {
+            break;
+        }
+        if lines[index].contains(&needle) {
+            if let Some(line) = raw.get_mut(index) {
+                line.clear();
+            }
+        } else if !lines[index].trim().is_empty() {
+            remaining = true;
+        }
+        index += 1;
+    }
+    if !remaining && let Some(line) = raw.get_mut(header) {
+        line.clear();
+    }
+    raw.concat()
+}
+
+fn insert_segment_after(
+    segments: &mut Vec<String>,
+    index: usize,
+    line: &str,
+    newline: &str,
+) {
+    let Some(segment) = segments.get(index) else {
+        return;
+    };
+    if segment.ends_with('\n') {
+        segments.insert(index + 1, format!("{line}{newline}"));
+    } else {
+        let next = if index + 1 < segments.len() {
+            format!("{newline}{line}{newline}")
+        } else {
+            format!("{newline}{line}")
+        };
+        segments[index].push_str(newline);
+        segments
+            .insert(index + 1, next.trim_start_matches(newline).to_string());
+    }
+}
+
+fn predominant_eol(contents: &str) -> &'static str {
+    if contents.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// Reverse a managed recurring close when the spawn is still pristine.
+pub(crate) fn plan_reopen_reversal(
+    input: RecurReopenInput<'_>,
+) -> ReopenReversal {
+    let scan = note_tasks::scan(input.contents, input.settings);
+    let Some(closed) = scan.task_at(input.closed_line) else {
+        return ReopenReversal::NoSpawnFound;
+    };
+    if !matches!(closed.status_symbol, 'x' | 'X' | '-') {
+        return ReopenReversal::NoSpawnFound;
+    }
+    let Some(spawn) = find_spawn(&scan, input.contents, closed, input.settings)
+    else {
+        return ReopenReversal::NoSpawnFound;
+    };
+    let Some(reconstructed) =
+        reconstruct_preclose(input.contents, closed, spawn, input.settings)
+    else {
+        return ReopenReversal::SpawnEdited;
+    };
+    let spawn_block = TaskBlock::read(
+        input.contents,
+        spawn,
+        &input.settings.global_filter,
+        &input.settings.gmail_folder,
+    );
+    let spawn_ids = used_ids_in_range(
+        input.contents,
+        spawn.line_index,
+        spawn_block.last_line,
+    );
+    let reconstructed_line = spawn.line_index;
+    let replan_clock = close_clock(input.contents, closed, input.clock);
+    let replan_contents = strip_close_cancel_log(
+        &reconstructed,
+        reconstructed_line,
+        &task_log_stamp::task_log_stamp(replan_clock.at),
+    );
+    let mut used = input.used_ids.clone();
+    used.extend(used_ids_from(&replan_contents));
+    for id in spawn_ids {
+        used.remove(&id);
+    }
+    let Ok(plan) = plan_recurring_close(RecurCloseInput {
+        contents: &replan_contents,
+        note_path: Path::new("tasks.md"),
+        task_line: reconstructed_line,
+        kind: CloseKind::Done,
+        clock: replan_clock,
+        auto_link: input.auto_link,
+        used_ids: &used,
+        settings: input.settings,
+    }) else {
+        return ReopenReversal::SpawnEdited;
+    };
+    if !spawn_blocks_match(
+        input.contents,
+        spawn,
+        input.settings,
+        &plan.postimage,
+    ) {
+        return ReopenReversal::SpawnEdited;
+    }
+    let stamp = task_log_stamp::task_log_stamp(input.clock.at);
+    let entry = format!("*{stamp}* — {REOPEN_LOG_BODY}");
+    let postimage = capture_schedule_log::plan_named_log_entry_insertion(
+        &reconstructed,
+        reconstructed_line,
+        &entry,
+        REOPEN_LOG_MARKER,
+        is_reopen_log_marker,
+        true,
+    )
+    .0;
+    ReopenReversal::Pristine { postimage }
+}
+
+fn is_reopen_log_marker(line: &str) -> bool {
+    parse_managed_task_log_marker(line) == Some(ManagedTaskLogKind::Reopen)
+}
+
+fn find_spawn<'a>(
+    scan: &'a note_tasks::NoteTaskScan,
+    contents: &str,
+    closed: &NoteTask,
+    settings: &TasksSettings,
+) -> Option<&'a NoteTask> {
+    if let Some(id) = chain_spawn_id(contents, closed)
+        && let note_tasks::BlockIdLookup::Found(task) = scan.by_block_id(&id)
+        && task.line_index < closed.line_index
+        && task.status_type.is_open()
+        && logical_lines(contents)
+            .get(task.line_index)
+            .is_some_and(|line| {
+                crate::native::task_complete::is_recurring_task_line(line)
+            })
+    {
+        return Some(task);
+    }
+    find_unlinked_spawn(scan, contents, closed, settings)
+}
+
+fn chain_spawn_id(contents: &str, closed: &NoteTask) -> Option<String> {
+    let lines = logical_lines(contents);
+    let line_refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+    let fenced = markdown::fenced_lines(&line_refs, 0..line_refs.len());
+    for child in task_relations::parse::linked_from_children_of(
+        &line_refs,
+        &fenced,
+        closed.line_index,
+    ) {
+        if let LinkedFromLine::Accepted { entries, .. } = child.parsed
+            && let Some(entry) = entries.into_iter().find(|entry| {
+                entry
+                    .label
+                    .as_deref()
+                    .is_some_and(task_relations::is_chain_label)
+            })
+        {
+            return Some(entry.block_id);
+        }
+    }
+    None
+}
+
+fn find_unlinked_spawn<'a>(
+    scan: &'a note_tasks::NoteTaskScan,
+    contents: &str,
+    closed: &NoteTask,
+    settings: &TasksSettings,
+) -> Option<&'a NoteTask> {
+    let lines = logical_lines(contents);
+    let closed_line = lines.get(closed.line_index)?;
+    let closed_details =
+        parse_details(&strip_trailing_id(closed_line), TaskFormat::Dataview);
+    let closed_rule = closed_details.recurrence_source.as_deref()?;
+    let closed_rule = normalize_rule_text(closed_rule)?;
+    let close_date = closed_details
+        .done
+        .as_ref()
+        .and_then(|date| date.valid_date())
+        .or_else(|| {
+            closed_details
+                .cancelled
+                .as_ref()
+                .and_then(|date| date.valid_date())
+        })?;
+    scan.tasks()
+        .iter()
+        .filter(|task| {
+            task.line_index < closed.line_index
+                && task.indentation == closed.indentation
+                && task.status_type.is_open()
+                && task.description == closed.description
+        })
+        .rev()
+        .find(|task| {
+            let spawn_block = TaskBlock::read(
+                contents,
+                task,
+                &settings.global_filter,
+                &settings.gmail_folder,
+            );
+            if !adjacent_blocks(&spawn_block, closed.line_index, &lines) {
+                return false;
+            }
+            let Some(spawn_line) = lines.get(task.line_index) else {
+                return false;
+            };
+            if !crate::native::task_complete::is_recurring_task_line(spawn_line)
+            {
+                return false;
+            }
+            let spawn_details = parse_details(
+                &strip_trailing_id(spawn_line),
+                TaskFormat::Dataview,
+            );
+            let Some(spawn_rule) = spawn_details.recurrence_source.as_deref()
+            else {
+                return false;
+            };
+            let Some(spawn_rule) = normalize_rule_text(spawn_rule) else {
+                return false;
+            };
+            if spawn_rule != closed_rule {
+                return false;
+            }
+            spawn_details
+                .created
+                .as_ref()
+                .and_then(|date| date.valid_date())
+                == Some(close_date)
+        })
+}
+
+fn adjacent_blocks(
+    spawn: &TaskBlock,
+    closed_line: usize,
+    lines: &[String],
+) -> bool {
+    if spawn.last_line >= closed_line {
+        return false;
+    }
+    (spawn.last_line + 1..closed_line).all(|index| {
+        lines.get(index).is_some_and(|line| line.trim().is_empty())
+    })
+}
+
+fn reconstruct_preclose(
+    contents: &str,
+    closed: &NoteTask,
+    spawn: &NoteTask,
+    settings: &TasksSettings,
+) -> Option<String> {
+    let spans = line_spans(contents);
+    let raw = raw_lines(contents, &spans);
+    let closed_block = TaskBlock::read(
+        contents,
+        closed,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
+    let spawn_block = TaskBlock::read(
+        contents,
+        spawn,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
+    let closed_line = reopen_line(spans.get(closed.line_index)?.text);
+    let staying = staying_children(&raw, &closed_block);
+    let moving = moving_children(&raw, &spawn_block, &staying);
+    let mut assembled = Vec::new();
+    assembled.push(replace_logical(raw.get(closed.line_index)?, &closed_line));
+    let mut by_zone: BTreeMap<Zone, Vec<String>> = BTreeMap::new();
+    for (zone, rows) in moving {
+        by_zone.entry(zone).or_default().extend(rows);
+    }
+    for (zone, rows) in staying {
+        by_zone.entry(zone).or_default().extend(rows);
+    }
+    for rows in by_zone.into_values() {
+        assembled.extend(rows);
+    }
+    let mut output = raw[..spawn.line_index].to_vec();
+    output.extend(assembled);
+    if closed_block.last_line + 1 < raw.len() {
+        output.extend(raw[closed_block.last_line + 1..].iter().cloned());
+    }
+    Some(output.concat())
+}
+
+fn staying_children(
+    raw: &[String],
+    closed: &TaskBlock,
+) -> BTreeMap<Zone, Vec<String>> {
+    let mut staying = BTreeMap::<Zone, Vec<String>>::new();
+    for child in &closed.children {
+        if is_chain_only_child(raw, child) {
+            continue;
+        }
+        let rows = child_rows(raw, child);
+        if rows.is_empty() {
+            continue;
+        }
+        staying.entry(child.zone).or_default().extend(rows);
+    }
+    staying
+}
+
+fn moving_children(
+    raw: &[String],
+    spawn: &TaskBlock,
+    staying: &BTreeMap<Zone, Vec<String>>,
+) -> BTreeMap<Zone, Vec<String>> {
+    let staying_req_keys = staying
+        .get(&Zone::Reqs)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| req_match_key(row))
+                .collect::<HashSet<_>>()
+        })
+        .unwrap_or_default();
+    let mut moving = BTreeMap::<Zone, Vec<String>>::new();
+    for child in &spawn.children {
+        if is_chain_only_child(raw, child) {
+            continue;
+        }
+        if child.zone == Zone::Reqs {
+            let rows = child_rows(raw, child);
+            if rows
+                .first()
+                .and_then(|row| req_match_key(row))
+                .is_some_and(|key| staying_req_keys.contains(&key))
+            {
+                continue;
+            }
+            if !rows.is_empty() {
+                moving.entry(Zone::Reqs).or_default().extend(rows);
+            }
+            continue;
+        }
+        let rows = child_rows(raw, child);
+        if rows.is_empty() {
+            continue;
+        }
+        moving.entry(child.zone).or_default().extend(rows);
+    }
+    moving
+}
+
+fn is_chain_only_child(
+    raw: &[String],
+    child: &crate::native::task_block_layout::BlockChild,
+) -> bool {
+    match &child.kind {
+        TaskChildKind::ManagedLink(ManagedLinkKind::Links) => chain_only_links(
+            raw.get(child.line).map(String::as_str).unwrap_or(""),
+        ),
+        TaskChildKind::ManagedLink(ManagedLinkKind::LinkedFrom) => {
+            chain_only_linked_from(
+                raw.get(child.line).map(String::as_str).unwrap_or(""),
+            )
+        }
+        _ => false,
+    }
+}
+
+fn chain_only_links(line: &str) -> bool {
+    match task_relations::parse::parse_links_line(logical_of(line)) {
+        LinksLine::Accepted { entries, .. } => {
+            !entries.is_empty()
+                && entries.iter().all(|entry| {
+                    entry
+                        .label
+                        .as_deref()
+                        .is_some_and(task_relations::is_chain_label)
+                })
+        }
+        LinksLine::Empty => true,
+        _ => false,
+    }
+}
+
+fn chain_only_linked_from(line: &str) -> bool {
+    match task_relations::parse::parse_linked_from_line(logical_of(line)) {
+        LinkedFromLine::Accepted { entries, .. } => {
+            !entries.is_empty()
+                && entries.iter().all(|entry| {
+                    entry
+                        .label
+                        .as_deref()
+                        .is_some_and(task_relations::is_chain_label)
+                })
+        }
+        LinkedFromLine::Empty => true,
+        _ => false,
+    }
+}
+
+fn child_rows(
+    raw: &[String],
+    child: &crate::native::task_block_layout::BlockChild,
+) -> Vec<String> {
+    if child.line >= raw.len() {
+        return Vec::new();
+    }
+    raw[child.line..=child.end.min(raw.len().saturating_sub(1))]
+        .iter()
+        .filter(|line| !line.is_empty())
+        .cloned()
+        .collect()
+}
+
+fn req_match_key(line: &str) -> Option<String> {
+    let logical = logical_of(line);
+    let without_id = strip_trailing_id(logical);
+    let without_created = remove_field(&without_id, "created_at");
+    let normalized = set_checkbox(&without_created, ' ');
+    let body = normalized
+        .trim()
+        .trim_start_matches('-')
+        .trim_start()
+        .trim_start_matches('*')
+        .trim_start()
+        .trim_start_matches('+')
+        .trim_start();
+    let body = body
+        .strip_prefix("[ ]")
+        .or_else(|| body.strip_prefix("[x]"))
+        .or_else(|| body.strip_prefix("[X]"))
+        .or_else(|| body.strip_prefix("[-]"))
+        .or_else(|| body.strip_prefix("[>]"))
+        .or_else(|| body.strip_prefix("[?]"))
+        .unwrap_or(body)
+        .trim();
+    (!body.is_empty()).then(|| body.to_string())
+}
+
+fn reopen_line(line: &str) -> String {
+    task_close_fields::clear_close(&set_checkbox(line, ' '))
+}
+
+fn logical_of(raw: &str) -> &str {
+    let without_lf = raw.strip_suffix('\n').unwrap_or(raw);
+    without_lf.strip_suffix('\r').unwrap_or(without_lf)
+}
+
+fn used_ids_from(contents: &str) -> HashSet<String> {
+    logical_lines(contents)
+        .iter()
+        .filter_map(|line| block_id(line))
+        .collect()
+}
+
+fn used_ids_in_range(
+    contents: &str,
+    start: usize,
+    end: usize,
+) -> HashSet<String> {
+    logical_lines(contents)
+        .iter()
+        .take(end.saturating_add(1))
+        .skip(start)
+        .filter_map(|line| block_id(line))
+        .collect()
+}
+
+fn close_clock(
+    contents: &str,
+    closed: &NoteTask,
+    fallback: GestureClock,
+) -> GestureClock {
+    let Some(line) = logical_lines(contents).get(closed.line_index).cloned()
+    else {
+        return fallback;
+    };
+    if let Some(start) = line.find("[closed_at::")
+        && let Some(end) = line[start..].find(']')
+    {
+        let value = line[start + "[closed_at::".len()..start + end].trim();
+        if let Some(at) =
+            crate::native::task_fields::parse_strict_local_minute(value)
+        {
+            return GestureClock { at };
+        }
+    }
+    let details =
+        parse_details(&strip_trailing_id(&line), TaskFormat::Dataview);
+    let date = details
+        .done
+        .as_ref()
+        .and_then(|date| date.valid_date())
+        .or_else(|| {
+            details
+                .cancelled
+                .as_ref()
+                .and_then(|date| date.valid_date())
+        })
+        .unwrap_or(fallback.at.date());
+    GestureClock {
+        at: date
+            .and_hms_opt(fallback.at.hour(), fallback.at.minute(), 0)
+            .unwrap_or(fallback.at),
+    }
+}
+
+fn spawn_blocks_match(
+    contents: &str,
+    spawn: &NoteTask,
+    settings: &TasksSettings,
+    planned: &str,
+) -> bool {
+    let original_block = TaskBlock::read(
+        contents,
+        spawn,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
+    let original =
+        block_text(contents, spawn.line_index, original_block.last_line);
+    let planned_scan = note_tasks::scan(planned, settings);
+    let Some(planned_spawn) = planned_scan.task_at(spawn.line_index) else {
+        return false;
+    };
+    let planned_block = TaskBlock::read(
+        planned,
+        planned_spawn,
+        &settings.global_filter,
+        &settings.gmail_folder,
+    );
+    let planned_text =
+        block_text(planned, planned_spawn.line_index, planned_block.last_line);
+    original == planned_text
+}
+
+fn block_text(contents: &str, start: usize, end: usize) -> String {
+    let spans = line_spans(contents);
+    let raw = raw_lines(contents, &spans);
+    if start >= raw.len() {
+        return String::new();
+    }
+    raw[start..=end.min(raw.len().saturating_sub(1))].concat()
 }
 
 struct MirrorPlan {
@@ -838,7 +1630,7 @@ fn refusal(kind: RecurRefusalKind, message: impl Into<String>) -> RecurRefusal {
 mod tests {
     use super::*;
     use crate::native::task_status_hooks;
-    use chrono::NaiveDate;
+    use chrono::{NaiveDate, NaiveDateTime};
 
     fn settings() -> TasksSettings {
         task_status_hooks::parse_tasks_settings(Path::new("tasks.json"), None)
@@ -1033,14 +1825,18 @@ mod tests {
                             panic!("{name}: unknown auto_link scope {other}")
                         }
                     };
+                    let reason = case
+                        .get("reason")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string);
                     let kind = match case
                         .get("kind")
                         .and_then(serde_json::Value::as_str)
                         .unwrap_or("done")
                     {
                         "done" => CloseKind::Done,
-                        "skip" => CloseKind::Skip,
-                        "stop" => CloseKind::Stop,
+                        "skip" => CloseKind::Skip { reason },
+                        "stop" => CloseKind::Stop { reason },
                         other => panic!("{name}: unknown close kind {other}"),
                     };
                     let used_ids = case["used_ids"]
@@ -1085,6 +1881,8 @@ mod tests {
                         "chain_target",
                         "minted_ids",
                         "still_due",
+                        "skipped",
+                        "stopped",
                         "moved_requirements",
                         "moved_drawers",
                         "moved_subtasks",
@@ -1129,10 +1927,14 @@ mod tests {
                         &result.summary.spawn_line,
                         false,
                     );
-                    if let Some((_, closed)) =
-                        result.postimage.split_once("- [x] #task")
-                    {
-                        check_fragments("closed_contains", closed, true);
+                    let closed_text = result
+                        .postimage
+                        .split_once("- [x] #task")
+                        .or_else(|| result.postimage.split_once("- [-] #task"))
+                        .map(|(_, closed)| closed)
+                        .unwrap_or("");
+                    if expected.get("closed_contains").is_some() {
+                        check_fragments("closed_contains", closed_text, true);
                     }
                 }));
             if result.is_err() {
@@ -1142,6 +1944,231 @@ mod tests {
         assert!(
             failed_vectors.is_empty(),
             "spawn vector failures: {}",
+            failed_vectors.join(", ")
+        );
+    }
+
+    fn check_fragments(
+        name: &str,
+        key: &str,
+        expected: &serde_json::Value,
+        text: &str,
+        should_exist: bool,
+    ) {
+        let Some(fragments) = expected.get(key).and_then(|v| v.as_array())
+        else {
+            return;
+        };
+        for fragment in fragments {
+            let fragment = fragment.as_str().unwrap();
+            assert_eq!(
+                text.contains(fragment),
+                should_exist,
+                "{name}: {key} fragment {fragment:?} in {text:?}"
+            );
+        }
+    }
+
+    fn summary_fields<'a>(
+        expected: &'a serde_json::Value,
+        summary: &serde_json::Value,
+        name: &str,
+    ) {
+        for field in [
+            "spawn_line",
+            "chain_target",
+            "minted_ids",
+            "still_due",
+            "skipped",
+            "stopped",
+            "moved_requirements",
+            "moved_drawers",
+            "moved_subtasks",
+            "reset_requirements",
+            "kept_notes",
+            "kept_logs",
+            "kept_stubs",
+            "kept_once",
+        ] {
+            if let Some(value) = expected.get(field) {
+                assert_eq!(summary[field], *value, "{name}: summary.{field}");
+            }
+        }
+    }
+
+    fn closed_task_line(postimage: &str) -> usize {
+        logical_lines(postimage)
+            .iter()
+            .position(|line| {
+                let trimmed = line.trim_start();
+                trimmed.starts_with("- [x] #task")
+                    || trimmed.starts_with("- [-] #task")
+            })
+            .expect("closed recurring task")
+    }
+
+    fn auto_link_of(name: &str, value: &str) -> AutoLink {
+        match value {
+            "smart" => AutoLink::Smart,
+            "all" => AutoLink::All,
+            "non_checklist" => AutoLink::NonChecklist,
+            "off" => AutoLink::Off,
+            other => panic!("{name}: unknown auto_link scope {other}"),
+        }
+    }
+
+    fn close_kind_of(name: &str, case: &serde_json::Value) -> CloseKind {
+        let reason = case
+            .get("reason")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        match case
+            .get("kind")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("done")
+        {
+            "done" => CloseKind::Done,
+            "skip" => CloseKind::Skip { reason },
+            "stop" => CloseKind::Stop { reason },
+            other => panic!("{name}: unknown close kind {other}"),
+        }
+    }
+
+    fn used_ids_of(case: &serde_json::Value) -> HashSet<String> {
+        case["used_ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|id| id.as_str().unwrap().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn shared_lifecycle_vectors_cover_skip_stop_and_reversal() {
+        let vector_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/task_recur/lifecycle_vectors.json");
+        let vector_text = std::fs::read_to_string(vector_path).unwrap();
+        let vectors: serde_json::Value =
+            serde_json::from_str(&vector_text).unwrap();
+        assert_eq!(vectors["schema_version"], 1);
+        let clock = NaiveDateTime::parse_from_str(
+            vectors["clock"].as_str().unwrap(),
+            "%Y-%m-%dT%H:%M:%S",
+        )
+        .unwrap();
+        let reopen_clock = NaiveDateTime::parse_from_str(
+            vectors["reopen_clock"].as_str().unwrap(),
+            "%Y-%m-%dT%H:%M:%S",
+        )
+        .unwrap();
+        let settings = settings();
+
+        let mut failed_vectors = Vec::new();
+        for case in vectors["cases"].as_array().unwrap() {
+            let name = case["name"].as_str().unwrap();
+            let result = std::panic::catch_unwind(
+                std::panic::AssertUnwindSafe(|| {
+                    let contents = case["contents"].as_str().unwrap();
+                    let auto_link =
+                        auto_link_of(name, case["auto_link"].as_str().unwrap());
+                    let used_ids = used_ids_of(case);
+                    let plan = plan_recurring_close(RecurCloseInput {
+                        contents,
+                        note_path: Path::new("tasks.md"),
+                        task_line: case
+                            .get("task_line")
+                            .and_then(serde_json::Value::as_u64)
+                            .unwrap_or(0)
+                            as usize,
+                        kind: close_kind_of(name, case),
+                        clock: GestureClock { at: clock },
+                        auto_link,
+                        used_ids: &used_ids,
+                        settings: &settings,
+                    })
+                    .unwrap_or_else(|error| {
+                        panic!("{name}: unexpected refusal: {}", error.message)
+                    });
+                    let expected = &case["expect"];
+                    let summary = serde_json::to_value(&plan.summary).unwrap();
+                    summary_fields(expected, &summary, name);
+                    check_fragments(
+                        name,
+                        "contains",
+                        expected,
+                        &plan.postimage,
+                        true,
+                    );
+                    check_fragments(
+                        name,
+                        "omits",
+                        expected,
+                        &plan.postimage,
+                        false,
+                    );
+
+                    let Some(reversal) = case.get("reversal") else {
+                        return;
+                    };
+                    let mut closed_contents = plan.postimage.clone();
+                    if let Some(replace) = reversal.get("replace_once") {
+                        let from = replace["from"].as_str().unwrap();
+                        let to = replace["to"].as_str().unwrap();
+                        closed_contents = closed_contents.replacen(from, to, 1);
+                    }
+                    let closed_line = closed_task_line(&closed_contents);
+                    let outcome = plan_reopen_reversal(RecurReopenInput {
+                        contents: &closed_contents,
+                        closed_line,
+                        clock: GestureClock { at: reopen_clock },
+                        auto_link,
+                        used_ids: &used_ids,
+                        settings: &settings,
+                    });
+                    match reversal["expect"].as_str().unwrap() {
+                        "pristine" => {
+                            let ReopenReversal::Pristine { postimage } =
+                                outcome
+                            else {
+                                panic!(
+                                    "{name}: expected pristine reversal, got {outcome:?}"
+                                );
+                            };
+                            check_fragments(
+                                name, "contains", reversal, &postimage, true,
+                            );
+                            check_fragments(
+                                name, "omits", reversal, &postimage, false,
+                            );
+                        }
+                        "spawn_edited" => {
+                            assert!(
+                                matches!(
+                                    outcome,
+                                    ReopenReversal::SpawnEdited
+                                ),
+                                "{name}: expected spawn_edited, got {outcome:?}"
+                            );
+                        }
+                        "no_spawn" => {
+                            assert!(
+                                matches!(outcome, ReopenReversal::NoSpawnFound),
+                                "{name}: expected no_spawn, got {outcome:?}"
+                            );
+                        }
+                        other => {
+                            panic!("{name}: unknown reversal expect {other}")
+                        }
+                    }
+                }),
+            );
+            if result.is_err() {
+                failed_vectors.push(name.to_string());
+            }
+        }
+        assert!(
+            failed_vectors.is_empty(),
+            "lifecycle vector failures: {}",
             failed_vectors.join(", ")
         );
     }

@@ -130,3 +130,41 @@ remain stable.
 The relation is history only. It never becomes a dependency or task link.
 `bob task reconcile` keeps both lines byte-stable, and archive link repair
 keeps the pair resolvable after either task moves to `done/`.
+
+## Skip and Stop
+
+Skip is a managed cancel that still writes the next occurrence. The closed
+row is `[-]` with `[cancelled::]` and `[closed_at::]`, a Cancel Log records
+the skip, and the spawn is the same recipe move as Done. The default log
+reason is `skipped this occurrence`; a caller may pass a different reason.
+
+Stop ends the series. The closed row is `[-]` with `[cancelled::]` and
+`[closed_at::]`, a Cancel Log records `🛑 series ended` (plus ` · {reason}`
+when the caller passes one), and Bob writes no spawn and no chain. Recipe
+rows stay on the cancelled task.
+
+Neither kind calls the ordinary close-field helper after the planner has
+already written `[closed_at::]`; a second pass would strip the minute.
+
+## Reopen reversal
+
+Reopening a managed recurring close asks `plan_reopen_reversal`. It finds
+the spawn by the `recurred from` / `recurred to` pair, or — when the close
+did not mint a chain — by a strict unlinked pair: the previous same-indent
+open recurring task, blanks only between the two blocks, the same
+description, the same normalized rule, and the spawn's `[created::]` date
+equal to the closed row's close date.
+
+When that spawn is still a byte-for-byte replan of the reconstructed
+pre-close (always replanned as Done from the original close clock, with
+this close's Cancel Log entry ignored so a Skip does not look like a
+surviving record), the reversal removes the spawn, returns its recipe to
+the reopened row, keeps the Skip Cancel Log as history, and appends a
+Reopen Log (`*stamp* — reopened`) in one write. Reset copies
+that lived only on the spawn are dropped; the closed row keeps its original
+requirement stubs. An edited spawn is left alone. Stop has no spawn, so
+reversal finds none.
+
+`tests/fixtures/task_recur/spawn_vectors.json` pins Done, Skip, and Stop.
+`tests/fixtures/task_recur/lifecycle_vectors.json` pins the reversal.
+bob-plugins copies both files.

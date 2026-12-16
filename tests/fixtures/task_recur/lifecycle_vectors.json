@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "clock": "2026-12-16T10:35:00",
+  "reopen_clock": "2026-12-16T11:00:00",
+  "cases": [
+    {
+      "name": "pristine skip of a bare daily PRE reverses through the unlinked pair",
+      "kind": "skip",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {
+        "skipped": true,
+        "spawn_line": "- [?] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-17] [created:: 2026-12-16]",
+        "contains": ["- [-] #task Brush teeth", "❌ **CANCEL LOG**", "*2026-12-16 10:35* — skipped this occurrence"]
+      },
+      "reversal": {
+        "expect": "pristine",
+        "contains": ["- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]", "❌ **CANCEL LOG**", "skipped this occurrence", "📬 **REOPEN LOG**", "*2026-12-16 11:00* — reopened"],
+        "omits": ["[?]", "[created:: 2026-12-16]", "[cancelled::", "[closed_at::", "[completion::"]
+      }
+    },
+    {
+      "name": "pristine skip of a chained recipe returns the recipe in one write",
+      "kind": "skip",
+      "contents": "- [ ] #task Daily inbox review [repeat:: every day] [due:: 2026-12-16] ^daily-review\n\t- [ ] Triage the inbox\n\t- **Template**\n\t\t- standing text\n\t- [ ] One-time migration #once\n\t- **Notes**\n\t\t- Last run found two urgent messages\n",
+      "auto_link": "smart",
+      "used_ids": ["daily-review"],
+      "expect": {
+        "skipped": true,
+        "chain_target": "daily-review",
+        "moved_drawers": ["Template"],
+        "moved_requirements": 1,
+        "kept_once": 1,
+        "kept_notes": 1,
+        "contains": ["Triage the inbox", "**Template**", "standing text", "One-time migration #once", "**Notes**", "Last run found two urgent messages", "❌ **CANCEL LOG**", "skipped this occurrence", "recurred from [[#^daily-review]]"]
+      },
+      "reversal": {
+        "expect": "pristine",
+        "contains": ["- [ ] #task Daily inbox review", "Triage the inbox", "**Template**", "standing text", "One-time migration #once", "**Notes**", "Last run found two urgent messages", "^daily-review", "📬 **REOPEN LOG**", "*2026-12-16 11:00* — reopened"],
+        "omits": ["[?]", "recurred from", "LINKED FROM", "daily-review-20261217"]
+      }
+    },
+    {
+      "name": "pristine done of a checklist with a note reverses the chain",
+      "kind": "done",
+      "contents": "- [ ] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-16] ^morning\n\t- note from this occurrence\n",
+      "auto_link": "smart",
+      "used_ids": ["morning"],
+      "expect": {
+        "chain_target": "morning",
+        "minted_ids": ["morning-20261223"],
+        "contains": ["recurred from [[#^morning]]", "note from this occurrence"]
+      },
+      "reversal": {
+        "expect": "pristine",
+        "contains": ["- [ ] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-16] ^morning", "note from this occurrence", "📬 **REOPEN LOG**", "*2026-12-16 11:00* — reopened"],
+        "omits": ["[?]", "recurred from", "LINKED FROM", "morning-20261223", "[completion::", "[closed_at::"]
+      }
+    },
+    {
+      "name": "an edited chained spawn is left alone",
+      "kind": "skip",
+      "contents": "- [ ] #task Review morning #gtd #pre [repeat:: every week] [due:: 2026-12-16] ^morning\n\t- note from this occurrence\n",
+      "auto_link": "smart",
+      "used_ids": ["morning"],
+      "expect": {
+        "skipped": true,
+        "chain_target": "morning"
+      },
+      "reversal": {
+        "expect": "spawn_edited",
+        "replace_once": {
+          "from": "Review morning",
+          "to": "Review morning (changed)"
+        }
+      }
+    },
+    {
+      "name": "an edited unlinked spawn cannot be matched",
+      "kind": "skip",
+      "contents": "- [ ] #task Brush teeth #gtd #pre [repeat:: every day] [due:: 2026-12-16]\n",
+      "auto_link": "smart",
+      "used_ids": [],
+      "expect": {
+        "skipped": true
+      },
+      "reversal": {
+        "expect": "no_spawn",
+        "replace_once": {
+          "from": "Brush teeth",
+          "to": "Brush teeth (changed)"
+        }
+      }
+    },
+    {
+      "name": "stop then reopen finds no spawn",
+      "kind": "stop",
+      "contents": "- [ ] #task Daily inbox review [repeat:: every day] [due:: 2026-12-16] ^daily-review\n\t- [ ] Triage the inbox\n\t- **Template**\n\t\t- standing text\n",
+      "auto_link": "smart",
+      "used_ids": ["daily-review"],
+      "expect": {
+        "stopped": true,
+        "spawn_line": "",
+        "contains": ["🛑 series ended", "Triage the inbox", "**Template**"],
+        "omits": ["[?]"]
+      },
+      "reversal": {
+        "expect": "no_spawn"
+      }
+    }
+  ]
+}
