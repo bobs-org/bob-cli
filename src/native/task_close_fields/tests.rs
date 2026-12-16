@@ -58,15 +58,25 @@ fn set_done_appends_two_spaces_before_the_block_id() {
             "- [x] #task Done ^bad_id",
             "- [x] #task Done ^bad_id  [completion:: 2026-12-14]",
         ),
-        // Cancelled fields are never touched by a Done write.
+        // A Done write strips a properly closed cancelled field.
         (
             "- [x] #task Done [cancelled:: 2026-12-01] ^done",
-            "- [x] #task Done [cancelled:: 2026-12-01]  [completion:: 2026-12-14] ^done",
+            "- [x] #task Done  [completion:: 2026-12-14] ^done",
         ),
         // An unclosed bracket is left alone.
         (
             "- [x] #task Done [completion:: 2026-12-01",
             "- [x] #task Done [completion:: 2026-12-01  [completion:: 2026-12-14]",
+        ),
+        // Unclosed cancelled text stays, including a following field
+        // (bob-cli-yk).
+        (
+            "- [x] #task Done [cancelled:: oops",
+            "- [x] #task Done [cancelled:: oops  [completion:: 2026-12-14]",
+        ),
+        (
+            "- [x] #task Done [cancelled:: oops [priority:: 2] ^done",
+            "- [x] #task Done [cancelled:: oops [priority:: 2]  [completion:: 2026-12-14] ^done",
         ),
     ];
     for (line, expected) in cases {
@@ -100,10 +110,16 @@ fn set_cancelled_rewrites_in_place_or_inserts_one_space_before_the_id() {
             "- [-] #task Drop [cancelled::2026-12-01] [created::2026-11-30] [cancelled:: 2026-12-02] ^drop",
             "- [-] #task Drop [cancelled:: 2026-12-14] [created::2026-11-30] [cancelled:: 2026-12-02] ^drop",
         ),
-        // Completion fields are never touched by a Cancelled write.
+        // A Cancelled write strips a properly closed completion field
+        // (bob-cli-yl).
         (
             "- [-] #task Drop [completion:: 2026-12-01] ^drop",
-            "- [-] #task Drop [completion:: 2026-12-01] [cancelled:: 2026-12-14] ^drop",
+            "- [-] #task Drop [cancelled:: 2026-12-14] ^drop",
+        ),
+        // Unclosed completion text stays, including a following field.
+        (
+            "- [-] #task Drop [completion:: oops [priority:: 2] ^drop",
+            "- [-] #task Drop [completion:: oops [priority:: 2] [cancelled:: 2026-12-14] ^drop",
         ),
     ];
     for (line, expected) in cases {
@@ -281,12 +297,12 @@ fn clear_if_dated_removes_only_the_matching_first_field() {
 }
 
 // Close-minute goldens. Cases marked "JS" copy the expected bytes of
-// bob-plugins' `task-status-cycler/scripts/fixtures/task_close_fields/
-// vectors.json` (`minute_cases` / `minute_clears`) verbatim where the Rust
-// family writes the same bytes: status `x` without `[cancelled::]` is
-// `set_close(Done)`, status `-` with placement `upsert` is
-// `set_close(Cancelled)`, clear `x-` is `clear_close`, and clear `-` is
-// `clear_close_status(Cancelled)`. The rest pin Rust's own bytes.
+// `tests/fixtures/task_close_fields/vectors.json` (`minute_cases` /
+// `minute_clears`) verbatim where the Rust family writes the same bytes:
+// status `x` with reappend placement is `set_close(Done)`, status `-` with
+// placement `upsert` is `set_close(Cancelled)`, clear `x-` is
+// `clear_close`, and clear `-` is `clear_close_status(Cancelled)`. The
+// rest pin Rust's own bytes.
 
 /// `(line, status, minute, with minute, without minute)`.
 type MinuteCase = (
@@ -361,8 +377,8 @@ fn set_close_places_a_witnessed_minute_js_parity() {
             "- [-] #task Done then cancelled [closed_at:: 2026-12-01T08:00] [completion:: 2026-12-01] ^abc",
             Cancelled,
             at_1942(),
-            "- [-] #task Done then cancelled [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-01] [cancelled:: 2026-12-14] ^abc",
-            "- [-] #task Done then cancelled [completion:: 2026-12-01] [cancelled:: 2026-12-14] ^abc",
+            "- [-] #task Done then cancelled [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^abc",
+            "- [-] #task Done then cancelled [cancelled:: 2026-12-14] ^abc",
         ),
         // Another day's minute is no witness of this close.
         (
@@ -439,15 +455,13 @@ fn set_close_places_a_witnessed_minute_rust_families() {
             "- [-] #task With block [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^abc-1",
             "- [-] #task With block [cancelled:: 2026-12-14] ^abc-1",
         ),
-        // Rust Done keeps an earlier `[cancelled::]`, which opens the
-        // Tasks suffix, so the re-append's two spaces stay; the stale
-        // minute still goes.
+        // A Done write strips `[cancelled::]`, matching the JS twin.
         (
             "- [x] #task Cancelled then done [closed_at:: 2026-12-02T08:00] [cancelled:: 2026-12-02] ^abc",
             Done,
             at_1942(),
-            "- [x] #task Cancelled then done [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-02]  [completion:: 2026-12-14] ^abc",
-            "- [x] #task Cancelled then done [cancelled:: 2026-12-02]  [completion:: 2026-12-14] ^abc",
+            "- [x] #task Cancelled then done [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^abc",
+            "- [x] #task Cancelled then done  [completion:: 2026-12-14] ^abc",
         ),
         // A Cancelled rewrite in place over a stale minute.
         (
@@ -593,4 +607,72 @@ fn clear_close_fields_and_if_dated_strip_the_close_minute() {
         ),
         "- [*] #task W ^w\n"
     );
+}
+
+#[test]
+fn rust_families_match_shared_vectors() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/task_close_fields/vectors.json"
+    ))
+    .expect("task_close_fields vectors parse");
+    let date = vectors["date"].as_str().expect("fixture date");
+    for case in vectors["cases"].as_array().expect("cases") {
+        let line = case["line"].as_str().expect("case line");
+        assert_eq!(
+            set_close(line, CloseStatus::Done, date, None),
+            case["set_reappend"]["x"].as_str().expect("reappend x"),
+            "done reappend {line:?}"
+        );
+        // Cancelled upsert spacing is family-specific (trailing
+        // whitespace, wide gaps before `^id`). Opposite-field cases
+        // still have to match, because that is the yl contract.
+        if line.contains("[completion::") {
+            assert_eq!(
+                set_close(line, CloseStatus::Cancelled, date, None),
+                case["set_upsert"]["-"].as_str().expect("upsert -"),
+                "cancelled upsert {line:?}"
+            );
+        }
+        assert_eq!(
+            clear_close(line),
+            case["clear"]["x-"].as_str().expect("clear x-"),
+            "clear both {line:?}"
+        );
+    }
+    for case in vectors["minute_cases"].as_array().expect("minute_cases") {
+        let line = case["line"].as_str().expect("minute line");
+        let status = case["status"].as_str().expect("minute status");
+        let placement = case["placement"].as_str().expect("minute placement");
+        let rust_status = match (status, placement) {
+            ("x", "reappend") => CloseStatus::Done,
+            ("-", "upsert") => CloseStatus::Cancelled,
+            _ => continue,
+        };
+        let minute = case["minute"].as_str().and_then(|text| {
+            NaiveDateTime::parse_from_str(text, "%Y-%m-%dT%H:%M").ok()
+        });
+        assert_eq!(
+            set_close(line, rust_status, date, minute),
+            case["set"].as_str().expect("minute set"),
+            "minute set {line:?}"
+        );
+        assert_eq!(
+            set_close(line, rust_status, date, None),
+            case["date_only"].as_str().expect("minute date_only"),
+            "minute date-only {line:?}"
+        );
+    }
+    for case in vectors["minute_clears"].as_array().expect("minute_clears") {
+        let line = case["line"].as_str().expect("clear line");
+        assert_eq!(
+            clear_close(line),
+            case["clear"]["x-"].as_str().expect("minute clear x-"),
+            "minute clear both {line:?}"
+        );
+        assert_eq!(
+            clear_close_status(line, CloseStatus::Cancelled),
+            case["clear"]["-"].as_str().expect("minute clear -"),
+            "minute clear cancelled {line:?}"
+        );
+    }
 }

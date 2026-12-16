@@ -184,11 +184,13 @@ when it inserts) is the one entry point for Rust close writers. Each takes
 the gesture's clock as `Some(minute)`, or `None` for a reconstruction, and
 first strips every `closed_at` on the line, so a re-close keeps its date
 field's spacing and never a stale minute. It then writes the
-`[completion::]` or `[cancelled::]` date with its writer family's bytes and
+`[completion::]` or `[cancelled::]` date with its writer family's bytes,
+stripping the opposite close date so a line never carries both, and
 places `closed_at` through `place_instant` only when the minute falls on
-that close date and the line is not recurring. `None`, another day, a
-recurring line, and every refusal (an open checkbox, not a `#task` line, no
-Tasks suffix) leave the line date-only. Every clear (`clear_close`,
+that close date and the line is not recurring. An unclosed `[key::` is
+authored text: the scanner never reads into the next `[` or off the line.
+`None`, another day, a recurring line, and every refusal (an open checkbox,
+not a `#task` line, no Tasks suffix) leave the line date-only. Every clear (`clear_close`,
 `clear_close_status`, `clear_close_fields`, and `clear_close_if_dated` when
 it removes its date) strips every `closed_at` with the date. Engines never
 append, place, or strip the companion themselves.

@@ -1,0 +1,971 @@
+{
+  "date": "2026-12-14",
+  "stamp": "2026-12-14 19:42",
+  "cases": [
+    {
+      "line": "- [ ] #task Plain",
+      "set_reappend": {
+        "x": "- [ ] #task Plain  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Plain  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Plain [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Plain",
+        "-": "- [ ] #task Plain"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Plain  [completion:: 2026-12-14]",
+        "-": "- [-] #task Plain  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Plain",
+        "/": "- [/] #task Plain",
+        "!": "- [!] #task Plain",
+        "*": "- [*] #task Plain",
+        "?": "- [?] #task Plain"
+      },
+      "cancel_batch": "- [-] #task Plain [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] #task With block ^abc-1",
+      "set_reappend": {
+        "x": "- [ ] #task With block  [completion:: 2026-12-14] ^abc-1",
+        "-": "- [ ] #task With block  [cancelled:: 2026-12-14] ^abc-1"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task With block [cancelled:: 2026-12-14] ^abc-1"
+      },
+      "clear": {
+        "x-": "- [ ] #task With block ^abc-1",
+        "-": "- [ ] #task With block ^abc-1"
+      },
+      "dispatcher": {
+        "x": "- [x] #task With block  [completion:: 2026-12-14] ^abc-1",
+        "-": "- [-] #task With block  [cancelled:: 2026-12-14] ^abc-1",
+        " ": "- [ ] #task With block ^abc-1",
+        "/": "- [/] #task With block ^abc-1",
+        "!": "- [!] #task With block ^abc-1",
+        "*": "- [*] #task With block ^abc-1",
+        "?": "- [?] #task With block ^abc-1"
+      },
+      "cancel_batch": "- [-] #task With block [cancelled:: 2026-12-14] ^abc-1"
+    },
+    {
+      "line": "- [ ] #task Trailing spaces   ",
+      "set_reappend": {
+        "x": "- [ ] #task Trailing spaces  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Trailing spaces  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Trailing spaces [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Trailing spaces",
+        "-": "- [ ] #task Trailing spaces"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Trailing spaces  [completion:: 2026-12-14]",
+        "-": "- [-] #task Trailing spaces  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Trailing spaces",
+        "/": "- [/] #task Trailing spaces",
+        "!": "- [!] #task Trailing spaces",
+        "*": "- [*] #task Trailing spaces",
+        "?": "- [?] #task Trailing spaces"
+      },
+      "cancel_batch": "- [-] #task Trailing spaces [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] #task Block then trailing whitespace ^abc  ",
+      "set_reappend": {
+        "x": "- [ ] #task Block then trailing whitespace  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Block then trailing whitespace  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Block then trailing whitespace [cancelled:: 2026-12-14] ^abc  "
+      },
+      "clear": {
+        "x-": "- [ ] #task Block then trailing whitespace ^abc",
+        "-": "- [ ] #task Block then trailing whitespace ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Block then trailing whitespace  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Block then trailing whitespace  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Block then trailing whitespace ^abc",
+        "/": "- [/] #task Block then trailing whitespace ^abc",
+        "!": "- [!] #task Block then trailing whitespace ^abc",
+        "*": "- [*] #task Block then trailing whitespace ^abc",
+        "?": "- [?] #task Block then trailing whitespace ^abc"
+      },
+      "cancel_batch": "- [-] #task Block then trailing whitespace [cancelled:: 2026-12-14] ^abc  "
+    },
+    {
+      "line": "- [ ] #task Wide gap before block    ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Wide gap before block  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Wide gap before block  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Wide gap before block [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Wide gap before block ^abc",
+        "-": "- [ ] #task Wide gap before block ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Wide gap before block  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Wide gap before block  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Wide gap before block ^abc",
+        "/": "- [/] #task Wide gap before block ^abc",
+        "!": "- [!] #task Wide gap before block ^abc",
+        "*": "- [*] #task Wide gap before block ^abc",
+        "?": "- [?] #task Wide gap before block ^abc"
+      },
+      "cancel_batch": "- [-] #task Wide gap before block [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [ ] #task Tab before block\t^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Tab before block  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Tab before block  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Tab before block [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Tab before block ^abc",
+        "-": "- [ ] #task Tab before block ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Tab before block  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Tab before block  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Tab before block ^abc",
+        "/": "- [/] #task Tab before block ^abc",
+        "!": "- [!] #task Tab before block ^abc",
+        "*": "- [*] #task Tab before block ^abc",
+        "?": "- [?] #task Tab before block ^abc"
+      },
+      "cancel_batch": "- [-] #task Tab before block [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [ ] #task Hash with no id ^",
+      "set_reappend": {
+        "x": "- [ ] #task Hash with no id ^  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Hash with no id ^  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Hash with no id ^ [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Hash with no id ^",
+        "-": "- [ ] #task Hash with no id ^"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Hash with no id ^  [completion:: 2026-12-14]",
+        "-": "- [-] #task Hash with no id ^  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Hash with no id ^",
+        "/": "- [/] #task Hash with no id ^",
+        "!": "- [!] #task Hash with no id ^",
+        "*": "- [*] #task Hash with no id ^",
+        "?": "- [?] #task Hash with no id ^"
+      },
+      "cancel_batch": "- [-] #task Hash with no id ^ [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [x] #task Done [completion:: 2026-12-01]",
+      "set_reappend": {
+        "x": "- [x] #task Done  [completion:: 2026-12-14]",
+        "-": "- [x] #task Done  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Done [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [x] #task Done",
+        "-": "- [x] #task Done [completion:: 2026-12-01]"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Done  [completion:: 2026-12-14]",
+        "-": "- [-] #task Done  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Done",
+        "/": "- [/] #task Done",
+        "!": "- [!] #task Done [completion:: 2026-12-01]",
+        "*": "- [*] #task Done [completion:: 2026-12-01]",
+        "?": "- [?] #task Done [completion:: 2026-12-01]"
+      }
+    },
+    {
+      "line": "- [x] #task Done mid-line [completion:: 2026-12-01] [priority:: 2] ^abc",
+      "set_reappend": {
+        "x": "- [x] #task Done mid-line [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [x] #task Done mid-line [priority:: 2]  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Done mid-line [priority:: 2] [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [x] #task Done mid-line [priority:: 2] ^abc",
+        "-": "- [x] #task Done mid-line [completion:: 2026-12-01] [priority:: 2] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Done mid-line [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Done mid-line [priority:: 2]  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Done mid-line [priority:: 2] ^abc",
+        "/": "- [/] #task Done mid-line [priority:: 2] ^abc",
+        "!": "- [!] #task Done mid-line [completion:: 2026-12-01] [priority:: 2] ^abc",
+        "*": "- [*] #task Done mid-line [completion:: 2026-12-01] [priority:: 2] ^abc",
+        "?": "- [?] #task Done mid-line [completion:: 2026-12-01] [priority:: 2] ^abc"
+      }
+    },
+    {
+      "line": "- [x] #task Done unspaced [completion::2026-12-01] ^abc",
+      "set_reappend": {
+        "x": "- [x] #task Done unspaced  [completion:: 2026-12-14] ^abc",
+        "-": "- [x] #task Done unspaced  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Done unspaced [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [x] #task Done unspaced ^abc",
+        "-": "- [x] #task Done unspaced [completion::2026-12-01] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Done unspaced  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Done unspaced  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Done unspaced ^abc",
+        "/": "- [/] #task Done unspaced ^abc",
+        "!": "- [!] #task Done unspaced [completion::2026-12-01] ^abc",
+        "*": "- [*] #task Done unspaced [completion::2026-12-01] ^abc",
+        "?": "- [?] #task Done unspaced [completion::2026-12-01] ^abc"
+      }
+    },
+    {
+      "line": "- [x] #task Done padded value [completion::   2026-12-01  ] ^abc",
+      "set_reappend": {
+        "x": "- [x] #task Done padded value  [completion:: 2026-12-14] ^abc",
+        "-": "- [x] #task Done padded value  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Done padded value [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [x] #task Done padded value ^abc",
+        "-": "- [x] #task Done padded value [completion::   2026-12-01  ] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Done padded value  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Done padded value  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Done padded value ^abc",
+        "/": "- [/] #task Done padded value ^abc",
+        "!": "- [!] #task Done padded value [completion::   2026-12-01  ] ^abc",
+        "*": "- [*] #task Done padded value [completion::   2026-12-01  ] ^abc",
+        "?": "- [?] #task Done padded value [completion::   2026-12-01  ] ^abc"
+      }
+    },
+    {
+      "line": "- [-] #task Cancelled [cancelled:: 2026-12-02] ^abc",
+      "set_reappend": {
+        "x": "- [-] #task Cancelled  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Cancelled  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [-] #task Cancelled [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [-] #task Cancelled ^abc",
+        "-": "- [-] #task Cancelled ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Cancelled  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Cancelled  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Cancelled ^abc",
+        "/": "- [/] #task Cancelled ^abc",
+        "!": "- [!] #task Cancelled ^abc",
+        "*": "- [*] #task Cancelled ^abc",
+        "?": "- [?] #task Cancelled ^abc"
+      }
+    },
+    {
+      "line": "- [-] #task Both fields [completion:: 2026-12-01]  [cancelled:: 2026-12-02]",
+      "set_reappend": {
+        "x": "- [-] #task Both fields  [completion:: 2026-12-14]",
+        "-": "- [-] #task Both fields  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [-] #task Both fields  [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [-] #task Both fields",
+        "-": "- [-] #task Both fields [completion:: 2026-12-01]"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Both fields  [completion:: 2026-12-14]",
+        "-": "- [-] #task Both fields  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Both fields",
+        "/": "- [/] #task Both fields",
+        "!": "- [!] #task Both fields [completion:: 2026-12-01]",
+        "*": "- [*] #task Both fields [completion:: 2026-12-01]",
+        "?": "- [?] #task Both fields [completion:: 2026-12-01]"
+      }
+    },
+    {
+      "line": "- [ ] #task Cancelled before completion [cancelled:: 2026-12-02] [completion:: 2026-12-01] ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Cancelled before completion  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Cancelled before completion  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Cancelled before completion [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Cancelled before completion ^abc",
+        "-": "- [ ] #task Cancelled before completion [completion:: 2026-12-01] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Cancelled before completion  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Cancelled before completion  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Cancelled before completion ^abc",
+        "/": "- [/] #task Cancelled before completion ^abc",
+        "!": "- [!] #task Cancelled before completion [completion:: 2026-12-01] ^abc",
+        "*": "- [*] #task Cancelled before completion [completion:: 2026-12-01] ^abc",
+        "?": "- [?] #task Cancelled before completion [completion:: 2026-12-01] ^abc"
+      },
+      "cancel_batch": "- [-] #task Cancelled before completion [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [ ] #task Duplicate [completion:: 2026-12-01] middle [completion:: 2026-12-03]",
+      "set_reappend": {
+        "x": "- [ ] #task Duplicate middle  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Duplicate middle  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Duplicate middle [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Duplicate middle",
+        "-": "- [ ] #task Duplicate [completion:: 2026-12-01] middle [completion:: 2026-12-03]"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Duplicate middle  [completion:: 2026-12-14]",
+        "-": "- [-] #task Duplicate middle  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Duplicate middle",
+        "/": "- [/] #task Duplicate middle",
+        "!": "- [!] #task Duplicate [completion:: 2026-12-01] middle [completion:: 2026-12-03]",
+        "*": "- [*] #task Duplicate [completion:: 2026-12-01] middle [completion:: 2026-12-03]",
+        "?": "- [?] #task Duplicate [completion:: 2026-12-01] middle [completion:: 2026-12-03]"
+      },
+      "cancel_batch": "- [-] #task Duplicate middle [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] #task Duplicate cancels [cancelled:: 2026-12-01] middle [cancelled:: 2026-12-03] ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Duplicate cancels middle  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Duplicate cancels middle  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Duplicate cancels [cancelled:: 2026-12-14] middle [cancelled:: 2026-12-03] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Duplicate cancels middle ^abc",
+        "-": "- [ ] #task Duplicate cancels middle ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Duplicate cancels middle  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Duplicate cancels middle  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Duplicate cancels middle ^abc",
+        "/": "- [/] #task Duplicate cancels middle ^abc",
+        "!": "- [!] #task Duplicate cancels middle ^abc",
+        "*": "- [*] #task Duplicate cancels middle ^abc",
+        "?": "- [?] #task Duplicate cancels middle ^abc"
+      },
+      "cancel_batch": "- [-] #task Duplicate cancels [cancelled:: 2026-12-14] middle [cancelled:: 2026-12-03] ^abc"
+    },
+    {
+      "line": "- [ ] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Spaced key [ cancelled :: 2026-12-02]  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Spaced key [ cancelled :: 2026-12-02]  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Spaced key [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+        "-": "- [ ] #task Spaced key [ cancelled :: 2026-12-02] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Spaced key [ cancelled :: 2026-12-02]  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Spaced key [ cancelled :: 2026-12-02]  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+        "/": "- [/] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+        "!": "- [!] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+        "*": "- [*] #task Spaced key [ cancelled :: 2026-12-02] ^abc",
+        "?": "- [?] #task Spaced key [ cancelled :: 2026-12-02] ^abc"
+      },
+      "cancel_batch": "- [-] #task Spaced key [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10]  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10]  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+        "-": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10]  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10]  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+        "/": "- [/] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+        "!": "- [!] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+        "*": "- [*] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc",
+        "?": "- [?] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] ^abc"
+      },
+      "cancel_batch": "- [-] #task Other fields [created::2026-12-01] [fresh:: 2026-12-10] [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [ ] #task Field glued to text[cancelled:: 2026-12-02]",
+      "set_reappend": {
+        "x": "- [ ] #task Field glued to text  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Field glued to text  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Field glued to text[cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Field glued to text",
+        "-": "- [ ] #task Field glued to text"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Field glued to text  [completion:: 2026-12-14]",
+        "-": "- [-] #task Field glued to text  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Field glued to text",
+        "/": "- [/] #task Field glued to text",
+        "!": "- [!] #task Field glued to text",
+        "*": "- [*] #task Field glued to text",
+        "?": "- [?] #task Field glued to text"
+      },
+      "cancel_batch": "- [-] #task Field glued to text[cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] #task Unclosed [cancelled:: oops",
+      "set_reappend": {
+        "x": "- [ ] #task Unclosed [cancelled:: oops  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Unclosed [cancelled:: oops  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Unclosed [cancelled:: oops [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Unclosed [cancelled:: oops",
+        "-": "- [ ] #task Unclosed [cancelled:: oops"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Unclosed [cancelled:: oops  [completion:: 2026-12-14]",
+        "-": "- [-] #task Unclosed [cancelled:: oops  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Unclosed [cancelled:: oops",
+        "/": "- [/] #task Unclosed [cancelled:: oops",
+        "!": "- [!] #task Unclosed [cancelled:: oops",
+        "*": "- [*] #task Unclosed [cancelled:: oops",
+        "?": "- [?] #task Unclosed [cancelled:: oops"
+      },
+      "cancel_batch": "- [-] #task Unclosed [cancelled:: oops [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+      "set_reappend": {
+        "x": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2]  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2] [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+        "-": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Unclosed [cancelled:: oops [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Unclosed [cancelled:: oops [priority:: 2]  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+        "/": "- [/] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+        "!": "- [!] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+        "*": "- [*] #task Unclosed [cancelled:: oops [priority:: 2] ^abc",
+        "?": "- [?] #task Unclosed [cancelled:: oops [priority:: 2] ^abc"
+      },
+      "cancel_batch": "- [-] #task Unclosed [cancelled:: oops [priority:: 2] [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [x] #task Unclosed completion [completion:: oops",
+      "set_reappend": {
+        "x": "- [x] #task Unclosed completion [completion:: oops  [completion:: 2026-12-14]",
+        "-": "- [x] #task Unclosed completion [completion:: oops  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Unclosed completion [completion:: oops [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [x] #task Unclosed completion [completion:: oops",
+        "-": "- [x] #task Unclosed completion [completion:: oops"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Unclosed completion [completion:: oops  [completion:: 2026-12-14]",
+        "-": "- [-] #task Unclosed completion [completion:: oops  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Unclosed completion [completion:: oops",
+        "/": "- [/] #task Unclosed completion [completion:: oops",
+        "!": "- [!] #task Unclosed completion [completion:: oops",
+        "*": "- [*] #task Unclosed completion [completion:: oops",
+        "?": "- [?] #task Unclosed completion [completion:: oops"
+      }
+    },
+    {
+      "line": "- [x] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+      "set_reappend": {
+        "x": "- [x] #task Unclosed completion [completion:: oops [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [x] #task Unclosed completion [completion:: oops [priority:: 2]  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [x] #task Unclosed completion [completion:: oops [priority:: 2] [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [x] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+        "-": "- [x] #task Unclosed completion [completion:: oops [priority:: 2] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Unclosed completion [completion:: oops [priority:: 2]  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task Unclosed completion [completion:: oops [priority:: 2]  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+        "/": "- [/] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+        "!": "- [!] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+        "*": "- [*] #task Unclosed completion [completion:: oops [priority:: 2] ^abc",
+        "?": "- [?] #task Unclosed completion [completion:: oops [priority:: 2] ^abc"
+      }
+    },
+    {
+      "line": "- [ ] #task Paren field (completion:: 2026-12-01)",
+      "set_reappend": {
+        "x": "- [ ] #task Paren field (completion:: 2026-12-01)  [completion:: 2026-12-14]",
+        "-": "- [ ] #task Paren field (completion:: 2026-12-01)  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [ ] #task Paren field (completion:: 2026-12-01) [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [ ] #task Paren field (completion:: 2026-12-01)",
+        "-": "- [ ] #task Paren field (completion:: 2026-12-01)"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Paren field (completion:: 2026-12-01)  [completion:: 2026-12-14]",
+        "-": "- [-] #task Paren field (completion:: 2026-12-01)  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Paren field (completion:: 2026-12-01)",
+        "/": "- [/] #task Paren field (completion:: 2026-12-01)",
+        "!": "- [!] #task Paren field (completion:: 2026-12-01)",
+        "*": "- [*] #task Paren field (completion:: 2026-12-01)",
+        "?": "- [?] #task Paren field (completion:: 2026-12-01)"
+      },
+      "cancel_batch": "- [-] #task Paren field (completion:: 2026-12-01) [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [/] #task In progress [completion:: 2026-12-01] [cancelled:: 2026-12-02] ^abc",
+      "set_reappend": {
+        "x": "- [/] #task In progress  [completion:: 2026-12-14] ^abc",
+        "-": "- [/] #task In progress  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "- [/] #task In progress [cancelled:: 2026-12-14] ^abc"
+      },
+      "clear": {
+        "x-": "- [/] #task In progress ^abc",
+        "-": "- [/] #task In progress [completion:: 2026-12-01] ^abc"
+      },
+      "dispatcher": {
+        "x": "- [x] #task In progress  [completion:: 2026-12-14] ^abc",
+        "-": "- [-] #task In progress  [cancelled:: 2026-12-14] ^abc",
+        " ": "- [ ] #task In progress ^abc",
+        "/": "- [/] #task In progress ^abc",
+        "!": "- [!] #task In progress [completion:: 2026-12-01] ^abc",
+        "*": "- [*] #task In progress [completion:: 2026-12-01] ^abc",
+        "?": "- [?] #task In progress [completion:: 2026-12-01] ^abc"
+      },
+      "cancel_batch": "- [-] #task In progress [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [!] #task Blocked [cancelled:: 2026-12-02]",
+      "set_reappend": {
+        "x": "- [!] #task Blocked  [completion:: 2026-12-14]",
+        "-": "- [!] #task Blocked  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "- [!] #task Blocked [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "- [!] #task Blocked",
+        "-": "- [!] #task Blocked"
+      },
+      "dispatcher": {
+        "x": "- [x] #task Blocked  [completion:: 2026-12-14]",
+        "-": "- [-] #task Blocked  [cancelled:: 2026-12-14]",
+        " ": "- [ ] #task Blocked",
+        "/": "- [/] #task Blocked",
+        "!": "- [!] #task Blocked",
+        "*": "- [*] #task Blocked",
+        "?": "- [?] #task Blocked"
+      }
+    },
+    {
+      "line": "\t- [ ] #task Indented child ^kid",
+      "set_reappend": {
+        "x": "\t- [ ] #task Indented child  [completion:: 2026-12-14] ^kid",
+        "-": "\t- [ ] #task Indented child  [cancelled:: 2026-12-14] ^kid"
+      },
+      "set_upsert": {
+        "-": "\t- [ ] #task Indented child [cancelled:: 2026-12-14] ^kid"
+      },
+      "clear": {
+        "x-": "\t- [ ] #task Indented child ^kid",
+        "-": "\t- [ ] #task Indented child ^kid"
+      },
+      "dispatcher": {
+        "x": "\t- [x] #task Indented child  [completion:: 2026-12-14] ^kid",
+        "-": "\t- [-] #task Indented child  [cancelled:: 2026-12-14] ^kid",
+        " ": "\t- [ ] #task Indented child ^kid",
+        "/": "\t- [/] #task Indented child ^kid",
+        "!": "\t- [!] #task Indented child ^kid",
+        "*": "\t- [*] #task Indented child ^kid",
+        "?": "\t- [?] #task Indented child ^kid"
+      },
+      "cancel_batch": "\t- [-] #task Indented child [cancelled:: 2026-12-14] ^kid"
+    },
+    {
+      "line": "> - [ ] #task Quoted ^q",
+      "set_reappend": {
+        "x": "> - [ ] #task Quoted  [completion:: 2026-12-14] ^q",
+        "-": "> - [ ] #task Quoted  [cancelled:: 2026-12-14] ^q"
+      },
+      "set_upsert": {
+        "-": "> - [ ] #task Quoted [cancelled:: 2026-12-14] ^q"
+      },
+      "clear": {
+        "x-": "> - [ ] #task Quoted ^q",
+        "-": "> - [ ] #task Quoted ^q"
+      },
+      "dispatcher": {
+        "x": "> - [x] #task Quoted  [completion:: 2026-12-14] ^q",
+        "-": "> - [-] #task Quoted  [cancelled:: 2026-12-14] ^q",
+        " ": "> - [ ] #task Quoted ^q",
+        "/": "> - [/] #task Quoted ^q",
+        "!": "> - [!] #task Quoted ^q",
+        "*": "> - [*] #task Quoted ^q",
+        "?": "> - [?] #task Quoted ^q"
+      },
+      "cancel_batch": "> - [-] #task Quoted [cancelled:: 2026-12-14] ^q"
+    },
+    {
+      "line": "1. [ ] #task Numbered ^n",
+      "set_reappend": {
+        "x": "1. [ ] #task Numbered  [completion:: 2026-12-14] ^n",
+        "-": "1. [ ] #task Numbered  [cancelled:: 2026-12-14] ^n"
+      },
+      "set_upsert": {
+        "-": "1. [ ] #task Numbered [cancelled:: 2026-12-14] ^n"
+      },
+      "clear": {
+        "x-": "1. [ ] #task Numbered ^n",
+        "-": "1. [ ] #task Numbered ^n"
+      },
+      "dispatcher": {
+        "x": "1. [x] #task Numbered  [completion:: 2026-12-14] ^n",
+        "-": "1. [-] #task Numbered  [cancelled:: 2026-12-14] ^n",
+        " ": "1. [ ] #task Numbered ^n",
+        "/": "1. [/] #task Numbered ^n",
+        "!": "1. [!] #task Numbered ^n",
+        "*": "1. [*] #task Numbered ^n",
+        "?": "1. [?] #task Numbered ^n"
+      },
+      "cancel_batch": "1. [-] #task Numbered [cancelled:: 2026-12-14] ^n"
+    },
+    {
+      "line": "* [ ] #task Star bullet",
+      "set_reappend": {
+        "x": "* [ ] #task Star bullet  [completion:: 2026-12-14]",
+        "-": "* [ ] #task Star bullet  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": "* [ ] #task Star bullet [cancelled:: 2026-12-14]"
+      },
+      "clear": {
+        "x-": "* [ ] #task Star bullet",
+        "-": "* [ ] #task Star bullet"
+      },
+      "dispatcher": {
+        "x": "* [x] #task Star bullet  [completion:: 2026-12-14]",
+        "-": "* [-] #task Star bullet  [cancelled:: 2026-12-14]",
+        " ": "* [ ] #task Star bullet",
+        "/": "* [/] #task Star bullet",
+        "!": "* [!] #task Star bullet",
+        "*": "* [*] #task Star bullet",
+        "?": "* [?] #task Star bullet"
+      },
+      "cancel_batch": "* [-] #task Star bullet [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [ ] Untagged task ^u",
+      "set_reappend": {
+        "x": "- [ ] Untagged task  [completion:: 2026-12-14] ^u",
+        "-": "- [ ] Untagged task  [cancelled:: 2026-12-14] ^u"
+      },
+      "set_upsert": {
+        "-": "- [ ] Untagged task [cancelled:: 2026-12-14] ^u"
+      },
+      "clear": {
+        "x-": "- [ ] Untagged task ^u",
+        "-": "- [ ] Untagged task ^u"
+      },
+      "dispatcher": {
+        "x": "- [x] Untagged task  [completion:: 2026-12-14] ^u",
+        "-": "- [-] Untagged task  [cancelled:: 2026-12-14] ^u",
+        " ": "- [ ] Untagged task ^u",
+        "/": "- [/] Untagged task ^u",
+        "!": "- [!] Untagged task ^u",
+        "*": "- [*] Untagged task ^u",
+        "?": "- [?] Untagged task ^u"
+      }
+    },
+    {
+      "line": "plain text ^abc",
+      "set_reappend": {
+        "x": "plain text  [completion:: 2026-12-14] ^abc",
+        "-": "plain text  [cancelled:: 2026-12-14] ^abc"
+      },
+      "set_upsert": {
+        "-": "plain text ^abc"
+      },
+      "clear": {
+        "x-": "plain text ^abc",
+        "-": "plain text ^abc"
+      },
+      "dispatcher": {
+        "x": "plain text  [completion:: 2026-12-14] ^abc",
+        "-": "plain text  [cancelled:: 2026-12-14] ^abc",
+        " ": "plain text ^abc",
+        "/": "plain text ^abc",
+        "!": "plain text ^abc",
+        "*": "plain text ^abc",
+        "?": "plain text ^abc"
+      }
+    },
+    {
+      "line": "",
+      "set_reappend": {
+        "x": "  [completion:: 2026-12-14]",
+        "-": "  [cancelled:: 2026-12-14]"
+      },
+      "set_upsert": {
+        "-": ""
+      },
+      "clear": {
+        "x-": "",
+        "-": ""
+      },
+      "dispatcher": {
+        "x": "  [completion:: 2026-12-14]",
+        "-": "  [cancelled:: 2026-12-14]",
+        " ": "",
+        "/": "",
+        "!": "",
+        "*": "",
+        "?": ""
+      }
+    }
+  ],
+  "minute": "2026-12-14T19:42",
+  "minute_cases": [
+    {
+      "line": "- [x] #task Plain",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Plain [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14]",
+      "date_only": "- [x] #task Plain  [completion:: 2026-12-14]"
+    },
+    {
+      "line": "- [x] #task With block ^abc-1",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task With block [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^abc-1",
+      "date_only": "- [x] #task With block  [completion:: 2026-12-14] ^abc-1"
+    },
+    {
+      "line": "- [-] #task Plain",
+      "status": "-",
+      "placement": "upsert",
+      "minute": "2026-12-14T19:42",
+      "set": "- [-] #task Plain [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14]",
+      "date_only": "- [-] #task Plain [cancelled:: 2026-12-14]"
+    },
+    {
+      "line": "- [-] #task With block ^abc-1",
+      "status": "-",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [-] #task With block [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^abc-1",
+      "date_only": "- [-] #task With block  [cancelled:: 2026-12-14] ^abc-1"
+    },
+    {
+      "line": "- [x] #task Born [created_at:: 2026-12-10T09:00] [created::2026-12-10] ^b",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Born [closed_at:: 2026-12-14T19:42] [created_at:: 2026-12-10T09:00] [created::2026-12-10]  [completion:: 2026-12-14] ^b",
+      "date_only": "- [x] #task Born [created_at:: 2026-12-10T09:00] [created::2026-12-10]  [completion:: 2026-12-14] ^b"
+    },
+    {
+      "line": "- [x] #task Fresh [fresh:: 2026-12-12] [created::2026-12-01] ^f",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Fresh [fresh:: 2026-12-12] [closed_at:: 2026-12-14T19:42] [created::2026-12-01]  [completion:: 2026-12-14] ^f",
+      "date_only": "- [x] #task Fresh [fresh:: 2026-12-12] [created::2026-12-01]  [completion:: 2026-12-14] ^f"
+    },
+    {
+      "line": "- [x] #task Reclosed [closed_at:: 2026-12-01T08:00] [completion:: 2026-12-01] ^abc",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Reclosed [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^abc",
+      "date_only": "- [x] #task Reclosed  [completion:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [x] #task Reclosed [closed_at:: 2026-12-01T08:00] [completion:: 2026-12-01] ^abc",
+      "status": "x",
+      "placement": "reappend",
+      "minute": null,
+      "set": "- [x] #task Reclosed  [completion:: 2026-12-14] ^abc",
+      "date_only": "- [x] #task Reclosed  [completion:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [-] #task Done then cancelled [closed_at:: 2026-12-01T08:00] [completion:: 2026-12-01] ^abc",
+      "status": "-",
+      "placement": "upsert",
+      "minute": "2026-12-14T19:42",
+      "set": "- [-] #task Done then cancelled [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^abc",
+      "date_only": "- [-] #task Done then cancelled [cancelled:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [x] #task Cancelled then done [closed_at:: 2026-12-02T08:00] [cancelled:: 2026-12-02] ^abc",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Cancelled then done [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^abc",
+      "date_only": "- [x] #task Cancelled then done  [completion:: 2026-12-14] ^abc"
+    },
+    {
+      "line": "- [x] #task Other day",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-13T23:59",
+      "set": "- [x] #task Other day  [completion:: 2026-12-14]",
+      "date_only": "- [x] #task Other day  [completion:: 2026-12-14]"
+    },
+    {
+      "line": "- [x] #task Not a minute",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14 19:42",
+      "set": "- [x] #task Not a minute  [completion:: 2026-12-14]",
+      "date_only": "- [x] #task Not a minute  [completion:: 2026-12-14]"
+    },
+    {
+      "line": "- [x] #task Water [repeat:: every day] ^w",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Water [repeat:: every day]  [completion:: 2026-12-14] ^w",
+      "date_only": "- [x] #task Water [repeat:: every day]  [completion:: 2026-12-14] ^w"
+    },
+    {
+      "line": "- [x] #task Water (repeat:: every day) ^w",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] #task Water (repeat:: every day)  [completion:: 2026-12-14] ^w",
+      "date_only": "- [x] #task Water (repeat:: every day)  [completion:: 2026-12-14] ^w"
+    },
+    {
+      "line": "- [-] #task Water 🔁 every day ^w",
+      "status": "-",
+      "placement": "upsert",
+      "minute": "2026-12-14T19:42",
+      "set": "- [-] #task Water 🔁 every day [cancelled:: 2026-12-14] ^w",
+      "date_only": "- [-] #task Water 🔁 every day [cancelled:: 2026-12-14] ^w"
+    },
+    {
+      "line": "- [ ] #task Still open",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [ ] #task Still open  [completion:: 2026-12-14]",
+      "date_only": "- [ ] #task Still open  [completion:: 2026-12-14]"
+    },
+    {
+      "line": "- [x] Untagged ^u",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "- [x] Untagged  [completion:: 2026-12-14] ^u",
+      "date_only": "- [x] Untagged  [completion:: 2026-12-14] ^u"
+    },
+    {
+      "line": "\t- [x] #task Indented child ^kid",
+      "status": "x",
+      "placement": "reappend",
+      "minute": "2026-12-14T19:42",
+      "set": "\t- [x] #task Indented child [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^kid",
+      "date_only": "\t- [x] #task Indented child  [completion:: 2026-12-14] ^kid"
+    },
+    {
+      "line": "> - [-] #task Quoted ^q",
+      "status": "-",
+      "placement": "upsert",
+      "minute": "2026-12-14T19:42",
+      "set": "> - [-] #task Quoted [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14] ^q",
+      "date_only": "> - [-] #task Quoted [cancelled:: 2026-12-14] ^q"
+    }
+  ],
+  "minute_clears": [
+    {
+      "line": "- [ ] #task Reopened [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] ^abc",
+      "clear": {
+        "x-": "- [ ] #task Reopened ^abc",
+        "-": "- [ ] #task Reopened [completion:: 2026-12-14] ^abc"
+      }
+    },
+    {
+      "line": "- [ ] #task Reopened cancel [closed_at:: 2026-12-14T19:42] [cancelled:: 2026-12-14]",
+      "clear": {
+        "x-": "- [ ] #task Reopened cancel",
+        "-": "- [ ] #task Reopened cancel"
+      }
+    },
+    {
+      "line": "- [!] #task Blocked [closed_at:: 2026-12-14T19:42] [completion:: 2026-12-14] [cancelled:: 2026-12-14] ^abc",
+      "clear": {
+        "x-": "- [!] #task Blocked ^abc",
+        "-": "- [!] #task Blocked [completion:: 2026-12-14] ^abc"
+      }
+    },
+    {
+      "line": "- [ ] #task Two minutes [closed_at:: 2026-12-14T19:42] middle [closed_at:: 2026-12-13T08:00] ^abc",
+      "clear": {
+        "x-": "- [ ] #task Two minutes middle ^abc",
+        "-": "- [ ] #task Two minutes middle ^abc"
+      }
+    }
+  ]
+}

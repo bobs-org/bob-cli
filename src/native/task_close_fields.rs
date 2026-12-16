@@ -90,6 +90,12 @@ impl CloseStatus {
 ///   inserts ` [cancelled:: DATE]` (one space) before a trailing `^id`,
 ///   else at the end; trailing whitespace is kept.
 ///
+/// Each close also strips the opposite date field, so Done drops
+/// `[cancelled::]` and Cancelled drops `[completion::]`. An unclosed
+/// `[key::` is authored text: the scanner never reads into the next `[`
+/// or off the line, and the new close field is written as if that prefix
+/// were absent.
+///
 /// Every `[closed_at::]` on the line is stripped first, so a re-close
 /// keeps its key's spacing and never a stale minute.
 ///
@@ -123,7 +129,10 @@ fn set_close_inner(
     minute: Option<NaiveDateTime>,
     allow_recurring: bool,
 ) -> String {
-    let line = strip_close_minute(line.to_string());
+    let line = strip_opposite_close_field(
+        &strip_close_minute(line.to_string()),
+        status,
+    );
     let dated = match status {
         CloseStatus::Done => append_done_field(&line, date),
         CloseStatus::Cancelled => upsert_cancelled_field(&line, date),
@@ -208,13 +217,13 @@ pub(crate) fn clear_close_if_dated(
     status: CloseStatus,
     date: NaiveDate,
 ) -> String {
-    let Some(start) = line.find(status.field_prefix()) else {
+    let prefix = status.field_prefix();
+    let Some(start) = line.find(prefix) else {
         return line.to_string();
     };
-    let Some(relative_end) = line[start..].find(']') else {
+    let Some(end) = closed_bracket_field_end(line, start, prefix.len()) else {
         return line.to_string();
     };
-    let end = start + relative_end + 1;
     if first_close_date(line, status) != Some(date) {
         return line.to_string();
     }
@@ -302,10 +311,10 @@ fn append_done_field(line: &str, date: &str) -> String {
 
 fn upsert_cancelled_field(line: &str, date: &str) -> String {
     let field = CloseStatus::Cancelled.field(date);
-    if let Some(start) = line.find(CloseStatus::Cancelled.field_prefix())
-        && let Some(end_offset) = line[start..].find(']')
+    let prefix = CloseStatus::Cancelled.field_prefix();
+    if let Some(start) = line.find(prefix)
+        && let Some(end) = closed_bracket_field_end(line, start, prefix.len())
     {
-        let end = start + end_offset + 1;
         let mut output = line.to_string();
         output.replace_range(start..end, &field);
         return output;
@@ -340,30 +349,71 @@ fn trailing_block_id_start(line: &str) -> Option<usize> {
     .then_some(line[..caret].trim_end().len())
 }
 
-fn strip_bracket_fields(line: &str, status: CloseStatus) -> String {
+/// End of a properly closed `[prefix …]` starting at `start` (`[` of
+/// `prefix`). `None` when the field never closes before the next `[` or
+/// the end of the line — that prefix is authored text.
+fn closed_bracket_field_end(
+    line: &str,
+    start: usize,
+    prefix_len: usize,
+) -> Option<usize> {
+    let body = start.checked_add(prefix_len)?;
+    let rest = line.get(body..)?;
+    let close = rest.find(']')?;
+    match rest.find('[') {
+        Some(open) if open < close => None,
+        _ => Some(body + close + 1),
+    }
+}
+
+/// Drop every properly closed `status` bracket field, with the spaces
+/// before it. Unclosed prefixes stay. Does not apply a family's trailing
+/// spacing policy; [`strip_bracket_fields`] does.
+fn strip_closed_bracket_fields(line: &str, status: CloseStatus) -> String {
     let prefix = status.field_prefix();
     let bytes = line.as_bytes();
     let mut ranges = Vec::new();
     let mut cursor = 0;
-    while let Some(relative) = line[cursor..].find(prefix) {
+    while let Some(relative) =
+        line.get(cursor..).and_then(|rest| rest.find(prefix))
+    {
         let start = cursor + relative;
-        let Some(close_relative) = line[start..].find(']') else {
-            break;
-        };
-        let end = start + close_relative + 1;
-        let mut remove_start = start;
-        while remove_start > 0
-            && matches!(bytes[remove_start - 1], b' ' | b'\t')
-        {
-            remove_start -= 1;
+        match closed_bracket_field_end(line, start, prefix.len()) {
+            Some(end) => {
+                let mut remove_start = start;
+                while remove_start > 0
+                    && matches!(bytes[remove_start - 1], b' ' | b'\t')
+                {
+                    remove_start -= 1;
+                }
+                ranges.push((remove_start, end));
+                cursor = end;
+            }
+            None => {
+                cursor = start + prefix.len();
+            }
         }
-        ranges.push((remove_start, end));
-        cursor = end;
     }
     let mut updated = line.to_string();
     for (start, end) in ranges.into_iter().rev() {
         updated.replace_range(start..end, "");
     }
+    updated
+}
+
+/// Strip the other close date without that family's spacing policy, so a
+/// Cancelled upsert still keeps trailing whitespace when there was no
+/// `[completion::]` to drop.
+fn strip_opposite_close_field(line: &str, status: CloseStatus) -> String {
+    let opposite = match status {
+        CloseStatus::Done => CloseStatus::Cancelled,
+        CloseStatus::Cancelled => CloseStatus::Done,
+    };
+    strip_closed_bracket_fields(line, opposite)
+}
+
+fn strip_bracket_fields(line: &str, status: CloseStatus) -> String {
+    let updated = strip_closed_bracket_fields(line, status);
     match status {
         CloseStatus::Done => normalize_task_metadata_spacing(&updated),
         CloseStatus::Cancelled => updated,
@@ -372,9 +422,13 @@ fn strip_bracket_fields(line: &str, status: CloseStatus) -> String {
 
 fn first_close_date(line: &str, status: CloseStatus) -> Option<NaiveDate> {
     let start = line.find(status.field_prefix())?;
-    let end = start + line[start..].find(']')?;
+    let end =
+        closed_bracket_field_end(line, start, status.field_prefix().len())?;
     NaiveDate::parse_from_str(
-        line[start..end].split_once("::")?.1.trim(),
+        line[start..end.saturating_sub(1)]
+            .split_once("::")?
+            .1
+            .trim(),
         "%Y-%m-%d",
     )
     .ok()
