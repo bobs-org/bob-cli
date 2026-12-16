@@ -385,6 +385,73 @@ fn capture_once<L: SourceLoader>(
     Ok((set, store.vault_root().to_path_buf()))
 }
 
+/// The source set a finished print already read: every file `store` served
+/// for content while projecting `plan`, under the subject that owns the
+/// note's history. Nothing is read again, so the set and the print agree by
+/// construction; `bob ref create` keeps it before printing.
+///
+/// A track page or record prints under its album. Its edition reads the
+/// album note and every record, so the set is the album bundle; a record
+/// print also reads its own page as the note it prints, which the set keeps
+/// as a record. Embeds are kept only where this print read them: a print
+/// without `-C` or `-U`, or of one track, may leave some out.
+pub(crate) fn printed_source_set<L: SourceLoader>(
+    store: &mut SourceStore<L>,
+    plan: &SnapshotPlan,
+) -> Result<SourceSet, SourceSetError> {
+    let read = store.content_sources();
+    let subject = resolve_subject(store, &plan.note);
+    let album_family = subject.is_album_family();
+    let note = subject.subject;
+    let subject_path = note.identity.vault_relative_path.clone();
+    let files = read
+        .into_iter()
+        .map(|file| {
+            if album_family
+                && file.role == ContentRole::Subject
+                && file.path != subject_path
+            {
+                SourceFile {
+                    role: ContentRole::Member,
+                    ..file
+                }
+            } else {
+                file
+            }
+        })
+        .collect::<Vec<_>>();
+    if !files.iter().any(|file| file.path == subject_path) {
+        return Err(SourceSetError::Unreadable {
+            message: format!(
+                "{subject_path} printed without reading its own text"
+            ),
+        });
+    }
+    let scheme = if album_family {
+        if album_family_digest(&files).as_deref()
+            != Some(plan.source_digest.as_str())
+        {
+            return Err(SourceSetError::Unreadable {
+                message: format!(
+                    "album {} printed from files its digest does not cover",
+                    note.identity.route
+                ),
+            });
+        }
+        DigestScheme::AlbumEdition
+    } else {
+        DigestScheme::Sha256
+    };
+    Ok(SourceSet {
+        note,
+        target: subject.target,
+        files,
+        attachments: attachment_digests(plan),
+        scheme,
+        digest: plan.source_digest.clone(),
+    })
+}
+
 /// Digests of the attachments a plan shows. Missing images print as a
 /// label and have nothing to record.
 fn attachment_digests(plan: &SnapshotPlan) -> Vec<AttachmentDigest> {

@@ -122,10 +122,19 @@ the masthead with no generated Content heading. Markdown footnotes print as
 real footnotes: named labels, repeated references, a reference with no
 definition, inline `^[…]` notes, and labels that stay literal inside code.
 
-When `bob ref create` prints a prose note, it first archives the exact source
-bytes in `.bob/prose-snapshots/` as a reading-mode version. A dry run reports
-which version it would keep. If archiving fails, create warns and continues
-with the PDF; `-o` outside the Highlights library skips the archive.
+Before it prints an eligible vault note, `bob ref create` keeps the exact text
+the print reads as a reading-mode [snapshot version](snapshots.md#keeping-from-bob-ref-create)
+and prints `snapshot: kept vN (<version folder>)`. A prose note keeps its source
+bytes in `.bob/prose-snapshots/`. A project, area, notebook, or ordinary note
+keeps the files this print read for content in `.bob/snapshots/`: the note and
+the notes it embeds. An album, track page, or record keeps its album: the album
+note, every record, the bound story note, and the embeds of the records the page
+prints. The version comes from the same read as the PDF, so the two agree. When
+the latest version already holds that text, nothing is kept and the line reads
+`already kept vN`. A dry run reports `would keep vN` and writes nothing. If
+keeping fails, create warns and continues with the PDF. `-o` exports, a same-day
+`-f overwrite`, and `-M` (except on a prose note) keep nothing. Reference,
+daily, period, bank, vault-root, and mail notes keep nothing and print no line.
 
 By default, closed tasks are summarized as omitted and managed schedule/work
 logs are condensed. `-C/--closed` restores closed tasks in an appendix and full

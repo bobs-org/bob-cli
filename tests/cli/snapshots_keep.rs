@@ -332,3 +332,140 @@ fn usage_errors_and_refusals_exit_2_and_write_nothing() {
     );
     assert!(!fixture.vault.join(".bob").exists());
 }
+
+/// `bob ref create` on NOTE, with renderers missing so nothing prints past
+/// the keep.
+fn ref_create(fixture: &Fixture, note: &str, args: &[&str]) -> Output {
+    let mut all = vec!["ref", "create", note];
+    all.extend_from_slice(args);
+    fixture.bob(&all)
+}
+
+fn kept_versions(fixture: &Fixture, route: &str) -> Vec<String> {
+    let store = fixture.vault.join(format!(".bob/snapshots/{route}.snap"));
+    let mut found = fs::read_dir(store)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    found.sort();
+    found
+}
+
+#[test]
+fn ref_create_keeps_what_its_print_reads_before_rendering() {
+    let fixture = Fixture::git(true);
+    let output = ref_create(&fixture, "notes/host", &[]);
+    // The renderer is missing, so the print fails after the keep.
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let ids = kept_versions(&fixture, "notes/host");
+    assert_eq!(ids.len(), 1, "{}", format_output(&output));
+    let folder = format!(".bob/snapshots/notes/host.snap/{}", ids[0]);
+    assert!(
+        stdout(&output).contains(&format!("snapshot: kept v1 ({folder})\n")),
+        "{}",
+        format_output(&output)
+    );
+    for (file, text) in
+        [("files/notes/host.md", HOST), ("files/notes/part.md", PART)]
+    {
+        assert_eq!(
+            fs::read_to_string(fixture.vault.join(&folder).join(file)).unwrap(),
+            text
+        );
+    }
+    let subject = stdout(&git_in(&fixture.vault, ["log", "-1", "--format=%s"]));
+    assert_eq!(subject.trim(), "snapshots: keep host v1");
+    let listed = report(&fixture.bob(&[
+        "snapshots",
+        "list",
+        "notes/host",
+        "-f",
+        "json",
+    ]));
+    let version = &listed["subjects"][0]["versions"][0];
+    assert_eq!(version["mode"], "reading", "{listed}");
+    assert_eq!(version["text"], "kept", "{listed}");
+
+    // Unchanged text keeps nothing and names v1, in a preview or a print.
+    let head = fixture.head();
+    for args in [&["-d"][..], &[]] {
+        let again = ref_create(&fixture, "notes/host", args);
+        assert!(
+            stdout(&again)
+                .contains(&format!("snapshot: already kept v1 ({folder})\n")),
+            "{}",
+            format_output(&again)
+        );
+    }
+    assert_eq!(fixture.head(), head);
+    assert_eq!(kept_versions(&fixture, "notes/host").len(), 1);
+
+    // An embed edit previews v2 without writing it, then keeps it.
+    fixture.write("notes/part.md", "# Part\n\nEdited words.\n");
+    let preview = ref_create(&fixture, "notes/host", &["-d"]);
+    assert_success(&preview);
+    assert!(
+        stdout(&preview).contains("snapshot: would keep v2 ("),
+        "{}",
+        format_output(&preview)
+    );
+    assert_eq!(kept_versions(&fixture, "notes/host").len(), 1);
+    let second = ref_create(&fixture, "notes/host", &[]);
+    assert!(
+        stdout(&second).contains("snapshot: kept v2 ("),
+        "{}",
+        format_output(&second)
+    );
+    assert_eq!(kept_versions(&fixture, "notes/host").len(), 2);
+}
+
+#[test]
+fn ref_create_exports_plain_prints_and_refused_kinds_keep_nothing() {
+    let fixture = Fixture::git(true);
+    fixture.write("2026/20261215.md", "# Tuesday\n\nA day.\n");
+    let export = fixture.temp.path().join("host.pdf");
+    let export = export.to_string_lossy();
+    for (note, args) in [
+        ("notes/host", vec!["-o", export.as_ref()]),
+        ("notes/host", vec!["-M"]),
+        ("2026/20261215", vec!["-P", "Area"]),
+    ] {
+        let output = ref_create(&fixture, note, &args);
+        assert!(
+            !stdout(&output).contains("snapshot:"),
+            "{note} {args:?}\n{}",
+            format_output(&output)
+        );
+    }
+    assert!(!fixture.vault.join(".bob/snapshots").exists());
+}
+
+#[test]
+fn ref_create_keeps_without_a_git_rule_and_names_the_line() {
+    let fixture = Fixture::git(false);
+    let head = fixture.head();
+    let output = ref_create(&fixture, "notes/host", &[]);
+    assert!(
+        stdout(&output).contains("snapshot: kept v1 ("),
+        "{}",
+        format_output(&output)
+    );
+    assert!(
+        stderr(&output).contains(
+            "warning: missing vault .gitignore line `!/.bob/snapshots/**/*.json`"
+        ),
+        "{}",
+        format_output(&output)
+    );
+    assert!(
+        stderr(&output)
+            .contains("warning: the next vault sync will commit this snapshot"),
+        "{}",
+        format_output(&output)
+    );
+    assert_eq!(fixture.head(), head);
+    assert_eq!(kept_versions(&fixture, "notes/host").len(), 1);
+}

@@ -8,7 +8,8 @@ kind. `bob snapshots` reads that history: one list per **subject**, its kept
 
 This page grows with the epic. It covers eligibility, history, live drift, how a
 reading copy is printed from a kept version,
-[keeping a version](#keeping-a-version) with `bob snapshots keep`, the read-only
+[keeping a version](#keeping-a-version) with `bob snapshots keep` and
+[from `bob ref create`](#keeping-from-bob-ref-create), the read-only
 commands `bob snapshots list`, `show`, `diff`, and `check`, and
 [recovering old reading copies](#recovering-old-reading-copies) from vault Git with
 `bob snapshots recover`.
@@ -304,6 +305,38 @@ prints    sase_blog_zettel/tracks/section/close
 reading   exists · ref/notes/sase_blog_zettel_section_close_261214.md · from v6 · -a prints another
 sync      committed
 ```
+
+### Keeping from `bob ref create`
+
+[`bob ref create`](highlights-create.md#vault-note-targets) keeps a version before it
+prints any eligible vault note, so a PDF made the ordinary way also has the text it was
+printed from. Prose keeps its legacy store as it always has. Every other eligible kind
+keeps the files the print read for content, taken from that same read rather than a
+second one, so the version and the PDF agree by construction:
+
+- A project, area, notebook, or ordinary note keeps the note and the notes it embeds
+  that this print showed.
+- An album, track page, or record keeps the album: the album note, every record, the
+  bound story note, and the embeds of the records this page printed. Track pages are
+  never kept.
+- The version is a reading-mode version, committed as `snapshots: keep <stem> vN`
+  through the same guard and Git rules as `bob snapshots keep`.
+
+When the latest version already holds everything the print read with the same bytes,
+and the print read every file a reprint of that version needs (the subject, and for an
+album its records and story note), nothing is kept and that version is named. A kept
+embed the print left out does not count as a change. So a print without `-C` or `-U`
+names a wider version that `bob snapshots keep` made. A version made by a narrower print
+holds only what that print read. Printing a wider page from it (`-s vN` with `-C`, or
+the whole album from a track's version when other records embed notes) fails with
+`outside-kept-set`. `bob snapshots keep` without `-s` keeps the wider text as a new
+version.
+
+Create prints one line before it renders: `snapshot: kept v3 (<version folder>)`,
+`already kept v3`, or `would keep v3` in a dry run. A failure to keep warns and the
+print goes on. `-o` exports and `-M` plain prints keep nothing (a prose note still keeps
+under `-M`), and neither does a same-day `-f overwrite`. Refused kinds keep nothing and
+print no line.
 
 ### `show`
 

@@ -32,7 +32,7 @@ pub(crate) use cli::{
     run_show,
 };
 pub(crate) use diff::{build_cli_diff, run_diff};
-pub(crate) use keep::{build_cli_keep, run_keep};
+pub(crate) use keep::{build_cli_keep, keep_printed, run_keep};
 pub(crate) use recover::{build_cli_recover, run_recover};
 
 /// The JSON capabilities this bob's `bob snapshots` advertises. Each

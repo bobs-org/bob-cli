@@ -4954,9 +4954,7 @@ pub(crate) mod tests {
 
     /// The story fixture `tests/cli/albums_story.rs` syncs, with or without
     /// its `prose:` block.
-    pub(in crate::native::highlights_ref::note_snapshot) fn story_files(
-        bound: bool,
-    ) -> Vec<(String, String)> {
+    pub(crate) fn story_files(bound: bool) -> Vec<(String, String)> {
         fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, String)>) {
             for entry in fs::read_dir(dir).expect("fixture folder") {
                 let path = entry.expect("fixture entry").path();
@@ -5057,8 +5055,7 @@ pub(crate) mod tests {
 
     /// The stored track pages `bob albums sync` wrote for the bound story
     /// fixture, keyed by vault path.
-    pub(in crate::native::highlights_ref::note_snapshot) fn story_track_pages(
-    ) -> Vec<(String, String)> {
+    pub(crate) fn story_track_pages() -> Vec<(String, String)> {
         let golden = fs::read_to_string(story_dir().join("bound.golden.md"))
             .expect("golden");
         golden

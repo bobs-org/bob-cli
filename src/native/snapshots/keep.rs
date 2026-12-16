@@ -72,6 +72,10 @@ use crate::native::{
     style::Styler,
 };
 
+mod printed;
+
+pub(crate) use printed::keep_printed;
+
 const COMMAND_NAME: &str = "bob snapshots keep";
 
 /// The line a subject's first keep adds: what a version holds that its
@@ -747,6 +751,11 @@ fn freeze(
             ),
         ));
     }
+    Ok(frozen_from_set(eligible, &set))
+}
+
+/// A captured source set as the notes store keeps it.
+fn frozen_from_set(eligible: &Eligible, set: &SourceSet) -> Frozen {
     let files = set
         .files
         .iter()
@@ -766,7 +775,7 @@ fn freeze(
         .filter(|file| file.role == FileRole::Member)
         .count();
     let subject = &set.subject().bytes;
-    Ok(Frozen {
+    Frozen {
         layout: Layout::Notes,
         digest: set.digest.clone(),
         scheme: match set.scheme {
@@ -784,7 +793,7 @@ fn freeze(
         measure: measure::measure(eligible.kind, subject, members),
         created: readings::note_created(&String::from_utf8_lossy(subject)),
         files,
-    })
+    }
 }
 
 /// The SHA-256 of NOTE's own file on disk now.
