@@ -5,7 +5,9 @@ use super::{
     super::model::{Candidates, CaptureCompleteResult, TaskTagCandidate},
     result, result_with_config, write_file, TempDir,
 };
-use crate::native::capture_language::{self, CompletionContext, Severity};
+use crate::native::capture_language::{
+    self, CompletionContext, EditorMode, Severity, SpanKind,
+};
 
 fn tags_at(raw: &str, cursor: usize) -> CaptureCompleteResult {
     let temp = TempDir::new("bob-cli-capture-complete-tags");
@@ -273,6 +275,33 @@ fn assert_applied_parses_clean(raw: &str, value: &CaptureCompleteResult) {
     );
 }
 
+/// Apply `value`'s proposal and require the tagged item to parse as a
+/// clean existing-task [`EditorMode::TaskTag`] edit.
+fn assert_applied_parses_as_task_tag(raw: &str, value: &CaptureCompleteResult) {
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    let mut applied = raw.to_string();
+    applied.replace_range(
+        value.replacement.start..value.replacement.end,
+        &rows_of(value)[proposal.index].replacement,
+    );
+    let parsed = capture_language::parse_for_editor(&applied);
+    let item = parsed
+        .items
+        .iter()
+        .find(|item| {
+            item.spans.iter().any(|span| span.kind == SpanKind::TaskTag)
+        })
+        .unwrap_or_else(|| {
+            panic!("{applied:?}: missing task_tag span: {parsed:?}")
+        });
+    assert_eq!(item.mode, EditorMode::TaskTag, "{applied:?}: {item:?}");
+    assert!(item.diagnostics.is_empty(), "{applied:?}: {item:?}");
+    assert!(
+        !item.needs.contains(&capture_language::Need::TaskTag),
+        "{applied:?}: {item:?}"
+    );
+}
+
 fn expected(
     name: &str,
     overtype: Option<&str>,
@@ -498,6 +527,141 @@ fn nested_tags_expand_on_slash_and_dash_segments() {
         ("h", expected("home/chores", Some("ome/chores"))),
     ] {
         let raw = format!("Fix sink %o:{query}");
+        let value = tags_with_config(tags, &raw);
+        assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
+    }
+}
+
+#[test]
+fn existing_task_seed_catalog_expands_each_unique_match() {
+    for (query, want) in [
+        ("a", expected("agent", Some("gent"))),
+        ("A", expected("agent", Some("gent"))),
+        ("p", expected("agent_plan", Some("lan"))),
+        ("pl", expected("agent_plan", Some("an"))),
+        ("r", expected("agent_research", Some("esearch"))),
+        ("of", expected("off", Some("f"))),
+        ("h", expected("hide", Some("ide"))),
+        ("HI", expected("hide", Some("de"))),
+        ("agent_p", expected("agent_plan", Some("lan"))),
+        ("agent_r", expected("agent_research", Some("esearch"))),
+    ] {
+        let raw = format!("@jobs+later %o:{query}");
+        let value = tags_at(&raw, raw.len());
+        assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
+        assert_applied_parses_as_task_tag(&raw, &value);
+    }
+}
+
+#[test]
+fn existing_task_leading_edge_colon_typo_and_multi_tag_runs_expand() {
+    let raw = "%o:h @jobs+later";
+    let value = tags_at(raw, 4);
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(rows_of(&value)[proposal.index].replacement, "%o:hide");
+    assert_eq!(proposal.peel.text, "%o:");
+    assert_eq!(proposal.overtype.as_deref(), Some("ide"));
+    assert_applied_parses_as_task_tag(raw, &value);
+
+    let raw = "%o:h @café+über";
+    let value = tags_at(raw, 4);
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(rows_of(&value)[proposal.index].replacement, "%o:hide");
+    assert_eq!(proposal.peel.text, "%o:");
+    assert_eq!(proposal.overtype.as_deref(), Some("ide"));
+
+    let raw = "@jobs+later %o;a";
+    let value = tags_at(raw, raw.len());
+    let proposal = value.auto_apply.as_ref().expect("auto_apply");
+    assert_eq!(rows_of(&value)[proposal.index].replacement, "%o:agent");
+    assert_eq!(proposal.peel.text, "%o;");
+    assert_eq!(proposal.overtype.as_deref(), Some("gent"));
+    assert_applied_parses_as_task_tag(raw, &value);
+
+    for raw in ["@jobs+later %o:off %o:h", "@jobs+a @jobs+b %o:h"] {
+        let value = tags_at(raw, raw.len());
+        assert!(value.auto_apply.is_some(), "{raw:?}: {value:?}");
+        assert_applied_parses_as_task_tag(raw, &value);
+    }
+    let raw = "@jobs+later %o:h %o:of";
+    let value = tags_at(raw, raw.len());
+    assert_eq!(
+        expansion(raw, &value),
+        expected("off", Some("f")),
+        "{raw:?}: {value:?}"
+    );
+
+    let raw = "Fix sink\n\n@jobs+later %o:h";
+    let value = tags_at(raw, raw.len());
+    assert_eq!(
+        expansion(raw, &value),
+        expected("hide", Some("ide")),
+        "{raw:?}: {value:?}"
+    );
+    assert_applied_parses_as_task_tag(raw, &value);
+}
+
+#[test]
+fn existing_task_non_expansion_guards_match_new_tasks() {
+    for raw in [
+        "@jobs+later %o:on",
+        "@jobs+later %o:ON",
+        "@jobs+later %o:agent",
+        "@jobs+later %o:hide",
+    ] {
+        let value = tags_at(raw, raw.len());
+        assert!(value.auto_apply.is_none(), "{raw:?}: {value:?}");
+        assert_eq!(value.initial_selection, Some("none"), "{raw:?}");
+    }
+    for raw in [
+        "@jobs+later %o:o",
+        "@jobs+later %o:",
+        "@jobs+later %o",
+        "@jobs+later %o:hide %o:h",
+        "@jobs+later %o:on %o:of",
+        "@jobs+later %o:agent %o:p",
+    ] {
+        assert!(tags_at(raw, raw.len()).auto_apply.is_none(), "{raw:?}");
+    }
+    let raw = "@jobs+later %o:ag";
+    let value = tags_at(raw, raw.len() - 1);
+    assert_eq!(value.query.as_deref(), Some("a"));
+    assert!(value.auto_apply.is_none(), "{value:?}");
+}
+
+#[test]
+fn existing_task_ineligible_shapes_never_expand() {
+    for raw in [
+        "@jobs:later %o:h",
+        "@jobs+later! %o:h",
+        "@jobs+later note %o:h",
+        "@jobs+later %o:h\n- child",
+        "@jobs+later %s1 %o:h",
+        "@jobs+later #FIX %o:h",
+        "@jobs+later #Notes %o:h",
+        "@jobs+a @jobs+b! %o:h",
+        "@jobs+a @jobs+b! %o:off %o:h",
+    ] {
+        assert!(tags_at(raw, raw.len()).auto_apply.is_none(), "{raw:?}");
+    }
+}
+
+#[test]
+fn existing_task_configured_accelerator_and_nested_segments_expand() {
+    let tags = "    - tag: waiting\n      accelerator: w\n    - work\n";
+    let raw = "@jobs+later %o:w";
+    assert_eq!(
+        expansion(raw, &tags_with_config(tags, raw)),
+        expected("waiting", Some("aiting"))
+    );
+
+    let tags = "    - work/deep-focus\n    - home/chores\n";
+    for (query, want) in [
+        ("d", expected("work/deep-focus", Some("eep-focus"))),
+        ("c", expected("home/chores", Some("hores"))),
+        ("h", expected("home/chores", Some("ome/chores"))),
+    ] {
+        let raw = format!("@jobs+later %o:{query}");
         let value = tags_with_config(tags, &raw);
         assert_eq!(expansion(&raw, &value), want, "{raw:?}: {value:?}");
     }

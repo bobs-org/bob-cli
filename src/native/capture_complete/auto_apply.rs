@@ -400,8 +400,10 @@ pub(super) fn decorate_route_scope(
 /// [`TaskTagCatalog::target`]) and Bob's editor parser proves the row's replacement:
 /// a nonempty, unquoted, unescaped query must end the token at the caret,
 /// the target must be a listed, enabled row whose replacement changes the
-/// draft, and the reparse must keep the item's mode, add no diagnostic,
-/// leave no `task_tag` need, and name the target in a `task_tag` span.
+/// draft, and the reparse must keep the item's mode (or take a marker-only
+/// explicit `@route+id` item from `task_toggle` to `task_tag`), add no
+/// diagnostic, leave no `task_tag` need, and name the target in a
+/// `task_tag` span.
 /// Competitors are the whole catalog: unlisted built-ins and disabled rows
 /// block uniqueness but are never the target. An exact name is already
 /// complete, so it never proposes, even when only its case differs. Tags
@@ -493,10 +495,34 @@ fn tag_letters_after(name: &str, query_lower: &str) -> Option<String> {
     (!rest.is_empty()).then(|| rest.to_string())
 }
 
+/// Whether the reparse may keep the item's mode, or take a marker-only
+/// explicit `@route+id` existing-task edit from [`EditorMode::TaskToggle`]
+/// to [`EditorMode::TaskTag`]. Mixed multi-target runs stay ineligible.
+fn task_tag_mode_compatible(
+    before_item: &EditorItemParse,
+    after_item: &EditorItemParse,
+) -> bool {
+    if before_item.mode == after_item.mode {
+        return after_item.mode != EditorMode::TaskTag
+            || crate::native::task_tag_policy::existing_task_tag_item_eligible(
+                after_item,
+            );
+    }
+    before_item.mode == EditorMode::TaskToggle
+        && after_item.mode == EditorMode::TaskTag
+        && crate::native::task_tag_policy::existing_task_tag_item_eligible(
+            before_item,
+        )
+        && crate::native::task_tag_policy::existing_task_tag_item_eligible(
+            after_item,
+        )
+}
+
 /// The reparse proof for a tag proposal: applying `replacement` keeps the
-/// item's mode, adds no diagnostic, leaves no `task_tag` need, and parses
-/// the token's name as a `task_tag` span ending the replacement that
-/// resolves to `target`.
+/// item's mode (or takes a marker-only explicit `@route+id` item from
+/// `task_toggle` to `task_tag`), adds no diagnostic, leaves no `task_tag`
+/// need, and parses the token's name as a `task_tag` span ending the
+/// replacement that resolves to `target`.
 fn task_tag_lands(
     before_text: &str,
     field: &CompletionField,
@@ -532,7 +558,7 @@ fn task_tag_lands(
     else {
         return false;
     };
-    if before_item.mode != after_item.mode
+    if !task_tag_mode_compatible(before_item, after_item)
         || gained_diagnostic(before_item, after_item)
         || after_item.needs.contains(&Need::TaskTag)
     {

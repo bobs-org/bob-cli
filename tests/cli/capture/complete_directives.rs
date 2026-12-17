@@ -438,6 +438,54 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
 }
 
 #[test]
+fn existing_task_tags_expand_unique_matches_in_cli_json() {
+    let temp = TempDir::new("bob-cli-capture-complete-existing-tags-expand");
+    let vault = temp.path().join("vault");
+    write_task_target(&vault);
+    let config = vault.join("completion-config.yml");
+    write_file(&config, "");
+
+    let auto_apply = |raw: &str, peel: &str, overtype: &str| {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        let token_start = raw.rfind("%o").expect("token");
+        assert_eq!(
+            json["auto_apply"],
+            serde_json::json!({
+                "index": 0,
+                "peel": {
+                    "text": peel,
+                    "cursor_after": token_start + peel.len(),
+                },
+                "overtype": overtype,
+            }),
+            "{raw}: {json}"
+        );
+    };
+    auto_apply("@jobs+later %o:a", "%o:", "gent");
+    auto_apply("@jobs+later %o:p", "%o:", "lan");
+    auto_apply("@jobs+later %o:agent_p", "%o:agent_", "lan");
+    auto_apply("@jobs+later %o:h", "%o:", "ide");
+    auto_apply("@jobs+a @jobs+b %o:h", "%o:", "ide");
+
+    let leading = "%o:h @jobs+later";
+    let json = complete_json(&vault, &config, leading, 4);
+    assert_eq!(
+        json["auto_apply"],
+        serde_json::json!({
+            "index": 0,
+            "peel": {"text": "%o:", "cursor_after": 3},
+            "overtype": "ide",
+        }),
+        "{json}"
+    );
+
+    for raw in ["@jobs:later %o:h", "@jobs+later! %o:h"] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
+    }
+}
+
+#[test]
 fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
     let temp = TempDir::new("bob-cli-capture-complete-tags-agent");
     let vault = temp.path().join("vault");
@@ -500,11 +548,17 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
         serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
             .expect("completion JSON")
     };
-    for raw in ["Walk the dog %o:a", "Walk the dog %o:p"] {
+    for raw in [
+        "Walk the dog %o:a",
+        "Walk the dog %o:p",
+        "@jobs+later %o:a",
+        "@jobs+later %o:p",
+    ] {
         let json = signed(raw);
         assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
     }
     assert!(signed("Walk the dog %o:h").get("auto_apply").is_some());
+    assert!(signed("@jobs+later %o:h").get("auto_apply").is_some());
     let existing = signed("@jobs+later %o:");
     assert_eq!(existing["context"], "task_tag", "{existing}");
     let existing_rows = existing["candidates"].as_array().unwrap();

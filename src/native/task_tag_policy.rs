@@ -10,7 +10,7 @@
 //! the directive-neutral `capture_shape` helper alongside the `%f` policy.
 
 use crate::native::capture_language::{
-    EditorItemParse, ParsedCaptureText, TaskTagIntent,
+    EditorItemParse, EditorMode, ParsedCaptureText, SpanKind, TaskTagIntent,
 };
 use crate::native::capture_shape::{
     shape_of_editor, shape_of_kind, CaptureShape,
@@ -64,21 +64,19 @@ pub(crate) fn reject_editor_shape(
     refuse_shape(shape, token, tag)
 }
 
-/// The completion probe removes the tag under its cursor. That can leave a
-/// plain plus target looking like Ensure Next; accept it only when it is
-/// otherwise the exact marker-only shape used by `task_tag`.
-fn existing_task_tag_item_eligible(item: &EditorItemParse) -> bool {
-    use crate::native::capture_language::{EditorMode, SpanKind};
-
-    if item.mode == EditorMode::TaskTag {
-        return true;
-    }
-    if item.mode != EditorMode::TaskToggle
-        || item.route.is_none()
+/// Structural proof that an editor item is a marker-only explicit-plus
+/// existing-task tag edit. Backs both [`reject_editor_shape`] (so the TAGS
+/// menu stays enabled) and `auto_apply::task_tag_lands` (so a unique match
+/// may expand). The same forbidden-span / clean-item guard applies in
+/// [`EditorMode::TaskTag`] and [`EditorMode::TaskToggle`].
+pub(crate) fn existing_task_tag_item_eligible(item: &EditorItemParse) -> bool {
+    if item.route.is_none()
         || item.block_id.is_none()
         || !item.dependencies.is_empty()
         || !item.blocked_tasks.is_empty()
         || !item.relations.is_empty()
+        || !item.body.trim().is_empty()
+        || !item.sub_bullets.is_empty()
         || item.spans.iter().any(|span| {
             matches!(
                 span.kind,
@@ -97,20 +95,38 @@ fn existing_task_tag_item_eligible(item: &EditorItemParse) -> bool {
     {
         return false;
     }
-    let plus_target = item.local_destination_markers.iter().any(|marker| {
-        marker.text.contains('+')
-            && !marker.text.contains('!')
-            && marker.section.is_none()
-            && marker.block_id.as_deref() == item.block_id.as_deref()
-    });
-    existing_target_tag_eligible(
-        item.route.is_some(),
-        item.block_id.is_some(),
-        plus_target,
-        item.body.trim().is_empty(),
-        item.sub_bullets.is_empty(),
-        false,
-    )
+    match item.mode {
+        EditorMode::TaskTag => item
+            .targets
+            .iter()
+            .all(|target| target.mode == EditorMode::TaskTag),
+        EditorMode::TaskToggle => {
+            if !item
+                .targets
+                .iter()
+                .all(|target| target.mode == EditorMode::TaskToggle)
+            {
+                return false;
+            }
+            let plus_target =
+                item.local_destination_markers.iter().any(|marker| {
+                    marker.text.contains('+')
+                        && !marker.text.contains('!')
+                        && marker.section.is_none()
+                        && marker.block_id.as_deref()
+                            == item.block_id.as_deref()
+                });
+            existing_target_tag_eligible(
+                item.route.is_some(),
+                item.block_id.is_some(),
+                plus_target,
+                item.body.trim().is_empty(),
+                item.sub_bullets.is_empty(),
+                false,
+            )
+        }
+        _ => false,
+    }
 }
 
 /// Shared structural proof used by strict parsing and the editor's
@@ -382,8 +398,20 @@ fn project_hint(tag: Option<&TaskTagEntry>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::capture_language::{TaskTagName, TAG_CONFLICT_CODE};
+    use crate::native::capture_language::{
+        self, EditorMode, TaskTagName, TAG_CONFLICT_CODE,
+    };
     use crate::native::task_tags::{bob_owned_tag, AGENT};
+
+    fn editor_item(
+        raw: &str,
+    ) -> crate::native::capture_language::EditorItemParse {
+        capture_language::parse_for_editor(raw)
+            .items
+            .into_iter()
+            .next()
+            .expect("item")
+    }
 
     fn entry(name: &str) -> &'static TaskTagEntry {
         TaskTagCatalog::builtin_ref()
@@ -606,6 +634,58 @@ mod tests {
             "page#hide",
         ] {
             assert_eq!(line_conflict("%o:hide", hide, body), None, "{body}");
+        }
+    }
+
+    #[test]
+    fn existing_task_tag_item_eligible_accepts_clean_plus_targets() {
+        for raw in [
+            "@jobs+later",
+            "@jobs+later %o:h",
+            "@jobs+later %o:off",
+            "@jobs+a @jobs+b",
+            "@jobs+a @jobs+b %o:h",
+            "@jobs+a @jobs+b %o:off",
+        ] {
+            let item = editor_item(raw);
+            assert!(
+                existing_task_tag_item_eligible(&item),
+                "{raw:?}: mode={:?} targets={:?}",
+                item.mode,
+                item.targets
+                    .iter()
+                    .map(|target| target.mode)
+                    .collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(
+            editor_item("@jobs+later %o:h").mode,
+            EditorMode::TaskToggle
+        );
+        assert_eq!(editor_item("@jobs+later %o:off").mode, EditorMode::TaskTag);
+        assert_eq!(
+            editor_item("@jobs+a @jobs+b %o:off").mode,
+            EditorMode::TaskTag
+        );
+    }
+
+    #[test]
+    fn existing_task_tag_item_eligible_rejects_mixed_and_forbidden_shapes() {
+        for raw in [
+            "@jobs+a @jobs+b! %o:off",
+            "@jobs+a @jobs+b#Notes",
+            "@jobs:later %o:h",
+            "@jobs+later! %o:h",
+            "@jobs+later note %o:h",
+            "@jobs+later %o:h\n- child",
+            "@jobs+later %s1 %o:h",
+            "@jobs+later #FIX %o:h",
+            "@jobs+later #Notes %o:h",
+        ] {
+            assert!(
+                !existing_task_tag_item_eligible(&editor_item(raw)),
+                "{raw:?}"
+            );
         }
     }
 }

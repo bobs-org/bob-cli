@@ -554,8 +554,9 @@ place.
        is a non-#task checkbox child of a task or of another req; it is met or moot with
        its owner and never written as completed; only drop and carry write to it.
 123. **Task Tags Expand Unique Matches** (`task-tags-expand-unique-matches`)
-     - In the `task_tag` context a typed `%o:` name auto-applies once it proves one tag
-       over the full catalog (claimed letter, else unique name prefix, else unique `_`
+     - _[partly superseded by `decisions:capture-tags-existing-tasks`]_ In the
+       `task_tag` context a typed `%o:` name auto-applies once it proves one tag over
+       the full catalog (claimed letter, else unique name prefix, else unique `_`
        /`-`/`/` segment) and Bob's reparse proves the edit; no trailing space, overtype
        absorbs.
 124. **The Mac `w` Mark Counts Lane Excess** (`w-count-reads-lane-excess`)

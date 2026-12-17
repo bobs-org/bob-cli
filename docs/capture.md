@@ -1165,8 +1165,9 @@ match never counts. Bob proposes the tag only when all of these hold:
   capture would refuse.
 - The typed name is not already the whole name. `%o:on` and `%o:agent` are
   complete: nothing is selected, and Return submits.
-- Reparsing the draft with the row's `%o:<tag>` keeps the item's mode, adds
-  no diagnostic, and names that tag.
+- Reparsing the draft with the row's `%o:<tag>` keeps the item's mode (or
+  transitions a marker-only explicit `@route+id` item from `task_toggle` to
+  `task_tag`), adds no diagnostic, and names that tag.
 
 The proposal's `peel` restores the token minus its last character (`%o:of`
 peels to `%o:o`). Tags have no lead and get no trailing space. `overtype`

@@ -9,8 +9,10 @@ summary:
   the full catalog (claimed letter, else unique name prefix, else unique `_`/`-`/`/`
   segment) and Bob's reparse proves the edit; no trailing space, overtype absorbs."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-15
+  superseded_by:
+    - decisions:capture-tags-existing-tasks
 ---
 
 **Applies to.** bob-cli `capture-complete` in the `task_tag` context (the TAGS menu of
@@ -66,3 +68,5 @@ recent unconfigured tags as targets, or tags on existing tasks.
 **Evidence.** `plan:202612/percent_o_tag_family.md` (phase `tag-expansion`, decision
 `memory_decision_records`); `research:202612/percent_o_tag_family/percent_o_tag_family__final.md`;
 `docs/capture.md` "Tag expansion"; the `bob-cli-yz.5` expansion commit.
+
+Superseded in part by [[decisions:capture-tags-existing-tasks]]: on a marker-only explicit @route+id existing-task tag edit, expanding the first tag transitions the reparse mode from task_toggle to task_tag rather than keeping task_toggle.

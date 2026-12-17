@@ -6472,7 +6472,7 @@ see [Projects Block Their Tasks From The ^prj Line](#projects-block-from-prj-lin
 
 ## Task Tags Expand Unique Matches {#task-tags-expand-unique-matches}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks)
 
 In the `task_tag` context a typed `%o:` name auto-applies once it proves one tag over the full catalog (claimed letter, else unique name prefix, else unique `_`/`-`/`/` segment) and Bob's reparse proves the edit; no trailing space, overtype absorbs.
 
@@ -6529,6 +6529,8 @@ recent unconfigured tags as targets, or tags on existing tasks.
 **Evidence.** `plan:202612/percent_o_tag_family.md` (phase `tag-expansion`, decision
 `memory_decision_records`); `research:202612/percent_o_tag_family/percent_o_tag_family__final.md`;
 `docs/capture.md` "Tag expansion"; the `bob-cli-yz.5` expansion commit.
+
+Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks): on a marker-only explicit @route+id existing-task tag edit, expanding the first tag transitions the reparse mode from task_toggle to task_tag rather than keeping task_toggle.
 
 ## Hiding A Theme Removes It From Recent Only {#theme-hide-is-recent-only}
 
