@@ -109,6 +109,13 @@ impl CarryPlan {
     }
 }
 
+fn relative_has_dot_component(relative: &Path) -> bool {
+    relative.components().any(|component| match component {
+        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => true,
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn prepare(
     source_dir: &Path,
@@ -119,6 +126,7 @@ pub(super) fn prepare(
     source_bytes: &[u8],
     targets: &[String],
     scratch: &Path,
+    dry_run: bool,
 ) -> CarryPlan {
     let hash12 = super::super::source_store::hash12_for(source_bytes);
     let vault = canonicalize_or(vault_root);
@@ -141,7 +149,9 @@ pub(super) fn prepare(
                     &hash12,
                     vault_root,
                 );
-                linked_paths.insert(target.clone(), index);
+                // Only plan indices are recorded in the final map below;
+                // the candidate index is stale once refused candidates are
+                // skipped, so do not publish it here.
                 if candidates.len() <= MAX_FILES_PER_RENDER
                     && candidates[index].reason.is_none()
                     && candidates[index].bytes < FILE_LIMIT_BYTES
@@ -177,6 +187,9 @@ pub(super) fn prepare(
                 candidate.reason = Some(UnlinkReason::CapReached);
             } else if candidate.bytes >= FILE_LIMIT_BYTES {
                 candidate.reason = Some(UnlinkReason::TooLarge);
+            } else if relative_has_dot_component(&candidate.relative) {
+                // Obsidian never opens dot paths and the gate strips them.
+                candidate.reason = Some(UnlinkReason::Missing);
             } else if !destination_is_contained(vault_root, &candidate.relative)
             {
                 candidate.reason = Some(UnlinkReason::CarriedCopyDiffers(
@@ -246,6 +259,15 @@ pub(super) fn prepare(
     let stage_root = scratch.join("local-links/carry");
     for candidate in candidates {
         if let Some(reason) = candidate.reason {
+            // Every refused candidate maps all of its link targets to Err,
+            // including direct links that share an embedded image's source.
+            // Otherwise a direct link keeps a stale candidate index that is
+            // out of bounds for plan.files.
+            for target in &candidate.linked_targets {
+                if !target.starts_with("image in ") {
+                    linked_errors.insert(target.clone(), reason.clone());
+                }
+            }
             if candidate.target.starts_with("image in ") {
                 plan.warnings.push(format!(
                     "unlinked carried image {} ({})",
@@ -261,14 +283,16 @@ pub(super) fn prepare(
                     bytes: None,
                     reason: Some(reason.as_label()),
                 });
-            } else {
-                for target in &candidate.linked_targets {
-                    linked_errors.insert(target.clone(), reason.clone());
-                }
             }
+            // A refused embedded image still needs its direct link targets
+            // recorded above; the image pseudo-target itself never appears
+            // in plan.linked because it is not in targets.
             continue;
         }
         let staged = if candidate.reused {
+            None
+        } else if dry_run {
+            // Dry runs hash and plan only; never copy into scratch.
             None
         } else {
             let staged = stage_root.join(&candidate.relative);
@@ -308,8 +332,13 @@ pub(super) fn prepare(
     for target in targets {
         if let Some(reason) = linked_errors.remove(target) {
             plan.linked.insert(target.clone(), Err(reason));
-        } else if let Some(index) = linked_paths.get(target) {
+        } else if let Some(index) = linked_paths.get(target)
+            && *index < plan.files.len()
+        {
             plan.linked.insert(target.clone(), Ok(*index));
+        } else if linked_paths.contains_key(target) {
+            plan.linked
+                .insert(target.clone(), Err(super::UnlinkReason::Missing));
         }
     }
     plan
@@ -719,6 +748,7 @@ mod tests {
             source_bytes,
             &["reports/sibling.md#report".to_string()],
             &scratch,
+            false,
         );
         assert_eq!(plan.files.len(), 2, "Markdown and its image are carried");
         let hash12 =
@@ -756,6 +786,7 @@ mod tests {
             source_bytes,
             &["reports/sibling.md#report".to_string()],
             &scratch,
+            false,
         );
         assert!(rerender.files.iter().all(|file| file.reused));
         assert!(rerender.install(&vault).unwrap().is_empty());
@@ -770,6 +801,7 @@ mod tests {
             source_bytes,
             &["reports/sibling.md#report".to_string()],
             &scratch,
+            false,
         );
         assert!(matches!(
             changed.linked.get("reports/sibling.md#report"),
@@ -796,10 +828,222 @@ mod tests {
             b"source bytes",
             &["report.pdf".to_string()],
             &temp.path().join("scratch"),
+            false,
         );
         assert!(matches!(
             plan.linked.get("report.pdf"),
             Some(Err(UnlinkReason::WouldNotSync))
         ));
+    }
+
+    #[test]
+    fn refused_embedded_image_does_not_poison_direct_link() {
+        // Regression: a carried .md embeds Shot.png, which is also linked
+        // directly after the .md, and the image is refused. The direct link
+        // must resolve to Err, never to a stale candidate index that panics
+        // or picks the wrong file in plan.files[*index].
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("checkout");
+        let vault = temp.path().join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::create_dir_all(repo.join("reports")).expect("reports");
+        fs::write(repo.join("reports/note.md"), b"# N\n\n![S](Shot.png)\n")
+            .expect("note");
+        fs::write(repo.join("reports/Shot.png"), b"png bytes").expect("shot");
+        let source_bytes = b"# Source\n";
+        let scratch = temp.path().join("scratch");
+        // Force the image to be refused by pre-creating a differing carried
+        // copy at its destination.
+        let hash12 =
+            super::super::super::source_store::hash12_for(source_bytes);
+        let image_rel = PathBuf::from(format!(
+            "_generated/ref-files/chat/reading--{hash12}/reports/Shot.png"
+        ));
+        let dest = vault.join(&image_rel);
+        fs::create_dir_all(dest.parent().expect("parent")).expect("parent");
+        fs::write(&dest, b"a human edit\n").expect("differing copy");
+        let plan = prepare(
+            &repo,
+            &repo,
+            &vault,
+            "chat",
+            "reading",
+            source_bytes,
+            &[
+                "reports/note.md".to_string(),
+                "reports/Shot.png".to_string(),
+            ],
+            &scratch,
+            false,
+        );
+        // Both the embed and the direct link are unlinked with a reason;
+        // neither resolves to an out-of-bounds plan index.
+        for target in [
+            "reports/note.md".to_string(),
+            "reports/Shot.png".to_string(),
+        ] {
+            match plan.linked.get(&target) {
+                Some(Err(_)) => {}
+                Some(Ok(index)) => {
+                    assert!(
+                        *index < plan.files.len(),
+                        "{target} index {index} out of bounds for {} files",
+                        plan.files.len()
+                    );
+                }
+                None => panic!("{target} has no linked decision"),
+            }
+        }
+        assert!(
+            matches!(plan.linked.get("reports/Shot.png"), Some(Err(_))),
+            "direct image link is Err: {:?}",
+            plan.linked
+        );
+    }
+
+    #[test]
+    fn dot_component_destination_is_refused() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("checkout");
+        let vault = temp.path().join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::create_dir_all(repo.join(".hidden")).expect("hidden");
+        fs::write(repo.join(".hidden/note.md"), b"# H\n").expect("note");
+        let plan = prepare(
+            &repo,
+            &repo,
+            &vault,
+            "chat",
+            "reading",
+            b"source",
+            &[".hidden/note.md".to_string()],
+            &temp.path().join("scratch"),
+            false,
+        );
+        assert!(
+            matches!(
+                plan.linked.get(".hidden/note.md"),
+                Some(Err(UnlinkReason::Missing))
+            ),
+            "dot path refused: {:?}",
+            plan.linked
+        );
+    }
+
+    #[test]
+    fn oversize_file_is_unlinked() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("checkout");
+        let vault = temp.path().join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        // Sparse 100 MiB file: no disk cost, still reports its length.
+        let big = repo.join("big.pdf");
+        let file = fs::File::create(&big).expect("create sparse");
+        file.set_len(100 * 1024 * 1024).expect("sparse length");
+        drop(file);
+        let plan = prepare(
+            &repo,
+            &repo,
+            &vault,
+            "papers",
+            "reading",
+            b"source bytes",
+            &["big.pdf".to_string()],
+            &temp.path().join("scratch"),
+            false,
+        );
+        assert!(
+            matches!(
+                plan.linked.get("big.pdf"),
+                Some(Err(UnlinkReason::TooLarge))
+            ),
+            "oversize unlinked: {:?}",
+            plan.linked
+        );
+    }
+
+    #[test]
+    fn dry_run_plans_without_copying_to_scratch() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("checkout");
+        let vault = temp.path().join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(repo.join("a.md"), b"# A\n").expect("a");
+        let scratch = temp.path().join("scratch");
+        let plan = prepare(
+            &repo,
+            &repo,
+            &vault,
+            "chat",
+            "reading",
+            b"source",
+            &["a.md".to_string()],
+            &scratch,
+            true,
+        );
+        assert!(
+            plan.linked.get("a.md").is_some_and(|d| d.is_ok()),
+            "dry run still plans: {:?}",
+            plan.linked
+        );
+        // Nothing copied anywhere, including scratch.
+        let carry_dir = scratch.join("local-links/carry");
+        fn count_files(dir: &std::path::Path) -> u32 {
+            let Ok(read) = std::fs::read_dir(dir) else {
+                return 0;
+            };
+            let mut n = 0u32;
+            for entry in read.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    n += 1;
+                } else if path.is_dir() {
+                    n += count_files(&path);
+                }
+            }
+            n
+        }
+        assert_eq!(
+            count_files(&carry_dir),
+            0,
+            "dry run must not copy carried files"
+        );
+        // Staged paths are absent on dry runs; install is never called.
+        assert!(plan.files.iter().all(|f| f.staged.is_none()));
+    }
+
+    #[test]
+    fn non_ascii_ignored_path_is_demoted() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let repo = temp.path().join("checkout");
+        let vault = temp.path().join("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(vault.join(".gitignore"), "_generated/ref-files/\n")
+            .expect("gitignore");
+        fs::write(repo.join("café.pdf"), b"pdf bytes").expect("pdf");
+        let plan = prepare(
+            &repo,
+            &repo,
+            &vault,
+            "papers",
+            "reading",
+            b"source bytes",
+            &["café.pdf".to_string()],
+            &temp.path().join("scratch"),
+            false,
+        );
+        assert!(
+            matches!(
+                plan.linked.get("café.pdf"),
+                Some(Err(UnlinkReason::WouldNotSync))
+            ),
+            "UTF-8 ignored path demoted: {:?}",
+            plan.linked
+        );
     }
 }

@@ -17,10 +17,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{
-    note_snapshot::{
-        obsidian_uri, obsidian_uri_with_fragment, relative_has_dot_directory,
-        LinkFragment,
-    },
+    note_snapshot::{obsidian_uri, obsidian_uri_with_fragment, LinkFragment},
     CommandError, Result,
 };
 use crate::native::style::Styler;
@@ -97,13 +94,13 @@ pub(crate) enum UnlinkReason {
     Directory,
     OutsideSourceRepository,
     UnknownScheme(String),
-    #[allow(dead_code)]
     UnsupportedFileType,
     OptOut,
     TooLarge,
     WouldNotSync,
     CapReached,
     CarriedCopyDiffers(PathBuf),
+    CarryUnavailable,
 }
 
 impl UnlinkReason {
@@ -125,6 +122,7 @@ impl UnlinkReason {
             Self::CarriedCopyDiffers(path) => {
                 format!("carried copy differs ({})", path.display())
             }
+            Self::CarryUnavailable => "carry unavailable".to_string(),
         }
     }
 }
@@ -183,9 +181,6 @@ struct SwapEntry {
 struct ManifestEntry {
     target: String,
     #[serde(default)]
-    #[allow(dead_code)]
-    title: String,
-    #[serde(default)]
     autolink: bool,
 }
 
@@ -205,6 +200,7 @@ pub(crate) struct LocalLinksPass {
     had_local_targets: bool,
     warnings: Vec<String>,
     pub(crate) carry: Option<carry::CarryPlan>,
+    pub(crate) unrecorded: bool,
 }
 
 impl LocalLinksPass {
@@ -217,6 +213,7 @@ impl LocalLinksPass {
             had_local_targets: false,
             warnings: Vec::new(),
             carry: None,
+            unrecorded: false,
         }
     }
 
@@ -237,7 +234,7 @@ impl LocalLinksPass {
 }
 
 /// Cheap dry-run summary. Runs collect+resolve when pandoc is available
-/// so the line matches a real create.
+/// so the line matches a real create. Never copies carried files.
 pub(crate) fn dry_run_line_with_carry(
     pandoc: Option<&OsStr>,
     source: &Path,
@@ -257,6 +254,7 @@ pub(crate) fn dry_run_line_with_carry(
         vault_root,
         scratch,
         carry_store,
+        true,
     );
     pass.files_line()
 }
@@ -285,9 +283,13 @@ pub(crate) fn opted_out(markdown: &str) -> bool {
 
 /// Over-match: a markdown link opener or a scheme-like token. May
 /// over-match; must never under-match, so every pandoc `Link` is
-/// collected.
+/// collected. Reference-style links (`[x][1]`, `[1]: url`) have no
+/// `](`, so `][` and `]:` are also candidates.
 pub(crate) fn has_link_candidates(markdown: &str) -> bool {
-    markdown.contains("](") || has_bare_uri_candidate(markdown)
+    markdown.contains("](")
+        || markdown.contains("][")
+        || markdown.contains("]:")
+        || has_bare_uri_candidate(markdown)
 }
 
 fn has_bare_uri_candidate(markdown: &str) -> bool {
@@ -338,6 +340,7 @@ pub(crate) fn prepare(
         vault_root,
         scratch,
         None,
+        false,
     )
 }
 
@@ -349,6 +352,7 @@ pub(crate) fn prepare_with_carry(
     vault_root: &Path,
     scratch: &Path,
     carry_store: Option<(&str, &str, &[u8])>,
+    dry_run: bool,
 ) -> LocalLinksPass {
     let source_repo = source_repo_for(origin_source);
     if !has_link_candidates(markdown) {
@@ -389,11 +393,17 @@ pub(crate) fn prepare_with_carry(
             source_repo,
             true,
             carry_store,
+            None,
+            dry_run,
         );
     };
     let collected = match collect(pandoc, collect_source, &workdir) {
         Ok(items) => items,
-        Err(_) => {
+        Err(error) => {
+            let reason = format!(
+                "local-links collect failed for {}: {error}",
+                collect_source.display()
+            );
             return resolved_pass(
                 filter_path,
                 results_path,
@@ -404,6 +414,8 @@ pub(crate) fn prepare_with_carry(
                 source_repo,
                 true,
                 carry_store,
+                Some(reason),
+                dry_run,
             );
         }
     };
@@ -417,12 +429,14 @@ pub(crate) fn prepare_with_carry(
         source_repo,
         false,
         carry_store,
+        None,
+        dry_run,
     )
 }
 
 fn fallback_pass(
     workdir: &Path,
-    _reason: String,
+    reason: String,
     source_repo: Option<StoredSourceRepo>,
 ) -> LocalLinksPass {
     let filter_path = workdir.join("local-links.lua");
@@ -446,8 +460,9 @@ fn fallback_pass(
         source_repo,
         opt_out: false,
         had_local_targets: true,
-        warnings: Vec::new(),
+        warnings: vec![reason],
         carry: None,
+        unrecorded: true,
     }
 }
 
@@ -462,6 +477,8 @@ fn resolved_pass(
     source_repo: Option<StoredSourceRepo>,
     force_safety_net: bool,
     carry_store: Option<(&str, &str, &[u8])>,
+    collect_error: Option<String>,
+    dry_run: bool,
 ) -> LocalLinksPass {
     let ctx = ResolveContext::new(origin_source, vault_root);
     let mut first_order: Vec<String> = Vec::new();
@@ -477,11 +494,16 @@ fn resolved_pass(
     let mut by_target = BTreeMap::new();
     let mut files = Vec::new();
     let mut warnings = Vec::new();
+    if let Some(reason) = collect_error.clone() {
+        warnings.push(reason);
+    }
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for item in &collected {
         *counts.entry(item.target.clone()).or_insert(0) += 1;
     }
     let mut had_local_targets = force_safety_net;
+    let unrecorded = collect_error.is_some()
+        || force_safety_net && collected.is_empty() && warnings.len() == 1;
     let needs_refs = !opt_out
         && first_order.iter().any(|target| {
             !target.starts_with('#') && scheme_of(target).is_none()
@@ -535,6 +557,7 @@ fn resolved_pass(
                 source_bytes,
                 &leftover,
                 scratch_from_results(&results_path),
+                dry_run,
             )
         })
     } else {
@@ -553,7 +576,7 @@ fn resolved_pass(
             && let Some(decision) = plan.linked.get(target)
         {
             outcome = match decision {
-                Ok(index) => {
+                Ok(index) if *index < plan.files.len() => {
                     let file = &plan.files[*index];
                     let path =
                         file.relative.to_string_lossy().replace('\\', "/");
@@ -580,6 +603,9 @@ fn resolved_pass(
                 }
                 Err(reason) => LinkOutcome::Unlinked {
                     reason: reason.clone(),
+                },
+                Ok(_) => LinkOutcome::Unlinked {
+                    reason: UnlinkReason::Missing,
                 },
             };
         }
@@ -684,6 +710,7 @@ fn resolved_pass(
         had_local_targets,
         warnings,
         carry,
+        unrecorded,
     }
 }
 
@@ -754,10 +781,7 @@ fn stored_file(target: &str, outcome: &LinkOutcome) -> Option<StoredFile> {
             uri: None,
             sha256: None,
             bytes: None,
-            reason: match reason {
-                UnlinkReason::OptOut => None,
-                other => Some(other.as_label()),
-            },
+            reason: Some(reason.as_label()),
         }),
     }
 }
@@ -986,7 +1010,7 @@ fn percent_decode_path(
 ) -> std::result::Result<String, UnlinkReason> {
     if !path.as_bytes().contains(&b'%') {
         if path.bytes().any(|b| b < 0x20 || b == 0x7F) {
-            return Err(UnlinkReason::OutsideSourceRepository);
+            return Err(UnlinkReason::Missing);
         }
         return Ok(path.to_string());
     }
@@ -1002,12 +1026,12 @@ fn percent_decode_path(
                 .get(i + 1)
                 .copied()
                 .and_then(from_hex)
-                .ok_or(UnlinkReason::OutsideSourceRepository)?;
+                .ok_or(UnlinkReason::Missing)?;
             let low = bytes
                 .get(i + 2)
                 .copied()
                 .and_then(from_hex)
-                .ok_or(UnlinkReason::OutsideSourceRepository)?;
+                .ok_or(UnlinkReason::Missing)?;
             out.push(high * 16 + low);
             i += 3;
         } else {
@@ -1016,9 +1040,9 @@ fn percent_decode_path(
         }
     }
     if out.iter().any(|b| *b < 0x20 || *b == 0x7F) {
-        return Err(UnlinkReason::OutsideSourceRepository);
+        return Err(UnlinkReason::Missing);
     }
-    String::from_utf8(out).map_err(|_| UnlinkReason::OutsideSourceRepository)
+    String::from_utf8(out).map_err(|_| UnlinkReason::Missing)
 }
 
 fn from_hex(byte: u8) -> Option<u8> {
@@ -1097,6 +1121,13 @@ fn is_under(path: &Path, boundary: &Path) -> bool {
     path == boundary || path.starts_with(&boundary)
 }
 
+fn has_dot_component(relative: &Path) -> bool {
+    relative.components().any(|component| match component {
+        Component::Normal(name) => name.to_string_lossy().starts_with('.'),
+        _ => true,
+    })
+}
+
 fn classify_existing(
     canonical: &Path,
     fragment: Option<&str>,
@@ -1106,15 +1137,15 @@ fn classify_existing(
         return Err(UnlinkReason::Directory);
     }
     let Some(vault_root) = ctx.vault_root.as_ref() else {
-        return Err(UnlinkReason::Missing);
+        return Err(UnlinkReason::CarryUnavailable);
     };
     let Ok(relative) = canonical.strip_prefix(vault_root) else {
-        return Err(UnlinkReason::Missing);
+        return Err(UnlinkReason::CarryUnavailable);
     };
     if relative.as_os_str().is_empty() {
         return Err(UnlinkReason::Directory);
     }
-    if relative_has_dot_directory(relative) {
+    if has_dot_component(relative) {
         return Err(UnlinkReason::Missing);
     }
     let rel = relative.to_string_lossy().replace('\\', "/");
@@ -1453,6 +1484,7 @@ mod tests {
             &vault,
             &temp.path.join("scratch"),
             Some(("chat", "reading", source_bytes)),
+            false,
         );
         let file = pass
             .files
@@ -1598,6 +1630,7 @@ mod tests {
             &vault,
             &temp.path.join("scratch"),
             Some(("chat", "reading", markdown.as_bytes())),
+            false,
         );
         let file = pass
             .files
@@ -1654,6 +1687,7 @@ mod tests {
             &vault,
             &temp.path.join("scratch"),
             Some(("chat", "reading", markdown.as_bytes())),
+            false,
         );
         let file = pass
             .files
@@ -1696,6 +1730,7 @@ mod tests {
             &vault,
             &temp.path.join("scratch"),
             Some(("chat", "reading", markdown.as_bytes())),
+            false,
         );
         assert!(
             pass.files
@@ -1916,5 +1951,563 @@ mod tests {
             panic!("{outcome:?}");
         };
         assert_eq!(path, "notes/café.md");
+    }
+
+    #[test]
+    fn prescan_finds_reference_style_links() {
+        assert!(has_link_candidates("see [x][1]\n\n[1]: sibling.md\n"));
+        assert!(has_link_candidates("see [a][b] and [b]: other.md\n"));
+        assert!(!has_link_candidates("no links here"));
+    }
+
+    #[test]
+    fn dotfile_vault_target_is_not_vault() {
+        let temp = TempDir::new("dotfile");
+        git_init(&temp.path);
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(vault.join("notes")).expect("notes");
+        fs::write(vault.join("notes/.hidden.md"), "# H\n").expect("hidden");
+        fs::write(vault.join("notes/visible.md"), "# V\n").expect("visible");
+        let source = vault.join("notes/doc.md");
+        fs::write(&source, "# Doc\n").expect("source");
+        let ctx = ResolveContext::new(&source, &vault);
+        assert!(
+            matches!(
+                resolve_target(".hidden.md", false, false, &ctx),
+                LinkOutcome::Unlinked {
+                    reason: UnlinkReason::Missing
+                }
+            ),
+            "dotfile is not a vault link"
+        );
+        assert!(matches!(
+            resolve_target("visible.md", false, false, &ctx),
+            LinkOutcome::Vault { .. }
+        ));
+    }
+
+    #[test]
+    fn malformed_escapes_are_missing_not_outside() {
+        let temp = TempDir::new("malformed");
+        git_init(&temp.path);
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(vault.join("notes")).expect("notes");
+        let source = vault.join("notes/doc.md");
+        fs::write(&source, "# Doc\n").expect("source");
+        let ctx = ResolveContext::new(&source, &vault);
+        for target in ["foo%2Gbar.md", "foo%.md", "a\x01b.md"] {
+            assert!(
+                matches!(
+                    resolve_target(target, false, false, &ctx),
+                    LinkOutcome::Unlinked {
+                        reason: UnlinkReason::Missing
+                    }
+                ),
+                "{target:?} is missing, not outside"
+            );
+        }
+    }
+
+    #[test]
+    fn existing_non_carriable_target_is_unsupported() {
+        let temp = TempDir::new("unsupported");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(repo.join("notes.txt"), b"plain\n").expect("txt");
+        let source = repo.join("doc.md");
+        fs::write(&source, "# Doc\n").expect("source");
+        let scratch = temp.path.join("scratch");
+        let plan = super::carry::prepare(
+            &repo,
+            &repo,
+            &vault,
+            "chat",
+            "reading",
+            b"source",
+            &["notes.txt".to_string()],
+            &scratch,
+            false,
+        );
+        assert!(
+            matches!(
+                plan.linked.get("notes.txt"),
+                Some(Err(UnlinkReason::UnsupportedFileType))
+            ),
+            "non-carriable existing file: {:?}",
+            plan.linked
+        );
+    }
+
+    #[test]
+    fn carry_unavailable_is_distinct_from_missing() {
+        let temp = TempDir::new("carry-unavail");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(repo.join("outside.md"), b"# Outside\n").expect("outside");
+        let source = repo.join("doc.md");
+        fs::write(&source, "# Doc\n").expect("source");
+        let ctx = ResolveContext::new(&source, &vault);
+        // Outside the vault but inside the boundary: carry would handle it,
+        // so without carry it must not read as missing.
+        assert!(
+            matches!(
+                resolve_target("outside.md", false, false, &ctx),
+                LinkOutcome::Unlinked {
+                    reason: UnlinkReason::CarryUnavailable
+                }
+            ),
+            "existing outside-vault file is carry unavailable"
+        );
+        assert!(matches!(
+            resolve_target("gone.md", false, false, &ctx),
+            LinkOutcome::Unlinked {
+                reason: UnlinkReason::Missing
+            }
+        ));
+    }
+
+    #[test]
+    fn opt_out_unlinked_records_carry_a_reason() {
+        let outcome = LinkOutcome::Unlinked {
+            reason: UnlinkReason::OptOut,
+        };
+        let record = stored_file("a.md", &outcome).expect("record");
+        assert_eq!(record.reason.as_deref(), Some("opt-out"));
+        assert_eq!(record.kind, FileKind::Unlinked);
+    }
+
+    #[test]
+    fn reference_matches_by_source_origin() {
+        let temp = TempDir::new("ref-origin");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let report = b"# Origin report\n\nBody.\n";
+        let report_path = repo.join("origin_report.md");
+        fs::write(&report_path, report).expect("report");
+        let canonical =
+            fs::canonicalize(&report_path).expect("canonical origin");
+        let origin = canonical.to_string_lossy().to_string();
+        let (hash12, pointer) = write_source_store(
+            &vault,
+            "chat",
+            "origin_reading",
+            report,
+            Some(&origin),
+            None,
+        );
+        write_ref_note(
+            &vault,
+            "ref/chat/origin_reading.md",
+            "origin_reading",
+            "Origin report",
+            Some(&pointer),
+            None,
+        );
+        // Rewrite the store pointer so the digest does not match: origin
+        // must still win when the bytes differ.
+        let altered = b"# Origin report\n\nChanged body.\n";
+        fs::write(&report_path, altered).expect("altered");
+        let markdown = "# Source\n\n[report](origin_report.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc-origin", "origin_report.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Reference)
+            .expect("origin reference record");
+        assert!(
+            file.uri.as_deref().is_some_and(|uri| uri.contains(&hash12)),
+            "origin match keeps src: {file:?}"
+        );
+    }
+
+    #[test]
+    fn reference_matches_by_source_repo() {
+        let temp = TempDir::new("ref-repo");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let remote = "https://example.com/org/repo.git";
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["remote", "add", "origin", remote])
+            .status()
+            .expect("git remote")
+            .success());
+        // Commit so source_repo_for finds a HEAD.
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args([
+                "-c",
+                "user.email=test@test",
+                "-c",
+                "user.name=test",
+                "commit",
+                "--allow-empty",
+                "-m",
+                "init",
+                "--quiet"
+            ])
+            .status()
+            .expect("git commit")
+            .success());
+        let report = b"# Repo report\n\nBody.\n";
+        fs::write(repo.join("repo_report.md"), report).expect("report");
+        let (_, pointer) = write_source_store(
+            &vault,
+            "chat",
+            "repo_reading",
+            report,
+            None,
+            Some((remote, "repo_report.md")),
+        );
+        write_ref_note(
+            &vault,
+            "ref/chat/repo_reading.md",
+            "repo_reading",
+            "Repo report",
+            Some(&pointer),
+            None,
+        );
+        // Alter bytes so digest cannot match; repo remote+path must win.
+        fs::write(repo.join("repo_report.md"), b"# Repo report\n\nOther.\n")
+            .expect("altered");
+        let markdown = "# Source\n\n[report](repo_report.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc-repo", "repo_report.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        assert!(
+            pass.files
+                .iter()
+                .any(|file| file.kind == FileKind::Reference),
+            "repo remote+path matches: {:?}",
+            pass.files
+        );
+    }
+
+    #[test]
+    fn reference_positive_stem_and_h1_match() {
+        let temp = TempDir::new("ref-stem-h1");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        // No store digest, no origin: unique id == stem and H1 == title.
+        write_ref_note(
+            &vault,
+            "ref/chat/weekly.md",
+            "weekly",
+            "Weekly notes",
+            None,
+            None,
+        );
+        fs::write(repo.join("weekly.md"), b"# Weekly notes\n\nBody.\n")
+            .expect("weekly");
+        let markdown = "# Source\n\n[weekly](weekly.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc-h1", "weekly.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Reference)
+            .expect("stem+H1 reference record");
+        assert_eq!(file.uri.as_deref(), Some("obsidian://bob-ref?id=weekly"));
+    }
+
+    #[test]
+    fn ladder_records_every_outcome_with_warnings() {
+        let temp = TempDir::new("ladder-outcomes");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(vault.join("keep.md"), b"# Keep\n").expect("keep");
+        fs::write(repo.join("carry.md"), b"# Carry\n").expect("carry");
+        let source = repo.join("doc.md");
+        // Digest must survive collect+resolve.
+        let markdown = "# S\n\n[keep](../vault/keep.md)\n[carry](carry.md)\n[dead](gone.md)\n[dir](.)\n";
+        fs::write(&source, markdown).expect("source");
+        let before = super::super::source_store::sha256_hex(
+            &fs::read(&source).expect("read source"),
+        );
+        let pandoc = fake_pandoc(&temp, "pandoc-ladder", "gone.md");
+        // Fake pandoc only reports gone.md; build a fuller manifest manually.
+        let _ = pandoc;
+        let fake = temp.path.join("pandoc-full");
+        fs::write(
+            &fake,
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in bob-local-links-manifest=*) manifest=\"${arg#*=}\";; esac\ndone\nprintf '%s\\n' '[{\"target\":\"../vault/keep.md\",\"autolink\":false},{\"target\":\"carry.md\",\"autolink\":false},{\"target\":\"gone.md\",\"autolink\":false},{\"target\":\".\",\"autolink\":false}]' > \"$manifest\"\n",
+        )
+        .expect("fake");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&fake).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake, perms).expect("exec");
+        let pass = prepare_with_carry(
+            Some(fake.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        let after = super::super::source_store::sha256_hex(
+            &fs::read(&source).expect("read source"),
+        );
+        assert_eq!(before, after, "source.md digest unchanged");
+        // Every distinct target has a files[] record.
+        for target in ["../vault/keep.md", "carry.md", "gone.md", "."] {
+            assert!(
+                pass.files.iter().any(|f| f.target == target),
+                "files[] records {target}: {:?}",
+                pass.files
+            );
+        }
+        // Dead and directory targets warn with counts.
+        assert!(
+            pass.warnings
+                .iter()
+                .any(|w| w.contains("gone.md") && w.contains("(missing)")),
+            "warnings name missing: {:?}",
+            pass.warnings
+        );
+        // Code catalog URIs are post-rewrite: carried links use obsidian://.
+        assert!(
+            pass.files.iter().any(|f| f.target == "carry.md"
+                && f.kind == FileKind::Carried
+                && f.uri
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("obsidian://open"))),
+            "carried uri is post-rewrite: {:?}",
+            pass.files
+        );
+        assert!(pass
+            .files_line()
+            .is_some_and(|l| l.contains("carried") && l.contains("unlinked")));
+    }
+
+    #[test]
+    fn ladder_collect_failure_warns_and_leaves_files_unrecorded() {
+        let temp = TempDir::new("ladder-collect-fail");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let markdown = "# S\n\n[dead](gone.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let failing = temp.path.join("pandoc-fail");
+        fs::write(&failing, "#!/bin/sh\nexit 1\n").expect("failing");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&failing).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&failing, perms).expect("exec");
+        let pass = prepare_with_carry(
+            Some(failing.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        assert!(pass.unrecorded, "collect failure leaves files absent");
+        assert!(pass.files.is_empty());
+        assert!(
+            pass.warnings.iter().any(|w| w.contains("collect failed")),
+            "one warning names the failure: {:?}",
+            pass.warnings
+        );
+    }
+
+    #[test]
+    fn ladder_dot_directory_target_is_unlinked() {
+        let temp = TempDir::new("ladder-dotdir");
+        git_init(&temp.path);
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(vault.join("notes/.config")).expect("dotdir");
+        fs::write(vault.join("notes/.config/a.md"), "# A\n").expect("a");
+        let source = vault.join("notes/doc.md");
+        fs::write(&source, "# Doc\n").expect("source");
+        let ctx = ResolveContext::new(&source, &vault);
+        assert!(
+            matches!(
+                resolve_target(".config/a.md", false, false, &ctx),
+                LinkOutcome::Unlinked {
+                    reason: UnlinkReason::Missing
+                }
+            ),
+            "dot-directory is not a vault link"
+        );
+    }
+
+    #[test]
+    fn ladder_dry_run_matches_real_plan_without_writes() {
+        let temp = TempDir::new("ladder-dryrun");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(repo.join("a.md"), b"# A\n").expect("a");
+        let markdown = "# S\n\n[a](a.md)\n[dead](gone.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let fake = temp.path.join("pandoc-dry");
+        fs::write(
+            &fake,
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in bob-local-links-manifest=*) manifest=\"${arg#*=}\";; esac\ndone\nprintf '%s\\n' '[{\"target\":\"a.md\",\"autolink\":false},{\"target\":\"gone.md\",\"autolink\":false}]' > \"$manifest\"\n",
+        )
+        .expect("fake");
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = fs::metadata(&fake).expect("meta").permissions();
+        perms.set_mode(0o755);
+        fs::set_permissions(&fake, perms).expect("exec");
+        let scratch_real = temp.path.join("scratch-real");
+        let real = prepare_with_carry(
+            Some(fake.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &scratch_real,
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        let scratch_dry = temp.path.join("scratch-dry");
+        let line = dry_run_line_with_carry(
+            Some(fake.as_os_str()),
+            &source,
+            markdown,
+            &vault,
+            &scratch_dry,
+            Some(("chat", "reading", markdown.as_bytes())),
+        );
+        assert_eq!(line, real.files_line());
+        // Dry-run scratch holds no carried copies.
+        fn count_files(dir: &std::path::Path) -> u32 {
+            let Ok(read) = std::fs::read_dir(dir) else {
+                return 0;
+            };
+            let mut n = 0u32;
+            for entry in read.flatten() {
+                let p = entry.path();
+                if p.is_file() {
+                    // The collect manifest and filters are planning files,
+                    // not carried copies; only count the carry stage.
+                    if p.to_string_lossy().contains("carry") {
+                        n += 1;
+                    }
+                } else if p.is_dir() {
+                    n += count_files(&p);
+                }
+            }
+            n
+        }
+        assert_eq!(count_files(&scratch_dry), 0);
+    }
+
+    #[test]
+    fn renamed_file_without_digest_does_not_match() {
+        let temp = TempDir::new("ref-rename-nodigest");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        // Stored digest is for different bytes; the live file was renamed
+        // and edited, so digest cannot match and H1 differs: no reference.
+        let stored = b"# Old title\n\nOld body.\n";
+        let (_hash12, pointer) =
+            write_source_store(&vault, "chat", "old_stem", stored, None, None);
+        write_ref_note(
+            &vault,
+            "ref/chat/new_stem.md",
+            "new_stem",
+            "New title",
+            Some(&pointer),
+            None,
+        );
+        fs::write(repo.join("new_stem.md"), b"# Unrelated heading\n\nX.\n")
+            .expect("renamed");
+        let markdown = "# Source\n\n[renamed](new_stem.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc-rename", "new_stem.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+            false,
+        );
+        assert!(
+            pass.files.iter().all(|f| f.kind != FileKind::Reference),
+            "digest mismatch with different H1 must not match: {:?}",
+            pass.files
+        );
     }
 }

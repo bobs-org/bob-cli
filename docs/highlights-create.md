@@ -207,7 +207,8 @@ placeholder with a warning. Dry runs report the image count, downscaled paths,
 and unprintable paths.
 
 Dry runs show the selected title, parent, destination, projection summary, and
-warnings without running pandoc, xelatex, or listen; they end with `writes:
+warnings without running xelatex or listen (pandoc may run once to collect
+local links); they end with `writes:
 none`. Set `BOB_HIGHLIGHTS_KEEP_WORKDIR=1` to retain projected Markdown, TeX,
 logs, fonts, and staged assets for debugging. `-L/--listen` passes the rendered
 `projected.md` as `{target}` and the rendered PDF as `{pdf}`. In `-M` mode,
@@ -770,7 +771,7 @@ identical copies are reused, and a changed destination stays untouched while
 that link prints as text with a warning. Each render carries at most 200
 files. The attachment safeguards warn at 50 MiB and demote a file at 95 MiB
 or more; destinations Git would ignore are also demoted. Carried files are
-installed with the saved source before the PDF and join the same intake commit.
+installed with the saved source after the PDF and join the same intake commit.
 The PDF and code catalog record each carried path, byte count, and SHA-256.
 Dry runs show the same carry plan and write no vault files.
 

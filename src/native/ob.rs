@@ -445,7 +445,13 @@ pub(crate) fn git_check_ignore_command(
     child_env: &ChildEnv,
 ) -> Command {
     let mut command = git_command(vault, child_env);
-    command.arg("--no-literal-pathspecs").arg("check-ignore");
+    // QuotePath would octal-escape non-ASCII paths in verbose output and
+    // break ignore matching; keep them raw UTF-8.
+    command
+        .arg("-c")
+        .arg("core.quotePath=false")
+        .arg("--no-literal-pathspecs")
+        .arg("check-ignore");
     command
 }
 
