@@ -8,6 +8,7 @@
 //! click.
 
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
     path::{Component, Path, PathBuf},
 };
@@ -55,14 +56,15 @@ impl LinkClass {
 }
 
 /// Context the classifier needs. `carry_rel_paths` holds vault-relative
-/// paths from this render's carry plan (empty until phase `carry` lands).
-/// `reference_resolves` answers `(src, id)` for `obsidian://bob-ref`
-/// links; `None` means phase `reference` has not wired its lookup yet.
+/// paths from this render's carry plan. `reference_resolves` overrides
+/// the vault lookup for `obsidian://bob-ref` links; `None` uses the
+/// read-only reference index.
 pub(crate) struct GateContext<'a> {
     pub(crate) vault_root: &'a Path,
     pub(crate) carry_rel_paths: &'a [PathBuf],
     pub(crate) reference_resolves:
         Option<&'a dyn Fn(Option<&str>, Option<&str>) -> bool>,
+    lookup: OnceCell<super::local_links::reference::Lookup>,
 }
 
 impl<'a> GateContext<'a> {
@@ -72,6 +74,7 @@ impl<'a> GateContext<'a> {
             vault_root,
             carry_rel_paths: EMPTY,
             reference_resolves: None,
+            lookup: OnceCell::new(),
         }
     }
 
@@ -83,7 +86,19 @@ impl<'a> GateContext<'a> {
             vault_root,
             carry_rel_paths,
             reference_resolves: None,
+            lookup: OnceCell::new(),
         }
+    }
+
+    fn reference_ok(&self, src: Option<&str>, id: Option<&str>) -> bool {
+        if let Some(resolves) = self.reference_resolves {
+            return resolves(src, id);
+        }
+        self.lookup
+            .get_or_init(|| {
+                super::local_links::reference::Lookup::load(self.vault_root)
+            })
+            .resolves(src, id)
     }
 }
 
@@ -191,20 +206,15 @@ fn has_dot_component(rel: &str) -> bool {
 }
 
 fn classify_obsidian(uri: &str, ctx: &GateContext<'_>) -> LinkClass {
-    // Phase `reference` owns this host; without its lookup the link
-    // cannot be proven open.
     if uri.starts_with("obsidian://bob-ref")
         || uri.starts_with("obsidian://Bob-Ref")
     {
-        if let Some(resolves) = ctx.reference_resolves {
-            let query = uri.split_once('?').map(|(_, q)| q).unwrap_or("");
-            // `page` is ignored for openability.
-            let src = query_param(query, "src");
-            let id = query_param(query, "id").map(percent_decode);
-            let id_ref = id.as_deref();
-            if resolves(src, id_ref) {
-                return LinkClass::BobRef;
-            }
+        let query = uri.split_once('?').map(|(_, q)| q).unwrap_or("");
+        // `page` is ignored for openability.
+        let src = query_param(query, "src");
+        let id = query_param(query, "id").map(percent_decode);
+        if ctx.reference_ok(src, id.as_deref()) {
+            return LinkClass::BobRef;
         }
         return LinkClass::UnknownScheme;
     }
@@ -831,6 +841,53 @@ mod tests {
         assert!(classes.contains(&LinkClass::UnknownScheme));
         assert!(classes.contains(&LinkClass::GotoR));
         assert!(classes.contains(&LinkClass::Launch));
+    }
+
+    #[test]
+    fn bob_ref_resolves_from_the_vault_lookup() {
+        let tmp = tempdir("bob-ref");
+        let vault = tmp.join("vault");
+        fs::create_dir_all(vault.join("ref/chat")).expect("ref dir");
+        let bytes = b"# Weekly\n";
+        let digest = super::super::source_store::sha256_hex(bytes);
+        let hash12 = digest[..12].to_string();
+        let store =
+            vault.join(format!(".bob/ref-sources/chat/weekly--{hash12}"));
+        fs::create_dir_all(&store).expect("store");
+        fs::write(store.join("source.md"), bytes).expect("source.md");
+        let catalog = format!(
+            r#"{{"version":1,"captured_at":"2026-01-01T00:00:00Z","route":"markdown","source":{{"sha256":"{digest}","bytes":{},"origin":"/tmp/weekly.md"}},"pdf":{{"path":"lib/chat/weekly.pdf","sha256":"aa"}},"renderer":{{"bob":"test","pandoc":"test"}},"blocks":[]}}"#,
+            bytes.len()
+        );
+        fs::write(store.join("code.json"), catalog).expect("code.json");
+        fs::write(
+            vault.join("ref/chat/weekly.md"),
+            format!(
+                "---\ntype: \"[[ref]]\"\nid: weekly\nref_type: chat\ntitle: Weekly\nsource_markdown: .bob/ref-sources/chat/weekly--{hash12}/source.md\n---\n# Weekly\n"
+            ),
+        )
+        .expect("note");
+        let uri = format!("obsidian://bob-ref?src={hash12}&id=weekly");
+        let pdf = tmp.join("bob-ref.pdf");
+        pdf_with_links(&pdf, &[(uri.as_str(), [10, 700, 100, 720])], &[]);
+        let ctx = GateContext::for_vault(&vault);
+        let stats = inspect(&pdf, &ctx).expect("inspect bob-ref");
+        assert_eq!(stats.bob_ref, 1, "{stats:?}");
+        assert!(stats.violations.is_empty());
+
+        let dead = tmp.join("dead-ref.pdf");
+        pdf_with_links(
+            &dead,
+            &[(
+                "obsidian://bob-ref?src=ffffffffffff&id=missing",
+                [10, 700, 100, 720],
+            )],
+            &[],
+        );
+        let dead_stats = inspect(&dead, &ctx).expect("inspect missing");
+        assert_eq!(dead_stats.bob_ref, 0);
+        assert_eq!(dead_stats.violations.len(), 1);
+        assert_eq!(dead_stats.violations[0].class, LinkClass::UnknownScheme);
     }
 
     #[test]

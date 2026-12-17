@@ -1,9 +1,8 @@
 //! Collect, resolve, and swap local links for generic Markdown PDFs.
 //!
 //! [`prepare`] runs a cheap pandoc collect pass, classifies each distinct
-//! target through rungs 0–3 and 6, and writes a swap table the Lua filter
-//! reads. `carry` and `reference` add rungs later in this module's
-//! submodules. [`super::create::render_temp_pdf_from`] runs the swap
+//! target through rungs 0–6, and writes a swap table the Lua filter
+//! reads. [`super::create::render_temp_pdf_from`] runs the swap
 //! immediately before `code_catalog` so catalog URIs match clicks.
 
 use std::{
@@ -27,6 +26,7 @@ use super::{
 use crate::native::style::Styler;
 
 pub(crate) mod carry;
+pub(crate) mod reference;
 
 /// Pandoc metadata key carrying the collect-pass manifest path.
 pub(crate) const MANIFEST_METADATA_KEY: &str = "bob-local-links-manifest";
@@ -63,8 +63,7 @@ pub(crate) fn apply_swap_filter_args(
         .arg(format!("{}={}", RESULTS_METADATA_KEY, results.display()));
 }
 
-/// Resolver outcome for one authored target. `carry` and `reference`
-/// add variants in their own submodules.
+/// Resolver outcome for one authored target.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LinkOutcome {
     Keep,
@@ -73,6 +72,12 @@ pub(crate) enum LinkOutcome {
         path: String,
         sha256: String,
         bytes: u64,
+    },
+    Reference {
+        uri: String,
+        path: String,
+        sha256: Option<String>,
+        bytes: Option<u64>,
     },
     Carried {
         uri: String,
@@ -488,7 +493,49 @@ fn resolved_pass(
         *counts.entry(item.target.clone()).or_insert(0) += 1;
     }
     let mut had_local_targets = force_safety_net;
-    let mut carry = if !opt_out {
+    let needs_refs = !opt_out
+        && first_order.iter().any(|target| {
+            !target.starts_with('#') && scheme_of(target).is_none()
+        });
+    let refs = needs_refs.then(|| reference::Lookup::load(vault_root));
+    let mut outcomes: BTreeMap<String, LinkOutcome> = BTreeMap::new();
+    for target in &first_order {
+        let autolink = autolink_only.get(target).copied().unwrap_or(false);
+        let mut outcome = resolve_target(target, autolink, opt_out, &ctx);
+        if let LinkOutcome::Vault { path, .. } = &outcome
+            && reference::is_lib_pdf(path)
+            && let Some(matched) =
+                refs.as_ref().and_then(|lookup| lookup.match_lib_pdf(path))
+        {
+            outcome = LinkOutcome::Reference {
+                uri: matched.uri,
+                path: matched.path,
+                sha256: matched.sha256,
+                bytes: matched.bytes,
+            };
+        }
+        if matches!(outcome, LinkOutcome::Unlinked { .. })
+            && let Some(matched) = refs
+                .as_ref()
+                .and_then(|lookup| lookup.match_target(target, &ctx))
+        {
+            outcome = LinkOutcome::Reference {
+                uri: matched.uri,
+                path: matched.path,
+                sha256: matched.sha256,
+                bytes: matched.bytes,
+            };
+        }
+        outcomes.insert(target.clone(), outcome);
+    }
+    let leftover: Vec<String> = first_order
+        .iter()
+        .filter(|target| {
+            matches!(outcomes.get(*target), Some(LinkOutcome::Unlinked { .. }))
+        })
+        .cloned()
+        .collect();
+    let mut carry = if !opt_out && !leftover.is_empty() {
         carry_store.map(|(ref_type, stem, source_bytes)| {
             carry::prepare(
                 &ctx.source_dir,
@@ -497,7 +544,7 @@ fn resolved_pass(
                 ref_type,
                 stem,
                 source_bytes,
-                &first_order,
+                &leftover,
                 scratch_from_results(&results_path),
             )
         })
@@ -509,7 +556,9 @@ fn resolved_pass(
     }
     for target in &first_order {
         let autolink = autolink_only.get(target).copied().unwrap_or(false);
-        let mut outcome = resolve_target(target, autolink, opt_out, &ctx);
+        let mut outcome = outcomes
+            .remove(target)
+            .unwrap_or_else(|| resolve_target(target, autolink, opt_out, &ctx));
         if matches!(outcome, LinkOutcome::Unlinked { .. })
             && let Some(plan) = &carry
             && let Some(decision) = plan.linked.get(target)
@@ -556,6 +605,16 @@ fn resolved_pass(
                 );
             }
             LinkOutcome::Vault { uri, .. } => {
+                had_local_targets = true;
+                by_target.insert(
+                    target.clone(),
+                    SwapEntry {
+                        action: "rewrite".to_string(),
+                        uri: Some(uri.clone()),
+                    },
+                );
+            }
+            LinkOutcome::Reference { uri, .. } => {
                 had_local_targets = true;
                 by_target.insert(
                     target.clone(),
@@ -669,6 +728,20 @@ fn stored_file(target: &str, outcome: &LinkOutcome) -> Option<StoredFile> {
             uri: Some(uri.clone()),
             sha256: Some(sha256.clone()),
             bytes: Some(*bytes),
+            reason: None,
+        }),
+        LinkOutcome::Reference {
+            uri,
+            path,
+            sha256,
+            bytes,
+        } => Some(StoredFile {
+            target: target.to_string(),
+            kind: FileKind::Reference,
+            path: Some(path.clone()),
+            uri: Some(uri.clone()),
+            sha256: sha256.clone(),
+            bytes: *bytes,
             reason: None,
         }),
         LinkOutcome::Carried {
@@ -1417,6 +1490,275 @@ mod tests {
                 .is_some_and(|uri| uri.contains("%23Part")),
             "fragment should be carried: {file:?}"
         );
+    }
+
+    fn fake_pandoc(temp: &TempDir, name: &str, target: &str) -> PathBuf {
+        let path = temp.path.join(name);
+        fs::write(
+            &path,
+            format!(
+                "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in bob-local-links-manifest=*) manifest=\"${{arg#*=}}\";; esac\ndone\nprintf '%s\\n' '[{{ \"target\":\"{target}\",\"autolink\":false }}]' > \"$manifest\"\n"
+            ),
+        )
+        .expect("fake pandoc");
+        let mut permissions = fs::metadata(&path).unwrap().permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o755);
+        fs::set_permissions(&path, permissions).expect("executable");
+        path
+    }
+
+    fn write_source_store(
+        vault: &Path,
+        ref_type: &str,
+        stem: &str,
+        bytes: &[u8],
+        origin: Option<&str>,
+        repo: Option<(&str, &str)>,
+    ) -> (String, String) {
+        let digest = super::super::source_store::sha256_hex(bytes);
+        let hash12 = digest[..12].to_string();
+        let dir =
+            vault.join(format!(".bob/ref-sources/{ref_type}/{stem}--{hash12}"));
+        fs::create_dir_all(&dir).expect("store dir");
+        fs::write(dir.join("source.md"), bytes).expect("source.md");
+        let origin = origin.unwrap_or("/tmp/missing-origin.md");
+        let repo_json = match repo {
+            Some((remote, path)) => format!(
+                r#","repo":{{"remote":"{remote}","path":"{path}","commit":"abc"}}"#
+            ),
+            None => String::new(),
+        };
+        let catalog = format!(
+            r#"{{"version":1,"captured_at":"2026-01-01T00:00:00Z","route":"markdown","source":{{"sha256":"{digest}","bytes":{},"origin":"{origin}"{repo_json}}},"pdf":{{"path":"lib/{ref_type}/{stem}.pdf","sha256":"aa"}},"renderer":{{"bob":"test","pandoc":"test"}},"blocks":[]}}"#,
+            bytes.len()
+        );
+        fs::write(dir.join("code.json"), catalog).expect("code.json");
+        let pointer =
+            format!(".bob/ref-sources/{ref_type}/{stem}--{hash12}/source.md");
+        (hash12, pointer)
+    }
+
+    fn write_ref_note(
+        vault: &Path,
+        rel: &str,
+        id: &str,
+        title: &str,
+        pointer: Option<&str>,
+        source_pdf: Option<&str>,
+    ) {
+        let mut body = format!(
+            "---\ntype: \"[[ref]]\"\nid: {id}\nref_type: chat\ntitle: {title}\n"
+        );
+        if let Some(pointer) = pointer {
+            body.push_str(&format!("source_markdown: {pointer}\n"));
+        }
+        if let Some(pdf) = source_pdf {
+            body.push_str(&format!("source_pdf: {pdf}\n"));
+        }
+        body.push_str(&format!("---\n# {title}\n"));
+        let path = vault.join(rel);
+        fs::create_dir_all(path.parent().expect("note parent"))
+            .expect("note dir");
+        fs::write(path, body).expect("ref note");
+    }
+
+    #[test]
+    fn claude_weekly_reset_expiry_resolves_by_digest() {
+        let temp = TempDir::new("rung4-digest");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(repo.join("notes")).expect("notes");
+        fs::create_dir_all(repo.join("reports")).expect("reports");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let report = b"# Claude weekly reset expiry\n\nBody.\n";
+        fs::write(repo.join("reports/claude_weekly_reset_expiry.md"), report)
+            .expect("report");
+        let (hash12, pointer) = write_source_store(
+            &vault,
+            "chat",
+            "claude_weekly_reset_expiry",
+            report,
+            None,
+            None,
+        );
+        write_ref_note(
+            &vault,
+            "ref/chat/claude_weekly_reset_expiry.md",
+            "claude_weekly_reset_expiry",
+            "Claude weekly reset expiry",
+            Some(&pointer),
+            None,
+        );
+        let markdown =
+            "# Source\n\nSee [expiry](../reports/claude_weekly_reset_expiry.md#Body).\n";
+        let source = repo.join("notes/source.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(
+            &temp,
+            "pandoc",
+            "../reports/claude_weekly_reset_expiry.md#Body",
+        );
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Reference)
+            .expect("reference record");
+        assert_eq!(
+            file.target,
+            "../reports/claude_weekly_reset_expiry.md#Body"
+        );
+        let expected = format!(
+            "obsidian://bob-ref?src={hash12}&id=claude_weekly_reset_expiry"
+        );
+        assert_eq!(file.uri.as_deref(), Some(expected.as_str()));
+        assert!(
+            !file.uri.as_deref().unwrap_or("").contains("Body"),
+            "fragment dropped: {:?}",
+            file.uri
+        );
+        assert!(pass.files.iter().all(|file| file.kind != FileKind::Carried));
+        assert!(pass.files_line().unwrap().contains("1 reference"));
+    }
+
+    #[test]
+    fn rename_keeps_src_when_stem_differs_from_id() {
+        let temp = TempDir::new("rung4-rename");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let report = b"# Renamed report\n";
+        fs::write(repo.join("new_name.md"), report).expect("report");
+        let (hash12, pointer) =
+            write_source_store(&vault, "chat", "old_name", report, None, None);
+        write_ref_note(
+            &vault,
+            "ref/chat/new_name.md",
+            "new_name",
+            "Renamed report",
+            Some(&pointer),
+            None,
+        );
+        let markdown = "# Source\n\n[renamed](new_name.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc", "new_name.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Reference)
+            .expect("reference record");
+        let expected = format!("obsidian://bob-ref?src={hash12}&id=new_name");
+        assert_eq!(file.uri.as_deref(), Some(expected.as_str()));
+        assert!(pointer.contains("old_name--"));
+    }
+
+    #[test]
+    fn stem_collision_without_h1_does_not_fuzzy_match() {
+        let temp = TempDir::new("rung4-collision");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(&repo).expect("repo");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        fs::write(repo.join("shared.md"), b"# Unrelated local file\n")
+            .expect("local");
+        write_ref_note(
+            &vault,
+            "ref/chat/shared.md",
+            "shared",
+            "Some other title",
+            None,
+            None,
+        );
+        let markdown = "# Source\n\n[shared](shared.md)\n";
+        let source = repo.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc", "shared.md");
+        let pass = prepare_with_carry(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", markdown.as_bytes())),
+        );
+        assert!(
+            pass.files
+                .iter()
+                .all(|file| file.kind != FileKind::Reference),
+            "no fuzzy reference: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| file.kind == FileKind::Carried),
+            "falls through to carry: {:?}",
+            pass.files
+        );
+    }
+
+    #[test]
+    fn lib_pdf_matches_source_pdf() {
+        let temp = TempDir::new("rung4-lib-pdf");
+        git_init(&temp.path);
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(vault.join("lib/chat")).expect("lib");
+        fs::create_dir_all(vault.join("notes")).expect("notes");
+        git_init(&vault);
+        fs::write(vault.join("lib/chat/weekly.pdf"), b"%PDF-1.4\n")
+            .expect("pdf");
+        write_ref_note(
+            &vault,
+            "ref/chat/weekly.md",
+            "weekly",
+            "Weekly",
+            None,
+            Some("lib/chat/weekly.pdf"),
+        );
+        let markdown = "# Source\n\nSee [pdf](../lib/chat/weekly.pdf).\n";
+        let source = vault.join("notes/doc.md");
+        fs::write(&source, markdown).expect("source");
+        let pandoc = fake_pandoc(&temp, "pandoc", "../lib/chat/weekly.pdf");
+        let pass = prepare(
+            Some(pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Reference)
+            .expect("reference record");
+        assert_eq!(file.uri.as_deref(), Some("obsidian://bob-ref?id=weekly"));
+        assert_eq!(file.path.as_deref(), Some("lib/chat/weekly.pdf"));
     }
 
     #[test]

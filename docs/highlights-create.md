@@ -743,8 +743,9 @@ return pills. Known URI schemes (`http`, `https`, `mailto`, `tel`,
 `obsidian`) stay byte-exact. A path that canonicalizes to a file inside
 the vault and outside every dot directory becomes an `obsidian://open`
 URI (vault name from the configured vault, fragment encoded inside
-`file=`), so a click opens the original file. Everything else prints as
-plain text.
+`file=`), so a click opens the original file. An unambiguous match to an
+existing bob reference becomes an `obsidian://bob-ref` URI. Everything
+else prints as plain text.
 
 Eligibility:
 
@@ -753,7 +754,8 @@ Eligibility:
 | `#heading` or `#^block` | Keep; return pills pair it |
 | `http`/`https`/`mailto`/`tel`/`obsidian` | Keep byte-exact |
 | Other URI scheme (`ftp:`, bare `create.rs:12`) | Plain text. Warn for an explicit link; a pandoc autolink is silent |
-| Vault file outside a dot directory (including `lib/*.pdf`) | `obsidian://open` |
+| Vault file outside a dot directory | `obsidian://open` |
+| Unambiguous bob reference (source digest, origin/repo path, or unique id plus matching H1; `lib/*.pdf` whose `source_pdf` matches) | `obsidian://bob-ref?src=<hash12>&id=<id>`. `src` is omitted when the reference has no source store. Fragments are dropped |
 | Existing carriable file outside the vault but inside the source repository | Copy it into `_generated/ref-files/` and rewrite to `obsidian://open` |
 | Directory, missing file, encoded `%2F`/`%5C`, symlink escape, or path outside the source git repository | Plain text plus a `warning:` |
 | Vault image or SVG authored as `[label](file.png)` | Open the original file (`obsidian://open`) |
@@ -776,7 +778,13 @@ A path is resolved against the source file's directory after splitting
 off `?query` and `#fragment`. Percent-encoded separators (`%2F`, `%5C`),
 control characters, and symlink targets that leave the source git
 toplevel (or the source directory when there is no git toplevel) never
-match. There is no fuzzy match.
+match. There is no fuzzy match. A sibling report that is already a
+reference matches only when the file's SHA-256 equals a source store
+digest, the path equals a stored `source.origin` or `source.repo`
+(remote plus repo-relative path), or exactly one reference id equals the
+file stem and the file's first H1 equals that reference's title.
+
+A click on `obsidian://bob-ref` opens the reference PDF in Highlights.
 
 Frontmatter `bob-local-links: false` skips rewriting: every non-`#` and
 non-keep-scheme link prints as plain text, and the summary reads
@@ -795,12 +803,14 @@ than once. `--dry-run` prints the same `files:` plan without rendering.
 Every fresh bob-rendered PDF also passes a post-render link gate before
 the code catalog records pages: the gate reads the PDF's link annotations
 with lopdf, keeps `http`/`https`/`mailto`/`tel`, existing-vault
-`obsidian://open`, and named-destination `#` links, and strips anything
-that cannot open (scheme-less relative paths, missing destinations,
-`GoToR`, `Launch`, unknown schemes). Stripping keeps the text and its ink;
-the matching catalog entry is dropped so copy equals click, and each
-removed link prints `warning: removed a link that could not open: <uri>
-(p. N)`. In tests any gate finding fails instead of stripping.
+`obsidian://open`, resolvable `obsidian://bob-ref` (`src` names a store
+and a reference, or `id` resolves), and named-destination `#` links, and
+strips anything that cannot open (scheme-less relative paths, missing
+destinations, `GoToR`, `Launch`, unknown schemes). Stripping keeps the
+text and its ink; the matching catalog entry is dropped so copy equals
+click, and each removed link prints `warning: removed a link that could
+not open: <uri> (p. N)`. In tests any gate finding fails instead of
+stripping.
 
 The write-once `code.json` records an additive `files[]` array on the
 markdown route (absent means unrecorded; empty means checked and none)
