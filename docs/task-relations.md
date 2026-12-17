@@ -1655,13 +1655,13 @@ enforces. A reopened source stays open. Only a *new* explicit add or
 relabel can complete it again.
 
 **The source closes, always.** Closing labels are phrased from the
-task that closes: "S duplicate of T" cancels S; "S implemented by T"
-and "S verified by T" complete S.
+task that closes: "S duplicate of T" cancels S; "S implemented by T",
+"S verified by T", and "S extended by T" complete S.
 
 ### CP2 Config
 
-*Status: implemented; chezmoi enables `implemented by` and `verified by`,
-both with `dependents: move` ([MD2](#md2-config)).*
+*Status: implemented; chezmoi enables `implemented by`, `verified by`, and
+`extended by`, each with `dependents: move` ([MD2](#md2-config)).*
 
 The config lives in chezmoi `home/dot_config/bob/config.yml`. bob's
 built-in default is `[]`.
@@ -1671,16 +1671,23 @@ built-in default is `[]`.
 relations:
   # linked_from_lines: true   # write 🪢 LINKED FROM mirrors (default)
   cancel_labels:
-    - duplicate of
-    - superseded by
+    - label: duplicate of
+      dependents: move
+    - label: superseded by
+      dependents: move
     # - merged into
   # Committing a link with one of these labels also completes (marks Done) the task
   # the label is phrased from ("S implemented by T" completes S), exactly as
   # Ctrl+Enter or capture `!` would. Matched like cancel_labels. Empty completes
-  # nothing.
+  # nothing. A bare string frees dependents; only the `dependents: move`
+  # mappings below move them ([§23](#23-moving-dependents)).
   complete_labels:
-    - implemented by
-    - verified by
+    - label: implemented by
+      dependents: move
+    - label: verified by
+      dependents: move
+    - label: extended by
+      dependents: move
 ```
 
 - **Matching** uses `relation_label_key`. `Implemented  By:` matches;
@@ -1722,7 +1729,7 @@ relations:
 *Status: implemented in capture and nav.*
 
 The source is always the task the label is phrased from: "S
-implemented by T" completes S.
+implemented by T" completes S, and "S extended by T" completes S.
 
 | Gesture | Source S (completed) | Target T (unchanged) |
 | --- | --- | --- |
@@ -1730,8 +1737,15 @@ implemented by T" completes S.
 | Task Card `⇧L` → `⌃↵` | **picked task**, possibly in another note | task under the cursor |
 | Capture `@note+id ~t:id\|"implemented by"` | routed existing task | picked task |
 | Capture `New task ~~ref:id\|"implemented by"` | **picked existing task** | the new task |
+| Capture `E3 @work ~~work:e2\|"extended by"` | **picked existing task E2** | the new task E3 |
 | Capture `New task ~old:id\|"verified by"` | — refused `relation_completes_new_task` | — |
 | Counted `N Ctrl+Shift+L` / marked rows | each source | one target (second Return if ≥2 closes) |
+
+`~~` routes the existing task as the link source, so in
+`E3 @work ~~work:e2|"extended by"` the existing E2 is S and the newly
+minted E3 is T. Only an explicit add or relabel of S's link into a
+configured complete label completes S; the bare-string examples elsewhere
+free dependents, while the managed `dependents: move` mappings move them.
 
 ### CP4 What one commit writes
 
@@ -2905,7 +2919,7 @@ closed source as a frozen `🧱 **MOVED:**` line.
 
 *Status: implemented in bob, Mac Capture, and the Obsidian plugins;
 chezmoi enables `dependents: move` for `duplicate of`,
-`superseded by`, `implemented by`, and `verified by`.*
+`superseded by`, `implemented by`, `verified by`, and `extended by`.*
 
 ### MD1 The rule
 
@@ -2943,12 +2957,15 @@ back.
 ### MD2 Config
 
 *Status: implemented. Chezmoi enables `dependents: move` for
-`duplicate of`, `superseded by`, `implemented by`, and `verified by`.*
+`duplicate of`, `superseded by`, `implemented by`, `verified by`, and
+`extended by`.*
 
 The long-form grammar lives on the existing lists. [CL2](#cl2-config)
 and [CP2](#cp2-config) own matching, overlap, hide-is-not-disable,
 catalog overlay, and host-wide YAML. This subsection pins the
-moving-label sample and the `dependents` policy.
+moving-label sample and the `dependents` policy. Only an explicit add
+or relabel of S's link into one of these managed mappings moves
+dependents; bare-string entries free them.
 
 ```yaml
 relations:
@@ -2961,6 +2978,8 @@ relations:
     - label: implemented by
       dependents: move
     - label: verified by
+      dependents: move
+    - label: extended by
       dependents: move
   successor_labels: [starts after]
   merge_labels: [merged into]   # merges always move dependents

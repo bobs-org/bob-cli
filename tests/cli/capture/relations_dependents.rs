@@ -20,6 +20,7 @@ const CONFIG: &str = concat!(
     "  complete_labels:\n",
     "    - implemented by\n",
     "    - {label: verified by, dependents: move}\n",
+    "    - {label: extended by, dependents: move}\n",
 );
 
 fn setup(
@@ -2080,4 +2081,104 @@ fn present_fanout_task_block_is_deduplicated() {
     assert_eq!(count, 1, "one deduplicated moved_dependent block: {json}");
     let block = task_block_for(&json, "load-test").expect("moved D block");
     assert_eq!(block["roles"], serde_json::json!(["moved_dependent"]));
+}
+
+#[test]
+fn extended_by_reverse_new_target_moves_dependent_before_complete() {
+    let (_temp, vault, day, config) = setup("bob-cli-move-extended-by");
+    write_file(
+        &vault.join("work.md"),
+        concat!(
+            "- [x] #task Prerequisite [id:: e1] ^e1\n",
+            "- [ ] #task E2 work [id:: e2] ^e2\n",
+            "  - ⛓️ **DEPENDS ON:** [[#^e1]]\n",
+            "  - 🧱 **BLOCKS:** [[integration#^int]]\n",
+        ),
+    );
+    write_file(
+        &vault.join("integration.md"),
+        concat!(
+            "- [?] #task Integration [id:: int] [dependsOn:: e2] ^int\n",
+            "  - ⛓️ **DEPENDS ON:** [[work#^e2]]\n",
+        ),
+    );
+
+    let json = capture_json(
+        &vault,
+        &day,
+        &config,
+        "E3 @work ~~work:e2|\"extended by\"",
+    );
+    assert_eq!(
+        json["relation_completes"].as_array().unwrap().len(),
+        1,
+        "one complete: {json}"
+    );
+    let complete = &json["relation_completes"][0];
+    assert_eq!(complete["source"]["block_id"], "e2", "{complete}");
+    assert_eq!(
+        complete["labels"],
+        serde_json::json!(["extended by"]),
+        "{complete}"
+    );
+    let minted = json["minted_relation_block_ids"][0]["block_id"]
+        .as_str()
+        .expect("~~ mints E3 id")
+        .to_string();
+    assert_eq!(complete["target"]["block_id"], minted, "{complete}");
+
+    let deps = &complete["dependents"];
+    assert_eq!(deps["target_verdict"], "accepts", "{deps}");
+    assert_eq!(deps["moved"].as_array().unwrap().len(), 1, "{deps}");
+    assert_eq!(deps["moved"][0]["block_id"], "int", "{deps}");
+    assert_eq!(deps["moved"][0]["target"]["block_id"], minted, "{deps}");
+    assert_eq!(deps["stayed"].as_array().unwrap().len(), 0, "{deps}");
+
+    let unblocked = complete["task_complete"]["unblocked"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        unblocked.iter().all(|row| row["block_id"] != "int"),
+        "moved integration is absent from recovery: {complete}"
+    );
+
+    let work = read(&vault, "work.md");
+    assert!(
+        work.contains("- [x] #task E2 work"),
+        "E2 completes:\n{work}"
+    );
+    assert!(
+        work.contains("🪢 **LINKS:** extended by"),
+        "E2 links to E3:\n{work}"
+    );
+    assert!(
+        work.contains("⛓️ **DEPENDS ON:** [[#^e1]]"),
+        "E2 keeps its prerequisite:\n{work}"
+    );
+    assert!(
+        work.contains("🧱 **MOVED:**"),
+        "E2 records the move:\n{work}"
+    );
+    assert!(work.contains("- [ ] #task E3"), "E3 stays open:\n{work}");
+    assert!(
+        work.contains("🧱 **BLOCKS:** [[integration#^int]]"),
+        "E3 mirrors the moved dependent:\n{work}"
+    );
+
+    let integration = read(&vault, "integration.md");
+    assert!(
+        integration.contains("- [?] #task Integration"),
+        "integration stays Blocked:\n{integration}"
+    );
+    assert!(
+        integration.contains(&format!("[[work#^{minted}]]")),
+        "integration waits on E3:\n{integration}"
+    );
+    assert!(
+        !integration.contains("[unblocked::"),
+        "moved integration has no unblocked stamp:\n{integration}"
+    );
+
+    assert_reconcile_no_changes(&reconcile_dry(&vault, &day));
 }
