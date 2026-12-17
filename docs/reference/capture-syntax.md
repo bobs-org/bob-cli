@@ -75,6 +75,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`:id`](#project-colon-child) | Project-note child: name, Next, link |
 | [`^id`](#project-caret-child) | Project-note child: name only |
 | [`@route+block-id`](#plus-child) | Child bullet under a task |
+| [`@route+id %o:<tag>`](#plus-tag-existing) | Tag an existing task |
 | [`@route+id @route+id`](#plus-child-target-run) | Apply capture to a target run |
 | [`@a+x @b+y > @c` / `@a+x @b+y > @c+id` / `@a+x > @c+id#drawer` / `@a+x > @c#section`](#transfer) | Transfer or merge tasks with `>` |
 | [`T < @a+x @b+y`](#merge-in) | Merge into the new task |
@@ -1333,6 +1334,13 @@ under that task: `bob capture '@work+prep %c'`.
 
 Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-existing-tasks).
 
+### Tag an existing task {#plus-tag-existing}
+
+A marker-only `@route+id %o:<tag>` adds a catalog tag to an eligible open
+task. A bare `@route+id` still means Ensure Next.
+
+Contract: [Tags](../capture.md#tags).
+
 ### Target run {#plus-child-target-run}
 
 A `@route+id @route+id` run applies one capture to several tasks, in marker order.
@@ -1547,8 +1555,9 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
 ### `%o:<tag>` {#percent-tag}
 
-`%o:<tag>` writes a catalog tag onto its new task, in typed order. Bare `%o`
-and `%a` are retired.
+`%o:<tag>` writes a catalog tag onto a new task in typed order, or onto an
+eligible existing task with a marker-only `@route+id` target. Bare `%o` and
+`%a` are retired.
 
 ```bash
 bob capture 'Walk the dog %o:off'
@@ -1603,29 +1612,22 @@ Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
 Reserved task tags (clock `#off`, `#on`, `#offclock`, `#off-clock`,
 `#untracked`; agent `#agent`, `#agent_plan`, `#agent_research`) stay verbatim
-on new tasks at either item edge, never types or completion choices. Capture
-refuses them on an existing task; edit that line directly.
+on new tasks, never types or completion choices. Use `%o:<tag>` with a
+marker-only plus target to add a catalog tag to an existing task.
 
-An edge `#type` types a new task (`#fix Fix it`, `Fix it #fix`) or retypes its target.
-Slugs start with an ASCII letter and contain letters, digits, or hyphens;
-quote other names (`#"DEEP WORK"`). `# Heading text` is incomplete.
-Digits after `#`, `##…`, `#-…`, mid-line/glued hashes, `t:`, and escaped
-`\#fix` stay prose.
+An edge `#type` types or retypes its target. Slugs start with an ASCII letter
+and use letters, digits, or hyphens; quote other names (`#"DEEP WORK"`).
+`# Heading` is incomplete; `##…`, `#-…`, mid-line/glued hashes, `t:`, and
+escaped `\#fix` stay prose.
 
-Names must be configured in `types:` or, without that vocabulary, occur in
-Pomodoro history excluding inventory labels. Unknown names refuse with
-`type_not_configured`, including dry runs. A marker-only `@route+id #type`
-also ensures Next. Glued `#drawer` selects a drawer; named Pomodoro selectors
-remain valid.
+Names come from `types:` or Pomodoro history (excluding inventory labels).
+Unknown names refuse with `type_not_configured`, including dry runs.
+`@route+id #type` still ensures Next; `#drawer` and named Pomodoro selectors
+retain their meanings.
 
-Configured `capture.type_accelerators` claim letters in `#`, `=`, and `x=`
-menus; longer prefixes still work. `capture.type_leads` inserts editable title
-text at an empty new-task item start.
-
-Existing typed Pomodoros gain the task's missing type (`FIX + BUILD`).
-New named Pomodoros or `MEET` retype it; containers keep their names and
-task types, with a warning. Explicit retyping updates `[type::]` and relocates live links.
-Closed targets refuse.
+`capture.type_accelerators` claim letters in `#`, `=`, and `x=` menus;
+`capture.type_leads` adds editable title text at a new-task item start.
+Pomodoro type additions and retypes update `[type::]`; closed targets refuse.
 
 ```bash
 bob capture --no-clip 'Fix the parser #fix @sase'

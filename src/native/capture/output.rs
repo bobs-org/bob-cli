@@ -2,7 +2,7 @@
 use super::*;
 use std::borrow::Cow;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Placement {
     Created,
@@ -15,6 +15,7 @@ pub(crate) enum Placement {
     Updated,
     Completed,
     Queued,
+    #[default]
     Unchanged,
     Recorded,
 }
@@ -945,7 +946,7 @@ pub(super) struct ClipSiteJson {
     pub(super) clip: capture_clip::ClipOutput,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) snooze: Option<super::snooze::SnoozeJson>,
@@ -4791,6 +4792,23 @@ pub(super) fn print_human_item_success(
             &ordinal,
             &target_label,
         );
+        print_req_card(reqs.take(), result.dry_run, &styler);
+        print_consumed_links(result, &styler);
+        return;
+    }
+    if result.kind == "task_tag" {
+        let verb = if result.placement == Placement::Unchanged {
+            "already tagged"
+        } else if result.dry_run {
+            "would tag"
+        } else {
+            "tagged"
+        };
+        println!("{prefix} {verb}  {ordinal}{target_label}");
+        println!("  {}", result.text);
+        if !result.task_line.is_empty() {
+            println!("  {}", styler.dim(&result.task_line));
+        }
         print_req_card(reqs.take(), result.dry_run, &styler);
         print_consumed_links(result, &styler);
         return;

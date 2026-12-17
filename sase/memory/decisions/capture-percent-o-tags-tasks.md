@@ -9,8 +9,10 @@ summary:
   new tasks in typed order; the five reserved built-ins always parse, and bare `%o` and
   `%a` retire with rewrites (grammar 50)."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-15
+  superseded_by:
+    - decisions:capture-tags-existing-tasks
 ---
 
 **Applies to.** bob-cli capture and Bob Mac Capture (thin client; the Mac learns no tag
@@ -63,3 +65,5 @@ vocabulary appears.
 
 Supersedes in part [[decisions:capture-percent-o-writes-off]]: bare `%o` no longer
 writes `#off`; its new-task-only and existing-clock-tag clauses stand.
+
+Superseded in part by [[decisions:capture-tags-existing-tasks]]: the new-task-only restriction has a guarded explicit-plus-target exception.

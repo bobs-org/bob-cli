@@ -31,6 +31,14 @@ pub(crate) fn reject_shape(
     token: &str,
     tag: &TaskTagEntry,
 ) -> Option<String> {
+    // This kind is built only after the explicit plus-target and
+    // marker-only proof in `resolve_sub_bullet_kind`.
+    if matches!(
+        parsed.kind,
+        crate::native::capture_language::CaptureKind::TaskTag { .. }
+    ) {
+        return None;
+    }
     let shape = shape_of_kind(&parsed.kind, parsed.body.trim().is_empty());
     refuse_shape(shape, token, Some(tag))
 }
@@ -44,6 +52,9 @@ pub(crate) fn reject_editor_shape(
     token: &str,
     tag: Option<&TaskTagEntry>,
 ) -> Option<String> {
+    if existing_task_tag_item_eligible(item) {
+        return None;
+    }
     let Some(shape) = shape_of_editor(item.mode, item.body.trim().is_empty())
     else {
         return Some(
@@ -51,6 +62,77 @@ pub(crate) fn reject_editor_shape(
         );
     };
     refuse_shape(shape, token, tag)
+}
+
+/// The completion probe removes the tag under its cursor. That can leave a
+/// plain plus target looking like Ensure Next; accept it only when it is
+/// otherwise the exact marker-only shape used by `task_tag`.
+fn existing_task_tag_item_eligible(item: &EditorItemParse) -> bool {
+    use crate::native::capture_language::{EditorMode, SpanKind};
+
+    if item.mode == EditorMode::TaskTag {
+        return true;
+    }
+    if item.mode != EditorMode::TaskToggle
+        || item.route.is_none()
+        || item.block_id.is_none()
+        || !item.dependencies.is_empty()
+        || !item.blocked_tasks.is_empty()
+        || !item.relations.is_empty()
+        || item.spans.iter().any(|span| {
+            matches!(
+                span.kind,
+                SpanKind::TaskToggleExplicitToggle
+                    | SpanKind::Schedule
+                    | SpanKind::Priority
+                    | SpanKind::Snooze
+                    | SpanKind::Fresh
+                    | SpanKind::TaskType
+                    | SpanKind::Directive
+                    | SpanKind::PomodoroStart
+                    | SpanKind::PomodoroClose
+                    | SpanKind::Drawer
+            )
+        })
+    {
+        return false;
+    }
+    let plus_target = item.local_destination_markers.iter().any(|marker| {
+        marker.text.contains('+')
+            && !marker.text.contains('!')
+            && marker.section.is_none()
+            && marker.block_id.as_deref() == item.block_id.as_deref()
+    });
+    existing_target_tag_eligible(
+        item.route.is_some(),
+        item.block_id.is_some(),
+        plus_target,
+        item.body.trim().is_empty(),
+        item.sub_bullets.is_empty(),
+        false,
+    )
+}
+
+/// Shared structural proof used by strict parsing and the editor's
+/// token-removed completion probe.
+pub(crate) fn existing_target_tag_eligible(
+    resolved_route: bool,
+    resolved_block_id: bool,
+    explicit_plus: bool,
+    empty_parent: bool,
+    empty_children: bool,
+    has_other_directives: bool,
+) -> bool {
+    resolved_route
+        && resolved_block_id
+        && explicit_plus
+        && empty_parent
+        && empty_children
+        && !has_other_directives
+}
+
+pub(crate) fn existing_task_tag_mix_error() -> String {
+    "`%o:<tag>` on an existing task is tag-only: keep it on a marker-only `@route+id` line; put other work in a separate capture item".to_string()
 }
 
 /// Existing-task refusal copy: a task-tag directive creates, never edits.

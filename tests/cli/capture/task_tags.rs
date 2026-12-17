@@ -51,6 +51,24 @@ fn capture(fixture: &Fixture, draft: &str, dry_run: bool) -> Output {
         .expect("run capture")
 }
 
+fn capture_human(fixture: &Fixture, draft: &str, dry_run: bool) -> Output {
+    let mut command = bob_command();
+    command.arg("capture").arg("-b").arg(&fixture.vault);
+    if dry_run {
+        command.arg("--dry-run");
+    }
+    command
+        .arg("--")
+        .arg(draft)
+        .env("BOB_NOW", NOW)
+        .env("BOB_CONFIG_FILE", &fixture.config)
+        .env("HOSTNAME", "apollo")
+        .env("NO_COLOR", "1")
+        .env_remove("BOB_TEST_AGENT_NAME")
+        .output()
+        .expect("run human capture")
+}
+
 fn json(output: &Output) -> Value {
     serde_json::from_str(stdout(output).trim()).expect("capture JSON")
 }
@@ -158,6 +176,202 @@ fn task_tags_keep_grammar_49_bytes_and_write_in_typed_order() {
         assert_eq!(dry["task_line"], line(tags), "{draft}: {dry}");
         assert_eq!(dry["text"], text, "{draft}: {dry}");
     }
+}
+
+#[test]
+fn existing_task_tag_edit_is_atomic_tag_only_and_needs_no_day_file() {
+    let fixture = fixture("bob-cli-existing-task-tag-edit");
+    let target = fixture.vault.join("cash.md");
+    let original = concat!(
+        "- [/] #task Migrate keymap [fresh:: 2026-12-16] ",
+        "[created_at:: 2026-12-16T12:26] [created::2026-12-16] ",
+        "[id:: bob__ctrl-shift-p-to-space] ^ctrl-shift-p-to-space\n"
+    );
+    fs::write(&target, original).expect("write existing target");
+    let day = fixture.vault.join("2026/20261130.md");
+    fs::remove_file(&day).expect("remove day file");
+    let draft = "@cash+ctrl-shift-p-to-space %o:agent_plan";
+
+    let parsed = parse(draft);
+    assert_eq!(parsed["mode"], "task_tag", "{parsed}");
+    assert_eq!(
+        parsed["spans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|span| span["kind"].as_str())
+            .filter(|kind| kind.starts_with("task_tag"))
+            .collect::<Vec<_>>(),
+        ["task_tag_sigil", "task_tag"]
+    );
+
+    let dry = capture(&fixture, draft, true);
+    assert_success(&dry);
+    let dry_json = json(&dry);
+    assert_eq!(dry_json["kind"], "task_tag");
+    assert_eq!(dry_json["block_id"], "ctrl-shift-p-to-space");
+    assert_eq!(dry_json["previous_task_line"], original.trim_end());
+    assert_eq!(
+        dry_json["task_line"],
+        concat!(
+            "- [/] #task Migrate keymap [fresh:: 2026-12-16] ",
+            "[created_at:: 2026-12-16T12:26] #agent_plan ",
+            "[created::2026-12-16] [id:: bob__ctrl-shift-p-to-space] ",
+            "^ctrl-shift-p-to-space"
+        )
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), original);
+    assert!(!day.exists(), "tag edit must not create a day file");
+
+    let committed = capture(&fixture, draft, false);
+    assert_success(&committed);
+    let committed_json = json(&committed);
+    assert_eq!(committed_json["task_line"], dry_json["task_line"]);
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        format!("{}\n", dry_json["task_line"].as_str().unwrap())
+    );
+    assert!(!day.exists(), "tag edit must not create a day file");
+    assert!(
+        committed_json.get("toggle_direction").is_none(),
+        "{committed_json}"
+    );
+    assert!(
+        committed_json.get("block_link").is_none(),
+        "{committed_json}"
+    );
+    assert!(!committed_json["task_blocks"].as_array().unwrap().is_empty());
+
+    // A repeated submission is an honest no-op and keeps the same task line.
+    let repeated = capture(&fixture, draft, false);
+    assert_success(&repeated);
+    let repeated_json = json(&repeated);
+    assert_eq!(repeated_json["placement"], "unchanged");
+    assert_eq!(repeated_json["task_line"], committed_json["task_line"]);
+
+    let human = capture_human(&fixture, draft, true);
+    assert_success(&human);
+    let human = stdout(&human);
+    assert!(human.contains("already tagged"), "{human}");
+    assert!(human.contains("#agent_plan"), "{human}");
+    assert!(!human.contains("Ensure Next"), "{human}");
+    assert!(!human.contains("Pomodoro"), "{human}");
+
+    let hide = capture(&fixture, "@cash+ctrl-shift-p-to-space %o:hide", true);
+    assert_success(&hide);
+    assert!(json(&hide)["warnings"].as_array().unwrap().iter().any(
+        |warning| warning.as_str().is_some_and(|text| {
+            text.contains("#hide") && text.contains("skips daily lane review")
+        })
+    ));
+}
+
+#[test]
+fn existing_task_tag_accepts_reversed_order_and_trailing_space_on_ready() {
+    let fixture = fixture("bob-cli-existing-task-tag-ready-reversed");
+    let target = fixture.vault.join("cash.md");
+    let original = "- [ ] #task Ready task ^ready\n";
+    fs::write(&target, original).expect("write Ready target");
+    let day = fixture.vault.join("2026/20261130.md");
+    fs::remove_file(&day).expect("remove day file");
+    let draft = "%o:agent_plan @cash+ready  \t";
+
+    let parsed = parse(draft);
+    assert_eq!(parsed["mode"], "task_tag", "{parsed}");
+    let dry = capture(&fixture, draft, true);
+    assert_success(&dry);
+    let dry_json = json(&dry);
+    assert_eq!(dry_json["kind"], "task_tag");
+    assert_eq!(
+        dry_json["task_line"],
+        "- [ ] #task Ready task #agent_plan ^ready"
+    );
+    assert_eq!(fs::read_to_string(&target).unwrap(), original);
+
+    let committed = capture(&fixture, draft, false);
+    assert_success(&committed);
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "- [ ] #task Ready task #agent_plan ^ready\n"
+    );
+    assert!(!day.exists());
+}
+
+#[test]
+fn existing_task_tag_writer_preserves_crlf() {
+    let fixture = fixture("bob-cli-existing-task-tag-crlf");
+    let target = fixture.vault.join("cash.md");
+    fs::write(&target, b"- [ ] #task Ready task ^ready\r\n")
+        .expect("write CRLF target");
+    let dry = capture(&fixture, "@cash+ready %o:agent", true);
+    assert_success(&dry);
+    assert_eq!(
+        json(&dry)["task_line"],
+        "- [ ] #task Ready task #agent ^ready"
+    );
+    let committed = capture(&fixture, "@cash+ready %o:agent", false);
+    assert_success(&committed);
+    assert_eq!(
+        fs::read(&target).unwrap(),
+        b"- [ ] #task Ready task #agent ^ready\r\n"
+    );
+}
+
+#[test]
+fn existing_task_tag_refuses_project_owned_hide() {
+    let fixture = fixture("bob-cli-existing-task-tag-project-hide");
+    let target = fixture.vault.join("project.md");
+    fs::write(
+        &target,
+        concat!(
+            "---\n",
+            "type: [[project]]\n",
+            "status: wip\n",
+            "---\n",
+            "- [ ] #task #prj Project outcome [id:: project__prj] ^prj\n",
+        ),
+    )
+    .expect("write project note");
+
+    let output = capture(&fixture, "@project+prj %o:hide", true);
+    assert!(!output.status.success(), "{}", format_output(&output));
+    let value = json(&output);
+    assert_eq!(value["code"], "tag_owned_by_project_sync", "{value}");
+    assert!(value["error"].as_str().unwrap().contains("owns `#hide`"));
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        concat!(
+            "---\n",
+            "type: [[project]]\n",
+            "status: wip\n",
+            "---\n",
+            "- [ ] #task #prj Project outcome [id:: project__prj] ^prj\n",
+        )
+    );
+}
+
+#[test]
+fn existing_task_tag_edit_refuses_group_replacement_and_closed_tasks() {
+    let fixture = fixture("bob-cli-existing-task-tag-conflicts");
+    let target = fixture.vault.join("cash.md");
+    fs::write(&target, "- [ ] #task Existing #agent ^bench\n")
+        .expect("write open target");
+    let conflict = capture(&fixture, "@cash+bench %o:agent_plan", true);
+    assert!(!conflict.status.success(), "{}", format_output(&conflict));
+    let conflict_json = json(&conflict);
+    assert_eq!(conflict_json["code"], "tag_conflict");
+    let message = conflict_json["error"].as_str().unwrap();
+    assert!(message.contains("#agent_plan"), "{message}");
+    assert!(message.contains("#agent"), "{message}");
+    assert!(message.contains("@cash+bench"), "{message}");
+    assert!(message.contains("Task Card Tags"), "{message}");
+
+    fs::write(&target, "- [x] #task Closed ^bench\n")
+        .expect("write closed target");
+    let output = capture(&fixture, "@cash+bench %o:hide", true);
+    assert!(!output.status.success(), "{}", format_output(&output));
+    let value = json(&output);
+    assert_eq!(value["code"], "task_tag_closed");
 }
 
 #[test]
@@ -391,7 +605,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 50,
+            "grammar": 51,
             "input": "Fix it %o:agent %o:OFF %o:on",
             "body": "Fix it",
             "mode": "task",
@@ -553,7 +767,7 @@ fn capture_parse_snapshots_every_token_table_row() {
     for (token, mode, spans, diagnostics) in rows {
         let draft = format!("Fix it {token}");
         let value = parse(&draft);
-        assert_eq!(value["grammar"], 50, "{draft}");
+        assert_eq!(value["grammar"], 51, "{draft}");
         assert_eq!(value["body"], "Fix it", "{draft}");
         assert_eq!(value["mode"], mode, "{draft}: {value}");
         assert_eq!(value["spans"], spans, "{draft}: {value}");
@@ -861,7 +1075,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 50,
+            "grammar": 51,
             "input": "Review %o:agent #off",
             "body": "Review %o:agent #off",
             "mode": "task",

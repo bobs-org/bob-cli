@@ -299,7 +299,7 @@ fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
 #[test]
 fn percent_o_agent_grammar_spans_rewrites_and_menu() {
     let value = parse_json("Fix the build %o:agent");
-    assert_eq!(value["grammar"], 50);
+    assert_eq!(value["grammar"], 51);
     assert_eq!(
         value["spans"],
         serde_json::json!([
@@ -386,6 +386,7 @@ fn agents_cannot_request_agents_through_capture() {
         "Fix the build #agent",
         "Fix the build %o:agent",
         "Plan the move %o:agent_plan",
+        "@cash+bench %o:agent",
         "Plan the move #agent_plan",
         "@work\n- first\n- second #agent_research",
     ] {
@@ -412,6 +413,11 @@ fn agents_cannot_request_agents_through_capture() {
             .map(|text| !text.contains("#agent"))
             .unwrap_or(true),
         "refused capture wrote the vault"
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("cash.md")).unwrap(),
+        "# Tasks\n- [ ] #task Bench ^bench\n",
+        "refused existing-task tag changed its note"
     );
 
     // Agents still capture untagged tasks, and Bryan still captures tags.

@@ -3952,6 +3952,13 @@ fn parse_capture_item_masked<'a>(
         route_for_multi_note.as_deref(),
         options.task_tag_catalog(),
     )?;
+    if matches!(kind, CaptureKind::TaskTag { .. })
+        && item_dependencies.has_entries()
+    {
+        return Err(
+            super::super::task_tag_policy::existing_task_tag_mix_error(),
+        );
+    }
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
             return Err(pomodoro_note_schedule_conflict_error());
@@ -4357,6 +4364,11 @@ pub(super) fn resolve_sub_bullet_kind(
         )
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {
+        if !task_tags.is_empty() {
+            return Err(
+                super::super::task_tag_policy::existing_task_tag_mix_error(),
+            );
+        }
         if parent_body_is_empty && sub_bullets_is_empty && no_other_item_markers
         {
             return Ok(kind);
@@ -4366,6 +4378,40 @@ pub(super) fn resolve_sub_bullet_kind(
     let CaptureKind::SubBullet { target, section } = kind else {
         return Ok(kind);
     };
+    // `%o:<tag>` has a narrow existing-task exception. It remains a
+    // distinct kind so the planner can edit only the task line and cannot
+    // fall through to the Ensure-Next path.
+    if !task_tags.is_empty()
+        && let SubBulletTarget::BlockId(block_id) = &target
+    {
+        let eligible =
+            super::super::task_tag_policy::existing_target_tag_eligible(
+                route.is_some(),
+                true,
+                true,
+                parent_body_is_empty,
+                sub_bullets_is_empty,
+                scheduled_offset.is_some()
+                    || priority_level.is_some()
+                    || clip_present
+                    || fresh_present
+                    || section.is_some(),
+            );
+        if eligible {
+            return Ok(CaptureKind::TaskTag {
+                block_id: block_id.clone(),
+            });
+        }
+        // Keep the pre-existing existing-task shape refusal for authored
+        // note text and children. The tag-only diagnostic is for marker-only
+        // forms that mix `%o` with another task operation.
+        if parent_body_is_empty && sub_bullets_is_empty {
+            return Err(
+                super::super::task_tag_policy::existing_task_tag_mix_error(),
+            );
+        }
+        return Ok(CaptureKind::SubBullet { target, section });
+    }
     // Clipboard notes: a note-less `@route+id` (or `@route+id#drawer`)
     // whose only extra is `%c` files the clipboard as notes directly
     // under that task. Item-wide single-note markers still refuse with

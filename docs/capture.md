@@ -99,7 +99,7 @@ note (see [Lists](#lists-several-tasks-or-notes-at-once) and
 `@route#section` remains an empty section list. Each item is planned before
 anything is written, and any failure rolls the whole batch back.
 
-**`@` says where. `#` names a place or a task type. `%` says how: item directives shape the whole item, task directives (`%f`, `%s`, `%z`, `%p`, `%o:<tag>`) configure the task their own physical line writes.**
+**`@` says where. `#` names a place or a task type. `%` says how: item directives shape the whole item, task directives (`%f`, `%s`, `%z`, `%p`, `%o:<tag>`) configure the task their own physical line writes. `%o:<tag>` also has a tag-only form for an explicit `@route+id` target.**
 
 | Marker | Meaning |
 | --- | --- |
@@ -847,9 +847,8 @@ The clock tags `#off`, `#on`, `#offclock`, `#off-clock`, and `#untracked`
 stay as typed at either item edge and are written onto a newly captured task.
 They are not task types, even if a matching type exists in configuration or
 history. `%o:off` writes the same `#off` without typing it (see
-[Tags](#tags)); new tasks only — on an existing task, press `g` on its Task
-Card to open Tags, or edit the line. Capture cannot add a clock tag to an
-existing task; use that Task Card action or edit the task line. The same
+[Tags](#tags)); for an existing task, use `%o:<tag>` on a marker-only
+`@route+id` line or press `g` on its Task Card to open Tags. The same
 spellings are reserved in `types:` and rejected by
 `bob types rename` and `bob types split`.
 
@@ -858,10 +857,11 @@ reserved the same way. Only these exact spellings are reserved: `#agents` or
 `#agent-x` is still an ordinary type marker, and unique-prefix expansion and
 one-letter accelerators for other `a…` types keep working. Typed at either
 item edge, a family tag stays in the new task's text and is never a type. An
-item that names an existing task (`^block`, `@route+block`) refuses with
-`agent_tag_on_existing_task`; press `g` on its Task Card or edit the line to
-add the tag. `%o:agent`
-writes the same `#agent` without typing it, on new tasks only. When the agent
+item that names an existing task (`^block`, `@route+block`) still refuses a
+typed edge tag with `agent_tag_on_existing_task`; use `%o:agent` on a
+marker-only `@route+id` line or press `g` on its Task Card to add the tag.
+`%o:agent` writes the same `#agent` on new tasks and eligible open existing
+tasks. When the agent
 signature resolves (`agent.name_env`; see [Agent-signed
 notes](records.md#agent-signed-notes)), every Bob writer refuses a write that
 would add a family tag the file did not already have, or reopen a closed task
@@ -961,13 +961,26 @@ warning. A MEET type destination changes a different effective type to MEET.
 
 `%o:<tag>` tags the new task its line creates. Like every task directive, it
 sits at either edge of its physical line, and Bob writes the tag after the
-task text, byte-identical to typing that tag there:
+task text, byte-identical to typing that tag there. It can also tag an open
+existing task without changing its status or any other task data. Use an
+explicit, marker-only plus target:
 
 ```bash
 bob capture 'Walk the dog %o:off'
 bob capture '%o:hide Renew the passport @home'
 bob capture 'Triage the inbox rules @work %o:agent'
+bob capture '@bob+ctrl-shift-p-to-space %o:agent_plan'
 ```
+
+The existing-task form is tag-only: it does not ensure Next, create a Task
+Link, start a Pomodoro, or touch the daily ledger. A bare `@route+id` keeps
+its Ensure Next meaning. Existing targets must resolve to one open task;
+closed or ambiguous targets refuse. Task text, child bullets, drawers,
+relationship gestures, toggles, retypes, and other task directives are not
+allowed on the same item. Adding a different existing member of the same
+agent or clock group refuses with `tag_conflict`; use Task Card Tags to swap
+members. A tag already present is an idempotent success. Capture still
+honors protected markup and project ownership of `#hide`.
 
 The name must be in the task-tag catalog. With no `capture.tags` key, Bob
 uses its built-in catalog, in menu order:
@@ -1003,7 +1016,7 @@ tag, the editor expands it (`\o;p` becomes `%o:agent_plan`; see
 [Tag expansion](#tag-expansion)). When the typed name is already a
 complete tag, nothing is selected, so Return submits. Tags capture would
 refuse stay in the menu, greyed with the reason: a child line or an item
-that writes no new task, a tag the line already has (typed as `#tag` or
+that writes no task except the marker-only explicit plus-target form, a tag the line already has (typed as `#tag` or
 through another `%o:`), a second tag from the same group (`#on` while
 `%o:off` is on the line), or an agent tag while an agent signs the
 capture. The menu reads only the catalog, never the vault.
@@ -8857,8 +8870,8 @@ leading indent unit.
 
 See [Clipboard](#clipboard).
 
-Every sub-bullet batch also reports its parent tasks once, in final state,
-in the batch-level `task_blocks` array; see
+Sub-bullet batches and existing-task tag edits report affected tasks once, in
+final state, in the batch-level `task_blocks` array; see
 [Task blocks](#task-blocks).
 
 #### Moving and merging tasks with `>`
@@ -8957,7 +8970,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 50. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 51. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,
@@ -9558,7 +9571,7 @@ on `--dry-run` and when saving is off. Human output appends `· saved`
 origin that was removed) or `· not saved` to the template summary line. `-E, --expand` prints the expanded draft in human
 mode; with `-f json` it returns `expanded` and the same `template` summary. On
 drafts without `%t` it returns the original text. The
-`kind` field is `"task"`, `"bullet"`, `"pomodoro_task"`,
+`kind` field is `"task"`, `"bullet"`, `"pomodoro_task"`, `"task_tag"`,
 `"pomodoro_note"`, `"sub_bullet"`, `"task_toggle"`, `"project_note"`,
 `"pomodoro_adjust"`, `"pomodoro_shift"`, `"pomodoro_start"`,
 `"pomodoro_close"`, `"pomodoro_link"`, `"note_pull"`, `"task_dependency"`, `"task_complete"`, `"task_move"`, `"task_merge"`, `"record_note"`, `"record_update"`, or `"ref"`, and
@@ -9569,6 +9582,10 @@ post-image line. For a single-note existing-task capture, `text` remains the
 authored body and `task_line` carries the stamped rendering; note-less
 multi-note captures keep their empty `task_line` and put rendered rows in
 `notes[].task_line`. See the [task-note stamp contract](#task-note-stamps).
+A `task_tag` result reports `block_id`, `previous_task_line`, and the final
+`task_line`, with `placement: "updated"` or `"unchanged"`. Its final task
+block carries role `tag_edited`; the result has no toggle direction or
+ledger action.
 A record create or update also adds batch-level `note_files` (omitted
 when empty); see [Record notes](#record-notes). On JSON-mode failures, stdout is still a
 single object with `ok: false` and an `error` string. Template framing and

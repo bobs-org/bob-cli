@@ -147,6 +147,32 @@ fn configured_personal_tags_write_byte_identical_trailing_tags() {
 }
 
 #[test]
+fn configured_personal_tag_edits_an_existing_plus_target() {
+    let fixture = fixture("bob-cli-task-tag-config-existing", PERSONAL);
+    let target = fixture.vault.join("cash.md");
+    fs::write(&target, "- [ ] #task Existing ^existing\n")
+        .expect("write existing target");
+
+    let menu = complete(&fixture, "@cash+existing %o:w");
+    assert_eq!(menu["context"], "task_tag", "{menu}");
+    assert_eq!(menu["candidates"][0]["tag"], "#waiting", "{menu}");
+    assert!(menu["candidates"][0].get("disabled_reason").is_none());
+
+    let output = capture(&fixture, "@cash+existing %o:WAITING", false);
+    assert_success(&output);
+    let result = json(&output);
+    assert_eq!(result["kind"], "task_tag");
+    assert_eq!(
+        result["task_line"],
+        "- [ ] #task Existing #waiting ^existing"
+    );
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "- [ ] #task Existing #waiting ^existing\n"
+    );
+}
+
+#[test]
 fn unlisted_builtins_still_parse_and_unlisted_seeds_drop_out() {
     let fixture = fixture(
         "bob-cli-task-tag-config-unlisted",

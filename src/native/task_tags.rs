@@ -15,7 +15,8 @@
 //! [`TaskTagCatalog::builtin_ref`].
 //!
 //! Grammar 50 writes any catalog tag through one capture directive,
-//! `%o:<tag>`; the capture language owns that spelling, and
+//! `%o:<tag>`; grammar 51 also admits a guarded tag-only edit of an open
+//! explicit plus target. The capture language owns that spelling, and
 //! `task_tag_policy` owns the resolver's refusals.
 
 use std::sync::LazyLock;

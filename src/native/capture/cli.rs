@@ -147,16 +147,22 @@ on the same line. A new-task `@route:id` or list ` :id` is written as \
 link refuse.\n\n\
 Append a `%o:<tag>` directive at either edge of any physical line to tag \
 the new task it creates with a tag from the task-tag catalog, byte-identical \
-to typing that tag at the end of the task text. The built-in catalog is \
+to typing that tag at the end of the task text. A marker-only `@route+id \
+%o:<tag>` instead adds the tag to that open existing task without changing \
+its status, dates, prerequisites, children, or ledger. The built-in catalog is \
 `#agent`, `#agent_plan`, `#agent_research`, `#off`, `#on`, and `#hide`; the \
 name matches ignoring case and Bob writes the catalog spelling (`%o:AGENT` \
 writes `#agent`). Tags land after the task text (trailing whitespace \
 trimmed), in the order typed, and before `[created::]`, priority, \
 `[scheduled::]`, the fresh stamp, and the block ID. Several distinct tags \
-compose (`%o:off %o:agent` writes `#off #agent`). `%o:<tag>` is new-task \
-only: it refuses on items that edit an existing task, write no task, or \
-create a project (set `offclock: true` in the new project note to default \
-its tasks off-clock). It refuses a tag repeated on its line and a second tag \
+compose (`%o:off %o:agent` writes `#off #agent`). Existing-task tagging \
+requires one explicit `@route+id` target, no task text, child lines, or other \
+operations; bare `@route+id` still means Ensure Next. Closed, missing, \
+ambiguous, or project-owned targets refuse. Other forms that edit an existing \
+task, write no task, or create a project refuse (set `offclock: true` in the \
+new project note to default its tasks off-clock). A different existing agent \
+or clock tag refuses with `tag_conflict`; use Task Card Tags to swap it. It \
+refuses a tag repeated on its line and a second tag \
 from the same group: one clock tag (`#off` or `#on`, including a typed \
 `#on`, `#offclock`, `#off-clock`, or `#untracked`) and one agent mode \
 (`#agent`, `#agent_plan`, or `#agent_research`) per task (`tag_conflict`). \

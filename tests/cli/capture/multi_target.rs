@@ -38,6 +38,31 @@ fn capture_output(
     command.output().expect("run bob capture")
 }
 
+fn capture_dry_run_json(
+    vault: &Path,
+    day: &Path,
+    draft: &str,
+    extra_env: &[(&str, &Path)],
+) -> Output {
+    let mut command = bob_command();
+    command
+        .arg("capture")
+        .arg("-b")
+        .arg(vault)
+        .arg("--dry-run")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(draft)
+        .env("BOB_DAY_FILE", day)
+        .env("BOB_NOW", NOW)
+        .env("NO_COLOR", "1");
+    for (key, value) in extra_env {
+        command.env(key, value);
+    }
+    command.output().expect("run dry-run capture")
+}
+
 fn capture_json(vault: &Path, day: &Path, draft: &str) -> serde_json::Value {
     let output = capture_output(vault, day, draft, true, &[]);
     assert_success(&output);
@@ -212,6 +237,133 @@ fn case_distinct_block_ids_are_distinct_fanout_targets() {
             "\t- *2026-07-31 10:11* — Shared note\n",
         )
     );
+}
+
+#[test]
+fn task_tag_target_runs_edit_each_task_and_roll_back_later_conflicts() {
+    let (_temp, vault, day) = setup("bob-cli-capture-multi-target-task-tags");
+    write_relation_settings(&vault);
+    let note = vault.join("cash.md");
+    let original = concat!(
+        "- [ ] #task Parent ^parent\n",
+        "- [ ] #task Child #agent ^child\n",
+    );
+    write_file(&note, original);
+    let day_contents = concat!(
+        "## Pomodoros\n",
+        "- [ ] (**0900-0930**) — WORK\n",
+        "  - [[cash#^parent]]\n",
+        "  - [[cash#^child]]\n",
+    );
+    write_file(&day, day_contents);
+    let config = vault.join("capture-config.yml");
+    write_priority_config(&config);
+    let env = [("BOB_CONFIG_FILE", config.as_path())];
+
+    // The first target would be edited before the second target's group
+    // conflict is discovered; the batch must leave both files untouched.
+    let failed = capture_output(
+        &vault,
+        &day,
+        "@cash+parent %o:hide\n\n@cash+child %o:agent_plan",
+        true,
+        &env,
+    );
+    assert!(!failed.status.success(), "{}", format_output(&failed));
+    let error: serde_json::Value =
+        serde_json::from_str(stdout(&failed).trim()).expect("error JSON");
+    assert_eq!(error["code"], "tag_conflict", "{error}");
+    assert!(
+        error["error"].as_str().unwrap().contains("@cash+child"),
+        "{error}"
+    );
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
+    assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);
+
+    let duplicate = capture_output(
+        &vault,
+        &day,
+        "@cash+parent @cash+parent %o:hide",
+        false,
+        &env,
+    );
+    assert!(!duplicate.status.success(), "{}", format_output(&duplicate));
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
+    assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);
+
+    // A valid target run applies the same tag to each task and preserves
+    // the existing ledger links byte-for-byte.
+    let json = capture_json(&vault, &day, "@cash+parent @cash+child %o:hide");
+    assert_eq!(json["kind"], "task_tag", "{json}");
+    assert_eq!(json["fanout"]["count"], 2, "{json}");
+    assert_eq!(json["captures"].as_array().unwrap().len(), 2, "{json}");
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        concat!(
+            "- [ ] #task Parent #hide ^parent\n",
+            "- [ ] #task Child #agent #hide ^child\n",
+        )
+    );
+    assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);
+}
+
+#[test]
+fn existing_blocked_task_tag_keeps_prerequisites_and_linked_ledger() {
+    let (_temp, vault, day) =
+        setup("bob-cli-capture-existing-blocked-task-tag");
+    write_relation_settings(&vault);
+    let note = vault.join("cash.md");
+    let original = concat!(
+        "- [ ] #task Prerequisite [id:: cash__pre] ^pre\n",
+        "- [?] #task Blocked task [dependsOn:: cash__pre] ",
+        "[id:: cash__blocked] ^blocked\n",
+    );
+    write_file(&note, original);
+    let day_contents = concat!(
+        "## Pomodoros\n",
+        "- [ ] (**0900-0930**) — WORK\n",
+        "  - [[cash#^blocked]]\n",
+    );
+    write_file(&day, day_contents);
+    let config = vault.join("capture-config.yml");
+    write_priority_config(&config);
+    let env = [("BOB_CONFIG_FILE", config.as_path())];
+
+    let output =
+        capture_dry_run_json(&vault, &day, "@cash+blocked %o:off", &env);
+    assert_success(&output);
+    let dry: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("dry-run JSON");
+    assert_eq!(dry["kind"], "task_tag", "{dry}");
+    assert!(dry["task_line"].as_str().unwrap().contains("[?]"), "{dry}");
+    assert!(
+        dry["task_line"]
+            .as_str()
+            .unwrap()
+            .contains("[dependsOn:: cash__pre]"),
+        "{dry}"
+    );
+    assert_eq!(fs::read_to_string(&note).unwrap(), original);
+    assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);
+
+    let committed =
+        capture_output(&vault, &day, "@cash+blocked %o:off", true, &env);
+    assert_success(&committed);
+    let committed: serde_json::Value =
+        serde_json::from_str(stdout(&committed).trim()).expect("capture JSON");
+    assert_eq!(
+        committed["task_line"],
+        "- [?] #task Blocked task #off [dependsOn:: cash__pre] [id:: cash__blocked] ^blocked"
+    );
+    assert_eq!(
+        fs::read_to_string(&note).unwrap(),
+        concat!(
+            "- [ ] #task Prerequisite [id:: cash__pre] ^pre\n",
+            "- [?] #task Blocked task #off [dependsOn:: cash__pre] ",
+            "[id:: cash__blocked] ^blocked\n",
+        )
+    );
+    assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);
 }
 
 #[test]

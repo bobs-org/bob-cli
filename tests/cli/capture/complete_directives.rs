@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 50);
+    assert_eq!(json["grammar"], 51);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -368,7 +368,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
         "`%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one"
     );
 
-    // Existing-task items refuse every tag with the shape copy.
+    // The colon link retains its existing behavior and refuses every tag.
     let raw = "@jobs:later %o:";
     let json = complete_json(&vault, &config, raw, raw.len());
     let rows = json["candidates"].as_array().expect("rows");
@@ -379,6 +379,38 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
             |reason| reason.contains("this item edits an existing task")
         )));
     assert_eq!(json["initial_selection"], "none", "{json}");
+
+    // Only an explicit plus target gets the tag-only exception. The menus
+    // use the draft shape and catalog; they do not inspect the stored line.
+    let raw = "@jobs+later %";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(json["context"], "directive", "{json}");
+    let row = json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["token"] == "%o")
+        .unwrap();
+    assert!(row.get("disabled_reason").is_none(), "{row}");
+    assert_eq!(row["replacement"], "%o:");
+
+    for (raw, expected_name) in [
+        ("@jobs+later %o:", "agent"),
+        ("@jobs+later %o:agent_p", "agent_plan"),
+    ] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert_eq!(json["context"], "task_tag", "{raw}: {json}");
+        let candidate = json["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == expected_name)
+            .unwrap_or_else(|| panic!("missing {expected_name}: {json}"));
+        assert!(candidate.get("disabled_reason").is_none(), "{candidate}");
+        if raw.ends_with("%o:agent_p") {
+            assert_eq!(candidate["replacement"], "%o:agent_plan");
+        }
+    }
 
     // Malformed spellings keep the directive menu's teaching row.
     let raw = "Walk the dog %oagent";
@@ -473,6 +505,23 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
         assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
     }
     assert!(signed("Walk the dog %o:h").get("auto_apply").is_some());
+    let existing = signed("@jobs+later %o:");
+    assert_eq!(existing["context"], "task_tag", "{existing}");
+    let existing_rows = existing["candidates"].as_array().unwrap();
+    assert!(
+        existing_rows[..3].iter().all(|row| row["disabled_reason"]
+            .as_str()
+            .is_some_and(|reason| {
+                reason.contains("agents cannot request agents")
+            })),
+        "{existing}"
+    );
+    assert!(
+        existing_rows[3..]
+            .iter()
+            .all(|row| row.get("disabled_reason").is_none()),
+        "{existing}"
+    );
     // Without a signer the same rows are enabled.
     let unsigned = complete_json(&vault, &config, raw, raw.len());
     assert!(unsigned["candidates"]

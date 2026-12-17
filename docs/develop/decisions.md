@@ -1203,7 +1203,7 @@ on the task.
 
 ## Capture Percent O Tags Tasks {#capture-percent-o-tags-tasks}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks)
 
 One line-owned `%o:<tag>` directive writes tags from one closed, ordered catalog onto new tasks in typed order; the five reserved built-ins always parse, and bare `%o` and `%a` retire with rewrites (grammar 50).
 
@@ -1258,9 +1258,11 @@ vocabulary appears.
 Supersedes in part [Capture Percent O Writes Off](#capture-percent-o-writes-off): bare `%o` no longer
 writes `#off`; its new-task-only and existing-clock-tag clauses stand.
 
+Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks): the new-task-only restriction has a guarded explicit-plus-target exception.
+
 ## Capture Percent O Writes Off {#capture-percent-o-writes-off}
 
-**Status:** Superseded in part by [Capture Percent O Tags Tasks](#capture-percent-o-tags-tasks)
+**Status:** Superseded in part by [Capture Percent O Tags Tasks](#capture-percent-o-tags-tasks), [Capture Tags Existing Tasks](#capture-tags-existing-tasks)
 
 %o writes canonical #off onto the new task its line creates.
 
@@ -1283,6 +1285,8 @@ Rejected alternatives: a field instead of the tag; writing a deprecated alias; a
 **Evidence.** `plan:202611/capture_offclock_directive.md`; bob-cli `%o` off-clock implementation.
 
 Superseded in part by [Capture Percent O Tags Tasks](#capture-percent-o-tags-tasks): bare `%o` writing `#off` is retired — `%o:off` writes it now (grammar 50). The new-task-only and existing-clock-tag clauses stand.
+
+Superseded in part by [Capture Tags Existing Tasks](#capture-tags-existing-tasks): the new-task-only restriction no longer covers an explicit, marker-only `@route+id %o:<tag>` edit of one open existing task; a conflicting stored clock tag still refuses.
 
 ## Capture Reserves Clock Tags {#capture-reserves-clock-tags}
 
@@ -1411,6 +1415,33 @@ as the source of truth.
 `f2a5cb5` (direction-aware picker and preview); publish phase `bob-cli-7n.8`.
 See also [Task Dependencies Are Links On One Depends-On Line](#task-deps-are-depends-on-links) and
 [Capture Links A Dependency-Blocked Task By Dropping Its Prerequisites](#capture-link-drops-blocking-deps).
+
+## Capture Tags Existing Tasks {#capture-tags-existing-tasks}
+
+**Status:** Accepted
+
+`%o:<tag>` may add tags to one open task through an explicit marker-only `@route+id` target; group conflicts refuse instead of replacing stored tags.
+
+**Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
+
+**Claim.** `%o:<tag>` may edit an existing task only on an explicit, resolved, marker-only `@route+id` item. It adds tags to one open task and preserves its status, dates, prerequisites, children, unrelated line content, and daily ledger. Missing, duplicate, ambiguous, non-task, and closed targets refuse. Task text, children, drawers, toggles, retypes, relationships, and other operations cannot share the item. A tag already present is an idempotent success. Repeated directives and two requested tags from one group still refuse within a draft. New tags use the ordered catalog and canonical spelling. A different stored member of the same agent or clock group refuses with `tag_conflict`; it does not replace that member. Task Card Tags remains the explicit group-swap gesture. Capture uses the shared task-line tag editor, preserves protected ranges, honors project ownership of `#hide`, warns when `#hide` skips Next or In Progress lane review, and retains the final signed-agent guard.
+
+**Why.** The explicit plus marker distinguishes a tag-only edit from the existing Ensure Next meaning of bare `@route+id`. Reusing the task-line editor keeps tag placement and protected-markup behavior consistent. Refusing a different group member avoids silently changing agent intent or clock behavior during a quick capture. Completion stays catalog- and draft-shape-only, so menu keystrokes do not read stored tasks; stored-line checks happen during preview and commit against the staged snapshot.
+
+Rejected alternatives:
+
+- **Treat bare `@route+id` as a tag edit.** It already means Ensure Next and moves the task link; the new action must not change status or the ledger.
+- **Replace an existing group member.** A capture draft should not silently swap agent requests or clock semantics; use Task Card Tags for that explicit choice.
+- **Read target tasks while completing each menu keystroke.** It adds disk work to the latency-sensitive editor path; preview and commit provide authoritative target validation.
+- **Extend tagging to colon links, closed tasks, or items with prose and modifiers.** Those forms already have distinct link, toggle, note, and task-creation meanings; keeping the exception narrow protects them.
+
+**Cost.** Grammar 51 (`feat(capture)!`) adds the `task_tag` parse mode and a guarded existing-note scan at preview/commit. The batch planner must preserve stale-file checks and roll back all writes when any target or later item refuses. Completion remains a bounded catalog and draft parse. Agent signing still refuses any added agent request.
+
+**Reopens when.** A future explicit action authorizes replacing an existing group member, a separately designed syntax authorizes tagging colon-linked or closed tasks, or measured preview latency exceeds the capture budget.
+
+**Evidence.** `plan:202612/tag_existing_capture_tasks.md`; bob-cli `tests/cli/capture/task_tags.rs` and `tests/cli/capture/complete_directives.rs` cover the guarded edit, refusals, completion, and selected group policy.
+
+Supersedes in part [Capture Percent O Tags Tasks](#capture-percent-o-tags-tasks) and [Capture Percent O Writes Off](#capture-percent-o-writes-off) for the former new-task-only restriction. The accepted catalog, spelling, ordering, and existing-clock-conflict rules continue to apply.
 
 ## Capture Task Directives Are Line-Owned {#capture-task-directives-are-line-owned}
 

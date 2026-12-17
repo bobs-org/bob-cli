@@ -338,7 +338,9 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 50` while `schema_version` stays 1. At a first-level record \
+`grammar: 51` while `schema_version` stays 1. A marker-only `@route+id \
+%o:<tag>` is an existing-task tag edit; menu rows remain catalog-only, and \
+stored-line validation happens during preview and commit. At a first-level record \
 bullet, `#` opens `record_section` completion over the current record's H2s \
 (updates only), `Notes`, a create row, and the `#hide` utility row. Accepting \
 a section row inserts the whole-bold section form and a nested bullet when \

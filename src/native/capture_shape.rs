@@ -34,6 +34,7 @@ pub(crate) fn shape_of_kind(
         CaptureKind::Pomodoro { .. } if !body_empty => CaptureShape::NewTask,
         CaptureKind::Pomodoro { .. }
         | CaptureKind::TaskToggle { .. }
+        | CaptureKind::TaskTag { .. }
         | CaptureKind::TaskComplete { .. }
         | CaptureKind::PomodoroLink { .. }
         | CaptureKind::PomodoroAdjust { .. }
@@ -71,6 +72,7 @@ pub(crate) fn shape_of_editor(
         EditorMode::PomodoroTask if !body_empty => Some(CaptureShape::NewTask),
         EditorMode::PomodoroTask
         | EditorMode::TaskToggle
+        | EditorMode::TaskTag
         | EditorMode::TaskComplete
         | EditorMode::PomodoroLink
         | EditorMode::PomodoroAdjust

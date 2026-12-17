@@ -1590,6 +1590,7 @@ fn dependency_owner_mode_word(mode: EditorMode) -> &'static str {
             "Pomodoro-ledger-link"
         }
         EditorMode::TaskToggle
+        | EditorMode::TaskTag
         | EditorMode::SubBullet
         | EditorMode::TaskDependency => "task-toggle",
         EditorMode::TaskMove | EditorMode::TaskMerge => "task transfer",
@@ -6753,7 +6754,41 @@ pub(super) fn parse_editor_item_inner<'a>(
             rewrite: None,
         });
     }
-    if toggle_eligible && mode == EditorMode::SubBullet {
+    let is_task_tag_span =
+        |kind| matches!(kind, SpanKind::TaskTag | SpanKind::TaskTagSigil);
+    let parent_has_task_tag = spans.iter().any(|span| {
+        span.kind == SpanKind::TaskTag
+            && parent_line.start <= span.start
+            && span.end <= parent_line.end
+    });
+    let task_tags_on_parent_only = spans
+        .iter()
+        .filter(|span| is_task_tag_span(span.kind))
+        .all(|span| {
+            parent_line.start <= span.start && span.end <= parent_line.end
+        });
+    let task_tags_only = !seen.task_tags.is_empty()
+        && parent_has_task_tag
+        && task_tags_on_parent_only
+        && !seen.fresh
+        && !seen.snooze
+        && !seen.type_marker
+        && !has_note
+        && item_dependencies.is_empty()
+        && !has_explicit_toggle
+        && !spans.iter().any(|span| {
+            matches!(
+                span.kind,
+                SpanKind::Schedule | SpanKind::Priority | SpanKind::Directive
+            )
+        });
+    if toggle_eligible && mode == EditorMode::SubBullet && task_tags_only {
+        mode = EditorMode::TaskTag;
+        rekind_sub_bullet_spans(&mut spans);
+        if let Some(index) = own_local_destination_marker_index {
+            local_destination_markers[index].mode = EditorMode::TaskTag;
+        }
+    } else if toggle_eligible && mode == EditorMode::SubBullet {
         mode = EditorMode::TaskToggle;
         rekind_sub_bullet_spans(&mut spans);
         if let Some(index) = own_local_destination_marker_index {
@@ -8193,12 +8228,16 @@ pub(super) fn parse_editor_item_inner<'a>(
         && !seen.priority
         && !seen.clip
     {
-        mode = EditorMode::TaskToggle;
+        mode = if task_tags_only {
+            EditorMode::TaskTag
+        } else {
+            EditorMode::TaskToggle
+        };
         rekind_sub_bullet_spans(&mut spans);
         if let Some(marker) = own_local_destination_marker_index
             .and_then(|index| local_destination_markers.get_mut(index))
         {
-            marker.mode = EditorMode::TaskToggle;
+            marker.mode = mode;
         }
     }
     // A note-less `@route+id` with first-level bullets refuses item-wide

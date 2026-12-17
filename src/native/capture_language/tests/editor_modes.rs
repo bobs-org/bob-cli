@@ -1177,6 +1177,7 @@ fn editor_agrees_with_execution_for_resolved_captures() {
                 }
             }
             CaptureKind::TaskToggle { .. } => EditorMode::TaskToggle,
+            CaptureKind::TaskTag { .. } => EditorMode::TaskTag,
             CaptureKind::PomodoroAdjust { .. } => EditorMode::PomodoroAdjust,
             CaptureKind::PomodoroShift { .. } => EditorMode::PomodoroShift,
             CaptureKind::PomodoroSplit { .. } => EditorMode::PomodoroSplit,

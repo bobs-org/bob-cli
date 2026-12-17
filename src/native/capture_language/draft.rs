@@ -2323,6 +2323,7 @@ fn classify_merge_left(parsed: &ParsedCaptureText) -> MergeNeeds {
         CaptureKind::ProjectNote { .. } => MergeNeeds::Project,
         CaptureKind::PomodoroLink { .. }
         | CaptureKind::TaskToggle { .. }
+        | CaptureKind::TaskTag { .. }
         | CaptureKind::TaskComplete { .. }
         | CaptureKind::SubBullet { .. } => MergeNeeds::Existing,
         CaptureKind::Transfer { .. } => MergeNeeds::Existing,

@@ -137,8 +137,8 @@ fn task_directive_menu_groups_rows_and_carries_continuation_metadata() {
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
     for row in &rows[3..] {
         if row.token == "%o" {
-            // The Tag row is new-task only: this item links an existing
-            // task, so the resolver's shape step disables it.
+            // This colon link retains its existing behavior, so the
+            // resolver's shape step disables the Tag row.
             assert_eq!(row.kind, Some("task_tag"));
             assert!(row.continuation.is_none());
             assert_eq!(

@@ -164,6 +164,8 @@
   location: /reference/capture-syntax/#project-caret-child
 - query: "@route+block-id"
   location: /reference/capture-syntax/#plus-child
+- query: "@route+id %o:<tag>"
+  location: /reference/capture-syntax/#plus-tag-existing
 - query: "@route+block-id#section"
   location: /capture/#bob-capture-rewrite
 - query: "@route+block-id#drawer"

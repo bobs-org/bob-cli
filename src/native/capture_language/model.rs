@@ -321,6 +321,11 @@ pub(crate) enum CaptureKind {
         block_id: String,
         intent: TaskToggleIntent,
     },
+    /// A marker-only `@route+block-id %o:<tag>` item: add tags to the
+    /// existing task without changing its lane or Pomodoro links.
+    TaskTag {
+        block_id: String,
+    },
     /// A whole-item `+N`/`-N` Pomodoro duration adjustment (for example
     /// `+5` extends today's current timed Pomodoro by 25 minutes). The item
     /// must contain only the signed count; any extra text, marker, or child

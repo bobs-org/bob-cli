@@ -1388,8 +1388,9 @@ impl CaptureTaskThemeContext {
 
     /// The type refusal for a new task's marker. An edge `#<name>` that
     /// names a catalog tag (`#hide`) teaches `%o:<tag>` instead: tag
-    /// directives write tags onto new tasks only, so existing-task
-    /// refusals never teach it. The catalog is read only on this path.
+    /// directives can write a new task or a marker-only explicit plus
+    /// target. Existing-task refusals can therefore teach `%o:<tag>` when
+    /// the same target shape is eligible. The catalog is read only here.
     fn new_task_type_not_configured_error(
         &self,
         marker: &TypeMarker,

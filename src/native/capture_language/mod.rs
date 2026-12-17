@@ -132,7 +132,9 @@ mod type_marker;
 /// refuses, bare `%o` with a `%o:off` rewrite), `%a` is a retired marker
 /// that rewrites to `%o:agent`, and the `off_clock` / `agent_request` span
 /// kinds become `task_tag_sigil` plus `task_tag`.
-pub(crate) const GRAMMAR_REVISION: u32 = 50;
+/// Grammar 51 admits marker-only `@route+id %o:<tag>` as a guarded,
+/// tag-only edit of an open existing task; its parse mode is `task_tag`.
+pub(crate) const GRAMMAR_REVISION: u32 = 51;
 
 #[cfg(test)]
 mod tests;

@@ -1873,6 +1873,20 @@ pub(crate) fn resolve_execution_ownership(
                 inherited: false,
             }))
         }
+        CaptureKind::TaskTag { block_id } => {
+            if has_creation_modifiers {
+                return Err(invalid_relation_target_error(
+                    local_marker_text.unwrap_or("@route+id"),
+                    sigil,
+                ));
+            }
+            Ok(Some(ParsedDependencyTarget {
+                kind: ParsedDependencyTargetKind::ExistingTask,
+                route: route.map(str::to_string),
+                block_id: Some(block_id.clone()),
+                inherited: false,
+            }))
+        }
         CaptureKind::PomodoroLink {
             block_id,
             pomodoro_name,

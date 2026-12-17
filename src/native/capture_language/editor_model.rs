@@ -320,6 +320,8 @@ pub(crate) enum EditorMode {
     PomodoroNote,
     SubBullet,
     TaskToggle,
+    /// A guarded `%o:<tag>` edit on a resolved existing task.
+    TaskTag,
     ProjectNote,
     PomodoroProjectNote,
     PomodoroAdjust,
@@ -369,6 +371,7 @@ impl EditorMode {
             Self::PomodoroNote => "pomodoro_note",
             Self::SubBullet => "sub_bullet",
             Self::TaskToggle => "task_toggle",
+            Self::TaskTag => "task_tag",
             Self::ProjectNote => "project_note",
             Self::PomodoroProjectNote => "pomodoro_project_note",
             Self::PomodoroAdjust => "pomodoro_adjust",

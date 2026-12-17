@@ -2843,9 +2843,8 @@ fn fanout_task_target(parsed: &ParsedCaptureText) -> Option<(&str, &str)> {
             target: SubBulletTarget::BlockId(block_id),
             ..
         }
-        | CaptureKind::TaskToggle { block_id, .. } => {
-            Some((route, block_id.as_str()))
-        }
+        | CaptureKind::TaskToggle { block_id, .. }
+        | CaptureKind::TaskTag { block_id } => Some((route, block_id.as_str())),
         _ => None,
     }
 }
@@ -3469,6 +3468,216 @@ pub(super) fn plan_capture_item(
     Ok(planned)
 }
 
+fn plan_existing_task_tag_item(
+    request: &CaptureRequest,
+    parsed_item: ParsedCaptureItem,
+    today: NaiveDate,
+    planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
+    catalog: &crate::native::task_tags::TaskTagCatalog,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<PlannedCaptureItem, CaptureError> {
+    let parsed = &parsed_item.parsed;
+    let route = parsed.route.as_deref().ok_or_else(|| {
+        CaptureError::io("task tag capture invariant failed: route is missing")
+    })?;
+    let block_id = match &parsed.kind {
+        CaptureKind::TaskTag { block_id } => block_id.as_str(),
+        _ => {
+            return Err(CaptureError::io(
+                "task tag capture invariant failed: target is missing",
+            ));
+        }
+    };
+    let relative = relative_target(Some(route));
+    let target = request.bob_dir.join(&relative);
+    let contents = planner.read_existing(&target)?;
+    let scan = note_tasks::scan(&contents, task_settings);
+    let task = scan
+        .lookup_capture_task(route, block_id)
+        .map_err(CaptureError::io)?;
+    if !task.status_type.is_open() {
+        return Err(CaptureError::usage_code(
+            format!(
+                "cannot tag `@{route}+{block_id}` because it is closed ({})",
+                task.status_name
+            ),
+            "task_tag_closed",
+        ));
+    }
+
+    let lines = line_spans(&contents);
+    let line_span = lines.get(task.line_index).ok_or_else(|| {
+        CaptureError::io("task tag capture invariant failed: line is missing")
+    })?;
+    let line_start = if task.line_index == 0 {
+        0
+    } else {
+        lines[task.line_index - 1].end
+    };
+    let physical =
+        contents.get(line_start..line_span.end).ok_or_else(|| {
+            CaptureError::io(
+                "task tag capture invariant failed: line range is invalid",
+            )
+        })?;
+    let old_line = physical.strip_suffix('\n').unwrap_or(physical);
+    let previous_task_line =
+        old_line.strip_suffix('\r').unwrap_or(old_line).to_string();
+    let mut updated_line = old_line.to_string();
+    let target_label = format!("@{route}+{block_id}");
+    let mut changed_tags = Vec::new();
+    let mut added_hide = false;
+
+    for intent in &parsed.task_tags {
+        let token = intent.token();
+        let entry = intent.entry(catalog).ok_or_else(|| {
+            CaptureError::usage(format!(
+                "`{token}` names no task tag Bob can write"
+            ))
+        })?;
+        let tags = crate::native::task_line_tags::read(&updated_line, catalog);
+        let should_add = if let Some(group) = entry.group {
+            let members = tags
+                .group_members
+                .iter()
+                .filter(|member| member.group == Some(group))
+                .collect::<Vec<_>>();
+            if let Some(member) = members
+                .iter()
+                .find(|member| !member.name.eq_ignore_ascii_case(&entry.name))
+            {
+                return Err(CaptureError::usage_code(
+                    format!(
+                        "cannot add `{}` to `{target_label}` while `{}` is in the same {} group; use Task Card Tags to swap it",
+                        entry.tag,
+                        format!("#{}", member.name),
+                        group.as_str(),
+                    ),
+                    crate::native::capture_language::TAG_CONFLICT_CODE,
+                ));
+            }
+            // `TagEdit::add` collapses duplicate copies of the same member;
+            // one existing copy is an idempotent success.
+            members.len() != 1
+        } else {
+            !tags
+                .present
+                .iter()
+                .any(|present| present.name.eq_ignore_ascii_case(&entry.name))
+        };
+        if !should_add {
+            continue;
+        }
+        if entry.name.eq_ignore_ascii_case("hide") {
+            if let Some(owner) = crate::native::task_line_tags::hide_owner(
+                &contents,
+                task.line_index,
+            ) {
+                let ownership = match owner {
+                    crate::native::task_line_tags::HideOwner::Prj => {
+                        "the open project task owns `#hide`"
+                    }
+                    crate::native::task_line_tags::HideOwner::DatedProject => {
+                        "the scheduled task in this dated project owns `#hide`"
+                    }
+                };
+                return Err(CaptureError::usage_code(
+                    format!(
+                        "cannot add `#hide` to `{target_label}` because {ownership}; change the project schedule first"
+                    ),
+                    "tag_owned_by_project_sync",
+                ));
+            }
+            added_hide = true;
+        }
+        updated_line = crate::native::task_line_tags::apply(
+            &updated_line,
+            catalog,
+            &[crate::native::task_line_tags::TagEdit::add(
+                entry.name.clone(),
+            )],
+        )
+        .map_err(|refusal| {
+            CaptureError::usage_code(
+                format!(
+                    "cannot add `{}` to `{target_label}`: {} — edit the task line directly",
+                    entry.tag, refusal.message
+                ),
+                refusal.code,
+            )
+        })?;
+        changed_tags.push(entry.tag.clone());
+    }
+
+    let changed = updated_line != old_line;
+    if changed {
+        let ending = &physical[old_line.len()..];
+        let mut updated_contents = String::with_capacity(
+            contents.len() + updated_line.len().saturating_sub(old_line.len()),
+        );
+        updated_contents.push_str(&contents[..line_start]);
+        updated_contents.push_str(&updated_line);
+        updated_contents.push_str(ending);
+        updated_contents.push_str(&contents[line_span.end..]);
+        planner.stage(&target, updated_contents)?;
+    }
+    if added_hide && matches!(task.status_symbol, '*' | '/') {
+        warnings.push(CaptureWarning::Text(format!(
+            "`#hide` on `{target_label}` skips daily lane review"
+        )));
+    }
+
+    let current_task_line = updated_line
+        .strip_suffix('\r')
+        .unwrap_or(&updated_line)
+        .to_string();
+    let summary = if changed_tags.is_empty() {
+        format!("`{target_label}` already has the requested task tags")
+    } else if request.dry_run {
+        format!("would add {} to `{target_label}`", changed_tags.join(", "))
+    } else {
+        format!("added {} to `{target_label}`", changed_tags.join(", "))
+    };
+    let mut result = CaptureItemResult::default();
+    result.ok = true;
+    result.dry_run = request.dry_run;
+    result.routed = true;
+    result.route = Some(route.to_string());
+    result.route_label = route_label(route);
+    result.relative_target = relative.to_string_lossy().into_owned();
+    result.target = target.display().to_string();
+    result.text = summary;
+    result.task_line = current_task_line;
+    result.kind = "task_tag";
+    result.fanout = parsed_item.fanout.clone();
+    result.created = date_string(today);
+    result.placement = if changed {
+        Placement::Updated
+    } else {
+        Placement::Unchanged
+    };
+    result.block_id = Some(block_id.to_string());
+    result.previous_task_line = Some(previous_task_line);
+
+    Ok(PlannedCaptureItem {
+        result,
+        clip_plans: Vec::new(),
+        pomodoro_refs: Vec::new(),
+        task_block_refs: vec![TaskBlockRef {
+            target,
+            relative_target: relative.to_string_lossy().into_owned(),
+            route: route.to_string(),
+            line: task.line_index,
+            block_id: Some(block_id.to_string()),
+            role: TaskBlockRole::TagEdited,
+        }],
+        project_move_landings: Vec::new(),
+        req_owners: Vec::new(),
+        req_closing: None,
+    })
+}
+
 fn plan_capture_item_inner(
     request: &CaptureRequest,
     mut parsed_item: ParsedCaptureItem,
@@ -3542,6 +3751,16 @@ fn plan_capture_item_inner(
     // check see the typed-tag text. An agent's own `%o:agent` refuses later
     // with every other added request tag (`agent_tags`).
     let task_tags = parsed_item.parsed.task_tags.clone();
+    let existing_task_tag =
+        matches!(parsed_item.parsed.kind, CaptureKind::TaskTag { .. });
+    if !task_tags.is_empty()
+        && (request.forced_sub_bullet_target.is_some()
+            || request.forced_drawer.is_some())
+    {
+        return Err(CaptureError::usage(
+            crate::native::task_tag_policy::existing_task_tag_mix_error(),
+        ));
+    }
     for intent in &task_tags {
         let token = intent.token();
         let Some(tag) = intent.entry(task_tag_catalog) else {
@@ -3549,6 +3768,9 @@ fn plan_capture_item_inner(
                 "`{token}` names no task tag Bob can write"
             )));
         };
+        if existing_task_tag {
+            continue;
+        }
         if let Some(message) = crate::native::task_tag_policy::reject_shape(
             &parsed_item.parsed,
             &token,
@@ -3597,6 +3819,22 @@ fn plan_capture_item_inner(
         {
             return Err(error);
         }
+    }
+    if matches!(parsed_item.parsed.kind, CaptureKind::TaskTag { .. }) {
+        if parsed_item.parsed.type_marker.is_some() {
+            return Err(CaptureError::usage(
+                crate::native::task_tag_policy::existing_task_tag_mix_error(),
+            ));
+        }
+        return plan_existing_task_tag_item(
+            request,
+            parsed_item,
+            today,
+            planner,
+            task_settings,
+            task_tag_catalog,
+            warnings,
+        );
     }
     if matches!(
         parsed_item.parsed.kind,
@@ -4539,6 +4777,9 @@ fn plan_capture_item_inner(
         }
         CaptureKind::TaskToggle { .. } => {
             unreachable!("task toggle capture is rejected before this point")
+        }
+        CaptureKind::TaskTag { .. } => {
+            unreachable!("task tag capture is planned before task creation")
         }
         CaptureKind::PomodoroAdjust { .. } => {
             unreachable!(
@@ -6973,6 +7214,7 @@ pub(super) fn capture_kind_label(kind: &CaptureKind) -> &'static str {
         CaptureKind::PomodoroNote => "pomodoro_note",
         CaptureKind::ProjectNote { .. } => "project_note",
         CaptureKind::TaskToggle { .. } => "task_toggle",
+        CaptureKind::TaskTag { .. } => "task_tag",
         CaptureKind::PomodoroAdjust { .. } => "pomodoro_adjust",
         CaptureKind::PomodoroShift { .. } => "pomodoro_shift",
         CaptureKind::PomodoroSplit { .. } => "pomodoro_split",
