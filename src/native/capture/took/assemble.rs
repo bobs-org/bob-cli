@@ -65,6 +65,36 @@ use crate::native::{
     },
 };
 
+/// The capture batch's view of the ledger and linked notes at the point the
+/// close settles. `completed` and `link_statuses` intentionally retain the
+/// absolute paths produced by the capture planner; `settle_took` normalizes
+/// all of them together at this boundary before comparing identities.
+pub(crate) struct TookCaptureState {
+    pub(crate) completed: BTreeSet<(PathBuf, String)>,
+    pub(crate) link_statuses: BTreeMap<RawReference, LinkStatus>,
+    pub(crate) staged_overlay: BTreeMap<PathBuf, Option<String>>,
+}
+
+/// Adapt the real capture planner's staged inputs for the identity-scoped
+/// engine. Link resolution must see the absolute completion set first, just
+/// as ordinary capture retirement does; identity normalization happens only
+/// when Took consumes the result.
+pub(crate) fn took_capture_state(
+    bob_dir: &Path,
+    planner: &super::super::batch::CaptureBatchPlanner,
+    day_file: &Path,
+    completed: &BTreeSet<(PathBuf, String)>,
+) -> TookCaptureState {
+    let link_statuses = super::super::task_complete::compute_link_statuses(
+        bob_dir, planner, day_file, completed,
+    );
+    TookCaptureState {
+        completed: completed.clone(),
+        link_statuses,
+        staged_overlay: planner.staged_snapshot(),
+    }
+}
+
 /// A parsed Took answer: `0` consumes the link, otherwise the duration part
 /// of the `x=` grammar with an optional configured-type name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,11 +123,10 @@ pub(crate) struct TookSettleInput<'a> {
     pub(crate) today: NaiveDate,
     pub(crate) now: NaiveDateTime,
     pub(crate) mode: TookMode,
-    /// All batch-completed identities (vault-relative path, block ID). The
-    /// already-Done path carries only this identity.
-    pub(crate) completed: &'a BTreeSet<(PathBuf, String)>,
-    /// Link liveness for the current day (see `compute_link_statuses`).
-    pub(crate) link_statuses: &'a BTreeMap<RawReference, LinkStatus>,
+    /// Resolved links, completions, and the full staged note overlay from
+    /// the capture batch planner. The already-Done path carries only the
+    /// selected identity in `completed`.
+    pub(crate) capture: &'a TookCaptureState,
     pub(crate) answer: TookAnswer,
     /// Windows already recorded in this batch for same-batch guards.
     pub(crate) recorded_windows: &'a [(i64, i64)],
@@ -143,6 +172,10 @@ pub(crate) struct TookSettlement {
     /// One-based fresh source bullet line.
     pub(crate) source_line: usize,
     pub(crate) source_name: Option<String>,
+    /// Original placeholder headline coordinate and ordinal, distinct from
+    /// the task line and the moved bullet's zero-based range.
+    pub(crate) source_placeholder_line: usize,
+    pub(crate) source_placeholder_ordinal: usize,
     pub(crate) filed_row: Option<TookFiledRow>,
     pub(crate) trims: Vec<TookTrimInfo>,
 }
@@ -201,6 +234,10 @@ fn window_refused(error: &CaptureError) -> TookSettleError {
 pub(crate) fn settle_took(
     input: &TookSettleInput<'_>,
 ) -> Result<TookSettlement, TookSettleError> {
+    let completed =
+        normalize_completed(input.bob_dir, &input.capture.completed);
+    let link_statuses =
+        normalize_link_statuses(input.bob_dir, &input.capture.link_statuses);
     let staged = staged_snapshot(input);
     let vault =
         SnapshotCloseVault::from_staged(input.bob_dir.to_path_buf(), staged);
@@ -225,19 +262,59 @@ pub(crate) fn settle_took(
     .map_err(TookSettleError::Ineligible)?;
 
     match &input.answer {
-        TookAnswer::Zero => settle_zero(input, &eligible),
-        TookAnswer::Past(spec) => settle_record(input, &eligible, spec),
+        TookAnswer::Zero => {
+            settle_zero(input, &eligible, &completed, &link_statuses)
+        }
+        TookAnswer::Past(spec) => {
+            settle_record(input, &eligible, spec, &completed, &link_statuses)
+        }
     }
+}
+
+fn normalize_completed(
+    bob_dir: &Path,
+    completed: &BTreeSet<(PathBuf, String)>,
+) -> BTreeSet<(PathBuf, String)> {
+    completed
+        .iter()
+        .map(|(path, block_id)| {
+            (super::vault_relative(bob_dir, path), block_id.clone())
+        })
+        .collect()
+}
+
+fn normalize_link_statuses(
+    bob_dir: &Path,
+    statuses: &BTreeMap<RawReference, LinkStatus>,
+) -> BTreeMap<RawReference, LinkStatus> {
+    statuses
+        .iter()
+        .map(|(reference, status)| {
+            let normalized = match status {
+                LinkStatus::Done { path } => LinkStatus::Done {
+                    path: super::vault_relative(bob_dir, path),
+                },
+                LinkStatus::Live { path, status } => LinkStatus::Live {
+                    path: super::vault_relative(bob_dir, path),
+                    status: *status,
+                },
+                LinkStatus::Canceled { path, status, text } => {
+                    LinkStatus::Canceled {
+                        path: super::vault_relative(bob_dir, path),
+                        status: *status,
+                        text: text.clone(),
+                    }
+                }
+            };
+            (reference.clone(), normalized)
+        })
+        .collect()
 }
 
 fn staged_snapshot(
     input: &TookSettleInput<'_>,
 ) -> BTreeMap<PathBuf, Option<String>> {
-    let mut staged = BTreeMap::new();
-    staged.insert(
-        input.task_path.to_path_buf(),
-        Some(input.task_contents.to_string()),
-    );
+    let mut staged = input.capture.staged_overlay.clone();
     staged.insert(
         input.day_path.to_path_buf(),
         Some(input.day_contents.to_string()),
@@ -341,6 +418,8 @@ fn settle_record(
     input: &TookSettleInput<'_>,
     eligible: &TookEligible,
     spec: &PomodoroPastSpec,
+    completed: &BTreeSet<(PathBuf, String)>,
+    link_statuses: &BTreeMap<RawReference, LinkStatus>,
 ) -> Result<TookSettlement, TookSettleError> {
     // Window planning stays independently callable for previews; the compose
     // below only consumes its output.
@@ -385,8 +464,8 @@ fn settle_record(
     };
     let retirement = retire_completed_links_with_override(
         &trimmed,
-        input.completed,
-        input.link_statuses,
+        completed,
+        link_statuses,
         input.settings,
         Some(&override_spec),
     );
@@ -411,6 +490,7 @@ fn settle_record(
     )
     .map_err(|error| window_refused(&error))?;
     let agreed = agree_surviving_entries(input, &filed);
+    let day_text = preserve_final_newline(input.day_contents, agreed);
     let trims = placement
         .trims
         .iter()
@@ -423,11 +503,13 @@ fn settle_record(
         })
         .collect();
     Ok(TookSettlement {
-        day_text: agreed,
+        day_text,
         retirement,
         disposition: TookDisposition::Moved,
         source_line: fresh.bullet_range.start + 1,
         source_name: fresh.name.clone(),
+        source_placeholder_line: fresh.ledger_line,
+        source_placeholder_ordinal: fresh.placeholder_ordinal,
         filed_row: Some(TookFiledRow {
             line: headline_index + 1,
             name: row_name,
@@ -439,9 +521,38 @@ fn settle_record(
     })
 }
 
+/// Preserve whether the original daily note ended with a line terminator.
+/// Removing the source link can otherwise expose the preceding placeholder's
+/// newline as a new final newline when the selected link was the last line.
+fn preserve_final_newline(original: &str, mut postimage: String) -> String {
+    let original_has_final_newline = original.ends_with('\n');
+    let postimage_has_final_newline = postimage.ends_with('\n');
+    if original_has_final_newline == postimage_has_final_newline {
+        return postimage;
+    }
+
+    if original_has_final_newline {
+        if original.contains("\r\n") {
+            postimage.push_str("\r\n");
+        } else {
+            postimage.push('\n');
+        }
+    } else {
+        while postimage.ends_with('\n') {
+            postimage.pop();
+            if postimage.ends_with('\r') {
+                postimage.pop();
+            }
+        }
+    }
+    postimage
+}
+
 fn settle_zero(
     input: &TookSettleInput<'_>,
     eligible: &TookEligible,
+    completed: &BTreeSet<(PathBuf, String)>,
+    link_statuses: &BTreeMap<RawReference, LinkStatus>,
 ) -> Result<TookSettlement, TookSettleError> {
     // Zero skips time planning entirely and consumes the link.
     let task_line = input
@@ -464,8 +575,8 @@ fn settle_zero(
     };
     let retirement = retire_completed_links_with_override(
         input.day_contents,
-        input.completed,
-        input.link_statuses,
+        completed,
+        link_statuses,
         input.settings,
         Some(&override_spec),
     );
@@ -479,6 +590,8 @@ fn settle_zero(
         disposition: TookDisposition::Consumed,
         source_line: eligible.bullet_range.start + 1,
         source_name: eligible.name.clone(),
+        source_placeholder_line: eligible.ledger_line,
+        source_placeholder_ordinal: eligible.placeholder_ordinal,
         filed_row: None,
         trims: Vec::new(),
     })
@@ -498,26 +611,28 @@ fn agree_surviving_entries(input: &TookSettleInput<'_>, filed: &str) -> String {
         .strip_prefix(input.bob_dir)
         .map(Path::to_path_buf)
         .unwrap_or_else(|_| input.day_path.to_path_buf());
-    let task_relative = input
-        .task_path
-        .strip_prefix(input.bob_dir)
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|_| input.task_path.to_path_buf());
-    let mut staged = BTreeMap::new();
-    staged.insert(task_relative.clone(), input.task_contents.to_string());
-    staged.insert(
-        input.bob_dir.join(&task_relative),
-        input.task_contents.to_string(),
-    );
+    let mut staged = input
+        .capture
+        .staged_overlay
+        .iter()
+        .filter_map(|(path, contents)| {
+            contents
+                .as_ref()
+                .map(|contents| (path.clone(), contents.clone()))
+        })
+        .collect::<BTreeMap<_, _>>();
     staged.insert(day_relative.clone(), filed.to_string());
-    let sources = input.catalog.theme_sources();
-    let mut lookup = SnapshotTaskTypeLookup::new(
+    staged.insert(input.day_path.to_path_buf(), filed.to_string());
+    let mut lookup = SnapshotTaskTypeLookup::with_context(
         input.bob_dir,
         &day_relative,
         filed,
         staged,
+        Some(input.catalog.clone()),
+        input.plan.clone(),
+        input.settings.clone(),
     );
-    // Absolute keys as well: staged lookups accept either spelling.
+    let sources = input.catalog.theme_sources();
     let outcome = agree_ledger_entries(
         filed,
         &day_relative,
@@ -538,13 +653,11 @@ mod tests {
         capture_language::{
             parse_capture_text_with_options, CaptureKind, CaptureParseOptions,
         },
-        capture_pomodoro_close::CloseVault,
         capture_pomodoros::{self, PomodoroState},
         day_span::{
             adapter::adapt_scan,
             compute::{compute, DaySpanPolicy},
         },
-        task_complete::retirement::retire_completed_links,
         task_status_hooks::{self},
     };
 
@@ -695,6 +808,15 @@ mod tests {
     ) -> Result<TookSettlement, TookSettleError> {
         let task_path = vault.write(task_rel, task_contents);
         let day_path = vault.write(day_rel, day_contents);
+        let mut staged_overlay = BTreeMap::new();
+        staged_overlay
+            .insert(task_path.clone(), Some(task_contents.to_string()));
+        staged_overlay.insert(day_path.clone(), Some(day_contents.to_string()));
+        let capture = TookCaptureState {
+            completed: completed.clone(),
+            link_statuses: link_statuses.clone(),
+            staged_overlay,
+        };
         settle_took(&TookSettleInput {
             bob_dir: &vault.path,
             identity: TookIdentity {
@@ -711,8 +833,7 @@ mod tests {
             today: today(),
             now,
             mode,
-            completed,
-            link_statuses,
+            capture: &capture,
             answer,
             recorded_windows: &[],
         })
@@ -743,6 +864,504 @@ mod tests {
                 ),
             ]),
         )
+    }
+
+    #[test]
+    fn staged_capture_adapter_uses_absolute_paths_and_full_overlay() {
+        use super::super::super::batch::CaptureBatchPlanner;
+
+        let vault = TempVault::new();
+        let dev_pre = concat!(
+            "---\n",
+            "type: [[article]]\n",
+            "parent: [[dev-home]]\n",
+            "---\n",
+            "- [ ] Read Claude reset support request #task ^dev-id\n",
+        );
+        let dev_post = concat!(
+            "---\n",
+            "type: [[article]]\n",
+            "parent: [[dev-home]]\n",
+            "---\n",
+            "- [x] Read Claude reset support request #task ",
+            "[completion:: 2026-12-16] [closed_at:: 1453] ^dev-id\n",
+        );
+        let job_disk = concat!(
+            "---\n",
+            "type: [[article]]\n",
+            "parent: [[job-home]]\n",
+            "---\n",
+            "- [ ] Paperclip founding engineer role #task ^job-id\n",
+        );
+        let job_staged = job_disk.to_string();
+        let second = "- [x] Second close #task ^second-id\n";
+        let day = concat!(
+            "## Pomodoros\n",
+            "\n",
+            "- [x] (**1345-1355** [t:: 10m]) — FIX\n",
+            "  - ~~[[fix#^prior]]~~\n",
+            "- [ ] () — READ\n",
+            "  - [[dev#^dev-id]]\n",
+            "  - [[job#^job-id]]\n",
+            "- [ ] () — OTHER\n",
+            "  - [[second#^second-id]]\n",
+        );
+        let dev_home_disk =
+            "---\ntype: [[project]]\ntask_type: FIX\noffclock: false\n---\n";
+        let dev_home_staged =
+            "---\ntype: [[project]]\ntask_type: READ\noffclock: true\n---\n";
+        let job_home_disk = "---\ntype: [[project]]\ntask_type: READ\n---\n";
+        let job_home_staged = "---\ntype: [[project]]\ntask_type: BUILD\n---\n";
+
+        let dev_path = vault.write("dev.md", dev_post);
+        let job_path = vault.write("job.md", job_disk);
+        let second_path = vault.write("second.md", second);
+        let day_path = vault.write("2026/20261216.md", day);
+        let dev_home_path = vault.write("dev-home.md", dev_home_disk);
+        let job_home_path = vault.write("job-home.md", job_home_disk);
+        let mut planner = CaptureBatchPlanner::default();
+        planner.stage(&dev_path, dev_post.to_string()).unwrap();
+        planner.stage(&job_path, job_staged).unwrap();
+        planner.stage(&day_path, day.to_string()).unwrap();
+        planner
+            .stage(&dev_home_path, dev_home_staged.to_string())
+            .unwrap();
+        planner
+            .stage(&job_home_path, job_home_staged.to_string())
+            .unwrap();
+        let completed = BTreeSet::from([
+            (dev_path.clone(), "dev-id".to_string()),
+            (second_path.clone(), "second-id".to_string()),
+        ]);
+        let capture =
+            took_capture_state(&vault.path, &planner, &day_path, &completed);
+        assert!(matches!(
+            capture.link_statuses.get(&reference("dev", "dev-id")),
+            Some(LinkStatus::Done { path }) if path == &dev_path
+        ));
+        assert!(matches!(
+            capture.link_statuses.get(&reference("job", "job-id")),
+            Some(LinkStatus::Live { path, .. }) if path == &job_path
+        ));
+
+        let settings = settings();
+        let plan = PlanConfig::default();
+        let catalog =
+            catalog(&[("read", "READ"), ("build", "BUILD"), ("fix", "FIX")]);
+        let settlement = settle_took(&TookSettleInput {
+            bob_dir: &vault.path,
+            identity: TookIdentity {
+                path: PathBuf::from("dev.md"),
+                block_id: "dev-id".to_string(),
+            },
+            task_path: &dev_path,
+            task_contents: dev_pre,
+            day_path: &day_path,
+            day_contents: day,
+            settings: &settings,
+            plan: &plan,
+            catalog: &catalog,
+            today: today(),
+            now: at(14, 53),
+            mode: TookMode::OpenClose,
+            capture: &capture,
+            answer: answer("x=1"),
+            recorded_windows: &[],
+        })
+        .expect("absolute capture identities settle through the Took adapter");
+
+        let filed = settlement.filed_row.as_ref().expect("fresh row");
+        assert_eq!(filed.name, "READ", "staged inherited type wins over disk");
+        assert_eq!(filed.clock, "off", "staged inherited clock wins over disk");
+        assert_eq!(settlement.source_placeholder_line, 5);
+        assert_eq!(settlement.source_placeholder_ordinal, 1);
+        assert!(settlement
+            .day_text
+            .contains("- [ ] () — BUILD\n  - [[job#^job-id]]\n"));
+        assert!(settlement.day_text.contains(
+            "- [x] (**1450-1455** [off:: 5m]) — READ\n  - 🍅 ~~[[dev#^dev-id]]~~\n"
+        ));
+        assert!(settlement.day_text.contains(
+            "- [x] (**1345-1355** [t:: 10m]) — FIX\n  - ~~[[fix#^prior]]~~\n  - 🍅 ~~[[second#^second-id]]~~\n"
+        ));
+        assert_eq!(
+            settlement
+                .day_text
+                .matches("🍅 ~~[[dev#^dev-id]]~~")
+                .count(),
+            1
+        );
+        assert!(!settlement.day_text.contains("🍅 ~~[[job#^job-id]]~~"));
+    }
+
+    const REPEATED_READ_PLACEHOLDERS: &str = concat!(
+        "## Pomodoros\n",
+        "\n",
+        "- [ ] () — READ\n",
+        "- [ ] () — READ\n",
+        "  - [[dev#^ref-claude-reset-support-request]]\n",
+        "  remember the alumni list\n",
+    );
+
+    #[test]
+    fn past_record_keeps_entire_same_named_source_entry_with_prose() {
+        let vault = TempVault::new();
+        let (settings, plan, catalog, completed, link_statuses) =
+            bug_inputs(&vault);
+        let settlement = settle_fixture(
+            &vault,
+            "dev.md",
+            "ref-claude-reset-support-request",
+            DEV_TASK,
+            "2026/20261216.md",
+            REPEATED_READ_PLACEHOLDERS,
+            TookMode::OpenClose,
+            &completed,
+            &link_statuses,
+            answer("x=1"),
+            &settings,
+            &plan,
+            &catalog,
+            at(14, 53),
+        )
+        .expect("past record settles");
+
+        assert_eq!(settlement.source_line, 5);
+        assert_eq!(settlement.source_placeholder_line, 4);
+        assert_eq!(settlement.source_placeholder_ordinal, 1);
+        assert!(settlement.day_text.contains(
+            "- [ ] () — READ\n- [ ] () — READ\n  remember the alumni list\n"
+        ));
+        assert!(settlement.day_text.contains(
+            "- [x] (**1450-1455** [t:: 5m]) — READ\n  - 🍅 ~~[[dev#^ref-claude-reset-support-request]]~~\n"
+        ));
+        assert!(settlement
+            .day_text
+            .contains("- [ ] () — READ\n  remember the alumni list\n"));
+        assert!(!settlement
+            .day_text
+            .contains("  - [[dev#^ref-claude-reset-support-request]]"));
+        assert!(settlement.retirement.removed_placeholders.is_empty());
+    }
+
+    #[test]
+    fn same_named_placeholder_removal_reports_original_line_after_shift() {
+        let vault = TempVault::new();
+        vault.write("sase.md", "- [x] Other completed task #task ^other\n");
+        let settings = settings();
+        let plan = PlanConfig::default();
+        let catalog = catalog(&[]);
+        let completed = completed(&[
+            ("dev.md", "ref-claude-reset-support-request"),
+            ("sase.md", "other"),
+        ]);
+        let link_statuses = statuses(&[
+            ("dev", "ref-claude-reset-support-request", done("dev.md")),
+            ("sase", "other", done("sase.md")),
+        ]);
+        let day = concat!(
+            "## Pomodoros\n",
+            "\n",
+            "- [x] (**1345-1355** [t:: 10m]) — FIX\n",
+            "  - ~~[[fix#^prior]]~~\n",
+            "- [ ] () — READ\n",
+            "  - [[sase#^other]]\n",
+            "- [ ] () — READ\n",
+            "  - [[dev#^ref-claude-reset-support-request]]\n",
+            "  remember the alumni list\n",
+        );
+        let settlement = settle_fixture(
+            &vault,
+            "dev.md",
+            "ref-claude-reset-support-request",
+            DEV_TASK,
+            "2026/20261216.md",
+            day,
+            TookMode::OpenClose,
+            &completed,
+            &link_statuses,
+            answer("x=1"),
+            &settings,
+            &plan,
+            &catalog,
+            at(14, 53),
+        )
+        .expect("selected identity settles while other completion falls back");
+
+        assert_eq!(settlement.source_placeholder_line, 7);
+        assert_eq!(settlement.source_placeholder_ordinal, 2);
+        assert_eq!(settlement.retirement.removed_placeholders.len(), 1);
+        assert_eq!(
+            settlement.retirement.removed_placeholders[0].line_number,
+            5
+        );
+        assert!(settlement.day_text.contains("remember the alumni list"));
+        assert!(settlement.day_text.contains(
+            "- [x] (**1345-1355** [t:: 10m]) — FIX\n  - ~~[[fix#^prior]]~~\n  - 🍅 ~~[[sase#^other]]~~\n"
+        ));
+        assert!(settlement.day_text.contains(
+            "- [x] (**1450-1455** [t:: 5m]) — READ\n  - 🍅 ~~[[dev#^ref-claude-reset-support-request]]~~\n"
+        ));
+    }
+
+    #[test]
+    fn zero_keeps_entire_same_named_source_entry_with_prose() {
+        let vault = TempVault::new();
+        let (settings, plan, catalog, completed, link_statuses) =
+            bug_inputs(&vault);
+        let settlement = settle_fixture(
+            &vault,
+            "dev.md",
+            "ref-claude-reset-support-request",
+            DEV_TASK,
+            "2026/20261216.md",
+            REPEATED_READ_PLACEHOLDERS,
+            TookMode::OpenClose,
+            &completed,
+            &link_statuses,
+            TookAnswer::Zero,
+            &settings,
+            &plan,
+            &catalog,
+            at(14, 53),
+        )
+        .expect("zero consumes the selected link");
+
+        assert_eq!(settlement.disposition, TookDisposition::Consumed);
+        assert!(settlement.filed_row.is_none());
+        assert_eq!(settlement.source_placeholder_line, 4);
+        assert_eq!(settlement.source_placeholder_ordinal, 1);
+        assert_eq!(
+            settlement.day_text,
+            concat!(
+                "## Pomodoros\n",
+                "\n",
+                "- [ ] () — READ\n",
+                "- [ ] () — READ\n",
+                "  remember the alumni list\n",
+            )
+        );
+        assert!(settlement.retirement.removed_placeholders.is_empty());
+    }
+
+    #[test]
+    fn already_done_zero_keeps_children_and_retry_refuses_without_writes() {
+        use super::super::super::batch::CaptureBatchPlanner;
+
+        let vault = TempVault::new();
+        let task = concat!(
+            "- [x] Read Claude reset support request #task ",
+            "[completion:: 2026-12-16] [closed_at:: 1451] ",
+            "^ref-claude-reset-support-request\n",
+        );
+        let day = concat!(
+            "## Pomodoros\n",
+            "\n",
+            "- [ ] () — READ\n",
+            "  - [[dev#^ref-claude-reset-support-request]]\n",
+            "    - remember the alumni list\n",
+        );
+        let task_path = vault.write("dev.md", task);
+        let day_path = vault.write("2026/20261216.md", day);
+        let completed = BTreeSet::from([(
+            task_path.clone(),
+            "ref-claude-reset-support-request".to_string(),
+        )]);
+        let mut planner = CaptureBatchPlanner::default();
+        planner.stage(&task_path, task.to_string()).unwrap();
+        planner.stage(&day_path, day.to_string()).unwrap();
+        let capture =
+            took_capture_state(&vault.path, &planner, &day_path, &completed);
+        let (settings, plan, catalog, _, _) = bug_inputs(&vault);
+        let input = TookSettleInput {
+            bob_dir: &vault.path,
+            identity: TookIdentity {
+                path: PathBuf::from("dev.md"),
+                block_id: "ref-claude-reset-support-request".to_string(),
+            },
+            task_path: &task_path,
+            task_contents: task,
+            day_path: &day_path,
+            day_contents: day,
+            settings: &settings,
+            plan: &plan,
+            catalog: &catalog,
+            today: today(),
+            now: at(14, 53),
+            mode: TookMode::AlreadyDoneToday,
+            capture: &capture,
+            answer: TookAnswer::Zero,
+            recorded_windows: &[],
+        };
+        let settlement =
+            settle_took(&input).expect("already-Done zero settles");
+        assert_eq!(settlement.disposition, TookDisposition::Consumed);
+        assert!(settlement.filed_row.is_none());
+        assert!(settlement.day_text.contains(
+            "  - Read Claude reset support request\n    - remember the alumni list\n"
+        ));
+        assert_eq!(
+            std::fs::read_to_string(&task_path).unwrap(),
+            task,
+            "ledger-only settlement must not write the task note or close minute"
+        );
+
+        let mut retry_planner = CaptureBatchPlanner::default();
+        retry_planner.stage(&task_path, task.to_string()).unwrap();
+        retry_planner
+            .stage(&day_path, settlement.day_text.clone())
+            .unwrap();
+        let retry_capture = took_capture_state(
+            &vault.path,
+            &retry_planner,
+            &day_path,
+            &completed,
+        );
+        let retry_input = TookSettleInput {
+            capture: &retry_capture,
+            day_contents: &settlement.day_text,
+            ..input
+        };
+        let refusal = settle_took(&retry_input)
+            .expect_err("retry has no live dedicated source");
+        assert_eq!(refusal.as_str(), "no_placeholder_link");
+        assert_eq!(
+            std::fs::read_to_string(&day_path).unwrap(),
+            day,
+            "a refused retry must leave the caller's vault files untouched"
+        );
+    }
+
+    #[test]
+    fn whole_settle_preserves_crlf_and_missing_final_newline() {
+        let vault = TempVault::new();
+        let (settings, plan, catalog, completed, link_statuses) =
+            bug_inputs(&vault);
+        for (label, day, crlf, final_newline) in [
+            (
+                "CRLF",
+                concat!(
+                    "## Pomodoros\r\n",
+                    "\r\n",
+                    "- [ ] () — READ\r\n",
+                    "  - [[dev#^ref-claude-reset-support-request]]",
+                ),
+                true,
+                false,
+            ),
+            (
+                "LF",
+                concat!(
+                    "## Pomodoros\n",
+                    "\n",
+                    "- [ ] () — READ\n",
+                    "  - [[dev#^ref-claude-reset-support-request]]\n",
+                ),
+                false,
+                true,
+            ),
+        ] {
+            let settlement = settle_fixture(
+                &vault,
+                "dev.md",
+                "ref-claude-reset-support-request",
+                DEV_TASK,
+                "2026/20261216.md",
+                day,
+                TookMode::OpenClose,
+                &completed,
+                &link_statuses,
+                answer("x=1"),
+                &settings,
+                &plan,
+                &catalog,
+                at(14, 53),
+            )
+            .unwrap_or_else(|error| panic!("{label} settle: {error:?}"));
+            if crlf {
+                let normalized = settlement.day_text.replace("\r\n", "");
+                assert!(
+                    !normalized.contains('\n'),
+                    "{label} postimage must retain CRLF: {:?}",
+                    settlement.day_text
+                );
+            }
+            assert_eq!(
+                settlement.day_text.ends_with('\n'),
+                final_newline,
+                "{label} final newline: {:?}",
+                settlement.day_text
+            );
+        }
+    }
+
+    #[test]
+    fn daily_note_task_keeps_preclose_facts_with_postclose_ledger() {
+        use super::super::super::batch::CaptureBatchPlanner;
+
+        let vault = TempVault::new();
+        let preclose = concat!(
+            "## Tasks\n",
+            "- [ ] Read this day's plan #task [type:: READ] ^daily-task\n",
+            "\n",
+            "## Pomodoros\n",
+            "\n",
+            "- [ ] () — READ\n",
+            "  - [[#^daily-task]]\n",
+        );
+        let postclose = concat!(
+            "## Tasks\n",
+            "- [x] Read this day's plan #task [type:: READ] ",
+            "[completion:: 2026-12-16] [closed_at:: 1453] ^daily-task\n",
+            "\n",
+            "## Pomodoros\n",
+            "\n",
+            "- [ ] () — READ\n",
+            "  - [[#^daily-task]]\n",
+            "  - [[job#^job-id]]\n",
+        );
+        let day_path = vault.write("2026/20261216.md", postclose);
+        let job_path = vault.write("job.md", JOB_TASK);
+        let mut planner = CaptureBatchPlanner::default();
+        planner.stage(&day_path, postclose.to_string()).unwrap();
+        planner.stage(&job_path, JOB_TASK.to_string()).unwrap();
+        let completed =
+            BTreeSet::from([(day_path.clone(), "daily-task".to_string())]);
+        let capture =
+            took_capture_state(&vault.path, &planner, &day_path, &completed);
+        let settings = settings();
+        let plan = PlanConfig::default();
+        let catalog = catalog(&[("read", "READ")]);
+        let settlement = settle_took(&TookSettleInput {
+            bob_dir: &vault.path,
+            identity: TookIdentity {
+                path: PathBuf::from("2026/20261216.md"),
+                block_id: "daily-task".to_string(),
+            },
+            task_path: &day_path,
+            task_contents: preclose,
+            day_path: &day_path,
+            day_contents: postclose,
+            settings: &settings,
+            plan: &plan,
+            catalog: &catalog,
+            today: today(),
+            now: at(14, 53),
+            mode: TookMode::OpenClose,
+            capture: &capture,
+            answer: answer("x=1"),
+            recorded_windows: &[],
+        })
+        .expect("same-note task settles against post-close staged ledger");
+
+        assert_eq!(settlement.source_line, 7);
+        assert!(settlement.day_text.contains(
+            "- [x] (**1450-1455** [t:: 5m]) — READ\n  - 🍅 ~~[[#^daily-task]]~~\n"
+        ));
+        assert!(settlement
+            .day_text
+            .contains("- [ ] () — READ\n  - [[job#^job-id]]\n"));
+        assert!(settlement.day_text.contains("[closed_at:: 1453]"));
     }
 
     /// Parent §1 regression: `1` at 14:53 files the exact bytes.
@@ -874,85 +1493,32 @@ mod tests {
         assert_eq!(by_type.get("FIX"), Some(&10));
         assert_eq!(by_type.get("READ"), Some(&5));
 
-        // Task attribution: the five READ minutes belong to dev alone.
-        let credited = attribute_closed_minutes(
-            &vault,
-            &settled,
-            &vault.path.join("2026/20261216.md"),
+        // Production per-session credit splits links by resolved identity.
+        let resolver = crate::native::pomodoro_homes::HomeResolver::new(
+            crate::native::pomodoro_homes::DiskHomeSource::new(
+                vault.path.clone(),
+            ),
         );
+        let read_row = closed
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some("READ"))
+            .expect("Took READ row");
+        let links = crate::native::pomodoro_homes::counted_session_links(
+            &settled,
+            read_row.line.saturating_sub(1),
+        );
+        let credited =
+            crate::native::pomodoro_homes::closed_session_task_credit(
+                &links,
+                5,
+                Path::new("2026/20261216.md"),
+                &resolver,
+            )
+            .expect("resolved task credit");
         assert_eq!(
-            credited.get(&(
-                PathBuf::from("dev.md"),
-                "ref-claude-reset-support-request".to_string()
-            )),
+            credited.get("dev.md#^ref-claude-reset-support-request"),
             Some(&5)
         );
-        assert!(
-            !credited.contains_key(&(
-                PathBuf::from("job.md"),
-                "ref-paperclip-founding-engineer".to_string()
-            )),
-            "job earns no minutes"
-        );
-    }
-
-    /// Attribute each closed row's minutes to the struck task links it
-    /// holds, resolving through the staged vault like the close planner.
-    fn attribute_closed_minutes(
-        vault: &TempVault,
-        day_text: &str,
-        day_abs: &Path,
-    ) -> BTreeMap<(PathBuf, String), i64> {
-        use crate::native::capture::{session_clock, SessionClock};
-        use crate::native::vault_links::LinkResolution;
-        let mut staged = BTreeMap::new();
-        staged.insert(day_abs.to_path_buf(), Some(day_text.to_string()));
-        let resolver =
-            SnapshotCloseVault::from_staged(vault.path.clone(), staged);
-        let lines = task_status_hooks::logical_lines(day_text);
-        let mut out = BTreeMap::new();
-        let Some(section) =
-            crate::native::pomodoro::pomodoros_section_range(&lines)
-        else {
-            return out;
-        };
-        let model = task_status_hooks::scan_pomodoros(&lines, section);
-        for (entry_index, entry) in model.entries.iter().enumerate() {
-            if !entry.completed {
-                continue;
-            }
-            let headline = lines.get(entry.line_index).copied().unwrap_or("");
-            let minutes = match session_clock(headline) {
-                SessionClock::Worked { minutes }
-                | SessionClock::OffClock { minutes, .. } => minutes as i64,
-                SessionClock::Placeholder => 0,
-            };
-            for bullet in model
-                .bullets
-                .iter()
-                .filter(|bullet| bullet.entry_index == entry_index)
-            {
-                for link in &bullet.links {
-                    if !link.struck {
-                        continue;
-                    }
-                    if let LinkResolution::Found(path) =
-                        resolver.resolve_target(day_abs, &link.reference.target)
-                    {
-                        let relative = path
-                            .strip_prefix(&vault.path)
-                            .map(Path::to_path_buf)
-                            .unwrap_or(path);
-                        *out.entry((
-                            relative,
-                            link.reference.block_id.clone(),
-                        ))
-                        .or_insert(0) += minutes;
-                    }
-                }
-            }
-        }
-        out
     }
 
     /// Off-clock dev task: `[off:: 5m]`, 10 Worked and the same span.
@@ -991,24 +1557,39 @@ mod tests {
         assert_eq!(span.tracked.worked, 10);
         assert_eq!(span.tracked.off_clock, 5);
         assert_eq!(span.gaps_minutes, 55);
-        let credited = attribute_closed_minutes(
-            &vault,
-            &settlement.day_text,
-            &vault.path.join("2026/20261216.md"),
+        let resolver = crate::native::pomodoro_homes::HomeResolver::new(
+            crate::native::pomodoro_homes::DiskHomeSource::new(
+                vault.path.clone(),
+            ),
         );
+        let read_row = scan
+            .entries
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some("READ"))
+            .expect("Took READ row");
+        let links = crate::native::pomodoro_homes::counted_session_links(
+            &settlement.day_text,
+            read_row.line.saturating_sub(1),
+        );
+        let credited =
+            crate::native::pomodoro_homes::closed_session_task_credit(
+                &links,
+                5,
+                Path::new("2026/20261216.md"),
+                &resolver,
+            )
+            .expect("resolved off-clock task credit");
         assert_eq!(
-            credited.get(&(
-                PathBuf::from("dev.md"),
-                "ref-claude-reset-support-request".to_string()
-            )),
+            credited.get("dev.md#^ref-claude-reset-support-request"),
             Some(&5)
         );
     }
 
-    /// Settle output is reconcile-stable: ordinary retirement passes twice
-    /// with no duplicate and no movement.
+    /// Production reconcile is stable twice over a fully settled ledger:
+    /// the no-override path keeps its ordinary dedupe setting and leaves the
+    /// Took row, its sole marked link, and the surviving successor in place.
     #[test]
-    fn settled_day_survives_reconcile_twice() {
+    fn settled_day_survives_production_reconcile_twice() {
         let vault = TempVault::new();
         let (settings, plan, catalog, pre_completed, pre_statuses) =
             bug_inputs(&vault);
@@ -1029,39 +1610,66 @@ mod tests {
             at(14, 53),
         )
         .expect("bug fixture settles");
-        // Post-close world: dev is Done, job is still open.
-        let re_completed =
-            completed(&[("dev.md", "ref-claude-reset-support-request")]);
-        let re_statuses = statuses(&[
-            ("dev", "ref-claude-reset-support-request", done("dev.md")),
-            (
-                "job",
-                "ref-paperclip-founding-engineer",
-                live("job.md", ' '),
+        let day_path = vault.write("2026/20261216.md", &settlement.day_text);
+        vault.write("dev.md", DEV_TASK.replace("[ ]", "[x]").as_str());
+        vault.write("job.md", JOB_TASK);
+        vault.write(
+            ".obsidian/plugins/obsidian-tasks-plugin/data.json",
+            concat!(
+                "{\n",
+                "  \"globalFilter\": \"#task\",\n",
+                "  \"statusSettings\": {\n",
+                "    \"coreStatuses\": [\n",
+                "      {\"symbol\":\" \",\"name\":\"Ready\",\"type\":\"TODO\"},\n",
+                "      {\"symbol\":\"x\",\"name\":\"Done\",\"type\":\"DONE\"}\n",
+                "    ],\n",
+                "    \"customStatuses\": [\n",
+                "      {\"symbol\":\"*\",\"name\":\"Next\",\"type\":\"ON_HOLD\"},\n",
+                "      {\"symbol\":\"?\",\"name\":\"Blocked\",\"type\":\"ON_HOLD\"},\n",
+                "      {\"symbol\":\"/\",\"name\":\"In Progress\",\"type\":\"IN_PROGRESS\"},\n",
+                "      {\"symbol\":\"-\",\"name\":\"Canceled\",\"type\":\"CANCELLED\"}\n",
+                "    ]\n",
+                "  }\n",
+                "}\n",
             ),
+        );
+        let _env = crate::native::env::TestEnvGuard::set(&[
+            ("BOB_NOW", Some(std::ffi::OsStr::new("2026-12-16 15:00"))),
+            ("BOB_DAY_FILE", Some(day_path.as_os_str())),
         ]);
-        let first = retire_completed_links(
-            &settlement.day_text,
-            &re_completed,
-            &re_statuses,
-            &settings,
-        );
-        assert!(
-            !first.changed,
-            "first reconcile pass must not move: {}",
-            first.text
-        );
-        let second = retire_completed_links(
-            &first.text,
-            &re_completed,
-            &re_statuses,
-            &settings,
-        );
-        assert!(
-            !second.changed,
-            "second reconcile pass must not move: {}",
-            second.text
-        );
+        let args = vec![
+            std::ffi::OsString::from("--bob-dir"),
+            vault.path.as_os_str().to_os_string(),
+            std::ffi::OsString::from("--retry-timeout"),
+            std::ffi::OsString::from("0"),
+        ];
+        let mut first_reconcile = None;
+        for pass in 1..=2 {
+            assert_eq!(
+                task_status_hooks::run(args.clone()),
+                0,
+                "production reconcile pass {pass} succeeds"
+            );
+            let actual = fs::read_to_string(&day_path).unwrap();
+            if let Some(first) = &first_reconcile {
+                assert_eq!(
+                    actual, *first,
+                    "pass {pass} changed the reconciled ledger"
+                );
+            } else {
+                first_reconcile = Some(actual.clone());
+            }
+            assert_eq!(
+                actual
+                    .matches("🍅 ~~[[dev#^ref-claude-reset-support-request]]~~")
+                    .count(),
+                1,
+                "the selected link stays in exactly one Took row"
+            );
+            assert!(actual.contains(
+                "- [ ] () — READ\n  - [[job#^ref-paperclip-founding-engineer]]\n"
+            ));
+        }
     }
 
     /// A sole link removes its source placeholder via only-emptied cleanup.

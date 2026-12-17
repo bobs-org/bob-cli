@@ -22,7 +22,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -33,7 +33,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -56,7 +57,7 @@
         "reason": null,
         "source_line": 1,
         "name": "BUILD",
-        "sibling_link_count": 2,
+        "sibling_link_count": 1,
         "bullet_range": [
           2,
           4
@@ -67,7 +68,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -95,7 +97,7 @@
         "reason": null,
         "source_line": 1,
         "name": null,
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -106,7 +108,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -128,7 +131,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -139,7 +142,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -160,7 +164,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           3,
           4
@@ -171,7 +175,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 3
+        "ledger_line": 3,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -193,7 +198,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -204,7 +209,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -229,7 +235,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -240,7 +246,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -268,7 +275,7 @@
         "reason": null,
         "source_line": 6,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -279,7 +286,8 @@
           "source": "note",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -307,7 +315,7 @@
         "reason": null,
         "source_line": 6,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -318,7 +326,8 @@
           "source": "note",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -349,7 +358,7 @@
         "reason": null,
         "source_line": 5,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -360,7 +369,8 @@
           "source": "note",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -382,7 +392,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -393,7 +403,8 @@
           "source": "off_tag",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -415,7 +426,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -426,7 +437,8 @@
           "source": "on_tag",
           "conflict": true
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {
@@ -448,7 +460,7 @@
         "reason": null,
         "source_line": 1,
         "name": "DEV",
-        "sibling_link_count": 1,
+        "sibling_link_count": 0,
         "bullet_range": [
           2,
           3
@@ -459,7 +471,8 @@
           "source": "default",
           "conflict": false
         },
-        "ledger_line": 2
+        "ledger_line": 2,
+        "placeholder_ordinal": 0
       }
     },
     {

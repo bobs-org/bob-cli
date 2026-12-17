@@ -65,6 +65,7 @@ struct Expected {
     source_line: Option<usize>,
     name: Option<String>,
     sibling_link_count: Option<usize>,
+    placeholder_ordinal: Option<usize>,
     bullet_range: Option<[usize; 2]>,
     effective_type: Option<String>,
     clock: Option<ClockExpected>,
@@ -227,6 +228,13 @@ fn run_vector(vector: Vector) {
                 "{}: sibling link count",
                 vector.name
             );
+            if let Some(expected) = vector.expected.placeholder_ordinal {
+                assert_eq!(
+                    actual.placeholder_ordinal, expected,
+                    "{}: original placeholder ordinal",
+                    vector.name
+                );
+            }
             assert_eq!(
                 actual.bullet_range.start,
                 vector.expected.bullet_range.unwrap()[0],

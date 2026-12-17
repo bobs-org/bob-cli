@@ -112,6 +112,9 @@ pub(crate) struct TookEligible {
     pub(crate) clock: ClockResolution,
     /// One-based source placeholder line, useful for fresh-coordinate checks.
     pub(crate) ledger_line: usize,
+    /// Zero-based ordinal in the original day's Pomodoro scan. This pairs
+    /// repeated identical placeholder headlines with their own removal.
+    pub(crate) placeholder_ordinal: usize,
 }
 
 struct MatchedLink<'a> {
@@ -246,6 +249,11 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
         [matched] => matched,
         [_, _, ..] => return Err(TookRefusal::DuplicateLink),
     };
+    let placeholder_ordinal = ledger
+        .entries
+        .iter()
+        .position(|entry| entry.line == matched.entry.line)
+        .ok_or(TookRefusal::NoPlaceholderLink)?;
 
     let lines = task_status_hooks::logical_lines(day.contents);
     let line_refs = lines.to_vec();
@@ -296,12 +304,14 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
             day.contents,
             matched.entry.line.saturating_sub(1),
         )
-        .len(),
+        .len()
+        .saturating_sub(1),
         bullet_range: bullet.line_index..bullet.end_line,
         effective_type,
         effective_type_key,
         clock,
         ledger_line: matched.entry.line,
+        placeholder_ordinal,
     })
 }
 

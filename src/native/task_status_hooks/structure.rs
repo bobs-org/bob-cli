@@ -337,20 +337,17 @@ pub(crate) fn plan_structural_changes_with_override(
                         reserved_vec.iter().map(|i| i + 1).collect();
                 }
                 TookRetirementDestination::Consume { clean_text } => {
-                    let has_notes = bullet_has_child(lines, &bullet);
                     let line =
                         lines.get(bullet.line_index).copied().unwrap_or("");
                     let link = &bullet.links[0];
                     let source = &model.entries[bullet.entry_index];
-                    if has_notes {
+                    if let Some(edit) = keep_notes_for_consumed_bullet(
+                        lines, &bullet, link, clean_text,
+                    ) {
                         took_token_edits
                             .entry(bullet.line_index)
                             .or_default()
-                            .push(TokenEdit {
-                                start: link.edit_start,
-                                end: link.edit_end,
-                                replacement: clean_text.clone(),
-                            });
+                            .push(edit);
                         took_consumed.push(RemovedBlockedReference {
                             target: link.reference.target.clone(),
                             block_id: link.reference.block_id.clone(),
@@ -362,7 +359,7 @@ pub(crate) fn plan_structural_changes_with_override(
                             action: BlockedLinkAction::NotesKept,
                         });
                         took_source_lines = Vec::new();
-                    } else {
+                    } else if is_link_only_bullet(line, link) {
                         took_deleted.extend(bullet.line_index..bullet.end_line);
                         took_consumed.push(RemovedBlockedReference {
                             target: link.reference.target.clone(),
@@ -376,6 +373,22 @@ pub(crate) fn plan_structural_changes_with_override(
                         });
                         took_source_lines =
                             reserved_vec.iter().map(|i| i + 1).collect();
+                    } else {
+                        took_token_edits
+                            .entry(bullet.line_index)
+                            .or_default()
+                            .push(link_removal(line, link));
+                        took_consumed.push(RemovedBlockedReference {
+                            target: link.reference.target.clone(),
+                            block_id: link.reference.block_id.clone(),
+                            link: raw_link_token(line, link),
+                            line_number: bullet.line_index + 1,
+                            pomodoro: source.context.clone(),
+                            pomodoro_line_number: source.line_index + 1,
+                            task_path: override_spec.identity.0.clone(),
+                            action: BlockedLinkAction::TokenRemoved,
+                        });
+                        took_source_lines = Vec::new();
                     }
                 }
             }
@@ -843,9 +856,32 @@ fn plan_blocked_link_removals(
                 .expect("blocked links are resolved");
             let link_only =
                 blocked_links.len() == 1 && is_link_only_bullet(line, link);
-            let keeps_notes = link_only
+            let replacement = resolved.get(&link.reference).map(|reference| {
+                options
+                    .display_texts
+                    .get(&(
+                        reference.path.clone(),
+                        link.reference.block_id.clone(),
+                    ))
+                    .cloned()
+                    .unwrap_or_else(|| link.reference.block_id.clone())
+            });
+            let keep_edit = if blocked_links.len() == 1
                 && options.keep_notes
-                && bullet_has_child(lines, bullet);
+                && link_only
+            {
+                replacement.as_deref().and_then(|replacement| {
+                    keep_notes_for_consumed_bullet(
+                        lines,
+                        bullet,
+                        link,
+                        replacement,
+                    )
+                })
+            } else {
+                None
+            };
+            let keeps_notes = keep_edit.is_some();
             let action = if keeps_notes {
                 BlockedLinkAction::NotesKept
             } else if link_only {
@@ -869,27 +905,34 @@ fn plan_blocked_link_removals(
         // child notes and replace the consumed link with task text.
         let link_only = blocked_links.len() == 1
             && is_link_only_bullet(line, blocked_links[0]);
-        if link_only && options.keep_notes && bullet_has_child(lines, bullet) {
-            let link = blocked_links[0];
-            let identity = resolved
-                .get(&link.reference)
-                .map(|reference| {
-                    (reference.path.clone(), link.reference.block_id.clone())
+        if let Some(edit) =
+            (blocked_links.len() == 1 && options.keep_notes && link_only)
+                .then(|| {
+                    let link = blocked_links[0];
+                    let identity = resolved
+                        .get(&link.reference)
+                        .map(|reference| {
+                            (
+                                reference.path.clone(),
+                                link.reference.block_id.clone(),
+                            )
+                        })
+                        .expect("blocked links are resolved");
+                    let replacement = options
+                        .display_texts
+                        .get(&identity)
+                        .cloned()
+                        .unwrap_or_else(|| link.reference.block_id.clone());
+                    keep_notes_for_consumed_bullet(
+                        lines,
+                        bullet,
+                        link,
+                        &replacement,
+                    )
                 })
-                .expect("blocked links are resolved");
-            let replacement = options
-                .display_texts
-                .get(&identity)
-                .cloned()
-                .unwrap_or_else(|| link.reference.block_id.clone());
-            token_edits
-                .entry(bullet.line_index)
-                .or_default()
-                .push(TokenEdit {
-                    start: link.edit_start,
-                    end: link.edit_end,
-                    replacement,
-                });
+                .flatten()
+        {
+            token_edits.entry(bullet.line_index).or_default().push(edit);
         } else if link_only {
             deleted_lines.extend(bullet.line_index..bullet.end_line);
         } else {
@@ -905,6 +948,25 @@ fn plan_blocked_link_removals(
         }
     }
     (token_edits, deleted_lines, removed_blocked)
+}
+
+/// Shared per-bullet rule for Blocked consumption and Took zero: when a
+/// consumed dedicated link owns authored child notes, replace only that
+/// link with clean task text and leave the child subtree attached.
+fn keep_notes_for_consumed_bullet(
+    lines: &[&str],
+    bullet: &LinkBullet,
+    link: &LinkOccurrence,
+    clean_text: &str,
+) -> Option<TokenEdit> {
+    let line = lines.get(bullet.line_index).copied()?;
+    (is_link_only_bullet(line, link) && bullet_has_child(lines, bullet)).then(
+        || TokenEdit {
+            start: link.edit_start,
+            end: link.edit_end,
+            replacement: clean_text.to_string(),
+        },
+    )
 }
 
 fn bullet_has_child(lines: &[&str], bullet: &LinkBullet) -> bool {

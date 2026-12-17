@@ -17,7 +17,7 @@ use crate::native::{
     capture_pomodoros::{self, PomodoroState},
     config::{self, themes::ThemeSources},
     markdown, note_tasks, pomodoro,
-    pomodoro_homes::{DiskHomeSource, HomeResolver},
+    pomodoro_homes::{DiskHomeSource, HomeResolver, HomeSource, NoteFacts},
     pomodoro_themes::{
         agree::{self, AgreeChild},
         relocation_apply,
@@ -64,7 +64,7 @@ pub(crate) struct SnapshotTaskTypeLookup {
     staged: std::collections::BTreeMap<PathBuf, String>,
     catalog: Option<crate::native::pomodoro_themes::Catalog>,
     config: config::PlanConfig,
-    resolver: HomeResolver<DiskHomeSource>,
+    resolver: HomeResolver<StagedHomeSource>,
     settings: note_tasks::NoteTaskSettings,
 }
 
@@ -90,6 +90,27 @@ impl SnapshotTaskTypeLookup {
         let config = config::load_plan_config(&config::config_path())
             .unwrap_or_default();
         let settings = note_tasks::read_settings(vault);
+        Self::with_context(
+            vault,
+            daily_path,
+            daily_contents,
+            staged,
+            catalog,
+            config,
+            settings,
+        )
+    }
+
+    pub(crate) fn with_context(
+        vault: &Path,
+        daily_path: &Path,
+        daily_contents: &str,
+        staged: std::collections::BTreeMap<PathBuf, String>,
+        catalog: Option<crate::native::pomodoro_themes::Catalog>,
+        config: config::PlanConfig,
+        settings: note_tasks::NoteTaskSettings,
+    ) -> Self {
+        let home_staged = staged.clone();
         Self {
             vault: vault.to_path_buf(),
             daily_path: daily_path.to_path_buf(),
@@ -97,7 +118,11 @@ impl SnapshotTaskTypeLookup {
             staged,
             catalog,
             config,
-            resolver: HomeResolver::new(DiskHomeSource::new(vault)),
+            resolver: HomeResolver::new(StagedHomeSource {
+                vault: vault.to_path_buf(),
+                disk: DiskHomeSource::new(vault),
+                staged: home_staged,
+            }),
             settings,
         }
     }
@@ -115,6 +140,31 @@ impl SnapshotTaskTypeLookup {
             return Some(staged.clone());
         }
         std::fs::read_to_string(self.vault.join(residence)).ok()
+    }
+}
+
+/// Home facts must come from the same staged snapshot as task lines. The
+/// resolver still uses the vault index for link targets, then reads staged
+/// frontmatter before falling back to disk.
+struct StagedHomeSource {
+    vault: PathBuf,
+    disk: DiskHomeSource,
+    staged: std::collections::BTreeMap<PathBuf, String>,
+}
+
+impl HomeSource for StagedHomeSource {
+    fn resolve(&self, current: &Path, target: &str) -> LinkResolution {
+        self.disk.resolve(current, target)
+    }
+
+    fn read_facts(&self, path: &Path) -> Option<NoteFacts> {
+        let relative = path.strip_prefix(&self.vault).unwrap_or(path);
+        self.staged
+            .get(path)
+            .or_else(|| self.staged.get(relative))
+            .or_else(|| self.staged.get(&self.vault.join(relative)))
+            .map(|contents| NoteFacts::parse(contents))
+            .or_else(|| self.disk.read_facts(path))
     }
 }
 

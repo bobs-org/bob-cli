@@ -251,32 +251,38 @@ pub(crate) fn retire_completed_links_with_override(
             native_pomodoro::pomodoros_section_range(&updated_lines)
         {
             let updated_model = scan_pomodoros(&updated_lines, updated_section);
-            let mut guarded_deleted = BTreeSet::new();
-            for line_index in &empty_plan.deleted_lines {
-                let in_kept_entry = updated_model.entries.iter().any(|entry| {
-                    entry.line_index == *line_index
-                        && (entry.line_index + 1..entry.end_line).any(|child| {
-                            updated_lines.get(child).is_some_and(|text| {
-                                !text.trim().is_empty()
-                                    && text.as_bytes().first().is_some_and(
-                                        |byte| matches!(byte, b' ' | b'\t'),
-                                    )
-                            })
+            let mut keep_lines = BTreeSet::new();
+            let mut keep_original_lines = BTreeSet::new();
+            for (ordinal, entry) in updated_model.entries.iter().enumerate() {
+                if !empty_plan.deleted_lines.contains(&entry.line_index) {
+                    continue;
+                }
+                let has_indented_prose = (entry.line_index + 1..entry.end_line)
+                    .any(|child| {
+                        updated_lines.get(child).is_some_and(|text| {
+                            !text.trim().is_empty()
+                                && text.as_bytes().first().is_some_and(|byte| {
+                                    matches!(byte, b' ' | b'\t')
+                                })
                         })
-                });
-                if !in_kept_entry {
-                    guarded_deleted.insert(*line_index);
+                    });
+                if !has_indented_prose {
+                    continue;
+                }
+                // Decide at entry scope before deleting any line. The
+                // selected link may be gone while a continuation paragraph
+                // still belongs to the placeholder; keep its whole range.
+                keep_lines.extend(entry.line_index..entry.end_line);
+                if let Some(original) = model.entries.get(ordinal) {
+                    keep_original_lines.insert(original.line_index + 1);
                 }
             }
-            if guarded_deleted.len() != empty_plan.deleted_lines.len() {
-                let kept: BTreeSet<usize> = empty_plan
+            if !keep_lines.is_empty() {
+                empty_plan
                     .deleted_lines
-                    .difference(&guarded_deleted)
-                    .cloned()
-                    .collect();
-                empty_plan.deleted_lines = guarded_deleted;
+                    .retain(|line| !keep_lines.contains(line));
                 empty_plan.removed.retain(|removed| {
-                    !kept.contains(&(removed.line_number - 1))
+                    !keep_original_lines.contains(&removed.line_number)
                 });
             }
         }
