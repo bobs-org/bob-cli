@@ -32,11 +32,13 @@ pub(in crate::native::highlights_ref) fn print_dry_run(
         json,
         book_selection,
         None,
+        None,
     );
 }
 
 /// [`print_dry_run`] for a route that also names the saved source Markdown
-/// the overwrite would point at.
+/// the overwrite would point at. `files_line` is human-only and prints
+/// before `writes: none`.
 pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
     plan: &OverwritePreflight,
     title: &str,
@@ -45,6 +47,7 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
     json: bool,
     book_selection: Option<&crate::native::books::BookBirthSelection>,
     source_markdown: Option<&str>,
+    files_line: Option<&str>,
 ) {
     if json
         && (plan.book.is_some()
@@ -92,6 +95,9 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
     }
     if let Some(pointer) = source_markdown {
         println!("source_markdown: {pointer}");
+    }
+    if let Some(line) = files_line {
+        println!("{line}");
     }
     println!("writes: none");
 }

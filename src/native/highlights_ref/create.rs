@@ -2663,6 +2663,26 @@ fn overwrite_local_pdf(
     )
 }
 
+/// Shared Markdown / `-M` overwrite `files:` plan. Human dry-run only;
+/// JSON book previews omit it so `-d -j` stays parseable.
+fn overwrite_files_line(
+    source: &Path,
+    markdown: &str,
+    vault_root: &Path,
+    scratch: &Path,
+    ref_type: &str,
+    stem: &str,
+) -> Option<String> {
+    super::local_links::dry_run_line_with_carry(
+        pandoc_command().as_deref(),
+        source,
+        markdown,
+        vault_root,
+        scratch,
+        Some((ref_type, stem, markdown.as_bytes())),
+    )
+}
+
 fn overwrite_markdown(
     config: &Config,
     source: &Path,
@@ -2710,30 +2730,23 @@ fn overwrite_markdown(
             Some(&title),
         )?;
     if options.dry_run {
-        // Match create's dry run: same `files:` plan for local links.
-        // Computed before the human plan so `writes: none` stays last.
-        let files_line = super::local_links::dry_run_line_with_carry(
-            pandoc_command().as_deref(),
+        let files_line = overwrite_files_line(
             &canonical,
             &markdown,
             &config.bob_dir,
             scratch.path(),
-            Some((
-                plan.ref_type.as_str(),
-                plan.member.stem.as_str(),
-                markdown.as_bytes(),
-            )),
+            plan.ref_type.as_str(),
+            plan.member.stem.as_str(),
         );
-        if let Some(line) = files_line {
-            println!("{line}");
-        }
-        super::overwrite::local::print_dry_run(
+        super::overwrite::local::print_dry_run_with_source(
             &plan,
             &title,
             replacing,
             options.explicit_status.as_deref(),
             options.json,
             request.book_selection.as_ref(),
+            None,
+            files_line.as_deref(),
         );
         return Ok(());
     }
@@ -2960,6 +2973,14 @@ fn overwrite_vault_note(
             Some(&title),
         )?;
     if options.dry_run {
+        let files_line = overwrite_files_line(
+            &snapshot.note.canonical_path,
+            store_markdown,
+            &config.bob_dir,
+            scratch.path(),
+            plan.ref_type.as_str(),
+            plan.member.stem.as_str(),
+        );
         super::overwrite::local::print_dry_run_with_source(
             &plan,
             &title,
@@ -2974,6 +2995,7 @@ fn overwrite_vault_note(
                 .as_ref()
                 .filter(|_| !options.plain)
                 .map(|store| store.pointer.as_str()),
+            files_line.as_deref(),
         );
         emit_plain_track_fallback_warnings(&snapshot);
         return Ok(());
@@ -11174,8 +11196,12 @@ fn main() {}
         }
         let temp = TempDir::new("local-links-incident");
         git_init(&temp.path);
-        let notes = temp.path.join("notes");
+        let vault = temp.path.join("vault");
+        let src = temp.path.join("src");
+        fs::create_dir_all(&src).expect("src");
+        let notes = vault.join("notes");
         fs::create_dir_all(notes.join("subdir")).expect("notes");
+        fs::create_dir_all(src.join("subdir")).expect("src subdir");
         fs::write(notes.join("photo.png"), TINY_PNG).expect("photo");
         fs::write(notes.join("chart.png"), TINY_PNG).expect("chart");
         fs::write(
@@ -11184,109 +11210,104 @@ fn main() {}
         )
         .expect("svg");
         fs::write(notes.join("sibling.md"), "# Sibling\n").expect("sibling");
-        fs::write(temp.path.join("other.md"), "# Other\n").expect("other");
+        fs::write(vault.join("other.md"), "# Other\n").expect("other");
+        fs::write(src.join("extra.md"), "# Extra\n\n![pic](pic.png)\n")
+            .expect("extra");
+        fs::write(src.join("pic.png"), TINY_PNG).expect("pic");
+        fs::write(src.join("weekly.md"), "# Weekly notes\n\nBody.\n")
+            .expect("weekly source");
+        fs::write(src.join(".hidden.md"), "# Hidden\n").expect("hidden");
+        fs::create_dir_all(vault.join("ref/chat")).expect("ref dir");
+        fs::write(
+            vault.join("ref/chat/weekly.md"),
+            "---\ntype: \"[[ref]]\"\nid: weekly\nref_type: chat\ntitle: Weekly notes\n---\n# Weekly notes\n",
+        )
+        .expect("ref note");
         let markdown = "\
 # Local links
 
-See [photo](photo.png) and [chart](chart.png) and [diagram](diagram.svg)
-and [sibling](sibling.md). Also [other](../other.md#Heading).
+See [photo](../vault/notes/photo.png) and [chart](../vault/notes/chart.png) and [diagram](../vault/notes/diagram.svg)
+and [sibling](../vault/notes/sibling.md). Also [other](../vault/other.md#Heading).
 
 Visit [site](https://example.com/x?q=1#frag) and jump [here](#local-links).
 
 Autolink create.rs:12 and path src/x.rs:12.
 
 A [folder](subdir) and a [missing](gone.md) file.
+
+See [extra](extra.md) and [weekly](weekly.md) and [hidden](.hidden.md).
 ";
-        let source = notes.join("doc.md");
+        let source = src.join("doc.md");
         fs::write(&source, markdown).expect("source");
         let frozen = temp.path.join("frozen").join("doc.md");
         fs::create_dir_all(frozen.parent().expect("frozen parent"))
             .expect("frozen dir");
         fs::write(&frozen, markdown).expect("frozen");
-        for name in ["photo.png", "chart.png", "diagram.svg", "sibling.md"] {
-            fs::copy(notes.join(name), frozen.parent().unwrap().join(name))
+        for name in ["extra.md", "pic.png", "weekly.md"] {
+            fs::copy(src.join(name), frozen.parent().unwrap().join(name))
                 .expect("stage frozen sibling");
         }
         fs::create_dir_all(frozen.parent().unwrap().join("subdir"))
             .expect("frozen subdir");
-        fs::copy(
-            temp.path.join("other.md"),
-            temp.path.join("frozen").join("other.md"),
-        )
-        .expect("stage frozen parent note");
 
         let pandoc = pandoc_command().expect("pandoc checked above");
-        let pass = super::super::local_links::prepare(
+        let pass = super::super::local_links::prepare_with_carry(
             Some(pandoc.as_os_str()),
             &frozen,
             &source,
             markdown,
-            &temp.path,
+            &vault,
             &temp.path.join("scratch"),
+            Some(("chat", "doc", markdown.as_bytes())),
+            false,
         );
-        let mut plan = mermaid_plan(&temp, &source);
-        plan.title = "Local links".to_string();
-        plan.source_markdown = Some(markdown.to_string());
-        let (layout_default, prose_words) = default_table_settings();
-        let mut filters =
-            write_render_filters(&temp.path, &layout_default, prose_words)
-                .expect("write filters");
-        filters.local_links = pass.filter.clone();
-        let render_path = temp.path.join("local-links.pdf");
-        let reports = render_temp_pdf_from(
-            &pandoc,
-            &plan,
-            &render_path,
-            &filters,
-            None,
-            Some(&frozen),
-            Some(&temp.path),
-        )
-        .expect("render local-links PDF");
-        // Post-render gate: no dead annotations survive, and positive
-        // counts prove flattening every link cannot pass.
-        {
-            let gate_ctx =
-                super::super::link_gate::GateContext::for_vault(&temp.path);
-            let stats = super::super::link_gate::assert_gate_clean(
-                &render_path,
-                &gate_ctx,
-                4,
-            );
-            assert!(stats.obsidian_open >= 3, "vault links kept: {:?}", stats);
-            assert!(stats.ok_uri >= 1, "https kept: {:?}", stats);
-        }
-        let vault = temp.path.file_name().unwrap().to_str().unwrap();
+        assert!(
+            !pass.unrecorded,
+            "collect must succeed: {:?}",
+            pass.warnings()
+        );
+        let vault_name = vault.file_name().unwrap().to_str().unwrap();
         let sibling_uri = super::super::note_snapshot::obsidian_uri(
-            vault,
+            vault_name,
             "notes/sibling.md",
         );
-        let photo_uri =
-            super::super::note_snapshot::obsidian_uri(vault, "notes/photo.png");
+        let photo_uri = super::super::note_snapshot::obsidian_uri(
+            vault_name,
+            "notes/photo.png",
+        );
         let other_uri = super::super::note_snapshot::obsidian_uri_with_fragment(
-            vault,
+            vault_name,
             "other.md",
             Some(&super::super::note_snapshot::LinkFragment::Heading(
                 "Heading".to_string(),
             )),
         );
+        let hash12 =
+            super::super::source_store::hash12_for(markdown.as_bytes());
+        let extra_rel =
+            format!("_generated/ref-files/chat/doc--{hash12}/src/extra.md");
+        let extra_uri =
+            super::super::note_snapshot::obsidian_uri(vault_name, &extra_rel);
+        let weekly_uri = "obsidian://bob-ref?id=weekly";
         assert!(
             pass.files.iter().any(|file| {
-                file.target == "sibling.md"
+                file.target == "../vault/notes/sibling.md"
                     && file.uri.as_deref() == Some(sibling_uri.as_str())
             }),
             "sibling vault record: {:?}",
             pass.files
         );
         assert!(
-            pass.files.iter().any(|file| file.target == "photo.png"
-                && file.uri.as_deref() == Some(photo_uri.as_str())),
+            pass.files.iter().any(|file| {
+                file.target == "../vault/notes/photo.png"
+                    && file.uri.as_deref() == Some(photo_uri.as_str())
+            }),
             "photo vault record: {:?}",
             pass.files
         );
         assert!(
             pass.files.iter().any(|file| {
-                file.target == "../other.md#Heading"
+                file.target == "../vault/other.md#Heading"
                     && file.uri.as_deref() == Some(other_uri.as_str())
             }),
             "other vault record: {:?}",
@@ -11308,9 +11329,100 @@ A [folder](subdir) and a [missing](gone.md) file.
             "directory: {:?}",
             pass.files
         );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "extra.md"
+                    && file.kind == super::super::local_links::FileKind::Carried
+                    && file.uri.as_deref() == Some(extra_uri.as_str())
+            }),
+            "carried extra.md: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "weekly.md"
+                    && file.kind
+                        == super::super::local_links::FileKind::Reference
+                    && file.uri.as_deref() == Some(weekly_uri)
+            }),
+            "weekly reference: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == ".hidden.md"
+                    && file.reason.as_deref() == Some("hidden path")
+            }),
+            "hidden path: {:?}",
+            pass.files
+        );
         let line = pass.files_line().expect("files line");
         assert!(line.contains("in vault"), "{line}");
         assert!(line.contains("unlinked"), "{line}");
+        assert!(line.contains("carried"), "{line}");
+        assert!(line.contains("reference"), "{line}");
+        assert!(
+            pass.warnings().iter().any(|warning| {
+                warning.contains("gone.md") && warning.contains("(missing)")
+            }),
+            "stderr missing warning: {:?}",
+            pass.warnings()
+        );
+        assert!(
+            pass.warnings().iter().any(|warning| {
+                warning.contains("subdir") && warning.contains("(directory)")
+            }),
+            "stderr directory warning: {:?}",
+            pass.warnings()
+        );
+        assert!(
+            pass.warnings().iter().any(|warning| {
+                warning.contains(".hidden.md")
+                    && warning.contains("(hidden path)")
+            }),
+            "stderr hidden-path warning: {:?}",
+            pass.warnings()
+        );
+
+        let mut plan = mermaid_plan(&temp, &source);
+        plan.title = "Local links".to_string();
+        plan.source_markdown = Some(markdown.to_string());
+        let (layout_default, prose_words) = default_table_settings();
+        let mut filters =
+            write_render_filters(&temp.path, &layout_default, prose_words)
+                .expect("write filters");
+        filters.local_links = pass.filter.clone();
+        let render_path = temp.path.join("local-links.pdf");
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &plan,
+            &render_path,
+            &filters,
+            None,
+            Some(&frozen),
+            Some(&vault),
+        )
+        .expect("render local-links PDF");
+        let carry_rel: Vec<PathBuf> = pass
+            .filter
+            .as_ref()
+            .map(|filter| filter.carry_rel_paths.clone())
+            .unwrap_or_default();
+        // Post-render gate: no dead annotations survive, and positive
+        // counts prove flattening every link cannot pass.
+        {
+            let gate_ctx = super::super::link_gate::GateContext::for_render(
+                &vault, &carry_rel,
+            );
+            let stats = super::super::link_gate::assert_gate_clean(
+                &render_path,
+                &gate_ctx,
+                7,
+            );
+            assert!(stats.obsidian_open >= 5, "vault links kept: {:?}", stats);
+            assert!(stats.ok_uri >= 1, "https kept: {:?}", stats);
+            assert!(stats.bob_ref >= 1, "bob-ref kept: {:?}", stats);
+        }
 
         let super::super::code_catalog::CatalogOutcome::Catalog(catalog) =
             &reports.code_catalog
@@ -11333,6 +11445,11 @@ A [folder](subdir) and a [missing](gone.md) file.
             "catalog sibling uri: {urls:?}"
         );
         assert!(
+            urls.iter().any(|url| *url == extra_uri),
+            "catalog carried uri: {urls:?}"
+        );
+        assert!(urls.contains(&weekly_uri), "catalog bob-ref uri: {urls:?}");
+        assert!(
             urls.iter()
                 .all(|url| { url.contains("://") || url.starts_with('#') }),
             "no scheme-less catalog urls: {urls:?}"
@@ -11348,6 +11465,14 @@ A [folder](subdir) and a [missing](gone.md) file.
         assert!(
             annot_uris.iter().any(|uri| *uri == sibling_uri),
             "sibling annotation: {annot_uris:?}"
+        );
+        assert!(
+            annot_uris.iter().any(|uri| *uri == extra_uri),
+            "carried annotation: {annot_uris:?}"
+        );
+        assert!(
+            annot_uris.contains(&weekly_uri),
+            "bob-ref annotation: {annot_uris:?}"
         );
         assert!(
             annot_uris
@@ -11371,6 +11496,74 @@ A [folder](subdir) and a [missing](gone.md) file.
             panic!("return links: {:?}", reports.return_links);
         };
         assert_eq!(report.paired, 1, "{report:?}");
+
+        let pdf_sha =
+            super::super::io::sha256_file(&render_path).expect("hash pdf");
+        let stored = super::super::source_store::write_store(
+            &vault,
+            super::super::source_store::StoreWriteParams {
+                ref_type: "chat",
+                stem: "doc",
+                source_bytes: markdown.as_bytes(),
+                route: "markdown",
+                origin: source.display().to_string(),
+                source_note: None,
+                source_note_sha256: None,
+                source_note_options: None,
+                pdf_rel: "lib/chat/doc.pdf".to_string(),
+                pdf_sha256: pdf_sha,
+                catalog: &reports.code_catalog,
+                verified: None,
+                audible_snapshot: None,
+                files: super::catalog_files(&pass),
+                source_repo: pass.source_repo.clone(),
+            },
+        )
+        .expect("persist source store");
+        let saved = fs::read(vault.join(&stored.pointer)).expect("source.md");
+        assert_eq!(saved, markdown.as_bytes(), "source.md matches input");
+        let catalog_path = vault
+            .join(&stored.pointer)
+            .parent()
+            .expect("store dir")
+            .join("code.json");
+        let catalog_raw =
+            fs::read_to_string(&catalog_path).expect("read code.json");
+        let on_disk: super::super::source_store::StoredCatalog =
+            serde_json::from_str(&catalog_raw).expect("parse code.json");
+        let disk_urls: Vec<&str> = on_disk
+            .links
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|link| link.url.as_str())
+            .collect();
+        assert!(
+            disk_urls.iter().any(|url| *url == extra_uri),
+            "{disk_urls:?}"
+        );
+        assert!(disk_urls.contains(&weekly_uri), "{disk_urls:?}");
+        let disk_files = on_disk.files.as_deref().unwrap_or(&[]);
+        for target in [
+            "../vault/notes/sibling.md",
+            "extra.md",
+            "weekly.md",
+            "gone.md",
+            "subdir",
+            ".hidden.md",
+        ] {
+            assert!(
+                disk_files.iter().any(|file| file.target == target),
+                "code.json files[] records {target}: {disk_files:?}"
+            );
+        }
+        assert!(
+            disk_files.iter().any(|file| {
+                file.target == ".hidden.md"
+                    && file.reason.as_deref() == Some("hidden path")
+            }),
+            "hidden path persisted: {disk_files:?}"
+        );
     }
 
     #[test]
@@ -11387,12 +11580,15 @@ A [folder](subdir) and a [missing](gone.md) file.
         fs::write(notes.join("sub/a.md"), "# Nested A\n").expect("nested");
         fs::write(notes.join("café.md"), "# Cafe\n").expect("utf8");
         fs::write(notes.join("hello.md"), "# Hello\n").expect("hello");
+        fs::write(notes.join("extra.md"), "# Extra\n").expect("extra");
         let outside = temp.path.join("secret.md");
         fs::write(&outside, "secret\n").expect("outside");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, notes.join("escape.md"))
             .expect("symlink");
-        let markdown = "\
+        let wrap_label = "This deliberately long extra link label wraps across several PDF lines so every annotation region still opens the same extra.md vault target after the hostile wrap and the gate keeps all of those matching regions";
+        let markdown = format!(
+            "\
 ---
 bob-return-links: false
 ---
@@ -11401,20 +11597,21 @@ bob-return-links: false
 
 [dup](a.md) and [nested](sub/a.md) and [cafe](caf%C3%A9.md)
 and [encoded](foo%2Fbar.md) and [escape](escape.md) and
-[wrap](hello.md).
-";
+[{wrap_label}](extra.md).
+"
+        );
         let source = notes.join("doc.md");
-        fs::write(&source, markdown).expect("source");
+        fs::write(&source, &markdown).expect("source");
         let frozen = temp.path.join("frozen").join("doc.md");
         fs::create_dir_all(frozen.parent().expect("parent"))
             .expect("frozen dir");
-        fs::write(&frozen, markdown).expect("frozen");
+        fs::write(&frozen, &markdown).expect("frozen");
         let pandoc = pandoc_command().expect("pandoc");
         let pass = super::super::local_links::prepare(
             Some(pandoc.as_os_str()),
             &frozen,
             &source,
-            markdown,
+            &markdown,
             &vault,
             &temp.path.join("scratch"),
         );
@@ -11470,10 +11667,10 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
             let stats = super::super::link_gate::assert_gate_clean(
                 &render_path,
                 &gate_ctx,
-                2,
+                4,
             );
             assert!(
-                stats.obsidian_open >= 2,
+                stats.obsidian_open >= 3,
                 "hostile vault links kept: {:?}",
                 stats
             );
@@ -11481,6 +11678,19 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
         assert!(!pdf_bytes_contain(&render_path, "/Launch"), "no /Launch");
         assert!(!pdf_bytes_contain(&render_path, "/GoToR"), "no /GoToR");
         let annotations = link_annotation_uris(&render_path);
+        let vault_name = vault.file_name().unwrap().to_str().unwrap();
+        let extra_uri = super::super::note_snapshot::obsidian_uri(
+            vault_name,
+            "notes/extra.md",
+        );
+        let extra_hits = annotations
+            .iter()
+            .filter(|(_, uri)| uri == extra_uri.as_str())
+            .count();
+        assert!(
+            extra_hits >= 2,
+            "wrapped extra.md spans multiple annotations: {extra_hits} {annotations:?}"
+        );
         for (_, uri) in &annotations {
             assert!(
                 uri.contains("://") || uri.starts_with('#'),

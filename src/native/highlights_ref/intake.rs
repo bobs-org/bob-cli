@@ -349,7 +349,11 @@ fn file_unit(
     };
 
     if !unit.is_library_pdf()
-        && let Err(failure) = session.pre_sync()
+        && let Err(failure) = session.pre_sync(&pending_pre_sync_paths(
+            config,
+            &unit,
+            request.expected_source_pointer,
+        ))
     {
         return queue_intake(
             config,
@@ -454,10 +458,14 @@ impl IntakeSession {
         })
     }
 
-    fn pre_sync(&self) -> std::result::Result<(), QueueFailure> {
-        let report = vault_sync::run_cycle_with_existing_lock_report(
+    fn pre_sync(
+        &self,
+        skip_untracked: &[PathBuf],
+    ) -> std::result::Result<(), QueueFailure> {
+        let report = vault_sync::run_cycle_with_existing_lock_report_skipping(
             &self.child_env,
             true,
+            skip_untracked,
         );
         if report.ok && report.conflicts.is_empty() {
             return Ok(());
@@ -802,6 +810,73 @@ pub(super) struct Ingested {
 enum IngestFailure {
     Queued(QueueFailure),
     Incomplete(String),
+}
+
+fn unit_ref_type_and_stem(
+    config: &Config,
+    unit: &IntakeUnit,
+) -> Option<(String, String)> {
+    let pdf = unit.library_pdf();
+    let rel = pdf
+        .strip_prefix(&config.lib_dir)
+        .ok()
+        .or_else(|| pdf.strip_prefix(&config.xlib_dir).ok())?;
+    if rel.components().count() != 2 {
+        return None;
+    }
+    let ref_type = rel.parent()?.to_str()?.to_string();
+    let stem = rel.file_stem()?.to_str()?.to_string();
+    if ref_type.is_empty() || stem.is_empty() {
+        None
+    } else {
+        Some((ref_type, stem))
+    }
+}
+
+fn pending_pre_sync_paths(
+    config: &Config,
+    unit: &IntakeUnit,
+    expected_source_pointer: Option<&str>,
+) -> Vec<PathBuf> {
+    let pdf = unit_pdf_for_pending(unit);
+    let Ok(digest) = super::io::sha256_file(pdf) else {
+        return Vec::new();
+    };
+    let pointer = if let Some(pointer) = expected_source_pointer {
+        pointer.to_string()
+    } else {
+        let Some((ref_type, stem)) = unit_ref_type_and_stem(config, unit)
+        else {
+            return Vec::new();
+        };
+        match super::source_store::find_birth_store(
+            &config.bob_dir,
+            &ref_type,
+            &stem,
+            &digest,
+        ) {
+            Some(pointer) => pointer,
+            None => return Vec::new(),
+        }
+    };
+    super::source_store::pending_ingest_paths(
+        &config.bob_dir,
+        &pointer,
+        &digest,
+    )
+}
+
+fn pending_pre_sync_paths_for_units(
+    config: &Config,
+    units: &[IntakeUnit],
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for unit in units {
+        paths.extend(pending_pre_sync_paths(config, unit, None));
+    }
+    paths.sort();
+    paths.dedup();
+    paths
 }
 
 fn unit_pdf_for_pending(unit: &IntakeUnit) -> &Path {
@@ -1847,7 +1922,8 @@ fn drain_queue(
         Ok(session) => session,
         Err(failure) => return (Err(session_error(failure)), false),
     };
-    if let Err(error) = session.pre_sync().map_err(session_error) {
+    let skip = pending_pre_sync_paths_for_units(config, &units);
+    if let Err(error) = session.pre_sync(&skip).map_err(session_error) {
         return (Err(error), true);
     }
     // The pull cannot add to the gitignored queue, but another drain may have

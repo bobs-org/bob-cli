@@ -809,9 +809,10 @@ fn markdown_heading_outline_promotes_classic_book_on_overwrite() {
     assert_success(&initial);
     assert!(!vault.join("book_ideas.md").exists());
 
+    write_file(&temp.path().join("extra.md"), "# Extra\n");
     write_file(
         &source,
-        "# Ideas\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
+        "# Ideas\n\nSee [extra](extra.md).\n\n## 1. Chapter One\n\n## 2. Chapter Two\n\n## 3. Chapter Three\n",
     );
     let dry = create_command(&temp, &vault, &source, &fixture, &pandoc)
         .arg("-t")

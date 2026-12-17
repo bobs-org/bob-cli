@@ -1178,7 +1178,8 @@ fn capture_and_install(
         with_nothing_written(partless_adapter_error(failure))
     })?;
     let stripped =
-        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir);
+        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir)
+            .map_err(|error| with_nothing_written(CommandError::new(error)))?;
 
     // Plan audio before the guarded install, and before the listener runs.
     let listen_flow = match listen {
@@ -1437,7 +1438,8 @@ fn capture_and_install_overwrite(
         with_nothing_written(partless_adapter_error(failure))
     })?;
     let stripped =
-        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir);
+        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir)
+            .map_err(|error| with_nothing_written(CommandError::new(error)))?;
 
     let source_url = MarkerValue::List(
         urls.iter()

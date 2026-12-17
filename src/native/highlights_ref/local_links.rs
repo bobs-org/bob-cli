@@ -91,6 +91,7 @@ pub(crate) enum LinkOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum UnlinkReason {
     Missing,
+    HiddenPath,
     Directory,
     OutsideSourceRepository,
     UnknownScheme(String),
@@ -107,6 +108,7 @@ impl UnlinkReason {
     fn as_label(&self) -> String {
         match self {
             Self::Missing => "missing".to_string(),
+            Self::HiddenPath => "hidden path".to_string(),
             Self::Directory => "directory".to_string(),
             Self::OutsideSourceRepository => {
                 "outside the source repository".to_string()
@@ -230,6 +232,11 @@ impl LocalLinksPass {
 
     pub(crate) fn files_line(&self) -> Option<String> {
         files_line(self.opt_out, self.had_local_targets, &self.files)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 }
 
@@ -1146,7 +1153,7 @@ fn classify_existing(
         return Err(UnlinkReason::Directory);
     }
     if has_dot_component(relative) {
-        return Err(UnlinkReason::Missing);
+        return Err(UnlinkReason::HiddenPath);
     }
     let rel = relative.to_string_lossy().replace('\\', "/");
     let uri = match fragment.filter(|value| !value.is_empty()) {
@@ -1975,7 +1982,7 @@ mod tests {
             matches!(
                 resolve_target(".hidden.md", false, false, &ctx),
                 LinkOutcome::Unlinked {
-                    reason: UnlinkReason::Missing
+                    reason: UnlinkReason::HiddenPath
                 }
             ),
             "dotfile is not a vault link"
@@ -2392,7 +2399,7 @@ mod tests {
             matches!(
                 resolve_target(".config/a.md", false, false, &ctx),
                 LinkOutcome::Unlinked {
-                    reason: UnlinkReason::Missing
+                    reason: UnlinkReason::HiddenPath
                 }
             ),
             "dot-directory is not a vault link"

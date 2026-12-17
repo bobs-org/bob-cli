@@ -178,6 +178,10 @@ struct RunOptions {
     /// callers refuse to stage while an intent is pending, except those
     /// that already recovered before invoking the cycle.
     recover_overwrite_intent: bool,
+    /// Vault-relative paths intake is holding for its scoped commit.
+    /// Untracked matches stay out of this cycle's `git add -A`; tracked
+    /// or reused files still sync.
+    skip_untracked: Vec<PathBuf>,
 }
 
 impl RunOptions {
@@ -187,6 +191,7 @@ impl RunOptions {
             message: matches.get_one::<String>("message").cloned(),
             quiet: matches.get_flag("quiet"),
             recover_overwrite_intent: true,
+            skip_untracked: Vec::new(),
         }
     }
 }
@@ -555,8 +560,24 @@ pub(crate) fn run_cycle_with_existing_lock_report(
     child_env: &ChildEnv,
     quiet: bool,
 ) -> CycleReport {
+    run_cycle_with_existing_lock_report_skipping(child_env, quiet, &[])
+}
+
+/// [`run_cycle_with_existing_lock_report`] that leaves the given
+/// currently-untracked vault-relative paths unstaged. Tracked files in
+/// the same list still sync. Scope this to intake pre-sync.
+pub(crate) fn run_cycle_with_existing_lock_report_skipping(
+    child_env: &ChildEnv,
+    quiet: bool,
+    skip_untracked: &[PathBuf],
+) -> CycleReport {
     let options = RunOptions {
         quiet,
+        skip_untracked: skip_untracked
+            .iter()
+            .filter(|path| !path.as_os_str().is_empty() && !path.is_absolute())
+            .cloned()
+            .collect(),
         ..RunOptions::default()
     };
     run_cycle_with_env_report(options, child_env, quiet).1
@@ -699,6 +720,15 @@ fn run_cycle_inner(
 
     status.task_losses.clear();
     let mut changed_paths = working_tree_status(vault, child_env)?;
+    let skip_untracked = untracked_skip_paths(
+        vault,
+        child_env,
+        &options.skip_untracked,
+        &changed_paths,
+    )?;
+    if !skip_untracked.is_empty() {
+        changed_paths.retain(|entry| !skip_untracked.contains(&entry.path));
+    }
     let clobber_force_add = handle_clobbers(
         vault,
         child_env,
@@ -750,6 +780,9 @@ fn run_cycle_inner(
                     &format!("staging {} changed path(s)", changed_paths.len()),
                 );
                 git_success(vault, child_env, ["add", "-A", "."])?;
+                for path in &skip_untracked {
+                    git_unstage_path(vault, child_env, path)?;
+                }
             }
             for path in &force_add {
                 git_add_path(vault, child_env, path)?;
@@ -2198,6 +2231,67 @@ fn git_add_path(
     )
 }
 
+fn git_unstage_path(
+    vault: &Path,
+    child_env: &ChildEnv,
+    relative_path: &Path,
+) -> Result<(), CycleError> {
+    git_success_os(
+        vault,
+        child_env,
+        &[
+            OsStr::new("reset"),
+            OsStr::new("-q"),
+            OsStr::new("HEAD"),
+            OsStr::new("--"),
+        ],
+        relative_path,
+    )
+}
+
+fn path_is_tracked(
+    vault: &Path,
+    child_env: &ChildEnv,
+    relative_path: &Path,
+) -> Result<bool, CycleError> {
+    let output = git_output_os(
+        vault,
+        child_env,
+        &[
+            OsStr::new("ls-files"),
+            OsStr::new("--error-unmatch"),
+            OsStr::new("--"),
+        ],
+        relative_path,
+    )?;
+    Ok(output.status.success())
+}
+
+fn untracked_skip_paths(
+    vault: &Path,
+    child_env: &ChildEnv,
+    requested: &[PathBuf],
+    changed_paths: &[StatusEntry],
+) -> Result<BTreeSet<PathBuf>, CycleError> {
+    let changed: BTreeSet<&Path> = changed_paths
+        .iter()
+        .map(|entry| entry.path.as_path())
+        .collect();
+    let mut skip = BTreeSet::new();
+    for path in requested {
+        if path.as_os_str().is_empty() || path.is_absolute() {
+            continue;
+        }
+        if !changed.contains(path.as_path()) && !vault.join(path).is_file() {
+            continue;
+        }
+        if !path_is_tracked(vault, child_env, path)? {
+            skip.insert(path.clone());
+        }
+    }
+    Ok(skip)
+}
+
 fn push_origin_master(
     vault: &Path,
     child_env: &ChildEnv,
@@ -2495,20 +2589,29 @@ fn git_success_os(
     prefix: &[&OsStr],
     path: &Path,
 ) -> Result<(), CycleError> {
-    let mut command = ob::git_command_literal(vault, child_env);
-    command.args(prefix).arg(path);
-    let output = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|error| {
-            CycleError::fatal(format!("failed to run git: {error}"))
-        })?;
+    let output = git_output_os(vault, child_env, prefix, path)?;
     if output.status.success() {
         Ok(())
     } else {
         Err(CycleError::from_output("git", output))
     }
+}
+
+fn git_output_os(
+    vault: &Path,
+    child_env: &ChildEnv,
+    prefix: &[&OsStr],
+    path: &Path,
+) -> Result<Output, CycleError> {
+    let mut command = ob::git_command_literal(vault, child_env);
+    command.args(prefix).arg(path);
+    command
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| {
+            CycleError::fatal(format!("failed to run git: {error}"))
+        })
 }
 
 fn git_output<const N: usize>(

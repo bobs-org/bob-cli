@@ -241,23 +241,42 @@ pub(crate) fn rel_path_from_open_uri(uri: &str) -> Option<PathBuf> {
 }
 
 fn is_in_vault_file(vault_root: &Path, rel: &Path) -> bool {
+    if rel.as_os_str().is_empty() || rel.is_absolute() {
+        return false;
+    }
+    if rel.components().any(|component| {
+        !matches!(component, Component::Normal(_) | Component::CurDir)
+    }) {
+        return false;
+    }
+    if has_dot_component(&rel.to_string_lossy()) {
+        return false;
+    }
     let joined = vault_root.join(rel);
-    let Ok(meta) = std::fs::symlink_metadata(&joined) else {
-        return false;
-    };
-    if meta.is_file() {
-        return true;
-    }
-    if !meta.file_type().is_symlink() {
-        return false;
-    }
     let Ok(canon) = std::fs::canonicalize(&joined) else {
         return false;
     };
+    if !canon.is_file() {
+        return false;
+    }
     let Ok(vault_canon) = std::fs::canonicalize(vault_root) else {
         return false;
     };
-    canon.starts_with(&vault_canon) && canon.is_file()
+    let Ok(inside) = canon.strip_prefix(&vault_canon) else {
+        return false;
+    };
+    !has_dot_component(&inside.to_string_lossy())
+}
+
+fn with_markdown_extension(rel: &Path) -> Option<PathBuf> {
+    let name = rel.to_string_lossy();
+    if name.is_empty() || name.to_ascii_lowercase().ends_with(".md") {
+        None
+    } else {
+        let mut os = rel.as_os_str().to_os_string();
+        os.push(".md");
+        Some(PathBuf::from(os))
+    }
 }
 
 fn names_other_vault(query: &str, ctx: &GateContext<'_>) -> bool {
@@ -313,14 +332,15 @@ fn classify_obsidian(uri: &str, ctx: &GateContext<'_>) -> LinkClass {
     if is_in_vault_file(ctx.vault_root, &rel_path) {
         return LinkClass::ObsidianOpen;
     }
-    // Hand-written forms Obsidian opens: a vault path missing `.md`,
-    // or a bare note name that uniquely matches one vault note.
-    if rel_path.extension().is_none() {
-        let mut with_md = rel_path.clone();
-        with_md.set_extension("md");
-        if is_in_vault_file(ctx.vault_root, &with_md) {
-            return LinkClass::ObsidianOpen;
-        }
+    // Hand-written forms Obsidian opens: a vault path missing `.md`
+    // (including names that already contain a dot, such as
+    // `notes/release.2` → `notes/release.2.md`), or a bare note name
+    // that uniquely matches one vault note.
+    if let Some(with_md) = with_markdown_extension(&rel_path)
+        && (ctx.carry_rel_paths.contains(&with_md)
+            || is_in_vault_file(ctx.vault_root, &with_md))
+    {
+        return LinkClass::ObsidianOpen;
     }
     if !rel.contains('/') && ctx.unique_note(rel) {
         return LinkClass::ObsidianOpen;
@@ -863,40 +883,31 @@ pub(crate) fn apply_gate(
 }
 
 /// Gate a bob-rendered capture PDF. Direct third-party PDFs (`kind=pdf`)
-/// stay byte-exact.
+/// stay byte-exact. Test builds fail the render on a finding; production
+/// strips and warns.
 pub(crate) fn gate_capture_pdf(
     pdf_path: &Path,
     kind: Option<&str>,
     vault_root: &Path,
-) -> Vec<GateFinding> {
+) -> Result<Vec<GateFinding>, String> {
     if kind == Some("pdf") {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     gate_rendered_pdf(pdf_path, vault_root)
 }
 
 /// Gate any bob-rendered PDF (web collections, dossiers, ingest) with a
-/// vault context. Missing files are a no-op.
+/// vault context. Missing files are a no-op. Routes through [`apply_gate`]
+/// so tests fail closed and production strips.
 pub(crate) fn gate_rendered_pdf(
     pdf_path: &Path,
     vault_root: &Path,
-) -> Vec<GateFinding> {
+) -> Result<Vec<GateFinding>, String> {
     if !pdf_path.is_file() {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let ctx = GateContext::for_vault(vault_root);
-    match gate_and_strip(pdf_path, &ctx) {
-        Ok(outcome) => {
-            if outcome.stats.has_violations() {
-                emit_removed(&outcome.removed);
-            }
-            outcome.removed
-        }
-        Err(error) => {
-            eprintln!("warning: link gate unavailable: {error}");
-            Vec::new()
-        }
-    }
+    apply_gate(pdf_path, &ctx)
 }
 
 /// Warn once per removed link on stderr, matching create's `warning:` style.
@@ -1375,15 +1386,82 @@ mod tests {
         let pdf = tmp.join("third-party.pdf");
         pdf_with_links(&pdf, &[("relative/dead.md", [10, 700, 100, 720])], &[]);
         let before = fs::read(&pdf).expect("read fixture");
-        let skipped = gate_capture_pdf(&pdf, Some("pdf"), &vault);
+        let skipped =
+            gate_capture_pdf(&pdf, Some("pdf"), &vault).expect("skip");
         assert!(skipped.is_empty());
         assert_eq!(fs::read(&pdf).expect("reread skipped"), before);
 
         let article = tmp.join("article.pdf");
         fs::copy(&pdf, &article).expect("copy");
-        let removed = gate_capture_pdf(&article, Some("article"), &vault);
-        assert_eq!(removed.len(), 1);
-        assert_ne!(fs::read(&article).expect("reread gated"), before);
+        let err = gate_capture_pdf(&article, Some("article"), &vault)
+            .expect_err("test builds fail the render");
+        assert!(err.contains("violation"), "{err}");
+        assert_eq!(
+            fs::read(&article).expect("reread gated"),
+            before,
+            "a test-build finding leaves the fixture untouched"
+        );
+        let ctx = GateContext::for_vault(&vault);
+        let outcome = gate_and_strip(&article, &ctx).expect("production strip");
+        assert_eq!(outcome.removed.len(), 1);
+        assert_ne!(fs::read(&article).expect("reread stripped"), before);
+    }
+
+    #[test]
+    fn dotted_note_names_resolve_and_escapes_are_rejected() {
+        let tmp = tempdir("dotted-escape");
+        let vault = vault_with_note(&tmp, "notes/release.2.md");
+        fs::write(vault.join("notes/hello.md"), "# Hello\n").expect("hello");
+        let outside = tmp.join("outside");
+        fs::create_dir_all(&outside).expect("outside");
+        fs::write(outside.join("test.md"), "# Outside\n")
+            .expect("outside note");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, vault.join("exit"))
+                .expect("escaping directory symlink");
+        }
+        let dotted = open_uri(&vault, "notes/release.2");
+        let traversal = open_uri(&vault, "../outside/test.md");
+        #[cfg(unix)]
+        let escaped = open_uri(&vault, "exit/test.md");
+        let hidden = open_uri(&vault, "notes/.hidden.md");
+        fs::write(vault.join("notes/.hidden.md"), "# Hidden\n")
+            .expect("hidden");
+        let mut uris = vec![
+            (dotted.as_str(), [10, 700, 100, 720]),
+            (traversal.as_str(), [10, 680, 100, 700]),
+            (hidden.as_str(), [10, 640, 100, 660]),
+        ];
+        #[cfg(unix)]
+        uris.push((escaped.as_str(), [10, 660, 100, 680]));
+        let pdf = tmp.join("escape.pdf");
+        pdf_with_links(&pdf, &uris, &[]);
+        let ctx = GateContext::for_vault(&vault);
+        let stats = inspect(&pdf, &ctx).expect("inspect dotted");
+        assert_eq!(stats.obsidian_open, 1, "release.2.md kept: {stats:?}");
+        assert!(
+            stats.violations.iter().any(|f| f.uri.contains("outside")
+                && f.class == LinkClass::GotoMissing),
+            "parent traversal stripped: {:?}",
+            stats.violations
+        );
+        assert!(
+            stats.violations.iter().any(|f| f.uri.contains(".hidden")
+                && f.class == LinkClass::GotoMissing),
+            "hidden path stripped: {:?}",
+            stats.violations
+        );
+        #[cfg(unix)]
+        assert!(
+            stats
+                .violations
+                .iter()
+                .any(|f| f.uri.contains("exit")
+                    && f.class == LinkClass::GotoMissing),
+            "directory symlink escape stripped: {:?}",
+            stats.violations
+        );
     }
 
     #[test]

@@ -771,7 +771,8 @@ identical copies are reused, and a changed destination stays untouched while
 that link prints as text with a warning. Each render carries at most 200
 files. The attachment safeguards warn at 50 MiB and demote a file at 95 MiB
 or more; destinations Git would ignore are also demoted. Carried files are
-installed with the saved source after the PDF and join the same intake commit.
+installed before the PDF. The saved source is published after the PDF.
+Both join the same intake commit.
 The PDF and code catalog record each carried path, byte count, and SHA-256.
 Dry runs show the same carry plan and write no vault files.
 
@@ -797,7 +798,7 @@ only when the document had local targets, listing the nonzero counts
 (`files: 4 in vault · 2 references · 3 carried (412.6 KiB) · 1 unlinked`).
 Each distinct unlinked target also prints one
 `warning:` on stderr with a short reason (`missing`, `directory`,
-`outside the source repository`, `unsupported file type`,
+`hidden path`, `outside the source repository`, `unsupported file type`,
 `unknown scheme <s>`, `too large`, `would not sync`, `cap reached`, or
 `carried copy differs (<path>)`) and `(N links)` when the same target appears more
 than once. `--dry-run` prints the same `files:` plan without rendering.

@@ -189,7 +189,7 @@ pub(super) fn prepare(
                 candidate.reason = Some(UnlinkReason::TooLarge);
             } else if relative_has_dot_component(&candidate.relative) {
                 // Obsidian never opens dot paths and the gate strips them.
-                candidate.reason = Some(UnlinkReason::Missing);
+                candidate.reason = Some(UnlinkReason::HiddenPath);
             } else if !destination_is_contained(vault_root, &candidate.relative)
             {
                 candidate.reason = Some(UnlinkReason::CarriedCopyDiffers(
@@ -925,7 +925,7 @@ mod tests {
         assert!(
             matches!(
                 plan.linked.get(".hidden/note.md"),
-                Some(Err(UnlinkReason::Missing))
+                Some(Err(UnlinkReason::HiddenPath))
             ),
             "dot path refused: {:?}",
             plan.linked

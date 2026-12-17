@@ -145,7 +145,8 @@ pub(super) fn create_audiobook_route(
     let stripped = super::super::link_gate::gate_rendered_pdf(
         &rendered.pdf,
         &config.bob_dir,
-    );
+    )
+    .map_err(CommandError::new)?;
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -280,7 +281,8 @@ fn overwrite_audiobook(
     let stripped = super::super::link_gate::gate_rendered_pdf(
         &rendered.pdf,
         &config.bob_dir,
-    );
+    )
+    .map_err(CommandError::new)?;
     let title = dossier.title.clone();
     let info = PdfInfo {
         title: Some(title.clone()),

@@ -391,7 +391,8 @@ pub(super) fn capture_article(
         &out_pdf,
         response.kind.as_deref(),
         &config.bob_dir,
-    );
+    )
+    .map_err(CommandError::new)?;
     let mut extracted_title = options.title.clone().or(response.title.clone());
     if extracted_title.is_none() && is_direct_pdf {
         let stem_hint = options
@@ -928,7 +929,8 @@ pub(super) fn capture_article_overwrite(
         &out_pdf,
         response.kind.as_deref(),
         &config.bob_dir,
-    );
+    )
+    .map_err(CommandError::new)?;
     // The fetched identity is guarded before publication: a redirect that
     // now claims another family refuses instead of retargeting the
     // overwrite.

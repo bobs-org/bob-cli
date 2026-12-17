@@ -1104,7 +1104,8 @@ fn ingest_podcast_route(
         }
     }
     let stripped =
-        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir);
+        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir)
+            .map_err(|error| command_error(CommandError::new(error)))?;
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -1224,7 +1225,8 @@ fn ingest_audiobook_route(
         }
     }
     let stripped =
-        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir);
+        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir)
+            .map_err(|error| command_error(CommandError::new(error)))?;
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -1787,7 +1789,8 @@ fn ingest_article_route(
         &out_pdf,
         response.kind.as_deref(),
         &config.bob_dir,
-    );
+    )
+    .map_err(|error| command_error(CommandError::new(error)))?;
     let mut extracted_title = response.title.clone();
     if extracted_title.is_none() && is_direct_pdf {
         let stem_hint = stem_from_url(url).unwrap_or_default();

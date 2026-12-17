@@ -846,6 +846,38 @@ pub(crate) fn read_store(bob_dir: &Path, pointer: &str) -> StoreRead {
     }
 }
 
+/// Vault-relative store and carried paths that belong to this PDF.
+/// Intake pre-sync leaves these untracked files for the scoped ingest
+/// commit. Empty when the store is missing or the digest does not match.
+pub(super) fn pending_ingest_paths(
+    bob_dir: &Path,
+    pointer: &str,
+    pdf_sha256: &str,
+) -> Vec<PathBuf> {
+    let stored = read_store(bob_dir, pointer);
+    let Some(catalog) = stored.catalog else {
+        return Vec::new();
+    };
+    if catalog.pdf.sha256 != pdf_sha256 {
+        return Vec::new();
+    }
+    let pointer_path = PathBuf::from(pointer);
+    if pointer_path.is_absolute()
+        || pointer_path.as_os_str().is_empty()
+        || pointer_path.components().any(|component| {
+            !matches!(component, std::path::Component::Normal(_))
+        })
+    {
+        return Vec::new();
+    }
+    let mut paths = vec![pointer_path.clone()];
+    if let Some(parent) = pointer_path.parent() {
+        paths.push(parent.join("code.json"));
+    }
+    paths.extend(carried_paths_for_pdf(bob_dir, pointer, pdf_sha256));
+    paths
+}
+
 /// Carried file destinations whose manifest belongs to this exact PDF.
 /// Intake calls this after the store pointer has been checked, then adds
 /// the returned paths to the same scoped commit as the PDF and note.
@@ -1788,6 +1820,26 @@ mod tests {
             [PathBuf::from(carried)]
         );
         assert!(carried_paths_for_pdf(
+            &bob_dir,
+            &outcome.pointer,
+            &"00".repeat(32),
+        )
+        .is_empty());
+        let pending =
+            pending_ingest_paths(&bob_dir, &outcome.pointer, &"ab".repeat(32));
+        assert!(
+            pending.iter().any(|path| path.ends_with("source.md")),
+            "pending includes source.md: {pending:?}"
+        );
+        assert!(
+            pending.iter().any(|path| path.ends_with("code.json")),
+            "pending includes code.json: {pending:?}"
+        );
+        assert!(
+            pending.contains(&PathBuf::from(&carried)),
+            "pending includes carried path: {pending:?}"
+        );
+        assert!(pending_ingest_paths(
             &bob_dir,
             &outcome.pointer,
             &"00".repeat(32),

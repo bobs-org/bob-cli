@@ -1,6 +1,9 @@
 //! `bob ref scan --intake-only` drain tests.
 
-use super::ingest::{create_command, create_fixture, seed_synced_vault};
+use super::ingest::{
+    commit_paths, create_command, create_fixture, ingest_commit_touching,
+    seed_synced_vault, write_carry_source,
+};
 use crate::support::*;
 use fs2::FileExt;
 use std::{
@@ -199,6 +202,105 @@ fn intake_only_drains_a_queued_pdf_into_one_pushed_commit() {
         .expect("rerun scan --intake-only");
     assert_success(&again);
     assert_eq!(stdout(&again), "intake: nothing queued\n");
+}
+
+#[test]
+fn intake_only_drains_carried_files_in_the_specific_ingest_commit() {
+    let temp = TempDir::new("bob-cli-scan-intake-carry");
+    let (vault, peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    let source_dir = temp.path().join("queued_carry-src");
+    let source =
+        write_carry_source(&source_dir, "queued_carry", "queued_carry");
+    let extra_bytes = fs::read(source_dir.join("extra.md")).expect("extra.md");
+    let pic_bytes = fs::read(source_dir.join("pic.png")).expect("pic.png");
+    let output = create_command(&temp, &vault, &source, &fixture, &pandoc)
+        .arg("-k")
+        .arg("-N")
+        .arg("queued_carry")
+        .output()
+        .expect("queue PDF with carry");
+    assert_success(&output);
+    assert!(
+        vault.join("xlib/chat/queued_carry.pdf").is_file(),
+        "create -k must leave the PDF queued"
+    );
+
+    let drain = scan_command(&temp, &vault, &["-i"])
+        .output()
+        .expect("run scan --intake-only");
+    assert_success(&drain);
+    let report = stdout(&drain);
+    assert!(
+        report.contains(
+            "ingested: lib/chat/queued_carry.pdf → ref/chat/queued_carry.md"
+        ),
+        "{report}"
+    );
+
+    let sha = ingest_commit_touching(&vault, "lib/chat/queued_carry.pdf");
+    assert!(!sha.is_empty(), "ingest commit must add the library PDF");
+    let names = commit_paths(&vault, &sha);
+    assert!(
+        names
+            .lines()
+            .any(|line| line.trim() == "lib/chat/queued_carry.pdf"),
+        "ingest commit must add the library PDF:\n{names}"
+    );
+    assert!(
+        names
+            .lines()
+            .any(|line| line.trim() == "ref/chat/queued_carry.md"),
+        "ingest commit must add the reference note:\n{names}"
+    );
+    assert!(
+        names.contains("_generated/ref-files/chat/queued_carry--")
+            && names.contains("extra.md"),
+        "ingest commit must add the carried sibling Markdown:\n{names}"
+    );
+    assert!(
+        names.contains("_generated/ref-files/chat/queued_carry--")
+            && names.contains("pic.png"),
+        "ingest commit must add the embedded PNG:\n{names}"
+    );
+    assert!(
+        names.contains(".bob/ref-sources/chat/queued_carry--")
+            && names.contains("source.md"),
+        "ingest commit must add source.md:\n{names}"
+    );
+    assert!(
+        names.contains(".bob/ref-sources/chat/queued_carry--")
+            && names.contains("code.json"),
+        "ingest commit must add code.json:\n{names}"
+    );
+
+    git_in(&peer, ["pull", "-q", "--ff-only"]);
+    let carry_dir = vault
+        .join("_generated/ref-files/chat")
+        .read_dir()
+        .expect("carry dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name().is_some_and(|name| {
+                name.to_string_lossy().starts_with("queued_carry--")
+            })
+        })
+        .expect("carry destination");
+    let extra_rel = carry_dir.join("extra.md");
+    let pic_rel = carry_dir.join("pic.png");
+    let extra_vault = extra_rel
+        .strip_prefix(&vault)
+        .expect("vault-relative extra");
+    let pic_vault = pic_rel.strip_prefix(&vault).expect("vault-relative pic");
+    assert_eq!(
+        fs::read(peer.join(extra_vault)).expect("peer extra.md"),
+        extra_bytes
+    );
+    assert_eq!(
+        fs::read(peer.join(pic_vault)).expect("peer pic.png"),
+        pic_bytes
+    );
 }
 
 #[test]

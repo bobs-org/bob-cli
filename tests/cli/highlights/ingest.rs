@@ -4,6 +4,15 @@ use crate::support::*;
 use fs2::FileExt;
 use std::{fs, path::Path, process::Command};
 
+pub(super) const TINY_PNG: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+    0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+    0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+    0x0A, 0x49, 0x44, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05,
+    0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
 pub(super) fn create_fixture(
     temp: &TempDir,
 ) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -12,9 +21,58 @@ pub(super) fn create_fixture(
     let pandoc = temp.path().join("pandoc");
     write_executable(
         &pandoc,
-        "#!/bin/sh\nout=\nprev=\nfor arg in \"$@\"; do\n  if [ \"$prev\" = \"-o\" ]; then out=\"$arg\"; fi\n  prev=\"$arg\"\ndone\ncp \"$BOB_TEST_RENDERED_PDF\" \"$out\"\n",
+        r#"#!/bin/sh
+out=
+prev=
+manifest=
+src=
+for arg in "$@"; do
+  case "$arg" in
+    bob-local-links-manifest=*) manifest="${arg#*=}" ;;
+  esac
+  if [ "$prev" = "-o" ]; then out="$arg"; fi
+  prev="$arg"
+done
+for arg in "$@"; do
+  case "$arg" in
+    -*|*=*) continue ;;
+  esac
+  if [ -f "$arg" ]; then src="$arg"; break; fi
+done
+if [ -n "$out" ] && [ -n "$BOB_TEST_RENDERED_PDF" ]; then
+  cp "$BOB_TEST_RENDERED_PDF" "$out"
+fi
+if [ -n "$manifest" ] && [ -n "$src" ] && grep -q 'extra.md' "$src" 2>/dev/null; then
+  printf '%s\n' '[{"target":"extra.md","autolink":false}]' > "$manifest"
+fi
+"#,
     );
     (pdf, pandoc)
+}
+
+/// Isolated source git repo with a sibling Markdown file and an embedded PNG.
+pub(super) fn write_carry_source(
+    dir: &Path,
+    stem: &str,
+    title: &str,
+) -> std::path::PathBuf {
+    fs::create_dir_all(dir).expect("source dir");
+    git_in(dir, ["init", "-q"]);
+    write_file(&dir.join("extra.md"), "# Extra\n\n![pic](pic.png)\n");
+    fs::write(dir.join("pic.png"), TINY_PNG).expect("write pic.png");
+    let source = dir.join(format!("{stem}.md"));
+    write_file(&source, &format!("# {title}\n\nSee [extra](extra.md).\n"));
+    source
+}
+
+pub(super) fn ingest_commit_touching(vault: &Path, pdf_rel: &str) -> String {
+    let output = git_in(vault, ["log", "-1", "--format=%H", "--", pdf_rel]);
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+pub(super) fn commit_paths(vault: &Path, sha: &str) -> String {
+    let output = git_in(vault, ["show", "--format=", "--name-only", sha]);
+    String::from_utf8_lossy(&output.stdout).to_string()
 }
 
 pub(super) fn seed_parent(vault: &Path) {
@@ -215,6 +273,107 @@ fn create_ingests_pdf_audio_note_and_parent_as_one_scoped_pushed_commit() {
         !scan_report.contains("would create")
             && !scan_report.contains("note_action: create"),
         "follow-up scan must not plan a second note: {scan_report}"
+    );
+}
+
+#[test]
+fn create_ingests_carried_files_and_store_in_the_specific_ingest_commit() {
+    let temp = TempDir::new("bob-cli-create-ingest-carry");
+    let (vault, peer) = seed_synced_vault(&temp);
+    let (fixture, pandoc) = create_fixture(&temp);
+    let source_dir = temp.path().join("src");
+    let source = write_carry_source(&source_dir, "report", "Report");
+    let extra_bytes = fs::read(source_dir.join("extra.md")).expect("extra.md");
+    let pic_bytes = fs::read(source_dir.join("pic.png")).expect("pic.png");
+
+    let output = create_command(&temp, &vault, &source, &fixture, &pandoc)
+        .output()
+        .expect("run create with carried sibling");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("ingested: lib/chat/report.pdf → ref/chat/report.md"),
+        "{report}"
+    );
+    assert!(
+        report.contains("files:") && report.contains("carried"),
+        "create must report nonempty carried records: {report}"
+    );
+
+    let sha = ingest_commit_touching(&vault, "lib/chat/report.pdf");
+    assert!(!sha.is_empty(), "ingest commit must add the library PDF");
+    let names = commit_paths(&vault, &sha);
+    assert!(
+        names
+            .lines()
+            .any(|line| line.trim() == "lib/chat/report.pdf"),
+        "ingest commit must add the library PDF:\n{names}"
+    );
+    assert!(
+        names
+            .lines()
+            .any(|line| line.trim() == "ref/chat/report.md"),
+        "ingest commit must add the reference note:\n{names}"
+    );
+    assert!(
+        names.contains("_generated/ref-files/chat/report--")
+            && names.contains("extra.md"),
+        "ingest commit must add the carried sibling Markdown:\n{names}"
+    );
+    assert!(
+        names.contains("_generated/ref-files/chat/report--")
+            && names.contains("pic.png"),
+        "ingest commit must add the embedded PNG:\n{names}"
+    );
+    assert!(
+        names.contains(".bob/ref-sources/chat/report--")
+            && names.contains("source.md"),
+        "ingest commit must add source.md:\n{names}"
+    );
+    assert!(
+        names.contains(".bob/ref-sources/chat/report--")
+            && names.contains("code.json"),
+        "ingest commit must add code.json:\n{names}"
+    );
+
+    git_in(&peer, ["pull", "-q", "--ff-only"]);
+    let carry_dir = vault
+        .join("_generated/ref-files/chat")
+        .read_dir()
+        .expect("carry dir")
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name().is_some_and(|name| {
+                name.to_string_lossy().starts_with("report--")
+            })
+        })
+        .expect("carry destination");
+    let extra_rel = carry_dir.join("extra.md");
+    let pic_rel = carry_dir.join("pic.png");
+    let extra_vault = extra_rel
+        .strip_prefix(&vault)
+        .expect("vault-relative extra");
+    let pic_vault = pic_rel.strip_prefix(&vault).expect("vault-relative pic");
+    assert_eq!(
+        fs::read(&extra_rel).expect("vault extra.md"),
+        extra_bytes,
+        "carried extra.md bytes"
+    );
+    assert_eq!(
+        fs::read(&pic_rel).expect("vault pic.png"),
+        pic_bytes,
+        "carried pic.png bytes"
+    );
+    assert_eq!(
+        fs::read(peer.join(extra_vault)).expect("peer extra.md"),
+        extra_bytes,
+        "peer extra.md bytes"
+    );
+    assert_eq!(
+        fs::read(peer.join(pic_vault)).expect("peer pic.png"),
+        pic_bytes,
+        "peer pic.png bytes"
     );
 }
 
@@ -556,6 +715,10 @@ fn create_rolls_back_pdf_when_birth_task_selection_refuses() {
     git_in(&vault, ["add", "sase.md"]);
     git_in(&vault, ["commit", "-q", "-m", "seed ambiguous ref tasks"]);
     git_in(&vault, ["push", "-q", "origin", "master"]);
+    let head_before =
+        String::from_utf8(git_in(&vault, ["rev-parse", "HEAD"]).stdout)
+            .expect("head is utf8");
+    let head_before = head_before.trim().to_string();
     let source = temp.path().join("refused.md");
     write_file(&source, "# Refused\n");
     let output = create_command(&temp, &vault, &source, &fixture, &pandoc)
@@ -575,10 +738,33 @@ fn create_rolls_back_pdf_when_birth_task_selection_refuses() {
         "PDF must roll back to xlib"
     );
     assert!(!vault.join("lib/chat/refused.pdf").exists());
+    assert!(!vault.join("ref/chat/refused.md").exists());
+    let head_after =
+        String::from_utf8(git_in(&vault, ["rev-parse", "HEAD"]).stdout)
+            .expect("head is utf8");
+    assert_eq!(
+        head_after.trim(),
+        head_before,
+        "refused ingest must not create a pre-sync or ingest commit"
+    );
     let status = git_in(&vault, ["status", "--porcelain"]);
+    let porcelain = String::from_utf8_lossy(&status.stdout);
+    let leftover: Vec<&str> = porcelain
+        .lines()
+        .filter(|line| {
+            let path = line.get(3..).unwrap_or(line).trim();
+            !(line.starts_with("??")
+                && (path == ".bob/" || path.starts_with(".bob/ref-sources/")))
+        })
+        .collect();
     assert!(
-        status.stdout.is_empty(),
-        "pre-sync should leave a clean tree after rollback"
+        leftover.is_empty(),
+        "rollback must leave only the pending source store untracked:\n{porcelain}"
+    );
+    assert!(
+        porcelain.contains(".bob/ref-sources/")
+            || porcelain.contains(".bob/"),
+        "refused ingest keeps the write-once store for a later drain:\n{porcelain}"
     );
 }
 
