@@ -566,18 +566,161 @@ fn classify_raw(
     }
 }
 
-/// Read-only classification shared with `bob ref doctor`.
-pub(crate) fn inspect(
+/// PDF-derived facts for one link annotation. Vault-dependent
+/// classification (`obsidian://open`, `obsidian://bob-ref`) happens later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct PdfLinkFact {
+    pub page: u32,
+    pub uri: String,
+    pub action: PdfLinkAction,
+    pub dest_exists: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PdfLinkAction {
+    Uri,
+    Goto,
+    GotoR,
+    Launch,
+    Unknown,
+}
+
+impl PdfLinkAction {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Uri => "uri",
+            Self::Goto => "goto",
+            Self::GotoR => "gotor",
+            Self::Launch => "launch",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub(crate) fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "uri" => Some(Self::Uri),
+            "goto" => Some(Self::Goto),
+            "gotor" => Some(Self::GotoR),
+            "launch" => Some(Self::Launch),
+            "unknown" => Some(Self::Unknown),
+            _ => None,
+        }
+    }
+}
+
+fn dest_exists_named(
+    dest: &str,
+    display: &str,
+    dests: &BTreeMap<String, u32>,
+) -> bool {
+    dest == "page"
+        || dests.contains_key(dest)
+        || dests.contains_key(display)
+        || display
+            .strip_prefix('#')
+            .is_some_and(|name| dests.contains_key(name))
+}
+
+fn fact_from_raw(
+    raw: &RawAnnotation,
+    dests: &BTreeMap<String, u32>,
+) -> PdfLinkFact {
+    match &raw.kind {
+        RawKind::Uri { uri } => {
+            let dest_exists = uri.strip_prefix('#').is_some_and(|name| {
+                dests.contains_key(name) || dests.contains_key(uri)
+            });
+            PdfLinkFact {
+                page: raw.page,
+                uri: uri.clone(),
+                action: PdfLinkAction::Uri,
+                dest_exists,
+            }
+        }
+        RawKind::Goto { dest, display } | RawKind::Dest { dest, display } => {
+            PdfLinkFact {
+                page: raw.page,
+                uri: display.clone(),
+                action: PdfLinkAction::Goto,
+                dest_exists: dest_exists_named(dest, display, dests),
+            }
+        }
+        RawKind::GotoR { detail } => PdfLinkFact {
+            page: raw.page,
+            uri: detail.clone(),
+            action: PdfLinkAction::GotoR,
+            dest_exists: false,
+        },
+        RawKind::Launch { detail } => PdfLinkFact {
+            page: raw.page,
+            uri: detail.clone(),
+            action: PdfLinkAction::Launch,
+            dest_exists: false,
+        },
+        RawKind::UnknownAction { name } => PdfLinkFact {
+            page: raw.page,
+            uri: name.clone(),
+            action: PdfLinkAction::Unknown,
+            dest_exists: false,
+        },
+    }
+}
+
+/// Load link annotations without classifying vault-dependent classes.
+pub(crate) fn extract_link_facts(
     pdf_path: &Path,
-    ctx: &GateContext<'_>,
-) -> Result<GateStats, String> {
+) -> Result<Vec<PdfLinkFact>, String> {
     let document = Document::load(pdf_path)
         .map_err(|e| format!("read PDF {}: {e}", pdf_path.display()))?;
     let dests = pdf_dests::named_dest_pages(&document);
-    let raws = collect_annotations(&document);
+    Ok(collect_annotations(&document)
+        .iter()
+        .map(|raw| fact_from_raw(raw, &dests))
+        .collect())
+}
+
+/// Classify one cached or freshly extracted PDF fact against the vault.
+pub(crate) fn classify_fact(
+    fact: &PdfLinkFact,
+    ctx: &GateContext<'_>,
+) -> GateFinding {
+    let class = match fact.action {
+        PdfLinkAction::GotoR => LinkClass::GotoR,
+        PdfLinkAction::Launch => LinkClass::Launch,
+        PdfLinkAction::Unknown => LinkClass::UnknownScheme,
+        PdfLinkAction::Goto => {
+            if fact.dest_exists {
+                LinkClass::GotoOk
+            } else {
+                LinkClass::GotoMissing
+            }
+        }
+        PdfLinkAction::Uri => {
+            if fact.uri.starts_with('#') {
+                if fact.dest_exists {
+                    LinkClass::GotoOk
+                } else {
+                    LinkClass::GotoMissing
+                }
+            } else {
+                classify_uri(&fact.uri, ctx, &BTreeMap::new())
+            }
+        }
+    };
+    GateFinding {
+        uri: fact.uri.clone(),
+        page: fact.page,
+        class,
+    }
+}
+
+pub(crate) fn stats_from_facts(
+    facts: &[PdfLinkFact],
+    ctx: &GateContext<'_>,
+) -> GateStats {
     let mut stats = GateStats::default();
-    for raw in &raws {
-        let finding = classify_raw(raw, ctx, &dests);
+    for fact in facts {
+        let finding = classify_fact(fact, ctx);
         if finding.class.is_ok() {
             match finding.class {
                 LinkClass::OkUri => stats.ok_uri += 1,
@@ -590,7 +733,15 @@ pub(crate) fn inspect(
             stats.violations.push(finding);
         }
     }
-    Ok(stats)
+    stats
+}
+
+/// Read-only classification shared with `bob ref doctor`.
+pub(crate) fn inspect(
+    pdf_path: &Path,
+    ctx: &GateContext<'_>,
+) -> Result<GateStats, String> {
+    Ok(stats_from_facts(&extract_link_facts(pdf_path)?, ctx))
 }
 
 /// Strip every violating annotation in place. The text keeps its ink;

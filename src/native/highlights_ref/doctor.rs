@@ -659,43 +659,17 @@ fn append_book_chains_row(
 /// plus one warning naming up to the 10 worst references. Carried-file drift
 /// (bytes no longer matching the recorded `files[]` sha256) is a separate
 /// warning. Never fails the command and never writes into the vault; the
-/// per-host read cache lives under bob's cache directory.
+/// per-host read cache lives under bob's cache directory and stores only
+/// PDF-derived facts. Vault-dependent classes are re-classified every run.
 fn append_pdf_links_row(
     config: &Config,
     rows: &[crate::native::ref_library::RefRow],
     warnings: &mut Vec<String>,
 ) {
     let outcome = audit_pdf_links(config, rows);
-    if outcome.checked == 0 {
-        println!("pdf links: ok (no bob-rendered PDFs)");
-    } else if outcome.bad_pdfs == 0 {
-        println!("pdf links: ok ({} PDFs checked)", outcome.checked);
-    } else {
-        let breakdown = format_violation_breakdown(&outcome);
-        println!(
-            "pdf links: warn ({} of {} PDFs carry {} links that cannot open ({}))",
-            outcome.bad_pdfs, outcome.checked, outcome.total_violations, breakdown,
-        );
-        let mut worst = outcome.per_pdf.clone();
-        worst.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-        let listed: Vec<String> = worst
-            .iter()
-            .take(10)
-            .map(|(path, count)| {
-                format!(
-                    "{} ({})",
-                    path,
-                    plural_noun(*count, "dead link", "dead links"),
-                )
-            })
-            .collect();
-        warnings.push(format!(
-            "{} of {} bob-rendered PDFs carry {} links that cannot open: {}",
-            outcome.bad_pdfs,
-            outcome.checked,
-            outcome.total_violations,
-            listed.join(", "),
-        ));
+    println!("{}", pdf_links_row_line(&outcome));
+    if let Some(warning) = pdf_links_warning(&outcome) {
+        warnings.push(warning);
     }
 
     let drift = check_carried_drift(config, rows);
@@ -740,6 +714,48 @@ struct PdfLinksOutcome {
     /// (vault-relative PDF display, violation count) for PDFs with violations.
     per_pdf: Vec<(String, usize)>,
     carried_checked: usize,
+}
+
+fn pdf_links_row_line(outcome: &PdfLinksOutcome) -> String {
+    if outcome.checked == 0 {
+        "pdf links: ok (no bob-rendered PDFs)".to_string()
+    } else if outcome.bad_pdfs == 0 {
+        format!("pdf links: ok ({} PDFs checked)", outcome.checked)
+    } else {
+        format!(
+            "pdf links: warn ({} of {} PDFs carry {} links that cannot open ({}))",
+            outcome.bad_pdfs,
+            outcome.checked,
+            outcome.total_violations,
+            format_violation_breakdown(outcome),
+        )
+    }
+}
+
+fn pdf_links_warning(outcome: &PdfLinksOutcome) -> Option<String> {
+    if outcome.bad_pdfs == 0 {
+        return None;
+    }
+    let mut worst = outcome.per_pdf.clone();
+    worst.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let listed: Vec<String> = worst
+        .iter()
+        .take(10)
+        .map(|(path, count)| {
+            format!(
+                "{} ({})",
+                path,
+                plural_noun(*count, "dead link", "dead links"),
+            )
+        })
+        .collect();
+    Some(format!(
+        "{} of {} bob-rendered PDFs carry {} links that cannot open: {}",
+        outcome.bad_pdfs,
+        outcome.checked,
+        outcome.total_violations,
+        listed.join(", "),
+    ))
 }
 
 fn format_violation_breakdown(outcome: &PdfLinksOutcome) -> String {
@@ -835,19 +851,22 @@ fn audit_pdf_links(
             })
             .unwrap_or(0);
         let display = pdf_rel.to_string();
-        if let Some(cached) = cache_lookup(&cache, &display, size, mtime) {
-            outcome.checked += 1;
-            apply_cached_pdf(&mut outcome, &display, &cached);
-            continue;
-        }
-        let stats = match super::link_gate::inspect(&pdf_abs, &ctx) {
-            Ok(stats) => stats,
-            Err(_) => continue,
-        };
+        let facts =
+            if let Some(cached) = cache_lookup(&cache, &display, size, mtime) {
+                cached
+            } else {
+                match super::link_gate::extract_link_facts(&pdf_abs) {
+                    Ok(facts) => {
+                        cache_store(&mut cache, &display, size, mtime, &facts);
+                        cache_dirty = true;
+                        facts
+                    }
+                    Err(_) => continue,
+                }
+            };
+        let stats = super::link_gate::stats_from_facts(&facts, &ctx);
         outcome.checked += 1;
         apply_gate_stats(&mut outcome, &display, &stats);
-        cache_store(&mut cache, &display, size, mtime, &stats);
-        cache_dirty = true;
     }
     if cache_dirty {
         save_pdf_links_cache(&cache);
@@ -891,10 +910,11 @@ fn apply_gate_stats(
 }
 
 /// Per-host read cache for the audit row: 981 library PDFs take well over
-/// the ~5 s cold budget with lopdf, so cache per-PDF results keyed by
-/// path, size, and mtime under bob's cache directory. Never written into
-/// the vault; failures are ignored so doctor never fails on cache I/O.
-const PDF_LINKS_CACHE_VERSION: u32 = 1;
+/// the ~5 s cold budget with lopdf, so cache per-PDF PDF-derived facts
+/// keyed by path, size, and mtime under bob's cache directory. Vault-
+/// dependent classes are not stored. Never written into the vault;
+/// failures are ignored so doctor never fails on cache I/O.
+const PDF_LINKS_CACHE_VERSION: u32 = 2;
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct PdfLinksCacheFile {
@@ -906,14 +926,15 @@ struct PdfLinksCacheFile {
 struct PdfLinksCacheEntry {
     size: u64,
     mtime: u64,
-    violations: Vec<CachedViolation>,
+    facts: Vec<CachedFact>,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
-struct CachedViolation {
+struct CachedFact {
     uri: String,
     page: u32,
-    class: String,
+    action: String,
+    dest_exists: bool,
 }
 
 fn pdf_links_cache_path() -> std::path::PathBuf {
@@ -952,54 +973,25 @@ fn save_pdf_links_cache(cache: &PdfLinksCacheFile) {
     let _ = std::fs::write(&path, raw);
 }
 
-fn link_class_label(class: &LinkClass) -> &'static str {
-    match class {
-        LinkClass::OkUri => "ok_uri",
-        LinkClass::ObsidianOpen => "obsidian_open",
-        LinkClass::GotoOk => "goto_ok",
-        LinkClass::SchemeLess => "scheme_less",
-        LinkClass::GotoMissing => "goto_missing",
-        LinkClass::GotoR => "goto_r",
-        LinkClass::Launch => "launch",
-        LinkClass::UnknownScheme => "unknown_scheme",
-        LinkClass::BobRef => "bob_ref",
-    }
-}
-
-fn link_class_from_label(label: &str) -> Option<LinkClass> {
-    match label {
-        "scheme_less" => Some(LinkClass::SchemeLess),
-        "goto_missing" => Some(LinkClass::GotoMissing),
-        "goto_r" => Some(LinkClass::GotoR),
-        "launch" => Some(LinkClass::Launch),
-        "unknown_scheme" => Some(LinkClass::UnknownScheme),
-        _ => None,
-    }
-}
-
 fn cache_store(
     cache: &mut PdfLinksCacheFile,
     display: &str,
     size: u64,
     mtime: u64,
-    stats: &super::link_gate::GateStats,
+    facts: &[super::link_gate::PdfLinkFact],
 ) {
-    let violations = stats
-        .violations
+    let facts = facts
         .iter()
-        .map(|finding| CachedViolation {
-            uri: finding.uri.clone(),
-            page: finding.page,
-            class: link_class_label(&finding.class).to_string(),
+        .map(|fact| CachedFact {
+            uri: fact.uri.clone(),
+            page: fact.page,
+            action: fact.action.as_str().to_string(),
+            dest_exists: fact.dest_exists,
         })
         .collect();
     cache.entries.insert(
         display.to_string(),
-        PdfLinksCacheEntry {
-            size,
-            mtime,
-            violations,
-        },
+        PdfLinksCacheEntry { size, mtime, facts },
     );
 }
 
@@ -1008,50 +1000,23 @@ fn cache_lookup(
     display: &str,
     size: u64,
     mtime: u64,
-) -> Option<Vec<super::link_gate::GateFinding>> {
+) -> Option<Vec<super::link_gate::PdfLinkFact>> {
     let entry = cache.entries.get(display)?;
     if entry.size != size || entry.mtime != mtime {
         return None;
     }
-    let mut findings = Vec::new();
-    for cached in &entry.violations {
-        let class = link_class_from_label(&cached.class)?;
-        findings.push(super::link_gate::GateFinding {
+    let mut facts = Vec::with_capacity(entry.facts.len());
+    for cached in &entry.facts {
+        let action =
+            super::link_gate::PdfLinkAction::from_label(&cached.action)?;
+        facts.push(super::link_gate::PdfLinkFact {
             uri: cached.uri.clone(),
             page: cached.page,
-            class,
+            action,
+            dest_exists: cached.dest_exists,
         });
     }
-    Some(findings)
-}
-
-fn apply_cached_pdf(
-    outcome: &mut PdfLinksOutcome,
-    display: &str,
-    findings: &[super::link_gate::GateFinding],
-) {
-    if findings.is_empty() {
-        return;
-    }
-    outcome.bad_pdfs += 1;
-    outcome.total_violations += findings.len();
-    outcome.per_pdf.push((display.to_string(), findings.len()));
-    for finding in findings {
-        match finding.class {
-            LinkClass::SchemeLess => outcome.scheme_less += 1,
-            LinkClass::GotoR => outcome.goto_r += 1,
-            LinkClass::Launch => outcome.launch += 1,
-            LinkClass::GotoMissing => outcome.missing += 1,
-            LinkClass::UnknownScheme if is_file_line_uri(&finding.uri) => {
-                outcome.file_line += 1;
-            }
-            LinkClass::UnknownScheme => outcome.unknown_scheme += 1,
-            LinkClass::OkUri
-            | LinkClass::ObsidianOpen
-            | LinkClass::GotoOk
-            | LinkClass::BobRef => {}
-        }
-    }
+    Some(facts)
 }
 
 /// Count carried `files[]` records so the `carried files:` row can report
@@ -2014,7 +1979,7 @@ pub(super) fn is_pdf_path(path: &Path) -> bool {
 mod tests {
     use super::{
         audit_pdf_links, check_carried_drift, is_file_line_uri,
-        pdf_write_coordination_doctor,
+        pdf_links_row_line, pdf_links_warning, pdf_write_coordination_doctor,
     };
 
     #[test]
@@ -2234,6 +2199,8 @@ mod tests {
                 "create.rs:7584",
                 "gotor:other.pdf",
                 "launch:run.sh",
+                "#gone-dest",
+                "ftp://files.example/a",
             ],
         );
         let rows = vec![audit_row(
@@ -2244,12 +2211,19 @@ mod tests {
         let outcome = audit_pdf_links(&config, &rows);
         assert_eq!(outcome.checked, 1);
         assert_eq!(outcome.bad_pdfs, 1);
-        assert_eq!(outcome.total_violations, 4);
+        assert_eq!(outcome.total_violations, 6);
         assert_eq!(outcome.scheme_less, 1);
         assert_eq!(outcome.file_line, 1);
         assert_eq!(outcome.goto_r, 1);
         assert_eq!(outcome.launch, 1);
+        assert_eq!(outcome.missing, 1);
+        assert_eq!(outcome.unknown_scheme, 1);
         assert_eq!(outcome.per_pdf.len(), 1);
+        let line = pdf_links_row_line(&outcome);
+        assert!(
+            line.contains("1 missing") && line.contains("1 unknown scheme"),
+            "{line}"
+        );
     }
 
     #[test]
@@ -2332,5 +2306,90 @@ mod tests {
         let drift = check_carried_drift(&config, &rows);
         assert_eq!(drift.len(), 2);
         assert!(drift.contains(&carried_rel.to_string()));
+    }
+
+    fn open_uri(vault: &std::path::Path, file: &str) -> String {
+        let name = vault.file_name().and_then(|n| n.to_str()).unwrap();
+        format!(
+            "obsidian://open?vault={name}&file={}",
+            crate::native::highlights_ref::note_snapshot::percent_encode(file)
+        )
+    }
+
+    #[test]
+    fn vault_target_deleted_after_cache_hit_is_reported() {
+        let vault = tempfile::tempdir().expect("vault");
+        let (_cache, _guard) = isolated_cache("live-class");
+        let bob_dir = vault.path();
+        let config = audit_test_config(bob_dir);
+        let note_rel = "notes/hello.md";
+        std::fs::create_dir_all(bob_dir.join("notes")).expect("notes dir");
+        std::fs::write(bob_dir.join(note_rel), "# Hello\n").expect("note");
+        let pdf_rel = "lib/papers/live.pdf";
+        let uri = open_uri(bob_dir, note_rel);
+        write_link_pdf(&bob_dir.join(pdf_rel), &[uri.as_str()]);
+        let rows = vec![audit_row(
+            "ref/papers/live.md",
+            Some(pdf_rel),
+            Some(".bob/ref-sources/papers/live--0123456789ab/source.md"),
+        )];
+        let first = audit_pdf_links(&config, &rows);
+        assert_eq!(first.checked, 1);
+        assert_eq!(first.bad_pdfs, 0, "existing vault target stays openable");
+        std::fs::remove_file(bob_dir.join(note_rel)).expect("delete target");
+        let second = audit_pdf_links(&config, &rows);
+        assert_eq!(second.checked, 1);
+        assert_eq!(second.bad_pdfs, 1);
+        assert_eq!(second.missing, 1);
+        assert_eq!(second.total_violations, 1);
+    }
+
+    #[test]
+    fn warning_lists_the_ten_worst_pdfs() {
+        let vault = tempfile::tempdir().expect("vault");
+        let (_cache, _guard) = isolated_cache("top10");
+        let config = audit_test_config(vault.path());
+        let mut rows = Vec::new();
+        for i in 0..11 {
+            let pdf_rel = format!("lib/papers/w{i:02}.pdf");
+            write_link_pdf(
+                &vault.path().join(&pdf_rel),
+                &["ftp://files.example/a"],
+            );
+            rows.push(audit_row(
+                &format!("ref/papers/w{i:02}.md"),
+                Some(&pdf_rel),
+                Some(&format!(
+                    ".bob/ref-sources/papers/w{i:02}--0123456789ab/source.md"
+                )),
+            ));
+        }
+        let outcome = audit_pdf_links(&config, &rows);
+        assert_eq!(outcome.checked, 11);
+        assert_eq!(outcome.bad_pdfs, 11);
+        assert_eq!(outcome.unknown_scheme, 11);
+        let line = pdf_links_row_line(&outcome);
+        assert_eq!(
+            line,
+            "pdf links: warn (11 of 11 PDFs carry 11 links that cannot open (11 unknown scheme))"
+        );
+        let warning = pdf_links_warning(&outcome).expect("warning");
+        assert!(
+            warning.starts_with(
+                "11 of 11 bob-rendered PDFs carry 11 links that cannot open: "
+            ),
+            "{warning}"
+        );
+        for i in 0..10 {
+            assert!(
+                warning
+                    .contains(&format!("lib/papers/w{i:02}.pdf (1 dead link)")),
+                "expected w{i:02} in top 10: {warning}"
+            );
+        }
+        assert!(
+            !warning.contains("lib/papers/w10.pdf"),
+            "11th PDF stays off the top-10 list: {warning}"
+        );
     }
 }

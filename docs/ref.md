@@ -141,8 +141,11 @@ otherwise the row counts the PDFs and links that cannot open by class
 (relative, file:line, GoToR, launch, missing, unknown scheme) and warns
 with the up-to-10 worst references. `carried files: ok (N checked)`
 means every recorded carried copy still matches its sha256; otherwise it
-warns with the drifted paths. Both rows are read-only; the PDF scan keeps
-a per-host cache under bob's cache directory so repeat runs stay fast.
+warns with the drifted paths. Both rows are read-only. The PDF scan
+caches each annotation's URI or action kind, page, and whether a named
+destination exists (keyed by path, size, and mtime under bob's cache
+directory) so repeat runs stay fast; `obsidian://open` and
+`obsidian://bob-ref` are re-classified against the vault on every run.
 
 Doctor's warnings also cover the write-once version stores. `prose snapshots:` rows
 report the [prose snapshot](vault-git-sync.md#prose-snapshots) store, and `snapshots:`

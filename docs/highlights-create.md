@@ -785,7 +785,8 @@ digest, the path equals a stored `source.origin` or `source.repo`
 (remote plus repo-relative path), or exactly one reference id equals the
 file stem and the file's first H1 equals that reference's title.
 
-A click on `obsidian://bob-ref` opens the reference PDF in Highlights.
+A click on `obsidian://bob-ref` opens the reference PDF in Highlights
+([Open a reference URI](reference/plugins/bob-ref-uri.md)).
 
 Frontmatter `bob-local-links: false` skips rewriting: every non-`#` and
 non-keep-scheme link prints as plain text, and the summary reads
