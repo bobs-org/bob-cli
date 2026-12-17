@@ -1880,6 +1880,8 @@ mod tests {
                 arxiv: None,
                 doi: None,
             },
+            agent: None,
+            agent_url: None,
             author: None,
             published: None,
             captured: None,

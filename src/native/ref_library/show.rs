@@ -691,6 +691,13 @@ fn metadata_rows(row: &ShowRow) -> Vec<(String, String)> {
     if let Some(audio) = row.row.audio.as_deref() {
         rows.push(("audio".to_string(), audio.to_string()));
     }
+    if let Some(agent) = row.row.agent.as_deref() {
+        let value = match row.row.agent_url.as_deref() {
+            Some(url) => format!("{agent} · {url}"),
+            None => agent.to_string(),
+        };
+        rows.push(("agent".to_string(), value));
+    }
     if let Some(pointer) = row.row.source_markdown.as_deref() {
         let handle = row
             .row
@@ -1919,6 +1926,8 @@ mod tests {
                     arxiv: Some("2608.04278".to_string()),
                     doi: None,
                 },
+                agent: None,
+                agent_url: None,
                 author: None,
                 published: None,
                 captured: None,

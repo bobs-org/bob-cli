@@ -116,6 +116,46 @@ fn show_json_exposes_marker_id_and_null_for_missing_ids() {
     assert_eq!(document["refs"][1]["marker_id"], serde_json::Value::Null);
 }
 
+#[test]
+fn show_reads_safe_agent_attribution_without_confusing_source_url() {
+    let (_temp, vault) = inline_vault(
+        "bob-cli-ref-show-agent",
+        &[
+            (
+                "ref/papers/lead.md",
+                "---\ntype: '[[ref]]'\ntitle: Report\nstatus: ready\nsource_url: https://example.com/article\nagent: \"true\"\nagent_url: https://sase.example/agents/research.final\n---\n# Report\n",
+            ),
+            (
+                "ref/papers/unsafe_agent_url.md",
+                "---\ntype: '[[ref]]'\ntitle: Old report\nstatus: ready\nagent: safe-lead\nagent_url: javascript:alert(1)\n---\n# Old report\n",
+            ),
+        ],
+    );
+
+    let document = run_show_json(
+        &vault,
+        &["ref/papers/lead.md", "ref/papers/unsafe_agent_url.md"],
+    );
+    assert_eq!(document["schema_version"], 1);
+    let rows = document["refs"].as_array().expect("refs");
+    assert_eq!(rows[0]["agent"], "true");
+    assert_eq!(
+        rows[0]["agent_url"],
+        "https://sase.example/agents/research.final"
+    );
+    assert_eq!(
+        rows[0]["urls"],
+        serde_json::json!(["https://example.com/article"])
+    );
+    assert_eq!(rows[1]["agent"], "safe-lead");
+    assert_eq!(rows[1]["agent_url"], serde_json::Value::Null);
+
+    let human = run_show(&vault, &["ref/papers/lead.md"]);
+    assert_success(&human);
+    assert!(stdout(&human).contains("agent"));
+    assert!(stdout(&human).contains("sase.example/agents/research.final"));
+}
+
 fn vault_snapshot(vault: &Path) -> Vec<(String, Vec<u8>)> {
     let mut files = Vec::new();
     walk_snapshot(vault, vault, &mut files);

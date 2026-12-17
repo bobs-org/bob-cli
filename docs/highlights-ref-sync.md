@@ -608,7 +608,8 @@ PDF, and omitted otherwise. It never enters the marker projection, hash, or
 base.
 
 Standard synced user fields are `status`, `parent`, `title`, `id`, `research`,
-`aliases`, `topics`, `source_url`, `source_note`, `author`, `published`,
+`aliases`, `topics`, `source_url`, `source_note`, `agent`, `agent_url`,
+`author`, `published`,
 `captured`, `return_links`, and `hidden_notes`. `source_note` is the canonical source vault
 route for note snapshots. `id` is ordinary
 user frontmatter for the basename-derived source identifier and does not
@@ -625,6 +626,15 @@ the count of `#hide` note roots the edition left out (see
 [Hidden notes](records.md#hidden-notes)); it is stamped only when hiding
 applied and N > 0, projects without an unknown-field warning, and drops
 on `-f overwrite -U` or once the tags are gone.
+
+`agent` and `agent_url` form the reference producer attribution pair. The
+agent name is required when a URL is supplied; the URL is an independent
+absolute HTTP(S) attribution link, not the article's `source_url`. A scan
+keeps the pair together during marker/frontmatter conflict handling and only
+synchronizes metadata; it never re-typesets an existing PDF for attribution.
+Older standalone note fields named `agent` or `agent_url` remain note-only
+unless a stored marker base or legacy `highlights_marker_fields` entry shows
+that the reference importer owns them.
 
 Every new reference note also records a note-local `created` field stamped
 from the writing invocation's clock (`BOB_NOW` overrides it for testing):

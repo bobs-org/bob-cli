@@ -1399,7 +1399,7 @@ reading_state and its source, `blocked`, `blocked_by`, parent,
 `replaced`) and the `reading` number (`null` for rows outside a family,
 `1` for a root), identity
 keys, author/published/captured, added date/source/instant and finished dates/sources,
-source_pdf, audio, annotation and comment counts, snapshot,
+source_pdf, audio, `agent`, `agent_url`, annotation and comment counts, snapshot,
 research_ref, superseded_by, and diagnostics. `show` rows add `later`
 (the family paths newer than the shown row). `parent_chain` is always
 present: the area and project notes walked up from the frontmatter
@@ -1419,6 +1419,12 @@ same `priority`/`scheduled` fields from the tracker line. One
 `(path, block_id)` join works for both eras. `blocked`, `blocked_by`,
 `task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`, and
 `parent_chain` are additive under `schema_version` 1.
+
+`agent` and `agent_url` are optional producer attribution from reference
+frontmatter. They are `null` when unavailable. Bob validates the name and
+accepts only safe absolute HTTP(S) links; an invalid stored link is omitted
+while a safe name remains readable. These fields are independent of the
+reference's source URL and are never fetched.
 
 Diagnostics: `multiple_open_ref_tasks` (several open v2 claim the ref;
 detail lists `path:line` and, when every claimant has the same block ID,

@@ -1291,6 +1291,19 @@ impl ParsedNote {
         &self,
     ) -> Result<NormalizedProjection> {
         let marker_fields = self.marker_fields();
+        let (base_projection, _) =
+            self.marker_base_projection_with_normalization()?;
+        // `agent` used to be an arbitrary note field. Do not turn a legacy
+        // note-only value into marker-managed metadata merely because the
+        // key is now standard. A stored marker base or the old explicit
+        // marker-fields list proves that the reference importer owns it.
+        let producer_is_managed =
+            [FIELD_AGENT, FIELD_AGENT_URL].iter().any(|key| {
+                marker_fields.contains(*key)
+                    || base_projection
+                        .as_ref()
+                        .is_some_and(|projection| projection.contains_key(*key))
+            });
         let mut projection = Projection::new();
 
         for entry in &self.frontmatter {
@@ -1304,6 +1317,11 @@ impl ParsedNote {
                 continue;
             }
             if is_managed_frontmatter_field(key) {
+                continue;
+            }
+            if [FIELD_AGENT, FIELD_AGENT_URL].contains(&key.as_str())
+                && !producer_is_managed
+            {
                 continue;
             }
             if (is_standard_user_field(key) || marker_fields.contains(key))
@@ -1345,8 +1363,16 @@ impl ParsedNote {
                 .chain(MARKER_REQUIRED_KEYS.iter())
                 .map(|field| (*field).to_string()),
         );
-        removed_keys.extend(old_marker_fields);
+        removed_keys.extend(old_marker_fields.iter().cloned());
         removed_keys.extend(projection.keys().cloned());
+        // Preserve old standalone note metadata until an actual marker or
+        // explicit legacy marker-fields entry establishes importer ownership.
+        for key in [FIELD_AGENT, FIELD_AGENT_URL] {
+            if !projection.contains_key(key) && !old_marker_fields.contains(key)
+            {
+                removed_keys.remove(key);
+            }
+        }
         // `created` is note-local provenance: keep the authored raw line on
         // existing notes instead of treating it as managed output, even when
         // a stale `highlights_marker_fields` list still names it.

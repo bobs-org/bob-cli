@@ -293,9 +293,14 @@ pub(super) fn merge_projection_changes(
     frontmatter: &Projection,
 ) -> ProjectionMerge {
     let mut keys = BTreeSet::new();
-    keys.extend(base.keys().cloned());
-    keys.extend(marker.keys().cloned());
-    keys.extend(frontmatter.keys().cloned());
+    for projection in [base, marker, frontmatter] {
+        keys.extend(
+            projection
+                .keys()
+                .filter(|key| !is_producer_key(key))
+                .cloned(),
+        );
+    }
 
     let mut projection = Projection::new();
     let mut conflicts = Vec::new();
@@ -333,11 +338,79 @@ pub(super) fn merge_projection_changes(
         }
     }
 
+    let base_pair = producer_pair(base);
+    let marker_pair = producer_pair(marker);
+    let frontmatter_pair = producer_pair(frontmatter);
+    let marker_changed = marker_pair != base_pair;
+    let frontmatter_changed = frontmatter_pair != base_pair;
+    marker_contributed |= marker_changed;
+    frontmatter_contributed |= frontmatter_changed;
+    match (marker_changed, frontmatter_changed) {
+        (false, false) => insert_producer_pair(&mut projection, &base_pair),
+        (true, false) => insert_producer_pair(&mut projection, &marker_pair),
+        (false, true) => {
+            insert_producer_pair(&mut projection, &frontmatter_pair)
+        }
+        (true, true) if marker_pair == frontmatter_pair => {
+            insert_producer_pair(&mut projection, &marker_pair);
+        }
+        (true, true) => {
+            for (key, base_value, marker_value, frontmatter_value) in [
+                (
+                    FIELD_AGENT,
+                    base_pair.0.as_ref(),
+                    marker_pair.0.as_ref(),
+                    frontmatter_pair.0.as_ref(),
+                ),
+                (
+                    FIELD_AGENT_URL,
+                    base_pair.1.as_ref(),
+                    marker_pair.1.as_ref(),
+                    frontmatter_pair.1.as_ref(),
+                ),
+            ] {
+                if marker_value != frontmatter_value {
+                    conflicts.push(ProjectionConflict {
+                        key: key.to_string(),
+                        base: base_value.cloned(),
+                        marker: marker_value.cloned(),
+                        frontmatter: frontmatter_value.cloned(),
+                    });
+                }
+            }
+        }
+    }
+
     ProjectionMerge {
         projection,
         conflicts,
         marker_contributed,
         frontmatter_contributed,
+    }
+}
+
+fn is_producer_key(key: &str) -> bool {
+    matches!(key, FIELD_AGENT | FIELD_AGENT_URL)
+}
+
+fn producer_pair(
+    projection: &Projection,
+) -> (Option<MarkerValue>, Option<MarkerValue>) {
+    (
+        projection.get(FIELD_AGENT).cloned(),
+        projection.get(FIELD_AGENT_URL).cloned(),
+    )
+}
+
+fn insert_producer_pair(
+    projection: &mut Projection,
+    pair: &(Option<MarkerValue>, Option<MarkerValue>),
+) {
+    if let Some(value) = pair.0.as_ref() {
+        projection.insert(FIELD_AGENT.to_string(), value.clone());
+    }
+    if let Some(value) = pair.1.as_ref() {
+        projection.insert(FIELD_AGENT_URL.to_string(), value.clone());
     }
 }
 

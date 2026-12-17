@@ -358,6 +358,127 @@ fn projection_three_way_merge_handles_deletes_and_conflicts() {
 }
 
 #[test]
+fn producer_pair_merges_as_a_unit_and_conflicts_on_opposite_half_edits() {
+    let base = test_projection(vec![
+        ("status", string_value("wip")),
+        (FIELD_AGENT, string_value("research.old.final")),
+        (FIELD_AGENT_URL, string_value("https://example.com/old")),
+    ]);
+    let marker = test_projection(vec![
+        ("status", string_value("read")),
+        (FIELD_AGENT, string_value("research.new.final")),
+        (FIELD_AGENT_URL, string_value("https://example.com/old")),
+    ]);
+    let frontmatter = test_projection(vec![
+        ("status", string_value("wip")),
+        (FIELD_AGENT, string_value("research.old.final")),
+        (FIELD_AGENT_URL, string_value("https://example.com/new")),
+    ]);
+
+    let merge = super::merge_projection_changes(&base, &marker, &frontmatter);
+    assert_eq!(
+        merge
+            .conflicts
+            .iter()
+            .map(|conflict| conflict.key.as_str())
+            .collect::<Vec<_>>(),
+        [FIELD_AGENT, FIELD_AGENT_URL]
+    );
+    assert_eq!(
+        merge.projection.get("status"),
+        Some(&string_value("read")),
+        "independent fields remain mergeable"
+    );
+    assert!(!merge.projection.contains_key(FIELD_AGENT));
+    assert!(!merge.projection.contains_key(FIELD_AGENT_URL));
+
+    let one_sided = super::merge_projection_changes(&base, &marker, &base);
+    assert!(one_sided.conflicts.is_empty());
+    assert_eq!(
+        one_sided.projection.get(FIELD_AGENT),
+        marker.get(FIELD_AGENT)
+    );
+    assert_eq!(
+        one_sided.projection.get(FIELD_AGENT_URL),
+        marker.get(FIELD_AGENT_URL),
+        "one producer edit carries the untouched half with it"
+    );
+}
+
+#[test]
+fn legacy_standalone_agent_stays_out_of_sync_projection() {
+    let note = parse_note(
+        "---\nstatus: wip\nparent: '[[obsidian]]'\ntitle: Old\nagent: legacy note value\n---\nBody\n",
+    );
+    let frontmatter = note
+        .synced_projection_with_normalization()
+        .expect("read legacy note")
+        .projection;
+    assert!(!frontmatter.contains_key(FIELD_AGENT));
+    let marker =
+        parse_marker("- status: wip\n- parent: obsidian\n- title: Old\n")
+            .expect("parse existing marker");
+    assert_eq!(
+        projection_hash(&marker).expect("marker hash"),
+        projection_hash(&frontmatter).expect("frontmatter hash"),
+        "the old note-only field does not schedule a PDF marker write"
+    );
+    let rendered = note.render_with_projection(
+        &frontmatter,
+        &projection_hash(&frontmatter).expect("frontmatter hash"),
+        None,
+        &PipelineMetadata {
+            source_pdf: "lib/papers/old.pdf".to_string(),
+            source_pdf_sha256: "abc".to_string(),
+            ref_type: Some("papers".to_string()),
+            highlights_sidecar: None,
+            highlights_count: None,
+            highlights_synced_at: None,
+            created: None,
+            audio: None,
+            birth_lineage: None,
+            source_markdown: None,
+            source_chapters: None,
+        },
+        &note.body,
+    );
+    assert!(rendered.contains("agent: legacy note value"));
+
+    let claimed = parse_note(
+        "---\nstatus: wip\nparent: obsidian\ntitle: Old\nhighlights_marker_fields: [agent]\nagent: \"true\"\n---\nBody\n",
+    );
+    let claimed_projection = claimed
+        .synced_projection_with_normalization()
+        .expect("read legacy marker field")
+        .projection;
+    assert_eq!(
+        claimed_projection.get(FIELD_AGENT),
+        Some(&string_value("true")),
+        "quoted YAML boolean-shaped names remain strings"
+    );
+    let claimed_rendered = claimed.render_with_projection(
+        &claimed_projection,
+        &projection_hash(&claimed_projection).expect("claimed hash"),
+        None,
+        &PipelineMetadata {
+            source_pdf: "lib/papers/old.pdf".to_string(),
+            source_pdf_sha256: "abc".to_string(),
+            ref_type: Some("papers".to_string()),
+            highlights_sidecar: None,
+            highlights_count: None,
+            highlights_synced_at: None,
+            created: None,
+            audio: None,
+            birth_lineage: None,
+            source_markdown: None,
+            source_chapters: None,
+        },
+        &claimed.body,
+    );
+    assert!(claimed_rendered.contains("agent: \"true\""));
+}
+
+#[test]
 fn pdf_path_metadata_derives_nested_reference_paths() {
     let config = Config {
         bob_dir: PathBuf::from("/tmp/bob"),

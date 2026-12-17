@@ -90,6 +90,8 @@ pub(super) struct PdfInfo {
 pub(super) const MARKER_EXTRA_ORDER: &[&str] = &[
     "source_url",
     FIELD_SOURCE_NOTE,
+    FIELD_AGENT,
+    FIELD_AGENT_URL,
     "author",
     "published",
     "summary",
@@ -2187,6 +2189,60 @@ mod tests {
         let snapshot = projection_snapshot_json(&parsed.projection);
         assert_eq!(
             projection_from_snapshot_json(&snapshot).expect("base projection"),
+            parsed.projection
+        );
+    }
+
+    #[test]
+    fn producer_extras_round_trip_as_quoted_strings_in_canonical_order() {
+        let producer = crate::native::agent_producer::AgentProducer::validate(
+            "true",
+            Some("https://Example.com/Research.Final?Case=X#Summary"),
+        )
+        .expect("validated producer");
+        let marker = compose_marker(
+            "ready",
+            "obsidian_ref",
+            "Research report",
+            None,
+            &[
+                (
+                    FIELD_AGENT_URL,
+                    MarkerValue::String(producer.url.expect("URL")),
+                ),
+                ("author", MarkerValue::String("By Bob".to_string())),
+                (FIELD_AGENT, MarkerValue::String(producer.name)),
+            ],
+        )
+        .expect("marker");
+        assert!(!marker.contains("- source_note:"));
+        let agent_position =
+            marker.find("- agent: \"true\"").expect("quoted name");
+        let url_position = marker.find("- agent_url: https://Example.com/Research.Final?Case=X#Summary")
+            .expect("preserved URL spelling");
+        let author_position = marker.find("- author: By Bob").expect("author");
+        assert!(
+            agent_position < url_position && url_position < author_position
+        );
+
+        let parsed =
+            parse_marker_with_normalization(&marker).expect("parse marker");
+        assert_eq!(
+            parsed.projection.get(FIELD_AGENT),
+            Some(&MarkerValue::String("true".to_string()))
+        );
+        assert_eq!(
+            parsed.projection.get(FIELD_AGENT_URL),
+            Some(&MarkerValue::String(
+                "https://Example.com/Research.Final?Case=X#Summary".to_string()
+            ))
+        );
+        assert!(is_standard_user_field(FIELD_AGENT));
+        assert!(is_standard_user_field(FIELD_AGENT_URL));
+        let base = projection_snapshot_json(&parsed.projection);
+        assert_eq!(
+            projection_from_snapshot_json(&base)
+                .expect("round-trip marker base"),
             parsed.projection
         );
     }

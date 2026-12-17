@@ -66,6 +66,7 @@ pub(crate) use status::decide_status;
 
 use frontmatter::FrontValue;
 
+use crate::native::agent_producer::AgentProducer;
 use crate::native::books::{self, BookBundle};
 use crate::native::highlights_ref::{
     humanize_stem, parse_managed_region, RegionBlockKind,
@@ -663,6 +664,16 @@ pub(super) fn build_row(
     diagnostics.extend(fact.region_diagnostics.iter().cloned());
 
     let (added, added_source, added_at) = added_date(front);
+    let producer = AgentProducer::from_stored(
+        match front.raw("agent") {
+            Some(FrontValue::Str(value)) => Some(value.as_str()),
+            _ => None,
+        },
+        match front.raw("agent_url") {
+            Some(FrontValue::Str(value)) => Some(value.as_str()),
+            _ => None,
+        },
+    );
     let finished_state =
         matches!(outcome.reading_state, "finished" | "dropped");
     let (finished, finished_source) = if finished_state {
@@ -789,6 +800,8 @@ pub(super) fn build_row(
             arxiv: stored.arxiv,
             doi: stored.doi,
         },
+        agent: producer.as_ref().map(|producer| producer.name.clone()),
+        agent_url: producer.as_ref().and_then(|producer| producer.url.clone()),
         author: front_string(front, "author"),
         published: front_string(front, "published"),
         captured: front_string(front, "captured"),

@@ -49,6 +49,9 @@ pub(crate) struct RefRow {
     /// `Reading` entry even when it dangles; else `null`.
     pub reading: Option<u32>,
     pub identity: RefIdentity,
+    /// Safe synthesis-agent attribution from `agent` and `agent_url`.
+    pub agent: Option<String>,
+    pub agent_url: Option<String>,
     pub author: Option<String>,
     pub published: Option<String>,
     pub captured: Option<String>,

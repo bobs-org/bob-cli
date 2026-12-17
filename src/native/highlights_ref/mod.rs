@@ -190,6 +190,8 @@ const FIELD_STATUS: &str = "status";
 const FIELD_PARENT: &str = "parent";
 const FIELD_ID: &str = "id";
 const FIELD_SOURCE_NOTE: &str = "source_note";
+const FIELD_AGENT: &str = "agent";
+const FIELD_AGENT_URL: &str = "agent_url";
 const FIELD_RESEARCH: &str = "research";
 const FIELD_NOTE_TYPE: &str = "type";
 const FIELD_REF_TYPE: &str = "ref_type";
@@ -293,6 +295,8 @@ const COMMON_USER_FIELDS: &[&str] = &[
     "topics",
     "source_url",
     FIELD_SOURCE_NOTE,
+    FIELD_AGENT,
+    FIELD_AGENT_URL,
     "author",
     "published",
     "summary",

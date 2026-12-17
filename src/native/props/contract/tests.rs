@@ -1061,7 +1061,7 @@ fn prose_settings_reject_bad_values() {
 
 #[test]
 fn reference_owned_fields_refuse_every_generic_mutation_path() {
-    let note = "---\ntype: '[[ref]]'\nid: ref-old\nref_type: article\nsource_pdf: old.pdf\nsource_pdf_sha256: abc\npipeline_version: v1\nhighlights_marker_base: marker\naudio: recording.mp3\nreturn_links: []\nearlier: []\nrecaptured: false\nsource_markdown: old.md\nsource_note: old\nsource_block: block\nsource_blocks: []\nsource_id: old-id\nsource_path: old/path\nsource_line_start: 1\nsource_line_end: 2\nevent: event\nevent_id: event-id\nmeeting_start: start\nmeeting_end: end\nnotes_producer: producer\nstatus: wip\nparent: '[[reading]]'\ntitle: Old\nspare: value\n---\n# Old\n\n![[reading#^ref-old]]\n";
+    let note = "---\ntype: '[[ref]]'\nid: ref-old\nref_type: article\nsource_pdf: old.pdf\nsource_pdf_sha256: abc\npipeline_version: v1\nhighlights_marker_base: marker\naudio: recording.mp3\nreturn_links: []\nearlier: []\nrecaptured: false\nsource_markdown: old.md\nsource_note: old\nsource_block: block\nsource_blocks: []\nsource_id: old-id\nsource_path: old/path\nsource_line_start: 1\nsource_line_end: 2\nevent: event\nevent_id: event-id\nmeeting_start: start\nmeeting_end: end\nnotes_producer: producer\nagent: lead\nagent_url: https://example.com/agent\nstatus: wip\nparent: '[[reading]]'\ntitle: Old\nspare: value\n---\n# Old\n\n![[reading#^ref-old]]\n";
     let protected = [
         ("id", "prop_identity"),
         ("ref_type", "prop_identity"),
@@ -1086,6 +1086,8 @@ fn reference_owned_fields_refuse_every_generic_mutation_path() {
         ("meeting_start", "prop_derived"),
         ("meeting_end", "prop_derived"),
         ("notes_producer", "prop_derived"),
+        ("agent", "prop_derived"),
+        ("agent_url", "prop_derived"),
         ("status", "prop_derived"),
         ("parent", "prop_derived"),
     ];

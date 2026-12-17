@@ -201,6 +201,12 @@ impl RoleContext {
                         "The reference importer or reread lineage maintains this field.",
                     );
                 }
+                "agent" | "agent_url" => {
+                    return owned_derived(
+                        "reference importer",
+                        "The reference importer maintains producer attribution; edit it through the capture source.",
+                    );
+                }
                 "source_chapters" => {
                     return owned_derived(
                         "book birth",
@@ -864,6 +870,20 @@ mod tests {
             reference.classify("source_pdf").owner.as_deref(),
             Some("Highlights sync")
         );
+        for key in ["agent", "agent_url"] {
+            let role = reference.classify(key);
+            assert_eq!(role.role, Some(Role::Derived), "{key}");
+            assert_eq!(
+                role.owner.as_deref(),
+                Some("reference importer"),
+                "{key}"
+            );
+            assert_eq!(role.editor, None, "{key}");
+            assert!(
+                context(NoteKind::Note, None).classify(key).role
+                    != Some(Role::Derived)
+            );
+        }
         assert_eq!(
             reference.classify("highlights_marker_hash").role,
             Some(Role::Derived)
