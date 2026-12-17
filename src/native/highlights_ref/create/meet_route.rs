@@ -101,6 +101,7 @@ pub(in crate::native::highlights_ref) fn file_meeting(
         scratch.path(),
         &filters,
         &meeting_meta,
+        Some(&config.bob_dir),
     )?;
     for warning in &rendered.warnings {
         warnings.push(warning.message());
@@ -326,6 +327,7 @@ pub(in crate::native::highlights_ref) fn replace_meeting(
         scratch.path(),
         &filters,
         &meeting_meta,
+        Some(&config.bob_dir),
     )?;
     for warning in &rendered.warnings {
         warnings.push(warning.message());

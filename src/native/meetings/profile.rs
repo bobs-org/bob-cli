@@ -40,6 +40,7 @@ pub(crate) fn render_meeting_pdf(
     scratch: &Path,
     filters: &create::RenderFilters,
     meta: &MeetingMeta,
+    vault_root: Option<&Path>,
 ) -> Result<RenderOutcome> {
     let extra = meeting_extra_metadata(dossier_md, meta);
     let subject = format!("meeting notes · {}", meta.event_ref);
@@ -59,6 +60,7 @@ pub(crate) fn render_meeting_pdf(
             creator: "bob ref meet",
             extra_metadata: &extra,
         },
+        vault_root,
     )
 }
 
@@ -384,6 +386,7 @@ mod tests {
             &scratch,
             &filters,
             &test_print_meta(),
+            None,
         )
         .expect("fake render");
         assert_eq!(outcome.pdf, scratch.join("note.pdf"));
@@ -434,6 +437,7 @@ mod tests {
             &scratch,
             &filters,
             &test_print_meta(),
+            None,
         )
         .expect("real meeting render");
         dump_meeting_pdf("wispr.pdf", &outcome.pdf);
@@ -536,6 +540,7 @@ mod tests {
                 event_ref: "20261124#^seaglass".to_string(),
                 accent: Some("2E7D4F".to_string()),
             },
+            None,
         )
         .expect("transcript render");
         dump_meeting_pdf("transcript.pdf", &outcome.pdf);

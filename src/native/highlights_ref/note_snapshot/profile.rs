@@ -142,6 +142,7 @@ pub(crate) fn render_profile_pdf(
     scratch: &Path,
     filters: &super::super::create::RenderFilters,
     profile: &PdfProfile<'_>,
+    vault_root: Option<&Path>,
 ) -> Result<RenderOutcome> {
     let projected_path = scratch.join(PROJECTED_NAME);
     fs::write(&projected_path, projected_md).map_err(|error| {
@@ -398,11 +399,50 @@ pub(crate) fn render_profile_pdf(
             &last_stderr,
         ));
     }
+    // Post-render link gate: strip unopenable annotations before the
+    // catalog maps pages, so copy equals click.
+    let mut removed: Vec<super::super::link_gate::GateFinding> = Vec::new();
+    if let Some(vault_root) = vault_root {
+        let ctx = super::super::link_gate::GateContext::for_vault(vault_root);
+        if cfg!(test) {
+            let stats = super::super::link_gate::inspect(&pdf_path, &ctx)
+                .map_err(CommandError::new)?;
+            if !stats.violations.is_empty() {
+                let detail = stats
+                    .violations
+                    .iter()
+                    .map(|f| format!("{} (p. {})", f.uri, f.page))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(CommandError::new(format!(
+                    "link gate found {} violation(s): {detail}",
+                    stats.violations.len()
+                )));
+            }
+        } else {
+            let outcome =
+                super::super::link_gate::gate_and_strip(&pdf_path, &ctx)
+                    .map_err(CommandError::new)?;
+            super::super::link_gate::emit_removed(&outcome.removed);
+            removed = outcome.removed;
+        }
+    }
     let warnings = collect_warnings(&last_log);
     let report_outcome =
         super::super::return_links::read_report(&filters.report);
-    let code_catalog_outcome =
+    let mut code_catalog_outcome =
         super::super::code_catalog::build(&code_catalog_report, &pdf_path);
+    if !removed.is_empty()
+        && let super::super::code_catalog::CatalogOutcome::Catalog(mut catalog) =
+            code_catalog_outcome
+    {
+        if let Some(links) = catalog.links.take() {
+            catalog.links =
+                Some(super::super::link_gate::filter_catalog(links, &removed));
+        }
+        code_catalog_outcome =
+            super::super::code_catalog::CatalogOutcome::Catalog(catalog);
+    }
     let table_layout_outcome =
         super::super::table_layout::read_report(&filters.table_layout_report);
     Ok(RenderOutcome {
@@ -420,6 +460,7 @@ pub(crate) fn render_note_pdf(
     scratch: &Path,
     filters: &super::super::create::RenderFilters,
     meta: &NoteMeta,
+    vault_root: Option<&Path>,
 ) -> Result<RenderOutcome> {
     let mut extra = Vec::new();
     if let Some(uri) = &meta.listen_uri {
@@ -443,6 +484,7 @@ pub(crate) fn render_note_pdf(
             creator: "bob ref create (note snapshot)",
             extra_metadata: &extra,
         },
+        vault_root,
     )?;
     if let Some(NoteWarning::ClippedPage { page, detail }) = rendered
         .warnings
@@ -820,7 +862,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             ("BOB_XELATEX_COMMAND", Some(fake_xelatex.as_os_str())),
         ]);
         let outcome =
-            render_note_pdf("# Hi\n", &scratch, &filters, &test_meta())
+            render_note_pdf("# Hi\n", &scratch, &filters, &test_meta(), None)
                 .expect("fake render");
         assert_eq!(outcome.pdf, scratch.join("note.pdf"));
         assert!(scratch.join("projected.md").is_file());
@@ -931,7 +973,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             ("BOB_PANDOC_COMMAND", Some(fake_pandoc.as_os_str())),
             ("BOB_XELATEX_COMMAND", Some(fake_xelatex.as_os_str())),
         ]);
-        render_note_pdf("# Hi\n", &scratch, &filters, &test_meta())
+        render_note_pdf("# Hi\n", &scratch, &filters, &test_meta(), None)
             .expect("render");
         let logged = fs::read_to_string(&probe).expect("args log");
         assert!(
@@ -969,8 +1011,9 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             ("BOB_PANDOC_COMMAND", Some(fake_pandoc.as_os_str())),
             ("BOB_XELATEX_COMMAND", Some(fake_xelatex.as_os_str())),
         ]);
-        let err = render_note_pdf("# Hi\n", &scratch, &filters, &test_meta())
-            .expect_err("pass 2 fails");
+        let err =
+            render_note_pdf("# Hi\n", &scratch, &filters, &test_meta(), None)
+                .expect_err("pass 2 fails");
         assert!(
             err.to_string().contains("xelatex failed on pass 2"),
             "{err}"
@@ -1445,6 +1488,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             &scratch,
             &filters,
             &meta,
+            None,
         )
         .expect("real render");
         assert!(outcome.pdf.is_file(), "PDF exists");
@@ -1483,6 +1527,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect("real render of image in task row");
         assert!(
@@ -1641,6 +1686,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect("corpus render");
         assert!(
@@ -1733,6 +1779,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect("render tall framed blocks");
         assert!(
@@ -1821,6 +1868,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect("render snapshot code blocks");
         assert!(
@@ -1878,6 +1926,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect("render tall image");
         assert!(
@@ -1921,6 +1970,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                 kind: "note".to_string(),
                 listen_uri: None,
             },
+            None,
         )
         .expect_err("a tall unbreakable page box must refuse");
         let message = error.to_string();
@@ -1981,6 +2031,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
                     kind: "note".to_string(),
                     listen_uri: None,
                 },
+                None,
             )
             .expect("nav render");
             assert!(
@@ -2156,6 +2207,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             &scratch,
             &filters,
             &test_meta(),
+            None,
         )
         .expect("snapshot swap render");
         let text = pdf_haystack(&outcome.pdf);
@@ -2202,6 +2254,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             &scratch,
             &filters,
             &test_meta(),
+            None,
         )
         .expect("snapshot error render");
         let text = pdf_haystack(&outcome.pdf);
@@ -2248,7 +2301,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             ("BOB_PANDOC_COMMAND", Some(fake_pandoc.as_os_str())),
             ("BOB_XELATEX_COMMAND", Some(fake_xelatex.as_os_str())),
         ]);
-        render_note_pdf("# Hi\n", &scratch, &filters, &test_meta())
+        render_note_pdf("# Hi\n", &scratch, &filters, &test_meta(), None)
             .expect("fake render");
         let log = fs::read_to_string(&calls).expect("calls log");
         let tables = log.find("table-layout.lua").expect("table-layout filter");
@@ -2366,7 +2419,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         .expect("write results");
         let filters = filters_with_diagrams(&scratch, &results_path);
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("tall snapshot render");
         let tex = fs::read_to_string(scratch.join("note.tex"))
             .expect("read note.tex");
@@ -2456,6 +2509,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             &scratch,
             &filters,
             &test_meta(),
+            None,
         )
         .expect("snapshot tables render");
         let tex = fs::read_to_string(scratch.join("note.tex"))
@@ -3183,7 +3237,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         let projected =
             fs::read_to_string(album_contract_path()).expect("album fixture");
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("render album fixture");
         assert!(
             outcome.warnings.is_empty(),
@@ -3331,7 +3385,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         stage_synthetic_image(&scratch);
         let filters = write_filters_for_render(&scratch);
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("synthetic album Contents renders without clipping");
         assert!(
             !outcome.warnings.iter().any(|warning| matches!(
@@ -3369,7 +3423,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             .expect("album fixture")
             .replace("assets/1.svg", "assets/quay_crane.png");
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("render album synthetic fixture");
         assert!(
             outcome.warnings.is_empty(),
@@ -3511,7 +3565,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
             }
         }
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("render orphan fixture");
         assert!(
             outcome.warnings.is_empty(),
@@ -3599,7 +3653,7 @@ Overfull \\hbox (30pt too wide) in paragraph\n";
         let projected =
             fs::read_to_string(album_record_path()).expect("record fixture");
         let outcome =
-            render_note_pdf(&projected, &scratch, &filters, &test_meta())
+            render_note_pdf(&projected, &scratch, &filters, &test_meta(), None)
                 .expect("render record fixture");
         assert!(
             outcome.warnings.is_empty(),

@@ -65,6 +65,7 @@ pub(crate) mod image_guard;
 mod image_notes;
 mod intake_status;
 mod io;
+pub(crate) mod link_gate;
 pub(crate) mod local_links;
 pub(crate) mod reparent;
 pub(crate) use io::rename_no_replace;

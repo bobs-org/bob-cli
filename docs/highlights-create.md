@@ -776,6 +776,16 @@ classes join this line). Each distinct unlinked target also prints one
 `unknown scheme <s>`) and `(N links)` when the same target appears more
 than once. `--dry-run` prints the same `files:` plan without rendering.
 
+Every fresh bob-rendered PDF also passes a post-render link gate before
+the code catalog records pages: the gate reads the PDF's link annotations
+with lopdf, keeps `http`/`https`/`mailto`/`tel`, existing-vault
+`obsidian://open`, and named-destination `#` links, and strips anything
+that cannot open (scheme-less relative paths, missing destinations,
+`GoToR`, `Launch`, unknown schemes). Stripping keeps the text and its ink;
+the matching catalog entry is dropped so copy equals click, and each
+removed link prints `warning: removed a link that could not open: <uri>
+(p. N)`. In tests any gate finding fails instead of stripping.
+
 The write-once `code.json` records an additive `files[]` array on the
 markdown route (absent means unrecorded; empty means checked and none)
 and optional `source.repo` `{remote, path, commit}` from the source git

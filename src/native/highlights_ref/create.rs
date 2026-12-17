@@ -2787,6 +2787,7 @@ fn overwrite_markdown(
         &filters,
         audio_uri.as_deref(),
         Some(&frozen_source),
+        Some(&config.bob_dir),
     )?;
     if plan.ref_type == "books" {
         // Freeze the preview's chapter identities: Markdown/vault-note
@@ -3046,6 +3047,7 @@ fn overwrite_vault_note(
             &filters,
             audio_uri.as_deref(),
             Some(&frozen_source),
+            Some(&config.bob_dir),
         )?;
         let catalog = reports.code_catalog.clone();
         let image_guard = reports.image_guard.clone();
@@ -3091,6 +3093,7 @@ fn overwrite_vault_note(
                 kind: snapshot.source_kind.to_string(),
                 listen_uri: audio_uri,
             },
+            Some(&config.bob_dir),
         )?;
         check_album_coverage(&snapshot, &outcome.pdf)?;
         let render_warnings = outcome.warnings.clone();
@@ -3893,6 +3896,7 @@ fn create_snapshot_plan(
             kind: snapshot.source_kind.to_string(),
             listen_uri: audio_uri,
         },
+        Some(&config.bob_dir),
     )?;
     check_album_coverage(&snapshot, &outcome.pdf)?;
     let marker = stamp_marker_for_outcome(&plan, options, &outcome.report)?;
@@ -5393,6 +5397,7 @@ fn create_markdown_plan(
                 &filters,
                 audio_uri.as_deref(),
                 Some(&frozen_source),
+                Some(&config.bob_dir),
             )?;
             let values = super::listen::ListenValues {
                 target: render_path.display().to_string(),
@@ -5463,6 +5468,7 @@ fn create_markdown_plan(
                 &filters,
                 audio_uri.as_deref(),
                 Some(&frozen_source),
+                Some(&config.bob_dir),
             );
             // Companion audio installs with the stamped render inside the
             // granted boundary, so a hold publishes neither.
@@ -7643,7 +7649,15 @@ fn render_temp_pdf(
     filters: &RenderFilters,
     audio_uri: Option<&str>,
 ) -> Result<RenderReports> {
-    render_temp_pdf_from(pandoc, plan, render_path, filters, audio_uri, None)
+    render_temp_pdf_from(
+        pandoc,
+        plan,
+        render_path,
+        filters,
+        audio_uri,
+        None,
+        None,
+    )
 }
 
 fn render_temp_pdf_from(
@@ -7653,6 +7667,7 @@ fn render_temp_pdf_from(
     filters: &RenderFilters,
     audio_uri: Option<&str>,
     source_override: Option<&Path>,
+    vault_root: Option<&Path>,
 ) -> Result<RenderReports> {
     let source_path = Path::new(&plan.source);
     let resource_path = source_path.parent().unwrap_or_else(|| Path::new("."));
@@ -7830,12 +7845,50 @@ fn render_temp_pdf_from(
         return Err(CommandError::new(base));
     }
 
+    // Post-render link gate: strip unopenable annotations before the
+    // catalog maps pages, so copy equals click.
+    let mut removed: Vec<super::link_gate::GateFinding> = Vec::new();
+    if let Some(vault_root) = vault_root {
+        let ctx = super::link_gate::GateContext::for_vault(vault_root);
+        if cfg!(test) {
+            let stats = super::link_gate::inspect(render_path, &ctx)
+                .map_err(CommandError::new)?;
+            if !stats.violations.is_empty() {
+                let detail = stats
+                    .violations
+                    .iter()
+                    .map(|f| format!("{} (p. {})", f.uri, f.page))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(CommandError::new(format!(
+                    "link gate found {} violation(s): {detail}",
+                    stats.violations.len()
+                )));
+            }
+        } else {
+            let outcome = super::link_gate::gate_and_strip(render_path, &ctx)
+                .map_err(CommandError::new)?;
+            super::link_gate::emit_removed(&outcome.removed);
+            removed = outcome.removed;
+        }
+    }
+
+    let mut code_catalog =
+        super::code_catalog::build(&filters.code_catalog_report, render_path);
+    if !removed.is_empty()
+        && let super::code_catalog::CatalogOutcome::Catalog(mut catalog) =
+            code_catalog
+    {
+        if let Some(links) = catalog.links.take() {
+            catalog.links =
+                Some(super::link_gate::filter_catalog(links, &removed));
+        }
+        code_catalog = super::code_catalog::CatalogOutcome::Catalog(catalog);
+    }
+
     Ok(RenderReports {
         return_links: super::return_links::read_report(&filters.report),
-        code_catalog: super::code_catalog::build(
-            &filters.code_catalog_report,
-            render_path,
-        ),
+        code_catalog,
         table_layout: super::table_layout::read_report(
             &filters.table_layout_report,
         ),
@@ -10434,6 +10487,7 @@ END_LONG_BLOCK
             &filters,
             None,
             Some(&frozen),
+            None,
         )
         .expect("render frozen catalog");
         let super::super::code_catalog::CatalogOutcome::Catalog(catalog) =
@@ -10562,6 +10616,7 @@ END_LONG_BLOCK
             &plan,
             &render_path,
             &filters,
+            None,
             None,
             None,
         )
@@ -10868,6 +10923,7 @@ fn main() {}
             &filters,
             None,
             Some(&frozen),
+            None,
         )
         .expect("render links catalog");
         let super::super::code_catalog::CatalogOutcome::Catalog(catalog) =
@@ -11077,8 +11133,22 @@ A [folder](subdir) and a [missing](gone.md) file.
             &filters,
             None,
             Some(&frozen),
+            Some(&temp.path),
         )
         .expect("render local-links PDF");
+        // Post-render gate: no dead annotations survive, and positive
+        // counts prove flattening every link cannot pass.
+        {
+            let gate_ctx =
+                super::super::link_gate::GateContext::for_vault(&temp.path);
+            let stats = super::super::link_gate::assert_gate_clean(
+                &render_path,
+                &gate_ctx,
+                4,
+            );
+            assert!(stats.obsidian_open >= 3, "vault links kept: {:?}", stats);
+            assert!(stats.ok_uri >= 1, "https kept: {:?}", stats);
+        }
         let vault = temp.path.file_name().unwrap().to_str().unwrap();
         let sibling_uri = super::super::note_snapshot::obsidian_uri(
             vault,
@@ -11284,8 +11354,23 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
             &filters,
             None,
             Some(&frozen),
+            Some(&vault),
         )
         .expect("render hostile");
+        {
+            let gate_ctx =
+                super::super::link_gate::GateContext::for_vault(&vault);
+            let stats = super::super::link_gate::assert_gate_clean(
+                &render_path,
+                &gate_ctx,
+                2,
+            );
+            assert!(
+                stats.obsidian_open >= 2,
+                "hostile vault links kept: {:?}",
+                stats
+            );
+        }
         assert!(!pdf_bytes_contain(&render_path, "/Launch"), "no /Launch");
         assert!(!pdf_bytes_contain(&render_path, "/GoToR"), "no /GoToR");
         let annotations = link_annotation_uris(&render_path);
@@ -11657,6 +11742,7 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
             &filters,
             None,
             None,
+            None,
         )
         .expect("SVG guard must keep the PDF render successful without rsvg-convert");
         assert!(render_path.is_file(), "PDF was not written");
@@ -11958,6 +12044,7 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
             &filters,
             None,
             Some(&frozen),
+            None,
         )
         .expect("render tables PDF");
         let super::super::table_layout::ReportOutcome::Report(table_report) =
@@ -12127,6 +12214,7 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
             &filters,
             None,
             Some(&frozen),
+            None,
         )
         .expect("render callout PDF");
         let text = pdf_haystack(&render_path);
