@@ -4,10 +4,8 @@
 //! the ledger, or select a destination. Capture assembly can call it against
 //! the same staged vault snapshot used by the close planner.
 //!
-//! The assembler in phase `bob-cli-109.1.1.4` is the production consumer;
-//! these internal APIs are exercised directly before that phase lands.
-
-#![cfg_attr(not(test), allow(dead_code))]
+//! The assembler in [`assemble`] is the production consumer; `bob capture
+//! -T/--took` (phase `bob-cli-109.2`) is the CLI surface.
 
 use std::{
     ops::Range,
@@ -343,6 +341,10 @@ fn vault_relative(root: &Path, path: &Path) -> PathBuf {
 }
 
 pub(crate) mod assemble;
+pub(crate) use assemble::{
+    settle_took, TookAnswer, TookDisposition, TookSettleError, TookSettleInput,
+    TookSettlement,
+};
 
 #[cfg(test)]
 mod tests;

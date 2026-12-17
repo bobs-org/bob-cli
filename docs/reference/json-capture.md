@@ -256,10 +256,34 @@ Per-item session payloads are unversioned:
 | Named task landing | Destination endpoint `merged: {before, after, added}` when the destination gains the task's type; `task_theme` is omitted unless an explicit type marker reports its result or a MEET landing changes the task's type |
 | `=/` split | `kind: "pomodoro_split"`, with `pomodoro_split: {path, entry_line, before, after, base, created, stayed_links}`; `created[]` contains `type`, `line`, `name`, and `moved_links` |
 | `=*` merge | `kind: "pomodoro_merge"`, with `pomodoro_merge: {path, entry_line, before, after, source_role, explicit?, absorbed}`; `source_role` is `current`, `next_up`, or `named`, `explicit` is the equivalent fully named token when an implied choice round-trips, and `absorbed[]` contains `name`, `role` (`named` or `next`), `from_line`, `moved_lines`, and `dropped_duplicates` |
+| `-T/--took` | Additive per-item `took` on the `!note:id` item; omitted when the flag is absent so ordinary `!` JSON stays byte-identical. See [Took receipts](#took-receipts) |
 
 Both return batch `pomodoro_blocks`.
 See [split](../capture.md#splitting-a-merged-pomodoro) and
 [merge](../capture.md#merging-pomodoros).
+
+#### Took receipts {#took-receipts}
+
+`bob capture -T/--took` adds `took` on the one `!note:id` item. The field
+is omitted when the flag is absent. Shape:
+
+`{answer, outcome: "recorded"|"skipped", row?: {line, name, window, minutes, clock}, source: {line, name?, removed}, disposition: "moved"|"consumed"}`
+
+`answer` is the flag value as typed. `row` is present when a session was
+filed (`outcome: "recorded"`); `clock` is `"on"` or `"off"`. `row` is
+omitted for answer `0` (`outcome: "skipped"`, `disposition: "consumed"`).
+`source.removed` is true when that close emptied its placeholder.
+
+Refusals:
+
+| `code` | Exit | Extra |
+| --- | --- | --- |
+| `took_needs_close` | 2 (usage) | none |
+| `took_ambiguous` | 1 | none |
+| `took_not_applicable` | 1 | `reason` from eligibility (`running_session`, `no_placeholder_link`, `duplicate_link`, `event_task`, `recurring`, `checklist`, `not_today`, `canceled`, `not_task`) |
+| `pomodoro_past_windows_changed` | 1 | none; `--expect-past-windows` mismatch for the Took window |
+
+See [Recording a past Pomodoro with -T/--took](../capture.md#recording-a-past-pomodoro-with-took).
 
 Managed Done results include `keep_moving` beside `unblocked`.
 See [keep-moving offers](../task-dependencies.md#1215-keep-moving-offers-leaf-projects).

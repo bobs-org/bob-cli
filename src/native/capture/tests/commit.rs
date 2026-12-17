@@ -677,6 +677,8 @@ fn move_choice_capture_rolls_back_every_file_when_source_replace_fails() {
         require_inbox_route_choice: false,
         require_pull_in_choice: false,
         expect_past_windows: None,
+        took: None,
+        took_raw: None,
         argv: false,
         template_origin: None,
         raw_text: "Finish @cash^x@\n- ^^\n".to_string(),
@@ -713,6 +715,103 @@ fn move_choice_capture_rolls_back_every_file_when_source_replace_fails() {
     assert_eq!(fs::read_to_string(&day).expect("day restored"), day_before);
     assert!(!destination.exists(), "new destination removed by rollback");
     no_capture_litter(dir.path());
+}
+
+#[test]
+fn took_capture_rolls_back_every_file_when_second_write_fails() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let vault = dir.path();
+    fs::create_dir_all(vault.join("2026")).expect("day dir");
+    fs::create_dir_all(vault.join(".obsidian/plugins/obsidian-tasks-plugin"))
+        .expect("tasks plugin dir");
+    fs::write(
+        vault.join(".obsidian/plugins/obsidian-tasks-plugin/data.json"),
+        r##"{
+          "globalFilter": "#task",
+          "statusSettings": {
+            "coreStatuses": [
+              {"symbol":" ","name":"Ready","type":"TODO"},
+              {"symbol":"x","name":"Done","type":"DONE"}
+            ],
+            "customStatuses": [
+              {"symbol":"*","name":"Next","type":"ON_HOLD"},
+              {"symbol":"?","name":"Blocked","type":"TODO"},
+              {"symbol":"/","name":"In Progress","type":"IN_PROGRESS"},
+              {"symbol":"-","name":"Canceled","type":"CANCELLED"}
+            ]
+          }
+        }"##,
+    )
+    .expect("write tasks settings");
+    let note = vault.join("sase.md");
+    let day = vault.join("2026").join("20261216.md");
+    let note_before = "- [*] #task Fix flaky gkeep test ^fix-flaky\n";
+    let day_before = "## Pomodoros\n- [ ] () — READ\n  - [[sase#^fix-flaky]]\n";
+    fs::write(&note, note_before).expect("write note");
+    fs::write(&day, day_before).expect("write day");
+    let _env = crate::native::env::TestEnvGuard::set(&[
+        ("BOB_DAY_FILE", Some(day.as_os_str())),
+        ("BOB_NOW", Some(std::ffi::OsStr::new("2026-12-16 14:53:00"))),
+        ("TZ", Some(std::ffi::OsStr::new("UTC0"))),
+    ]);
+    let request = CaptureRequest {
+        bob_dir: vault.to_path_buf(),
+        dry_run: false,
+        copy_text: false,
+        forced_clip: None,
+        forced_destination_flags: Vec::new(),
+        forced_route: None,
+        forced_section: None,
+        forced_sub_bullet_target: None,
+        forced_drawer: None,
+        inbox_routes: Vec::new(),
+        move_in: None,
+        mail_close: None,
+        no_clip: true,
+        no_ref: true,
+        pull_in: None,
+        jump_offer: None,
+        complete_offers: Vec::new(),
+        cancel_offers: Vec::new(),
+        offer_verdicts: Vec::new(),
+        carry: Vec::new(),
+        refuse_override: false,
+        require_inbox_route_choice: false,
+        require_pull_in_choice: false,
+        expect_past_windows: None,
+        took: Some(parse_took_answer("1").expect("parse -T 1")),
+        took_raw: Some("1".to_string()),
+        argv: false,
+        template_origin: None,
+        raw_text: "!sase:fix-flaky".to_string(),
+        req_choice: false,
+        req_selection: None,
+        gap_note: None,
+        selection: crate::native::task_complete::SuccessorSelection::None,
+    };
+    let mut batch =
+        plan_capture_batch(&request, None).expect("-T capture plans");
+    assert!(
+        batch.text_files.len() >= 2,
+        "task note and day file: {:?}",
+        batch
+            .text_files
+            .iter()
+            .map(|file| file.target.clone())
+            .collect::<Vec<_>>()
+    );
+    let second = batch.text_files[1].target.clone();
+    RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = Some(second));
+    let result = commit_capture_batch(&mut batch, vault);
+    RENAME_FAIL_TARGET.with(|target| *target.borrow_mut() = None);
+    let error = result.expect_err("second file write fails");
+    assert!(error.message.contains("rolled back"), "{error:?}");
+    assert_eq!(
+        fs::read_to_string(&note).expect("note restored"),
+        note_before
+    );
+    assert_eq!(fs::read_to_string(&day).expect("day restored"), day_before);
+    no_capture_litter(vault);
 }
 
 #[test]
@@ -841,6 +940,8 @@ fn merge_fixture() -> (
         require_inbox_route_choice: false,
         require_pull_in_choice: false,
         expect_past_windows: None,
+        took: None,
+        took_raw: None,
         argv: false,
         template_origin: None,
         raw_text: "@a+s > @z+t".to_string(),
@@ -962,6 +1063,8 @@ fn moving_close_fixture(same_note: bool) -> MovingCloseFixture {
         require_inbox_route_choice: false,
         require_pull_in_choice: false,
         expect_past_windows: None,
+        took: None,
+        took_raw: None,
         argv: false,
         template_origin: None,
         raw_text: draft.to_string(),

@@ -261,8 +261,17 @@ fn plan_source_complete(
             let raw = parsed.relations[group[0].typed_index].raw.clone();
             let note = note_token(&first_source.path);
             let outcome = complete_existing_task(
-                request, &raw, note, &block_id, ctx.today, now, planner, ctx,
+                request,
+                &raw,
+                note,
+                &block_id,
+                ctx.today,
+                now,
+                planner,
+                ctx,
                 warnings,
+                &[],
+                false,
             )?;
             for edge in group {
                 updates[edge.update_index].complete_effect =
@@ -387,8 +396,17 @@ fn plan_source_complete(
             let raw = parsed.relations[group[0].typed_index].raw.clone();
             let note = note_token(&first_source.path);
             let outcome = complete_existing_task(
-                request, &raw, note, &block_id, ctx.today, now, planner, ctx,
+                request,
+                &raw,
+                note,
+                &block_id,
+                ctx.today,
+                now,
+                planner,
+                ctx,
                 warnings,
+                &[],
+                false,
             )?;
             for edge in group {
                 updates[edge.update_index].complete_effect =

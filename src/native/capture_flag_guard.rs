@@ -95,10 +95,11 @@ pub(crate) fn capture_spec() -> GuardSpec {
         long("task-ref", true),
         long("drawer", true),
         long("template-origin", true),
+        long("took", true),
     ];
     GuardSpec {
         longs: LONGS,
-        short_values: "CbfgijkmprstDxX",
+        short_values: "CTbfgijkmprstDxX",
         short_flags: "cdEhnRy",
         equals_only_shorts: "",
     }

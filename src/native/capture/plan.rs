@@ -594,6 +594,7 @@ fn plan_capture_batch_inner(
     let mut item_start = 0;
     // Windows earlier past runs in this capture already recorded, for the
     // same-capture trim/erase/split refusal.
+    refuse_took_item_count(request, &parsed_items)?;
     let mut recorded_past_windows: Vec<(i64, i64)> = Vec::new();
     // Hidden `--expect-past-windows` stale-preview guard: expected windows in
     // draft member order, consumed as past runs resolve.
@@ -1140,11 +1141,20 @@ fn plan_capture_batch_inner(
                 &items,
                 &all_project_moves,
                 task_tag_catalog,
+                &recorded_past_windows,
             )
             .map_err(|mut error| {
                 error.message = format!("{error_context}: {}", error.message);
                 error
             })?;
+            honor_took_expect_windows(
+                request,
+                &planned,
+                expect_list.as_ref(),
+                &mut expect_index,
+                &mut last_expect_guard,
+                &mut recorded_past_windows,
+            )?;
             if let Some((spec, typed_name)) = start_fit {
                 let before = pre_day.clone().or_else(|| {
                     planner
@@ -2667,6 +2677,80 @@ fn expect_guard_message(raw: &str, window: &str) -> String {
     format!("your timeline changed since the preview: {raw} now means {window}")
 }
 
+fn refuse_took_item_count(
+    request: &CaptureRequest,
+    items: &[ParsedCaptureItem],
+) -> Result<(), CaptureError> {
+    if request.took.is_none() {
+        return Ok(());
+    }
+    let count = items
+        .iter()
+        .filter(|item| {
+            matches!(item.parsed.kind, CaptureKind::TaskComplete { .. })
+        })
+        .count();
+    match count {
+        0 => Err(CaptureError::usage_code(
+            "--took applies to exactly one whole-item !note:id close",
+            "took_needs_close",
+        )),
+        1 => Ok(()),
+        _ => Err(CaptureError::io_code(
+            "--took applies to exactly one whole-item !note:id close; this draft has more than one",
+            "took_ambiguous",
+        )),
+    }
+}
+
+fn parse_took_window_minutes(window: &str) -> Option<(i64, i64)> {
+    let (start, end) = window.split_once('-')?;
+    if start.len() != 4 || end.len() != 4 {
+        return None;
+    }
+    let start_hhmm: i64 = start.parse().ok()?;
+    let end_hhmm: i64 = end.parse().ok()?;
+    Some((
+        (start_hhmm / 100) * 60 + (start_hhmm % 100),
+        (end_hhmm / 100) * 60 + (end_hhmm % 100),
+    ))
+}
+
+fn honor_took_expect_windows(
+    request: &CaptureRequest,
+    planned: &PlannedCaptureItem,
+    expect_list: Option<&Vec<String>>,
+    expect_index: &mut usize,
+    last_expect_guard: &mut Option<(String, String)>,
+    recorded_past_windows: &mut Vec<(i64, i64)>,
+) -> Result<(), CaptureError> {
+    let Some(took) = planned.result.took.as_ref() else {
+        return Ok(());
+    };
+    let Some(row) = took.row.as_ref() else {
+        return Ok(());
+    };
+    if let Some(expected) = expect_list {
+        let actual = row.window.clone();
+        let raw = request.took_raw.clone().unwrap_or_default();
+        let want = expected.get(*expect_index);
+        let matched = want.is_some_and(|entry| {
+            is_valid_expect_window(entry) && entry == &actual
+        });
+        if !matched {
+            return Err(CaptureError::past_windows_changed(
+                expect_guard_message(&raw, &actual),
+            ));
+        }
+        *last_expect_guard = Some((raw, actual));
+        *expect_index += 1;
+    }
+    if let Some(window) = parse_took_window_minutes(&row.window) {
+        recorded_past_windows.push(window);
+    }
+    Ok(())
+}
+
 fn is_valid_expect_window(entry: &str) -> bool {
     let Some((left, right)) = entry.split_once('-') else {
         return false;
@@ -3071,6 +3155,7 @@ fn plan_ref_item(
             dependency_update: None,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             r#ref: Some(RefItemJson {
                 url: intent.original.clone(),
                 cleaned_url: intent.cleaned.clone(),
@@ -3252,6 +3337,7 @@ pub(super) fn plan_capture_item(
     earlier_items: &[PlannedCaptureItem],
     project_moves: &[ProjectMoveLanding],
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
+    recorded_past_windows: &[(i64, i64)],
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
     // `%f` has no Today link by design, so `@route:id` becomes `@route^id`.
@@ -3359,6 +3445,7 @@ pub(super) fn plan_capture_item(
         earlier_items,
         project_moves,
         task_tag_catalog,
+        recorded_past_windows,
     )?;
     if let (Some(clock), Some(when)) = (clock, when.as_ref()) {
         super::snooze::add_to_item(
@@ -3401,6 +3488,7 @@ fn plan_capture_item_inner(
     earlier_items: &[PlannedCaptureItem],
     project_moves: &[ProjectMoveLanding],
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
+    recorded_past_windows: &[(i64, i64)],
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Albums never host tasks: an inline `@route` naming an album refuses
     // before the item stages anything, leaving files unchanged. Record,
@@ -3667,6 +3755,7 @@ fn plan_capture_item_inner(
             planner,
             dependency_ctx,
             warnings,
+            recorded_past_windows,
         );
     }
     if let CaptureKind::PomodoroClose { spec } = parsed.kind.clone() {
@@ -4017,6 +4106,7 @@ fn plan_capture_item_inner(
                 dependency_update: None,
                 consumed_links: Vec::new(),
                 task_complete: None,
+                took: None,
                 toggle_task_description: Some(toggle.task_description.clone()),
                 r#ref: None,
                 gmail: Vec::new(),
@@ -5326,6 +5416,7 @@ fn plan_capture_item_inner(
                     dependency_update: None,
                     consumed_links: Vec::new(),
                     task_complete: None,
+                    took: None,
                     toggle_task_description: None,
                     r#ref: None,
                     gmail: Vec::new(),
@@ -6355,6 +6446,7 @@ fn plan_capture_item_inner(
             dependency_update,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             toggle_task_description: None,
             r#ref: None,
             gmail: Vec::new(),
@@ -8165,6 +8257,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
             dependency_update,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             toggle_task_description: None,
             r#ref: None,
             gmail: Vec::new(),

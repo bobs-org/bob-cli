@@ -425,6 +425,7 @@ pub(super) fn plan_transfer_item(
             dependency_update: None,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             toggle_task_description: None,
             r#ref: None,
             gmail: Vec::new(),

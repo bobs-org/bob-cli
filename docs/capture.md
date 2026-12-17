@@ -45,6 +45,7 @@ workflow guide.
   - [Relating existing tasks with '&' and '*'](#relating-existing-tasks)
   - [Linking tasks with '~' and '~~'](#linking-tasks)
   - [Completing tasks with '!'](#completing-tasks-with)
+    - [Recording a past Pomodoro with -T/--took](#recording-a-past-pomodoro-with-took)
   - [Confirming email-task closes](#confirming-email-task-closes)
   - [Routing inbox tasks out](#routing-inbox-tasks-out)
   - [Plan budget](#plan-budget-and-strict-mode)
@@ -4540,6 +4541,51 @@ exit 2 and I/O-class errors exit 1:
 | Missing ID (with a close-match suggestion when one is close) | 1 | `no task with block ID ^missing in sase.md (run 'bob capture-tasks -r sase.md' to list task block IDs)` |
 | Duplicate ID | 1 | `block ID ^dup appears 2 times in sase.md; make it unique before capturing` |
 | Non-task line | 1 | `^nt1 in sase.md is not a task (line 6: plain line ^nt1)` |
+
+#### Recording a past Pomodoro with -T/--took {#recording-a-past-pomodoro-with-took}
+
+Pass `-T/--took <ANSWER>` with one whole-item `!note:id` close to record
+that close's past Pomodoro. The answer is `0` (done, no session) or a
+duration from the `x=` grammar (`1`, `3!`, `2~1245`, `fix2`). Without
+`-T` the close is unchanged, including human and JSON output.
+
+The flag applies to exactly one `!note:id` item in the draft. Zero such
+items is usage error `took_needs_close` (exit 2). Two or more is
+`took_ambiguous` (exit 1, nothing written). Other non-`!` items may share
+the draft.
+
+An open task closes exactly as `!` does today: `[closed_at::]` at the
+capture minute, dependent recovery, and successor offers through `-p` /
+`-x` / `-X` / `-j`. Retirement for this identity is replaced by the
+recorded row (or the `0` disposition). Every other completed identity
+keeps the normal retirement rules.
+
+A task already Done today is ledger-only: nothing is recovered, offered,
+or written to the task line. The link must still be unstruck under its
+placeholder, and `[completion::]` must be today.
+
+Bob re-checks eligibility at commit. A close that is not eligible refuses
+`took_not_applicable` (exit 1, nothing written) with `reason`:
+`running_session`, `no_placeholder_link`, `duplicate_link`, `event_task`,
+`recurring`, `checklist`, `not_today`, `canceled`, or `not_task`. A
+running timed row refuses in this version. `--expect-past-windows` is
+honored for the Took window; a mismatch refuses
+`pomodoro_past_windows_changed`. `--dry-run -T <answer>` previews exactly
+the write.
+
+Human output adds one receipt line, then the existing `!` tail:
+
+```text
+bob capture -T 1 -- '!sase:fix'
+```
+
+```text
+✓ Done · READ 14:50–14:55 · 5m
+✓ completed [*] → [x] Fix flaky gkeep test  sase.md ^fix-flaky
+```
+
+Answer `0` prints `✓ Done · no session`. JSON adds a per-item `took`
+object; see [Took receipts](reference/json-capture.md#took-receipts).
 
 ### Confirming email-task closes
 

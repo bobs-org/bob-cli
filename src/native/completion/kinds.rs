@@ -1261,6 +1261,13 @@ const TABLE: &[Entry] = &[
         arg: "expect-past-windows",
         kind: Kind::FreeText,
     },
+    // Took answer: `0` or an `x=` duration token (`1`, `3!`, `2~1245`,
+    // `fix2`); free text, never completed from the vault.
+    Entry {
+        path: &["capture"],
+        arg: "took",
+        kind: Kind::FreeText,
+    },
     // Internal clipboard digest guard; hex text, never completed.
     Entry {
         path: &["capture"],

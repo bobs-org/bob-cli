@@ -33,6 +33,8 @@ pub(super) struct CompleteExistingTaskOutcome {
     /// Pre-close requirement forests in close order. Empty when the
     /// already-done path skips the tree close.
     pub(super) req_owners: Vec<engine::req_close::ReqCloseOwner>,
+    /// Additive `-T/--took` receipt. `None` when the flag was omitted.
+    pub(super) took: Option<TookJson>,
 }
 
 /// Plan one `TaskComplete` item: resolve vault-wide, validate status and
@@ -50,6 +52,7 @@ pub(super) fn plan_task_complete_item(
     planner: &mut CaptureBatchPlanner,
     dependency_ctx: &mut DependencyContext,
     warnings: &mut Vec<CaptureWarning>,
+    recorded_past_windows: &[(i64, i64)],
 ) -> Result<PlannedCaptureItem, CaptureError> {
     reject_task_complete_conflicts(parsed, request, raw)?;
     let outcome = complete_existing_task(
@@ -62,6 +65,8 @@ pub(super) fn plan_task_complete_item(
         planner,
         dependency_ctx,
         warnings,
+        recorded_past_windows,
+        true,
     )?;
     let summary = outcome.summary.clone();
     let status_changed =
@@ -141,6 +146,7 @@ pub(super) fn plan_task_complete_item(
             r#ref: None,
             gmail: Vec::new(),
             task_complete: Some(summary),
+            took: outcome.took,
             link_guard: None,
             dropped_dependencies: Vec::new(),
             blocks_line_updates: Vec::new(),
@@ -184,6 +190,8 @@ pub(super) fn complete_existing_task(
     planner: &mut CaptureBatchPlanner,
     dependency_ctx: &mut DependencyContext,
     warnings: &mut Vec<CaptureWarning>,
+    recorded_past_windows: &[(i64, i64)],
+    apply_took: bool,
 ) -> Result<CompleteExistingTaskOutcome, CaptureError> {
     let bob_dir = &request.bob_dir;
     let settings = note_tasks::read_settings(bob_dir);
@@ -218,6 +226,35 @@ pub(super) fn complete_existing_task(
             &global_filter,
             Some(block_id),
         );
+        let mut took = None;
+        let mut ledger = None;
+        let mut pomodoro_refs = Vec::new();
+        let mut top_day_file = None;
+        if apply_took && request.took.is_some() {
+            let mut completed = BTreeSet::new();
+            completed.insert((absolute.clone(), block_id.to_string()));
+            let (took_json, ledger_json, refs) = apply_took_settlement(
+                request,
+                &relative,
+                &absolute,
+                block_id,
+                &contents,
+                today,
+                now,
+                planner,
+                &completed,
+                super::took::TookMode::AlreadyDoneToday,
+                recorded_past_windows,
+                warnings,
+            )?;
+            took = Some(took_json);
+            ledger = ledger_json;
+            pomodoro_refs = refs;
+            if ledger.is_some() {
+                let day_file = pomodoro::day_file_for(bob_dir);
+                top_day_file = Some(day_file.display().to_string());
+            }
+        }
         let summary = TaskCompleteSummaryJson {
             raw: raw.to_string(),
             note: note.to_string(),
@@ -229,7 +266,7 @@ pub(super) fn complete_existing_task(
             subtasks: Vec::new(),
             subtasks_left_open: Vec::new(),
             recurrence: None,
-            ledger: None,
+            ledger,
             unblocked: Vec::new(),
             keep_moving: Vec::new(),
             relation_successors: Vec::new(),
@@ -252,10 +289,11 @@ pub(super) fn complete_existing_task(
             task_line: previous_task_line.clone(),
             final_status_symbol: previous_status_symbol,
             final_status_name: previous_status_name.clone(),
-            top_day_file: None,
-            pomodoro_refs: Vec::new(),
+            top_day_file,
+            pomodoro_refs,
             task_block_refs: Vec::new(),
             req_owners: Vec::new(),
+            took,
         });
     }
     if task.status_symbol == '-'
@@ -601,7 +639,28 @@ pub(super) fn complete_existing_task(
     // so link statuses resolve the inserted successor links as Live.
     let mut ledger_json: Option<TaskCompleteLedgerJson> = None;
     let mut pomodoro_refs: Vec<PomodoroBlockRef> = Vec::new();
-    if day_exists && let Some(day_text) = planner.current_contents(&day_file)? {
+    let mut took = None;
+    if apply_took && request.took.is_some() {
+        let (took_json, ledger, refs) = apply_took_settlement(
+            request,
+            &relative,
+            &absolute,
+            block_id,
+            &contents,
+            today,
+            now,
+            planner,
+            &completed,
+            super::took::TookMode::OpenClose,
+            recorded_past_windows,
+            warnings,
+        )?;
+        took = Some(took_json);
+        ledger_json = ledger;
+        pomodoro_refs.extend(refs);
+    } else if day_exists
+        && let Some(day_text) = planner.current_contents(&day_file)?
+    {
         let link_statuses =
             compute_link_statuses(bob_dir, planner, &day_file, &completed);
         let tasks_settings =
@@ -927,6 +986,7 @@ pub(super) fn complete_existing_task(
             bob_dir,
             &settings,
         ),
+        took,
     })
 }
 
@@ -2455,6 +2515,213 @@ fn ledger_json_for(
         dropped,
         removed_placeholders,
     }
+}
+
+fn vault_rel(bob_dir: &Path, path: &Path) -> PathBuf {
+    path.strip_prefix(bob_dir)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn relative_completed(
+    bob_dir: &Path,
+    completed: &BTreeSet<(PathBuf, String)>,
+) -> BTreeSet<(PathBuf, String)> {
+    completed
+        .iter()
+        .map(|(path, id)| (vault_rel(bob_dir, path), id.clone()))
+        .collect()
+}
+
+fn relative_link_statuses(
+    bob_dir: &Path,
+    statuses: BTreeMap<
+        crate::native::task_status_hooks::RawReference,
+        engine::LinkStatus,
+    >,
+) -> BTreeMap<crate::native::task_status_hooks::RawReference, engine::LinkStatus>
+{
+    statuses
+        .into_iter()
+        .map(|(reference, status)| {
+            let status = match status {
+                engine::LinkStatus::Done { path } => engine::LinkStatus::Done {
+                    path: vault_rel(bob_dir, &path),
+                },
+                engine::LinkStatus::Live { path, status } => {
+                    engine::LinkStatus::Live {
+                        path: vault_rel(bob_dir, &path),
+                        status,
+                    }
+                }
+                engine::LinkStatus::Canceled { path, status, text } => {
+                    engine::LinkStatus::Canceled {
+                        path: vault_rel(bob_dir, &path),
+                        status,
+                        text,
+                    }
+                }
+            };
+            (reference, status)
+        })
+        .collect()
+}
+
+fn took_not_applicable(reason: &str) -> CaptureError {
+    let mut extra = serde_json::Map::new();
+    extra.insert("reason".to_string(), json!(reason));
+    let mut error = CaptureError::io_code(
+        format!("--took is not applicable ({reason})"),
+        "took_not_applicable",
+    );
+    error.extra = Some(extra);
+    error
+}
+
+fn took_settle_error(error: super::took::TookSettleError) -> CaptureError {
+    let reason = error.as_str().to_string();
+    match error {
+        super::took::TookSettleError::Ineligible(_)
+        | super::took::TookSettleError::SourceRefused { .. } => {
+            took_not_applicable(&reason)
+        }
+        super::took::TookSettleError::NameRejected { message } => {
+            CaptureError::usage(message)
+        }
+        super::took::TookSettleError::WindowRefused { message, code } => {
+            match code {
+                Some(code) => CaptureError::io_code(message, code),
+                None => CaptureError::io(message),
+            }
+        }
+    }
+}
+
+fn took_json_from(
+    request: &CaptureRequest,
+    settlement: &super::took::TookSettlement,
+) -> TookJson {
+    let disposition = match settlement.disposition {
+        super::took::TookDisposition::Moved => "moved",
+        super::took::TookDisposition::Consumed => "consumed",
+    };
+    let (outcome, row) = match &settlement.filed_row {
+        Some(filed) => (
+            "recorded",
+            Some(TookRowJson {
+                line: filed.line,
+                name: filed.name.clone(),
+                window: filed.window.clone(),
+                minutes: filed.minutes,
+                clock: filed.clock.clone(),
+            }),
+        ),
+        None => ("skipped", None),
+    };
+    TookJson {
+        answer: request.took_raw.clone().unwrap_or_default(),
+        outcome,
+        row,
+        source: TookSourceJson {
+            line: settlement.source_line,
+            name: settlement.source_name.clone(),
+            removed: !settlement.retirement.removed_placeholders.is_empty(),
+        },
+        disposition,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_took_settlement(
+    request: &CaptureRequest,
+    relative: &Path,
+    absolute: &Path,
+    block_id: &str,
+    task_contents: &str,
+    today: NaiveDate,
+    now: chrono::NaiveDateTime,
+    planner: &mut CaptureBatchPlanner,
+    completed: &BTreeSet<(PathBuf, String)>,
+    mode: super::took::TookMode,
+    recorded_past_windows: &[(i64, i64)],
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<
+    (
+        TookJson,
+        Option<TaskCompleteLedgerJson>,
+        Vec<PomodoroBlockRef>,
+    ),
+    CaptureError,
+> {
+    let bob_dir = &request.bob_dir;
+    let Some(answer) = request.took.clone() else {
+        return Err(CaptureError::io(
+            "took settlement invariant failed: missing answer",
+        ));
+    };
+    let day_file = pomodoro::day_file_for(bob_dir);
+    let day_relative = capture_pomodoros::relative_day_file(&day_file, bob_dir);
+    let Some(day_contents) = planner.current_contents(&day_file)? else {
+        return Err(took_not_applicable("not_today"));
+    };
+    let pre_day = day_contents.clone();
+    let link_statuses =
+        compute_link_statuses(bob_dir, planner, &day_file, completed);
+    let relative_completed = relative_completed(bob_dir, completed);
+    let relative_statuses = relative_link_statuses(bob_dir, link_statuses);
+    let catalog =
+        crate::native::pomodoro_themes::Catalog::load(bob_dir, today, false)
+            .map_err(|error| CaptureError::io(error.to_string()))?;
+    let plan = crate::native::config::load_plan_config(
+        &crate::native::config::config_path(),
+    )
+    .unwrap_or_default();
+    let settings = note_tasks::read_settings(bob_dir);
+    let settlement = super::took::settle_took(&super::took::TookSettleInput {
+        bob_dir,
+        identity: super::took::TookIdentity {
+            path: relative.to_path_buf(),
+            block_id: block_id.to_string(),
+        },
+        task_path: absolute,
+        task_contents,
+        day_path: &day_file,
+        day_contents: &day_contents,
+        settings: &settings,
+        plan: &plan,
+        catalog: &catalog,
+        today,
+        now,
+        mode,
+        completed: &relative_completed,
+        link_statuses: &relative_statuses,
+        answer,
+        recorded_windows: recorded_past_windows,
+    })
+    .map_err(took_settle_error)?;
+    let mut pomodoro_refs = restamp_changed_timed_entries(
+        planner,
+        bob_dir,
+        &day_file,
+        Path::new(&day_relative),
+        &pre_day,
+        settlement.day_text.clone(),
+        now,
+        warnings,
+    )?;
+    pomodoro_refs.extend(removal_refs(
+        Some(&pre_day),
+        &day_contents,
+        &settlement.retirement,
+    ));
+    let took = took_json_from(request, &settlement);
+    let ledger = Some(ledger_json_for(
+        bob_dir,
+        &pre_day,
+        &day_relative,
+        &settlement.retirement,
+    ));
+    Ok((took, ledger, pomodoro_refs))
 }
 
 /// Route a recurring `!` root through the recurrence planner (Done).

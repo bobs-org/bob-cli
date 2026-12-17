@@ -1088,6 +1088,10 @@ pub(crate) struct CaptureItemResult {
     pub(super) consumed_links: Vec<ConsumedLinkJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) task_complete: Option<TaskCompleteSummaryJson>,
+    /// Additive `-T/--took` receipt. Omitted when the flag was not passed
+    /// so ordinary `!note:id` JSON stays byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) took: Option<TookJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) r#ref: Option<RefItemJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1492,6 +1496,34 @@ fn serialize_authored_notes<S: serde::Serializer>(
 
 fn has_no_authored_notes(notes: &[SubBulletNoteJson]) -> bool {
     notes.iter().all(|note| note.print_only)
+}
+
+/// Additive per-item Took receipt (`bob capture -T/--took`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TookJson {
+    pub(super) answer: String,
+    pub(super) outcome: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) row: Option<TookRowJson>,
+    pub(super) source: TookSourceJson,
+    pub(super) disposition: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TookRowJson {
+    pub(super) line: usize,
+    pub(super) name: String,
+    pub(super) window: String,
+    pub(super) minutes: u64,
+    pub(super) clock: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TookSourceJson {
+    pub(super) line: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) name: Option<String>,
+    pub(super) removed: bool,
 }
 
 impl CaptureItemResult {
@@ -7481,6 +7513,9 @@ pub(super) fn print_human_task_complete_success(
     target_label: &str,
     reqs: Option<ReqHuman<'_>>,
 ) {
+    if let Some(took) = result.took.as_ref() {
+        print_human_took_receipt(took, prefix, styler);
+    }
     let Some(summary) = result.task_complete.as_ref() else {
         let verb = if result.dry_run {
             "would complete"
@@ -7537,6 +7572,39 @@ pub(super) fn print_human_task_complete_success(
         "{prefix} {verb} {head}  {ordinal}{target_label} {block_label}{pulled}"
     );
     print_task_complete_details(summary, result.dry_run, styler, reqs);
+}
+
+fn print_human_took_receipt(took: &TookJson, prefix: &str, styler: &Styler) {
+    let detail = match took.row.as_ref() {
+        Some(row) => {
+            let window = format_took_clock(&row.window);
+            let name = if row.name.is_empty() {
+                String::new()
+            } else {
+                format!("{} ", styler.cyan(&row.name))
+            };
+            format!("{name}{window} · {}m", row.minutes)
+        }
+        None => "no session".to_string(),
+    };
+    println!("{prefix} Done · {detail}");
+}
+
+fn format_took_clock(window: &str) -> String {
+    let Some((start, end)) = window.split_once('-') else {
+        return window.to_string();
+    };
+    if start.len() == 4 && end.len() == 4 {
+        format!(
+            "{}:{}–{}:{}",
+            &start[..2],
+            &start[2..],
+            &end[..2],
+            &end[2..]
+        )
+    } else {
+        window.to_string()
+    }
 }
 
 /// Relation rows, groups, and held metadata for one human successor
@@ -9606,6 +9674,7 @@ mod tests {
             dependency_update: None,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             r#ref: None,
             gmail: Vec::new(),
             toggle_task_description: None,

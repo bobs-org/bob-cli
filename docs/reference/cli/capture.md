@@ -51,7 +51,7 @@ Capture a whole item `@<route>` with no section, task text, bullets, or other ma
 
 A single-token, single-line item starting with ':' (for example ':' or ':dee') is a task-picker query, never a capture: it fails with a teaching error so an unfinished query cannot create a junk inbox task. Accepting the picked task in a picker inserts its '@<route>:<block-id>' link, which captures exactly like a typed link.
 
-Capture a whole item `!note:block-id` (for example `!sase:fix-flaky`) to complete that existing open task without closing a Pomodoro, the way `x!N` completes a linked task: the task line closes exactly as `x!N` writes it (including embedded subtasks), its Task Links retire the way `bob task reconcile` retires them, and Blocked dependents recover the way Ctrl+Enter recovers them. A fully unblocked dependent is offered; a successor Task Link is created only for a `--pull-in` pick (docs/task-dependencies.md §12; `plan.link_unblocked: false` turns linking off). The token must be the entire item: no body text, children, `%`, `s:`, `$`, `#name`, `=`, `@@`, or forced destination flags. The note locator works vault-wide exactly like `&note:block-id` (`!projects/foo:bar`, `!"Shopping List":milk`). A bare `!` or partial token fails with a teaching error so an unfinished query cannot create a junk inbox task; accepting the picked task inserts its `!<note>:<block-id>` token. JSON reports kind `task_complete` with an additive `task_complete` object. Single-quote the argument: zsh history-expands `!`.
+Capture a whole item `!note:block-id` (for example `!sase:fix-flaky`) to complete that existing open task without closing a Pomodoro, the way `x!N` completes a linked task: the task line closes exactly as `x!N` writes it (including embedded subtasks), its Task Links retire the way `bob task reconcile` retires them, and Blocked dependents recover the way Ctrl+Enter recovers them. A fully unblocked dependent is offered; a successor Task Link is created only for a `--pull-in` pick (docs/task-dependencies.md §12; `plan.link_unblocked: false` turns linking off). The token must be the entire item: no body text, children, `%`, `s:`, `$`, `#name`, `=`, `@@`, or forced destination flags. The note locator works vault-wide exactly like `&note:block-id` (`!projects/foo:bar`, `!"Shopping List":milk`). A bare `!` or partial token fails with a teaching error so an unfinished query cannot create a junk inbox task; accepting the picked task inserts its `!<note>:<block-id>` token. JSON reports kind `task_complete` with an additive `task_complete` object. Pass `-T/--took` with one answer (`0`, or a duration from the `x=` grammar such as `1`, `3!`, `2~1245`, or `fix2`) to record that close's past Pomodoro for the one `!note:id` item; without `-T` the close is unchanged. Single-quote the argument: zsh history-expands `!`.
 
 Append `&note:block-id` to make the captured task depend on an existing task (`&foo:bar`; quote notes with spaces: `&"Shopping List":milk`). Task text creates a new owner. An existing-task marker with no text (`@note+id`, bare `@note:id`, or bare `^note:id`) names that task as the owner and writes only the relationship. A `+` or `+query` token beside `&`/`*` opens the vault picker to choose the owner; submit refuses until a task is selected. Combine with `*note:block-id` in either order: `&` prerequisites of the owner land first.
 
@@ -163,6 +163,9 @@ Options:
   -t, --task <BLOCK-ID>
           Append beneath task BLOCK-ID; requires --route
 
+  -T, --took <N[~SLOT][!]|0>
+          Record a past Pomodoro for one whole-item !note:id close; 0 means done with no session
+
 Examples:
   bob capture buy milk @groceries
   bob capture buy milk %s
@@ -220,6 +223,7 @@ Examples:
   bob capture '^bob:capture-stop=x'
   bob capture '^bob:capture-stop=x!1'
   bob capture -p 1 -- '!sase:fix'
+  bob capture -T 1 -- '!sase:fix'
   bob capture -p all -- '!sase:fix'
   bob capture -i 1=health -- '@mac_inbox:route-task'
   printf -- '-2\n\nx\n' | bob capture

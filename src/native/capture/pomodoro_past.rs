@@ -2366,6 +2366,7 @@ pub(super) fn record_one_member(
             dependency_update: None,
             consumed_links: Vec::new(),
             task_complete: None,
+            took: None,
             toggle_task_description: None,
             r#ref: None,
             gmail: Vec::new(),

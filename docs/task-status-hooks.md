@@ -1074,6 +1074,12 @@ The containing bullet is relocated according to this order:
 3. If neither exists, the bullet stays where it is and only the link is
    struck.
 
+A `-T/--took` close hands Bob the identity to record. That identity
+bypasses relocation rules 1–3: its dedicated link moves into the new
+past row (or is consumed when the answer is `0`), and sibling links,
+sibling notes, and the placeholder stay. Every other completed identity
+in the same capture still follows rules 1–3.
+
 Relocation happens at bullet granularity. Nested descendants move with their
 parent, multiple moved bullets retain their document order, and the root
 indentation is normalized to the destination's child indentation. When the

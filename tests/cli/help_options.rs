@@ -105,6 +105,7 @@ fn capture_help_lists_options_alphabetically() {
             "-r, --route",
             "-s, --section",
             "-t, --task",
+            "-T, --took",
         ],
     );
     assert!(

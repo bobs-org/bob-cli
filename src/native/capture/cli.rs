@@ -284,7 +284,10 @@ locator works vault-wide exactly like `&note:block-id` \
 token fails with a teaching error so an unfinished query cannot create a \
 junk inbox task; accepting the picked task inserts its `!<note>:<block-id>` \
 token. JSON reports kind `task_complete` with an additive `task_complete` \
-object. Single-quote the argument: zsh history-expands `!`.\n\n\
+object. Pass `-T/--took` with one answer (`0`, or a duration from the `x=` \
+grammar such as `1`, `3!`, `2~1245`, or `fix2`) to record that close's past \
+Pomodoro for the one `!note:id` item; without `-T` the close is unchanged. \
+Single-quote the argument: zsh history-expands `!`.\n\n\
 Append `&note:block-id` to make the captured task depend on an existing \
 task (`&foo:bar`; quote notes with spaces: `&\"Shopping List\":milk`). \
 Task text creates a new owner. An existing-task marker with no text \
@@ -656,7 +659,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .after_help(
             "Examples:\n  bob capture buy milk @groceries\n  bob capture buy milk %s\n  bob capture buy milk %s2 @groceries\n  bob capture buy milk @groceries %s2\n  bob capture buy milk %p2\n  bob capture research rust %p4 @dev\n  bob capture buy milk %c\n  bob capture research links %c3\n  bob capture investigate %c @dev:blockid\n  bob capture --clip -- save dashboard\n  bob capture '@dev^foobar' 'Some ordinary task.'\n  bob capture '@dev:foobar' 'Some foobar task.'\n  bob capture '@dev:foobar#bugs' 'Some foobar task.'\n  bob capture '@cash^goog-exit@' 'Finish the Google exit packet!'\n  bob capture @sase\n  bob capture -p 1,3 -- @sase\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- Draft the resignation memo\\n' | bob capture
   printf 'Finish the Google exit packet! @cash^goog-exit+#admin\\n- Draft the resignation memo :draft-memo\\n  - keep it short\\n- Collect the equity paperwork ^equity-docs\\n' | bob capture
-  printf 'Finish the Google exit packet! @cash:goog-exit@\\n- Draft the resignation memo\\n- Collect paperwork\\n' | bob capture\n  bob capture -p all -- '@cash:goog-exit@' 'Finish the Google exit packet!'\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- ^^\\n' | bob capture -m 1,:2\n  bob capture '@cash+goog-exit' 'Called Morgan Stanley today.'\n  bob capture '@cash+goog-exit!'\n  bob capture +5\n  bob capture -- -2\n  bob capture +\n  bob capture ++3\n  bob capture -- --2\n  bob capture --1\n  bob capture -- --anything\n  printf '+5\\n\\nCall bank @Cash+\\n' | bob capture\n  printf -- '--2\\n\\n+\\n' | bob capture\n  bob capture 'x'\n  bob capture 'x2'\n  bob capture 'x1!2'\n  bob capture 'x!1@2'\n  bob capture 'x1~2'\n  bob capture 'x0'\n  printf 'x2,3\\n- 2 wired the lexer\\n' | bob capture\n  printf 'x =\\n- 1 wired the lexer\\n' | bob capture\n  bob capture '='\n  bob capture '=3'\n  bob capture '=~2'\n  bob capture '=3bugs~1'\n  bob capture '=bugs'\n  bob capture '=3bugs'\n  bob capture '=bugs3'\n  bob capture 'x =bugs'\n  bob capture '@sase:deep-fix=bugs'\n  bob capture 'x =~2'\n  printf 'x\\n\\n=\\n' | bob capture\n  bob capture '+2 x'\n  bob capture 'x ='\n  bob capture '^bob:capture-stop=x'\n  bob capture '^bob:capture-stop=x!1'\n  bob capture -p 1 -- '!sase:fix'\n  bob capture -p all -- '!sase:fix'\n  bob capture -i 1=health -- '@mac_inbox:route-task'\n  printf -- '-2\\n\\nx\\n' | bob capture\n  bob capture 'Postgres 17 minimum @foo+bar#notes'\n  bob capture --route foo --task bar --drawer NOTES -- 'Postgres 17 minimum'\n  bob capture remembered to bump the timeout %n\n  bob capture paste the failing output %c %n\n  bob capture jot idea @notes#Ideas\n  bob capture --route notes --section Ideas -- jot idea\n  bob capture @notes#Ideas jot idea\n  printf '@@foo\\nFirst task\\n\\nSecond task @bar\\n' | bob capture\n  printf 'Apply to {0}! @job^apply-{1} %%t\\n\\nFoobar foo\\n\"Two Sigma\" two-sigma\\n' | bob capture\n  echo 'buy milk @groceries' | bob capture\n  bob capture -f json -- @work send status\n  printf 'Prepare launch\\n- Confirm owner\\n\\nSend status @work\\n' | bob capture\n  printf 'Prepare launch\\n- Confirm owner\\n- Attach checklist\\n' | bob capture\n  bob capture https://example.com/essay @sase\n  printf 'Ramen Nagi @eat/\\n- status:: liked\\n- category:: Ramen\\n' | bob capture\n  bob capture 'Ask Kelly *job:cleanup'\n  bob capture '*job:cleanup @body+work'\n  bob capture '&foo:bar @body+excercise'\n  bob capture '^body:excercise &foo:bar'\n  bob capture '@inbox+bench @work+pgdump > @db'\n  bob capture '@inbox+bench @work+pgdump > @db+upgrade'\n  bob capture '@inbox+bench > @db+upgrade#future-work'\n  bob capture '@mac_inbox+ws-proto > @dev#future-work'\n\nEnvironment:\n  BOB_CAPTURE_TEMPLATES_FILE  exact saved-template shelf path; defaults to $XDG_STATE_HOME/bob-cli/capture/templates.json\n  BOB_CLIPBOARD_CMD          whitespace-split command that prints the live clipboard; overrides platform tools\n  BOB_CLIPBOARD_HISTORY_CMD  whitespace-split history command; receives count and prints a newest-first JSON array of strings\n  BOB_CONFIG_FILE            exact bullet-property config file; defaults to $XDG_CONFIG_HOME/bob/config.yml or ~/.config/bob/config.yml\n  BOB_DAY_FILE               exact daily note used by Pomodoro-linked capture\n  BOB_DIR                    Bob vault root when --bob-dir is omitted\n  BOB_GMAIL_KICK             off, 0, or false disables background Gmail linking\n  BOB_NOW                    current date/time override\n  BOB_PRIORITY_ROLL_SEED     fixed seed for %p<N> rolls; unset means random\n  XDG_CONFIG_HOME            base config directory for BOB_CONFIG_FILE's default; defaults to ~/.config\n  XDG_STATE_HOME             base state directory for the saved-template shelf; defaults to ~/.local/state\n\nClipboard source order:\n  Live: BOB_CLIPBOARD_CMD; macOS pbpaste; Linux wl-paste or xclip/xsel; tmux show-buffer\n  History: BOB_CLIPBOARD_HISTORY_CMD; otherwise capture.clipboard_history (default auto: read-only Alfred, then Clipy, on macOS); no automatic provider elsewhere",        )
+  printf 'Finish the Google exit packet! @cash:goog-exit@\\n- Draft the resignation memo\\n- Collect paperwork\\n' | bob capture\n  bob capture -p all -- '@cash:goog-exit@' 'Finish the Google exit packet!'\n  printf 'Finish the Google exit packet! @cash^goog-exit@\\n- ^^\\n' | bob capture -m 1,:2\n  bob capture '@cash+goog-exit' 'Called Morgan Stanley today.'\n  bob capture '@cash+goog-exit!'\n  bob capture +5\n  bob capture -- -2\n  bob capture +\n  bob capture ++3\n  bob capture -- --2\n  bob capture --1\n  bob capture -- --anything\n  printf '+5\\n\\nCall bank @Cash+\\n' | bob capture\n  printf -- '--2\\n\\n+\\n' | bob capture\n  bob capture 'x'\n  bob capture 'x2'\n  bob capture 'x1!2'\n  bob capture 'x!1@2'\n  bob capture 'x1~2'\n  bob capture 'x0'\n  printf 'x2,3\\n- 2 wired the lexer\\n' | bob capture\n  printf 'x =\\n- 1 wired the lexer\\n' | bob capture\n  bob capture '='\n  bob capture '=3'\n  bob capture '=~2'\n  bob capture '=3bugs~1'\n  bob capture '=bugs'\n  bob capture '=3bugs'\n  bob capture '=bugs3'\n  bob capture 'x =bugs'\n  bob capture '@sase:deep-fix=bugs'\n  bob capture 'x =~2'\n  printf 'x\\n\\n=\\n' | bob capture\n  bob capture '+2 x'\n  bob capture 'x ='\n  bob capture '^bob:capture-stop=x'\n  bob capture '^bob:capture-stop=x!1'\n  bob capture -p 1 -- '!sase:fix'\n  bob capture -T 1 -- '!sase:fix'\n  bob capture -p all -- '!sase:fix'\n  bob capture -i 1=health -- '@mac_inbox:route-task'\n  printf -- '-2\\n\\nx\\n' | bob capture\n  bob capture 'Postgres 17 minimum @foo+bar#notes'\n  bob capture --route foo --task bar --drawer NOTES -- 'Postgres 17 minimum'\n  bob capture remembered to bump the timeout %n\n  bob capture paste the failing output %c %n\n  bob capture jot idea @notes#Ideas\n  bob capture --route notes --section Ideas -- jot idea\n  bob capture @notes#Ideas jot idea\n  printf '@@foo\\nFirst task\\n\\nSecond task @bar\\n' | bob capture\n  printf 'Apply to {0}! @job^apply-{1} %%t\\n\\nFoobar foo\\n\"Two Sigma\" two-sigma\\n' | bob capture\n  echo 'buy milk @groceries' | bob capture\n  bob capture -f json -- @work send status\n  printf 'Prepare launch\\n- Confirm owner\\n\\nSend status @work\\n' | bob capture\n  printf 'Prepare launch\\n- Confirm owner\\n- Attach checklist\\n' | bob capture\n  bob capture https://example.com/essay @sase\n  printf 'Ramen Nagi @eat/\\n- status:: liked\\n- category:: Ramen\\n' | bob capture\n  bob capture 'Ask Kelly *job:cleanup'\n  bob capture '*job:cleanup @body+work'\n  bob capture '&foo:bar @body+excercise'\n  bob capture '^body:excercise &foo:bar'\n  bob capture '@inbox+bench @work+pgdump > @db'\n  bob capture '@inbox+bench @work+pgdump > @db+upgrade'\n  bob capture '@inbox+bench > @db+upgrade#future-work'\n  bob capture '@mac_inbox+ws-proto > @dev#future-work'\n\nEnvironment:\n  BOB_CAPTURE_TEMPLATES_FILE  exact saved-template shelf path; defaults to $XDG_STATE_HOME/bob-cli/capture/templates.json\n  BOB_CLIPBOARD_CMD          whitespace-split command that prints the live clipboard; overrides platform tools\n  BOB_CLIPBOARD_HISTORY_CMD  whitespace-split history command; receives count and prints a newest-first JSON array of strings\n  BOB_CONFIG_FILE            exact bullet-property config file; defaults to $XDG_CONFIG_HOME/bob/config.yml or ~/.config/bob/config.yml\n  BOB_DAY_FILE               exact daily note used by Pomodoro-linked capture\n  BOB_DIR                    Bob vault root when --bob-dir is omitted\n  BOB_GMAIL_KICK             off, 0, or false disables background Gmail linking\n  BOB_NOW                    current date/time override\n  BOB_PRIORITY_ROLL_SEED     fixed seed for %p<N> rolls; unset means random\n  XDG_CONFIG_HOME            base config directory for BOB_CONFIG_FILE's default; defaults to ~/.config\n  XDG_STATE_HOME             base state directory for the saved-template shelf; defaults to ~/.local/state\n\nClipboard source order:\n  Live: BOB_CLIPBOARD_CMD; macOS pbpaste; Linux wl-paste or xclip/xsel; tmux show-buffer\n  History: BOB_CLIPBOARD_HISTORY_CMD; otherwise capture.clipboard_history (default auto: read-only Alfred, then Clipy, on macOS); no automatic provider elsewhere",        )
         .disable_help_flag(true)
         .arg(bob_dir_arg())
         .arg(cancel_offer_arg())
@@ -688,6 +691,7 @@ In expansion mode all other capture options are accepted and ignored.",
         .arg(task_arg())
         .arg(task_ref_arg())
         .arg(template_origin_arg())
+        .arg(took_arg())
         .arg(text_arg())
 }
 
@@ -940,6 +944,16 @@ pub(super) fn task_ref_arg() -> Arg {
         .hide(true)
 }
 
+pub(super) fn took_arg() -> Arg {
+    Arg::new("took")
+        .long("took")
+        .short('T')
+        .value_name("N[~SLOT][!]|0")
+        .help(
+            "Record a past Pomodoro for one whole-item !note:id close; 0 means done with no session",
+        )
+}
+
 pub(super) fn drawer_arg() -> Arg {
     Arg::new("drawer")
         .long("drawer")
@@ -1059,6 +1073,10 @@ pub(super) struct CaptureRequest {
     pub(super) req_selection:
         Option<crate::native::task_complete::req_verdicts::ReqVerdictSelection>,
     pub(super) expect_past_windows: Option<String>,
+    /// Parsed `-T/--took` answer. `None` when the flag was omitted.
+    pub(super) took: Option<super::took::TookAnswer>,
+    /// Flag value exactly as typed, for receipts and the stale-window guard.
+    pub(super) took_raw: Option<String>,
     pub(super) argv: bool,
     pub(super) template_origin: Option<String>,
     pub(super) raw_text: String,
@@ -1165,6 +1183,13 @@ impl CaptureRequest {
             expect_past_windows: matches
                 .get_one::<String>("expect-past-windows")
                 .cloned(),
+            took: {
+                matches
+                    .get_one::<String>("took")
+                    .map(|raw| parse_took_answer(raw))
+                    .transpose()?
+            },
+            took_raw: matches.get_one::<String>("took").cloned(),
             argv: matches.contains_id("text"),
             template_origin,
             raw_text: raw_text_from_matches(matches)?,
@@ -1186,6 +1211,80 @@ pub(crate) fn validated_template_origin(
         ));
     }
     Ok(template_origin)
+}
+
+const TOOK_USAGE: &str = "--took expects 0 or a duration from the x= grammar (for example 1, 3!, 2~1245, or fix2)";
+
+pub(super) fn parse_took_answer(
+    raw: &str,
+) -> Result<super::took::TookAnswer, CaptureError> {
+    let answer = raw.trim();
+    if answer.is_empty() {
+        return Err(CaptureError::usage(TOOK_USAGE));
+    }
+    if answer == "0" {
+        return Ok(super::took::TookAnswer::Zero);
+    }
+    let options = CaptureParseOptions {
+        url_routing: None,
+        record_policy: None,
+        notebook_policy: None,
+        explicit_destination: false,
+        has_global_destination: false,
+        recognize_lists: true,
+        global_route: None,
+        forced_task: None,
+        forced_drawer: None,
+        priority_level_count: None,
+        route_scopes: None,
+        task_tags: None,
+    };
+    let draft = capture_language::parse_capture_draft_with_options_coded(
+        &format!("x={answer}"),
+        None,
+        None,
+        &options,
+    )
+    .map_err(|_| CaptureError::usage(TOOK_USAGE))?;
+    if draft.items.len() != 1 {
+        return Err(CaptureError::usage(TOOK_USAGE));
+    }
+    let parsed = &draft.items[0].parsed;
+    let capture_language::CaptureKind::PomodoroPast { spec } =
+        parsed.kind.clone()
+    else {
+        return Err(CaptureError::usage(TOOK_USAGE));
+    };
+    if spec.stack.size != 1
+        || spec.stack.index != 1
+        || !spec.links.is_empty()
+        || parsed.body.trim() != spec.raw
+        || !parsed.sub_bullets.is_empty()
+        || !spec.close.raw.is_empty()
+        || spec.close.size.is_some()
+        || spec.close.in_progress.is_some()
+        || !spec.close.park.is_empty()
+        || spec.close.park_all
+        || !spec.close.complete.is_empty()
+        || spec.close.complete_all
+        || !spec.close.drop.is_empty()
+        || !spec.close.log.is_empty()
+        || parsed.clip.is_some()
+        || parsed.route.is_some()
+        || parsed.scheduled_offset.is_some()
+        || parsed.priority_level.is_some()
+        || parsed.fresh.is_some()
+        || !parsed.task_tags.is_empty()
+        || parsed.snooze.is_some()
+        || !parsed.dependencies.is_empty()
+        || !parsed.blocked_tasks.is_empty()
+        || !parsed.relations.is_empty()
+        || parsed.type_marker.is_some()
+        || parsed.merge_in.is_some()
+    {
+        return Err(CaptureError::usage(TOOK_USAGE));
+    }
+    Ok(super::took::TookAnswer::Past(spec))
 }
 
 pub(super) fn parse_pull_in_picks(

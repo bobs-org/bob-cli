@@ -37,7 +37,7 @@ bob plan -f json -b /path/to/synthetic-vault
 
 ## Capture and protocol helpers
 
-Capture and protocol helper envelopes now live on [Capture JSON outputs](json-capture.md#capture-and-protocol-helpers): capture, parse, complete, rewrite, targets, tasks, templates, record and album reports, area, notebook, project, task-log and bank reports, session edits, move-choice, inbox-routing, mail-close, and similar-task results, including [capture snooze](json-capture.md#capture-snooze), [record notes](json-capture.md#record-notes), and [task-type tag teaching](json-capture.md#task-type-tag-teaching).
+Capture and protocol helper envelopes now live on [Capture JSON outputs](json-capture.md#capture-and-protocol-helpers): capture, parse, complete, rewrite, targets, tasks, templates, record and album reports, area, notebook, project, task-log and bank reports, session edits, move-choice, inbox-routing, mail-close, and similar-task results, including [capture snooze](json-capture.md#capture-snooze), [record notes](json-capture.md#record-notes), [Took receipts](json-capture.md#took-receipts), and [task-type tag teaching](json-capture.md#task-type-tag-teaching).
 
 ## Plan, readiness, freshness, and stats
 
