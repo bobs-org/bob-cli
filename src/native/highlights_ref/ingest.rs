@@ -1103,6 +1103,8 @@ fn ingest_podcast_route(
             report(&format!("warning: {warning}"));
         }
     }
+    let stripped =
+        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir);
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -1118,6 +1120,7 @@ fn ingest_podcast_route(
         rendered.code_anchors.as_deref(),
         dossier.canonical_url(),
         progress,
+        &stripped,
     );
     let _ = scratch.path();
     Ok((
@@ -1220,6 +1223,8 @@ fn ingest_audiobook_route(
             report(&format!("warning: {warning}"));
         }
     }
+    let stripped =
+        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir);
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -1237,6 +1242,7 @@ fn ingest_audiobook_route(
         dossier.canonical_url(),
         &snapshot,
         progress,
+        &stripped,
     );
     let _ = scratch.path();
     Ok((
@@ -1777,6 +1783,11 @@ fn ingest_article_route(
         ingest_error(failure.message.clone(), failure.hint.clone())
     })?;
     let is_direct_pdf = response.kind.as_deref() == Some("pdf");
+    let stripped = super::link_gate::gate_capture_pdf(
+        &out_pdf,
+        response.kind.as_deref(),
+        &config.bob_dir,
+    );
     let mut extracted_title = response.title.clone();
     if extracted_title.is_none() && is_direct_pdf {
         let stem_hint = stem_from_url(url).unwrap_or_default();
@@ -1890,6 +1901,7 @@ fn ingest_article_route(
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| url.cleaned.clone()),
         progress,
+        &stripped,
     );
     // Keep the workdir alive until after install; cleanup via drop.
     let _ = workdir.path();

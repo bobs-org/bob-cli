@@ -117,7 +117,7 @@ fn uri_annotations(document: &Document) -> Vec<UriAnnotation> {
     annotations
 }
 
-fn same_uri(left: &str, right: &str) -> bool {
+pub(crate) fn same_uri(left: &str, right: &str) -> bool {
     if left == right {
         return true;
     }

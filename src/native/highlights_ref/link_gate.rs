@@ -1,11 +1,11 @@
 //! Post-render link gate for every bob-rendered PDF.
 //!
-//! [`GateContext`] carries the vault root, the current render's carry plan,
-//! and an optional reference lookup so the same classifier serves renders
-//! and `bob ref doctor` without a render. [`inspect`] is the read-only
-//! check, [`gate_and_strip`] removes offending annotations in production,
-//! and [`filter_catalog`] drops matching catalog entries so copy equals
-//! click.
+//! [`GateContext`] carries the vault root, the current render's expected
+//! vault-relative paths (carry plan plus bound companion audio), and an
+//! optional reference lookup so the same classifier serves renders and
+//! `bob ref doctor` without a render. [`inspect`] is the read-only check,
+//! [`gate_and_strip`] removes offending annotations in production, and
+//! [`filter_catalog`] drops matching catalog entries so copy equals click.
 
 use std::{
     cell::OnceCell,
@@ -31,7 +31,6 @@ pub(crate) enum LinkClass {
     BobRef,
 }
 
-#[allow(dead_code)]
 impl LinkClass {
     pub(crate) fn is_ok(&self) -> bool {
         matches!(
@@ -40,6 +39,7 @@ impl LinkClass {
         )
     }
 
+    #[cfg(test)]
     fn label(&self) -> &'static str {
         match self {
             Self::OkUri => "ok_uri",
@@ -56,7 +56,8 @@ impl LinkClass {
 }
 
 /// Context the classifier needs. `carry_rel_paths` holds vault-relative
-/// paths from this render's carry plan. `reference_resolves` overrides
+/// paths this render will install after the gate: the carry plan and the
+/// bound companion-audio Play target. `reference_resolves` overrides
 /// the vault lookup for `obsidian://bob-ref` links; `None` uses the
 /// read-only reference index.
 pub(crate) struct GateContext<'a> {
@@ -65,6 +66,7 @@ pub(crate) struct GateContext<'a> {
     pub(crate) reference_resolves:
         Option<&'a dyn Fn(Option<&str>, Option<&str>) -> bool>,
     lookup: OnceCell<super::local_links::reference::Lookup>,
+    notes: OnceCell<crate::native::vault_links::NoteIndex>,
 }
 
 impl<'a> GateContext<'a> {
@@ -75,6 +77,7 @@ impl<'a> GateContext<'a> {
             carry_rel_paths: EMPTY,
             reference_resolves: None,
             lookup: OnceCell::new(),
+            notes: OnceCell::new(),
         }
     }
 
@@ -87,6 +90,7 @@ impl<'a> GateContext<'a> {
             carry_rel_paths,
             reference_resolves: None,
             lookup: OnceCell::new(),
+            notes: OnceCell::new(),
         }
     }
 
@@ -99,6 +103,21 @@ impl<'a> GateContext<'a> {
                 super::local_links::reference::Lookup::load(self.vault_root)
             })
             .resolves(src, id)
+    }
+
+    fn vault_name(&self) -> Option<&str> {
+        self.vault_root.file_name().and_then(|name| name.to_str())
+    }
+
+    fn unique_note(&self, name: &str) -> bool {
+        let index = self.notes.get_or_init(|| {
+            crate::native::vault_links::resolver_visible_markdown(
+                self.vault_root,
+            )
+            .map(crate::native::vault_links::NoteIndex::from_paths)
+            .unwrap_or_default()
+        });
+        index.basename_candidates(name).len() == 1
     }
 }
 
@@ -120,8 +139,8 @@ pub(crate) struct GateStats {
     pub(crate) violations: Vec<GateFinding>,
 }
 
-#[allow(dead_code)]
 impl GateStats {
+    #[cfg(test)]
     pub(crate) fn total_ok(&self) -> usize {
         self.ok_uri + self.obsidian_open + self.goto_ok + self.bob_ref
     }
@@ -129,12 +148,15 @@ impl GateStats {
     pub(crate) fn has_violations(&self) -> bool {
         !self.violations.is_empty()
     }
+
+    pub(crate) fn is_ok(&self) -> bool {
+        !self.has_violations()
+    }
 }
 
 /// Outcome of a production strip.
 #[derive(Debug, Clone)]
 pub(crate) struct GateOutcome {
-    #[allow(dead_code)]
     pub(crate) stats: GateStats,
     pub(crate) removed: Vec<GateFinding>,
 }
@@ -205,6 +227,50 @@ fn has_dot_component(rel: &str) -> bool {
     })
 }
 
+/// Vault-relative `file=` path from an `obsidian://open` URI, if any.
+pub(crate) fn rel_path_from_open_uri(uri: &str) -> Option<PathBuf> {
+    let after = uri.split_once('?')?.1;
+    let encoded = query_param(after, "file")?;
+    let decoded = percent_decode(encoded);
+    let rel = decoded.split_once('#').map_or(decoded.as_str(), |(p, _)| p);
+    if rel.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(rel))
+    }
+}
+
+fn is_in_vault_file(vault_root: &Path, rel: &Path) -> bool {
+    let joined = vault_root.join(rel);
+    let Ok(meta) = std::fs::symlink_metadata(&joined) else {
+        return false;
+    };
+    if meta.is_file() {
+        return true;
+    }
+    if !meta.file_type().is_symlink() {
+        return false;
+    }
+    let Ok(canon) = std::fs::canonicalize(&joined) else {
+        return false;
+    };
+    let Ok(vault_canon) = std::fs::canonicalize(vault_root) else {
+        return false;
+    };
+    canon.starts_with(&vault_canon) && canon.is_file()
+}
+
+fn names_other_vault(query: &str, ctx: &GateContext<'_>) -> bool {
+    let Some(encoded) = query_param(query, "vault") else {
+        return false;
+    };
+    let named = percent_decode(encoded);
+    let Some(ours) = ctx.vault_name() else {
+        return false;
+    };
+    !named.is_empty() && named != ours
+}
+
 fn classify_obsidian(uri: &str, ctx: &GateContext<'_>) -> LinkClass {
     if uri.starts_with("obsidian://bob-ref")
         || uri.starts_with("obsidian://Bob-Ref")
@@ -223,6 +289,9 @@ fn classify_obsidian(uri: &str, ctx: &GateContext<'_>) -> LinkClass {
         // generic obsidian links.
         return LinkClass::OkUri;
     };
+    if names_other_vault(after, ctx) {
+        return LinkClass::OkUri;
+    }
     let Some(encoded) = query_param(after, "file") else {
         return LinkClass::OkUri;
     };
@@ -241,11 +310,22 @@ fn classify_obsidian(uri: &str, ctx: &GateContext<'_>) -> LinkClass {
     if ctx.carry_rel_paths.contains(&rel_path) {
         return LinkClass::ObsidianOpen;
     }
-    let joined = ctx.vault_root.join(&rel_path);
-    match std::fs::symlink_metadata(&joined) {
-        Ok(meta) if meta.is_file() => LinkClass::ObsidianOpen,
-        _ => LinkClass::GotoMissing,
+    if is_in_vault_file(ctx.vault_root, &rel_path) {
+        return LinkClass::ObsidianOpen;
     }
+    // Hand-written forms Obsidian opens: a vault path missing `.md`,
+    // or a bare note name that uniquely matches one vault note.
+    if rel_path.extension().is_none() {
+        let mut with_md = rel_path.clone();
+        with_md.set_extension("md");
+        if is_in_vault_file(ctx.vault_root, &with_md) {
+            return LinkClass::ObsidianOpen;
+        }
+    }
+    if !rel.contains('/') && ctx.unique_note(rel) {
+        return LinkClass::ObsidianOpen;
+    }
+    LinkClass::GotoMissing
 }
 
 fn classify_uri(
@@ -498,12 +578,16 @@ pub(crate) fn inspect(
     let mut stats = GateStats::default();
     for raw in &raws {
         let finding = classify_raw(raw, ctx, &dests);
-        match finding.class {
-            LinkClass::OkUri => stats.ok_uri += 1,
-            LinkClass::ObsidianOpen => stats.obsidian_open += 1,
-            LinkClass::GotoOk => stats.goto_ok += 1,
-            LinkClass::BobRef => stats.bob_ref += 1,
-            _ => stats.violations.push(finding),
+        if finding.class.is_ok() {
+            match finding.class {
+                LinkClass::OkUri => stats.ok_uri += 1,
+                LinkClass::ObsidianOpen => stats.obsidian_open += 1,
+                LinkClass::GotoOk => stats.goto_ok += 1,
+                LinkClass::BobRef => stats.bob_ref += 1,
+                _ => {}
+            }
+        } else {
+            stats.violations.push(finding);
         }
     }
     Ok(stats)
@@ -524,16 +608,18 @@ pub(crate) fn gate_and_strip(
     let mut removed = Vec::new();
     for raw in &raws {
         let finding = classify_raw(raw, ctx, &dests);
-        match finding.class {
-            LinkClass::OkUri => stats.ok_uri += 1,
-            LinkClass::ObsidianOpen => stats.obsidian_open += 1,
-            LinkClass::GotoOk => stats.goto_ok += 1,
-            LinkClass::BobRef => stats.bob_ref += 1,
-            _ => {
-                bad.entry(raw.page).or_default().insert(raw.index);
-                removed.push(finding.clone());
-                stats.violations.push(finding);
+        if finding.class.is_ok() {
+            match finding.class {
+                LinkClass::OkUri => stats.ok_uri += 1,
+                LinkClass::ObsidianOpen => stats.obsidian_open += 1,
+                LinkClass::GotoOk => stats.goto_ok += 1,
+                LinkClass::BobRef => stats.bob_ref += 1,
+                _ => {}
             }
+        } else {
+            bad.entry(raw.page).or_default().insert(raw.index);
+            removed.push(finding.clone());
+            stats.violations.push(finding);
         }
     }
     if !bad.is_empty() {
@@ -577,6 +663,8 @@ pub(crate) fn gate_and_strip(
 }
 
 /// Drop catalog links whose URL was stripped so copy equals click.
+/// Matching uses [`super::pdf_links::same_uri`] so spaces and non-ASCII
+/// percent-encoding still drop the catalog entry.
 pub(crate) fn filter_catalog(
     links: Vec<super::code_catalog::CatalogLink>,
     removed: &[GateFinding],
@@ -584,11 +672,80 @@ pub(crate) fn filter_catalog(
     if removed.is_empty() {
         return links;
     }
-    let bad: BTreeSet<&str> = removed.iter().map(|r| r.uri.as_str()).collect();
     links
         .into_iter()
-        .filter(|link| !bad.contains(link.url.as_str()))
+        .filter(|link| {
+            !removed.iter().any(|finding| {
+                super::pdf_links::same_uri(&link.url, &finding.uri)
+            })
+        })
         .collect()
+}
+
+/// Production strip, or fail the render in tests so a finding cannot hide.
+pub(crate) fn apply_gate(
+    pdf_path: &Path,
+    ctx: &GateContext<'_>,
+) -> Result<Vec<GateFinding>, String> {
+    if cfg!(test) {
+        let stats = inspect(pdf_path, ctx)?;
+        if !stats.is_ok() {
+            let detail = stats
+                .violations
+                .iter()
+                .map(|f| format!("{} (p. {})", f.uri, f.page))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "link gate found {} violation(s): {detail}",
+                stats.violations.len()
+            ));
+        }
+        Ok(Vec::new())
+    } else {
+        let outcome = gate_and_strip(pdf_path, ctx)?;
+        if outcome.stats.has_violations() {
+            emit_removed(&outcome.removed);
+        }
+        Ok(outcome.removed)
+    }
+}
+
+/// Gate a bob-rendered capture PDF. Direct third-party PDFs (`kind=pdf`)
+/// stay byte-exact.
+pub(crate) fn gate_capture_pdf(
+    pdf_path: &Path,
+    kind: Option<&str>,
+    vault_root: &Path,
+) -> Vec<GateFinding> {
+    if kind == Some("pdf") {
+        return Vec::new();
+    }
+    gate_rendered_pdf(pdf_path, vault_root)
+}
+
+/// Gate any bob-rendered PDF (web collections, dossiers, ingest) with a
+/// vault context. Missing files are a no-op.
+pub(crate) fn gate_rendered_pdf(
+    pdf_path: &Path,
+    vault_root: &Path,
+) -> Vec<GateFinding> {
+    if !pdf_path.is_file() {
+        return Vec::new();
+    }
+    let ctx = GateContext::for_vault(vault_root);
+    match gate_and_strip(pdf_path, &ctx) {
+        Ok(outcome) => {
+            if outcome.stats.has_violations() {
+                emit_removed(&outcome.removed);
+            }
+            outcome.removed
+        }
+        Err(error) => {
+            eprintln!("warning: link gate unavailable: {error}");
+            Vec::new()
+        }
+    }
 }
 
 /// Warn once per removed link on stderr, matching create's `warning:` style.
@@ -610,7 +767,7 @@ pub(crate) fn assert_gate_clean(
     let stats =
         inspect(pdf_path, ctx).unwrap_or_else(|e| panic!("gate inspect: {e}"));
     assert!(
-        stats.violations.is_empty(),
+        stats.is_ok(),
         "link gate found {} violation(s): {:?} in {}",
         stats.violations.len(),
         stats
@@ -641,6 +798,31 @@ mod tests {
         fs::create_dir_all(target.parent().unwrap()).expect("vault dirs");
         fs::write(&target, "# Note\n").expect("vault note");
         vault
+    }
+
+    fn open_uri(vault: &Path, file: &str) -> String {
+        let name = vault.file_name().and_then(|n| n.to_str()).unwrap();
+        format!(
+            "obsidian://open?vault={name}&file={}",
+            super::super::note_snapshot::percent_encode(file)
+        )
+    }
+
+    fn catalog_link(
+        n: u32,
+        url: &str,
+    ) -> super::super::code_catalog::CatalogLink {
+        super::super::code_catalog::CatalogLink {
+            n,
+            url: url.to_string(),
+            text: url.to_string(),
+            title: None,
+            autolink: false,
+            context: None,
+            section: None,
+            page: None,
+            page_source: None,
+        }
     }
 
     fn tempdir(name: &str) -> PathBuf {
@@ -812,10 +994,7 @@ mod tests {
         let tmp = tempdir("keep-flag");
         let vault = vault_with_note(&tmp, "notes/hello.md");
         let pdf = tmp.join("gate.pdf");
-        let obs_ok = format!(
-            "obsidian://open?vault=v&file={}",
-            super::super::note_snapshot::percent_encode("notes/hello.md")
-        );
+        let obs_ok = open_uri(&vault, "notes/hello.md");
         pdf_with_links(
             &pdf,
             &[
@@ -897,12 +1076,7 @@ mod tests {
         let relative = PathBuf::from(
             "_generated/ref-files/chat/reading--123456789abc/reports/sibling.md",
         );
-        let uri = format!(
-            "obsidian://open?vault=v&file={}",
-            super::super::note_snapshot::percent_encode(
-                &relative.to_string_lossy()
-            )
-        );
+        let uri = open_uri(&vault, &relative.to_string_lossy());
         let pdf = tmp.join("carried.pdf");
         pdf_with_links(&pdf, &[(uri.as_str(), [10, 700, 100, 720])], &[]);
         let ctx =
@@ -917,10 +1091,7 @@ mod tests {
         let tmp = tempdir("strip");
         let vault = vault_with_note(&tmp, "notes/hello.md");
         let pdf = tmp.join("strip.pdf");
-        let obs_ok = format!(
-            "obsidian://open?vault=v&file={}",
-            super::super::note_snapshot::percent_encode("notes/hello.md")
-        );
+        let obs_ok = open_uri(&vault, "notes/hello.md");
         pdf_with_links(
             &pdf,
             &[
@@ -978,7 +1149,7 @@ mod tests {
             &pdf,
             &[
                 (
-                    "obsidian://open?vault=v&file=notes%2Fgone.md",
+                    "obsidian://open?vault=vault&file=notes%2Fgone.md",
                     [10, 700, 100, 720],
                 ),
                 ("goto:bob-link-9", [10, 680, 100, 700]),
@@ -1002,10 +1173,7 @@ mod tests {
         let tmp = tempdir("stamp-preserve");
         let vault = vault_with_note(&tmp, "notes/hello.md");
         let pdf = tmp.join("stamp.pdf");
-        let obs_ok = format!(
-            "obsidian://open?vault=v&file={}",
-            super::super::note_snapshot::percent_encode("notes/hello.md")
-        );
+        let obs_ok = open_uri(&vault, "notes/hello.md");
         pdf_with_links(
             &pdf,
             &[
@@ -1027,5 +1195,141 @@ mod tests {
         assert_eq!(after.ok_uri, before.ok_uri);
         assert_eq!(after.obsidian_open, before.obsidian_open);
         assert_eq!(after.goto_ok, before.goto_ok);
+    }
+
+    #[test]
+    fn play_link_survives_when_the_companion_path_is_expected() {
+        let tmp = tempdir("play-expected");
+        let vault = vault_with_note(&tmp, "notes/hello.md");
+        let relative = PathBuf::from("lib/listen/episode.mp3");
+        let uri = open_uri(&vault, &relative.to_string_lossy());
+        let pdf = tmp.join("play.pdf");
+        pdf_with_links(&pdf, &[(uri.as_str(), [10, 700, 100, 720])], &[]);
+        let missing = GateContext::for_vault(&vault);
+        let stripped = inspect(&pdf, &missing).expect("inspect missing audio");
+        assert_eq!(stripped.violations.len(), 1);
+        assert_eq!(stripped.violations[0].class, LinkClass::GotoMissing);
+
+        let ctx =
+            GateContext::for_render(&vault, std::slice::from_ref(&relative));
+        let stats = inspect(&pdf, &ctx).expect("inspect expected audio");
+        assert_eq!(stats.obsidian_open, 1);
+        assert!(stats.is_ok());
+    }
+
+    #[test]
+    fn direct_pdf_capture_bytes_are_untouched() {
+        let tmp = tempdir("direct-pdf");
+        let vault = vault_with_note(&tmp, "notes/hello.md");
+        let pdf = tmp.join("third-party.pdf");
+        pdf_with_links(&pdf, &[("relative/dead.md", [10, 700, 100, 720])], &[]);
+        let before = fs::read(&pdf).expect("read fixture");
+        let skipped = gate_capture_pdf(&pdf, Some("pdf"), &vault);
+        assert!(skipped.is_empty());
+        assert_eq!(fs::read(&pdf).expect("reread skipped"), before);
+
+        let article = tmp.join("article.pdf");
+        fs::copy(&pdf, &article).expect("copy");
+        let removed = gate_capture_pdf(&article, Some("article"), &vault);
+        assert_eq!(removed.len(), 1);
+        assert_ne!(fs::read(&article).expect("reread gated"), before);
+    }
+
+    #[test]
+    fn handwritten_obsidian_open_forms_resolve_like_obsidian() {
+        let tmp = tempdir("handwritten-open");
+        let vault = vault_with_note(&tmp, "notes/hello.md");
+        fs::write(vault.join("unique.md"), "# Unique\n").expect("unique");
+        fs::create_dir_all(vault.join("nested")).expect("nested");
+        fs::write(vault.join("nested/only.md"), "# Only\n").expect("only");
+        fs::create_dir_all(vault.join("a")).expect("a");
+        fs::create_dir_all(vault.join("b")).expect("b");
+        fs::write(vault.join("a/dup.md"), "# A\n").expect("dup a");
+        fs::write(vault.join("b/dup.md"), "# B\n").expect("dup b");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                vault.join("notes/hello.md"),
+                vault.join("notes/alias.md"),
+            )
+            .expect("in-vault symlink");
+        }
+
+        let without_md = open_uri(&vault, "notes/hello");
+        let unique = open_uri(&vault, "unique");
+        let unique_md = open_uri(&vault, "unique.md");
+        let only = open_uri(&vault, "only");
+        let other_vault =
+            "obsidian://open?vault=OtherVault&file=notes%2Fmissing.md";
+        let dead = open_uri(&vault, "notes/gone.md");
+        let ambiguous = open_uri(&vault, "dup");
+        #[cfg(unix)]
+        let alias = open_uri(&vault, "notes/alias.md");
+        let mut uris = vec![
+            (without_md.as_str(), [10, 700, 100, 720]),
+            (unique.as_str(), [10, 680, 100, 700]),
+            (unique_md.as_str(), [10, 660, 100, 680]),
+            (only.as_str(), [10, 560, 100, 580]),
+            (other_vault, [10, 640, 100, 660]),
+            (dead.as_str(), [10, 620, 100, 640]),
+            (ambiguous.as_str(), [10, 600, 100, 620]),
+        ];
+        #[cfg(unix)]
+        uris.push((alias.as_str(), [10, 580, 100, 600]));
+        let pdf = tmp.join("handwritten.pdf");
+        pdf_with_links(&pdf, &uris, &[]);
+        let ctx = GateContext::for_vault(&vault);
+        let stats = inspect(&pdf, &ctx).expect("inspect handwritten");
+        assert!(stats.obsidian_open >= 4, "{stats:?}");
+        assert!(stats.ok_uri >= 1, "other vault kept: {stats:?}");
+        let dead_hits: Vec<_> = stats
+            .violations
+            .iter()
+            .filter(|f| f.class == LinkClass::GotoMissing)
+            .map(|f| f.uri.as_str())
+            .collect();
+        assert!(
+            dead_hits.iter().any(|uri| uri.contains("gone.md")),
+            "dead path stripped: {dead_hits:?}"
+        );
+        assert!(
+            dead_hits.iter().any(|uri| uri.contains("dup")),
+            "ambiguous basename stripped: {dead_hits:?}"
+        );
+        #[cfg(unix)]
+        {
+            assert!(
+                stats.obsidian_open >= 5,
+                "in-vault symlink kept: {stats:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_catalog_uses_uri_equivalence() {
+        let removed = vec![GateFinding {
+            uri: "https://example.test/a%20b".to_string(),
+            page: 1,
+            class: LinkClass::GotoMissing,
+        }];
+        let links = vec![
+            catalog_link(1, "https://example.test/a b"),
+            catalog_link(2, "https://example.test/keep"),
+            catalog_link(3, "https://example.test/caf%C3%A9"),
+        ];
+        let kept = filter_catalog(links, &removed);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept[0].url, "https://example.test/keep");
+        assert_eq!(kept[1].url, "https://example.test/caf%C3%A9");
+
+        let utf8_removed = vec![GateFinding {
+            uri: "https://example.test/café".to_string(),
+            page: 1,
+            class: LinkClass::UnknownScheme,
+        }];
+        let utf8_links =
+            vec![catalog_link(1, "https://example.test/caf%C3%A9")];
+        let utf8_kept = filter_catalog(utf8_links, &utf8_removed);
+        assert!(utf8_kept.is_empty(), "{utf8_kept:?}");
     }
 }

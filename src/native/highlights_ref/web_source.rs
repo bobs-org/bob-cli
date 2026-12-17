@@ -50,6 +50,19 @@ pub(super) struct PreparedWebStore {
     warnings: Vec<String>,
 }
 
+pub(super) fn catalog_without_stripped(
+    catalog: &CatalogOutcome,
+    stripped: &[super::link_gate::GateFinding],
+) -> CatalogOutcome {
+    let mut catalog = catalog.clone();
+    if let CatalogOutcome::Catalog(cat) = &mut catalog
+        && let Some(links) = cat.links.take()
+    {
+        cat.links = Some(super::link_gate::filter_catalog(links, stripped));
+    }
+    catalog
+}
+
 impl PreparedWebStore {
     pub(super) fn print_warnings(&self) {
         for warning in &self.warnings {
@@ -297,6 +310,7 @@ pub(super) fn persist_prepared_store(
     route: &str,
     prepared: &PreparedWebStore,
     audible_snapshot: Option<&[u8]>,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     if matches!(plan.workflow, TargetWorkflow::External) {
         println!("source_markdown: none (output outside the library)");
@@ -305,6 +319,7 @@ pub(super) fn persist_prepared_store(
     for warning in &prepared.warnings {
         eprintln!("warning: {warning}");
     }
+    let catalog = catalog_without_stripped(&prepared.catalog, stripped);
     match super::source_store::write_for_create(
         config,
         plan,
@@ -315,20 +330,14 @@ pub(super) fn persist_prepared_store(
         None,
         None,
         None,
-        &prepared.catalog,
+        &catalog,
         audible_snapshot,
         super::source_store::StoreCatalogExtras::default(),
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
-            println!(
-                "code: {}",
-                super::source_store::code_summary(&prepared.catalog)
-            );
-            println!(
-                "links: {}",
-                super::source_store::link_summary(&prepared.catalog)
-            );
+            println!("code: {}", super::source_store::code_summary(&catalog));
+            println!("links: {}", super::source_store::link_summary(&catalog));
             Some(outcome.pointer)
         }
         None => {
@@ -370,6 +379,7 @@ pub(super) fn persist_collection_store(
     source_html: Option<&str>,
     code_anchors: Option<&str>,
     origin: String,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     match prepare_web_store(
         source_html,
@@ -385,6 +395,7 @@ pub(super) fn persist_collection_store(
             WEB_COLLECTION_ROUTE,
             &prepared,
             None,
+            stripped,
         ),
         Err(skip) => {
             if !matches!(plan.workflow, TargetWorkflow::External) {
@@ -408,6 +419,7 @@ pub(super) fn persist_article_store(
     source_html: Option<&str>,
     code_anchors: Option<&str>,
     origin: String,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     match prepare_web_store(
         source_html,
@@ -423,6 +435,7 @@ pub(super) fn persist_article_store(
             WEB_ARTICLE_ROUTE,
             &prepared,
             None,
+            stripped,
         ),
         Err(skip) => {
             if !matches!(plan.workflow, TargetWorkflow::External) {
@@ -446,6 +459,7 @@ pub(super) fn persist_audiobook_store(
     code_anchors: Option<&str>,
     origin: String,
     audible_snapshot: &[u8],
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     const AUDIOBOOK_ROUTE: &str = "audiobook";
     match prepare_web_store(
@@ -462,6 +476,7 @@ pub(super) fn persist_audiobook_store(
             AUDIOBOOK_ROUTE,
             &prepared,
             Some(audible_snapshot),
+            stripped,
         ),
         Err(skip) => {
             if !matches!(plan.workflow, TargetWorkflow::External) {
@@ -490,6 +505,7 @@ pub(super) fn persist_article_store_quiet(
     code_anchors: Option<&str>,
     origin: String,
     progress: Option<&dyn Fn(&str)>,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     let report = |line: &str| {
         if let Some(progress) = progress {
@@ -517,6 +533,7 @@ pub(super) fn persist_article_store_quiet(
     for warning in &prepared.warnings {
         report(&format!("warning: {warning}"));
     }
+    let catalog = catalog_without_stripped(&prepared.catalog, stripped);
     super::source_store::write_for_create_reporting(
         config,
         plan,
@@ -527,7 +544,7 @@ pub(super) fn persist_article_store_quiet(
         None,
         None,
         None,
-        &prepared.catalog,
+        &catalog,
         None,
         super::source_store::StoreCatalogExtras::default(),
         &report,
@@ -553,6 +570,7 @@ pub(super) fn persist_audiobook_store_quiet(
     origin: String,
     audible_snapshot: &[u8],
     progress: Option<&dyn Fn(&str)>,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Option<String> {
     const AUDIOBOOK_ROUTE: &str = "audiobook";
     let report = |line: &str| {
@@ -581,6 +599,7 @@ pub(super) fn persist_audiobook_store_quiet(
     for warning in &prepared.warnings {
         report(&format!("warning: {warning}"));
     }
+    let catalog = catalog_without_stripped(&prepared.catalog, stripped);
     super::source_store::write_for_create_reporting(
         config,
         plan,
@@ -591,7 +610,7 @@ pub(super) fn persist_audiobook_store_quiet(
         None,
         None,
         None,
-        &prepared.catalog,
+        &catalog,
         Some(audible_snapshot),
         super::source_store::StoreCatalogExtras::default(),
         &report,

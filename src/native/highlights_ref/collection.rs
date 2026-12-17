@@ -1177,6 +1177,8 @@ fn capture_and_install(
     let compose = client.compose(&compose_request).map_err(|failure| {
         with_nothing_written(partless_adapter_error(failure))
     })?;
+    let stripped =
+        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir);
 
     // Plan audio before the guarded install, and before the listener runs.
     let listen_flow = match listen {
@@ -1342,6 +1344,7 @@ fn capture_and_install(
         &clock.stamp,
         page_count,
         listen_flow.as_ref(),
+        &stripped,
     )?;
     Ok(())
 }
@@ -1433,6 +1436,8 @@ fn capture_and_install_overwrite(
     let compose = client.compose(&compose_request).map_err(|failure| {
         with_nothing_written(partless_adapter_error(failure))
     })?;
+    let stripped =
+        super::link_gate::gate_rendered_pdf(&composed_pdf, &config.bob_dir);
 
     let source_url = MarkerValue::List(
         urls.iter()
@@ -1486,6 +1491,7 @@ fn capture_and_install_overwrite(
         compose.code_anchors.as_deref(),
         origin,
         super::web_source::WEB_COLLECTION_ROUTE,
+        &stripped,
     )?;
     preflight = updated;
     let staged_audio = super::create::stage_overwrite_audio(
@@ -1948,6 +1954,7 @@ fn print_success(
     captured: &str,
     page_count: usize,
     listen_flow: Option<&super::listen::ListenFlow>,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Result<(), CommandError> {
     let installed_bytes = fs::metadata(&plan.target)
         .map(|metadata| metadata.len())
@@ -2006,6 +2013,7 @@ fn print_success(
         compose.source_html.as_deref(),
         compose.code_anchors.as_deref(),
         origin,
+        stripped,
     );
     super::create::finish_create_intake(
         config,

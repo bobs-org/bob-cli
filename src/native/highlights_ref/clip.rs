@@ -381,25 +381,17 @@ pub(super) fn capture_article(
     ));
     let response = client.capture(&request)?;
 
-    // Post-render link gate for browser-printed web PDFs: strip anything
-    // that cannot open before stamping/filing so copy equals click.
-    if out_pdf.is_file() {
-        let gate_ctx =
-            super::link_gate::GateContext::for_vault(&config.bob_dir);
-        match super::link_gate::gate_and_strip(&out_pdf, &gate_ctx) {
-            Ok(outcome) => {
-                super::link_gate::emit_removed(&outcome.removed);
-            }
-            Err(error) => {
-                eprintln!("warning: link gate unavailable: {error}");
-            }
-        }
-    }
-
     // Finalize the metadata: overrides win, then the adapter extraction.
     // A direct-PDF capture carries no article metadata, so the PDF Info
     // title (then a humanized slug) stands in.
     let is_direct_pdf = response.kind.as_deref() == Some("pdf");
+    // Parent R2: skip the gate for third-party PDFs. Gate bob-rendered
+    // article captures after the kind is known.
+    let stripped = super::link_gate::gate_capture_pdf(
+        &out_pdf,
+        response.kind.as_deref(),
+        &config.bob_dir,
+    );
     let mut extracted_title = options.title.clone().or(response.title.clone());
     if extracted_title.is_none() && is_direct_pdf {
         let stem_hint = options
@@ -841,6 +833,7 @@ pub(super) fn capture_article(
             .clone()
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| web_url.cleaned.clone()),
+        &stripped,
     );
     super::create::finish_create_intake(
         config,
@@ -931,18 +924,11 @@ pub(super) fn capture_article_overwrite(
         url.host
     ));
     let response = client.capture(&adapter_request)?;
-    if out_pdf.is_file() {
-        let gate_ctx =
-            super::link_gate::GateContext::for_vault(&config.bob_dir);
-        match super::link_gate::gate_and_strip(&out_pdf, &gate_ctx) {
-            Ok(outcome) => {
-                super::link_gate::emit_removed(&outcome.removed);
-            }
-            Err(error) => {
-                eprintln!("warning: link gate unavailable: {error}");
-            }
-        }
-    }
+    let stripped = super::link_gate::gate_capture_pdf(
+        &out_pdf,
+        response.kind.as_deref(),
+        &config.bob_dir,
+    );
     // The fetched identity is guarded before publication: a redirect that
     // now claims another family refuses instead of retargeting the
     // overwrite.
@@ -1028,6 +1014,7 @@ pub(super) fn capture_article_overwrite(
         response.code_anchors.as_deref(),
         origin,
         super::web_source::WEB_ARTICLE_ROUTE,
+        &stripped,
     )
     .map_err(ClipError::from)?;
     let audio = stage_article_overwrite_audio(

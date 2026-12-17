@@ -801,16 +801,20 @@ Each distinct unlinked target also prints one
 than once. `--dry-run` prints the same `files:` plan without rendering.
 
 Every fresh bob-rendered PDF also passes a post-render link gate before
-the code catalog records pages: the gate reads the PDF's link annotations
-with lopdf, keeps `http`/`https`/`mailto`/`tel`, existing-vault
-`obsidian://open`, resolvable `obsidian://bob-ref` (`src` names a store
-and a reference, or `id` resolves), and named-destination `#` links, and
-strips anything that cannot open (scheme-less relative paths, missing
-destinations, `GoToR`, `Launch`, unknown schemes). Stripping keeps the
-text and its ink; the matching catalog entry is dropped so copy equals
-click, and each removed link prints `warning: removed a link that could
-not open: <uri> (p. N)`. In tests any gate finding fails instead of
-stripping.
+the code catalog records pages: web collections, URL ingest, and
+audiobook or podcast dossiers use the same gate. The gate reads the
+PDF's link annotations with lopdf, keeps `http`/`https`/`mailto`/`tel`,
+existing-vault `obsidian://open` (path with or without `.md`, a unique
+basename, or an in-vault symlink; another vault's `vault=` stays),
+resolvable `obsidian://bob-ref` (`src` names a store and a reference, or
+`id` resolves), named-destination `#` links, and the listen Play URI
+whose companion audio is copied at stamp. It strips anything that cannot
+open (scheme-less relative paths, missing destinations, `GoToR`,
+`Launch`, unknown schemes). Stripping keeps the text and its ink; the
+matching catalog entry is dropped so copy equals click, and each removed
+link prints `warning: removed a link that could not open: <uri> (p. N)`.
+Direct third-party PDF captures (`kind=pdf`) stay byte-exact. In tests
+any gate finding fails instead of stripping.
 
 The write-once `code.json` records an additive `files[]` array on the
 markdown route (absent means unrecorded; empty means checked and none)

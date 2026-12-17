@@ -4971,6 +4971,7 @@ pub(super) fn stage_web_overwrite_store(
     code_anchors: Option<&str>,
     origin: String,
     route: &str,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Result<(
     OverwritePreflight,
     Option<super::source_store::StagedStoreFiles>,
@@ -4988,6 +4989,7 @@ pub(super) fn stage_web_overwrite_store(
         origin,
         route,
         None,
+        stripped,
     )
 }
 
@@ -5005,6 +5007,7 @@ pub(super) fn stage_web_overwrite_store_with_audible(
     origin: String,
     route: &str,
     audible_snapshot: &[u8],
+    stripped: &[super::link_gate::GateFinding],
 ) -> Result<(
     OverwritePreflight,
     Option<super::source_store::StagedStoreFiles>,
@@ -5022,6 +5025,7 @@ pub(super) fn stage_web_overwrite_store_with_audible(
         origin,
         route,
         Some(audible_snapshot),
+        stripped,
     )
 }
 
@@ -5039,6 +5043,7 @@ fn stage_web_overwrite_store_with_snapshot(
     origin: String,
     route: &str,
     audible_snapshot: Option<&[u8]>,
+    stripped: &[super::link_gate::GateFinding],
 ) -> Result<(
     OverwritePreflight,
     Option<super::source_store::StagedStoreFiles>,
@@ -5067,6 +5072,10 @@ fn stage_web_overwrite_store_with_snapshot(
                 &plan.planned_date,
             )
             .map_err(|refusal| refusal.command_error())?;
+            let catalog = super::web_source::catalog_without_stripped(
+                &prepared.catalog,
+                stripped,
+            );
             let staged = stage_overwrite_source_store(
                 config,
                 &plan,
@@ -5078,7 +5087,7 @@ fn stage_web_overwrite_store_with_snapshot(
                 None,
                 None,
                 staged_pdf,
-                &prepared.catalog,
+                &catalog,
                 audible_snapshot,
                 super::source_store::StoreCatalogExtras::default(),
             )?;
@@ -7725,6 +7734,7 @@ fn render_temp_pdf(
     filters: &RenderFilters,
     audio_uri: Option<&str>,
 ) -> Result<RenderReports> {
+    let vault = Path::new(&plan.source).parent();
     render_temp_pdf_from(
         pandoc,
         plan,
@@ -7732,7 +7742,7 @@ fn render_temp_pdf(
         filters,
         audio_uri,
         None,
-        None,
+        vault,
     )
 }
 
@@ -7922,38 +7932,24 @@ fn render_temp_pdf_from(
     }
 
     // Post-render link gate: strip unopenable annotations before the
-    // catalog maps pages, so copy equals click.
+    // catalog maps pages, so copy equals click. Companion Play targets
+    // are expected even though stamp copies the audio after the gate.
     let mut removed: Vec<super::link_gate::GateFinding> = Vec::new();
     if let Some(vault_root) = vault_root {
-        let empty_carries = Vec::new();
-        let carries = filters
+        let mut expected: Vec<PathBuf> = filters
             .local_links
             .as_ref()
-            .map(|local_links| local_links.carry_rel_paths.as_slice())
-            .unwrap_or(&empty_carries);
-        let ctx =
-            super::link_gate::GateContext::for_render(vault_root, carries);
-        if cfg!(test) {
-            let stats = super::link_gate::inspect(render_path, &ctx)
-                .map_err(CommandError::new)?;
-            if !stats.violations.is_empty() {
-                let detail = stats
-                    .violations
-                    .iter()
-                    .map(|f| format!("{} (p. {})", f.uri, f.page))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                return Err(CommandError::new(format!(
-                    "link gate found {} violation(s): {detail}",
-                    stats.violations.len()
-                )));
-            }
-        } else {
-            let outcome = super::link_gate::gate_and_strip(render_path, &ctx)
-                .map_err(CommandError::new)?;
-            super::link_gate::emit_removed(&outcome.removed);
-            removed = outcome.removed;
+            .map(|local_links| local_links.carry_rel_paths.clone())
+            .unwrap_or_default();
+        if let Some(rel) =
+            audio_uri.and_then(super::link_gate::rel_path_from_open_uri)
+        {
+            expected.push(rel);
         }
+        let ctx =
+            super::link_gate::GateContext::for_render(vault_root, &expected);
+        removed = super::link_gate::apply_gate(render_path, &ctx)
+            .map_err(CommandError::new)?;
     }
 
     let mut code_catalog =
@@ -11884,11 +11880,13 @@ and [encoded](foo%2Fbar.md) and [escape](escape.md) and
                 results,
             }),
         );
-        render_temp_pdf(
+        render_temp_pdf_from(
             fake_pandoc.as_os_str(),
             &plan,
             &render_path,
             &filters,
+            None,
+            None,
             None,
         )
         .expect("fake render");

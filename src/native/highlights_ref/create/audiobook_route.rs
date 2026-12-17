@@ -142,6 +142,10 @@ pub(super) fn create_audiobook_route(
     }
 
     let rendered = render_dossier(&dossier, tables)?;
+    let stripped = super::super::link_gate::gate_rendered_pdf(
+        &rendered.pdf,
+        &config.bob_dir,
+    );
     let info = PdfInfo {
         title: Some(dossier.title.clone()),
         author: dossier.pdf_author(),
@@ -195,6 +199,7 @@ pub(super) fn create_audiobook_route(
         rendered.code_anchors.as_deref(),
         dossier.canonical_url(),
         &snapshot,
+        &stripped,
     );
     finish_create_intake(
         config,
@@ -272,6 +277,10 @@ fn overwrite_audiobook(
         selection,
     )?;
     let rendered = render_dossier(&dossier, tables)?;
+    let stripped = super::super::link_gate::gate_rendered_pdf(
+        &rendered.pdf,
+        &config.bob_dir,
+    );
     let title = dossier.title.clone();
     let info = PdfInfo {
         title: Some(title.clone()),
@@ -300,6 +309,7 @@ fn overwrite_audiobook(
         dossier.canonical_url(),
         ROUTE,
         &snapshot,
+        &stripped,
     )?;
     let audio = stage_overwrite_audio(
         options,

@@ -1338,6 +1338,105 @@ mod tests {
         document.save(path).expect("save fixture PDF");
     }
 
+    /// One-page PDF whose `/Annots` hold URI link actions.
+    fn write_pdf_with_uri_links(path: &Path, uris: &[&str]) {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).expect("create fixture parent");
+        }
+        let mut document = Document::with_version("1.4");
+        let pages_id = document.new_object_id();
+        let content_id =
+            document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let mut annots = Vec::new();
+        for (index, uri) in uris.iter().enumerate() {
+            let y = 700 - (index as i64 * 20);
+            let action = document.add_object(dictionary! {
+                "S" => "URI",
+                "URI" => Object::string_literal(*uri),
+            });
+            annots.push(Object::Reference(document.add_object(dictionary! {
+                "Type" => "Annot",
+                "Subtype" => "Link",
+                "Rect" => vec![
+                    Object::Integer(10),
+                    Object::Integer(y),
+                    Object::Integer(100),
+                    Object::Integer(y + 16),
+                ],
+                "A" => Object::Reference(action),
+            })));
+        }
+        let page = dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "MediaBox" => vec![
+                Object::Integer(0),
+                Object::Integer(0),
+                Object::Integer(612),
+                Object::Integer(792),
+            ],
+            "Contents" => content_id,
+            "Annots" => Object::Array(annots),
+        };
+        let page_id = document.add_object(page);
+        document.set_object(
+            pages_id,
+            dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![Object::Reference(page_id)],
+                "Count" => 1,
+            },
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        document.save(path).expect("save URI fixture PDF");
+    }
+
+    fn annotation_uris(path: &Path) -> Vec<String> {
+        let document = Document::load(path).expect("load stamped PDF");
+        let mut uris = Vec::new();
+        for object in document.objects.values() {
+            let Object::Dictionary(dict) = object else {
+                continue;
+            };
+            if !matches!(dict.get(b"Subtype"), Ok(Object::Name(n)) if n == b"Link")
+            {
+                continue;
+            }
+            let Ok(action_obj) = dict.get(b"A") else {
+                continue;
+            };
+            let action = match action_obj {
+                Object::Reference(id) => document.get_dictionary(*id).ok(),
+                Object::Dictionary(d) => Some(d),
+                _ => None,
+            };
+            let Some(action) = action else {
+                continue;
+            };
+            let Ok(uri_obj) = action.get(b"URI") else {
+                continue;
+            };
+            let uri = match uri_obj {
+                Object::String(bytes, _) => {
+                    String::from_utf8_lossy(bytes).into_owned()
+                }
+                Object::Reference(id) => match document.get_object(*id) {
+                    Ok(Object::String(bytes, _)) => {
+                        String::from_utf8_lossy(bytes).into_owned()
+                    }
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            uris.push(uri);
+        }
+        uris
+    }
+
     fn annotation_count(path: &Path) -> usize {
         let document = Document::load(path).expect("load stamped PDF");
         let first_page_id = document.page_iter().next().expect("first page");
@@ -2274,5 +2373,31 @@ mod tests {
 
         let document = Document::load(&target).expect("load stamped PDF");
         assert!(document.trailer.get(b"Info").is_err());
+    }
+
+    #[test]
+    fn stamp_and_install_keeps_obsidian_open_and_bob_ref_links() {
+        let temp = TempDir::new("stamp-keep-links");
+        let rendered = temp.path.join("render.pdf");
+        let open_uri = "obsidian://open?vault=bob&file=notes%2Fhello.md";
+        let ref_uri = "obsidian://bob-ref?src=web_article&id=abc123";
+        write_pdf_with_uri_links(&rendered, &[open_uri, ref_uri]);
+        let target = temp.path.join("out.pdf");
+        let marker =
+            compose_marker("ready", "obsidian_ref", "Title", None, &[])
+                .expect("marker");
+
+        stamp_and_install(&rendered, &target, &marker, &PdfInfo::default())
+            .expect("stamp and install");
+
+        let uris = annotation_uris(&target);
+        assert!(
+            uris.iter().any(|uri| uri == open_uri),
+            "obsidian://open survived stamp: {uris:?}"
+        );
+        assert!(
+            uris.iter().any(|uri| uri == ref_uri),
+            "obsidian://bob-ref survived stamp: {uris:?}"
+        );
     }
 }

@@ -437,7 +437,7 @@ mod tests {
             &scratch,
             &filters,
             &test_print_meta(),
-            None,
+            Some(temp.path()),
         )
         .expect("real meeting render");
         dump_meeting_pdf("wispr.pdf", &outcome.pdf);
@@ -540,7 +540,7 @@ mod tests {
                 event_ref: "20261124#^seaglass".to_string(),
                 accent: Some("2E7D4F".to_string()),
             },
-            None,
+            Some(temp.path()),
         )
         .expect("transcript render");
         dump_meeting_pdf("transcript.pdf", &outcome.pdf);
