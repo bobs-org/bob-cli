@@ -10,8 +10,10 @@ use super::rule::{parse_rule, RuleError};
 
 /// Normalize shorthand (or full Tasks English) to canonical Tasks English.
 ///
-/// Consumed by later epic phases (the repeat stage, then capture `%r`).
-#[allow(dead_code)]
+/// The Rust half of `api.taskRecur.normalizeShorthand`. The Task Card
+/// Repeat stage calls the JS twin, and the shared vectors pin both. Capture
+/// `%r` (a follow-up) is the first planned Rust caller.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn normalize_shorthand(input: &str) -> Result<String, RuleError> {
     let unsupported = || RuleError::Unsupported {
         text: input.trim().to_string(),

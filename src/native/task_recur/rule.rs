@@ -596,10 +596,6 @@ fn parse_day_specs(
 /// The reference is the due date, then scheduled, then start. `when done`
 /// rules count from the gesture day; fixed-cadence rules count from the
 /// reference itself, exactly as Tasks does.
-///
-/// Consumed by later epic phases (the spawn planner); tests are the only
-/// caller until then.
-#[allow(dead_code)]
 pub(crate) fn next_dates(
     rule: &Rule,
     dates: &TaskDates,
@@ -637,8 +633,10 @@ pub(crate) fn next_dates(
 /// The next `n` runs after `dates`, each computed from the previous run.
 /// A `when done` rule completes each run on its own reference date.
 ///
-/// Consumed by later epic phases (the Task Card repeat stage).
-#[allow(dead_code)]
+/// The Rust half of `api.taskRecur.upcoming`. The Task Card Repeat
+/// stage calls the JS twin, and the shared vectors pin both. Capture `%r`
+/// (a follow-up) is the first planned Rust caller.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn upcoming(
     rule: &Rule,
     dates: &TaskDates,
@@ -662,8 +660,10 @@ pub(crate) fn upcoming(
 /// The first run strictly after `day`, for skipping missed runs of an
 /// overdue fixed-cadence row. A `when done` rule simply counts from `day`.
 ///
-/// Consumed by later epic phases (the Task Card repeat stage).
-#[allow(dead_code)]
+/// The Rust half of `api.taskRecur.firstOnOrAfter`. The Task Card Repeat
+/// stage calls the JS twin, and the shared vectors pin both. Capture `%r`
+/// (a follow-up) is the first planned Rust caller.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn first_on_or_after(
     rule: &Rule,
     dates: &TaskDates,
@@ -928,8 +928,10 @@ fn nth_last_weekday(
 /// the repeat stage: `daily · when done`, `monthly · 1st`,
 /// `weekly · Mon, Fri`.
 ///
-/// Consumed by later epic phases (the chain display and repeat stage).
-#[allow(dead_code)]
+/// The Rust half of `api.taskRecur.describe`. The Task Card header and
+/// Repeat stage call the JS twin, and the shared vectors pin both. Capture
+/// `%r` (a follow-up) is the first planned Rust caller.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn describe(rule: &Rule) -> String {
     let mut label = match &rule.kind {
         RuleKind::Daily { interval: 1 } => "daily".to_string(),

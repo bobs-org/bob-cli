@@ -2508,7 +2508,9 @@ fn plan_recurring_close_for_capture(
 /// Map a recurrence planner refusal to its coded `usage_code`.
 fn recurring_refusal_code(refusal: &task_recur::RecurRefusal) -> &'static str {
     match refusal.kind {
-        task_recur::RecurRefusalKind::InvalidRule => "recurring_invalid_rule",
+        task_recur::RecurRefusalKind::InvalidRule => {
+            "recurring_rule_unsupported"
+        }
         task_recur::RecurRefusalKind::Undated => "recurring_undated",
         task_recur::RecurRefusalKind::DuplicateBlockId => {
             "recurring_duplicate_block_id"

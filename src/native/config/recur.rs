@@ -35,7 +35,6 @@ pub(crate) struct RecurConfig {
     pub(crate) auto_link: AutoLink,
 }
 
-#[allow(dead_code)] // Read by the task-completion surfaces in a later phase.
 pub(crate) fn load_recur_config(
     path: &Path,
 ) -> Result<RecurConfig, ConfigError> {

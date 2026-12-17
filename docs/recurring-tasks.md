@@ -66,13 +66,13 @@ Short forms expand to canonical Tasks English. A trailing `!` adds
 
 A close on a recurring row never guesses. Two refusals name the rule:
 
-- `unsupported recurrence rule: '<rule>'` — the text is outside the grammar
-  above. This includes rules Tasks would silently reinterpret: Bob refuses
-  `every week on Funday` instead of ignoring the weekday, refuses
-  `every 3 days on Monday` instead of dropping its tail, and refuses `every
-  2 weekdays` instead of guessing what the interval counts.
-- `recurring task has no due, scheduled, or start date for rule '<rule>'` —
-  the rule parsed but there is no date to count from.
+- `unsupported recurrence rule: '<rule>'` (`recurring_rule_unsupported`) — the
+  text is outside the grammar above. This includes rules Tasks would silently
+  reinterpret: Bob refuses `every week on Funday` instead of ignoring the
+  weekday, refuses `every 3 days on Monday` instead of dropping its tail, and
+  refuses `every 2 weekdays` instead of guessing what the interval counts.
+- `recurring task has no due, scheduled, or start date for rule '<rule>'`
+  (`recurring_undated`) — the rule parsed but there is no date to count from.
 
 A refused close writes nothing. `bob freshness list` flags the same rows
 before close time:
@@ -178,7 +178,7 @@ Every managed close of a recurring task goes through the planner:
   successors, retirement, offer-close, and settle exactly once. The JSON
   gains an additive `recurrence` object with the spawn line, next dates,
   chain target, minted IDs, and moved counts. Unparseable and undated
-  rules refuse with `recurring_invalid_rule` / `recurring_undated`,
+  rules refuse with `recurring_rule_unsupported` / `recurring_undated`,
   naming the rule.
 - The `!` picker lists recurring rows as enabled; the `recurring` flag
   stays for display. There is no sink-last sort and no disabled reason.

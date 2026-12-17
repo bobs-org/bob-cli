@@ -1887,7 +1887,7 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
         (
             "bob-cli-complete-recur-emoji",
             "- [ ] #task R 🔁 ^r\n",
-            "recurring_invalid_rule",
+            "recurring_rule_unsupported",
             "repeat",
         ),
     ] {

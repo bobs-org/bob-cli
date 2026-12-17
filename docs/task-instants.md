@@ -294,7 +294,7 @@ newest minute first, with rows that carry no minute after the timed ones.
 | Requirement roots added to an existing task: capture's `@route+id` requirement groups, the same-line `@route+id [ ] text` form, and existing-task link bullets; a task merge's new requirement head (`bob task merge`, `>`, merge labels) | yes, the [req mode](#requirements) — the gesture's clock, through the [write gate](#write-gate), on the root only | — |
 | Ctrl+] note → req (`toggle_note_req` and its Obsidian twin) | only by [translating](#translation-carry-and-promotion) a plain, unsigned, timed note lead through the req write gate; never a fresh clock | — |
 | Bob closes: `=x`, Ctrl+Enter, capture `!`, Close Card, complete and cancel labels, successor-offer close, a live Pomodoro close's completed tasks, decay Drop, project-cancel cascade (one shared minute), task merge retirement, mail close | — | yes, iff the close date equals the wall-clock date |
-| `[repeat::]` lines | **never** | on the closed occurrence only, added after Obsidian Tasks spawns the next occurrence; no Rust writer spawns one, so a Rust close of a recurring line is date-only |
+| `[repeat::]` lines | **never** | on the closed occurrence only: the [recurrence planner](recurring-tasks.md) (capture `!`, Pomodoro, complete labels, and the plugins' `api.taskRecur.commitClose`) writes it in the same edit that spawns the next occurrence, which is born date-only |
 | Reconstructions: gmail/gcal sync, born-done and past-day event closes, the tasks a past Pomodoro recording completes (it closes an earlier session), reconcile's settle of ended off-clock Event Tasks, Highlights annotation and PDF checkbox sync, the `bob ref scan` / `sync` reading-task checkbox sync (it mirrors a status set earlier), ref-library migration, template copies, project→task reversal (it copies `created` from the project note's frontmatter, so Bob never witnessed that birth) | no | no |
 | Reopens: every path that strips `completion`/`cancelled` (task-move restore `--reopen`, gmail reopen, project-cancel restore, project reopen, a gcal sync reopening a moved meeting, JS cycler un-toggle) | — | stripped by the same pair helper |
 | Raw Tasks checkbox click or Tasks edit modal (no Bob code) | no | no; the mark shows the plain day (`✓ today`) |
@@ -594,14 +594,14 @@ Writers that emit companions:
   offer-close `cancel` API. All of them write through the shared
   close-field twin (`taskCloseSet`), which strips every `closed_at` first,
   then places `[closed_at:: M]` through the resolver's `place` only when M
-  falls on the close date the gesture writes and the line is not
-  recurring. The cycler samples one clock per gesture; a gesture that
-  already stamps a log (the cancel batch's Cancel Log, a decay Drop's
-  shared Rotten and Cancel stamp, the offer close, the relation edit)
+  falls on the close date the gesture writes. These writers refuse a
+  recurring Done or Cancel; that close goes through
+  `api.taskRecur.commitClose`. The cycler samples one clock per gesture; a
+  gesture that already stamps a log (the cancel batch's Cancel Log, a decay
+  Drop's shared Rotten and Cancel stamp, the offer close, the relation edit)
   uses that stamp's minute. Every reopen through the twin
-  (`taskCloseClear`) strips `closed_at`. Without bob-ledger-tools, on
-  another day, or on a recurring line the close is date-only, byte for
-  byte as before.
+  (`taskCloseClear`) strips `closed_at`. Without bob-ledger-tools or on
+  another day the close is date-only, byte for byte as before.
 - bob-plugins Tasks-command closes (`closed_at`): the Bob gestures that
   hand the status write to an Obsidian Tasks set-status command
   (`Ctrl+Enter`, `Alt+]` / `Alt+[` cycling, `completeTaskAtCursor`,
@@ -609,11 +609,11 @@ Writers that emit companions:
   one clock just before the command; right after it, one follow-up edit
   places `[closed_at:: M]` through the resolver's `place` on the one row
   Tasks left closed in the requested state, so it lands beside Tasks'
-  `completion` or `cancelled` only when the dates agree. That row may be
-  recurring, since the next occurrence has already spawned; the spawned
-  occurrence never gets a minute and loses any `closed_at` Tasks cloned
-  into it. A refused placement keeps no earlier minute. A Tasks reopen
-  strips `closed_at`. No date written, a midnight crossing, an
+  `completion` or `cancelled` only when the dates agree. A recurring row
+  never reaches a Tasks command: these gestures close it through
+  `api.taskRecur.commitClose`, which writes the closed occurrence's
+  `closed_at` in the same transaction as the spawn. A refused placement
+  keeps no earlier minute. A Tasks reopen strips `closed_at`. No date written, a midnight crossing, an
   `onCompletion` delete, or a missing bob-ledger-tools leaves Tasks' bytes.
   A raw checkbox click or the Tasks edit modal runs no Bob code, so it
   still writes no minute and the mark shows the plain day.

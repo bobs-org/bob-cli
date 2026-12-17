@@ -114,6 +114,8 @@ pub(crate) enum RecurRefusalKind {
     TaskMissing,
     TaskNotOpen,
     NotRecurring,
+    // Mirrors the JS twin's `unsupported_close_kind`; the Rust planner
+    // accepts every `CloseKind`, so nothing here constructs it.
     #[allow(dead_code)]
     UnsupportedCloseKind,
     InvalidRule,

@@ -13,6 +13,10 @@
 
 pub(crate) mod rule;
 pub(crate) mod shorthand;
+// Rust production closes are Done only (capture `!`, Pomodoro, relation
+// complete labels). Skip, Stop, and the reopen reversal ship through the JS
+// twin (`api.taskRecur.commitClose`); here they back the shared lifecycle
+// vectors until capture-level Skip and Stop (a follow-up) call them.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod spawn;
 #[cfg(test)]
