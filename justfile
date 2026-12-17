@@ -93,11 +93,12 @@ _banner color icon label:
     fi
 
 check-scripts:
-    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/bob-host-currency
+    bash -n scripts/build-version scripts/bob_notify scripts/bob_pomodoro scripts/tmux_bob_pomodoro scripts/lib/bob_shell.sh scripts/lib/install_ui.sh scripts/install_all scripts/test_install_migration scripts/dev/note_snapshot_corpus_gate scripts/dev/note_snapshot_corpus_gate_test scripts/dev/capture_related_calibrate scripts/dev/capture_related_calibrate_test scripts/dev/highlights_coordination_acceptance scripts/dev/ref_agent_acceptance scripts/dev/bob-host-currency
     bash scripts/test_install_migration
     bash scripts/dev/note_snapshot_corpus_gate_test
     bash scripts/dev/capture_related_calibrate_test
     bash scripts/dev/highlights_coordination_acceptance --self-test
+    bash scripts/dev/ref_agent_acceptance --self-test
     python3 -B scripts/dev/test_build_version.py
     python3 -B scripts/dev/test_bob_host_currency.py
     python3 -B scripts/dev/test_macos_ci_check.py

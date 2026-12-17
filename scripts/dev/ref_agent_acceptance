@@ -1,0 +1,1139 @@
+#!/usr/bin/env bash
+# Acceptance harness for SASE producer attribution (`agent`, `agent_url`)
+# across file-hook dispatch, runner isolation, research capture hook, bob CLI,
+# PDF pill rendering, Ref Card UI, intake/scan/sync/rename/reparent/recatalog,
+# and prospective historical compatibility.
+#
+# Modes:
+#   --self-test      CI-safe acceptance run inside $TMPDIR using only bob-cli
+#                    and recorded fixture hook inputs (no sibling checkouts).
+#   --with-checkouts Full-chain run across opened sase, chezmoi, and
+#                    bob-plugins checkouts in isolated $TMPDIR sandboxes.
+#   --live-guide     Separated post-rollout, UI/platform, and rollback steps.
+
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: ref_agent_acceptance [--self-test | --with-checkouts | --live-guide] [options]
+
+Repeatable acceptance runner for SASE producer attribution (`agent`, `agent_url`)
+across file hooks, capture, library lifecycle, PDF pill links, and Ref Card display.
+
+Modes (pick one; default shows this help):
+  --self-test           Run the CI-safe fixture suite inside $TMPDIR using only the
+                        bob-cli checkout and recorded hook payloads. Wired into
+                        `just check-scripts`.
+  --with-checkouts      Drive the real opened sibling checkouts (sase file-hook
+                        dispatch/runner/`sase agent url`, chezmoi capture adapter,
+                        bob CLI + Pandoc/XeLaTeX PDF rendering, bob-plugins Ref Card
+                        model + DOM build) against isolated $TMPDIR fixtures.
+  --live-guide          Print separated post-rollout, visual/Obsidian/Highlights,
+                        and rollback checks without modifying live state.
+
+Options:
+  --sase DIR            Opened sase checkout (for --with-checkouts)
+  --chezmoi DIR         Opened chezmoi checkout (for --with-checkouts)
+  --plugins DIR         Opened bob-plugins checkout (for --with-checkouts)
+  --bob BIN             Path to `bob` executable (default: build or reuse cargo bin)
+  --results PATH        Write markdown acceptance report (default: scratch results.md)
+  --keep-tmp            Keep scratch directory after exit for inspection
+  -h, --help            Show this help
+
+Environment respected by --self-test and --with-checkouts:
+  BOB_BIN               Override path to `bob` executable
+  CARGO_TARGET_DIR      Target dir used when locating/building `bob`
+  TMPDIR                Base temporary directory for all scratch files
+EOF
+}
+
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo_root=$(cd "$script_dir/../.." && pwd)
+
+mode=""
+sase_dir="${SASE_CHECKOUT:-$repo_root/sase/repos/external/projects/sase}"
+chezmoi_dir="${CHEZMOI_CHECKOUT:-$repo_root/sase/repos/linked/chezmoi}"
+plugins_dir="${BOB_PLUGINS_CHECKOUT:-$repo_root/sase/repos/linked/bob-plugins}"
+bob_bin="${BOB_BIN:-}"
+results_arg=""
+keep_tmp=0
+
+while (($#)); do
+    case "$1" in
+        --self-test|--with-checkouts|--live-guide)
+            [[ -z "$mode" ]] || { echo "error: choose only one mode" >&2; exit 2; }
+            mode=$1
+            shift
+            ;;
+        --sase)
+            (($# >= 2)) || { usage >&2; exit 2; }
+            sase_dir=$2; shift 2
+            ;;
+        --chezmoi)
+            (($# >= 2)) || { usage >&2; exit 2; }
+            chezmoi_dir=$2; shift 2
+            ;;
+        --plugins)
+            (($# >= 2)) || { usage >&2; exit 2; }
+            plugins_dir=$2; shift 2
+            ;;
+        --bob)
+            (($# >= 2)) || { usage >&2; exit 2; }
+            bob_bin=$2; shift 2
+            ;;
+        --results)
+            (($# >= 2)) || { usage >&2; exit 2; }
+            results_arg=$2; shift 2
+            ;;
+        --keep-tmp)
+            keep_tmp=1
+            shift
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "error: unknown argument: $1" >&2
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ -z "$mode" ]]; then
+    usage
+    exit 0
+fi
+
+print_live_guide() {
+    cat <<'EOF'
+# SASE Producer Attribution — Post-Rollout & Platform Verification
+
+Deterministic fixture checks in `cargo test` and `--with-checkouts` do NOT replace
+live rollout checks or GUI clicks in Obsidian and macOS Highlights.
+
+## 1. Visual & Platform Checks (Mac / Obsidian Desktop)
+
+1. Capture a real SASE research report (or run `bob ref create <report.md> -P sase -g <agent> -u <url>`).
+2. Open the generated `ref/chat/<stem>.md` in Obsidian **Live Preview** and **Reading view**:
+   - Linked attribution renders `agent` + external link indicator; clicking opens the
+     SASE hosted agent page cleanly without touching `source_url`.
+   - Name-only attribution (unhosted repo / missing `agent_url`) renders muted `agent` text
+     with no link indicator.
+   - Absent attribution renders no producer byline element.
+   - Legacy name-only notes created prior to `agent_url` display the name-only byline
+     when opened, without rewriting historical notes or PDFs.
+3. Open `lib/chat/<stem>.pdf` in **Highlights** on macOS:
+   - Verify the page-1 agent pill placement/contrast and click its credit link.
+   - Temporarily rename/unpublish an upstream hosted agent page on a scratch branch and
+     confirm capture is NEVER blocked by an unreachable `agent_url`.
+
+## 2. Host Rollout & Currency Checks
+
+1. Verify binaries and plugins across hosts (`bob`, `sase`, `bob_research_capture`, `bob-ledger-tools`):
+   - `bob ref create --help` prints both `-g, --agent` and `-u, --agent-url`.
+   - `sase agent url <name> --cwd <dir>` exits 0 for hosted repos and exits 1 silently when unhosted.
+   - Deployed Obsidian `bob-ledger-tools/main.js` contains `bob-ref-card-byline-agent`.
+   - `bob_research_capture` matches the updated `chezmoi` template.
+
+## 3. Rollout & Rollback Guardrails
+
+- **Disable / forward rollback**: Turn off `-g`/`-u` forwarding in the hook adapter first;
+  no schema rollback is required because `agent` and `agent_url` are optional.
+- **No destructive history rewrite**: Existing `agent` / `agent_url` fields remain readable
+  by older and newer binaries alike (`history = prospective` leaves historical notes/PDFs
+  untouched on disk; never rewrite old notes or PDFs during rollback).
+EOF
+}
+
+if [[ "$mode" == "--live-guide" ]]; then
+    print_live_guide
+    exit 0
+fi
+
+pass_count=0
+skip_count=0
+root=""
+log=""
+results=""
+
+cleanup() {
+    if [[ -n "$root" && -d "$root" ]]; then
+        if ((keep_tmp)); then
+            echo "kept scratch workspace: $root" >&2
+        else
+            rm -rf "$root"
+        fi
+    fi
+}
+trap cleanup EXIT
+
+fail() {
+    echo "FAIL: $*" >&2
+    if [[ -n "$log" && -f "$log" ]]; then
+        echo "--- tail of $log ---" >&2
+        tail -n 60 "$log" >&2 || true
+    fi
+    if [[ -n "${HOME:-}" && -d "$HOME/.sase/file_hooks/runs" ]]; then
+        for rlog in "$HOME/.sase/file_hooks/runs"/*.log; do
+            [[ -f "$rlog" ]] || continue
+            echo "--- $rlog ---" >&2
+            cat "$rlog" >&2 || true
+        done
+    fi
+    exit 1
+}
+
+record_pass() {
+    local label=$1 detail=${2:-}
+    pass_count=$((pass_count + 1))
+    printf 'ok   %s\n' "$label"
+    if [[ -n "$results" ]]; then
+        printf '| %s | PASS | %s |\n' "$label" "${detail:-ok}" >>"$results"
+    fi
+}
+
+record_skip() {
+    local label=$1 reason=$2
+    skip_count=$((skip_count + 1))
+    printf 'skip %s (%s)\n' "$label" "$reason"
+    if [[ -n "$results" ]]; then
+        printf '| %s | SKIP | %s |\n' "$label" "$reason" >>"$results"
+    fi
+}
+
+resolve_bob_bin() {
+    if [[ -n "$bob_bin" ]]; then
+        [[ -x "$bob_bin" ]] || fail "BOB_BIN is not executable: $bob_bin"
+        return 0
+    fi
+    local target_dir="${CARGO_TARGET_DIR:-$repo_root/target}"
+    local candidate="$target_dir/debug/bob"
+    cargo build --quiet --manifest-path "$repo_root/Cargo.toml" --bin bob \
+        || fail "cargo build --bin bob failed"
+    [[ -x "$candidate" ]] || fail "built bob binary missing at $candidate"
+    bob_bin=$candidate
+}
+
+init_scratch_vault() {
+    root=$(mktemp -d "${TMPDIR:-/tmp}/bob-ref-agent-accept.XXXXXX")
+    log="$root/acceptance.log"
+    if [[ -n "$results_arg" ]]; then
+        results=$results_arg
+        mkdir -p "$(dirname "$results")"
+    else
+        results="$root/results.md"
+    fi
+    mkdir -p "$root/state" "$root/cache" "$root/reports"
+
+    git init --bare -q "$root/remote.git"
+    git clone -q "$root/remote.git" "$root/vault"
+    mkdir -p "$root/vault/ref" "$root/vault/lib" "$root/vault/xlib"
+    git -C "$root/vault" config user.email "acceptance@example.com"
+    git -C "$root/vault" config user.name "Acceptance Suite"
+
+    cat >"$root/vault/sase.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# SASE
+EOF
+    cat >"$root/vault/demo.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# Demo
+EOF
+    cat >"$root/vault/unhosted.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# Unhosted
+EOF
+    cat >"$root/vault/research_area.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# Research
+EOF
+    cat >"$root/vault/mac_inbox.md" <<'EOF'
+---
+type: "[[area]]"
+---
+
+# Mac Inbox
+EOF
+    printf '/xlib/\n' >"$root/vault/.gitignore"
+    git -C "$root/vault" add -A
+    git -C "$root/vault" commit -q -m "seed acceptance vault"
+    git -C "$root/vault" push -q origin HEAD:master >/dev/null 2>&1 \
+        || git -C "$root/vault" push -q origin HEAD:main >/dev/null 2>&1
+
+    export BOB_DIR="$root/vault"
+    export BOB_CONFIG_FILE="/definitely/missing/bob-acceptance-config.yml"
+    export BOB_MAX_THREADS="2"
+    export BOB_REF_JOBS_KICK="off"
+    export BOB_GMAIL_KICK="off"
+    export BOB_WEB_CLIP_ADAPTER="/definitely/missing/web-clip-adapter"
+    export BOB_HIGHLIGHTS_INGEST_ON_CREATE="1"
+    export BOB_REF_INTAKE_LOCK_WAIT_SECONDS="0"
+    export BOB_VAULT_SYNC_LOCK_FILE="$root/bob_sync.lock"
+    export BOB_VAULT_SYNC_NOTIFY="0"
+    export BOB_VAULT_SYNC_STATE_FILE="$root/vault-sync.json"
+    export XDG_STATE_HOME="$root/state"
+    export XDG_CACHE_HOME="$root/cache"
+    export BOB_NOW="2026-12-17 15:30:00"
+    export NO_COLOR="1"
+    unset DISPLAY WAYLAND_DISPLAY TMUX || true
+
+    cat >"$results" <<EOF
+# SASE Producer Attribution Acceptance Report
+
+Mode: \`$mode\`
+
+## Automated Deterministic Fixture Checks
+
+| Scenario | Status | Details |
+|---|---|---|
+EOF
+}
+
+write_valid_png() {
+    python3 - "$1" <<'EOF'
+import pathlib, struct, sys, zlib
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+idat = zlib.compress(b"\x00\xff\xff\xff")
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+p = pathlib.Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_bytes(png)
+EOF
+}
+
+write_stub_pandoc() {
+    local fixture_pdf="$root/stub-fixture.pdf"
+    local stub_pandoc="$root/stub-pandoc"
+    python3 - "$fixture_pdf" <<'EOF'
+import sys
+stream = b"BT /F1 24 Tf 72 720 Td (Stub PDF) Tj ET"
+objects = [
+    b"<< /Type /Catalog /Pages 2 0 R >>",
+    b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+    b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+    b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+]
+out = bytearray(b"%PDF-1.4\n")
+offsets = []
+for n, body in enumerate(objects, 1):
+    offsets.append(len(out))
+    out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+xref = len(out)
+out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+for off in offsets:
+    out += b"%010d 00000 n \n" % off
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+open(sys.argv[1], "wb").write(out)
+EOF
+    cat >"$stub_pandoc" <<EOF
+#!/bin/sh
+out=""
+prev=""
+for arg in "\$@"; do
+  if [ "\$prev" = "-o" ]; then out="\$arg"; fi
+  prev="\$arg"
+done
+[ -n "\$out" ] && cp "$fixture_pdf" "\$out"
+EOF
+    chmod +x "$stub_pandoc"
+    echo "$stub_pandoc:$fixture_pdf"
+}
+
+assert_producer_cli_surface() {
+    local stem=$1 exp_agent=$2 exp_url=$3
+    local pdf="$BOB_DIR/lib/chat/$stem.pdf"
+    local note="$BOB_DIR/ref/chat/$stem.md"
+    [[ -f "$pdf" ]] || fail "missing library PDF $pdf"
+    [[ -f "$note" ]] || fail "missing reference note $note"
+
+    local marker_out
+    marker_out=$("$bob_bin" ref marker "$pdf") || fail "bob ref marker failed for $pdf"
+    local show_json list_json
+    show_json=$("$bob_bin" ref show "ref/chat/$stem.md" -f json) \
+        || fail "bob ref show failed for $stem"
+    list_json=$("$bob_bin" ref list -f json) \
+        || fail "bob ref list failed"
+
+    python3 - "$stem" "$exp_agent" "$exp_url" "$note" "$marker_out" "$show_json" "$list_json" <<'EOF'
+import json, pathlib, sys
+stem, exp_agent, exp_url, note_path, marker_out, show_raw, list_raw = sys.argv[1:]
+exp_agent = None if exp_agent == "__NONE__" else exp_agent
+exp_url = None if exp_url == "__NONE__" else exp_url
+
+note_text = pathlib.Path(note_path).read_text(encoding="utf-8")
+front = note_text.split("---", 2)[1]
+fm = {}
+for line in front.splitlines():
+    if ": " in line and not line.startswith(" "):
+        k, v = line.split(": ", 1)
+        fm[k.strip()] = v.strip().strip('"')
+
+marker_section = marker_out.split("marker_rendered:", 1)[-1]
+if exp_agent is not None:
+    assert f"- agent: {exp_agent}" in marker_section, f"marker missing agent {exp_agent}:\n{marker_out}"
+    assert fm.get("agent") == exp_agent, f"frontmatter agent mismatch: {fm}"
+else:
+    assert "- agent:" not in marker_section, f"unexpected marker agent:\n{marker_out}"
+    assert "agent" not in fm, f"unexpected frontmatter agent: {fm}"
+
+if exp_url is not None:
+    assert f"- agent_url: {exp_url}" in marker_section, f"marker missing agent_url {exp_url}:\n{marker_out}"
+    assert fm.get("agent_url") == exp_url, f"frontmatter agent_url mismatch: {fm}"
+else:
+    assert "agent_url:" not in marker_section, f"unexpected marker agent_url:\n{marker_out}"
+    assert "agent_url" not in fm, f"unexpected frontmatter agent_url: {fm}"
+
+assert "source_url" not in fm, f"agent_url leaked into source_url: {fm}"
+
+show_doc = json.loads(show_raw)
+row = show_doc["refs"][0]
+assert row["agent"] == exp_agent, f"show agent mismatch: {row}"
+assert row["agent_url"] == exp_url, f"show agent_url mismatch: {row}"
+assert row["urls"] == [], f"show urls leaked: {row}"
+
+list_doc = json.loads(list_raw)
+matches = [r for r in list_doc["refs"] if r["path"] == f"ref/chat/{stem}.md"]
+assert len(matches) == 1, f"missing ref/chat/{stem}.md in list"
+lrow = matches[0]
+assert lrow["agent"] == exp_agent, f"list agent mismatch: {lrow}"
+assert lrow["agent_url"] == exp_url, f"list agent_url mismatch: {lrow}"
+assert lrow["urls"] == [], f"list urls leaked: {lrow}"
+EOF
+}
+
+inspect_pdf_link_annots() {
+    python3 - "$1" <<'EOF'
+import json, pathlib, re, sys, zlib
+
+data = pathlib.Path(sys.argv[1]).read_bytes()
+objects = {}
+
+for m in re.finditer(rb"(\d+)\s+(\d+)\s+obj\b(.*?)\bendobj\b", data, re.S):
+    num = int(m.group(1))
+    body = m.group(3)
+    stream_m = re.search(rb"\bstream\r?\n(.*?)\r?\nendstream\b", body, re.S)
+    objects[num] = (body, stream_m.group(1) if stream_m else None)
+
+for body, stream in list(objects.values()):
+    if re.search(rb"/Type\s*/ObjStm\b", body) and stream is not None:
+        raw = zlib.decompress(stream) if re.search(rb"/FlateDecode\b", body) else stream
+        first_m = re.search(rb"/First\s+(\d+)", body)
+        n_m = re.search(rb"/N\s+(\d+)", body)
+        if first_m and n_m:
+            first = int(first_m.group(1))
+            n = int(n_m.group(1))
+            hdr = raw[:first].decode("latin1").split()
+            pairs = [(int(hdr[2*i]), int(hdr[2*i+1])) for i in range(min(n, len(hdr)//2))]
+            body_bytes = raw[first:]
+            for idx, (onum, off) in enumerate(pairs):
+                end = pairs[idx + 1][1] if idx + 1 < len(pairs) else len(body_bytes)
+                objects[onum] = (body_bytes[off:end], None)
+
+def decode_pdf_str(raw_bytes):
+    raw_bytes = raw_bytes.strip()
+    if raw_bytes.startswith(b"<") and raw_bytes.endswith(b">"):
+        b = bytes.fromhex(raw_bytes[1:-1].decode("ascii"))
+        return b[2:].decode("utf-16-be") if b.startswith(b"\xfe\xff") else b.decode("latin1")
+    if raw_bytes.startswith(b"(") and raw_bytes.endswith(b")"):
+        inner = raw_bytes[1:-1]
+        if inner.startswith(b"\xfe\xff"):
+            return inner[2:].decode("utf-16-be", errors="replace")
+        return inner.replace(b"\\(", b"(").replace(b"\\)", b")").replace(b"\\\\", b"\\").decode("utf-8", errors="replace")
+    return ""
+
+links = []
+for onum, (body, _) in objects.items():
+    if not re.search(rb"/Subtype\s*/Link\b", body):
+        continue
+    nm_m = re.search(rb"/NM\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>)", body)
+    nm = decode_pdf_str(nm_m.group(1)) if nm_m else None
+    uri = None
+    uri_m = re.search(rb"/URI\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>)", body)
+    if uri_m:
+        uri = decode_pdf_str(uri_m.group(1))
+    else:
+        a_ref = re.search(rb"/A\s*(\d+)\s+0\s+R\b", body)
+        if a_ref and int(a_ref.group(1)) in objects:
+            abody = objects[int(a_ref.group(1))][0]
+            uri_m2 = re.search(rb"/URI\s*(\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>)", abody)
+            if uri_m2:
+                uri = decode_pdf_str(uri_m2.group(1))
+    if uri:
+        links.append({"nm": nm, "uri": uri})
+
+print(json.dumps(links))
+EOF
+}
+
+append_report_guardrails() {
+    cat >>"$results" <<'EOF'
+
+## Separated Platform, Visual, and Rollout Checks (Manual)
+
+Deterministic automated tests cover hook emission, capture metadata, lifecycle
+commands, PDF `/BobAgentCredit` annotations, `bob ref recatalog`, and `bob-plugins`
+DOM construction. Run the manual guide separately for desktop rendering and host
+rollout verification:
+
+- `scripts/dev/ref_agent_acceptance --live-guide`
+- Confirm Obsidian **Live Preview** + **Reading view** clicks (`agent` link vs `source_url`)
+- Confirm macOS **Highlights** page-1 credit pill click + non-blocking capture when an upstream page is unpublished
+- Rollout order: `bob` -> `bob-plugins sync` -> `sase` -> `chezmoi` adapter
+- Rollback order: disable `-g`/`-u` forwarding first; leave historical notes and PDFs untouched (`history = prospective`)
+EOF
+}
+
+run_self_test() {
+    init_scratch_vault
+    resolve_bob_bin
+
+    local pandoc_pair stub_pandoc stub_fixture
+    pandoc_pair=$(write_stub_pandoc)
+    stub_pandoc=${pandoc_pair%%:*}
+    stub_fixture=${pandoc_pair#*:}
+
+    local final_agent="research.9n.final"
+    local final_url="https://github.com/org/demo--agents/blob/main/agents/bobuser.testhost.research.9n.final/README.md"
+    local linker_agent="research.9n.linker"
+    local linker_url="https://github.com/org/demo--agents/blob/main/agents/bobuser.testhost.research.9n.linker/README.md"
+
+    # Local fixture sase stub + adapter implementing the capture contract without sibling checkouts.
+    local sase_stub="$root/sase-stub"
+    cat >"$sase_stub" <<EOF
+#!/bin/sh
+if [ "\$1" = "agent" ] && [ "\$2" = "url" ] && [ "\$3" = "$final_agent" ]; then
+  printf '%s\n' "$final_url"
+  exit 0
+fi
+exit 1
+EOF
+    chmod +x "$sase_stub"
+
+    local old_bob_stub="$root/old-bob-stub"
+    cat >"$old_bob_stub" <<EOF
+#!/bin/sh
+if [ "\$1" = "ref" ] && [ "\$2" = "create" ] && [ "\$3" = "--help" ]; then
+  printf 'Create a Highlights-ready PDF\n  -i, --include-id\n  -N, --name <NAME>\n  -P, --parent <PARENT>\n'
+  exit 0
+fi
+printf '%s\n' "\$*" >"$root/old-bob-argv.log"
+exit 0
+EOF
+    chmod +x "$old_bob_stub"
+
+    local adapter="$root/fixture-adapter"
+    cat >"$adapter" <<EOF
+#!/bin/sh
+set -eu
+target="\$1"
+bob_cmd="\${ACCEPTANCE_BOB_CMD:-$bob_bin}"
+stem="\$(basename "\$target" .md)"
+dir="\$(dirname "\$target")"
+agent="\${SASE_FILE_HOOK_AGENT:-}"
+agent_url="\${SASE_FILE_HOOK_AGENT_URL:-}"
+case "\$agent" in
+  research.*.linker)
+    prefix="\${agent%.linker}"
+    if [ -f "\$dir/\${stem}__final.md" ]; then
+      lead="\${prefix}.final"
+      if resolved="\$("$sase_stub" agent url "\$lead" --cwd "\$dir" 2>/dev/null)" && [ -n "\$resolved" ]; then
+        agent="\$lead"
+        agent_url="\$resolved"
+      fi
+    fi
+    ;;
+esac
+help_out="\$("\$bob_cmd" ref create --help 2>&1 || true)"
+set -- "\$bob_cmd" ref create "\$target" --include-id -N "\$stem" -P "\${SASE_FILE_HOOK_PROJECT:-sase}" -f
+if [ -n "\$agent" ] && printf '%s' "\$help_out" | grep -q -- '-g' && printf '%s' "\$help_out" | grep -q -- '-u'; then
+  set -- "\$@" -g "\$agent"
+  if [ -n "\$agent_url" ]; then
+    set -- "\$@" -u "\$agent_url"
+  fi
+fi
+exec "\$@"
+EOF
+    chmod +x "$adapter"
+
+    # 1. Recorded linked media hook -> resolves .final
+    mkdir -p "$root/reports/202612/linked_media/linked_media_assets"
+    write_valid_png "$root/reports/202612/linked_media/linked_media_assets/fig.png"
+    cat >"$root/reports/202612/linked_media/linked_media.md" <<'EOF'
+# Linked Report
+
+![Figure](linked_media_assets/fig.png)
+
+Final text.
+EOF
+    printf '# Final Draft\n' >"$root/reports/202612/linked_media/linked_media__final.md"
+
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        SASE_FILE_HOOK_PROJECT="sase" SASE_FILE_HOOK_AGENT="$linker_agent" \
+        SASE_FILE_HOOK_AGENT_URL="$linker_url" \
+        "$adapter" "$root/reports/202612/linked_media/linked_media.md" >>"$log" 2>&1 \
+        || fail "self-test linked_media capture failed"
+    assert_producer_cli_surface "linked_media" "$final_agent" "$final_url"
+    record_pass "linked-media-hook" "resolved .linker -> .final + URL across marker, note, show, list"
+
+    # 2. Absent agent + older bob binary probe
+    printf '# Absent Report\n' >"$root/reports/202612/absent_report.md"
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        env -u SASE_FILE_HOOK_AGENT -u SASE_FILE_HOOK_AGENT_URL \
+        SASE_FILE_HOOK_PROJECT="sase" \
+        "$adapter" "$root/reports/202612/absent_report.md" >>"$log" 2>&1 \
+        || fail "self-test absent_report failed"
+    assert_producer_cli_surface "absent_report" "__NONE__" "__NONE__"
+
+    ACCEPTANCE_BOB_CMD="$old_bob_stub" \
+        SASE_FILE_HOOK_PROJECT="sase" SASE_FILE_HOOK_AGENT="$final_agent" \
+        SASE_FILE_HOOK_AGENT_URL="$final_url" \
+        "$adapter" "$root/reports/202612/absent_report.md" >>"$log" 2>&1 \
+        || fail "self-test older bob stub failed"
+    grep -q -- ' -g ' "$root/old-bob-argv.log" && fail "older bob probe passed -g"
+    grep -q -- ' -u ' "$root/old-bob-argv.log" && fail "older bob probe passed -u"
+    record_pass "absent-and-older-bob" "unattributed commit emits null; older bob probe omits -g/-u"
+
+    # 3. Queued -k, busy scan.lock retry, drain without hook env, sync idempotence
+    printf '# Queued Report\n\nBody.\n' >"$root/reports/queued_report.md"
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        "$bob_bin" ref create "$root/reports/queued_report.md" --include-id -N queued_report \
+        -P sase -k -g "$final_agent" -u "$final_url" >>"$log" 2>&1 \
+        || fail "self-test -k capture failed"
+
+    printf '# Busy Lock Report\n\nBody.\n' >"$root/reports/busy_lock.md"
+    mkdir -p "$XDG_STATE_HOME/bob-cli/ref"
+    python3 - "$XDG_STATE_HOME/bob-cli/ref/scan.lock" "$bob_bin" "$root/reports/busy_lock.md" "$stub_pandoc" "$stub_fixture" "$final_agent" "$final_url" <<'EOF' >>"$log" 2>&1
+import fcntl, os, subprocess, sys
+lock_path, bob_bin, src, pandoc, fixture, agent, url = sys.argv[1:]
+env = os.environ.copy()
+env["BOB_PANDOC_COMMAND"] = pandoc
+env["BOB_TEST_RENDERED_PDF"] = fixture
+with open(lock_path, "a+") as f:
+    fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+    res = subprocess.run(
+        [bob_bin, "ref", "create", src, "--include-id", "-N", "busy_lock", "-P", "sase", "-g", agent, "-u", url],
+        env=env, capture_output=True, text=True, check=True,
+    )
+    assert "queued: xlib/chat/busy_lock.pdf (scan busy:" in res.stdout, res.stdout
+EOF
+    [[ -f "$BOB_DIR/xlib/chat/busy_lock.pdf" ]] || fail "busy lock did not queue xlib PDF"
+
+    env -u SASE_FILE_HOOK_AGENT -u SASE_FILE_HOOK_AGENT_URL -u SASE_FILE_HOOK_PROJECT \
+        "$bob_bin" ref scan --no-hooks >>"$log" 2>&1 || fail "self-test scan drain failed"
+    assert_producer_cli_surface "queued_report" "$final_agent" "$final_url"
+    assert_producer_cli_surface "busy_lock" "$final_agent" "$final_url"
+
+    "$bob_bin" ref sync "$BOB_DIR/lib/chat/busy_lock.pdf" >>"$log" 2>&1 \
+        || fail "self-test ref sync failed"
+    local sha_note sha_pdf head_before
+    sha_note=$(sha256sum "$BOB_DIR/ref/chat/busy_lock.md" | awk '{print $1}')
+    sha_pdf=$(sha256sum "$BOB_DIR/lib/chat/busy_lock.pdf" | awk '{print $1}')
+    head_before=$(git -C "$BOB_DIR" rev-parse HEAD)
+    "$bob_bin" ref scan --no-hooks >"$root/repeat-scan.out" 2>>"$log" || fail "repeat scan failed"
+    grep -q 'writes: none' "$root/repeat-scan.out" || fail "repeat scan was not a no-op"
+    "$bob_bin" ref sync "$BOB_DIR/lib/chat/busy_lock.pdf" >>"$log" 2>&1 || fail "repeat sync failed"
+    [[ $(sha256sum "$BOB_DIR/ref/chat/busy_lock.md" | awk '{print $1}') == "$sha_note" ]] || fail "repeat sync changed note"
+    [[ $(sha256sum "$BOB_DIR/lib/chat/busy_lock.pdf" | awk '{print $1}') == "$sha_pdf" ]] || fail "repeat sync changed PDF"
+    [[ $(git -C "$BOB_DIR" rev-parse HEAD) == "$head_before" ]] || fail "idempotent checks created commit"
+    record_pass "queue-scan-sync-idempotence" "-k + busy lock queued, drained without hook env, repeat scan/sync byte-identical"
+
+    # 4. Rename + reparent + overwrite/reread inheritance matrix
+    "$bob_bin" ref rename busy_lock busy_lock_renamed -f json >>"$log" 2>&1 || fail "self-test rename failed"
+    "$bob_bin" ref reparent busy_lock_renamed research_area -f json >>"$log" 2>&1 || fail "self-test reparent failed"
+    assert_producer_cli_surface "busy_lock_renamed" "$final_agent" "$final_url"
+    if [[ -n "$(git -C "$BOB_DIR" status --porcelain)" ]]; then
+        git -C "$BOB_DIR" add -A
+        git -C "$BOB_DIR" commit -q -m "commit drained refs before overwrite"
+        git -C "$BOB_DIR" push -q origin HEAD >/dev/null 2>&1 || true
+    fi
+
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        "$bob_bin" ref create "$root/reports/busy_lock.md" -P research_area -N busy_lock_renamed -f=overwrite \
+        >>"$log" 2>&1 || fail "overwrite inherit failed"
+    assert_producer_cli_surface "busy_lock_renamed" "$final_agent" "$final_url"
+
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        "$bob_bin" ref create "$root/reports/busy_lock.md" -P research_area -N busy_lock_renamed -f=overwrite -g research.9n.repaired \
+        >>"$log" 2>&1 || fail "name-only overwrite failed"
+    assert_producer_cli_surface "busy_lock_renamed" "research.9n.repaired" "__NONE__"
+
+    BOB_PANDOC_COMMAND="$stub_pandoc" BOB_TEST_RENDERED_PDF="$stub_fixture" \
+        "$bob_bin" ref create "$root/reports/busy_lock.md" -P research_area -N busy_lock_renamed -f \
+        >>"$log" 2>&1 || fail "reread inherit failed"
+    assert_producer_cli_surface "busy_lock_renamed__v2" "research.9n.repaired" "__NONE__"
+    record_pass "rename-reparent-overwrite-reread" "rename/reparent/overwrite/reread preserved and updated producer metadata"
+
+    # 5. Optional real Pandoc + XeLaTeX pill + recatalog check when tools exist on host
+    if command -v pandoc >/dev/null 2>&1 && command -v xelatex >/dev/null 2>&1; then
+        python3 - "$root/reports/real_pill.md" "$final_url" <<'EOF'
+import pathlib, sys
+url = sys.argv[2]
+filler = "\n\n".join(f"Paragraph {i:03d} expands real layout past page three." for i in range(110))
+text = f"# Real Pill Acceptance\n\nOpening [lead page]({url}).\n\n```rust\nfn ok() -> bool {{ true }}\n```\n\n{filler}\n\n## End\n\nLate citation [lead page]({url}).\n"
+pathlib.Path(sys.argv[1]).write_text(text, encoding="utf-8")
+EOF
+        "$bob_bin" ref create "$root/reports/real_pill.md" --include-id -N real_pill -P sase \
+            -g "$final_agent" -u "$final_url" >>"$log" 2>&1 \
+            || fail "real Pandoc/XeLaTeX capture failed"
+        local links_json
+        links_json=$(inspect_pdf_link_annots "$BOB_DIR/lib/chat/real_pill.pdf")
+        python3 - "$links_json" "$final_url" <<'EOF'
+import json, sys
+links = json.loads(sys.argv[1])
+url = sys.argv[2]
+assert any(x.get("nm") == "BobAgentCredit" and x.get("uri") == url for x in links), f"missing BobAgentCredit URI: {links}"
+EOF
+        record_pass "real-pdf-credit-pill" "Pandoc/XeLaTeX output includes /NM BobAgentCredit link annotation"
+    else
+        record_skip "real-pdf-credit-pill" "pandoc/xelatex absent on this host"
+    fi
+
+    append_report_guardrails
+    printf 'self-test passed: %d passed, %d skipped (report: %s)\n' \
+        "$pass_count" "$skip_count" "$results"
+}
+
+find_sase_python() {
+    local candidates=()
+    if [[ -n "${SASE_PYTHON:-}" ]]; then
+        candidates+=("$SASE_PYTHON")
+    fi
+    if [[ -x "/home/bryan/.local/share/uv/tools/sase/bin/python" ]]; then
+        candidates+=("/home/bryan/.local/share/uv/tools/sase/bin/python")
+    fi
+    candidates+=("python3")
+    local py
+    for py in "${candidates[@]}"; do
+        if command -v "$py" >/dev/null 2>&1 && PYTHONPATH="$sase_dir/src" "$py" -c "import sase.file_hooks.engine, sase.sdd.agent_urls" 2>/dev/null; then
+            echo "$py"
+            return 0
+        fi
+    done
+    return 1
+}
+
+run_with_checkouts() {
+    [[ -d "$sase_dir/src/sase" ]] || fail "sase checkout not found: $sase_dir"
+    [[ -f "$chezmoi_dir/home/bin/executable_bob_research_capture" ]] || fail "chezmoi adapter not found: $chezmoi_dir"
+    [[ -f "$plugins_dir/plugins/bob-ledger-tools/main.js" ]] || fail "bob-plugins bundle not found: $plugins_dir"
+    command -v node >/dev/null 2>&1 || fail "node is required for --with-checkouts"
+    command -v pandoc >/dev/null 2>&1 || fail "pandoc is required for --with-checkouts"
+    command -v xelatex >/dev/null 2>&1 || fail "xelatex is required for --with-checkouts"
+
+    local sase_py
+    sase_py=$(find_sase_python) || fail "no Python runtime can import sase from $sase_dir/src"
+
+    init_scratch_vault
+    resolve_bob_bin
+
+    # Isolated HOME and fake SASE project workspaces (zero writes to real ~/.sase or ~/bob).
+    export HOME="$root/home"
+    export XDG_CONFIG_HOME="$HOME/.config"
+    mkdir -p "$HOME/.sase/projects/demo/repos/agents" "$HOME/.sase/projects/unhosted" "$HOME/.config/sase" \
+        "$root/primary/demo/sase/repos/research/research/202612" \
+        "$root/primary/unhosted/sase/repos/research/research/202612" \
+        "$root/bin" "$root/old-bin"
+
+    printf 'testhost\n' >"$HOME/.sase/machine_name"
+    cat >"$HOME/.config/sase/sase_testhost.yml" <<'EOF'
+id:
+  username: bobuser
+  machine_name: testhost
+EOF
+
+    # Hosted project `demo` with primary git repo + hidden `agents` sidecar on `main`
+    git -C "$root/primary/demo" init -b main -q
+    git -C "$root/primary/demo" config user.email "demo@example.com"
+    git -C "$root/primary/demo" config user.name "Demo"
+    git -C "$root/primary/demo" remote add origin "git@github.com:org/demo.git"
+    printf 'is_sase_managed: true\n' >"$root/primary/demo/sase/sase.yml"
+    git -C "$root/primary/demo" add sase/sase.yml
+    git -C "$root/primary/demo" commit -q -m "seed primary demo"
+
+    cat >"$HOME/.sase/projects/demo/demo.sase" <<EOF
+PROJECT_NAME: demo
+WORKSPACE_DIR: $root/primary/demo
+EOF
+    local agents_sidecar="$HOME/.sase/projects/demo/repos/agents"
+    git -C "$agents_sidecar" init -b main -q
+    git -C "$agents_sidecar" config user.email "demo@example.com"
+    git -C "$agents_sidecar" config user.name "Demo"
+    git -C "$agents_sidecar" remote add origin "git@github.com:org/demo--agents.git"
+    printf '# Agents Sidecar\n' >"$agents_sidecar/README.md"
+    git -C "$agents_sidecar" add README.md
+    git -C "$agents_sidecar" commit -q -m "seed agents sidecar"
+
+    local demo_research="$root/primary/demo/sase/repos/research"
+    git -C "$demo_research" init -b main -q
+    git -C "$demo_research" config user.email "demo@example.com"
+    git -C "$demo_research" config user.name "Demo"
+    git -C "$demo_research" remote add origin "git@github.com:org/demo--research.git"
+
+    # Unhosted project `unhosted` (no hosted agents remote)
+    git -C "$root/primary/unhosted" init -b main -q
+    git -C "$root/primary/unhosted" config user.email "demo@example.com"
+    git -C "$root/primary/unhosted" config user.name "Demo"
+    mkdir -p "$root/primary/unhosted/sase"
+    printf 'is_sase_managed: true\n' >"$root/primary/unhosted/sase/sase.yml"
+    git -C "$root/primary/unhosted" add sase/sase.yml
+    git -C "$root/primary/unhosted" commit -q -m "seed unhosted primary"
+    cat >"$HOME/.sase/projects/unhosted/unhosted.sase" <<EOF
+PROJECT_NAME: unhosted
+WORKSPACE_DIR: $root/primary/unhosted
+EOF
+    local unhosted_research="$root/primary/unhosted/sase/repos/research"
+    git -C "$unhosted_research" init -b main -q
+
+    # Wrappers so `sase`, `bob`, and `bob_research_capture` execute the checkouts cleanly
+    cat >"$root/bin/sase" <<EOF
+#!/bin/sh
+PYTHONPATH="$sase_dir/src" exec "$sase_py" -m sase "\$@"
+EOF
+    cat >"$root/bin/bob" <<EOF
+#!/bin/sh
+exec "$bob_bin" "\$@"
+EOF
+    cat >"$root/bin/bob_research_capture" <<EOF
+#!/bin/sh
+exec "$sase_py" "$chezmoi_dir/home/bin/executable_bob_research_capture" "\$@"
+EOF
+    cat >"$root/old-bin/bob" <<EOF
+#!/bin/sh
+if [ "\$1" = "ref" ] && [ "\$2" = "show" ]; then
+  printf '{"ok":false,"schema_version":1,"command":"ref show","error":{"code":"unknown_reference","message":"none"}}\n'
+  exit 1
+fi
+if [ "\$1" = "ref" ] && [ "\$2" = "create" ] && [ "\$3" = "--help" ]; then
+  printf 'Create a Highlights-ready PDF\n  -i, --include-id\n  -N, --name <NAME>\n  -P, --parent <PARENT>\n'
+  exit 0
+fi
+if [ "\$1" = "ref" ] && [ "\$2" = "create" ]; then
+  printf '%s\n' "\$*" >"$root/old-bin-calls.log"
+  exit 0
+fi
+exit 2
+EOF
+    chmod +x "$root/bin/sase" "$root/bin/bob" "$root/bin/bob_research_capture" "$root/old-bin/bob"
+
+    local old_path=$PATH
+    export PATH="$root/bin:$old_path"
+
+    # Expected hosted URLs printed verbatim by real `sase agent url`
+    local final_url linker_url solo_url
+    final_url=$("$root/bin/sase" agent url "research.9n.final" --cwd "$demo_research/research/202612") \
+        || fail "real sase agent url lookup failed for research.9n.final"
+    linker_url=$("$root/bin/sase" agent url "research.9n.linker" --cwd "$demo_research/research/202612") \
+        || fail "real sase agent url lookup failed for research.9n.linker"
+    solo_url=$("$root/bin/sase" agent url "solo.1" --cwd "$demo_research/research/202612") \
+        || fail "real sase agent url lookup failed for solo.1"
+    if "$root/bin/sase" agent url "research.1.final" --cwd "$unhosted_research/research/202612" >/dev/null 2>&1; then
+        fail "unhosted checkout unexpectedly returned a hosted URL"
+    fi
+
+    # Seed report fixtures inside demo/unhosted research checkouts
+    local linked_dir="$demo_research/research/202612/linked_media"
+    mkdir -p "$linked_dir/linked_media_assets"
+    write_valid_png "$linked_dir/linked_media_assets/diagram.png"
+    python3 - "$linked_dir/linked_media.md" "$final_url" <<'EOF'
+import pathlib, sys
+url = sys.argv[2]
+filler = "\n\n".join(f"Paragraph {i:03d} expands the checkout acceptance report past page three." for i in range(110))
+text = f"# Linked Checkout Report\n\nOpening [lead page]({url}).\n\n![Diagram](linked_media_assets/diagram.png)\n\n```rust\nfn check_checkout() -> bool {{ true }}\n```\n\n{filler}\n\n## Conclusion\n\nLate citation [lead page]({url}).\n"
+pathlib.Path(sys.argv[1]).write_text(text, encoding="utf-8")
+EOF
+    printf '# Final Synthesis Draft\n' >"$linked_dir/linked_media__final.md"
+    git -C "$demo_research" add -A
+    git -C "$demo_research" commit -q -m "seed linked media report"
+
+    mkdir -p "$demo_research/research/202612/direct_final"
+    printf '# Direct Final\n\nBody.\n' >"$demo_research/research/202612/direct_final/direct_final.md"
+    mkdir -p "$demo_research/research/202612/solo_report"
+    printf '# Solo Report\n\nBody.\n' >"$demo_research/research/202612/solo_report/solo_report.md"
+    mkdir -p "$demo_research/research/202612/absent_report"
+    printf '# Absent Report\n\nBody.\n' >"$demo_research/research/202612/absent_report/absent_report.md"
+    git -C "$demo_research" add -A
+    git -C "$demo_research" commit -q -m "seed remaining demo reports"
+    mkdir -p "$unhosted_research/research/202612/unhosted_report"
+    printf '# Unhosted Report\n\nBody.\n' >"$unhosted_research/research/202612/unhosted_report/unhosted_report.md"
+    git -C "$unhosted_research" config user.email "demo@example.com"
+    git -C "$unhosted_research" config user.name "Demo"
+    git -C "$unhosted_research" add -A
+    git -C "$unhosted_research" commit -q -m "seed unhosted report"
+
+    # Helper to run real `sase` dispatch_file_hook_events -> execute_batch with real `bob_research_capture`
+    run_sase_dispatch_and_execute() {
+        local repo_root=$1 rel_path=$2 project=$3 agent_name=$4 cause=$5
+        PYTHONPATH="$sase_dir/src" "$sase_py" - "$repo_root" "$rel_path" "$project" "$agent_name" "$cause" <<'EOF'
+import json, os, pathlib, sys
+from unittest.mock import MagicMock
+from sase.config.file_hooks import FileHookConfig, FileHookFilters
+from sase.file_hooks.engine import dispatch_file_hook_events
+from sase.file_hooks.models import CapturedFileEvent
+from sase.file_hooks.runner import execute_batch
+
+repo_root, rel_path, project, agent_name, cause = sys.argv[1:]
+agent_opt = None if agent_name == "__NONE__" else agent_name
+hook = FileHookConfig(
+    name="research-highlights",
+    description=None,
+    command="bob_research_capture",
+    timeout_seconds=120.0,
+    filters=FileHookFilters(causes=("agent",)),
+)
+ev = CapturedFileEvent(
+    abs_path=str(pathlib.Path(repo_root) / rel_path),
+    repo_root=repo_root,
+    project=project,
+    repo_kind="sidecar:research",
+    sidecar_role="research",
+    rel_path=rel_path,
+    op="ADD",
+    cause=cause,
+    agent_name=agent_opt,
+)
+# Export stale inherited vars to prove dispatch/runner overwrite them cleanly per run.
+os.environ["SASE_FILE_HOOK_AGENT"] = "stale.injected.agent"
+os.environ["SASE_FILE_HOOK_AGENT_URL"] = "https://stale.example.invalid/bad"
+res = dispatch_file_hook_events(
+    [ev],
+    hooks=[hook],
+    commit_sha=None,
+    producer="commit",
+    popen=MagicMock(),
+)
+assert res.outcome == "batch_dispatched" and res.batch_path, res
+batch_doc = json.loads(pathlib.Path(res.batch_path).read_text(encoding="utf-8"))
+print(json.dumps(batch_doc["runs"][0]))
+rc = execute_batch(pathlib.Path(res.batch_path))
+assert rc == 0, f"execute_batch failed with rc={rc}"
+after_doc = json.loads(pathlib.Path(res.batch_path).read_text(encoding="utf-8"))
+run_status = after_doc["runs"][0].get("status")
+run_exit = after_doc["runs"][0].get("exit_code")
+if run_status != "finished" or run_exit != 0:
+    lp = after_doc["runs"][0].get("log_path")
+    rlog = pathlib.Path(lp).read_text(encoding="utf-8") if lp and pathlib.Path(lp).is_file() else ""
+    raise AssertionError(f"hook run failed: {after_doc}\n--- run log ---\n{rlog}")
+EOF
+    }
+
+    local run_json
+    run_json=$(run_sase_dispatch_and_execute "$demo_research" "research/202612/linked_media/linked_media.md" "demo" "research.9n.linker" "agent")
+    python3 - "$run_json" "$linker_url" <<'EOF'
+import json, sys
+run = json.loads(sys.argv[1])
+assert run["agent_name"] == "research.9n.linker", run
+assert run["agent_url"] == sys.argv[2], run
+EOF
+    assert_producer_cli_surface "linked_media" "research.9n.final" "$final_url"
+    local linked_pdf_links
+    linked_pdf_links=$(inspect_pdf_link_annots "$BOB_DIR/lib/chat/linked_media.pdf")
+    python3 - "$linked_pdf_links" "$final_url" <<'EOF'
+import json, sys
+links = json.loads(sys.argv[1])
+url = sys.argv[2]
+assert any(x.get("nm") == "BobAgentCredit" and x.get("uri") == url for x in links), f"missing BobAgentCredit: {links}"
+EOF
+    record_pass "checkout-linked-media" "real sase dispatch/runner + chezmoi adapter + bob + real XeLaTeX pill matched $final_url"
+
+    run_sase_dispatch_and_execute "$demo_research" "research/202612/direct_final/direct_final.md" "demo" "research.9n.final" "agent" >>"$log"
+    assert_producer_cli_surface "direct_final" "research.9n.final" "$final_url"
+
+    run_sase_dispatch_and_execute "$demo_research" "research/202612/solo_report/solo_report.md" "demo" "solo.1" "agent" >>"$log"
+    assert_producer_cli_surface "solo_report" "solo.1" "$solo_url"
+
+    run_sase_dispatch_and_execute "$unhosted_research" "research/202612/unhosted_report/unhosted_report.md" "unhosted" "research.1.final" "agent" >>"$log"
+    assert_producer_cli_surface "unhosted_report" "research.1.final" "__NONE__"
+
+    run_sase_dispatch_and_execute "$demo_research" "research/202612/absent_report/absent_report.md" "demo" "__NONE__" "user" >>"$log"
+    assert_producer_cli_surface "absent_report" "__NONE__" "__NONE__"
+
+    # Verify older binary without -g/-u omits producer flags gracefully
+    mkdir -p "$demo_research/research/202612/older_bin_report"
+    printf '# Older Binary Report\n\nBody.\n' >"$demo_research/research/202612/older_bin_report/older_bin_report.md"
+    PATH="$root/old-bin:$root/bin:$old_path" run_sase_dispatch_and_execute \
+        "$demo_research" "research/202612/older_bin_report/older_bin_report.md" "demo" "research.9n.final" "agent" >>"$log"
+    grep -q -- ' -g ' "$root/old-bin-calls.log" && fail "older bob probe passed -g"
+    grep -q -- ' -u ' "$root/old-bin-calls.log" && fail "older bob probe passed -u"
+    record_pass "checkout-matrix-cases" "direct .final, solo, unhosted (null URL), absent (env stripped), older bob probe"
+
+    # Real bob-plugins Ref Card model + DOM check across linked, unhosted (name-only), absent, and historical notes
+    node - "$plugins_dir" "$BOB_DIR/ref/chat/linked_media.md" "$BOB_DIR/ref/chat/unhosted_report.md" "$BOB_DIR/ref/chat/absent_report.md" "$final_url" <<'EOF'
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const Module = require("node:module");
+const path = require("node:path");
+
+const [pluginsDir, linkedPath, unhostedPath, absentPath, expectedHref] = process.argv.slice(2);
+const parseYaml = (src) => {
+  const res = {};
+  for (const line of String(src || "").split(/\r?\n/)) {
+    const m = /^([A-Za-z_][\w-]*):\s*(.*)$/.exec(line);
+    if (!m) continue;
+    let v = m[2].trim();
+    if (v.startsWith('"') && v.endsWith('"')) { try { v = JSON.parse(v); } catch (_) { v = v.slice(1, -1); } }
+    res[m[1]] = v;
+  }
+  return res;
+};
+const origLoad = Module._load;
+Module._load = function (req, parent, isMain) {
+  if (req === "obsidian") return { MarkdownRenderChild: class {}, MarkdownRenderer: {}, MarkdownView: {}, Modal: class {}, Notice: class {}, Platform: { isDesktopApp: true, isMacOS: false }, Plugin: class {}, PluginSettingTab: class {}, Setting: class {}, normalizePath: (v) => v, parseYaml };
+  if (req === "@codemirror/state") return { Prec: { highest: (v) => v }, StateEffect: { define: () => ({}) }, StateField: { define: () => ({}) }, RangeSetBuilder: class {} };
+  if (req === "@codemirror/view") return { EditorView: {}, keymap: { of: (v) => v }, ViewPlugin: { fromClass: (v) => v }, Decoration: {}, WidgetType: class {} };
+  return origLoad.call(this, req, parent, isMain);
+};
+const { helpers: H } = require(path.join(pluginsDir, "plugins/bob-ledger-tools/main.js"));
+Module._load = origLoad;
+
+class MiniNode {
+  constructor(tag, doc, text = null) {
+    this.tagName = tag.toUpperCase(); this.ownerDocument = doc; this.nodeType = text === null ? 1 : 3;
+    this.nodeValue = text; this.parentNode = null; this.childNodes = []; this.attributes = new Map();
+    const self = this;
+    this.classList = {
+      add(...xs) { const s = new Set((self.getAttribute("class") || "").split(/\s+/).filter(Boolean)); xs.forEach((x) => s.add(x)); self.setAttribute("class", [...s].join(" ")); },
+      contains(x) { return (self.getAttribute("class") || "").split(/\s+/).includes(x); },
+    };
+  }
+  get textContent() { return this.nodeType === 3 ? this.nodeValue : this.childNodes.map((n) => n.textContent).join(""); }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  setAttribute(k, v) { this.attributes.set(k, String(v)); }
+  getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+  appendChild(n) { n.parentNode = this; this.childNodes.push(n); return n; }
+  querySelectorAll(sel) {
+    const cls = /^\.([\w-]+)$/.exec(sel)?.[1];
+    const out = [];
+    const walk = (node) => { for (const c of node.children) { if (cls && c.classList.contains(cls)) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+}
+const doc = { createElement: (t) => new MiniNode(t, null), createTextNode: (t) => new MiniNode("#text", null, t) };
+const loadNote = (p, rel) => {
+  const sourceText = fs.readFileSync(p, "utf8");
+  const fm = parseYaml(sourceText.split("---", 3)[1]);
+  return { sourceText, frontmatter: fm, path: rel };
+};
+
+const linkedCard = H.refNoteCardBuildEl(doc, H.refNoteCardModel(loadNote(linkedPath, "ref/chat/linked_media.md")), {});
+const linkEl = linkedCard.querySelectorAll(".bob-ref-card-byline-agent")[0];
+assert.ok(linkEl && linkEl.tagName === "A", "linked Ref Card renders <a>");
+assert.equal(linkEl.getAttribute("href"), expectedHref);
+
+const unhostedCard = H.refNoteCardBuildEl(doc, H.refNoteCardModel(loadNote(unhostedPath, "ref/chat/unhosted_report.md")), {});
+const spanEl = unhostedCard.querySelectorAll(".bob-ref-card-byline-agent")[0];
+assert.ok(spanEl && spanEl.tagName === "SPAN", "unhosted Ref Card renders muted <span>");
+assert.equal(spanEl.textContent, "research.1.final");
+
+const absentCard = H.refNoteCardBuildEl(doc, H.refNoteCardModel(loadNote(absentPath, "ref/chat/absent_report.md")), {});
+assert.equal(absentCard.querySelectorAll(".bob-ref-card-byline-agent").length, 0, "absent Ref Card omits agent byline");
+EOF
+    record_pass "checkout-ref-card-ui" "real bob-plugins Ref Card rendered linked <a>, name-only <span>, and omitted absent"
+
+    # Full lifecycle on linked_media: source digest, rename, reparent, Highlights sidecar save + scan, recatalog
+    local src_ptr src_sha_before
+    src_ptr=$("$bob_bin" ref show ref/chat/linked_media.md -f json | python3 -c "import json,sys; print(json.load(sys.stdin)['refs'][0]['source_markdown'])")
+    src_sha_before=$(sha256sum "$BOB_DIR/$src_ptr" | awk '{print $1}')
+
+    "$bob_bin" ref rename linked_media linked_media_renamed -f json >>"$log" 2>&1 || fail "checkout rename failed"
+    "$bob_bin" ref reparent linked_media_renamed research_area -f json >>"$log" 2>&1 || fail "checkout reparent failed"
+
+    cat >"$BOB_DIR/lib/chat/linked_media_renamed.md" <<'EOF'
+# Linked Checkout Report
+
+## Page 2
+
+> Preserved insight from Highlights.
+EOF
+    git -C "$BOB_DIR" add -A
+    git -C "$BOB_DIR" commit -q -m "checkout highlights sidecar save"
+    "$bob_bin" ref scan --no-hooks >>"$log" 2>&1 || fail "checkout post-annotation scan failed"
+    assert_producer_cli_surface "linked_media_renamed" "research.9n.final" "$final_url"
+
+    # Strip `links` from code.json to verify `bob ref recatalog` + body citation pages
+    local code_json="$BOB_DIR/$(dirname "$src_ptr")/code.json"
+    python3 - "$code_json" <<'EOF'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+doc = json.loads(p.read_text(encoding="utf-8"))
+doc.pop("links", None)
+p.write_text(json.dumps(doc, indent=2) + "\n", encoding="utf-8")
+EOF
+    git -C "$BOB_DIR" add -f .bob
+    git -C "$BOB_DIR" commit -q -m "drop links for recatalog"
+    "$bob_bin" ref recatalog linked_media_renamed >>"$log" 2>&1 || fail "recatalog failed"
+    python3 - "$code_json" "$BOB_DIR/$src_ptr" "$src_sha_before" "$("$bob_bin" ref show ref/chat/linked_media_renamed.md -f json)" <<'EOF'
+import hashlib, json, pathlib, sys
+code_doc = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+sha_after = hashlib.sha256(pathlib.Path(sys.argv[2]).read_bytes()).hexdigest()
+assert sha_after == sys.argv[3], f"source.md changed: {sha_after} != {sys.argv[3]}"
+links = code_doc["links"]
+assert len(links) == 2 and links[0]["page"] == 1 and links[1]["page"] >= 4, links
+row = json.loads(sys.argv[4])["refs"][0]
+assert row["marker_id"] == "linked_media_renamed", row
+assert row["parent"] == "research_area", row
+assert row["annotation_count"] == 1, row
+assert row["agent"] == "research.9n.final", row
+assert row["agent_url"] == "https://github.com/org/demo--agents/blob/main/agents/bobuser.testhost.research.9n.final/README.md", row
+EOF
+    grep -q "Preserved insight from Highlights." "$BOB_DIR/ref/chat/linked_media_renamed.md" || fail "annotation not synced into note"
+    record_pass "checkout-lifecycle-recatalog" "rename, reparent, annotation sync, and recatalog pages preserved credit + source.md digest"
+
+    # Overwrite/reread verification (`direct_final` name-only -f=overwrite clears stored URL, then annotated -f reread preserves/updates safely)
+    if [[ -n "$(git -C "$BOB_DIR" status --porcelain)" ]]; then
+        git -C "$BOB_DIR" add -A
+        git -C "$BOB_DIR" commit -q -m "commit prior work before overwrite"
+        git -C "$BOB_DIR" push -q origin HEAD >/dev/null 2>&1 || true
+    fi
+    "$bob_bin" ref create "$demo_research/research/202612/direct_final/direct_final.md" \
+        --include-id -N direct_final -P demo -f=overwrite -g research.9n.repaired >>"$log" 2>&1 \
+        || fail "checkout name-only overwrite failed"
+    assert_producer_cli_surface "direct_final" "research.9n.repaired" "__NONE__"
+    cat >"$BOB_DIR/lib/chat/direct_final.md" <<'EOF'
+# Direct Final
+
+## Page 1
+
+> Annotated reading v1.
+EOF
+    git -C "$BOB_DIR" add -A
+    git -C "$BOB_DIR" commit -q -m "annotate direct_final"
+    "$bob_bin" ref scan --no-hooks >>"$log" 2>&1 || fail "scan before reread failed"
+    run_sase_dispatch_and_execute "$demo_research" "research/202612/direct_final/direct_final.md" "demo" "solo.1" "agent" >>"$log"
+    assert_producer_cli_surface "direct_final__v2" "solo.1" "$solo_url"
+    assert_producer_cli_surface "direct_final" "research.9n.repaired" "__NONE__"
+    record_pass "checkout-overwrite-reread" "name-only -f=overwrite cleared URL; adapter drove annotated -f reread (__v2)"
+
+    append_report_guardrails
+    printf 'with-checkouts passed: %d passed, %d skipped (report: %s)\n' \
+        "$pass_count" "$skip_count" "$results"
+}
+
+case "$mode" in
+    --self-test)
+        run_self_test
+        ;;
+    --with-checkouts)
+        run_with_checkouts
+        ;;
+    *)
+        fail "unsupported mode: $mode"
+        ;;
+esac

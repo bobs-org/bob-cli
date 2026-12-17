@@ -1769,6 +1769,14 @@ provenance. `-d` prints each effective key once; `-d -j` adds top-level
 `agent` and `agent_url` on attributed previews and leaves existing
 no-producer output unchanged.
 
+Attribution is prospective: pre-existing name-only notes and unattributed PDFs
+are left untouched on disk across scans while Obsidian and JSON surfaces continue
+to display any safe stored `agent` name without a link. See
+[Acceptance kit](highlights-ref-sync.md#acceptance-kit) for the isolated hook
+and checkout verification runner (`scripts/dev/ref_agent_acceptance`) and
+[Producer attribution rollout and rollback](highlights-ref-sync.md#producer-attribution-rollout-and-rollback)
+for deployment and rollback guardrails.
+
 Plain Markdown captures, their rereads and overwrites, and vault-note `-M`
 renders place a centered agent badge below the PDF title on page one. A hosted
 URL makes the whole badge clickable; a name without a URL renders as a muted

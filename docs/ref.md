@@ -1424,7 +1424,9 @@ same `priority`/`scheduled` fields from the tracker line. One
 frontmatter. They are `null` when unavailable. Bob validates the name and
 accepts only safe absolute HTTP(S) links; an invalid stored link is omitted
 while a safe name remains readable. These fields are independent of the
-reference's source URL and are never fetched.
+reference's source URL and are never fetched. Attribution is prospective: older
+notes that record only `agent` keep their bytes unchanged across scans and render
+as a plain name-only byline without a link.
 
 Diagnostics: `multiple_open_ref_tasks` (several open v2 claim the ref;
 detail lists `path:line` and, when every claimant has the same block ID,

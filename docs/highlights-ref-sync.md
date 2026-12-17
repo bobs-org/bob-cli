@@ -994,6 +994,26 @@ on non-Mac hosts the coordination key is inert, so they do not verify
 open-document behavior. The self-test remains wired into
 `just check-scripts`.
 
+`scripts/dev/ref_agent_acceptance` verifies SASE producer attribution (`agent`,
+`agent_url`) across capture hooks, library lifecycle, PDF pills, and Ref Card
+display inside an isolated scratch vault:
+
+```bash
+bash scripts/dev/ref_agent_acceptance --self-test
+bash scripts/dev/ref_agent_acceptance --with-checkouts
+bash scripts/dev/ref_agent_acceptance --live-guide
+```
+
+- `--self-test` runs the CI-safe fixture chain with no sibling checkouts and is
+  wired into `just check-scripts`.
+- `--with-checkouts` drives opened sibling checkouts together (`sase` file-hook
+  dispatch and `sase agent url`, the `chezmoi` research capture hook, `bob` +
+  Pandoc/XeLaTeX PDF rendering, and the `bob-plugins` Ref Card kit) against
+  scratch fixtures in `$TMPDIR`.
+- `--live-guide` prints separated desktop visual checks (Obsidian Live Preview
+  and Reading view clicks, macOS Highlights pill click, and non-blocking
+  unreachable page behavior) and host rollout checks without modifying live state.
+
 The same kit then walks annotated overwrite as a second, separate
 checklist. Those steps do not certify the original enablement verdict.
 They cover: a modern annotated scratch reference with a closed reading
@@ -2821,6 +2841,25 @@ Rollback a PDF marker write from the backup:
 ```bash
 cp -p "$backup_dir/lib/books/example.pdf" ~/bob/lib/books/example.pdf
 ```
+
+### Producer attribution rollout and rollback
+
+Producer attribution (`agent`, `agent_url`) rolls out cleanly from readers and
+CLI flags to hook emitters:
+
+1. Deploy the updated `bob` binary (adds `-g`/`-u` and PDF page-1 credit pill
+   rendering) and updated vault plugins before enabling `-g`/`-u` forwarding.
+2. Older hook adapters stay compatible; updated adapters probe
+   `bob ref create --help` and omit `-g`/`-u` automatically against older `bob`
+   builds.
+
+To roll back, disable `-g`/`-u` argument forwarding in the capture hook first:
+
+- Existing `agent` and `agent_url` frontmatter and JSON fields remain optional
+  and readable without schema changes.
+- Rollback never rewrites existing reference notes or library PDFs; historical
+  name-only notes stay untouched on disk across scans while still displaying
+  their safe `agent` name when viewed.
 
 ## Conflict Resolution
 
