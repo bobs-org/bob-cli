@@ -40,6 +40,12 @@ fn capture_rewrite_help_describes_only_the_remaining_rules() {
             && out.contains("on a record note"),
         "capture-rewrite help should describe the record-note comma read:\n{out}"
     );
+    assert!(
+        out.contains("Task-tag colon insertion")
+            && out.contains("insert_task_tag_colon")
+            && out.contains("Review %o"),
+        "capture-rewrite help should describe the task-tag colon insertion:\n{out}"
+    );
 }
 
 #[test]
@@ -571,6 +577,57 @@ fn capture_rewrite_json_expands_a_semicolon_blocked_task_alias() {
         ])
     );
     assert_eq!(json["summary"], "Typed * for ;");
+}
+
+#[test]
+fn capture_rewrite_json_inserts_the_task_tag_colon() {
+    let output = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("9")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("Review %o")
+        .output()
+        .expect("run bob capture-rewrite o insertion");
+
+    assert_success(&output);
+    assert!(stderr(&output).is_empty(), "{}", format_output(&output));
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .expect("capture-rewrite JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["input"], "Review %o");
+    assert_eq!(json["text"], "Review %o:");
+    assert_eq!(json["changed"], true);
+    assert_eq!(json["cursor"], 10);
+    assert_eq!(json["rule"], "insert_task_tag_colon");
+    assert_eq!(
+        json["edits"],
+        serde_json::json!([
+            { "range": { "start": 9, "end": 9 }, "replacement": ":" },
+        ])
+    );
+    assert_eq!(json["summary"], "Inserted task tag colon");
+    assert!(json.get("alias").is_none(), "{json}");
+    assert!(json.get("sigil_alias_tip").is_none(), "{json}");
+
+    let again = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("10")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("Review %o:")
+        .output()
+        .expect("rerun bob capture-rewrite insertion");
+    assert_success(&again);
+    let again_json: serde_json::Value =
+        serde_json::from_str(stdout(&again).trim()).expect("rewrite JSON");
+    assert_eq!(again_json["changed"], false, "{again_json}");
+    assert!(again_json["rule"].is_null(), "{again_json}");
 }
 
 #[test]

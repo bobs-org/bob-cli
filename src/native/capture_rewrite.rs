@@ -158,6 +158,18 @@ left unchanged. The caret lands just past the glued '|'. This is an editor \
 assist: 'bob capture' and 'bob capture-parse' keep the literal ' |' \
 text. Without --cursor this rule is skipped rather than searching the \
 draft.\n\n\
+Task-tag colon insertion (requires --cursor): typing lowercase 'o' \
+immediately after '%' inserts ':' where the bare '%o' opens the TAGS menu, \
+so 'Review %o' becomes 'Review %o:' with the caret after the colon. The bare \
+token must end at --cursor and bob's completion grammar must prove the TAGS \
+menu there; a caret inside '%o:hide' keeps its longer replacement, so no \
+second colon is inserted. Escaped '\\%o', glued '50%o', mid-line 'Buy %o milk', \
+'%off', existing suffixes, protected code spans, wikilinks, quoted names, \
+fenced code, record field values, and template drafts stay literal. The rule is \
+'insert_task_tag_colon', carries no alias object or tip, and runs before the \
+sigil aliases below. 'bob capture' and 'bob capture-parse' keep the literal \
+text. Without --cursor this rule is skipped rather than searching the \
+draft.\n\n\
 Sigil alias (requires --cursor): typing '.' immediately after '@route' \
 becomes '^', or ';' becomes ':', only where bob's completion grammar would \
 open the corresponding Block ID picker. A '.' glued to a complete \

@@ -75,6 +75,7 @@ pub(crate) enum RewriteRule {
     ToggleRelationDirection,
     ExpandSigilAlias,
     CollapseGlobalDestination,
+    InsertTaskTagColon,
 }
 
 impl RewriteRule {
@@ -89,6 +90,7 @@ impl RewriteRule {
             Self::ToggleRelationDirection => "toggle_relation_direction",
             Self::ExpandSigilAlias => "expand_sigil_alias",
             Self::CollapseGlobalDestination => "collapse_global_destination",
+            Self::InsertTaskTagColon => "insert_task_tag_colon",
         }
     }
 }
@@ -144,6 +146,11 @@ pub(crate) fn rewrite_draft_with(
         return unchanged_rewrite(raw_text, cursor, Vec::new());
     }
     if let Some(position) = cursor
+        && let Some(rewrite) = insert_task_tag_colon(raw_text, position)
+    {
+        return rewrite;
+    }
+    if let Some(position) = cursor
         && let Some(rewrite) = expand_req_marker(raw_text, position, policies)
     {
         return rewrite;
@@ -187,6 +194,174 @@ pub(crate) fn rewrite_draft_with(
     }
 
     absorb_bare_declaration(raw_text, cursor)
+}
+
+/// Typing lowercase `o` immediately after `%` inserts the task-tag colon:
+/// `Review %o` becomes `Review %o:` with the caret after the colon. The
+/// bare `%o` token must end at the cursor and Bob's own completion grammar
+/// must prove it opens the TAGS menu there; a caret inside `%o:hide` also
+/// carries an empty query, so the replacement (not the query) decides.
+/// The inserted colon never arms tag expansion or a typing tip.
+fn insert_task_tag_colon(
+    raw_text: &str,
+    cursor: usize,
+) -> Option<DraftRewrite> {
+    if cursor < 2 || cursor > raw_text.len() {
+        return None;
+    }
+    if !raw_text.is_char_boundary(cursor)
+        || !raw_text.is_char_boundary(cursor - 1)
+        || !raw_text.is_char_boundary(cursor - 2)
+    {
+        return None;
+    }
+    if raw_text.get(cursor - 2..cursor)
+        != Some(super::directive::BARE_TASK_TAG_TOKEN)
+    {
+        return None;
+    }
+    let token_start = cursor - 2;
+    let bytes = raw_text.as_bytes();
+    if token_start > 0 {
+        let prev = bytes[token_start - 1];
+        if prev.is_ascii_alphanumeric()
+            || prev == b'_'
+            || prev == b'-'
+            || prev == b'@'
+        {
+            return None;
+        }
+        if prev == b'\\' {
+            let mut run = 0usize;
+            let mut i = token_start;
+            while i > 0 && bytes[i - 1] == b'\\' {
+                run += 1;
+                i -= 1;
+            }
+            if run % 2 == 1 {
+                return None;
+            }
+        }
+    }
+    if super::record::in_record_field_value(raw_text, cursor - 1, cursor) {
+        return None;
+    }
+    if super::record::in_record_field_value(raw_text, token_start, cursor) {
+        return None;
+    }
+    let field = super::completion::completion_field_at(raw_text, cursor)?;
+    if field.context != super::completion::CompletionContext::TaskTag {
+        return None;
+    }
+    if field.replacement != (token_start, cursor) {
+        return None;
+    }
+    if raw_text.get(field.replacement.0..field.replacement.1)
+        != Some(super::directive::BARE_TASK_TAG_TOKEN)
+    {
+        return None;
+    }
+    let mut candidate = raw_text.to_string();
+    candidate.insert(cursor, ':');
+    let new_cursor = cursor + 1;
+    if wikilink_claims(&candidate, new_cursor) {
+        return None;
+    }
+    let line_start = raw_text[..token_start].rfind('\n').map_or(0, |i| i + 1);
+    let prefix = raw_text.get(line_start..token_start).unwrap_or("");
+    if let Some(open) = prefix.rfind("[[") {
+        let after_open = &prefix[open + 2..];
+        if !after_open.contains("]]") {
+            return None;
+        }
+    }
+    {
+        let mut ticks = 0usize;
+        let mut escaped = false;
+        for ch in prefix.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '`' {
+                ticks += 1;
+            }
+        }
+        if ticks % 2 == 1 {
+            return None;
+        }
+    }
+    {
+        let mut quotes = 0usize;
+        let mut escaped = false;
+        for ch in prefix.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            if ch == '\\' {
+                escaped = true;
+                continue;
+            }
+            if ch == '"' || ch == '\u{201c}' || ch == '\u{201d}' {
+                quotes += 1;
+            }
+        }
+        if quotes % 2 == 1 {
+            return None;
+        }
+    }
+    {
+        let lines: Vec<&str> = raw_text.split('\n').collect();
+        let mut offset = 0usize;
+        let mut in_fence = false;
+        for line in &lines {
+            let line_end = offset + line.len();
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+                in_fence = !in_fence;
+                offset = line_end + 1;
+                continue;
+            }
+            if token_start >= offset && token_start <= line_end && in_fence {
+                return None;
+            }
+            offset = line_end + 1;
+        }
+    }
+    let swapped =
+        super::completion::completion_field_at(&candidate, new_cursor)?;
+    if swapped.context != super::completion::CompletionContext::TaskTag {
+        return None;
+    }
+    if swapped.replacement.1 != new_cursor {
+        return None;
+    }
+    if candidate.get(swapped.replacement.0..new_cursor)
+        != Some(super::directive::TASK_TAG_PREFIX)
+    {
+        return None;
+    }
+    let edits = vec![TextEdit {
+        start: cursor,
+        end: cursor,
+        replacement: ":".to_string(),
+    }];
+    let text = apply_text_edits(raw_text, &edits);
+    debug_assert_eq!(text, candidate);
+    Some(DraftRewrite {
+        rule: Some(RewriteRule::InsertTaskTagColon),
+        edits,
+        text,
+        cursor: Some(new_cursor),
+        summary: Some("Inserted task tag colon".to_string()),
+        notices: Vec::new(),
+        alias: None,
+    })
 }
 
 /// Cheap lexical preflight for the requirement checkbox rewrite. It only

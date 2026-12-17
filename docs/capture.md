@@ -986,9 +986,14 @@ never task types (see [Typing tasks with `#<type>`](#typing-tasks-with-type)).
 
 **The TAGS menu.** `%o`, `%o:`, and a partial `%o:<name>` open a menu of
 the catalog's tags, so you never need to remember a spelling. The bare `%`
-menu's Tag row inserts `%o:` and opens it. In the editor, `;` typed right
-after `%o` becomes `:` (Bob shows the typing tip when you type `:` the hard
-way), so `\o;` reaches the menu without Shift. With nothing typed after
+menu's Tag row inserts `%o:` and opens it. In the editor, typing lowercase
+`o` immediately after `%` inserts `:` where the bare `%o` opens the TAGS menu,
+so `Review %o` becomes `Review %o:` with the caret after the colon, the TAGS
+menu open, no selection, and no trailing space; typing `h` next gives
+`Review %o:hide`. The backslash alias still supplies the `%`, so typing
+`Review \oh` reaches `Review %o:hide` the same way. In the editor, `;` typed
+right after `%o` becomes `:` (Bob shows the typing tip when you type `:` the
+hard way), so `\o;` reaches the menu without Shift. With nothing typed after
 `%o:`, the rows list the catalog in order and none is selected; a typed
 name ranks a claimed accelerator letter (`a` for `#agent`), then an exact
 name, a name prefix, a `_`/`-`/`/` segment prefix (`plan` finds
@@ -1990,7 +1995,7 @@ the token and the edge.
 | `%p` / `%p<N>` | task | Priority level N with a rolled date (`%p` is `%p1`); no `%p0` |
 | `%o:<tag>` | task | Tag the new task with a catalog tag (`%o:off` writes `#off`, `%o:agent` writes `#agent`), byte-identical to a trailing tag; see [Tags](#tags) |
 | `%` | — | Incomplete (add an item or task directive, or write `\%`) |
-| `%o` / `%o:` | — | Incomplete tag (`incomplete_task_tag`); bare `%o` no longer writes `#off` — write `%o:off` |
+| `%o` / `%o:` | — | Incomplete tag (`incomplete_task_tag`); bare `%o` no longer writes `#off` — write `%o:off`. Typing `o` after `%` inserts the colon in the editor (`Review %o` becomes `Review %o:`) |
 | `%a` | retired | `retired_agent_marker`; rewrites to `%o:agent` |
 | anything else (`%3`, `%C`, `%clip`, `%build_log`, `%S3`) | — | `unknown_directive` |
 | `s:<N>`, `z:<when>`, `$<N>`, `p:<N>` | retired | Teaching refusals with rewrites to `%s<N>`, `%z<when>`, `%p<N>` |
@@ -11312,9 +11317,10 @@ bob capture-rewrite [-c|--cursor N] [-f|--format human|json] [--] [TEXT]...
 ```
 
 Applies the capture grammar's automatic draft rewrites -- the
-block-ID separator toggle, relation-label pipe attach, sigil aliases, global
-destination collapse, relation direction toggle, requirement marker expansion,
-drawer marker expansion, and bare `@@` absorption -- and reports the
+task-tag colon insertion, block-ID separator toggle, relation-label pipe attach,
+sigil aliases, global destination collapse, relation direction toggle,
+requirement marker expansion, drawer marker expansion, and bare `@@` absorption
+-- and reports the
 resulting edits, cursor, and a human summary. It is read-only and takes no `--bob-dir`: rewrites are lexical
 except for bounded route-policy reads.
 When the byte before `--cursor` is `/` at a first-level bullet start
@@ -11456,6 +11462,29 @@ The shared task-bullet parser validates the
 candidate, including IDs on nested lines.
 This is an editor assist: `bob capture` and `bob capture-parse` keep the
 literal `@file:id+` text.
+
+**Task-tag colon insertion.** With `--cursor`, typing lowercase `o`
+immediately after `%` inserts `:` where the bare `%o` opens the TAGS menu, so
+`Review %o` becomes `Review %o:` with the caret after the colon, the TAGS menu
+open, no selection, and no trailing space; typing `h` next gives
+`Review %o:hide`. The backslash alias still supplies the `%`, so typing
+`Review \oh` reaches `Review %o:hide` the same way. The bare token must end at
+`--cursor` and Bob's completion grammar must prove the TAGS menu there; a caret
+inside `%o:hide` keeps its longer replacement, so no second colon is inserted.
+Escaped `\%o`, glued `50%o`, mid-line `Buy %o milk`, `%O`, `%off`, existing
+suffixes, protected code spans, wikilinks, quoted names, fenced code, record
+field values, and template drafts stay literal. The rule is
+`insert_task_tag_colon`, carries no alias object or tip, and runs before the
+sigil aliases below. `bob capture` and `bob capture-parse` keep the literal
+text. For example:
+
+```bash
+bob capture-rewrite --cursor 9 --format json -- 'Review %o'
+```
+
+returns `changed: true`, `rule: "insert_task_tag_colon"`, one zero-width edit
+`[9,9)` inserting `:`, the caret at 10, and the text `Review %o:`. Without
+`--cursor` the rule is skipped rather than searching the draft.
 
 **Sigil alias.** With `--cursor`, typing `.` immediately after `@route`
 becomes `^`, and typing `;` there becomes `:` when the candidate opens the
@@ -11712,12 +11741,15 @@ JSON output is a single versioned object:
 }
 ```
 
-`rule` is `switch_block_id_separator`, `attach_relation_label`,
-`toggle_relation_direction`, `expand_req_marker`, `expand_sigil_alias`,
-`collapse_global_destination`, `absorb_local_marker`, or
+`rule` is `insert_task_tag_colon`, `switch_block_id_separator`,
+`attach_relation_label`, `toggle_relation_direction`, `expand_req_marker`,
+`expand_sigil_alias`, `collapse_global_destination`, `absorb_local_marker`, or
 `absorb_declaration`,
 omitted when nothing changed. `cursor` is present only when `--cursor` was
-supplied and is mapped through every edit. Separator toggles land
+supplied and is mapped through every edit. The task-tag colon insertion lands
+one byte past the typed `o` (UTF-8 byte offsets; `Review %o` at cursor 9 lands
+at 10 with one zero-width `[9,9)` edit inserting `:`), opening TAGS with no
+selection and no trailing space. Separator toggles land
 just past the unchanged ID, sigil aliases keep the caret just past the sigil,
 pipe attaches land just past the glued `|`, and
 relation direction toggles land just past the flipped relation, requirement

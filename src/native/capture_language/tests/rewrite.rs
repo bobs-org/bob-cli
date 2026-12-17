@@ -1636,6 +1636,67 @@ fn rewrite_draft_aliases_the_task_tag_colon_right_after_percent_o() {
 }
 
 #[test]
+fn rewrite_draft_inserts_the_task_tag_colon_right_after_percent_o() {
+    for (raw, expected, cursor) in [
+        ("Review %o", "Review %o:", 9),
+        ("%o", "%o:", 2),
+        ("%o Buy milk", "%o: Buy milk", 2),
+        ("Caf\u{e9} run %o", "Caf\u{e9} run %o:", 12),
+        ("Buy milk %o:off %o", "Buy milk %o:off %o:", 18),
+        ("First\n\nBuy milk %o", "First\n\nBuy milk %o:", 18),
+        // A child line still opens the TAGS menu (its rows explain the
+        // child-line refusal), so the insertion fires there too.
+        ("Buy milk\n- note %o", "Buy milk\n- note %o:", 18),
+    ] {
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(
+            rewrite.rule,
+            Some(RewriteRule::InsertTaskTagColon),
+            "{raw:?} at {cursor}"
+        );
+        assert_eq!(
+            RewriteRule::InsertTaskTagColon.code(),
+            "insert_task_tag_colon",
+            "{raw:?}"
+        );
+        assert_eq!(rewrite.text, expected, "{raw:?} at {cursor}");
+        assert_eq!(rewrite.cursor, Some(cursor + 1), "{raw:?} at {cursor}");
+        assert_eq!(
+            rewrite.summary.as_deref(),
+            Some("Inserted task tag colon"),
+            "{raw:?} at {cursor}"
+        );
+        assert_eq!(
+            rewrite.edits,
+            vec![TextEdit {
+                start: cursor,
+                end: cursor,
+                replacement: ":".to_string(),
+            }],
+            "{raw:?} at {cursor}"
+        );
+        assert!(rewrite.alias.is_none(), "{raw:?} at {cursor}");
+        assert!(raw.is_char_boundary(cursor), "{raw:?}");
+        assert!(rewrite.text.is_char_boundary(cursor + 1), "{raw:?}");
+
+        let again = rewrite_draft(&rewrite.text, rewrite.cursor);
+        assert_eq!(again.rule, None, "idempotent {raw:?}");
+        assert_eq!(again.text, expected, "idempotent {raw:?}");
+    }
+    // The example from the plan: one zero-width edit and one byte later.
+    let rewrite = rewrite_draft("Review %o", Some(9));
+    assert_eq!(
+        rewrite.edits,
+        vec![TextEdit {
+            start: 9,
+            end: 9,
+            replacement: ":".to_string(),
+        }]
+    );
+    assert_eq!(rewrite.cursor, Some(10));
+}
+
+#[test]
 fn rewrite_draft_keeps_non_prefix_task_tag_semicolons_literal() {
     for (raw, cursor) in [
         // Only the `;` that completes `%o:` aliases.
@@ -1658,6 +1719,43 @@ fn rewrite_draft_keeps_non_prefix_task_tag_semicolons_literal() {
     let template = "Task {0} %o; %t\n\nBuy milk";
     assert_eq!(
         rewrite_draft(template, Some("Task {0} %o;".len())).rule,
+        None,
+        "template"
+    );
+}
+
+#[test]
+fn rewrite_draft_keeps_bare_task_tag_o_literal_without_a_prefix_menu() {
+    for (raw, cursor) in [
+        ("Review %O", 9),
+        ("Review 50%o", 11),
+        ("Review \\%o", 10),
+        ("Buy %o milk", 6),
+        ("Review %off", 9),
+        ("Review %o:off", 9),
+        ("Review %o:hide", 9),
+        ("Buy milk %o:ag", 11),
+        ("Buy milk %oa", 11),
+        ("Review `%o", 10),
+        ("see [[%o", 8),
+        ("Review \"%o\"", 10),
+        ("```\nReview %o\n```", 13),
+    ] {
+        let rewrite = rewrite_draft(raw, Some(cursor));
+        assert_eq!(rewrite.rule, None, "{raw:?} at {cursor}");
+        assert_eq!(rewrite.text, raw, "{raw:?} at {cursor}");
+        assert_eq!(rewrite.cursor, Some(cursor), "{raw:?} at {cursor}");
+    }
+    let raw = "Review %o";
+    assert_eq!(rewrite_draft(raw, None).rule, None, "no cursor");
+    assert_eq!(
+        rewrite_draft(raw, Some(8)).rule,
+        None,
+        "misplaced cursor before the o"
+    );
+    let template = "Task {0} %o %t\n\nBuy milk";
+    assert_eq!(
+        rewrite_draft(template, Some("Task {0} %o".len())).rule,
         None,
         "template"
     );
