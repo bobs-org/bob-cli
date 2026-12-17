@@ -79,7 +79,7 @@ before close time:
 
 | Code | When | Repair |
 | --- | --- | --- |
-| `recurring_invalid_rule` | An open row's `[repeat::]` is outside the grammar. The message quotes the rule. | Edit the field. The Task Card Repeat stage will own this once it ships. |
+| `recurring_invalid_rule` | An open row's `[repeat::]` is outside the grammar. The message quotes the rule. | Edit the field, or press `r` on the Task Card to rewrite the rule with a live next-three preview. |
 | `recurring_stale_fields` | An open recurring row still carries `[fresh::]`, `[keeps::]`, `[unblocked::]`, or `[created_at::]`. | `bob task tidy` strips those fields. |
 | `recurring_recipe_stranded` | An open clone sits adjacent to a closed occurrence that still has the recipe (reqs or named drawers) while the open row has none. Report only; names both lines. | Leave the pair; the next epic's raw-click backstop repairs it. |
 | `recurring_undated` | An open recurring row has no scheduled, due, or start date. | Add a date. |
@@ -198,3 +198,21 @@ Every managed close of a recurring task goes through the planner:
   Card Skip/Stop gesture.
 - Mac Capture inherits all of this through bob's JSON with no Swift
   change and no protocol capability change.
+
+## Pilot checklist
+
+Live with three shapes for a week before trusting the chain: a bare daily
+checklist row, a chip-heavy review with reqs and a named drawer, and an
+overdue fixed-date chore. Close each through its usual surface (`!`, `x!`,
+or Ctrl+Enter) and check four things after every close:
+
+- the next occurrence exists with Tasks' dates and the recipe aboard;
+- the closed row keeps the record and no history link points at the wrong
+  occurrence;
+- no duplicate head: one spawn per close, never two;
+- no retyped instructions: standing text lives in a named drawer, not the title.
+
+`bob freshness list` stays free of `recurring_*` rows through the week. A
+raw checkbox click outside the managed surfaces leaves the recipe behind;
+`recurring_recipe_stranded` names the pair until the backstop repairs it,
+so close through a managed surface next time.

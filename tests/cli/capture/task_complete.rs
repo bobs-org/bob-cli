@@ -332,7 +332,7 @@ fn refusals_leave_the_vault_intact() {
             "!sase:wx",
             "has status `[>]`; only Ready, Blocked, Next, and In Progress tasks can be completed",
         ),
-        ("!sase:water", "repeats; complete recurring tasks in Obsidian"),
+        ("!sase:water", "recurring task has no due, scheduled, or start date"),
         ("!sase:missing", "no task with block ID ^missing in sase.md"),
         ("!nosuchnote:xx", "no such note: nosuchnote"),
         (
