@@ -604,7 +604,7 @@ remaining item.
 | `b` / Ctrl+Shift+B | Blocked by (the existing Depends on stage; the dependent is unlinked from today's open Pomodoros once it becomes Blocked; on `^prj` it also blocks, tags, and unlinks residents, per [§13.10](task-dependencies.md#1310-gestures-on-prj)). Ctrl+Shift+B is that same row in one chord. |
 | ⇧B / Ctrl+Shift+Alt+B | Blocks… (reverse Depends on; see [task-dependencies.md §15](task-dependencies.md#15-the-blocks-stage-navigation-hotkeys)); the row shows open dependents and how many become Ready if this task is removed. |
 | `f` | Review every (the existing Refresh stage) |
-| `x` | Open the cancel-reason stage; never cancel on the key alone |
+| `x` | Open the cancel-reason stage, or Skip or stop on a single recurring task; never cancel, skip, or stop on the key alone |
 | `Alt+N` | Commit to Next or release to Ready |
 | `Ctrl+D` | Delete the selected property (default selection is Schedule) |
 | Backspace on empty / Back | Return to the card without writing |
@@ -1341,7 +1341,12 @@ offers **Cancel** as `x`. It appears only when at least one target is an open
 `#task` (`" "`, `*`, `/`, or `?`); it is hidden on closed tasks, plain
 bullets, and anywhere the cursor is not on a task or Task Link. The key opens
 a reason stage — nothing is written yet. Type an optional reason and press
-`↵` to cancel; `Esc` or `Ctrl+[` at either stage writes nothing. The decay
+`↵` to cancel; `Esc` or `Ctrl+[` at either stage writes nothing. On a single
+open recurring task, `x` opens **Skip or stop** instead: Skip this occurrence
+is the default (Enter) and Stop repeating is an explicit choice; both take an
+optional reason and go through Bob Ledger Tools `commitClose`. A counted or
+Task Link batch that includes a recurring row stays disabled and names that
+same Task Card gesture. The decay
 card accepts `x` as an alias for existing `d` Drop.
 
 The row supports the picker's three target modes: the `#task` line under the
@@ -1424,9 +1429,8 @@ remaining open dependency and no future `scheduled` date becomes Ready. The
 notice card summarizes the result with `removed N Pomodoro links`,
 `unblocked N dependents`, and plan-budget chips as applicable.
 
-Refusals write nothing: recurring tasks (a `[repeat:: …]`, `(repeat:: …)`, or
-`🔁` line — cancel those with Obsidian Tasks so the next occurrence is
-handled), stale preimages (the note changed under the picker), and a failed
+Refusals write nothing: recurring tasks in a counted or Task Link batch (a `[repeat:: …]`, `(repeat:: …)`, or
+`🔁` line — skip or stop a single recurring task from the Task Card with `Ctrl+Shift+P x`), stale preimages (the note changed under the picker), and a failed
 Pomodoro prune (reported as a `Pomodoro links not removed` warning chip,
 never rolled back). A single cancel is one editor undo step.
 

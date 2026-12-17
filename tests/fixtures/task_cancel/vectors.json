@@ -230,7 +230,7 @@
       "expected": {
         "valid": false,
         "recurring": true,
-        "error": "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        "error": "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
         "content": "- [ ] #task Weekly review [repeat:: weekly] ^weekly",
         "cancelledCount": 0,
         "skippedClosedCount": 0,
@@ -250,7 +250,7 @@
       "expected": {
         "valid": false,
         "recurring": true,
-        "error": "Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated",
+        "error": "Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
         "content": "- [ ] #task Weekly review 🔁 ^weekly",
         "cancelledCount": 0,
         "skippedClosedCount": 0,

@@ -245,7 +245,7 @@ fn cancel_vectors_drive_the_real_source_writer_and_plan() {
             assert!(vector.expected.recurring, "{}", vector.name);
             assert_eq!(
                 vector.expected.error.as_deref(),
-                Some("Recurring tasks are cancelled with Obsidian Tasks so the next occurrence is handled; no tasks were updated"),
+                Some("Repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)"),
                 "{}",
                 vector.name
             );
