@@ -134,6 +134,16 @@ archive still names is not an orphan. Doctor never writes.
 Catalogs that predate link recording append
 `· N without links — bob ref recatalog` without changing the row's level.
 
+`bob ref doctor` also prints `pdf links:` and `carried files:` rows for
+bob-rendered references (notes with a `source_markdown` pointer).
+`pdf links: ok (N PDFs checked)` means every classified PDF link opens;
+otherwise the row counts the PDFs and links that cannot open by class
+(relative, file:line, GoToR, launch, missing, unknown scheme) and warns
+with the up-to-10 worst references. `carried files: ok (N checked)`
+means every recorded carried copy still matches its sha256; otherwise it
+warns with the drifted paths. Both rows are read-only; the PDF scan keeps
+a per-host cache under bob's cache directory so repeat runs stay fast.
+
 Doctor's warnings also cover the write-once version stores. `prose snapshots:` rows
 report the [prose snapshot](vault-git-sync.md#prose-snapshots) store, and `snapshots:`
 rows report damaged versions, leftover `.tmp` staging folders, and missing Git rules in
