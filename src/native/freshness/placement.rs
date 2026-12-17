@@ -59,7 +59,7 @@ const FRESHNESS_RUN_KEYS: &[&str] = &["fresh", "refresh", "keeps", "unblocked"];
 
 /// Whether `key` extends the trailing run without being a Tasks
 /// suffix element: the freshness group plus the minute companions.
-fn is_run_extending_key(key: &str) -> bool {
+pub(crate) fn is_run_extending_key(key: &str) -> bool {
     FRESHNESS_RUN_KEYS.contains(&key) || is_companion_key(key)
 }
 

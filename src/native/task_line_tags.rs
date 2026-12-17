@@ -8,6 +8,7 @@ use std::ops::Range;
 
 use super::{
     clock_tags::{self, DEPRECATED_OFF_TAGS},
+    freshness::placement::is_run_extending_key,
     task_tags::{bob_owned_tag, TaskTagCatalog, TaskTagGroup},
 };
 
@@ -305,11 +306,10 @@ fn insertion_slot(line: &str) -> Option<usize> {
             .split_once("::")
             .map(|(key, _)| key.trim())
             .unwrap_or("");
-        if !key.eq_ignore_ascii_case("fresh")
-            && !key.eq_ignore_ascii_case("created_at")
-        {
-            boundary = boundary.min(start);
+        if is_run_extending_key(&key.to_ascii_lowercase()) {
+            continue;
         }
+        boundary = boundary.min(start);
     }
     for marker in [
         "⏫", "🔼", "🔽", "🔺", "🔻", "📅", "⏳", "🛫", "➕", "✅", "❌", "🔁",

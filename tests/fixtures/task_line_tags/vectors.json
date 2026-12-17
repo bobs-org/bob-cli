@@ -150,6 +150,116 @@
           "edits": [{"add": "hide"}]
         },
         "expected": {"line": "- [*] #task Draft #hide  [created::D]\r"}
+      },
+      {
+        "id": "wip-canonical-agent-plan-after-minute",
+        "input": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] [created::2026-12-16] [id:: example] ^draft",
+          "edits": [{"add": "agent_plan"}]
+        },
+        "expected": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] #agent_plan [created::2026-12-16] [id:: example] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-refresh-alone",
+        "input": {
+          "line": "- [ ] #task Draft [refresh:: 14] [created::2026-12-16] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft [refresh:: 14] #hide [created::2026-12-16] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-keeps-alone",
+        "input": {
+          "line": "- [ ] #task Draft [keeps:: 1] [created::2026-12-16] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft [keeps:: 1] #hide [created::2026-12-16] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-unblocked-alone",
+        "input": {
+          "line": "- [ ] #task Draft [unblocked:: 2026-12-16] [created::2026-12-16] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft [unblocked:: 2026-12-16] #hide [created::2026-12-16] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-closed-at-alone",
+        "input": {
+          "line": "- [x] #task Draft [closed_at:: 2026-12-17T09:10] [created::2026-12-16] [completion:: 2026-12-17] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [x] #task Draft [closed_at:: 2026-12-17T09:10] #hide [created::2026-12-16] [completion:: 2026-12-17] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-full-canonical-group",
+        "input": {
+          "line": "- [x] #task Draft [fresh:: 2026-12-17] [refresh:: 14] [keeps:: 2] [unblocked:: 2026-12-16] [closed_at:: 2026-12-17T09:10] [created_at:: 2026-12-16T12:26] [created::2026-12-16] [completion:: 2026-12-17] [id:: example] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [x] #task Draft [fresh:: 2026-12-17] [refresh:: 14] [keeps:: 2] [unblocked:: 2026-12-16] [closed_at:: 2026-12-17T09:10] [created_at:: 2026-12-16T12:26] #hide [created::2026-12-16] [completion:: 2026-12-17] [id:: example] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-fresh-group-without-minute",
+        "input": {
+          "line": "- [ ] #task Draft [fresh:: 2026-12-17] [refresh:: 14] [keeps:: 2] [unblocked:: 2026-12-16] [created::2026-12-16] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft [fresh:: 2026-12-17] [refresh:: 14] [keeps:: 2] [unblocked:: 2026-12-16] #hide [created::2026-12-16] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-both-minutes-together",
+        "input": {
+          "line": "- [x] #task Draft [closed_at:: 2026-12-17T09:10] [created_at:: 2026-12-16T12:26] [created::2026-12-16] [completion:: 2026-12-17] ^draft",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [x] #task Draft [closed_at:: 2026-12-17T09:10] [created_at:: 2026-12-16T12:26] #hide [created::2026-12-16] [completion:: 2026-12-17] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-existing-trailing-tag",
+        "input": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] #hide [created::2026-12-16] [id:: example] ^draft",
+          "edits": [{"add": "agent_plan"}]
+        },
+        "expected": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] #hide #agent_plan [created::2026-12-16] [id:: example] ^draft"
+        }
+      },
+      {
+        "id": "insert-multiple-additions-after-minute",
+        "input": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] [created::2026-12-16] [id:: example] ^draft",
+          "edits": [{"add": "hide"}, {"add": "agent_plan"}]
+        },
+        "expected": {
+          "line": "- [/] #task Draft [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] #hide #agent_plan [created::2026-12-16] [id:: example] ^draft"
+        }
+      },
+      {
+        "id": "insert-after-minute-preserves-unicode-spaces-crlf",
+        "input": {
+          "line": "- [ ] #task Draft — sync  [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] [created::2026-12-16] ^draft\r",
+          "edits": [{"add": "hide"}]
+        },
+        "expected": {
+          "line": "- [ ] #task Draft — sync  [fresh:: 2026-12-17] [keeps:: 1] [created_at:: 2026-12-16T12:26] #hide [created::2026-12-16] ^draft\r"
+        }
       }
     ],
     "refuse": [
