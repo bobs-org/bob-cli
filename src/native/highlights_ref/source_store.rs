@@ -21,6 +21,7 @@ use sha2::{Digest, Sha256};
 use super::code_catalog::{
     CatalogLink, CatalogOutcome, CodeBlock, CodeSection,
 };
+use super::local_links::{StoredFile, StoredSourceRepo};
 use super::model::{CommandError, Result};
 
 pub(crate) const STORE_ROOT: &str = ".bob/ref-sources";
@@ -73,6 +74,10 @@ pub(crate) struct StoredSource {
     /// (version, target, options).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source_note_options: Option<Vec<String>>,
+    /// Git identity of the source file when it sat in a repository.
+    /// Absent means the source was not in git (or was not recorded).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) repo: Option<StoredSourceRepo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +187,18 @@ pub(crate) struct StoredCatalog {
     pub(crate) blocks: Vec<StoredBlock>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) links: Option<Vec<StoredLink>>,
+    /// Local-link outcomes. Absent means unrecorded; empty means the
+    /// markdown route checked and found none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) files: Option<Vec<StoredFile>>,
+}
+
+/// Additive `code.json` fields the markdown local-links pass records.
+/// Snapshot and web routes leave both `None` (unrecorded).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct StoreCatalogExtras {
+    pub files: Option<Vec<StoredFile>>,
+    pub source_repo: Option<StoredSourceRepo>,
 }
 
 /// Outcome of [`write_store`]: the vault-relative directory and pointer,
@@ -217,6 +234,9 @@ pub(crate) struct StoreWriteParams<'a> {
     /// Trimmed raw Audible catalog and chapter responses, when this is an
     /// audiobook route. The first snapshot at a content-addressed path wins.
     pub(crate) audible_snapshot: Option<&'a [u8]>,
+    /// Markdown-route local-link records. Snapshot/web leave both `None`.
+    pub(crate) files: Option<Vec<StoredFile>>,
+    pub(crate) source_repo: Option<StoredSourceRepo>,
 }
 
 fn vault_rel_forward(bob_dir: &Path, path: &Path) -> String {
@@ -437,6 +457,7 @@ fn build_stored_catalog(
             source_note: params.source_note.clone(),
             source_note_sha256: params.source_note_sha256.clone(),
             source_note_options: params.source_note_options.clone(),
+            repo: params.source_repo.clone(),
         },
         pdf: StoredPdf {
             path: params.pdf_rel.clone(),
@@ -450,6 +471,7 @@ fn build_stored_catalog(
         verified: params.verified.clone(),
         blocks,
         links,
+        files: params.files.clone(),
     })
 }
 
@@ -1228,6 +1250,7 @@ pub(super) fn write_for_create(
     source_note_options: Option<Vec<String>>,
     catalog: &CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
+    extras: StoreCatalogExtras,
 ) -> Option<StoreWriteOutcome> {
     write_for_create_reporting(
         config,
@@ -1241,6 +1264,7 @@ pub(super) fn write_for_create(
         source_note_options,
         catalog,
         audible_snapshot,
+        extras,
         &|line| eprintln!("{line}"),
     )
 }
@@ -1261,6 +1285,7 @@ pub(super) fn write_for_create_reporting(
     source_note_options: Option<Vec<String>>,
     catalog: &CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
+    extras: StoreCatalogExtras,
     report: &dyn Fn(&str),
 ) -> Option<StoreWriteOutcome> {
     let (ref_type, stem, pdf_rel) =
@@ -1305,6 +1330,8 @@ pub(super) fn write_for_create_reporting(
         catalog,
         verified: None,
         audible_snapshot,
+        files: extras.files,
+        source_repo: extras.source_repo,
     };
     match write_store(&config.bob_dir, params) {
         Ok(outcome) => {
@@ -1519,6 +1546,8 @@ mod tests {
             catalog: &catalog,
             verified: None,
             audible_snapshot: None,
+            files: None,
+            source_repo: None,
         };
         let first = write_store(&bob_dir, params.clone()).expect("first write");
         assert!(!first.reused);
@@ -1555,6 +1584,8 @@ mod tests {
                 catalog: &refusal_catalog,
                 verified: None,
                 audible_snapshot: None,
+                files: None,
+                source_repo: None,
             },
         )
         .expect("refusal is Ok");
@@ -1589,6 +1620,8 @@ mod tests {
                 catalog: &catalog,
                 verified: None,
                 audible_snapshot: None,
+                files: None,
+                source_repo: None,
             };
             let outcome = write_store(&bob_dir, params).expect("write store");
             let code =
@@ -1609,6 +1642,60 @@ mod tests {
             closed["source_note_options"],
             serde_json::json!(["closed", "show_hidden"])
         );
+        let _ = fs::remove_dir_all(&bob_dir);
+    }
+
+    #[test]
+    fn files_array_absent_means_unrecorded_empty_means_checked_none() {
+        let bob_dir = temp_bob_dir("files-array");
+        let catalog = catalog_with_langs(&[]);
+        let write = |stem: &str, files: Option<Vec<StoredFile>>| {
+            let bytes = format!("# {stem}\n");
+            let params = StoreWriteParams {
+                ref_type: "chat",
+                stem,
+                source_bytes: bytes.as_bytes(),
+                route: "markdown",
+                origin: "/tmp/report.md".to_string(),
+                source_note: None,
+                source_note_sha256: None,
+                source_note_options: None,
+                pdf_rel: format!("lib/chat/{stem}.pdf"),
+                pdf_sha256: "cd".repeat(32),
+                catalog: &catalog,
+                verified: None,
+                audible_snapshot: None,
+                files,
+                source_repo: None,
+            };
+            let outcome = write_store(&bob_dir, params).expect("write store");
+            let code =
+                bob_dir.join(&outcome.pointer).with_file_name("code.json");
+            let json: serde_json::Value =
+                serde_json::from_slice(&fs::read(code).expect("code.json"))
+                    .expect("catalog JSON");
+            json
+        };
+        let unrecorded = write("unrecorded", None);
+        assert!(unrecorded.get("files").is_none(), "{unrecorded}");
+        let checked_none = write("none", Some(Vec::new()));
+        assert_eq!(checked_none["files"], serde_json::json!([]));
+        let vault = write(
+            "vault",
+            Some(vec![StoredFile {
+                target: "hello.md".into(),
+                kind: super::super::local_links::FileKind::Vault,
+                path: Some("notes/hello.md".into()),
+                uri: Some(
+                    "obsidian://open?vault=v&file=notes%2Fhello.md".into(),
+                ),
+                sha256: Some("ab".repeat(32)),
+                bytes: Some(4),
+                reason: None,
+            }]),
+        );
+        assert_eq!(vault["files"][0]["kind"], "vault");
+        assert_eq!(vault["files"][0]["target"], "hello.md");
         let _ = fs::remove_dir_all(&bob_dir);
     }
 

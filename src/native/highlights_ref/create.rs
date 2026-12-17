@@ -517,13 +517,17 @@ struct CreatePlan {
 }
 
 /// Pandoc inputs for the Markdown render: its code-break/listen and return-link
-/// filters, report paths, table and image passes, and optional diagram swap.
+/// filters, report paths, table and image passes, and optional diagram
+/// and local-link swaps.
 ///
 /// Shared with the note-snapshot print profile, which reuses the same
 /// filters plus its own contract filter. [`super::diagrams::prepare`]
 /// fills `diagrams` when the pass finds Mermaid blocks or local SVG
-/// images. Generic Markdown rendering runs `image_guard` immediately
-/// after that swap.
+/// images. [`super::local_links::prepare`] fills `local_links` on the
+/// generic Markdown route so vault paths become `obsidian://open` and
+/// unopenable targets print as text, immediately before `code_catalog`.
+/// Generic Markdown rendering runs `image_guard` immediately after the
+/// diagram swap.
 pub(crate) struct RenderFilters {
     pub(crate) callouts: PathBuf,
     pub(crate) code_catalog: PathBuf,
@@ -539,6 +543,7 @@ pub(crate) struct RenderFilters {
     pub(crate) layout_default: String,
     pub(crate) prose_words: u32,
     pub(crate) diagrams: Option<super::diagrams::DiagramFilter>,
+    pub(crate) local_links: Option<super::local_links::LocalLinksFilter>,
 }
 
 /// Reports from the non-fatal Lua render passes.
@@ -2766,6 +2771,15 @@ fn overwrite_markdown(
         Path::new(&create_plan.source).parent(),
     );
     filters.diagrams = diagram_pass.filter.clone();
+    let local_links_pass = attach_local_links(
+        Some(pandoc.as_os_str()),
+        &frozen_source,
+        Path::new(&create_plan.source),
+        create_plan.source_markdown.as_deref().unwrap_or(""),
+        &config.bob_dir,
+        scratch.path(),
+        &mut filters,
+    );
     let reports = render_temp_pdf_from(
         &pandoc,
         &create_plan,
@@ -2824,6 +2838,10 @@ fn overwrite_markdown(
         &stamped,
         &reports.code_catalog,
         None,
+        super::source_store::StoreCatalogExtras {
+            files: Some(local_links_pass.files.clone()),
+            source_repo: local_links_pass.source_repo.clone(),
+        },
     )?;
     let rebind_source = canonical.display().to_string();
     let audio = stage_overwrite_audio(
@@ -2851,6 +2869,7 @@ fn overwrite_markdown(
     )?;
     let styler = Styler::detect();
     super::image_guard::emit_outcome(&reports.image_guard, &styler);
+    local_links_pass.emit(&styler);
     diagram_pass.emit(&styler);
     Ok(())
 }
@@ -2957,6 +2976,7 @@ fn overwrite_vault_note(
         store_catalog,
         overwrite_reports,
         overwrite_diagrams,
+        overwrite_local_links,
         overwrite_render_warnings,
         overwrite_snapshot_warnings,
         overwrite_projected,
@@ -3010,6 +3030,15 @@ fn overwrite_vault_note(
             Path::new(&create_plan.source).parent(),
         );
         filters.diagrams = diagram_pass.filter.clone();
+        let local_links_pass = attach_local_links(
+            Some(pandoc.as_os_str()),
+            &frozen_source,
+            Path::new(&create_plan.source),
+            create_plan.source_markdown.as_deref().unwrap_or(""),
+            &config.bob_dir,
+            scratch.path(),
+            &mut filters,
+        );
         let reports = render_temp_pdf_from(
             &pandoc,
             &create_plan,
@@ -3028,6 +3057,7 @@ fn overwrite_vault_note(
             catalog,
             Some(image_guard),
             Some(diagram_pass),
+            Some(local_links_pass),
             Vec::new(),
             Vec::new(),
             String::new(),
@@ -3070,6 +3100,7 @@ fn overwrite_vault_note(
         (
             outcome.pdf,
             outcome.code_catalog,
+            None,
             None,
             None,
             render_warnings,
@@ -3117,6 +3148,13 @@ fn overwrite_vault_note(
         &stamped,
         &store_catalog,
         None,
+        overwrite_local_links
+            .as_ref()
+            .map(|pass| super::source_store::StoreCatalogExtras {
+                files: Some(pass.files.clone()),
+                source_repo: pass.source_repo.clone(),
+            })
+            .unwrap_or_default(),
     )?;
     let listen_target = if options.plain {
         stamped.display().to_string()
@@ -3154,6 +3192,9 @@ fn overwrite_vault_note(
     {
         let styler = Styler::detect();
         super::image_guard::emit_outcome(&image_guard, &styler);
+        if let Some(pass) = overwrite_local_links {
+            pass.emit(&styler);
+        }
         diagram_pass.emit(&styler);
     }
     for warning in &plain_track_fallback_warnings {
@@ -4075,6 +4116,7 @@ pub(crate) fn write_render_filters(
         layout_default: layout_default.to_string(),
         prose_words,
         diagrams: None,
+        local_links: None,
     })
 }
 
@@ -4984,6 +5026,7 @@ fn stage_web_overwrite_store_with_snapshot(
                 staged_pdf,
                 &prepared.catalog,
                 audible_snapshot,
+                super::source_store::StoreCatalogExtras::default(),
             )?;
             Ok((plan, Some(staged)))
         }
@@ -5009,6 +5052,7 @@ fn stage_overwrite_source_store(
     staged_pdf: &Path,
     catalog: &super::code_catalog::CatalogOutcome,
     audible_snapshot: Option<&[u8]>,
+    extras: super::source_store::StoreCatalogExtras,
 ) -> Result<super::source_store::StagedStoreFiles> {
     let pdf_sha256 = super::io::sha256_file(staged_pdf).map_err(|error| {
         CommandError::new(format!(
@@ -5031,6 +5075,8 @@ fn stage_overwrite_source_store(
         catalog,
         verified: None,
         audible_snapshot,
+        files: extras.files,
+        source_repo: extras.source_repo,
     };
     super::source_store::stage_store_files(
         &scratch.join("ref-source-store"),
@@ -5049,6 +5095,7 @@ fn persist_markdown_store(
     frozen_source: &Path,
     catalog: &super::code_catalog::CatalogOutcome,
     print_options: Option<Vec<String>>,
+    extras: super::source_store::StoreCatalogExtras,
 ) -> Option<String> {
     use super::stamp::TargetWorkflow;
     if matches!(plan.workflow, TargetWorkflow::External) {
@@ -5087,6 +5134,7 @@ fn persist_markdown_store(
         source_note_options,
         catalog,
         None,
+        extras,
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
@@ -5147,6 +5195,7 @@ fn persist_snapshot_store(
         source_note_options(options),
         catalog,
         None,
+        super::source_store::StoreCatalogExtras::default(),
     ) {
         Some(outcome) => {
             if !quiet {
@@ -5275,10 +5324,19 @@ fn create_markdown_plan(
         }
         print_plan(config, &plan, options, &styler)?;
         print_dry_run_source_store(config, &plan);
-        if let Some(markdown) = plan.source_markdown.as_deref()
-            && let Some(line) = super::diagrams::dry_run_line(markdown)
-        {
-            println!("{line}");
+        if let Some(markdown) = plan.source_markdown.as_deref() {
+            if let Some(line) = super::diagrams::dry_run_line(markdown) {
+                println!("{line}");
+            }
+            if let Some(line) = super::local_links::dry_run_line(
+                pandoc_command().as_deref(),
+                Path::new(&plan.source),
+                markdown,
+                &config.bob_dir,
+                scratch.path(),
+            ) {
+                println!("{line}");
+            }
         }
         println!("writes: none");
         return Ok(());
@@ -5317,6 +5375,15 @@ fn create_markdown_plan(
         Path::new(&plan.source).parent(),
     );
     filters.diagrams = diagram_pass.filter.clone();
+    let local_links_pass = attach_local_links(
+        Some(pandoc.as_os_str()),
+        &frozen_source,
+        Path::new(&plan.source),
+        plan.source_markdown.as_deref().unwrap_or(""),
+        &config.bob_dir,
+        scratch.path(),
+        &mut filters,
+    );
     let (page_count, render_reports) = match &listen_setup {
         Some((command, flow, _)) => {
             let render_reports = render_temp_pdf_from(
@@ -5461,8 +5528,13 @@ fn create_markdown_plan(
         &frozen_source,
         &render_reports.code_catalog,
         source_note_options(options),
+        super::source_store::StoreCatalogExtras {
+            files: Some(local_links_pass.files.clone()),
+            source_repo: local_links_pass.source_repo.clone(),
+        },
     );
     super::return_links::emit_outcome(&render_reports.return_links, &styler);
+    local_links_pass.emit(&styler);
     super::table_layout::emit_outcome(&render_reports.table_layout, &styler);
     super::image_guard::emit_outcome(&render_reports.image_guard, &styler);
     diagram_pass.emit(&styler);
@@ -7536,6 +7608,28 @@ pub(crate) const GENERIC_DIAGRAM_TEXT_WIDTH_PT: f64 =
 pub(crate) const GENERIC_DIAGRAM_TEXT_HEIGHT_PT: f64 =
     LETTER_HEIGHT_PT - 2.0 * GENERIC_MARGIN_IN * PT_PER_IN;
 
+/// Collect, resolve, and attach the local-link swap filter.
+fn attach_local_links(
+    pandoc: Option<&OsStr>,
+    frozen_source: &Path,
+    origin_source: &Path,
+    markdown: &str,
+    vault_root: &Path,
+    scratch: &Path,
+    filters: &mut RenderFilters,
+) -> super::local_links::LocalLinksPass {
+    let pass = super::local_links::prepare(
+        pandoc,
+        frozen_source,
+        origin_source,
+        markdown,
+        vault_root,
+        scratch,
+    );
+    filters.local_links = pass.filter.clone();
+    pass
+}
+
 /// Audio URIs render through the shared snapshot `obsidian://` helpers
 /// (`note_snapshot::render_uri_template` in `play_uri` above), so both
 /// routes encode vault and path components identically; only the template
@@ -7583,6 +7677,13 @@ fn render_temp_pdf_from(
         .arg("--highlight-style=tango");
     cmd.arg("--lua-filter").arg(&filters.callouts);
     cmd.arg("--lua-filter").arg(&filters.table_layout);
+    if let Some(local_links) = &filters.local_links {
+        super::local_links::apply_swap_filter_args(
+            &mut cmd,
+            &local_links.filter,
+            &local_links.results,
+        );
+    }
     cmd.arg("--lua-filter").arg(&filters.code_catalog);
     if let Some(diagrams) = &filters.diagrams {
         super::diagrams::apply_swap_filter_args(
@@ -10875,6 +10976,330 @@ fn main() {}
                 assert_eq!(found, Some(page), "link {} {}", link.n, link.url);
             }
         }
+    }
+
+    const TINY_PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0A, 0x49, 0x44, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05,
+        0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+        0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    fn git_init(dir: &Path) {
+        let status = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(["init", "-q"])
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .status()
+            .expect("git init");
+        assert!(status.success(), "git init {}", dir.display());
+    }
+
+    fn pdf_bytes_contain(pdf: &Path, needle: &str) -> bool {
+        let raw = fs::read(pdf).expect("read pdf");
+        raw.windows(needle.len())
+            .any(|window| window == needle.as_bytes())
+    }
+
+    #[test]
+    fn local_links_incident_fixture_rewrites_vault_and_unlinks_dead() {
+        if skip_pandoc_xelatex("local links incident") {
+            return;
+        }
+        let temp = TempDir::new("local-links-incident");
+        git_init(&temp.path);
+        let notes = temp.path.join("notes");
+        fs::create_dir_all(notes.join("subdir")).expect("notes");
+        fs::write(notes.join("photo.png"), TINY_PNG).expect("photo");
+        fs::write(notes.join("chart.png"), TINY_PNG).expect("chart");
+        fs::write(
+            notes.join("diagram.svg"),
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>\n",
+        )
+        .expect("svg");
+        fs::write(notes.join("sibling.md"), "# Sibling\n").expect("sibling");
+        fs::write(temp.path.join("other.md"), "# Other\n").expect("other");
+        let markdown = "\
+# Local links
+
+See [photo](photo.png) and [chart](chart.png) and [diagram](diagram.svg)
+and [sibling](sibling.md). Also [other](../other.md#Heading).
+
+Visit [site](https://example.com/x?q=1#frag) and jump [here](#local-links).
+
+Autolink create.rs:12 and path src/x.rs:12.
+
+A [folder](subdir) and a [missing](gone.md) file.
+";
+        let source = notes.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let frozen = temp.path.join("frozen").join("doc.md");
+        fs::create_dir_all(frozen.parent().expect("frozen parent"))
+            .expect("frozen dir");
+        fs::write(&frozen, markdown).expect("frozen");
+        for name in ["photo.png", "chart.png", "diagram.svg", "sibling.md"] {
+            fs::copy(notes.join(name), frozen.parent().unwrap().join(name))
+                .expect("stage frozen sibling");
+        }
+        fs::create_dir_all(frozen.parent().unwrap().join("subdir"))
+            .expect("frozen subdir");
+        fs::copy(
+            temp.path.join("other.md"),
+            temp.path.join("frozen").join("other.md"),
+        )
+        .expect("stage frozen parent note");
+
+        let pandoc = pandoc_command().expect("pandoc checked above");
+        let pass = super::super::local_links::prepare(
+            Some(pandoc.as_os_str()),
+            &frozen,
+            &source,
+            markdown,
+            &temp.path,
+            &temp.path.join("scratch"),
+        );
+        let mut plan = mermaid_plan(&temp, &source);
+        plan.title = "Local links".to_string();
+        plan.source_markdown = Some(markdown.to_string());
+        let (layout_default, prose_words) = default_table_settings();
+        let mut filters =
+            write_render_filters(&temp.path, &layout_default, prose_words)
+                .expect("write filters");
+        filters.local_links = pass.filter.clone();
+        let render_path = temp.path.join("local-links.pdf");
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &plan,
+            &render_path,
+            &filters,
+            None,
+            Some(&frozen),
+        )
+        .expect("render local-links PDF");
+        let vault = temp.path.file_name().unwrap().to_str().unwrap();
+        let sibling_uri = super::super::note_snapshot::obsidian_uri(
+            vault,
+            "notes/sibling.md",
+        );
+        let photo_uri =
+            super::super::note_snapshot::obsidian_uri(vault, "notes/photo.png");
+        let other_uri = super::super::note_snapshot::obsidian_uri_with_fragment(
+            vault,
+            "other.md",
+            Some(&super::super::note_snapshot::LinkFragment::Heading(
+                "Heading".to_string(),
+            )),
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "sibling.md"
+                    && file.uri.as_deref() == Some(sibling_uri.as_str())
+            }),
+            "sibling vault record: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| file.target == "photo.png"
+                && file.uri.as_deref() == Some(photo_uri.as_str())),
+            "photo vault record: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "../other.md#Heading"
+                    && file.uri.as_deref() == Some(other_uri.as_str())
+            }),
+            "other vault record: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "gone.md"
+                    && file.reason.as_deref() == Some("missing")
+            }),
+            "missing: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "subdir"
+                    && file.reason.as_deref() == Some("directory")
+            }),
+            "directory: {:?}",
+            pass.files
+        );
+        let line = pass.files_line().expect("files line");
+        assert!(line.contains("in vault"), "{line}");
+        assert!(line.contains("unlinked"), "{line}");
+
+        let super::super::code_catalog::CatalogOutcome::Catalog(catalog) =
+            &reports.code_catalog
+        else {
+            panic!("catalog: {:?}", reports.code_catalog);
+        };
+        let urls: Vec<&str> = catalog
+            .links
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|link| link.url.as_str())
+            .collect();
+        assert!(
+            urls.contains(&"https://example.com/x?q=1#frag"),
+            "https kept: {urls:?}"
+        );
+        assert!(
+            urls.iter().any(|url| *url == sibling_uri),
+            "catalog sibling uri: {urls:?}"
+        );
+        assert!(
+            urls.iter()
+                .all(|url| { url.contains("://") || url.starts_with('#') }),
+            "no scheme-less catalog urls: {urls:?}"
+        );
+
+        let annotations = link_annotation_uris(&render_path);
+        let annot_uris: Vec<&str> =
+            annotations.iter().map(|(_, uri)| uri.as_str()).collect();
+        assert!(
+            annot_uris.contains(&"https://example.com/x?q=1#frag"),
+            "https annotation: {annot_uris:?}"
+        );
+        assert!(
+            annot_uris.iter().any(|uri| *uri == sibling_uri),
+            "sibling annotation: {annot_uris:?}"
+        );
+        assert!(
+            annot_uris
+                .iter()
+                .all(|uri| { uri.contains("://") || uri.starts_with('#') }),
+            "no scheme-less /URI: {annot_uris:?}"
+        );
+        assert!(!pdf_bytes_contain(&render_path, "/GoToR"), "no /GoToR");
+        assert!(!pdf_bytes_contain(&render_path, "/Launch"), "no /Launch");
+        let text = pdf_haystack(&render_path);
+        assert!(text.contains("missing"), "dead link text: {text}");
+        assert!(text.contains("folder"), "directory link text: {text}");
+        assert!(
+            text.contains("create.rs:12"),
+            "bare file:line still visible: {text}"
+        );
+
+        let super::super::return_links::ReportOutcome::Report(report) =
+            &reports.return_links
+        else {
+            panic!("return links: {:?}", reports.return_links);
+        };
+        assert_eq!(report.paired, 1, "{report:?}");
+    }
+
+    #[test]
+    fn local_links_hostile_fixture_rejects_escapes() {
+        if skip_pandoc_xelatex("local links hostile") {
+            return;
+        }
+        let temp = TempDir::new("local-links-hostile");
+        let vault = temp.path.join("vault");
+        let notes = vault.join("notes");
+        fs::create_dir_all(notes.join("sub")).expect("notes");
+        git_init(&vault);
+        fs::write(notes.join("a.md"), "# A\n").expect("a");
+        fs::write(notes.join("sub/a.md"), "# Nested A\n").expect("nested");
+        fs::write(notes.join("café.md"), "# Cafe\n").expect("utf8");
+        fs::write(notes.join("hello.md"), "# Hello\n").expect("hello");
+        let outside = temp.path.join("secret.md");
+        fs::write(&outside, "secret\n").expect("outside");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, notes.join("escape.md"))
+            .expect("symlink");
+        let markdown = "\
+---
+bob-return-links: false
+---
+
+# Hostile
+
+[dup](a.md) and [nested](sub/a.md) and [cafe](caf%C3%A9.md)
+and [encoded](foo%2Fbar.md) and [escape](escape.md) and
+[wrap](hello.md).
+";
+        let source = notes.join("doc.md");
+        fs::write(&source, markdown).expect("source");
+        let frozen = temp.path.join("frozen").join("doc.md");
+        fs::create_dir_all(frozen.parent().expect("parent"))
+            .expect("frozen dir");
+        fs::write(&frozen, markdown).expect("frozen");
+        let pandoc = pandoc_command().expect("pandoc");
+        let pass = super::super::local_links::prepare(
+            Some(pandoc.as_os_str()),
+            &frozen,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "foo%2Fbar.md"
+                    && file.reason.as_deref()
+                        == Some("outside the source repository")
+            }),
+            "encoded separator: {:?}",
+            pass.files
+        );
+        #[cfg(unix)]
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "escape.md"
+                    && file.reason.as_deref()
+                        == Some("outside the source repository")
+            }),
+            "symlink escape: {:?}",
+            pass.files
+        );
+        assert!(
+            pass.files.iter().any(|file| {
+                file.target == "caf%C3%A9.md"
+                    && file.kind == super::super::local_links::FileKind::Vault
+            }),
+            "utf8: {:?}",
+            pass.files
+        );
+        let mut plan = mermaid_plan(&temp, &source);
+        plan.title = "Hostile".to_string();
+        plan.source_markdown = Some(markdown.to_string());
+        let (layout_default, prose_words) = default_table_settings();
+        let mut filters =
+            write_render_filters(&temp.path, &layout_default, prose_words)
+                .expect("filters");
+        filters.local_links = pass.filter.clone();
+        let render_path = temp.path.join("hostile.pdf");
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &plan,
+            &render_path,
+            &filters,
+            None,
+            Some(&frozen),
+        )
+        .expect("render hostile");
+        assert!(!pdf_bytes_contain(&render_path, "/Launch"), "no /Launch");
+        assert!(!pdf_bytes_contain(&render_path, "/GoToR"), "no /GoToR");
+        let annotations = link_annotation_uris(&render_path);
+        for (_, uri) in &annotations {
+            assert!(
+                uri.contains("://") || uri.starts_with('#'),
+                "scheme-less uri {uri}"
+            );
+            assert!(
+                !uri.contains("secret"),
+                "escaped target must not land: {uri}"
+            );
+        }
+        let _ = reports;
     }
 
     fn is_body_empty(text: &str) -> bool {

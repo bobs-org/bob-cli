@@ -1381,6 +1381,8 @@ fn attach_verified(
                 total: verified.total,
             }),
             audible_snapshot: None,
+            files: None,
+            source_repo: None,
         },
     )
     .map_err(|error| format!("write source store: {error}"))?;

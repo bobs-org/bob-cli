@@ -144,6 +144,7 @@ pub(in crate::native::highlights_ref) fn file_meeting(
             None,
             &rendered.code_catalog,
             None,
+            super::super::source_store::StoreCatalogExtras::default(),
             &report,
         )
         .map(|outcome| outcome.pointer);
@@ -354,6 +355,7 @@ pub(in crate::native::highlights_ref) fn replace_meeting(
         &stamped,
         &rendered.code_catalog,
         None,
+        super::super::source_store::StoreCatalogExtras::default(),
     )?;
     let source_pointer = Some(source_store.planned.pointer.clone());
     let marker = super::super::overwrite::local::marker_from_pdf(&stamped)?;

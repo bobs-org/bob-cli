@@ -317,6 +317,7 @@ pub(super) fn persist_prepared_store(
         None,
         &prepared.catalog,
         audible_snapshot,
+        super::source_store::StoreCatalogExtras::default(),
     ) {
         Some(outcome) => {
             println!("source_markdown: {}", outcome.pointer);
@@ -528,6 +529,7 @@ pub(super) fn persist_article_store_quiet(
         None,
         &prepared.catalog,
         None,
+        super::source_store::StoreCatalogExtras::default(),
         &report,
     )
     .map(|outcome| outcome.pointer)
@@ -591,6 +593,7 @@ pub(super) fn persist_audiobook_store_quiet(
         None,
         &prepared.catalog,
         Some(audible_snapshot),
+        super::source_store::StoreCatalogExtras::default(),
         &report,
     )
     .map(|outcome| outcome.pointer)

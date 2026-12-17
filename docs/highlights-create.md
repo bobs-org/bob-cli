@@ -696,7 +696,9 @@ Eligibility:
 | Target is a CodeBlock, Table, Figure, Image, Code, Link, Span in a skip context, or a duplicated id | Untagged: working forward link |
 | Listen cards (already raw LaTeX) and metadata (title, abstract) | Untouched |
 | Unresolvable target (`#`, missing, or ambiguous alias) | Dead: plain text (a Span of the link content) plus a report record; applies in every context |
-| Non-`#` links | Untouched |
+| `http`/`https`/`mailto`/`tel`/`obsidian` URIs | Untouched (byte-exact) |
+| Vault files outside dot directories | Rewritten to `obsidian://open` (see Local file links) |
+| Other schemes, missing files, directories, and paths outside the source repository | Dead: plain text plus a `warning:` |
 
 Return-capable targets are Headings, Divs, and Spans outside headings,
 captions, and table head/foot rows. A table printed as records keeps its
@@ -718,7 +720,9 @@ when nonzero; `links: none` when there are no `#` links; `links: off
 duplicated anchor also prints one `warning:` line on stderr: a missing target
 renders as plain text, an ambiguous GitHub-style slug names the fix
 (`give the heading an explicit {#id}`), and a duplicated anchor keeps working
-forward links but gets no return pills.
+forward links but gets no return pills. When the document had local file
+targets, a `files:` line follows the return-pill `links:` line (see Local
+file links).
 
 Frontmatter `bob-return-links: false` turns the whole feature off for that
 document. Internal links, URLs, file links, citations, tags, and pills share
@@ -730,6 +734,53 @@ after an actual render pairs a link. Album, track, and record editions
 that hide notes also stamp `hidden_notes: N` after `return_links` when
 N > 0; `-U/--show-hidden` and an overwrite after the tags are gone omit
 it, so a later scan cannot leave a stale count on the reference note.
+
+## Local file links
+
+Generic Markdown and `-M/--plain` prints resolve every clickable link
+before the code catalog records it. Same-document `#` anchors stay with
+return pills. Known URI schemes (`http`, `https`, `mailto`, `tel`,
+`obsidian`) stay byte-exact. A path that canonicalizes to a file inside
+the vault and outside every dot directory becomes an `obsidian://open`
+URI (vault name from the configured vault, fragment encoded inside
+`file=`), so a click opens the original file. Everything else prints as
+plain text.
+
+Eligibility:
+
+| Target | Result |
+| ------ | ------ |
+| `#heading` or `#^block` | Keep; return pills pair it |
+| `http`/`https`/`mailto`/`tel`/`obsidian` | Keep byte-exact |
+| Other URI scheme (`ftp:`, bare `create.rs:12`) | Plain text. Warn for an explicit link; a pandoc autolink is silent |
+| Vault file outside a dot directory (including `lib/*.pdf`) | `obsidian://open` |
+| Directory, missing file, encoded `%2F`/`%5C`, symlink escape, or path outside the source git repository | Plain text plus a `warning:` |
+| Image or SVG authored as `[label](file.png)` | Open the original file (`obsidian://open`) |
+
+A path is resolved against the source file's directory after splitting
+off `?query` and `#fragment`. Percent-encoded separators (`%2F`, `%5C`),
+control characters, and symlink targets that leave the source git
+toplevel (or the source directory when there is no git toplevel) never
+match. There is no fuzzy match.
+
+Frontmatter `bob-local-links: false` skips rewriting: every non-`#` and
+non-keep-scheme link prints as plain text, and the summary reads
+`files: off (bob-local-links: false)`.
+
+On success, after the return-pill `links:` line, bob prints `files:`
+only when the document had local targets, listing the nonzero counts
+(`files: 4 in vault · 2 unlinked`; later `reference` and `carried`
+classes join this line). Each distinct unlinked target also prints one
+`warning:` on stderr with a short reason (`missing`, `directory`,
+`outside the source repository`, `unsupported file type`,
+`unknown scheme <s>`) and `(N links)` when the same target appears more
+than once. `--dry-run` prints the same `files:` plan without rendering.
+
+The write-once `code.json` records an additive `files[]` array on the
+markdown route (absent means unrecorded; empty means checked and none)
+and optional `source.repo` `{remote, path, commit}` from the source git
+toplevel. Snapshot prints leave both unrecorded: they already resolve
+vault links in the projected Markdown.
 
 ## Tables
 

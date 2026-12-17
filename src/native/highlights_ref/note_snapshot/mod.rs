@@ -43,10 +43,10 @@ pub(crate) use classify::CountingLoader;
 #[allow(unused_imports)]
 pub(crate) use classify::{
     classify_member_note, classify_note_kind, classify_target, default_parent,
-    sha256_hex, source_identity, vault_member_relative, ClassifiedNote,
-    ClassifyError, ContentRole, DefaultParent, FilesystemSourceLoader,
-    NoteKind, SnapshotTarget, SourceFile, SourceLoader, SourceRead,
-    SourceReadError, SourceStore,
+    relative_has_dot_directory, sha256_hex, source_identity,
+    vault_member_relative, ClassifiedNote, ClassifyError, ContentRole,
+    DefaultParent, FilesystemSourceLoader, NoteKind, SnapshotTarget,
+    SourceFile, SourceLoader, SourceRead, SourceReadError, SourceStore,
 };
 #[allow(unused_imports)]
 pub(crate) use obsidian::{

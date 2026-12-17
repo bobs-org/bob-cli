@@ -4231,6 +4231,8 @@ mod tests {
             catalog: &catalog,
             verified: None,
             audible_snapshot: None,
+            files: None,
+            source_repo: None,
         };
         let staged = source_store::stage_store_files(&scratch, params)
             .expect("stage store");
