@@ -1489,6 +1489,7 @@ fn record_item_result(
         consumed_links: Vec::new(),
         task_complete: None,
         took: None,
+        past_record: None,
         r#ref: None,
         gmail: Vec::new(),
         toggle_task_description: None,

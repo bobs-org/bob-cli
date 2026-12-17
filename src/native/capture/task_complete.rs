@@ -35,6 +35,8 @@ pub(super) struct CompleteExistingTaskOutcome {
     pub(super) req_owners: Vec<engine::req_close::ReqCloseOwner>,
     /// Additive `-T/--took` receipt. `None` when the flag was omitted.
     pub(super) took: Option<TookJson>,
+    /// Dry-run `past_record` offer. `Some` only for whole-item dry runs.
+    pub(super) past_record: Option<super::took::offer::PastRecordJson>,
 }
 
 /// Plan one `TaskComplete` item: resolve vault-wide, validate status and
@@ -147,6 +149,7 @@ pub(super) fn plan_task_complete_item(
             gmail: Vec::new(),
             task_complete: Some(summary),
             took: outcome.took,
+            past_record: outcome.past_record,
             link_guard: None,
             dropped_dependencies: Vec::new(),
             blocks_line_updates: Vec::new(),
@@ -255,6 +258,26 @@ pub(super) fn complete_existing_task(
                 top_day_file = Some(day_file.display().to_string());
             }
         }
+        let past_record = if apply_took && request.dry_run {
+            let day_file = pomodoro::day_file_for(bob_dir);
+            let day_contents =
+                planner.current_contents(&day_file).unwrap_or(None);
+            Some(dry_run_past_record(
+                request,
+                planner,
+                &day_file,
+                day_contents.as_deref(),
+                &relative,
+                &absolute,
+                block_id,
+                &contents,
+                today,
+                now,
+                recorded_past_windows,
+            ))
+        } else {
+            None
+        };
         let summary = TaskCompleteSummaryJson {
             raw: raw.to_string(),
             note: note.to_string(),
@@ -294,6 +317,7 @@ pub(super) fn complete_existing_task(
             task_block_refs: Vec::new(),
             req_owners: Vec::new(),
             took,
+            past_record,
         });
     }
     if task.status_symbol == '-'
@@ -637,6 +661,26 @@ pub(super) fn complete_existing_task(
     }
     // Scoped ledger retirement over the post-successor staged day file,
     // so link statuses resolve the inserted successor links as Live.
+    // The dry-run offer reads the same post-successor, pre-retirement day
+    // with the pre-close task text, so its slots match the `-T` commit.
+    let past_record = if apply_took && request.dry_run {
+        let day_contents = planner.current_contents(&day_file).unwrap_or(None);
+        Some(dry_run_past_record(
+            request,
+            planner,
+            &day_file,
+            day_contents.as_deref(),
+            &relative,
+            &absolute,
+            block_id,
+            &contents,
+            today,
+            now,
+            recorded_past_windows,
+        ))
+    } else {
+        None
+    };
     let mut ledger_json: Option<TaskCompleteLedgerJson> = None;
     let mut pomodoro_refs: Vec<PomodoroBlockRef> = Vec::new();
     let mut took = None;
@@ -987,6 +1031,7 @@ pub(super) fn complete_existing_task(
             &settings,
         ),
         took,
+        past_record,
     })
 }
 
@@ -2547,6 +2592,87 @@ fn took_settle_error(error: super::took::TookSettleError) -> CaptureError {
     }
 }
 
+/// Build the dry-run `past_record` offer for one whole-item `!note:id`
+/// close. Never fails the capture: any internal problem degrades to an
+/// ineligible offer with a stable reason.
+#[allow(clippy::too_many_arguments)]
+fn dry_run_past_record(
+    request: &CaptureRequest,
+    planner: &CaptureBatchPlanner,
+    day_file: &Path,
+    day_contents: Option<&str>,
+    relative: &Path,
+    absolute: &Path,
+    block_id: &str,
+    task_contents: &str,
+    today: NaiveDate,
+    now: chrono::NaiveDateTime,
+    recorded_past_windows: &[(i64, i64)],
+) -> super::took::offer::PastRecordJson {
+    let Some(day_contents) = day_contents else {
+        return super::took::offer::PastRecordJson {
+            supported: true,
+            eligible: false,
+            reason: Some("not_today".to_string()),
+            task: None,
+            source: None,
+            name: None,
+            clock: None,
+            hue: None,
+            as_of: None,
+            default: None,
+            slots: None,
+            ribbon: None,
+        };
+    };
+    let catalog = match crate::native::pomodoro_themes::Catalog::load(
+        &request.bob_dir,
+        today,
+        false,
+    ) {
+        Ok(catalog) => catalog,
+        Err(_) => {
+            return super::took::offer::PastRecordJson {
+                supported: true,
+                eligible: false,
+                reason: Some("not_today".to_string()),
+                task: None,
+                source: None,
+                name: None,
+                clock: None,
+                hue: None,
+                as_of: None,
+                default: None,
+                slots: None,
+                ribbon: None,
+            };
+        }
+    };
+    let plan = crate::native::config::load_plan_config(
+        &crate::native::config::config_path(),
+    )
+    .unwrap_or_default();
+    let settings = note_tasks::read_settings(&request.bob_dir);
+    super::took::offer::past_record_for_dry_run(
+        super::took::offer::OfferInput {
+            bob_dir: &request.bob_dir,
+            staged: planner.staged_snapshot(),
+            day_file,
+            day_contents,
+            task_relative: relative,
+            task_absolute: absolute,
+            block_id,
+            task_contents,
+            today,
+            now,
+            settings: &settings,
+            plan: &plan,
+            catalog: &catalog,
+            recorded_windows: recorded_past_windows,
+        },
+    )
+}
+
 fn took_json_from(
     request: &CaptureRequest,
     settlement: &super::took::TookSettlement,
@@ -2657,6 +2783,24 @@ fn apply_took_settlement(
         now,
         warnings,
     )?;
+    // Trimmed edges ride on the settlement for block tracking, mirroring
+    // the `x=` stack path: the headline bytes changed, so pin `after` by
+    // text search instead of the line map.
+    {
+        let post_lines: Vec<&str> = settlement.day_text.lines().collect();
+        for trim in &settlement.trims {
+            let before_idx = trim.line.saturating_sub(1);
+            let after_idx = post_lines
+                .iter()
+                .position(|line| *line == trim.new_headline.as_str())
+                .unwrap_or(before_idx);
+            pomodoro_refs.push(super::pomodoro_blocks::PomodoroBlockRef::at(
+                super::pomodoro_blocks::PomodoroBlockRole::Trimmed,
+                before_idx,
+                after_idx,
+            ));
+        }
+    }
     pomodoro_refs.extend(removal_refs(
         Some(&pre_day),
         &day_contents,

@@ -225,6 +225,32 @@ report.
 
 athena `dry-run-link` p95 equals max (nearest-rank with five samples).
 
+### Took offer dry-run lane (took-offer 2026-12-17)
+
+The `past_record` offer runs once per whole-item `!note:id` dry run:
+one eligibility check, one theme catalog load, and one §7.1 planner run
+per offered candidate (at most 6 slots × 9 digits), each parsed and
+planned exactly once. Paired before/after runs with a debug binary on
+athena, 20 samples each, first sample dropped, interleaved A/B:
+
+| Vault | Slots / options | Before p50 | After p50 | Delta |
+| --- | ---: | ---: | ---: | ---: |
+| scratch, simple day | 2 / 18 | 143 ms | 202 ms | +41% |
+| scratch, rich day | 4 / 36 | 149 ms | 248 ms | +66% |
+| 3001 notes, rich day | 4 / 36 | 294 ms | 463 ms | +57% |
+
+The delta is the specified cost: per-candidate planner runs (about
+1–2 ms each in an unoptimized build) plus the one-time eligibility and
+catalog load. The fixed slot table does not grow with the vault; the
+eligibility/catalog share scales with vault size like the rest of
+capture. Existing `bench_capture` lanes cannot regress from this change:
+none of their drafts contains a whole-item `!` close, so the offer code
+is unreachable there, and their JSON stays byte-identical (the parity
+suites strip only the additive dry-run `past_record` field). Mac p95
+for the new `!note:id` lane is owed: the numbers above are athena
+debug-build timings, strictly worse than release, and Mac acceptance is
+Mac-measured.
+
 ## Guards
 
 Later phases extend this catalog with counter and scaling assertions. Absolute
@@ -237,6 +263,7 @@ compare paired relative runs.
 | Warm capture-related body-open, census-rebuild, and vault-walk counters | capture-related | Added by the related phase (`RELATED_BODY_OPENS`, `PAIR_FACT_PARSE_PATHS`, `PAIR_CENSUS_WALKS`) |
 | CLI `draft_related_stays_under_the_debug_perf_gate` wall-clock bound | capture-related | Replaced with a wide-vault same-title smoke (bob-cli-bo) |
 | Byte-identical default JSON unless a phase adds an opt-in | all | Holds: mention vectors, reconcile parity, dry-run-link bytes identical |
+| Bench `!note:id` dry-run before/after | dry-run `!` close | Existing lanes hold by construction (no bench draft contains a whole-item `!` close, so the offer code is unreachable there and their JSON stays byte-identical); new-lane paired numbers recorded above — over +20% on debug scratch vaults by the specified per-candidate planner cost, Mac p95 owed |
 | N vs 4N work counters < ~6× | mentions (`scan_mentions_counted`), `dependency_graph_counted`, link mirror (`scan_mention_sources_counted`) | Added by the mentions phase |
 | Zero drawer-catalog loads on plain drafts | parse-plain | Added by the caches phase |
 | First parse after commit rereads only written files | parse-after-commit | Added by the caches phase |

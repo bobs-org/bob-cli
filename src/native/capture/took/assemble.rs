@@ -161,6 +161,9 @@ pub(crate) struct TookTrimInfo {
     pub(crate) taken: u64,
     pub(crate) remaining: u64,
     pub(crate) clock: String,
+    /// Rewritten headline bytes, so block tracking can pin `after` by
+    /// text search instead of the line map (mirrors `x=` trim refs).
+    pub(crate) new_headline: String,
 }
 
 /// The settled day plus its provenance.
@@ -500,6 +503,7 @@ fn settle_record(
             taken: trim.taken,
             remaining: trim.remaining,
             clock: trim.clock.clone(),
+            new_headline: trim.new_headline.clone(),
         })
         .collect();
     Ok(TookSettlement {

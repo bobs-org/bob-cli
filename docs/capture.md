@@ -4605,6 +4605,14 @@ bob capture -T 1 -- '!sase:fix'
 Answer `0` prints `✓ Done · no session`. JSON adds a per-item `took`
 object; see [Took receipts](reference/json-capture.md#took-receipts).
 
+A dry run of a whole-item `!note:id` close also carries a per-item
+`past_record` offer with the Took card's slot table: one entry per
+duration for `ending now`, `after the last session`, and each open gap,
+with per-digit verdicts, answers, teaching copy, and a manual `x=` draft.
+The offer is dry-run only and never changes commit output; clients render
+and select while `bob -T <answer>` stays authoritative. See
+[`past_record` offer](reference/json-capture.md#past-record-offer).
+
 ### Confirming email-task closes
 
 Closing a [Gmail Task](mail-close-card.md#what-a-gmail-task-is) asks first.

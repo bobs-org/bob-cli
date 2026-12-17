@@ -1006,7 +1006,7 @@ fn capture_json_dry_run_matches_real_with_config(
     };
     let dry: serde_json::Value = run(true);
     assert_eq!(dry["dry_run"], true);
-    let real: serde_json::Value = run(false);
+    let mut real: serde_json::Value = run(false);
     assert_eq!(real["dry_run"], false);
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
@@ -1024,9 +1024,31 @@ fn capture_json_dry_run_matches_real_with_config(
             }
         }
     }
+    // Dry runs attach the additive `past_record` offer on whole-item `!`
+    // closes; commits omit it. Strip it from both sides before comparing.
+    if let Some(object) = masked.as_object_mut() {
+        object.remove("past_record");
+    }
+    if let Some(serde_json::Value::Array(items)) = masked.get_mut("captures") {
+        for item in items {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("past_record");
+            }
+        }
+    }
+    if let Some(object) = real.as_object_mut() {
+        object.remove("past_record");
+    }
+    if let Some(serde_json::Value::Array(items)) = real.get_mut("captures") {
+        for item in items {
+            if let Some(object) = item.as_object_mut() {
+                object.remove("past_record");
+            }
+        }
+    }
     assert_eq!(
         masked, real,
-        "dry-run JSON must equal real-run JSON except for dry_run and gap_note"
+        "dry-run JSON must equal real-run JSON except for dry_run, gap_note, and past_record"
     );
     real
 }

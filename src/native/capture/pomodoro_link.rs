@@ -929,6 +929,7 @@ fn planned_item_from_pomodoro_link_plan(
             consumed_links: Vec::new(),
             task_complete: None,
             took: None,
+            past_record: None,
             toggle_task_description: Some(link.task_description.clone()),
             r#ref: None,
             gmail: Vec::new(),

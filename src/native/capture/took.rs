@@ -345,6 +345,7 @@ pub(crate) use assemble::{
     settle_took, TookAnswer, TookDisposition, TookSettleError, TookSettleInput,
     TookSettlement,
 };
+pub(crate) mod offer;
 
 #[cfg(test)]
 mod tests;

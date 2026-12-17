@@ -261,6 +261,7 @@ Per-item session payloads are unversioned:
 | `=/` split | `kind: "pomodoro_split"`, with `pomodoro_split: {path, entry_line, before, after, base, created, stayed_links}`; `created[]` contains `type`, `line`, `name`, and `moved_links` |
 | `=*` merge | `kind: "pomodoro_merge"`, with `pomodoro_merge: {path, entry_line, before, after, source_role, explicit?, absorbed}`; `source_role` is `current`, `next_up`, or `named`, `explicit` is the equivalent fully named token when an implied choice round-trips, and `absorbed[]` contains `name`, `role` (`named` or `next`), `from_line`, `moved_lines`, and `dropped_duplicates` |
 | `-T/--took` | Additive per-item `took` on the `!note:id` item; omitted when the flag is absent so ordinary `!` JSON stays byte-identical. See [Took receipts](#took-receipts) |
+| Dry-run `!note:id` close | Additive per-item `past_record` offer on dry runs only; omitted on commit. See [`past_record` offer](#past-record-offer) |
 
 Both return batch `pomodoro_blocks`.
 See [split](../capture.md#splitting-a-merged-pomodoro) and
@@ -288,6 +289,54 @@ Refusals:
 | `pomodoro_past_windows_changed` | 1 | none; `--expect-past-windows` mismatch for the Took window |
 
 See [Recording a past Pomodoro with -T/--took](../capture.md#recording-a-past-pomodoro-with-took).
+
+#### `past_record` offer {#past-record-offer}
+
+Every whole-item `!note:id` dry run carries a per-item `past_record`
+offer. The field is omitted on commit, so commit JSON stays
+byte-identical. When the close is ineligible the offer is
+`{supported: true, eligible: false, reason}` with `reason` from the same
+eligibility list as `took_not_applicable` (`running_session`,
+`no_placeholder_link`, `duplicate_link`, `event_task`, `recurring`,
+`checklist`, `not_today`, `canceled`, `not_task`). When eligible it is
+the full slot table:
+
+`{supported, eligible: true, task: {path, block_id, title}, source: {line, name?, siblings}, name, clock: "on"|"off", hue, as_of: "HHMM", default: {slot: 0, n: 1, answer: "1"}, slots[], ribbon: {before?, after?}}`
+
+`task.title` is the closed task's display text. `source` names the
+placeholder headline (`line`, its `name`, and the count of `siblings`
+beside the closed link). `name` is the row the record would file (the
+task's effective type, else the placeholder name). `clock` is `"on"` or
+`"off"`. `hue` is the same theme object theme pills carry. `as_of` is
+the current `HHMM`. `default` is always the 5-minute ending-now answer.
+`ribbon.before`/`after` are the Gap Note offer's neighbour beads around
+the default window.
+
+Slots run `ending now`, then `after the last session` (only when the tail
+differs), then open middle gaps newest first; at most 6 slots in total,
+each with `n = 1…9`. A slot is
+`{key, kind: "now"|"after_last"|"gap", label, edge: "HHMM", rounded,
+gap?: {start, end, minutes, note?}, options[]}`. `rounded` is the minutes
+from now to the slot edge. Gap slots answer with clock pins and carry the
+Gap Note excerpt in `gap.note` when the gap is annotated.
+
+An option is
+`{n, minutes, verdict: "ok"|"trim"|"refuse", answer?, window?, manual?,
+trim?: {name, minutes}, code?, message?}`. `minutes` is the window's true
+length, which can be shorter than `5N` when the tail cuts the run. `ok`
+commits at once; `trim` takes time from the named session and commits
+only on a second press of the same digit
+(`message` teaches the copy, `trim` names the session and minutes);
+`refuse` carries no `answer`, `window`, or `manual`, only `code` (the
+planner's own code when it has one) and `message`. `manual` is a
+bob-authored `x=` draft that records the same window without the link,
+used by the failure chip. Clients treat any option that is not `ok`,
+and any annotated slot, as dirty.
+
+Golden rule: every `ok`/`trim` answer replays exactly through
+`bob capture --dry-run -T <answer>` (same `took.row.window`), every
+manual draft dry-runs to the same window, and every `refuse` slot's
+rebuilt raw answer refuses.
 
 Managed Done results include `keep_moving` beside `unblocked`.
 See [keep-moving offers](../task-dependencies.md#1215-keep-moving-offers-leaf-projects).

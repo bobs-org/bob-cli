@@ -1093,6 +1093,10 @@ pub(crate) struct CaptureItemResult {
     /// so ordinary `!note:id` JSON stays byte-identical.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) took: Option<TookJson>,
+    /// Additive dry-run `past_record` offer for whole-item `!note:id`
+    /// closes. Present only on dry runs; commit JSON stays byte-identical.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) past_record: Option<super::took::offer::PastRecordJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) r#ref: Option<RefItemJson>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -9693,6 +9697,7 @@ mod tests {
             consumed_links: Vec::new(),
             task_complete: None,
             took: None,
+            past_record: None,
             r#ref: None,
             gmail: Vec::new(),
             toggle_task_description: None,

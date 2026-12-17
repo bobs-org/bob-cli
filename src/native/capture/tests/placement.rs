@@ -369,6 +369,7 @@ fn json_success_shape_is_stable() {
             consumed_links: Vec::new(),
             task_complete: None,
             took: None,
+            past_record: None,
             r#ref: None,
             gmail: Vec::new(),
             toggle_task_description: None,

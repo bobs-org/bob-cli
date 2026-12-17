@@ -3887,6 +3887,7 @@ pub(super) fn plan_dependency_only_item(
             consumed_links: Vec::new(),
             task_complete: None,
             took: None,
+            past_record: None,
             toggle_task_description: None,
             r#ref: None,
             gmail: Vec::new(),

@@ -131,6 +131,9 @@ fn remove_dry_run(value: &mut serde_json::Value) {
     match value {
         serde_json::Value::Object(object) => {
             object.remove("dry_run");
+            // Dry runs attach the additive `past_record` offer on
+            // whole-item `!` closes; commits omit it.
+            object.remove("past_record");
             for value in object.values_mut() {
                 remove_dry_run(value);
             }
