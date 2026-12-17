@@ -223,6 +223,41 @@ fn already_done_today_is_ledger_only() {
 }
 
 #[test]
+fn moved_child_notes_belong_to_the_new_recorded_block() {
+    let (_t, vault, day) = took_vault(
+        "bob-cli-took-child",
+        "- [ ] #task Read report ^read\n- [ ] #task Other ^other\n",
+        concat!(
+            "## Pomodoros\n",
+            "- [ ] () — READ\n",
+            "  - [[sase#^read]]\n",
+            "    - Keep this note\n",
+            "  - [[sase#^other]]\n",
+        ),
+    );
+    let value = run_json(&vault, &day, &["-T", "1"], &["!sase:read"]);
+    let recorded = value["pomodoro_blocks"]
+        .as_array()
+        .expect("blocks")
+        .iter()
+        .find(|block| block["time_range"] == "1450-1455")
+        .expect("new READ block");
+    assert_eq!(recorded["roles"], serde_json::json!(["recorded"]));
+    assert_eq!(recorded["created"], true);
+    assert_eq!(
+        pomodoro_body(&day_text(&day)),
+        concat!(
+            "## Pomodoros\n",
+            "- [x] (**1450-1455** [t:: 5m]) — READ\n",
+            "  - 🍅 ~~[[sase#^read]]~~\n",
+            "    - Keep this note\n",
+            "- [ ] () — READ\n",
+            "  - [[sase#^other]]\n",
+        ),
+    );
+}
+
+#[test]
 fn zero_consumes_the_placeholder() {
     let (_t, vault, day) = open_vault("bob-cli-took-zero");
     let value = run_json(&vault, &day, &["-T", "0"], &["!sase:fix-flaky"]);

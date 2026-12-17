@@ -2783,6 +2783,14 @@ fn apply_took_settlement(
         now,
         warnings,
     )?;
+    // Children of the selected link keep their bytes when they move. The
+    // line map alone cannot distinguish that from a rewritten headline.
+    if let Some(row) = &settlement.filed_row {
+        pomodoro_refs.push(PomodoroBlockRef::created(
+            super::pomodoro_blocks::PomodoroBlockRole::Recorded,
+            row.line.saturating_sub(1),
+        ));
+    }
     // Trimmed edges ride on the settlement for block tracking, mirroring
     // the `x=` stack path: the headline bytes changed, so pin `after` by
     // text search instead of the line map.
