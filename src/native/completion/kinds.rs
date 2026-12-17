@@ -804,6 +804,16 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "requests"],
+        arg: "line",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "requests"],
+        arg: "note",
+        kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["agents", "requests"],
         arg: "task",
         kind: Kind::FreeText,
     },
@@ -864,12 +874,22 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["agents", "update"],
+        arg: "progress",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
         arg: "project",
         kind: Kind::FreeText,
     },
     Entry {
         path: &["agents", "update"],
         arg: "reason",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "update"],
+        arg: "report-artifact",
         kind: Kind::FreeText,
     },
     Entry {

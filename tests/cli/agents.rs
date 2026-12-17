@@ -451,8 +451,10 @@ fn update_help_lists_options_alphabetically_with_short_aliases() {
         "observed-at",
         "origin",
         "outcome",
+        "progress",
         "project",
         "reason",
+        "report-artifact",
         "request",
         "run",
         "size",
@@ -617,7 +619,11 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
         .filter_map(|rest| rest.split(", --").nth(1))
         .map(|rest| rest.split_whitespace().next().unwrap_or(rest))
         .collect();
-    assert_eq!(flags, ["bob-dir", "format", "help", "task"], "{help}");
+    assert_eq!(
+        flags,
+        ["bob-dir", "format", "help", "line", "note", "task"],
+        "{help}"
+    );
     assert!(help.contains("#agent_research"), "{help}");
 }
 

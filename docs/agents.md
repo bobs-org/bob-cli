@@ -122,6 +122,8 @@ missing or unreadable dispatch key is unknown, never damage.
 | `visibility` | Who may see the note: `private` or `public` |
 | `next` | Stem of the generation that superseded this note |
 | `change_request` | UUID of the pending [redo](#redo) change request |
+| `progress` | One-line dispatch progress (at most 40 characters, inert) |
+| `report_artifact` | Host-attested artifact (at most 160 characters, inert) |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -181,8 +183,8 @@ frontmatter.
 ## Inert agent text {#inert-text}
 
 Agent-authored strings (summary, verify, evidence items, events, reasons,
-redo feedback, and identity strings) pass through the same inert boundary as
-Gmail sender text before they are written. A stray `#task` or other tag, a `[k:: v]` field, a
+progress, report artifacts, redo feedback, and identity strings) pass through
+the same inert boundary as Gmail sender text before they are written. A stray `#task` or other tag, a `[k:: v]` field, a
 `[[link]]`, a Templater `<% %>` opener, an HTML comment, `%%`, or a trailing
 `^id` renders as visible escaped text and never becomes a task, field, link,
 tag, or marker. Multi-line text collapses to one line, and a line-start
@@ -202,7 +204,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [writer-pinned](#writer-pin) ([refuse](#refuse)) |
-| `bob agents requests [-t LOCATOR]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
+| `bob agents requests [-t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
 
@@ -249,6 +251,8 @@ under the vault lock, with an atomic write, and never commits:
 | `-z SIZE`, `--size` | `size`: `xsmall`, `small`, `medium`, `large`, or `xlarge` |
 | `-V WORD`, `--visibility` | `visibility`: `private` or `public` |
 | `-n STEM`, `--next` | `next`, the stem of the generation that superseded this note; empty clears it |
+| `-P TEXT`, `--progress` | `progress`, one-line dispatch progress (at most 40 characters, inert); empty clears it |
+| `-T REF`, `--report-artifact` | `report_artifact`, host-attested artifact (at most 160 characters, inert); empty clears it |
 
 Without `-O dispatch` those options are usage errors (exit 2). Choosing
 `review` or `review_thin` stays the caller's call. `-o/--outcome`,
@@ -453,7 +457,12 @@ bullets, code spans, and near misses such as `#agents` do not count.
 
 `-t LOCATOR` reports exactly one task, tagged or not and in any lane:
 `note:block-id`, `[[note#^block-id]]`, or a stable key (`path#^block-id`,
-`path@hex8[~N]`).
+`path@hex8[~N]`). `-n PATH -l N` (`--note`, `--line`) reports the task on
+line `N` (1-based) of vault-relative Markdown note `PATH`, tagged or not and
+in any lane; the two flags require each other and conflict with `-t`. `PATH`
+is normalized cleanly (parent traversal, hidden, and out-of-vault paths
+refused); a missing note exits 2 (`task_not_found`), and an out-of-range or
+non-task line exits 2 (`not_a_task`). Neither form writes the vault.
 
 Each record carries:
 
@@ -596,7 +605,7 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
-| `bob agents requests -t` | `request`, `warnings[]` |
+| `bob agents requests -t` / `-n -l` | `request`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
 
@@ -612,7 +621,8 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`,
 `evidence`, and the sparse dispatch keys (`request`, `bead`, `reason`,
 `observed_at`, `host_outcome`, `host_commits`, `host_artifacts`, `size`,
-`visibility`, `next`, `change_request`), null when unset.
+`visibility`, `next`, `change_request`, `progress`, `report_artifact`), null
+when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,
@@ -661,17 +671,17 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `redo_pending` | 2 | `redo` with different feedback while a change request is pending, without `--replace` |
 | `mail_close_confirmation_required` | 2 | `accept` named a Gmail-bound task |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
-| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
+| `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
 | `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
 | `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
 | `stale_note` | 1 | The task note changed while `bind`, `anchor`, or `refuse` was planning |
 | `fault_injected` | 1 | A debug-build [fault point](#anchor) stopped the write |
-| `invalid_locator` | 2 | `-t` is not a task locator |
-| `task_not_found` | 2 | No live note or task matches `-t` |
+| `invalid_locator` | 2 | `-t` is not a task locator, or `-n` is not a clean vault-relative note path |
+| `task_not_found` | 2 | No live note or task matches `-t`, or no note matches `-n` |
 | `ambiguous_note` / `ambiguous_task` | 2 | `-t` names more than one note, or a duplicated block ID |
-| `not_a_task` | 2 | The block ID is on a line that is not a task |
+| `not_a_task` | 2 | The block ID is on a line that is not a task, or `-l` names an out-of-range or non-task line |
 | `vault_missing` | 2 | The vault directory does not exist |
 | `io_error` | 1 | Read or write failure |
 | `lock_busy` | 1 | The vault lock stayed held |

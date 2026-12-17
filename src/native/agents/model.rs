@@ -49,6 +49,8 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "visibility",
     "next",
     "change_request",
+    "progress",
+    "report_artifact",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -65,6 +67,8 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "visibility",
     "next",
     "change_request",
+    "progress",
+    "report_artifact",
 ];
 
 /// Lifecycle state of one agent run.
@@ -402,6 +406,10 @@ pub(crate) struct AgentFacts {
     pub(crate) next: Option<String>,
     /// UUID of the pending change request written by `bob agents redo`.
     pub(crate) change_request: Option<String>,
+    /// Inert one-line dispatch progress (e.g. `Epic · 2/5`).
+    pub(crate) progress: Option<String>,
+    /// Inert one-line host-attested artifact (e.g. `file:explicit:<id>`).
+    pub(crate) report_artifact: Option<String>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -453,6 +461,8 @@ impl AgentFacts {
             "visibility" => text(&self.visibility),
             "next" => text(&self.next),
             "change_request" => text(&self.change_request),
+            "progress" => text(&self.progress),
+            "report_artifact" => text(&self.report_artifact),
             _ => return None,
         })
     }

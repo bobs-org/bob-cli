@@ -45,6 +45,12 @@ pub(crate) const COMMAND_UPDATE: &str = "bob agents update";
 /// The longest `--reason`, in characters.
 pub(crate) const REASON_MAX_CHARS: usize = 60;
 
+/// The longest `--progress`, in characters.
+pub(crate) const PROGRESS_MAX_CHARS: usize = 40;
+
+/// The longest `--report-artifact`, in characters.
+pub(crate) const REPORT_ARTIFACT_MAX_CHARS: usize = 160;
+
 pub(super) const ENVIRONMENT_HELP: &str = "Environment:\n  \
      BOB_DIR          Bob vault root when --bob-dir is omitted\n  \
      BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)\n  \
@@ -135,8 +141,8 @@ pub(crate) fn update_command() -> ClapCommand {
              dispatch states claimed, queued, held, needs_you, and \
              dropped, a --reason, --observed-at, the host-attested \
              --host-outcome, --host-commits, and --host-artifacts, and \
-             the sparse --size, --visibility, and --next keys. See \
-             docs/agents.md.",
+             the sparse --size, --visibility, --next, --progress, and \
+             --report-artifact keys. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -269,6 +275,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help("The agent's verdict: done, partial, or declined"),
         )
         .arg(
+            dispatch_arg("progress")
+                .short('P')
+                .value_name("TEXT")
+                .help(
+                    "One-line dispatch progress (at most 40 characters); \
+                     empty clears it",
+                ),
+        )
+        .arg(
             Arg::new("project")
                 .long("project")
                 .short('p')
@@ -282,6 +297,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help(
                     "Why the run is held, failed, or declined (at most 60 \
                      characters); empty clears it",
+                ),
+        )
+        .arg(
+            dispatch_arg("report-artifact")
+                .short('T')
+                .value_name("REF")
+                .help(
+                    "Host-attested artifact (at most 160 characters); empty \
+                     clears it",
                 ),
         )
         .arg(
@@ -606,6 +630,8 @@ fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "visibility": facts.visibility,
         "next": facts.next,
         "change_request": change_request_json(note),
+        "progress": facts.progress,
+        "report_artifact": facts.report_artifact,
     })
 }
 
@@ -754,6 +780,8 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "visibility": facts.visibility,
         "next": facts.next,
         "change_request": change_request_json(note),
+        "progress": facts.progress,
+        "report_artifact": facts.report_artifact,
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
         "no_evidence": no_evidence,
@@ -811,6 +839,8 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("size", facts.size.clone()),
         ("visibility", facts.visibility.clone()),
         ("next", facts.next.clone()),
+        ("progress", facts.progress.clone()),
+        ("report_artifact", facts.report_artifact.clone()),
         (
             "changes",
             note.change_request
@@ -1009,6 +1039,31 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
             ),
         ));
     }
+    let progress = text("progress");
+    if let Some(progress) = &progress
+        && progress.trim().chars().count() > PROGRESS_MAX_CHARS
+    {
+        return Err(AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--progress is {} characters; keep it to {PROGRESS_MAX_CHARS}",
+                progress.trim().chars().count()
+            ),
+        ));
+    }
+    let report_artifact = text("report-artifact");
+    if let Some(report_artifact) = &report_artifact
+        && report_artifact.trim().chars().count() > REPORT_ARTIFACT_MAX_CHARS
+    {
+        return Err(AgentsError::refused(
+            "invalid_value",
+            format!(
+                "--report-artifact is {} characters; keep it to \
+                 {REPORT_ARTIFACT_MAX_CHARS}",
+                report_artifact.trim().chars().count()
+            ),
+        ));
+    }
     Ok(UpdateRequest {
         run,
         dispatch: matches.contains_id("origin"),
@@ -1026,6 +1081,8 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
             AgentVisibility::parse(&word).expect("clap-validated visibility")
         }),
         next: text("next"),
+        progress,
+        report_artifact,
         facts: RunFacts {
             host: text("host"),
             model: text("model"),

@@ -460,7 +460,7 @@ See docs/agents.md.
 List live tasks tagged #agent, #agent_plan, or #agent_research
 
 ```text title="bob agents requests --help"
-List every live task whose own line carries a reserved request tag (#agent, #agent_plan, #agent_research) as one record: a stable locator, a digest of the task block, the lane, the request mode, the residence note and its parent chain, a quoted snapshot (title, requirements, notes, images), flags (gmail, recurring, prj_line), and the agent links already on the line. Ready, Next, and In Progress tasks are eligible; Blocked tasks are listed with their reason but are not eligible; Done and Cancelled tasks are never listed. --task reports exactly one task, tagged or not. The command is read-only and knows nothing about SASE: routing a request to a project is the bridge's job. See docs/agents.md.
+List every live task whose own line carries a reserved request tag (#agent, #agent_plan, #agent_research) as one record: a stable locator, a digest of the task block, the lane, the request mode, the residence note and its parent chain, a quoted snapshot (title, requirements, notes, images), flags (gmail, recurring, prj_line), and the agent links already on the line. Ready, Next, and In Progress tasks are eligible; Blocked tasks are listed with their reason but are not eligible; Done and Cancelled tasks are never listed. --task reports exactly one task, tagged or not; --note with --line reports the task on one note line, tagged or not. The command is read-only and knows nothing about SASE: routing a request to a project is the bridge's job. See docs/agents.md.
 
 Usage: bob agents requests [OPTIONS]
 
@@ -477,6 +477,12 @@ Options:
   -h, --help
           Show help
 
+  -l, --line <N>
+          1-based line of the task in --note
+
+  -n, --note <PATH>
+          Vault-relative Markdown note holding the task
+
   -t, --task <LOCATOR>
           Report this one task, tagged or not
 
@@ -485,9 +491,11 @@ Examples:
   bob agents requests -f json
   bob agents requests -t bob:gkeep-images -f json
   bob agents requests -t 'work.md@1a2b3c4d'
+  bob agents requests -n work.md -l 12 -f json
 
 Locators (-t):
   note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]
+  --note PATH with --line N names the task on line N of PATH
 
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
@@ -497,7 +505,7 @@ Environment:
 Exit codes:
   0  listed (possibly empty), or the task was found
   1  vault I/O failure
-  2  usage or configuration error, or a bad, missing, or ambiguous --task locator
+  2  usage or configuration error, or a bad, missing, or ambiguous --task or --note/--line locator
 
 See docs/agents.md.
 ```
@@ -549,7 +557,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, and --next keys. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, and --report-artifact keys. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -614,11 +622,17 @@ Options:
 
           [possible values: done, partial, declined]
 
+  -P, --progress <TEXT>
+          One-line dispatch progress (at most 40 characters); empty clears it
+
   -p, --project <PROJECT>
           Project the run actually ran in; empty clears it
 
   -R, --reason <TEXT>
           Why the run is held, failed, or declined (at most 60 characters); empty clears it
+
+  -T, --report-artifact <REF>
+          Host-attested artifact (at most 160 characters); empty clears it
 
   -q, --request <ID>
           Dispatch request this update reports for

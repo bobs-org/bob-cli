@@ -664,6 +664,118 @@ pub(crate) fn request_for_task(
     Ok((record, vault.warnings))
 }
 
+/// Normalize a `--note` path to a clean vault-relative Markdown path.
+///
+/// Rejects an empty, absolute, or NUL-bearing path, any `.`, `..`, or empty
+/// segment (parent traversal), and any hidden segment, with
+/// `invalid_locator`. Appends `.md` when the path does not name one.
+fn normalize_note_arg(raw: &str) -> Result<String, RequestError> {
+    let invalid = |detail: String| {
+        RequestError::refused(
+            "invalid_locator",
+            format!("`{raw}` is not a vault-relative note path: {detail}"),
+        )
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(invalid("the path is empty".to_owned()));
+    }
+    if trimmed.contains('\0') {
+        return Err(invalid("the path contains a NUL byte".to_owned()));
+    }
+    if trimmed.contains('#') {
+        return Err(invalid(
+            "the path must not carry a `#` fragment".to_owned(),
+        ));
+    }
+    let mut path = trimmed.replace('\\', "/");
+    while let Some(stripped) = path.strip_prefix("./") {
+        path = stripped.to_owned();
+    }
+    if path.is_empty() {
+        return Err(invalid("the path is empty".to_owned()));
+    }
+    if path.starts_with('/') {
+        return Err(invalid("the path is not vault-relative".to_owned()));
+    }
+    for segment in path.split('/') {
+        if segment.is_empty() || segment == "." || segment == ".." {
+            return Err(invalid(
+                "the path must be clean (no `.`, `..`, or `//`)".to_owned(),
+            ));
+        }
+        if segment.starts_with('.') {
+            return Err(invalid(
+                "the path must not name a hidden file or folder".to_owned(),
+            ));
+        }
+    }
+    if !path.ends_with(".md") {
+        path.push_str(".md");
+    }
+    Ok(path)
+}
+
+/// The record for the task on line `line` (1-based) of `note`, tagged or not.
+pub(crate) fn request_for_note_line(
+    root: &Path,
+    agents_folder: &str,
+    note_raw: &str,
+    line: usize,
+) -> Result<(Request, Vec<String>), RequestError> {
+    let normalized = normalize_note_arg(note_raw)?;
+    let settings = note_tasks::read_settings(root);
+    let paths = live_notes(root)?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let relative = PathBuf::from(&normalized);
+    let contents = match fs::read_to_string(root.join(&relative)) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Err(RequestError::refused(
+                "task_not_found",
+                format!("no live note matches `{normalized}`"),
+            ));
+        }
+        Err(error) => {
+            return Err(RequestError::io(format!(
+                "read {normalized}: {error}"
+            )));
+        }
+    };
+    // Refuse a note that resolves outside the vault (symlink escape).
+    if let (Ok(root_canon), Ok(target_canon)) =
+        (root.canonicalize(), root.join(&relative).canonicalize())
+        && !target_canon.starts_with(&root_canon)
+    {
+        return Err(RequestError::refused(
+            "invalid_locator",
+            format!("`{note_raw}` resolves outside the vault"),
+        ));
+    }
+    let note = NoteView::new(&contents, &settings);
+    let task = match line
+        .checked_sub(1)
+        .and_then(|index| note.scan.task_at(index))
+    {
+        Some(task) => task,
+        None => {
+            return Err(RequestError::refused(
+                "not_a_task",
+                format!("line {line} in {normalized} is not a task"),
+            ));
+        }
+    };
+    if task_lane(task) == Lane::Blocked
+        && !blocked_inputs(note.line(task.line_index), task)
+            .0
+            .is_empty()
+    {
+        vault.load_facts(&paths);
+    }
+    let record = vault.record(&relative, &note, task);
+    Ok((record, vault.warnings))
+}
+
 /// One task resolved from a `--task` locator for a writer.
 #[derive(Debug, Clone)]
 pub(crate) struct ResolvedTask {

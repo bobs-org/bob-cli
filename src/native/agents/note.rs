@@ -217,6 +217,8 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             visibility: None,
             next: None,
             change_request: None,
+            progress: None,
+            report_artifact: None,
         },
         evidence: Evidence::Unreported,
         change_request: None,
@@ -409,6 +411,8 @@ fn facts_from(
         visibility: text("visibility"),
         next: text("next"),
         change_request: text("change_request"),
+        progress: text("progress"),
+        report_artifact: text("report_artifact"),
     })
 }
 
@@ -559,6 +563,10 @@ pub(crate) struct UpdateRequest {
     pub(crate) visibility: Option<AgentVisibility>,
     /// Empty clears the sparse `next` key.
     pub(crate) next: Option<String>,
+    /// Empty clears the sparse `progress` key.
+    pub(crate) progress: Option<String>,
+    /// Empty clears the sparse `report_artifact` key.
+    pub(crate) report_artifact: Option<String>,
 }
 
 /// Run facts an update corrects toward what the host saw. Strings are raw;
@@ -718,6 +726,12 @@ pub(crate) fn apply_update(
         }
         if let Some(next) = &request.next {
             note.facts.next = inert_optional(Some(next));
+        }
+        if let Some(progress) = &request.progress {
+            note.facts.progress = inert_optional(Some(progress));
+        }
+        if let Some(report_artifact) = &request.report_artifact {
+            note.facts.report_artifact = inert_optional(Some(report_artifact));
         }
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;

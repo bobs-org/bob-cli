@@ -16,8 +16,8 @@ use super::{
     },
     model::SCHEMA_VERSION,
     requests::{
-        request_for_task, scan_requests, ChainEntry, Request, RequestError,
-        RequestScan,
+        request_for_note_line, request_for_task, scan_requests, ChainEntry,
+        Request, RequestError, RequestScan,
     },
     store::AgentsError,
 };
@@ -43,24 +43,27 @@ pub(crate) fn requests_command() -> ClapCommand {
              the line. Ready, Next, and In Progress tasks are eligible; \
              Blocked tasks are listed with their reason but are not \
              eligible; Done and Cancelled tasks are never listed. --task \
-             reports exactly one task, tagged or not. The command is \
-             read-only and knows nothing about SASE: routing a request to a \
-             project is the bridge's job. See docs/agents.md.",
+             reports exactly one task, tagged or not; --note with --line \
+             reports the task on one note line, tagged or not. The command \
+             is read-only and knows nothing about SASE: routing a request \
+             to a project is the bridge's job. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob agents requests\n  \
              bob agents requests -f json\n  \
              bob agents requests -t bob:gkeep-images -f json\n  \
-             bob agents requests -t 'work.md@1a2b3c4d'\n\n\
+             bob agents requests -t 'work.md@1a2b3c4d'\n  \
+             bob agents requests -n work.md -l 12 -f json\n\n\
              Locators (-t):\n  \
-             note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]\n\n\
+             note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]\n  \
+             --note PATH with --line N names the task on line N of PATH\n\n\
              {ENVIRONMENT_HELP}\n\n\
              Exit codes:\n  \
              0  listed (possibly empty), or the task was found\n  \
              1  vault I/O failure\n  \
              2  usage or configuration error, or a bad, missing, or \
-             ambiguous --task locator\n\n\
+             ambiguous --task or --note/--line locator\n\n\
              See docs/agents.md."
         ))
         .disable_help_flag(true)
@@ -68,10 +71,31 @@ pub(crate) fn requests_command() -> ClapCommand {
         .arg(format_arg())
         .arg(help_arg())
         .arg(
+            Arg::new("line")
+                .long("line")
+                .short('l')
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .requires("note")
+                .conflicts_with("task")
+                .help("1-based line of the task in --note"),
+        )
+        .arg(
+            Arg::new("note")
+                .long("note")
+                .short('n')
+                .value_name("PATH")
+                .requires("line")
+                .conflicts_with("task")
+                .help("Vault-relative Markdown note holding the task"),
+        )
+        .arg(
             Arg::new("task")
                 .long("task")
                 .short('t')
                 .value_name("LOCATOR")
+                .conflicts_with("note")
+                .conflicts_with("line")
                 .help("Report this one task, tagged or not"),
         )
 }
@@ -113,6 +137,41 @@ fn execute(matches: &ArgMatches) -> i32 {
                     );
                 }
             };
+        if format == OutputFormat::Json {
+            println!(
+                "{}",
+                json!({
+                    "ok": true,
+                    "schema_version": SCHEMA_VERSION,
+                    "request": request,
+                    "warnings": warnings,
+                })
+            );
+        } else {
+            print!("{}", detail_text(&request, &warnings, &Styler::detect()));
+        }
+        return 0;
+    }
+    if let (Some(note), Some(line)) = (
+        matches.get_one::<String>("note"),
+        matches.get_one::<usize>("line"),
+    ) {
+        let (request, warnings) = match request_for_note_line(
+            &vault.root,
+            &vault.folder,
+            note,
+            *line,
+        ) {
+            Ok(found) => found,
+            Err(error) => {
+                return report_error(
+                    COMMAND_REQUESTS,
+                    format,
+                    None,
+                    &agents_error(error),
+                );
+            }
+        };
         if format == OutputFormat::Json {
             println!(
                 "{}",
