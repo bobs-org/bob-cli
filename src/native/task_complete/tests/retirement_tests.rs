@@ -513,12 +513,14 @@ fn took_fresh_row_never_dedupes_against_prior_record() {
         retirement.took_block.as_deref(),
         Some("  - 🍅 ~~[[sase#^done]]~~\n")
     );
-    // Prior record stays in the ledger; the fresh copy lives in
-    // `took_block` after the source is removed exactly once.
+    // Prior record stays in the ledger; the fresh source leaves the ledger
+    // in the returned `took_block` (removed exactly once), so only the
+    // prior record still names the task. Other completed identity still
+    // falls back.
     assert_eq!(
         retirement.text.matches("sase#^done").count(),
         1,
-        "prior record stays in the ledger: {}",
+        "prior record stays while fresh source leaves the ledger: {}",
         retirement.text
     );
     assert!(retirement.text.contains("🍅 ~~[[sase#^done]]~~\n"));
