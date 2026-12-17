@@ -4009,7 +4009,7 @@ parent verdict contract verbatim:
 | Tickler suffix (every recovered dependent stamped) | `· back tomorrow as a tickler` / `· back tomorrow as ticklers` |
 | Scope suffix | `· its {N} open subtask stays open` / `· its {N} open subtasks stay open`; Done on `^prj`: `· its {N} open tasks stay open`; Cancel on `^prj`: `· takes its {N} open task(s) with it` or `· takes its {N} open task(s) and {M} sub-project(s) with it` |
 | `why` (new) | `“{S}” is new in this capture — drop it from the draft instead` |
-| `why` (recurring) | `“{S}” repeats — close it in Obsidian so Tasks writes the next one` |
+| `why` (recurring) | `“{S}” repeats — close it with `!` so Bob writes the next occurrence` |
 | `why` (status) | `“{S}” is {Status} — only open tasks close here` |
 | `why` (old nav; Obsidian only) | `Update Bob Navigation Hotkeys to close tasks from this card` |
 | `why` (muted) | `“{S}” is muted — only selectable offers close here` |

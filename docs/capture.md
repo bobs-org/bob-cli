@@ -4148,8 +4148,10 @@ Task Link retirement, dependent recovery, and successor offers share
 one all-or-nothing batch, so a refusal writes nothing. This is
 exactly what `!note:id` runs against the same staged snapshot.
 `~~` finishes the picked task; `~` on the task the item creates is
-refused (`relation_completes_new_task`, with a `~~` hint), as are
-recurring sources (`relation_completes_recurring_task`) and an item
+refused (`relation_completes_new_task`, with a `~~` hint).
+Recurring sources close through the recurrence planner instead of
+refusing, like `!`. Undated and unparseable recurring sources refuse
+with `recurring_undated` / `recurring_invalid_rule`. An item
 that also changes the source through `=` / `:` / `&` / `*` / `!`
 (`relation_complete_conflicts_with_item_action`). A source that one
 item or batch would both cancel and complete is refused
@@ -4339,9 +4341,12 @@ engine, in this order and all against the staged batch snapshot:
    Progress `[/]` complete. An already-Done task is an idempotent no-op
    (`action: "already_done"`, nothing written). Canceled and unknown
    statuses fail with an actionable error.
-3. **Refuse recurring tasks.** A line with `[repeat:: …]`, `(repeat:: …)`,
-   or `🔁` fails: complete recurring tasks in Obsidian so Tasks writes the
-   next occurrence.
+3. **Recurring roots go through the planner.** A line with
+   `[repeat:: …]`, `(repeat:: …)`, or `🔁` closes via the recurrence
+   planner (Done): the recipe moves to the next occurrence, the record
+   stays, and the chain links per `recur.auto_link`. The JSON gains an
+   additive `recurrence` object. Unparseable and undated rules refuse
+   with `recurring_invalid_rule` / `recurring_undated`, naming the rule.
 4. **Close the tree** exactly as `x!N` writes it: the root gets `x` plus
    `[completion:: YYYY-MM-DD]` beside the draft's `[closed_at::]` minute
    (only when the line carries the global-filter tag), and embedded
@@ -4531,7 +4536,7 @@ exit 2 and I/O-class errors exit 1:
 | No such note | 2 | `no such note: nosuchnote` |
 | Canceled task | 1 | `` `^cx` in sase.md is Canceled; reopen it before completing it `` |
 | Unknown status | 1 | `` `^wx` in sase.md has status `[>]`; only Ready, Blocked, Next, and In Progress tasks can be completed `` |
-| Recurring task | 1 | `` `^water` in sase.md repeats; complete recurring tasks in Obsidian so Tasks writes the next occurrence `` |
+| Recurring task with an unparseable or undated rule | 1 | `recurring task cannot complete: unsupported recurrence rule: '...'` / `recurring task cannot complete: recurring task has no due, scheduled, or start date for rule '...'` (`recurring_invalid_rule` / `recurring_undated`) |
 | Missing ID (with a close-match suggestion when one is close) | 1 | `no task with block ID ^missing in sase.md (run 'bob capture-tasks -r sase.md' to list task block IDs)` |
 | Duplicate ID | 1 | `block ID ^dup appears 2 times in sase.md; make it unique before capturing` |
 | Non-task line | 1 | `^nt1 in sase.md is not a task (line 6: plain line ^nt1)` |

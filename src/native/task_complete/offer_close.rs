@@ -178,7 +178,9 @@ pub(crate) fn why_new_task(task_text: &str) -> String {
 }
 
 pub(crate) fn why_recurring(task_text: &str) -> String {
-    format!("“{task_text}” repeats — close it in Obsidian so Tasks writes the next one")
+    format!(
+        "“{task_text}” repeats — close it with `!` so Bob writes the next occurrence"
+    )
 }
 
 pub(crate) fn why_status(task_text: &str, status_name: &str) -> String {

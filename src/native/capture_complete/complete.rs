@@ -51,7 +51,9 @@ pub(super) fn plan_relation_complete(
         direction,
         editor_item,
     );
-    let (verdict_name, mut message) = match verdict {
+    // Recurring sources close through the recurrence planner: the
+    // cue stays enabled and names Bob's spawn instead of refusing.
+    let (verdict_name, mut message, completes) = match verdict {
         CompleteSourceVerdict::Completes {
             previous_status,
             project,
@@ -68,7 +70,7 @@ pub(super) fn plan_relation_complete(
                     if open == 1 { "" } else { "s" }
                 ));
             }
-            ("completes", message)
+            ("completes", message, true)
         }
         CompleteSourceVerdict::AlreadyClosed { .. } => {
             let message = match source.status_symbol {
@@ -76,14 +78,15 @@ pub(super) fn plan_relation_complete(
                 '-' => "Stays Cancelled · link only".to_string(),
                 _ => format!("Stays {} · link only", source.status_name),
             };
-            ("already_closed", message)
+            ("already_closed", message, false)
         }
         CompleteSourceVerdict::Recurring => (
-            "recurring",
+            "completes",
             format!(
-                "“{}” repeats — complete it in Obsidian so Tasks writes the next one",
-                source.text
+                "✓ Completes “{}” · {} → Done · Bob writes the next occurrence",
+                source.text, source.status_name
             ),
+            true,
         ),
         CompleteSourceVerdict::NewTask => (
             "new_task",
@@ -92,11 +95,12 @@ pub(super) fn plan_relation_complete(
                 source.text,
                 target_text.as_deref().unwrap_or("the other task")
             ),
+            false,
         ),
     };
     let dependents_estimate = dependents_estimate::apply_estimate(
         &mut message,
-        matches!(verdict, CompleteSourceVerdict::Completes { .. })
+        completes
             && dependents_estimate::typed_label_moves(
                 query,
                 policy,
@@ -113,11 +117,8 @@ pub(super) fn plan_relation_complete(
         target_text.as_deref(),
     );
     let hint = inverse_hint(query, target_text.as_deref(), policy);
-    let row_disable = matches!(
-        verdict,
-        CompleteSourceVerdict::Recurring | CompleteSourceVerdict::NewTask
-    )
-    .then_some(message.clone());
+    let row_disable = matches!(verdict, CompleteSourceVerdict::NewTask)
+        .then_some(message.clone());
     Some(CompletePlan {
         response: RelationComplete {
             source: RelationCompleteSource {

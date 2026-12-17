@@ -230,7 +230,7 @@ fn plan_source_cancel(
         Err(TaskCancelError::Refused(CancelSourceVerdict::Recurring)) => {
             return Err(CaptureError::usage_code(
                 format!(
-                    "“{}” repeats — cancel it with Obsidian Tasks first",
+                    "“{}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
                     first_source.text,
                 ),
                 "relation_cancels_recurring_task",

@@ -222,7 +222,7 @@ fn refused_message(
             "{head}: “{text}” is new in this capture — drop it from the draft instead"
         ),
         "recurring" => format!(
-            "{head}: “{text}” repeats — close it in Obsidian so Tasks writes the next one"
+            "{head}: “{text}” repeats — close it with `!` so Bob writes the next occurrence"
         ),
         "status" => format!(
             "{head}: “{text}” is {status_name} — only open tasks close here"

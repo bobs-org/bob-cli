@@ -168,3 +168,33 @@ reversal finds none.
 `tests/fixtures/task_recur/spawn_vectors.json` pins Done, Skip, and Stop.
 `tests/fixtures/task_recur/lifecycle_vectors.json` pins the reversal.
 bob-plugins copies both files.
+
+## Surfaces
+
+Every managed close of a recurring task goes through the planner:
+
+- `!` (`bob capture -d` whole-item completion) routes a recurring root
+  through `plan_recurring_close(Done)` inside the staged batch, then runs
+  successors, retirement, offer-close, and settle exactly once. The JSON
+  gains an additive `recurrence` object with the spawn line, next dates,
+  chain target, minted IDs, and moved counts. Unparseable and undated
+  rules refuse with `recurring_invalid_rule` / `recurring_undated`,
+  naming the rule.
+- The `!` picker lists recurring rows as enabled; the `recurring` flag
+  stays for display. There is no sink-last sort and no disabled reason.
+- Pomodoro `x` / `=x` routes a recurring linked root through the planner.
+  A recurring descendant reached by a tree close stays open with reason
+  `recurring` under both root policies — a chore embedded under other
+  work never closes implicitly.
+- Relation complete labels on a recurring target close through the
+  planner (Done). Relation cancel labels keep refusing, naming Skip or
+  Stop on the Task Card, because a label cannot say which one. Relation
+  merge labels keep refusing a recurring source.
+- Merging into a recurring task refuses with `merge_target_recurring`:
+  merge into its Notes drawer instead, so the source does not recur
+  forever. Drawer and section targets on a recurring task stay allowed.
+- No message says Tasks writes the next occurrence. Closes that Bob now
+  owns name Bob's spawn; refusals that stay refused name `!` or the Task
+  Card Skip/Stop gesture.
+- Mac Capture inherits all of this through bob's JSON with no Swift
+  change and no protocol capability change.

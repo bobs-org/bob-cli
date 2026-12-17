@@ -125,7 +125,7 @@
           "key": "Tasks.md#^weekly",
           "line": "- [ ] #task Weekly review [repeat:: weekly] ^weekly",
           "expected_refusal": "recurring",
-          "expected_why": "“Weekly review” repeats — close it in Obsidian so Tasks writes the next one"
+          "expected_why": "“Weekly review” repeats — close it with `!` so Bob writes the next occurrence"
         },
         {
           "name": "muted",

@@ -210,7 +210,7 @@ bob ready
 NEXT → RECURRING → TICKLER → ROTTEN → POST order. These are review groups,
 separate from task statuses. A visible recurring occurrence joins RECURRING
 when the earliest of its `scheduled`, `due`, and `start` dates arrives;
-complete it in Obsidian so Tasks writes the next occurrence. Recurring tasks
+close it with `!` so Bob writes the next occurrence. Recurring tasks
 never receive a freshness confirmation date (`[fresh:: YYYY-MM-DD]`, a
 "stamp"). An ordinary Ready task with a stamp is a TICKLER when a later
 scheduled date arrives, or its recorded `[unblocked::]` date is on or after

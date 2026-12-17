@@ -244,13 +244,88 @@ fn plan_source_complete(
             ),
             "relation_completes_new_task",
         )),
-        CompleteSourceVerdict::Recurring => Err(CaptureError::usage_code(
-            format!(
-                "“{}” repeats — complete it in Obsidian so Tasks writes the next one",
-                first_source.text,
-            ),
-            "relation_completes_recurring_task",
-        )),
+        // Recurring targets close through the recurrence planner (Done)
+        // inside `complete_existing_task`: the recipe travels, the record
+        // stays, and the chain links per `recur.auto_link`.
+        CompleteSourceVerdict::Recurring => {
+            let block_id = source_block_id.clone().ok_or_else(|| {
+                CaptureError::io(
+                    "relation complete invariant failed: completable source has no block id",
+                )
+            })?;
+            ctx.record_close_intent(
+                registry.0,
+                registry.1,
+                CloseEffect::Complete,
+            );
+            let raw = parsed.relations[group[0].typed_index].raw.clone();
+            let note = note_token(&first_source.path);
+            let outcome = complete_existing_task(
+                request, &raw, note, &block_id, ctx.today, now, planner, ctx,
+                warnings,
+            )?;
+            for edge in group {
+                updates[edge.update_index].complete_effect =
+                    Some(RelationCompleteEffect::Completed);
+            }
+            let final_staged = current_note_text(planner, &source_absolute)?;
+            let final_line = locate_final_line(
+                &final_staged,
+                ctx,
+                &display,
+                Some(&block_id),
+                first_source.line,
+            );
+            let previous_status = outcome.previous_status_symbol;
+            let previous_status_name =
+                status_name_for(bob_dir, previous_status);
+            let struck = outcome
+                .summary
+                .ledger
+                .as_ref()
+                .map(|ledger| ledger.struck)
+                .unwrap_or(0);
+            let message = complete_message(
+                request.dry_run,
+                &description,
+                &previous_status_name,
+                struck,
+                &outcome.summary.unblocked,
+                None,
+            );
+            let tracking = CompleteTracking {
+                pomodoro_refs: outcome.pomodoro_refs.clone(),
+                task_block_refs: outcome.task_block_refs.clone(),
+                day_file: outcome.top_day_file.clone(),
+                req_owners: outcome.req_owners.clone(),
+            };
+            Ok(Some(PlannedSourceComplete {
+                row: RelationCompleteJson {
+                    effect: RelationCompleteEffect::Completed,
+                    source: RelationCompleteSourceJson {
+                        path: display,
+                        line: final_line,
+                        block_id: block_id.clone(),
+                        text: description,
+                    },
+                    target: RelationCompleteTargetJson {
+                        path: target.path.clone(),
+                        block_id: target.block_id.clone(),
+                        text: target.text.clone(),
+                    },
+                    labels,
+                    action,
+                    previous_status,
+                    previous_status_name,
+                    project_open_tasks: None,
+                    task_complete: outcome.summary,
+                    message,
+                    dependents: None,
+                },
+                effect: RelationCompleteEffect::Completed,
+                task_complete_refs: tracking,
+            }))
+        }
         CompleteSourceVerdict::AlreadyClosed { status } => {
             for edge in group {
                 updates[edge.update_index].complete_effect =
@@ -312,14 +387,7 @@ fn plan_source_complete(
             let raw = parsed.relations[group[0].typed_index].raw.clone();
             let note = note_token(&first_source.path);
             let outcome = complete_existing_task(
-                request,
-                &raw,
-                note,
-                &block_id,
-                ctx.today,
-                now,
-                planner,
-                ctx,
+                request, &raw, note, &block_id, ctx.today, now, planner, ctx,
                 warnings,
             )?;
             for edge in group {
@@ -406,6 +474,7 @@ fn empty_complete_summary() -> TaskCompleteSummaryJson {
         text: String::new(),
         subtasks: Vec::new(),
         subtasks_left_open: Vec::new(),
+        recurrence: None,
         ledger: None,
         unblocked: Vec::new(),
         keep_moving: Vec::new(),

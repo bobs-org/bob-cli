@@ -63,6 +63,42 @@ fn nested_embeds_close_with_blocked_and_recurring_left_open() {
 }
 
 #[test]
+fn close_link_leaves_a_recurring_descendant_open() {
+    // C2: a recurring descendant reached by a tree close stays open with
+    // reason `recurring` under both policies.
+    let mut vault = MemoryVault::new();
+    vault.insert(
+        "sase.md",
+        concat!(
+            "- [ ] #task Ready root ^root\n",
+            "  - ![[sase#^water]]\n",
+            "- [/] #task Water plants [repeat:: every week] ^water\n",
+        ),
+    );
+    let root = vault.absolute("sase.md");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::CloseLink,
+    )
+    .expect("tree closes");
+    assert!(outcome.root.is_some(), "CloseLink closes the Ready root");
+    assert!(outcome.closed_subtasks.is_empty());
+    let left: BTreeMap<&str, &LeftOpenTask> = outcome
+        .left_open
+        .iter()
+        .map(|task| (task.block_id.as_str(), task))
+        .collect();
+    assert_eq!(left["water"].reason, LeftOpenReason::Recurring);
+    let updated = outcome.changed_files.get(&root).expect("sase.md changed");
+    assert!(updated
+        .contains("- [/] #task Water plants [repeat:: every week] ^water"));
+}
+
+#[test]
 fn explicit_completes_blocked_root_while_close_link_refuses_it() {
     let mut vault = MemoryVault::new();
     vault.insert("sase.md", "- [?] #task Blocked root ^blocked\n");

@@ -167,7 +167,8 @@ fn complete_bare_bang_lists_today_first_with_picker() {
     assert_eq!(json["query"], "");
     // Today rows first: running in ledger order, then worked, then
     // open by note path and line (byte order puts the quoted
-    // `Shopping List.md` first), hidden and recurring sunk last.
+    // `Shopping List.md` first); hidden sunk last. Recurring rows sort
+    // with visible rows now that `!` closes them through the planner.
     assert_eq!(
         replacements(&json),
         vec![
@@ -177,9 +178,9 @@ fn complete_bare_bang_lists_today_first_with_picker() {
             "!\"Shopping List\":eggs",
             "",
             "",
+            "!sase:water",
             "!sase:bill",
             "!sase:blog",
-            "",
         ],
         "today-first order with quoted locators and ID-less tails"
     );
@@ -345,11 +346,8 @@ fn complete_id_less_and_recurring_rows_carry_guards() {
         .find(|candidate| candidate["block_id"] == "water")
         .expect("recurring row lists");
     assert_eq!(recurring["recurring"], true);
-    assert_eq!(
-        recurring["disabled_reason"],
-        "Recurring — complete it in Obsidian so Tasks writes the next occurrence"
-    );
-    assert_eq!(recurring["replacement"], "");
+    assert!(recurring["disabled_reason"].is_null(), "{recurring}");
+    assert_ne!(recurring["replacement"], "");
 }
 
 #[test]
@@ -518,7 +516,7 @@ fn shell_completion_serves_identified_enabled_bang_rows() {
         "shell serves identified rows only: {out}"
     );
     assert!(
-        !out.contains("Water plants"),
-        "shell serves enabled rows only: {out}"
+        out.contains("Water plants"),
+        "shell serves recurring rows now that `!` closes them: {out}"
     );
 }

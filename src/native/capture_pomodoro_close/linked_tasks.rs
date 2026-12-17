@@ -682,7 +682,9 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
     /// engine and replay its visit log to rebuild this plan's task rows.
     /// The depth cap, the target cap, the Depends-On skip, and the gate
     /// all live in `task_complete::tree` now; this method runs no
-    /// recursion of its own.
+    /// recursion of its own. Recurring roots go through the recurrence
+    /// planner (Done) before the tree runs; recurring descendants stay
+    /// open with reason `recurring` under both policies (C2).
     fn apply_embedded_trees(
         &mut self,
         targets: &[BlockLinkTarget],
@@ -690,12 +692,26 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         if targets.is_empty() {
             return Ok(());
         }
+        // Route recurring roots through the planner first. The tree
+        // leaves every recurring line open, so without this step a
+        // recurring `x` root would never spawn its next occurrence.
+        let mut recurring_closed: Vec<TaskKey> = Vec::new();
+        let mut plain_targets: Vec<BlockLinkTarget> = Vec::new();
+        for target in targets {
+            if self.is_recurring_target(target)? {
+                if let Some(key) = self.apply_recurring_root(target)? {
+                    recurring_closed.push(key);
+                }
+                continue;
+            }
+            plain_targets.push(target.clone());
+        }
         let outcome = {
             let adapter = PlannerVault {
                 inner: self.vault,
                 staged: &self.staged,
             };
-            let roots: Vec<EmbeddedTreeRoot<'_>> = targets
+            let roots: Vec<EmbeddedTreeRoot<'_>> = plain_targets
                 .iter()
                 .map(|target| EmbeddedTreeRoot {
                     from_path: self.day_path,
@@ -757,7 +773,95 @@ impl<'a, V: CloseVault> ClosePlanner<'a, V> {
         for key in &closed {
             self.refresh_task_row(key, true)?;
         }
+        for key in &recurring_closed {
+            self.refresh_task_row(key, true)?;
+        }
         Ok(())
+    }
+
+    /// Whether a Pomodoro `x` root is a recurring task line.
+    fn is_recurring_target(
+        &mut self,
+        target: &BlockLinkTarget,
+    ) -> Result<bool, PomodoroClosePlanError> {
+        let path =
+            match self.vault.resolve_target(self.day_path, &target.path_part) {
+                LinkResolution::Found(path) => path,
+                LinkResolution::Ambiguous | LinkResolution::Missing => {
+                    return Ok(false);
+                }
+            };
+        let Some(contents) = self.read_file(&path)? else {
+            return Ok(false);
+        };
+        let Ok(task) = super::lookup_task(
+            &contents,
+            &self.all_task_settings,
+            &target.block_id,
+        ) else {
+            return Ok(false);
+        };
+        let Some(line) = crate::native::task_complete::tree::line_text_at(
+            &contents,
+            task.line_index,
+        ) else {
+            return Ok(false);
+        };
+        Ok(crate::native::task_complete::is_recurring_task_line(line))
+    }
+
+    /// Close one recurring Pomodoro root through the recurrence planner.
+    fn apply_recurring_root(
+        &mut self,
+        target: &BlockLinkTarget,
+    ) -> Result<Option<TaskKey>, PomodoroClosePlanError> {
+        let path =
+            match self.vault.resolve_target(self.day_path, &target.path_part) {
+                LinkResolution::Found(path) => path,
+                LinkResolution::Ambiguous | LinkResolution::Missing => {
+                    return Ok(None);
+                }
+            };
+        let Some(contents) = self.read_file(&path)? else {
+            return Ok(None);
+        };
+        let task = super::lookup_task(
+            &contents,
+            &self.all_task_settings,
+            &target.block_id,
+        )
+        .map_err(|_| {
+            PomodoroClosePlanError::VaultRead(format!(
+                "recurring Pomodoro target #^{} went missing",
+                target.block_id
+            ))
+        })?;
+        let key = self.register_reference(
+            CloseTaskRef {
+                from_path: self.day_path,
+                path_part: &target.path_part,
+                block_id: &target.block_id,
+                role: CloseTaskRole::Embedded,
+                block_link: &target.wikilink,
+                ledger_line: target.line,
+                carried: false,
+            },
+            true,
+        )?;
+        let Some(key) = key else {
+            return Ok(None);
+        };
+        let plan = plan_pomodoro_recurring_close(
+            self.vault.bob_dir(),
+            &contents,
+            &path,
+            task.line_index,
+            self.close_minute,
+            &self.date,
+        )
+        .map_err(PomodoroClosePlanError::VaultRead)?;
+        self.save_file(&path, plan.postimage);
+        Ok(Some(key))
     }
 
     fn write_logs(
@@ -1914,6 +2018,69 @@ fn retire_embedded_links(
         edits.push((prefix.start, token.end, format!("~~{}~~", token.token)));
     }
     apply_edits(line, edits)
+}
+
+/// Plan a Pomodoro `x` recurring root through the recurrence planner.
+fn plan_pomodoro_recurring_close(
+    bob_dir: &Path,
+    contents: &str,
+    note_path: &Path,
+    task_line: usize,
+    close_minute: Option<NaiveDateTime>,
+    date: &str,
+) -> Result<crate::native::task_recur::RecurClosePlan, String> {
+    use std::collections::HashSet;
+
+    use crate::native::{collect_done as done, task_recur};
+    let mut used = HashSet::new();
+    for id in done::block_ids_in_markdown(contents) {
+        used.insert(id);
+    }
+    // Pair the note with its `done/` archive for occurrence minting.
+    // The frontmatter override wins; otherwise use the canonical path.
+    let relative = note_path
+        .strip_prefix(bob_dir)
+        .unwrap_or(note_path)
+        .to_path_buf();
+    let archive_relative =
+        done::done_tasks_archive_path(contents).or_else(|| {
+            crate::native::collect_done::pair::canonical_archive_path(&relative)
+        });
+    if let Some(archive_rel) = archive_relative {
+        let archive_abs = bob_dir.join(&archive_rel);
+        if let Ok(text) = std::fs::read_to_string(&archive_abs) {
+            for id in done::block_ids_in_markdown(&text) {
+                used.insert(id);
+            }
+        }
+    }
+    let auto_link = crate::native::config::recur::load_recur_config(
+        &crate::native::config::config_path(),
+    )
+    .map(|config| config.auto_link)
+    .unwrap_or_default();
+    let tasks_settings =
+        crate::native::task_status_hooks::read_tasks_settings(bob_dir);
+    // The witnessed minute when the close carries one; otherwise the
+    // completion date at midnight, so next-date math still counts from
+    // the gesture day.
+    let at = close_minute.unwrap_or_else(|| {
+        chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d")
+            .ok()
+            .and_then(|day| day.and_hms_opt(0, 0, 0))
+            .unwrap_or_else(|| chrono::Local::now().naive_local())
+    });
+    task_recur::plan_recurring_close(task_recur::RecurCloseInput {
+        contents,
+        note_path,
+        task_line,
+        kind: task_recur::CloseKind::Done,
+        clock: task_recur::GestureClock { at },
+        auto_link,
+        used_ids: &used,
+        settings: &tasks_settings,
+    })
+    .map_err(|refusal| refusal.message)
 }
 
 #[cfg(test)]

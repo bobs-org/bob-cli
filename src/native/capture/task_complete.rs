@@ -1,10 +1,11 @@
 //! Whole-item `!note:block-id` execution through the shared engine.
 use super::*;
 use crate::native::{
-    capture_pomodoro_close::CloseVault, task_complete as engine,
+    capture_pomodoro_close::CloseVault, config::recur as recur_config,
+    task_complete as engine, task_complete::tree as tree_engine, task_recur,
     vault_links::LinkResolution,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Reusable existing-task completion for `!` and relation closes
 /// (`docs/task-relations.md` §18 CP8): validates the staged source, runs
@@ -227,6 +228,7 @@ pub(super) fn complete_existing_task(
             text: clean_text,
             subtasks: Vec::new(),
             subtasks_left_open: Vec::new(),
+            recurrence: None,
             ledger: None,
             unblocked: Vec::new(),
             keep_moving: Vec::new(),
@@ -272,10 +274,19 @@ pub(super) fn complete_existing_task(
             task.status_symbol
         )));
     }
-    if engine::is_recurring_task_line(&previous_task_line) {
-        return Err(CaptureError::io(format!(
-            "`^{block_id}` in {rel_display} repeats; complete recurring tasks in Obsidian so Tasks writes the next occurrence"
-        )));
+    let is_recurring = engine::is_recurring_task_line(&previous_task_line);
+    let mut recurrence: Option<TaskCompleteRecurrenceJson> = None;
+    if is_recurring {
+        let plan = plan_recurring_close_for_capture(
+            bob_dir,
+            planner,
+            &relative,
+            &contents,
+            task.line_index,
+            dependency_ctx,
+        )?;
+        recurrence = Some(recurrence_json_from_summary(&plan.summary));
+        planner.stage(&absolute, plan.postimage.clone())?;
     }
     let completion_date = date_string(today);
     // No staged preimage recheck here: `contents` above already read the
@@ -304,11 +315,31 @@ pub(super) fn complete_existing_task(
         engine::RootPolicy::Explicit,
     )
     .map_err(CaptureError::io)?;
-    let Some(root) = outcome.root.clone() else {
-        return Err(CaptureError::io(
-            "task complete capture invariant failed: root did not close"
-                .to_string(),
-        ));
+    let root = match outcome.root.clone() {
+        Some(root) => root,
+        None if is_recurring => {
+            // The recurrence planner already closed the root and staged
+            // it above; the tree saw a done root and only closed linked
+            // descendants. Synthesize the root transition for successor
+            // and retirement planning from the pre-planner snapshot.
+            tree_engine::ClosedTask {
+                absolute_path: absolute.clone(),
+                relative_path: relative.to_string_lossy().replace('\\', "/"),
+                block_id: block_id.to_string(),
+                line: task.line_index + 1,
+                text: task.description.clone(),
+                previous_status_symbol,
+                previous_status_name: previous_status_name.clone(),
+                status_symbol: 'x',
+                status_name: "Done".to_string(),
+            }
+        }
+        None => {
+            return Err(CaptureError::io(
+                "task complete capture invariant failed: root did not close"
+                    .to_string(),
+            ));
+        }
     };
     // Stage tree post-images. No per-file preimage recheck: the tree
     // close read the same staged snapshot, and nothing else staged these
@@ -779,6 +810,7 @@ pub(super) fn complete_existing_task(
         text: root_text,
         subtasks,
         subtasks_left_open: left_open,
+        recurrence,
         ledger: ledger_json,
         unblocked: unblocked.clone(),
         keep_moving: keep_moving.clone(),
@@ -2417,5 +2449,133 @@ fn ledger_json_for(
         deduplicated: retirement.deduplicated.len(),
         dropped,
         removed_placeholders,
+    }
+}
+
+/// Route a recurring `!` root through the recurrence planner (Done).
+///
+/// Reads the staged note text, collects used IDs from the note and its
+/// paired `done/` archive, and plans the close with the vault's
+/// `recur.auto_link` scope. Refusals become coded `usage_code` errors
+/// that name the rule; nothing is staged on refusal.
+fn plan_recurring_close_for_capture(
+    bob_dir: &Path,
+    planner: &mut CaptureBatchPlanner,
+    relative: &Path,
+    staged_contents: &str,
+    task_line: usize,
+    dependency_ctx: &DependencyContext,
+) -> Result<task_recur::RecurClosePlan, CaptureError> {
+    let used = recurring_used_ids_for_capture(
+        bob_dir,
+        planner,
+        relative,
+        staged_contents,
+    );
+    let auto_link =
+        recur_config::load_recur_config(&crate::native::config::config_path())
+            .map(|config| config.auto_link)
+            .unwrap_or_default();
+    let tasks_settings =
+        crate::native::task_status_hooks::read_tasks_settings(bob_dir);
+    let absolute = bob_dir.join(relative);
+    let note_path = absolute.as_path();
+    task_recur::plan_recurring_close(task_recur::RecurCloseInput {
+        contents: staged_contents,
+        note_path,
+        task_line,
+        kind: task_recur::CloseKind::Done,
+        clock: task_recur::GestureClock {
+            at: dependency_ctx.now,
+        },
+        auto_link,
+        used_ids: &used,
+        settings: &tasks_settings,
+    })
+    .map_err(|refusal| {
+        CaptureError::usage_code(
+            format!("recurring task cannot complete: {}", refusal.message),
+            recurring_refusal_code(&refusal),
+        )
+    })
+}
+
+/// Map a recurrence planner refusal to its coded `usage_code`.
+fn recurring_refusal_code(refusal: &task_recur::RecurRefusal) -> &'static str {
+    match refusal.kind {
+        task_recur::RecurRefusalKind::InvalidRule => "recurring_invalid_rule",
+        task_recur::RecurRefusalKind::Undated => "recurring_undated",
+        task_recur::RecurRefusalKind::DuplicateBlockId => {
+            "recurring_duplicate_block_id"
+        }
+        task_recur::RecurRefusalKind::MalformedRelation => {
+            "recurring_malformed_relation"
+        }
+        task_recur::RecurRefusalKind::TaskMissing
+        | task_recur::RecurRefusalKind::TaskNotOpen
+        | task_recur::RecurRefusalKind::NotRecurring
+        | task_recur::RecurRefusalKind::UnsupportedCloseKind => {
+            "recurring_close_refused"
+        }
+    }
+}
+
+/// Used IDs for occurrence minting: the staged note plus its paired
+/// `done/` archive (frontmatter override or canonical path), both read
+/// from staged bytes when the batch already holds them.
+fn recurring_used_ids_for_capture(
+    bob_dir: &Path,
+    planner: &mut CaptureBatchPlanner,
+    relative: &Path,
+    staged_contents: &str,
+) -> HashSet<String> {
+    use crate::native::collect_done as done;
+    let mut used = HashSet::new();
+    for id in done::block_ids_in_markdown(staged_contents) {
+        used.insert(id);
+    }
+    let archive_relative = done::done_tasks_archive_path(staged_contents)
+        .or_else(|| {
+            crate::native::collect_done::pair::canonical_archive_path(relative)
+        });
+    if let Some(archive_rel) = archive_relative {
+        let archive_abs = bob_dir.join(&archive_rel);
+        let archive_text = planner
+            .current_contents(&archive_abs)
+            .ok()
+            .flatten()
+            .or_else(|| std::fs::read_to_string(&archive_abs).ok());
+        if let Some(text) = archive_text {
+            for id in done::block_ids_in_markdown(&text) {
+                used.insert(id);
+            }
+        }
+    }
+    used
+}
+
+/// Convert a planner summary into the `!` JSON recurrence field.
+fn recurrence_json_from_summary(
+    summary: &task_recur::RecurCloseSummary,
+) -> TaskCompleteRecurrenceJson {
+    TaskCompleteRecurrenceJson {
+        spawn_line: summary.spawn_line.clone(),
+        next_start: summary.next_dates.as_ref().and_then(|dates| {
+            dates.start.map(|date| date.format("%Y-%m-%d").to_string())
+        }),
+        next_scheduled: summary.next_dates.as_ref().and_then(|dates| {
+            dates
+                .scheduled
+                .map(|date| date.format("%Y-%m-%d").to_string())
+        }),
+        next_due: summary.next_dates.as_ref().and_then(|dates| {
+            dates.due.map(|date| date.format("%Y-%m-%d").to_string())
+        }),
+        still_due: summary.still_due,
+        chain_target: summary.chain_target.clone(),
+        minted_ids: summary.minted_ids.clone(),
+        moved_requirements: summary.moved_requirements,
+        moved_drawers: summary.moved_drawers.clone(),
+        moved_subtasks: summary.moved_subtasks,
     }
 }

@@ -1586,6 +1586,29 @@ pub(super) struct DroppedDependencyJson {
     pub(super) status_name: String,
 }
 
+/// Recurrence spawn summary for a `!` close that went through the
+/// recurrence planner (`!` contract break). Omitted for non-recurring
+/// closes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct TaskCompleteRecurrenceJson {
+    pub(super) spawn_line: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) next_start: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) next_scheduled: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) next_due: Option<String>,
+    pub(super) still_due: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) chain_target: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) minted_ids: Vec<String>,
+    pub(super) moved_requirements: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) moved_drawers: Vec<String>,
+    pub(super) moved_subtasks: usize,
+}
+
 /// One `task_complete` result: what completing a whole-item `!` wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct TaskCompleteSummaryJson {
@@ -1602,6 +1625,8 @@ pub(super) struct TaskCompleteSummaryJson {
     pub(super) text: String,
     pub(super) subtasks: Vec<TaskCompleteSubtaskJson>,
     pub(super) subtasks_left_open: Vec<TaskCompleteLeftOpenJson>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) recurrence: Option<TaskCompleteRecurrenceJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) ledger: Option<TaskCompleteLedgerJson>,
     pub(super) unblocked: Vec<TaskCompleteUnblockedJson>,
@@ -4363,6 +4388,29 @@ pub(super) fn print_task_complete_details(
     styler: &Styler,
     reqs: Option<ReqHuman<'_>>,
 ) {
+    if let Some(recurrence) = summary.recurrence.as_ref() {
+        let verb = if dry_run { "would write" } else { "wrote" };
+        let mut parts: Vec<String> = Vec::new();
+        if let Some(due) = recurrence.next_due.as_deref() {
+            parts.push(format!("next due {due}"));
+        } else if let Some(scheduled) = recurrence.next_scheduled.as_deref() {
+            parts.push(format!("next scheduled {scheduled}"));
+        } else if let Some(start) = recurrence.next_start.as_deref() {
+            parts.push(format!("next start {start}"));
+        }
+        if recurrence.still_due {
+            parts.push("still due".to_string());
+        }
+        if !recurrence.minted_ids.is_empty() {
+            parts.push(format!("ids {}", recurrence.minted_ids.join(", ")));
+        }
+        let detail = if parts.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", parts.join(" · "))
+        };
+        println!("    recurrence {verb} next occurrence{detail}");
+    }
     for subtask in &summary.subtasks {
         let previous =
             style_task_status_marker(styler, subtask.previous_status_symbol);
@@ -9423,6 +9471,7 @@ mod tests {
             text: text.to_string(),
             subtasks: Vec::new(),
             subtasks_left_open: Vec::new(),
+            recurrence: None,
             ledger: None,
             unblocked: Vec::new(),
             keep_moving: Vec::new(),

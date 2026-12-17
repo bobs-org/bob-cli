@@ -182,8 +182,8 @@ fn settle_bound_task(
         return Err(AgentsError::refused(
             "invalid_value",
             format!(
-                "`^{block_id}` in {residence} repeats; complete recurring \
-                 tasks in Obsidian so Tasks writes the next occurrence"
+                "`^{block_id}` in {residence} repeats; close recurring \
+                 tasks with `!` so Bob writes the next occurrence"
             ),
         ));
     }

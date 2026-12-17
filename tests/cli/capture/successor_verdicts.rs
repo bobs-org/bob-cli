@@ -872,7 +872,7 @@ fn ineligible_verdicts_refuse_with_why() {
             "key": "deps.md#^weekly",
             "n": 2,
             "outcome": "done",
-            "why": "“Weekly” repeats — close it in Obsidian so Tasks writes the next one",
+            "why": "“Weekly” repeats — close it with `!` so Bob writes the next occurrence",
         }),
         "{json}",
     );

@@ -6,7 +6,7 @@ use std::{collections::HashMap, fs, path::Path};
 
 use super::{
     draft_selected, order_for_picker, CompletableGroup, TodayRole,
-    ALREADY_SELECTED_DISABLED_REASON, RECURRING_DISABLED_REASON,
+    ALREADY_SELECTED_DISABLED_REASON,
 };
 use crate::native::{
     capture_completable_tasks as completable, capture_dependency_tasks,
@@ -170,7 +170,7 @@ fn open_tasks_list_with_locators_scheduled_and_suggestions() {
         !no_id.block_id_suggestions.is_empty(),
         "ID-less rows carry suggestions"
     );
-    // Hidden and recurring facts ride along for sinking and guards.
+    // Hidden and recurring facts ride along for display.
     assert!(by_id["hidden-chore"].hidden);
     assert!(by_id["water"].recurring);
     assert!(!by_id["blog"].recurring);
@@ -272,13 +272,13 @@ fn empty_query_orders_today_first_then_status() {
             // Then In Progress and Next by note path and line.
             "dinner",
             "meals",
-            // Then open by note path and line, hidden and recurring
-            // sunk within the section.
+            // Then open by note path and line, hidden sunk within
+            // the section. Recurring rows sort with visible rows.
             "",
+            "water",
             "bill",
             "ignored",
             "hidden-chore",
-            "water",
         ],
         "today-first canonical order"
     );
@@ -308,7 +308,7 @@ fn nonempty_query_keeps_today_matches_on_top() {
 }
 
 #[test]
-fn hidden_and_recurring_sink_within_their_section() {
+fn hidden_sink_within_their_section_while_recurring_sorts_with_visible() {
     let root = tempfile::tempdir().expect("temp vault");
     let day_file = fixture(root.path());
     let result = catalog(root.path(), &day_file);
@@ -319,10 +319,12 @@ fn hidden_and_recurring_sink_within_their_section() {
         .filter(|task| task.group == CompletableGroup::Open)
         .map(|task| task.block_id.as_deref().unwrap_or(""))
         .collect();
+    // Recurring rows sort with visible rows now: `!` closes them through
+    // the planner. Only hidden rows sink.
     assert_eq!(
         open.last(),
-        Some(&"water"),
-        "recurring rows go last: {open:?}"
+        Some(&"hidden-chore"),
+        "hidden rows go last: {open:?}"
     );
     let hidden_position = open
         .iter()
@@ -335,13 +337,13 @@ fn hidden_and_recurring_sink_within_their_section() {
     let bill_position =
         open.iter().position(|id| *id == "bill").expect("visible");
     assert!(
-        bill_position < hidden_position && hidden_position < water_position,
-        "visible before hidden before recurring: {open:?}"
+        water_position < hidden_position && bill_position < hidden_position,
+        "visible and recurring before hidden: {open:?}"
     );
 }
 
 #[test]
-fn recurring_today_rows_sink_below_visible_rows_in_the_same_entry() {
+fn recurring_today_rows_sort_in_ledger_order() {
     let root = tempfile::tempdir().expect("temp vault");
     write_settings(root.path());
     write_file(
@@ -352,7 +354,8 @@ fn recurring_today_rows_sink_below_visible_rows_in_the_same_entry() {
         ),
     );
     // The recurring row's link sits before the visible row's link in
-    // the same entry: sinking must still order the visible row first.
+    // the same entry: ledger order wins now that recurring rows no
+    // longer sink.
     let day_file = root.path().join("2026/20260930.md");
     write_file(
         &day_file,
@@ -372,13 +375,10 @@ fn recurring_today_rows_sink_below_visible_rows_in_the_same_entry() {
         .iter()
         .map(|task| task.block_id.as_deref().unwrap_or(""))
         .collect();
-    let normal_position =
-        ids.iter().position(|id| *id == "normal").expect("normal");
-    let water_position =
-        ids.iter().position(|id| *id == "water").expect("water");
-    assert!(
-        normal_position < water_position,
-        "visible today row before recurring one in the same entry: {ids:?}"
+    assert_eq!(
+        ids,
+        vec!["water", "normal"],
+        "ledger order in the same entry: {ids:?}"
     );
 }
 
@@ -452,9 +452,5 @@ fn bang_replacement_quotes_reserved_locators() {
 
 #[test]
 fn guard_reasons_match_the_contract() {
-    assert_eq!(
-        RECURRING_DISABLED_REASON,
-        "Recurring — complete it in Obsidian so Tasks writes the next occurrence"
-    );
     assert_eq!(ALREADY_SELECTED_DISABLED_REASON, "Already in this draft");
 }

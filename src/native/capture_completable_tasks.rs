@@ -31,11 +31,6 @@ use super::{
     vault_links::{NoteIndex, VaultLinkResolver},
 };
 
-/// Disabled reason for recurring rows: capture refuses these, so the
-/// picker never inserts them. The text matches the `execute` refusal.
-pub(crate) const RECURRING_DISABLED_REASON: &str =
-    "Recurring — complete it in Obsidian so Tasks writes the next occurrence";
-
 /// Disabled reason for tasks another `!` item in the same draft already
 /// names.
 pub(crate) const ALREADY_SELECTED_DISABLED_REASON: &str =
@@ -144,9 +139,8 @@ pub(crate) struct CompletableTask {
     /// any. Unlike the `:` picker this never pulls forward: it is only
     /// displayed.
     pub(crate) scheduled: Option<String>,
-    /// A `[repeat:: …]`, `(repeat:: …)`, or `🔁` line, which `execute`
-    /// refuses. Recurring rows stay visible with a disabled reason and
-    /// sort last.
+    /// A `[repeat:: …]`, `(repeat:: …)`, or `🔁` line. Kept for display;
+    /// `execute` closes these through the recurrence planner.
     pub(crate) recurring: bool,
     pub(crate) group: CompletableGroup,
     /// Today's Task Link placement, when today's daily note links the
@@ -474,11 +468,11 @@ pub(crate) fn completable_search_fields(task: &CompletableTask) -> Vec<String> {
 /// order), then In Progress and Next by note path and line, then all
 /// other open tasks by note path and document order. Within each today
 /// Pomodoro entry (and within the `noted` group), visible rows come
-/// first, hidden rows sink below them, and recurring rows sink last;
-/// the link line, note path, and line break every remaining tie.
+/// first and hidden rows sink below them; the link line, note path,
+/// and line break every remaining tie.
 fn canonical_key(
     task: &CompletableTask,
-) -> (u8, i64, i64, u8, u8, i64, &str, usize) {
+) -> (u8, i64, i64, u8, i64, &str, usize) {
     let section: u8 = match task.group {
         CompletableGroup::Today => 0,
         CompletableGroup::InProgress => 1,
@@ -505,7 +499,6 @@ fn canonical_key(
         section,
         role_rank,
         entry_key,
-        u8::from(task.recurring),
         u8::from(task.hidden),
         link_key,
         task.note_path.as_str(),

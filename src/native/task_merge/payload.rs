@@ -259,6 +259,26 @@ pub(crate) fn validate_merge_request(
     }
 
     let target_task = target_task(snapshot, &request.target, context)?;
+    // A8: merging into a recurring task refuses — the merged source
+    // would become a req in the target's reqs zone and recur forever.
+    // Drawer and section targets stay allowed.
+    if matches!(request.target, super::types::MergeContainer::Task(_))
+        && let Some(target) = target_task.as_ref()
+    {
+        let contents = note_contents(snapshot, &target.path)?;
+        let lines = capture::line_spans(contents);
+        if let Some(span) = lines.get(target.task.line_index)
+            && task_complete::is_recurring_task_line(span.text)
+        {
+            let block_id = target.task.block_id.clone().unwrap_or_default();
+            return Err(MergeError::new(
+                "merge_target_recurring",
+                format!(
+                    "^{block_id} repeats — merge into its Notes drawer instead so the source does not recur"
+                ),
+            ));
+        }
+    }
     validate_target_and_source_ranges(
         snapshot,
         &sources,

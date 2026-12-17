@@ -352,7 +352,9 @@ fn stale_line_and_ineligible_rows_are_refused_with_reasons() {
     );
     assert_eq!(
         recurring_descriptor.why.as_deref(),
-        Some("“Weekly” repeats — close it in Obsidian so Tasks writes the next one")
+        Some(
+            "“Weekly” repeats — close it with `!` so Bob writes the next occurrence"
+        )
     );
 
     let new_task_input = OfferCloseInput {

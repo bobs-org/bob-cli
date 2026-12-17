@@ -548,8 +548,11 @@ fn closing_refusals_are_coded_and_roll_everything_back() {
         &scene,
         "@r+rep ~a:alpha|\"implemented by\"\n- first\n- second",
     );
-    assert_eq!(code, "relation_completes_recurring_task");
-    assert!(message.contains("repeats"), "{message}");
+    assert_eq!(code, "recurring_undated");
+    assert!(
+        message.contains("every week") || message.contains("repeat"),
+        "{message}"
+    );
 
     let (code, message) = refusal(
         &scene,
@@ -566,7 +569,7 @@ fn closing_refusals_are_coded_and_roll_everything_back() {
         &scene,
         "@a+alpha ~b:beta|\"implemented by\"\n- first\n- second\n\n@r+rep ~c:gamma|\"implemented by\"",
     );
-    assert_eq!(code, "relation_completes_recurring_task");
+    assert_eq!(code, "recurring_undated");
     assert!(
         !read(&scene, "a.md").contains("first"),
         "the earlier item's notes must roll back"

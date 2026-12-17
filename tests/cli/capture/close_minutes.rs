@@ -473,13 +473,14 @@ fn pomodoro_close_leaves_a_recurring_descendant_date_only() {
         ),
     );
     f.capture(&[], "x!");
+    // C2: a recurring descendant reached by a tree close stays open with
+    // reason `recurring` under both policies — it never closes implicitly.
     assert_eq!(
         f.read("sase.md"),
         format!(
             "- [x] #task Fix flaky test {DONE} ^fix-flaky\n  \
              - ![[sase#^water]]\n\
-             - [x] #task Water plants [repeat:: every week]  \
-             [completion:: 2026-12-14] ^water\n"
+             - [/] #task Water plants [repeat:: every week] ^water\n"
         )
     );
     f.assert_companions_resolve();

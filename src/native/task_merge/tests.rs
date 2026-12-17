@@ -1607,6 +1607,28 @@ fn source_identity_and_task_structure_refusals_are_specific() {
         "merge_target_closed"
     );
 
+    // A8: merging into a recurring task refuses — the source would
+    // become a req and recur forever. Drawer targets stay allowed.
+    // Checked on the full plan path, which runs `validate_merge_request`.
+    let recurring_target = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            "- [ ] #task Repeats [repeat:: every week] [due:: 2026-10-14] ^target\n",
+        ),
+    ]);
+    let error = plan(
+        &recurring_target,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:target"))),
+    )
+    .expect_err("recurring destination");
+    assert_eq!(error.code, "merge_target_recurring");
+    assert!(
+        error.message.contains("Notes drawer"),
+        "hint names the Notes drawer: {}",
+        error.message
+    );
+
     let mixed = snapshot(&[
         ("closed.md", "- [x] #task Closed source ^closed\n"),
         ("open.md", "- [ ] #task Open source ^open\n"),

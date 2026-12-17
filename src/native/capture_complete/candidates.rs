@@ -3963,12 +3963,14 @@ fn is_recognized_project(
 /// task (Ready, Blocked, Next, In Progress) in the vault-wide
 /// completable catalog, in today-first picker order (today rows by
 /// Pomodoro role, then In Progress, Next, and other open tasks) and
-/// ranked by the query with today matches on top. ID-less and guarded
-/// (recurring, already-selected) rows carry an empty replacement the
-/// client must never insert: ID-less rows resolve through the explicit
-/// Add block ID flow via `capture-task-id`'s `complete_replacement`.
-/// Read-only: selecting or highlighting a row writes nothing. A
-/// missing day file means no today rows and no warning.
+/// ranked by the query with today matches on top. ID-less and
+/// already-selected rows carry an empty replacement the client must
+/// never insert: ID-less rows resolve through the explicit Add block ID
+/// flow via `capture-task-id`'s `complete_replacement`. Recurring rows
+/// stay enabled and close through the recurrence planner; the
+/// `recurring` flag is display-only. Read-only: selecting or
+/// highlighting a row writes nothing. A missing day file means no today
+/// rows and no warning.
 pub(super) fn task_complete_candidates(
     bob_dir: &Path,
     query: &str,
@@ -3998,12 +4000,7 @@ pub(super) fn task_complete_candidates(
                     task.block_id.clone().unwrap_or_default(),
                 ))
             });
-            let disabled_reason = if task.recurring {
-                Some(
-                    capture_completable_tasks::RECURRING_DISABLED_REASON
-                        .to_string(),
-                )
-            } else if already {
+            let disabled_reason = if already {
                 Some(
                     capture_completable_tasks::ALREADY_SELECTED_DISABLED_REASON
                         .to_string(),

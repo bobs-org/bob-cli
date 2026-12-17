@@ -1528,7 +1528,7 @@ note stem, shown only when S is not in the active note (nav), or for
 | Consequence strip (nav) | `⊘ Cancels “{S}” · removes its links from today's open Pomodoros · unblocks dependents` (no Pomodoro clause when S has no block id, as Task Card does) |
 | `^prj` suffix | `· takes its 1 open task with it` / `· takes its {N} open tasks with it`, or `· takes its {N} open tasks and {M} sub-projects with it` (`1 sub-project` when M is 1); N counts open residents and M counts open direct child projects in the `## Projects` catalog; no suffix when both are 0 |
 | Verdict `already_closed` (muted) | `Already Cancelled · link only` / `Stays Done · link only`; capture prints this as a muted human line only |
-| Verdict `recurring` (disabled row) | `“{S}” repeats — cancel it with Obsidian Tasks first` |
+| Verdict `recurring` (disabled row) | `“{S}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)` |
 | Verdict `new_task` (disabled row, refusal) | `“{S}” is new — it would be born cancelled · to retire “{T}”, use ~~` |
 | Inverse hint (muted) | `“supersedes” never cancels · to retire “{T}”, use ~~ with “superseded by”` (nav says `⇧L` instead of `~~`) |
 | Return hint (nav) | `↵ link & cancel` |
@@ -1849,7 +1849,7 @@ note stem, shown only when S is not in the active note (nav), or for
 | Consequence strip (nav) | `✓ Completes “{S}” · unblocks dependents · offers successors` |
 | `^prj` suffix | `· its {N} open tasks stay open` |
 | Verdict `already_closed` (muted) | `Already Done · link only` / `Stays Cancelled · link only` / `Stays {Status} · link only` |
-| Verdict `recurring` (disabled row) | `“{S}” repeats — complete it in Obsidian so Tasks writes the next one` |
+| Verdict `completes` on a recurring source | `✓ Completes “{S}” · {Status} → Done · Bob writes the next occurrence` (closes through the recurrence planner) |
 | Verdict `new_task` (disabled row, refusal) | `“{S}” is new — it would be born done · to finish “{T}”, use ~~` |
 | Inverse hint (muted) | `“{typed}” never completes · to finish “{T}”, use ~~ with “{label}”` (`~` from `~~`; nav says `⇧L` / `l`) |
 | Return hint (nav) | `↵ link & complete` |

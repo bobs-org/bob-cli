@@ -438,10 +438,10 @@ fn complete_refusals_are_coded_and_write_nothing() {
         &config,
         "@r+rep ~a:alpha|\"implemented by\"",
     );
-    assert_eq!(code, "relation_completes_recurring_task");
+    assert_eq!(code, "recurring_undated");
     assert!(
-        message.contains("repeats"),
-        "recurring refusal names the fix: {message}"
+        message.contains("every week"),
+        "undated refusal names the rule: {message}"
     );
 
     let (code, message) = capture_fail_code(
@@ -1869,29 +1869,40 @@ fn complete_oneoff_hide_date_recurrence_new_target() {
     );
 
     // Every supported recurrence spelling refuses with the coded hint.
-    for (name, line) in [
+    // Bracket and paren spellings carry a rule but no date (undated);
+    // the bare emoji carries no readable rule (invalid).
+    for (name, line, code, needle) in [
         (
             "bob-cli-complete-recur-bracket",
             "- [ ] #task R [repeat:: every week] ^r\n",
+            "recurring_undated",
+            "every week",
         ),
         (
             "bob-cli-complete-recur-paren",
             "- [ ] #task R (repeat:: every week) ^r\n",
+            "recurring_undated",
+            "every week",
         ),
-        ("bob-cli-complete-recur-emoji", "- [ ] #task R 🔁 ^r\n"),
+        (
+            "bob-cli-complete-recur-emoji",
+            "- [ ] #task R 🔁 ^r\n",
+            "recurring_invalid_rule",
+            "repeat",
+        ),
     ] {
         let (_temp, vault, day, config) = setup(name);
         write_file(&vault.join("a.md"), line);
         write_file(&vault.join("b.md"), "- [ ] #task Beta ^beta\n");
         let before = snapshot(&vault, &["a.md", "b.md", "day.md"]);
-        let (code, message) = capture_fail_code(
+        let (code_got, message) = capture_fail_code(
             &vault,
             &day,
             &config,
             "@a+r ~b:beta|\"implemented by\"",
         );
-        assert_eq!(code, "relation_completes_recurring_task", "{name}");
-        assert!(message.contains("repeats"), "{name}: {message}");
+        assert_eq!(code_got, code, "{name}");
+        assert!(message.contains(needle), "{name}: {message}");
         assert_unchanged(&vault, &before);
     }
 

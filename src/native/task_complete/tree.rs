@@ -3,8 +3,10 @@
 //! This is the extracted `ClosePlanner::apply_embedded_tree` traversal from
 //! `capture_pomodoro_close::linked_tasks`, parameterized by a root policy:
 //! `CloseLink` preserves today's `x` behavior exactly, while `Explicit`
-//! additionally closes a Blocked root and leaves recurring lines open with
-//! a reason instead of closing them.
+//! additionally closes a Blocked root. Both policies leave recurring lines
+//! open with a reason instead of closing them (C2): a chore embedded under
+//! other work never closes implicitly, and a directly targeted recurring
+//! root is routed through the recurrence planner by the caller.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -514,8 +516,7 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
             );
             return Ok(());
         }
-        if self.policy == RootPolicy::Explicit
-            && let Some(line) = line_text_at(&contents, task.line_index)
+        if let Some(line) = line_text_at(&contents, task.line_index)
             && is_recurring_task_line(line)
         {
             self.record_left_open(&key, &task, LeftOpenReason::Recurring);
@@ -633,8 +634,7 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
         }) else {
             return Ok(false);
         };
-        if self.policy == RootPolicy::Explicit && is_recurring_task_line(&line)
-        {
+        if is_recurring_task_line(&line) {
             self.record_left_open(key, &current, LeftOpenReason::Recurring);
             return Ok(false);
         }
@@ -760,8 +760,8 @@ impl<'a, V: CloseVault> TreeWork<'a, V> {
 /// the close rules: descendants always use the `CloseLink` traversal gate,
 /// so a Blocked `[?]` or `X` descendant (and everything below it) stays
 /// open. Depends-On lines are skipped, the depth cap is 25, the target cap
-/// is 250, and only ` `/`*`/`/` descendants close. Under `Explicit`,
-/// recurring lines are left open with a reason instead. Done and Canceled
+/// is 250, and only ` `/`*`/`/` descendants close. Recurring lines are
+/// left open with a reason instead under both policies. Done and Canceled
 /// descendants (resolved through the Tasks status settings) are neither
 /// closed nor reported. The root line matches what `x` writes, including
 /// the `  [completion:: YYYY-MM-DD]` field before a trailing `^id` when

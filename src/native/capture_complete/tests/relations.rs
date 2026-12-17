@@ -883,24 +883,30 @@ fn complete_from_direction_hints_inverses_and_disables_refused_rows() {
     let raw = "Use this @invest+weekly ~cash:sell|\"implemented by\"";
     let value = complete_result(temp.path(), &config, cache_home.path(), raw);
     let json = complete_json(&value);
-    assert_eq!(json["relation_complete"]["verdict"], "recurring");
+    // Recurring sources close through the planner now, so the cue stays
+    // enabled and names Bob's spawn.
+    assert_eq!(json["relation_complete"]["verdict"], "completes");
     assert!(json["candidates"].as_array().unwrap().iter().any(|row| {
         row["completes_source"] == true
-            && row["disabled_reason"].as_str().is_some_and(|reason| {
-                reason.contains("Tasks writes the next one")
-            })
-            && row["replacement"] == ""
+            && row["disabled_reason"].is_null()
+            && row["replacement"] != ""
     }));
+    assert!(json["relation_complete"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("Bob writes the next occurrence"));
     let _guard = TestEnvGuard::set(&[
         ("XDG_CACHE_HOME", Some(cache_home.path().as_os_str())),
         ("BOB_CONFIG_FILE", Some(config.as_os_str())),
     ]);
     let shell = shell_completion(temp.path(), raw, raw.len())
         .expect("shell completion");
-    assert!(shell.is_none_or(|completion| completion
+    // Recurring sources complete through the planner now, so the shell
+    // offers the row instead of skipping it.
+    assert!(shell.is_some_and(|completion| completion
         .rows
         .iter()
-        .all(|row| !row.description.contains("completes source"))));
+        .any(|row| row.description.contains("completes source"))));
 }
 
 #[test]
@@ -1068,7 +1074,7 @@ fn cancel_recurring_source_disables_cancel_rows() {
     assert_eq!(json["relation_cancel"]["verdict"], "recurring");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "“Weekly review 🔁” repeats — cancel it with Obsidian Tasks first"
+        "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)"
     );
     // Every cancel row is disabled with an empty replacement; other
     // rows are untouched (none here beyond the typed row).
@@ -1076,7 +1082,7 @@ fn cancel_recurring_source_disables_cancel_rows() {
         if row["cancels_source"] == true {
             assert_eq!(
                 row["disabled_reason"],
-                "“Weekly review 🔁” repeats — cancel it with Obsidian Tasks first"
+                "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)"
             );
             assert_eq!(row["replacement"], "");
         }
@@ -1515,16 +1521,13 @@ fn moving_estimate_skips_refused_closed_and_nonmoving_cues() {
         .contains("use ~~ with “verified by”"));
 
     // Non-actionable verdicts keep their link-only or refusal copy.
+    // (Recurring cancel still refuses, but recurring complete now closes
+    // through the planner, so it is handled below.)
     for (raw, verdict, cancel_message) in [
         (
             "Use this @api+old ~api:graphql|\"superseded by\"",
             "already_closed",
             "Stays Done · link only",
-        ),
-        (
-            "Use this @api+weekly ~api:graphql|\"superseded by\"",
-            "recurring",
-            "“Weekly sync 🔁 every week” repeats — cancel it with Obsidian Tasks first",
         ),
         (
             "Fresh idea ~api:graphql|\"superseded by\"",
@@ -1541,6 +1544,29 @@ fn moving_estimate_skips_refused_closed_and_nonmoving_cues() {
             close_cues(&temp, &config, cache_home.path(), &complete_raw);
         assert!(complete.get("dependents_estimate").is_none(), "{raw}");
         assert!(!complete["message"].as_str().unwrap().contains('⛓'));
+    }
+    // Recurring cancel still refuses; recurring complete is actionable now.
+    {
+        let raw = "Use this @api+weekly ~api:graphql|\"superseded by\"";
+        let (cancel, _) = close_cues(&temp, &config, cache_home.path(), raw);
+        assert_eq!(cancel["verdict"], "recurring", "{raw}");
+        assert_eq!(
+            cancel["message"],
+            "“Weekly sync 🔁 every week” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+            "{raw}"
+        );
+        assert!(cancel.get("dependents_estimate").is_none(), "{raw}");
+        let complete_raw = raw.replace("superseded by", "verified by");
+        let (_, complete) =
+            close_cues(&temp, &config, cache_home.path(), &complete_raw);
+        assert_eq!(complete["verdict"], "completes", "{raw}");
+        assert!(
+            complete["message"]
+                .as_str()
+                .unwrap()
+                .contains("Bob writes the next occurrence"),
+            "{raw}"
+        );
     }
 }
 
