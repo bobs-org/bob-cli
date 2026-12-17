@@ -272,13 +272,13 @@ pub(super) fn prepare(
             None
         } else {
             let staged = stage_root.join(&candidate.relative);
-            if let Some(parent) = staged.parent() {
-                if fs::create_dir_all(parent).is_err() {
-                    for target in candidate.linked_targets {
-                        linked_errors.insert(target, UnlinkReason::Missing);
-                    }
-                    continue;
+            if let Some(parent) = staged.parent()
+                && fs::create_dir_all(parent).is_err()
+            {
+                for target in candidate.linked_targets {
+                    linked_errors.insert(target, UnlinkReason::Missing);
                 }
+                continue;
             }
             if fs::copy(&candidate.source, &staged).is_err()
                 || !same_file(&staged, &candidate.sha256, candidate.bytes)

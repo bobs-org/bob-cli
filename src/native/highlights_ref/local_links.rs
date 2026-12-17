@@ -238,17 +238,6 @@ impl LocalLinksPass {
 
 /// Cheap dry-run summary. Runs collect+resolve when pandoc is available
 /// so the line matches a real create.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(crate) fn dry_run_line(
-    pandoc: Option<&OsStr>,
-    source: &Path,
-    markdown: &str,
-    vault_root: &Path,
-    scratch: &Path,
-) -> Option<String> {
-    dry_run_line_with_carry(pandoc, source, markdown, vault_root, scratch, None)
-}
-
 pub(crate) fn dry_run_line_with_carry(
     pandoc: Option<&OsStr>,
     source: &Path,
