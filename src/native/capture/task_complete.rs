@@ -2517,56 +2517,6 @@ fn ledger_json_for(
     }
 }
 
-fn vault_rel(bob_dir: &Path, path: &Path) -> PathBuf {
-    path.strip_prefix(bob_dir)
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|_| path.to_path_buf())
-}
-
-fn relative_completed(
-    bob_dir: &Path,
-    completed: &BTreeSet<(PathBuf, String)>,
-) -> BTreeSet<(PathBuf, String)> {
-    completed
-        .iter()
-        .map(|(path, id)| (vault_rel(bob_dir, path), id.clone()))
-        .collect()
-}
-
-fn relative_link_statuses(
-    bob_dir: &Path,
-    statuses: BTreeMap<
-        crate::native::task_status_hooks::RawReference,
-        engine::LinkStatus,
-    >,
-) -> BTreeMap<crate::native::task_status_hooks::RawReference, engine::LinkStatus>
-{
-    statuses
-        .into_iter()
-        .map(|(reference, status)| {
-            let status = match status {
-                engine::LinkStatus::Done { path } => engine::LinkStatus::Done {
-                    path: vault_rel(bob_dir, &path),
-                },
-                engine::LinkStatus::Live { path, status } => {
-                    engine::LinkStatus::Live {
-                        path: vault_rel(bob_dir, &path),
-                        status,
-                    }
-                }
-                engine::LinkStatus::Canceled { path, status, text } => {
-                    engine::LinkStatus::Canceled {
-                        path: vault_rel(bob_dir, &path),
-                        status,
-                        text,
-                    }
-                }
-            };
-            (reference, status)
-        })
-        .collect()
-}
-
 fn took_not_applicable(reason: &str) -> CaptureError {
     let mut extra = serde_json::Map::new();
     extra.insert("reason".to_string(), json!(reason));
@@ -2665,10 +2615,9 @@ fn apply_took_settlement(
         return Err(took_not_applicable("not_today"));
     };
     let pre_day = day_contents.clone();
-    let link_statuses =
-        compute_link_statuses(bob_dir, planner, &day_file, completed);
-    let relative_completed = relative_completed(bob_dir, completed);
-    let relative_statuses = relative_link_statuses(bob_dir, link_statuses);
+    let capture = super::took::assemble::took_capture_state(
+        bob_dir, planner, &day_file, completed,
+    );
     let catalog =
         crate::native::pomodoro_themes::Catalog::load(bob_dir, today, false)
             .map_err(|error| CaptureError::io(error.to_string()))?;
@@ -2693,8 +2642,7 @@ fn apply_took_settlement(
         today,
         now,
         mode,
-        completed: &relative_completed,
-        link_statuses: &relative_statuses,
+        capture: &capture,
         answer,
         recorded_windows: recorded_past_windows,
     })
