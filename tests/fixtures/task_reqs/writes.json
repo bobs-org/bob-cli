@@ -663,7 +663,7 @@
     },
     {
       "id": "RW31",
-      "title": "a depth-1 req moves into a created Notes drawer first among the drawers",
+      "title": "the last depth-1 req converts in place when no Notes drawer exists",
       "op": "toggle",
       "line": 2,
       "source_lines": [
@@ -675,15 +675,14 @@
       "expect": {
         "depth": 1,
         "direction": "req-to-note",
-        "line": 3,
+        "line": 2,
         "lines": [
           "- [ ] #task A ^a",
-          "\t- **Notes**",
-          "\t\t- only req",
+          "\t- only req",
           "\t- **Future Work**",
           "\t\t- later"
         ],
-        "notes_created": true,
+        "notes_created": false,
         "scooped": 0
       }
     },
@@ -1948,6 +1947,204 @@
         ],
         "notes_created": false,
         "scooped": 0
+      }
+    },
+    {
+      "id": "RW86",
+      "title": "the recording shape converts the last req in place",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task Add a record ^add",
+        "\t- 🪢 **LINKED FROM:** [[#^src|Source]]",
+        "\t- [ ] Explain the difference",
+        "\t\t- A supporting detail"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Add a record ^add",
+          "\t- 🪢 **LINKED FROM:** [[#^src|Source]]",
+          "\t- Explain the difference",
+          "\t\t- A supporting detail"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW87",
+      "title": "a req with a remaining sibling still files into a created Notes drawer first among the drawers",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] keep me",
+        "\t- [ ] convert me",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 4,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] keep me",
+          "\t- **Notes**",
+          "\t\t- convert me",
+          "\t- **Future Work**",
+          "\t\t- later"
+        ],
+        "notes_created": true,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW88",
+      "title": "a nested subtask's req does not block the last direct req converting in place",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task Outer ^o",
+        "\t- [ ] only outer req",
+        "\t- [ ] #task Inner ^i",
+        "\t\t- [ ] inner req"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 2,
+        "lines": [
+          "- [ ] #task Outer ^o",
+          "\t- only outer req",
+          "\t- [ ] #task Inner ^i",
+          "\t\t- [ ] inner req"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW89",
+      "title": "a remaining dropped sibling still files the converted req into Notes",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] convert me",
+        "\t- [-] dropped stays"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 4,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [-] dropped stays",
+          "\t- **Notes**",
+          "\t\t- convert me"
+        ],
+        "notes_created": true,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW90",
+      "title": "the last req appends to an existing mixed-case Notes drawer",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] only req",
+        "\t- **nOtEs**",
+        "\t\t- keep"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 4,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- **nOtEs**",
+          "\t\t- keep",
+          "\t\t- only req"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW91",
+      "title": "a sole ^prj req files into ## Notes",
+      "op": "toggle",
+      "line": 5,
+      "source_lines": [
+        "---",
+        "type: \"[[project]]\"",
+        "---",
+        "- [ ] #task #prj Pk root ^prj",
+        "\t- [ ] only req",
+        "",
+        "## Tasks",
+        "- [ ] #task Row a"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 11,
+        "lines": [
+          "---",
+          "type: \"[[project]]\"",
+          "---",
+          "- [ ] #task #prj Pk root ^prj",
+          "",
+          "## Tasks",
+          "- [ ] #task Row a",
+          "",
+          "## Notes",
+          "",
+          "- only req"
+        ],
+        "notes_created": true,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW92",
+      "title": "a timestamped and anchored last req converts in place and keeps CRLF",
+      "op": "toggle",
+      "eol": "crlf",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+        "\t- [ ] foobar [created_at:: 2026-12-15T12:24] ^fb"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "req-to-note",
+        "line": 2,
+        "lines": [
+          "- [ ] #task Owner [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^owner",
+          "\t- *2026-12-15 12:24* — foobar ^fb"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW93",
+      "title": "a last req that would become a drawer refuses",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- [ ] **Important**"
+      ],
+      "expect": {
+        "refused": "not_a_note"
       }
     }
   ],

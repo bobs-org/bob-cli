@@ -32,7 +32,7 @@ use super::{
         bare, insert_lines, physical_lines, pull_ranges, rebased,
         restore_final_newline, with_ending,
     },
-    find_task, insertion_offset,
+    find_task, insertion_offset, notes_drawer,
     tidy::{file_into_notes, scoop_loose_notes},
     ChildKind, TaskBlock,
 };
@@ -395,8 +395,11 @@ pub(crate) struct ToggleWrite {
 ///   drawer-shaped bullet that is not a recognized task drawer refuses with
 ///   `req_parent`.
 /// - **Req to note.** A leaf converts in place at depth 2 or more; at depth 1
-///   the line and its subtree move into `NOTES`. A req with descendant reqs
-///   refuses: carry it or toggle them first.
+///   the line and its subtree move into `NOTES`, except the last direct req
+///   converts in place when the task keeps no `NOTES` drawer (a `^prj`
+///   owner still files into `## Notes`, and a translated head that would
+///   be a drawer or Gmail wire refuses with `not_a_note`). A req with
+///   descendant reqs refuses: carry it or toggle them first.
 pub(crate) fn toggle_note_req(
     contents: &str,
     target: ReqTarget<'_>,
@@ -470,6 +473,58 @@ fn req_to_note(
             scooped: 0,
             notes_created: false,
         });
+    }
+    if !forest.iter().any(|other| {
+        other.owner_line == node.owner_line
+            && other.line_index != node.line_index
+    }) {
+        let owner = find_task(contents, node.owner_line, settings).ok_or_else(
+            || WriteRefusal::new("not_a_task", "No task owns this requirement"),
+        )?;
+        if !capture_drawers::is_prj_parent(contents, &owner)
+            && notes_drawer(contents, &owner).is_none()
+        {
+            match task_children::classify_task_child_with_filter_and_gmail_folder(
+                &note,
+                Some(true),
+                &settings.global_filter,
+                &settings.gmail_folder,
+            ) {
+                TaskChildKind::Authored => {}
+                other => {
+                    let label = match other {
+                        TaskChildKind::Drawer { .. } => "drawer",
+                        TaskChildKind::Wire => "Gmail wire",
+                        TaskChildKind::NestedTask { .. } => {
+                            "nested task"
+                        }
+                        TaskChildKind::Requirement { .. } => {
+                            "requirement"
+                        }
+                        _ => "managed line",
+                    };
+                    return Err(WriteRefusal::new(
+                        "not_a_note",
+                        format!(
+                            "“{}” would be a {label} as a note — leaving it as a requirement",
+                            node.semantic_text(),
+                        ),
+                    ));
+                }
+            }
+            let mut out: Vec<String> =
+                physical.iter().map(|line| (*line).to_string()).collect();
+            out[node.line_index] =
+                replace_line_text(physical[node.line_index], &note);
+            return Ok(ToggleWrite {
+                updated: restore_final_newline(contents, out.concat()),
+                line_index: node.line_index,
+                direction: ToggleDirection::ReqToNote,
+                depth: node.depth,
+                scooped: 0,
+                notes_created: false,
+            });
+        }
     }
     let (without, mut pulled) =
         pull_ranges(contents, &[(node.line_index, node.subtree_end)]);

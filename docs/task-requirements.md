@@ -270,8 +270,12 @@ writes req completion.
   runs the first-req scoop in the same write; deeper, the toggle happens in
   place. An entry of any recognized task drawer lifts the same way, and a
   drawer the gesture empties loses its header. A req becomes a note: a leaf
-  converts in place at depth 2 or more, and at depth 1 the line and its
-  subtree move into `NOTES`. A req with descendant reqs refuses.
+  converts in place at depth 2 or more; at depth 1 the line and its subtree
+  move into `NOTES`, except the last direct req converts in place when the
+  task keeps no recognized `NOTES` drawer. A `^prj` owner still files even
+  its last req into `## Notes`, an existing `NOTES` drawer (any case) still
+  receives the note, and an unrelated drawer does not count as `NOTES`. A
+  req with descendant reqs refuses.
 
   The toggle translates a dated note's lead into the req's
   [birth minute](task-instants.md#requirements) and back, and it never
@@ -320,7 +324,7 @@ in the same draft use the task's `NOTES` drawer.
 | `req_not_dropped` | Restore on a pending req: the owner's Ctrl+Enter copy.                    |
 | `req_has_nested`  | Toggle to a note on a req with nested reqs.                               |
 | `req_parent`      | Toggle under a note, a managed line, a checklist that is no req, or a drawer-shaped bullet that is not a recognized task drawer. |
-| `not_a_note`      | Toggle on a drawer header, a nested task, or a managed line.              |
+| `not_a_note`      | Toggle on a drawer header, a nested task, or a managed line; or the last req whose translated head would be a drawer or Gmail wire as a note. |
 | `req_depth`       | A write that would nest beyond `MAX_REQ_DEPTH`.                           |
 | `req_state`       | Insert of a block that is not an open `- [ ]` req.                        |
 | `req_empty`       | Insert with nothing to insert.                                            |
@@ -658,7 +662,7 @@ as one undo step; a refusal writes nothing and shows its copy:
 
 | Gesture | On a req line |
 | ------- | ------------- |
-| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`) or a note into the reqs zone; a drawer note lifts into the reqs zone, and an emptied drawer header goes; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`); a note's `*YYYY-MM-DD HH:MM* — ` lead and the req's birth minute translate into each other (§3.3) |
+| Ctrl+] | Toggles the req back into a note (at depth 1, filed into `NOTES`, except the last req with no `NOTES` drawer converts in place) or a note into the reqs zone; a drawer note lifts into the reqs zone, and an emptied drawer header goes; the first req of a task scoops loose notes into `NOTES` and reports `◇ First requirement` (plus `· filed {n} note(s) under NOTES`); a note's `*YYYY-MM-DD HH:MM* — ` lead and the req's birth minute translate into each other (§3.3) |
 | Alt+[ | Opens a reason prompt (`Why drop it? (optional)`) and drops the req with its nested branch; reports `⊘ Dropped “{T}”` (plus `· {k} nested go with it` when `k > 0`) |
 | Alt+] | Restores a dropped req (`↺ Restored “{T}”`); on a pending req refuses with the owner copy below |
 | Ctrl+Enter | Refuses — `Requirements are met when “{Owner}” closes — Ctrl+Enter on the task` |
@@ -829,8 +833,10 @@ and `vault-migration` phases.)
   insert, the first-req scoop, the `with_first_note` NOTES birth (created
   headers are `- **Notes**`; pre-existing `- NOTES` headers are reused
   as-is), CRLF notes, every refusal code (§3.3), the `^prj` `## Notes`
-  writers (`RW54`–`RW57`), and the Ctrl+] birth-minute translation in both
-  directions (`RW70`–`RW85`).
+  writers (`RW54`–`RW57`, `RW91`), the Ctrl+] birth-minute translation in both
+  directions (`RW70`–`RW85`, `RW92`), and the last-requirement in-place rule
+  (`RW31`, `RW86`–`RW93`): an in-place edit keeps its line versus inserting a
+  new note at the tail, with the existing-drawer and `^prj` exceptions.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note
