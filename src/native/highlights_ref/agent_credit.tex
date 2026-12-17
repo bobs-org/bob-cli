@@ -1,0 +1,64 @@
+% Page-one synthesis-agent credit for fresh Markdown PDFs.
+% Bob supplies escaped display text and an optional PDF-hex URI after the
+% return-link include has defined the shared palette.
+\makeatletter
+\newsavebox{\BobAgentCreditBox}
+\newsavebox{\BobAgentContentsBox}
+\newcommand{\BobAgentRobot}{%
+  \tikz[baseline=-0.55ex,scale=0.22]{%
+    \fill[BobMuted,rounded corners=0.12cm] (-0.55,0.15) rectangle (0.55,1.15);
+    \draw[BobMuted,line width=0.45pt] (0,1.15)--(0,1.48);
+    \fill[BobMuted] (0,1.54) circle (0.08);
+    \fill[white] (-0.22,0.78) circle (0.07);
+    \fill[white] (0.22,0.78) circle (0.07);
+    \draw[white,line width=0.4pt] (-0.2,0.43)--(0.2,0.43);
+    \fill[BobMuted] (-0.78,0.67) rectangle (-0.55,0.88);
+    \fill[BobMuted] (0.55,0.67) rectangle (0.78,0.88);
+  }%
+}
+\newcommand{\BobAgentPillContents}{%
+  \BobAgentRobot\hspace{0.35em}%
+  {\ttfamily\small \BobAgentDisplayName}%
+  \ifnum\BobAgentHasUrl=1
+      \hspace{0.4em}{\color{BobLinkInk}\raisebox{0.1ex}{\scriptsize\ensuremath{\nearrow}}}%
+  \fi
+}
+\newcommand{\BobAgentPill}[1]{%
+  \sbox{\BobAgentContentsBox}{#1}%
+  \ifdim\wd\BobAgentContentsBox>\dimexpr\linewidth-24pt\relax
+    \tikz[baseline=(bobagent.base)]\node[fill=BobPillFill,draw=BobPillRule,
+      line width=0.4pt,rounded corners=2.4pt,inner xsep=6pt,inner ysep=3pt,
+      text height=1.75ex,text depth=0.45ex,anchor=base,text=BobLinkInk,
+      text width=\dimexpr\linewidth-24pt\relax,align=center](bobagent){#1};%
+  \else
+    \tikz[baseline=(bobagent.base)]\node[fill=BobPillFill,draw=BobPillRule,
+      line width=0.4pt,rounded corners=2.4pt,inner xsep=6pt,inner ysep=3pt,
+      text height=1.75ex,text depth=0.45ex,anchor=base,text=BobLinkInk]
+      (bobagent){#1};%
+  \fi
+}
+\newcommand{\BobAgentAnnotation}{%
+  \special{pdf:ann width \the\wd\BobAgentCreditBox\space
+    height \the\ht\BobAgentCreditBox\space
+    depth \the\dp\BobAgentCreditBox\space
+    << /Type /Annot /Subtype /Link /Border [0 0 0]
+       /NM (BobAgentCredit)
+       /Contents <\BobAgentContentsHex>
+       /A << /S /URI /URI <\BobAgentUriHex> >> >>}%
+}
+\newcommand{\BobAgentCreditLine}{%
+  \ifnum\BobAgentHasUrl=1
+    \sbox{\BobAgentCreditBox}{\BobAgentPill{\BobAgentPillContents}}%
+    \BobAgentAnnotation\usebox{\BobAgentCreditBox}%
+  \else
+    \BobAgentPill{{\color{BobMuted}\BobAgentPillContents}}%
+  \fi
+}
+\newcommand{\BobAgentCredit}{%
+  \par\vspace{19pt}%
+  \noindent\makebox[\linewidth][c]{\BobAgentCreditLine}%
+  \par\vspace{12pt}%
+}
+\let\BobOriginalMakeTitle\maketitle
+\renewcommand{\maketitle}{\BobOriginalMakeTitle\BobAgentCredit}
+\makeatother

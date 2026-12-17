@@ -1110,6 +1110,7 @@ fn attempt_candidate(
     explicit_pair: bool,
     pdf_path: &Path,
     pages: &[String],
+    excluded_agent_url: Option<&str>,
 ) -> CandidateAttempt {
     let failure = |verdict: String| CandidateAttempt {
         path: candidate.to_path_buf(),
@@ -1133,7 +1134,11 @@ fn attempt_candidate(
         Err(error) => return failure(error),
     };
     if let Some(links) = catalog.links.as_mut()
-        && let Err(error) = pdf_links::annotate_catalog_links(links, pdf_path)
+        && let Err(error) = pdf_links::annotate_catalog_links(
+            links,
+            pdf_path,
+            excluded_agent_url,
+        )
     {
         return failure(format!("unreadable PDF annotations: {error}"));
     }
@@ -1769,6 +1774,7 @@ pub(crate) fn run_attach_source(matches: &ArgMatches) -> i32 {
                 false,
                 &pdf_path,
                 &pages,
+                row.agent_url.as_deref(),
             );
             if attempt.verified.is_some() {
                 if dry_run {
@@ -1913,6 +1919,7 @@ pub(crate) fn run_attach_source(matches: &ArgMatches) -> i32 {
                     explicit_pair,
                     &pdf_path,
                     &pages,
+                    row.agent_url.as_deref(),
                 )
             })
             .collect();

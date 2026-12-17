@@ -57,6 +57,15 @@ fn annotation_uri(document: &Document, annotation: &Object) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
+fn annotation_name(document: &Document, annotation: &Object) -> Option<String> {
+    let annotation = dictionary(document, annotation)?;
+    let object = resolve_object(document, annotation.get(b"NM").ok()?)?;
+    let Object::String(bytes, _) = object else {
+        return None;
+    };
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn annotation_position(
     document: &Document,
     annotation: &Object,
@@ -79,15 +88,19 @@ fn annotation_position(
 pub(crate) fn annotate_catalog_links(
     links: &mut [CatalogLink],
     pdf_path: &Path,
+    excluded_agent_url: Option<&str>,
 ) -> Result<(usize, usize), String> {
     let document = Document::load(pdf_path)
         .map_err(|error| format!("read PDF {}: {error}", pdf_path.display()))?;
-    let annotations = uri_annotations(&document);
+    let annotations = uri_annotations(&document, excluded_agent_url);
     let matched = map_links_to_annotations(links, &annotations);
     Ok((links.len(), matched))
 }
 
-fn uri_annotations(document: &Document) -> Vec<UriAnnotation> {
+fn uri_annotations(
+    document: &Document,
+    excluded_agent_url: Option<&str>,
+) -> Vec<UriAnnotation> {
     let mut annotations = Vec::new();
     for (page, page_id) in document.get_pages() {
         let Ok(page_dictionary) = document.get_dictionary(page_id) else {
@@ -104,6 +117,15 @@ fn uri_annotations(document: &Document) -> Vec<UriAnnotation> {
             let Some(uri) = annotation_uri(document, item) else {
                 continue;
             };
+            let generated_agent_credit =
+                excluded_agent_url.is_some_and(|agent_url| {
+                    annotation_name(document, item).as_deref()
+                        == Some(super::agent_credit::annotation_name())
+                        && same_uri(&uri, agent_url)
+                });
+            if generated_agent_credit {
+                continue;
+            }
             let (left, bottom) = annotation_position(document, item);
             annotations.push(UriAnnotation {
                 page,
@@ -273,6 +295,29 @@ mod tests {
         document
     }
 
+    fn tag_first_annotation(document: &mut Document, name: &str) {
+        let (_, page_id) =
+            document.get_pages().into_iter().next().expect("first page");
+        let annotation_id = document
+            .get_dictionary(page_id)
+            .expect("page dictionary")
+            .get(b"Annots")
+            .expect("annotations")
+            .as_array()
+            .expect("annotation array")
+            .first()
+            .expect("first annotation")
+            .as_reference()
+            .expect("indirect annotation");
+        let Object::Dictionary(annotation) = document
+            .get_object_mut(annotation_id)
+            .expect("annotation object")
+        else {
+            panic!("annotation is a dictionary");
+        };
+        annotation.set("NM", Object::string_literal(name));
+    }
+
     #[test]
     fn matches_wrapped_pieces_and_page_spanning_pieces() {
         let document = pdf_with_annotations(&[
@@ -282,7 +327,7 @@ mod tests {
             ],
             vec![("https://example.test/wrap", [35, 740, 100, 760])],
         ]);
-        let annotations = uri_annotations(&document);
+        let annotations = uri_annotations(&document, None);
         assert_eq!(annotations.len(), 3);
         let mut links = vec![link(1, "https://example.test/wrap")];
         assert_eq!(map_links_to_annotations(&mut links, &annotations), 1);
@@ -296,7 +341,7 @@ mod tests {
             ("https://example.test/repeat", [100, 700, 200, 720]),
             ("https://example.test/repeat", [100, 660, 200, 680]),
         ]]);
-        let annotations = uri_annotations(&document);
+        let annotations = uri_annotations(&document, None);
         let mut links = vec![
             link(1, "https://example.test/repeat"),
             link(2, "https://example.test/repeat"),
@@ -315,7 +360,7 @@ mod tests {
             vec![("https://example.test/a b", [10, 700, 100, 720])],
             vec![("https://example.test/a%20b", [10, 700, 100, 720])],
         ]);
-        let annotations = uri_annotations(&document);
+        let annotations = uri_annotations(&document, None);
         let mut links = vec![link(1, "https://example.test/a%20b")];
         assert_eq!(map_links_to_annotations(&mut links, &annotations), 1);
         // Exact equality wins even when a decoded-equivalent URI came first.
@@ -325,5 +370,45 @@ mod tests {
         assert_eq!(map_links_to_annotations(&mut links, &annotations[..1]), 1);
         assert_eq!(links[0].page, Some(1));
         assert_eq!(links[0].page_source.as_deref(), Some("annotation"));
+    }
+
+    #[test]
+    fn skips_only_the_tagged_agent_credit_when_its_url_matches() {
+        let url = "https://example.test/agent";
+        let mut document = pdf_with_annotations(&[
+            vec![(url, [100, 700, 220, 720])],
+            vec![(url, [100, 700, 220, 720])],
+        ]);
+        tag_first_annotation(&mut document, "BobAgentCredit");
+        let temp = tempfile::tempdir().expect("temporary directory");
+        let path = temp.path().join("agent-credit.pdf");
+        document.save(&path).expect("write tagged PDF");
+
+        let mut links = vec![link(1, url)];
+        assert_eq!(
+            annotate_catalog_links(&mut links, &path, Some(url))
+                .expect("annotate body links"),
+            (1, 1)
+        );
+        assert_eq!(links[0].page, Some(2));
+
+        let mut links = vec![link(1, url)];
+        annotate_catalog_links(&mut links, &path, Some("https://other.test"))
+            .expect("do not skip a different URL");
+        assert_eq!(links[0].page, Some(1));
+
+        let mut links = vec![link(1, url)];
+        annotate_catalog_links(&mut links, &path, None)
+            .expect("legacy or imported PDFs have no exclusion");
+        assert_eq!(links[0].page, Some(1));
+
+        let mut untagged =
+            pdf_with_annotations(&[vec![(url, [100, 700, 220, 720])]]);
+        let untagged_path = temp.path().join("untagged.pdf");
+        untagged.save(&untagged_path).expect("write untagged PDF");
+        let mut links = vec![link(1, url)];
+        annotate_catalog_links(&mut links, &untagged_path, Some(url))
+            .expect("URL alone does not identify generated credit");
+        assert_eq!(links[0].page, Some(1));
     }
 }

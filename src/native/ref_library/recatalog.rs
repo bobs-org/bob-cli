@@ -300,13 +300,14 @@ fn recatalog_one(
                 return Ok(RecatalogResult::Skipped(detail));
             }
         };
-    let (_, on_pages) =
-        match pdf_links::annotate_catalog_links(&mut links, &pdf_path) {
-            Ok(counts) => counts,
-            Err(_) => {
-                return Ok(RecatalogResult::Skipped("no PDF".to_string()))
-            }
-        };
+    let (_, on_pages) = match pdf_links::annotate_catalog_links(
+        &mut links,
+        &pdf_path,
+        row.agent_url.as_deref(),
+    ) {
+        Ok(counts) => counts,
+        Err(_) => return Ok(RecatalogResult::Skipped("no PDF".to_string())),
+    };
     let links_count = links.len();
     if dry_run {
         return Ok(RecatalogResult::Added {

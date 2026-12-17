@@ -1769,6 +1769,16 @@ provenance. `-d` prints each effective key once; `-d -j` adds top-level
 `agent` and `agent_url` on attributed previews and leaves existing
 no-producer output unchanged.
 
+Plain Markdown captures, their rereads and overwrites, and vault-note `-M`
+renders place a centered agent badge below the PDF title on page one. A hosted
+URL makes the whole badge clickable; a name without a URL renders as a muted
+badge. Long names are middle-elided for display while the stored attribution
+keeps the full value. The credit is outside the source Markdown, TOC, bookmarks,
+and PDF Info title. Projected editions, web articles, dossiers, and imported
+PDFs keep attribution in their marker without adding page artwork. The
+generated credit link is tagged separately so attach and recatalog do not
+mistake it for an authored body link when both use the same URL.
+
 Bare `-f` on an already-captured source reads it again as `<stem>__vN`
 beside the earlier readings: the newest reading's parent and type become the
 defaults (explicit `-P`/`-t` win, and a reread without any resolvable parent

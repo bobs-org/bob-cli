@@ -285,8 +285,11 @@ pub(super) fn prepare_web_store(
     }
     let mut links = catalog.links.take().unwrap_or_default();
     if !links.is_empty()
-        && let Err(error) =
-            super::pdf_links::annotate_catalog_links(&mut links, rendered_pdf)
+        && let Err(error) = super::pdf_links::annotate_catalog_links(
+            &mut links,
+            rendered_pdf,
+            None,
+        )
     {
         warnings.push(format!("link pages unavailable: {error}"));
     }

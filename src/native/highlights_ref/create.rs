@@ -571,6 +571,9 @@ struct CreatePlan {
     published: Option<String>,
     summary: Option<String>,
     producer: Option<crate::native::agent_producer::AgentProducer>,
+    /// Page-one artwork is limited to plain Markdown captures. Projected
+    /// vault editions and non-Markdown routes keep marker metadata only.
+    pdf_agent_credit: bool,
     source_url: Option<String>,
     source_note: Option<String>,
     source_markdown: Option<String>,
@@ -2869,6 +2872,7 @@ fn overwrite_markdown(
         published: published.clone(),
         summary: None,
         producer: options.producer.clone(),
+        pdf_agent_credit: true,
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown.clone()),
@@ -3163,6 +3167,7 @@ fn overwrite_vault_note(
             published: published.clone(),
             summary: vault_note_summary(&snapshot),
             producer: options.producer.clone(),
+            pdf_agent_credit: true,
             source_url: None,
             source_note: Some(source_note.clone()),
             source_markdown: Some(snapshot.source_markdown.clone()),
@@ -3963,6 +3968,7 @@ fn create_vault_note_route_with_outcome(
         published,
         summary,
         producer: options.producer.clone(),
+        pdf_agent_credit: options.plain,
         source_url: None,
         source_note: Some(source_note),
         source_markdown: Some(snapshot.source_markdown.clone()),
@@ -7432,6 +7438,7 @@ fn plan_markdown(
         published,
         summary: None,
         producer: options.producer.clone(),
+        pdf_agent_credit: true,
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown),
@@ -8007,6 +8014,25 @@ fn render_temp_pdf_from(
             &diagrams.results,
         );
     }
+    let mut header_includes = format!(
+        "{PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        super::return_links::HEADER_INCLUDES,
+        super::diagrams::HEADER_INCLUDES,
+        super::code_catalog::HEADER_INCLUDES,
+        super::table_layout::HEADER_INCLUDES,
+        super::callouts::HEADER_INCLUDES,
+        super::code_blocks::HEADER_INCLUDES,
+        generic_glyph_header(&fallback_font_dir),
+    );
+    if plan.pdf_agent_credit
+        && let Some(agent_definitions) =
+            super::agent_credit::definitions(plan.producer.as_ref())
+    {
+        header_includes.push('\n');
+        header_includes.push_str(super::agent_credit::HEADER_INCLUDES);
+        header_includes.push('\n');
+        header_includes.push_str(&agent_definitions);
+    }
     let output = cmd
         .arg("--lua-filter")
         .arg(&filters.image_guard)
@@ -8059,16 +8085,7 @@ fn render_temp_pdf_from(
         .arg("-V")
         .arg("monofontoptions=Ligatures=NoCommon")
         .arg("-V")
-        .arg(format!(
-            "header-includes={PANDOC_HEADER_INCLUDES}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-            super::return_links::HEADER_INCLUDES,
-            super::diagrams::HEADER_INCLUDES,
-            super::code_catalog::HEADER_INCLUDES,
-            super::table_layout::HEADER_INCLUDES,
-            super::callouts::HEADER_INCLUDES,
-            super::code_blocks::HEADER_INCLUDES,
-            generic_glyph_header(&fallback_font_dir),
-        ))
+        .arg(format!("header-includes={header_includes}"))
         .arg("--metadata")
         .arg(format!("title={}", plan.title))
         .arg("--metadata")
@@ -9584,6 +9601,7 @@ mod tests {
             published: None,
             summary: None,
             producer: None,
+            pdf_agent_credit: false,
             source_url: None,
             source_note: None,
             source_markdown: Some(LONE_H1_SOURCE.to_string()),
@@ -9780,6 +9798,7 @@ mod tests {
             published: None,
             summary: None,
             producer: None,
+            pdf_agent_credit: false,
             source_url: None,
             source_note: None,
             source_markdown: Some("# Report".to_string()),
@@ -10095,6 +10114,7 @@ mod tests {
             published: None,
             summary: None,
             producer: None,
+            pdf_agent_credit: false,
             source_url: None,
             source_note: None,
             source_markdown: Some(source.clone()),
@@ -10324,6 +10344,7 @@ mod tests {
             published: None,
             summary: None,
             producer: None,
+            pdf_agent_credit: false,
             source_url: None,
             source_note: None,
             source_markdown: Some(mermaid_markdown()),
@@ -10353,6 +10374,112 @@ mod tests {
                 .expect("write filters");
         filters.diagrams = diagrams;
         filters
+    }
+
+    fn render_agent_pdf(
+        temp: &TempDir,
+        label: &str,
+        markdown: &str,
+        title: &str,
+        producer: Option<crate::native::agent_producer::AgentProducer>,
+        credit_enabled: bool,
+    ) -> (PathBuf, RenderReports) {
+        let source = temp.path.join(format!("{label}.md"));
+        fs::write(&source, markdown).expect("write Markdown source");
+        let mut plan = mermaid_plan(temp, &source);
+        plan.title = title.to_string();
+        plan.source_markdown = Some(markdown.to_string());
+        plan.producer = producer;
+        plan.pdf_agent_credit = credit_enabled;
+        let work = temp.path.join(format!("{label}-work"));
+        fs::create_dir_all(&work).expect("create filter workdir");
+        let filters = filters_with_optional_diagrams(&work, None);
+        let pdf = temp.path.join(format!("{label}.pdf"));
+        let pandoc = pandoc_command().expect("pandoc available");
+        let reports = render_temp_pdf_from(
+            &pandoc,
+            &plan,
+            &pdf,
+            &filters,
+            None,
+            Some(&source),
+            Some(&temp.path),
+        )
+        .expect("render agent-credit fixture");
+        assert_eq!(
+            fs::read(&source).expect("read source"),
+            markdown.as_bytes()
+        );
+        (pdf, reports)
+    }
+
+    fn agent_credit_annotation(pdf: &Path) -> Option<(u32, String, [f64; 4])> {
+        let document =
+            lopdf::Document::load(pdf).expect("load agent-credit PDF");
+        for (page, page_id) in document.get_pages() {
+            let Ok(page_dictionary) = document.get_dictionary(page_id) else {
+                continue;
+            };
+            let Some(lopdf::Object::Array(annotations)) = page_dictionary
+                .get(b"Annots")
+                .ok()
+                .and_then(|value| resolve_pdf_object(&document, value))
+            else {
+                continue;
+            };
+            for annotation in annotations {
+                let Some(dictionary) = pdf_dictionary(&document, &annotation)
+                else {
+                    continue;
+                };
+                let is_credit = dictionary
+                    .get(b"NM")
+                    .ok()
+                    .and_then(|value| resolve_pdf_object(&document, value))
+                    .is_some_and(|value| {
+                        matches!(value, lopdf::Object::String(bytes, _) if bytes == b"BobAgentCredit")
+                    });
+                if !is_credit {
+                    continue;
+                }
+                let uri = dictionary
+                    .get(b"A")
+                    .ok()
+                    .and_then(|value| pdf_dictionary(&document, value))
+                    .and_then(|action| action.get(b"URI").ok().cloned())
+                    .and_then(|value| resolve_pdf_object(&document, &value))
+                    .and_then(|value| match value {
+                        lopdf::Object::String(bytes, _) => {
+                            String::from_utf8(bytes).ok()
+                        }
+                        _ => None,
+                    })?;
+                let rect = dictionary
+                    .get(b"Rect")
+                    .ok()
+                    .and_then(|value| resolve_pdf_object(&document, value))
+                    .and_then(|value| match value {
+                        lopdf::Object::Array(values) if values.len() == 4 => {
+                            Some(values)
+                        }
+                        _ => None,
+                    })?;
+                let values: Vec<f64> = rect
+                    .iter()
+                    .map(|value| match value {
+                        lopdf::Object::Integer(value) => Some(*value as f64),
+                        lopdf::Object::Real(value) => Some(f64::from(*value)),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                return Some((
+                    page,
+                    uri,
+                    [values[0], values[1], values[2], values[3]],
+                ));
+            }
+        }
+        None
     }
 
     fn pdf_haystack(path: &Path) -> String {
@@ -11337,6 +11464,229 @@ fn main() {}
                 assert_eq!(found, Some(page), "link {} {}", link.n, link.url);
             }
         }
+    }
+
+    #[test]
+    fn markdown_agent_credit_keeps_page_catalog_positions_and_clean_titles() {
+        if skip_pandoc_xelatex("Markdown agent credit") {
+            return;
+        }
+        let temp = TempDir::new("markdown-agent-credit");
+        let url =
+            "https://example.com/agents/Lead_Name+X?q=1%2F2&mode=on#fragment";
+        let name = format!("Lead_Name+{}", "x".repeat(54));
+        assert_eq!(name.len(), 64);
+        let producer = crate::native::agent_producer::AgentProducer::validate(
+            &name,
+            Some(url),
+        )
+        .expect("validate producer fixture");
+        let title = "A Carefully Wrapped Markdown Report Title for the Synthesis Agent Credit Layout Fixture";
+        let filler = (0..110)
+            .map(|index| {
+                format!(
+                    "Paragraph {index:03} keeps this body long enough to move the later citation onto a later PDF page."
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        let markdown = format!(
+            "Opening [citation]({url}) and [jump](#ending).\n\n{filler}\n\n## Ending\n\nLate body marker [citation]({url}).\n"
+        );
+        let (rendered, reports) = render_agent_pdf(
+            &temp,
+            "linked-credit",
+            &markdown,
+            title,
+            Some(producer.clone()),
+            true,
+        );
+        let super::super::return_links::ReportOutcome::Report(return_report) =
+            reports.return_links
+        else {
+            panic!("return-link report missing: {:?}", reports.return_links);
+        };
+        assert_eq!(return_report.paired, 1, "return links remain enabled");
+        let last_body_page = (1..=page_count(&rendered))
+            .find(|page| {
+                page_text(&rendered, *page).contains("Late body marker")
+            })
+            .expect("late body citation page");
+        assert!(
+            last_body_page >= 4,
+            "body citation is on page {last_body_page}"
+        );
+        let page_one = page_text(&rendered, 1);
+        assert!(page_one.contains("Lead_Name+"), "credit text: {page_one}");
+        assert!(page_one.contains('…'), "64-character name is middle-elided");
+        assert!(
+            page_one.contains("Markdown") && page_one.contains("Fixture"),
+            "wrapped title stays on page one: {page_one}"
+        );
+        let page_one_words = bbox_words(&rendered, 1);
+        let name_words: Vec<&BboxWord> = page_one_words
+            .iter()
+            .filter(|word| {
+                word.text.contains("Lead_Name") || word.text.contains('…')
+            })
+            .collect();
+        assert!(
+            !name_words.is_empty(),
+            "agent name has text bounds: {page_one_words:?}"
+        );
+        assert!(
+            name_words
+                .iter()
+                .all(|word| word.x_min >= 40.0 && word.x_max <= 572.0),
+            "credit text stays within the page: {name_words:?}"
+        );
+
+        let scratch =
+            super::super::workdir::ScratchDir::create("agent-credit-test")
+                .expect("create stamping scratch");
+        let mut extras = Vec::new();
+        super::super::push_producer_extras(&mut extras, Some(&producer));
+        let marker = compose_marker(
+            "ready",
+            "obsidian_ref",
+            title,
+            Some("credit"),
+            &extras,
+        )
+        .expect("compose producer marker");
+        let (stamped, stamped_pages) = pdf_target_mod::stamp_pdf_to_scratch(
+            &rendered,
+            &scratch,
+            &marker,
+            &PdfInfo {
+                title: Some(title.to_string()),
+                author: None,
+            },
+        )
+        .expect("stamp generated credit PDF");
+        assert_eq!(stamped_pages as u32, page_count(&rendered));
+        let (credit_page, credit_uri, rect) = agent_credit_annotation(&stamped)
+            .expect("tagged agent link after stamp");
+        assert_eq!(credit_page, 1);
+        assert_eq!(credit_uri, url);
+        assert!(
+            rect[0] >= 40.0 && rect[2] <= 572.0,
+            "credit link bounds: {rect:?}"
+        );
+        assert!(
+            rect[0] < rect[2] && rect[1] < rect[3],
+            "nonempty link bounds: {rect:?}"
+        );
+
+        let stamped_document =
+            lopdf::Document::load(&stamped).expect("load stamped PDF");
+        let info = stamped_document
+            .trailer
+            .get(b"Info")
+            .ok()
+            .and_then(|value| resolve_pdf_object(&stamped_document, value))
+            .and_then(|value| match value {
+                lopdf::Object::Dictionary(info) => {
+                    info.get(b"Title").ok().cloned()
+                }
+                _ => None,
+            })
+            .and_then(|value| resolve_pdf_object(&stamped_document, &value))
+            .and_then(|value| lopdf::decode_text_string(&value).ok())
+            .expect("PDF Info title");
+        assert_eq!(info, title, "credit does not alter the PDF Info title");
+        assert!(
+            outline_titles(&stamped_document)
+                .iter()
+                .all(|bookmark| !bookmark.contains("Lead_Name")),
+            "credit is not a bookmark: {:?}",
+            outline_titles(&stamped_document)
+        );
+
+        let late_page = (1..=page_count(&stamped))
+            .find(|page| {
+                page_text(&stamped, *page).contains("Late body marker")
+            })
+            .expect("stamped late citation page");
+        let mut links =
+            vec!["Opening citation".to_string(), "Late citation".to_string()]
+                .into_iter()
+                .enumerate()
+                .map(|(index, text)| super::super::code_catalog::CatalogLink {
+                    n: index as u32 + 1,
+                    url: url.to_string(),
+                    text,
+                    title: None,
+                    autolink: false,
+                    context: None,
+                    section: None,
+                    page: None,
+                    page_source: None,
+                })
+                .collect::<Vec<_>>();
+        assert_eq!(
+            super::super::pdf_links::annotate_catalog_links(
+                &mut links,
+                &stamped,
+                Some(url),
+            )
+            .expect("catalog authored links"),
+            (2, 2)
+        );
+        assert_eq!(links[0].page, Some(1));
+        assert_eq!(links[1].page, Some(late_page));
+        assert!(links[1].page.unwrap_or_default() >= 4);
+
+        let disabled =
+            "---\nbob-return-links: false\n---\n\n[jump](#ending)\n\n## Ending\n\n".to_string();
+        let (name_only, disabled_reports) = render_agent_pdf(
+            &temp,
+            "name-only-credit",
+            &disabled,
+            "Name Only",
+            Some(
+                crate::native::agent_producer::AgentProducer::validate(
+                    "Name_Only+1",
+                    None,
+                )
+                .expect("name-only producer"),
+            ),
+            true,
+        );
+        let super::super::return_links::ReportOutcome::Report(disabled_report) =
+            disabled_reports.return_links
+        else {
+            panic!("disabled return-link report missing");
+        };
+        assert!(!disabled_report.enabled);
+        assert_eq!(disabled_report.paired, 0);
+        assert!(page_text(&name_only, 1).contains("Name_Only+1"));
+        assert!(agent_credit_annotation(&name_only).is_none());
+        assert!(link_annotation_uris(&name_only).is_empty());
+
+        let plain = "A report with no agent credit.\n";
+        let (without_agent, _) = render_agent_pdf(
+            &temp,
+            "no-agent-credit",
+            plain,
+            "No Agent",
+            None,
+            true,
+        );
+        let (baseline, _) = render_agent_pdf(
+            &temp,
+            "no-credit-control",
+            plain,
+            "No Agent",
+            None,
+            false,
+        );
+        assert_eq!(
+            pdf_haystack(&without_agent),
+            pdf_haystack(&baseline),
+            "unattributed rendering remains unchanged"
+        );
+        assert!(agent_credit_annotation(&without_agent).is_none());
     }
 
     const TINY_PNG: &[u8] = &[

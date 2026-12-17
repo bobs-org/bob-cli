@@ -31,6 +31,7 @@ pub(crate) mod create;
 pub(crate) mod ingest;
 pub(crate) mod intake;
 
+mod agent_credit;
 mod annotation_tasks;
 mod arxiv;
 mod attach;
