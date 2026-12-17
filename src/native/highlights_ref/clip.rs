@@ -105,6 +105,8 @@ pub(super) struct ClipOptions {
     /// Create's one clock sample, the filed reading task's birth minute
     /// ([`super::create::CreateOptions::birth_minute`]).
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
+    pub(super) json: bool,
+    pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
 }
 
 /// Companion audio for an article capture: none, an explicit `--audio`
@@ -470,18 +472,13 @@ pub(super) fn capture_article(
         &options.parent,
         &title,
         Some(&final_stem),
-        &[
-            ("source_url", MarkerValue::String(web_url.cleaned.clone())),
-            (
-                "author",
-                MarkerValue::String(author.clone().unwrap_or_default()),
-            ),
-            (
-                "published",
-                MarkerValue::String(published.clone().unwrap_or_default()),
-            ),
-            ("captured", MarkerValue::String(clock.stamp.clone())),
-        ],
+        &article_marker_extras(
+            &web_url.cleaned,
+            &author,
+            &published,
+            &clock.stamp,
+            options.producer.as_ref(),
+        ),
     )?;
     // The fetched identity is guarded again: a reread re-resolves its
     // keys against the live index (a redirected or re-identified capture
@@ -875,7 +872,7 @@ pub(super) fn capture_article_overwrite(
             &plan.title,
             replacing,
             explicit_status,
-            false,
+            options.json,
             None,
         );
         return Ok(());
@@ -971,18 +968,13 @@ pub(super) fn capture_article_overwrite(
         .iter()
         .map(|(key, value)| (key.as_str(), value.clone()))
         .collect();
-    let mut marker_extras = vec![
-        ("source_url", MarkerValue::String(url.cleaned.clone())),
-        (
-            "author",
-            MarkerValue::String(author.clone().unwrap_or_default()),
-        ),
-        (
-            "published",
-            MarkerValue::String(published.clone().unwrap_or_default()),
-        ),
-        ("captured", MarkerValue::String(clock.stamp.clone())),
-    ];
+    let mut marker_extras = article_marker_extras(
+        &url.cleaned,
+        &author,
+        &published,
+        &clock.stamp,
+        options.producer.as_ref(),
+    );
     marker_extras.append(&mut carried);
     let marker = compose_marker(
         &status,
@@ -1214,6 +1206,29 @@ pub(super) fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn article_marker_extras(
+    source_url: &str,
+    author: &Option<String>,
+    published: &Option<String>,
+    captured: &str,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
+) -> Vec<(&'static str, MarkerValue)> {
+    let mut extras = vec![
+        ("source_url", MarkerValue::String(source_url.to_string())),
+        (
+            "author",
+            MarkerValue::String(author.clone().unwrap_or_default()),
+        ),
+        (
+            "published",
+            MarkerValue::String(published.clone().unwrap_or_default()),
+        ),
+        ("captured", MarkerValue::String(captured.to_string())),
+    ];
+    super::push_producer_extras(&mut extras, producer);
+    extras
+}
+
 fn field_source(
     override_value: &Option<String>,
     response: &CaptureSuccess,
@@ -1244,6 +1259,12 @@ fn print_dry_run(
     audio: Option<&super::companion::AudioCopyPlan>,
     legacy: &[RecordedSource],
 ) {
+    if super::create::emit_attributed_json_dry_run(
+        options.json,
+        options.producer.as_ref(),
+    ) {
+        return;
+    }
     println!(
         "{} would create Highlights-ready web PDF",
         styler.success_prefix(true)
@@ -1290,6 +1311,7 @@ fn print_dry_run(
             field_source(&options.published, response, "published", "adapter")
         );
     }
+    super::create::print_producer_lines(options.producer.as_ref());
     println!("captured: {captured}");
     println!("status: {}", options.status);
     println!("parent: {}", options.parent);
@@ -1317,18 +1339,13 @@ fn print_dry_run(
         &options.parent,
         title,
         Some(plan.stem.as_str()),
-        &[
-            ("source_url", MarkerValue::String(web_url.cleaned.clone())),
-            (
-                "author",
-                MarkerValue::String(author.clone().unwrap_or_default()),
-            ),
-            (
-                "published",
-                MarkerValue::String(published.clone().unwrap_or_default()),
-            ),
-            ("captured", MarkerValue::String(captured.to_string())),
-        ],
+        &article_marker_extras(
+            &web_url.cleaned,
+            author,
+            published,
+            captured,
+            options.producer.as_ref(),
+        ),
     );
     println!("marker:");
     match marker {

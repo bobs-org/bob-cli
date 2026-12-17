@@ -140,7 +140,7 @@ never fail the command:
 Available commands:
 
 ```bash
-bob ref create <TARGET>... [-A|--author NAME] [-a|--audio PATH] [-b|--bob-dir PATH] [-C|--closed] [-d|--dry-run] [-f|--force] [-H|--html FILE] [-i|--include-id] [-j|--json] [-k|--keep-intake] [-l|--lib-dir PATH] [-L|--listen] [-M|--plain] [-N|--name STEM] [-n|--no-audio] [-o|--output PDF] [-P|--parent NOTE] [-p|--published DATE] [-r|--ref-dir PATH] [-S|--section HEADING]... [-s|--status STATUS] [-T|--title TITLE] [-t|--ref-type DIR] [-x|--xlib-dir PATH]
+bob ref create <TARGET>... [-A|--author NAME] [-a|--audio PATH] [-b|--bob-dir PATH] [-C|--closed] [-d|--dry-run] [-f|--force] [-g|--agent NAME] [-H|--html FILE] [-i|--include-id] [-j|--json] [-k|--keep-intake] [-l|--lib-dir PATH] [-L|--listen] [-M|--plain] [-N|--name STEM] [-n|--no-audio] [-o|--output PDF] [-P|--parent NOTE] [-p|--published DATE] [-r|--ref-dir PATH] [-S|--section HEADING]... [-s|--status STATUS] [-T|--title TITLE] [-t|--ref-type DIR] [-u|--agent-url URL] [-x|--xlib-dir PATH]
 bob ref doctor [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-n|--no-hooks] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
 bob ref marker <pdf> [-b|--bob-dir PATH] [-l|--lib-dir PATH] [-r|--ref-dir PATH] [-x|--xlib-dir PATH]
 bob ref scan [-a|--attended] [-b|--bob-dir PATH] [-d|--dry-run] [-f|--format human|json] [-i|--intake-only] [-j|--jobs N] [-l|--lib-dir PATH] [-n|--no-hooks] [-p|--pdf PATH]... [-r|--ref-dir PATH] [-v|--verbose] [-w|--write-pdfs] [-x|--xlib-dir PATH]
@@ -149,8 +149,9 @@ bob ref sync <pdf> [-b|--bob-dir PATH] [-d|--dry-run] [-l|--lib-dir PATH] [-p|--
 
 `create` captures a web article URL into `xlib/blogs/<slug>.pdf` through the
 pinned web-clip adapter and stamps the same page-1 marker plus the web
-provenance fields (`source_url`, `author`, `published`, `captured`); the
-full contract lives in [`highlights-clip.md`](highlights-clip.md).
+provenance fields (`source_url`, `author`, `published`, `captured`) and,
+when credited, the producer pair (`agent`, `agent_url`); the full contract
+lives in [`highlights-clip.md`](highlights-clip.md).
 
 `create` accepts a vault note, a Markdown file, a local PDF, a PDF URL, an arXiv
 paper URL, or a web article URL and stages `<xlib-dir>/<ref-type>/<stem>.pdf` before

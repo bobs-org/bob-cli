@@ -274,6 +274,7 @@ fn run_preflight(
 /// Validate `-N`/`-t`/`-p` spellings before the duplicate gate, so the
 /// recapture preflight sees the same clean values the planners use.
 fn validate_early_flags(matches: &ArgMatches) -> Result<(), CommandError> {
+    super::create::parse_cli_producer(matches)?;
     if let Some(name) = matches.get_one::<String>("name") {
         clip_url::validate_name(name)?;
     }
@@ -567,11 +568,15 @@ fn plan_reread_collection(
             .clone(),
         title: matches.get_one::<String>("title").cloned(),
         explicit_status: None,
-        capture: super::recapture::CaptureOutcome::Reread(preflight),
+        capture: super::recapture::CaptureOutcome::Reread(preflight.clone()),
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
         // A reread files a new reading now: this run's one clock sample.
         birth_minute: Some(crate::native::env::current_datetime()),
+        producer: super::create::producer_for_capture(
+            matches,
+            &super::recapture::CaptureOutcome::Reread(preflight),
+        )?,
     };
     Ok(PreparedCollection {
         urls: urls.to_vec(),
@@ -664,11 +669,15 @@ fn plan_overwrite_collection(
             .clone(),
         explicit_status,
         title: matches.get_one::<String>("title").cloned(),
-        capture: super::recapture::CaptureOutcome::Overwrite(selection),
+        capture: super::recapture::CaptureOutcome::Overwrite(selection.clone()),
         keep_intake: matches.get_flag("keep-intake"),
         book_birth: None,
         // An overwrite keeps its reading task: not a birth.
         birth_minute: None,
+        producer: super::create::producer_for_capture(
+            matches,
+            &super::recapture::CaptureOutcome::Overwrite(selection),
+        )?,
     };
     let selected = options
         .overwrite()
@@ -948,6 +957,7 @@ fn options_without_parent_for_attach(
         book_birth: None,
         // Attach files an earlier create's queued reading: not a birth.
         birth_minute: None,
+        producer: None,
     })
 }
 
@@ -1017,6 +1027,7 @@ fn options_from_matches(
         // This run's one clock sample: the minute the collection's
         // reading task is filed.
         birth_minute: Some(crate::native::env::current_datetime()),
+        producer: super::create::parse_cli_producer(matches)?,
     })
 }
 
@@ -1371,7 +1382,7 @@ fn capture_and_install_overwrite(
             title,
             replacing_audio,
             options.explicit_status.as_deref(),
-            false,
+            options.json,
             None,
         );
         return Ok(());
@@ -1582,6 +1593,7 @@ fn capture_and_install_overwrite(
     if let Some(published) = published_line(&derived) {
         println!("{published}");
     }
+    super::create::print_producer_lines(options.producer.as_ref());
     let installed_bytes = fs::metadata(&target_plan.target)
         .map(|metadata| metadata.len())
         .unwrap_or(0);
@@ -1824,25 +1836,25 @@ fn collection_marker(
             .map(|url| MarkerValue::String(url.cleaned.clone()))
             .collect(),
     );
+    let mut extras = vec![
+        ("source_url", source_url),
+        (
+            "author",
+            MarkerValue::String(derived.author.clone().unwrap_or_default()),
+        ),
+        (
+            "published",
+            MarkerValue::String(derived.published.clone().unwrap_or_default()),
+        ),
+        ("captured", MarkerValue::String(captured.to_string())),
+    ];
+    super::push_producer_extras(&mut extras, options.producer.as_ref());
     super::compose_marker(
         &options.status,
         &options.parent,
         &derived.title,
         Some(plan.stem.as_str()),
-        &[
-            ("source_url", source_url),
-            (
-                "author",
-                MarkerValue::String(derived.author.clone().unwrap_or_default()),
-            ),
-            (
-                "published",
-                MarkerValue::String(
-                    derived.published.clone().unwrap_or_default(),
-                ),
-            ),
-            ("captured", MarkerValue::String(captured.to_string())),
-        ],
+        &extras,
     )
 }
 
@@ -1987,6 +1999,7 @@ fn print_success(
     if let Some(published) = published_line(derived) {
         println!("{published}");
     }
+    super::create::print_producer_lines(options.producer.as_ref());
     println!("captured: {captured}");
     println!("status: {}", options.status);
     println!("parent: {}", options.parent);
@@ -2048,6 +2061,12 @@ fn print_dry_run(
     captured_stamp: &str,
 ) -> Result<(), CommandError> {
     let captured = captured_stamp;
+    if super::create::emit_attributed_json_dry_run(
+        options.json,
+        options.producer.as_ref(),
+    ) {
+        return Ok(());
+    }
     println!(
         "{} would create Highlights-ready PDF from {} web articles",
         styler.success_prefix(true),
@@ -2080,6 +2099,7 @@ fn print_dry_run(
     if let Some(published) = published_line(derived) {
         println!("{published}");
     }
+    super::create::print_producer_lines(options.producer.as_ref());
     println!("captured: {captured}");
     println!("status: {}", options.status);
     println!("parent: {}", options.parent);

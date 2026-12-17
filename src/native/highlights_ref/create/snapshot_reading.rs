@@ -232,6 +232,7 @@ pub(crate) fn create_snapshot_reading_copy(
         // A reading copy files its reading task now, through the create
         // route: one clock sample per copy.
         birth_minute: Some(bob_env::current_datetime()),
+        producer: None,
     };
     let display_path = note.display_path.clone();
     if dry_run {

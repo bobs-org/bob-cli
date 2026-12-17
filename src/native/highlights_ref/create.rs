@@ -315,6 +315,10 @@ pub(super) struct CreateOptions {
     /// (`docs/task-instants.md` §Witness rule). A kept or later-drained
     /// PDF does not carry it.
     pub(super) birth_minute: Option<chrono::NaiveDateTime>,
+    /// Effective producer pair after family selection. Explicit `-g`/`-u`
+    /// replace together; otherwise a reread inherits the newest reading
+    /// and an overwrite inherits the selected reading.
+    pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
 }
 
 /// The print options of a vault-note reading copy that change what it
@@ -377,6 +381,67 @@ impl CreateOptions {
         &self,
     ) -> Option<&super::recapture::OverwriteSelection> {
         self.capture.overwrite()
+    }
+}
+
+/// Parse `-g/--agent` and `-u/--agent-url` before recovery, fetch, or
+/// writes. A URL without a name is exit 2; name alone is valid.
+pub(super) fn parse_cli_producer(
+    matches: &ArgMatches,
+) -> Result<Option<crate::native::agent_producer::AgentProducer>> {
+    let name = matches.get_one::<String>("agent").map(String::as_str);
+    let url = matches.get_one::<String>("agent-url").map(String::as_str);
+    match (name, url) {
+        (None, None) => Ok(None),
+        (None, Some(_)) => Err(CommandError::new(
+            "--agent-url requires --agent\nhint: pass -g NAME with -u URL, or omit both",
+        )
+        .with_exit_code(2)),
+        (Some(name), url) => crate::native::agent_producer::AgentProducer::validate(
+            name, url,
+        )
+        .map(Some)
+        .map_err(|message| CommandError::new(message).with_exit_code(2)),
+    }
+}
+
+/// Resolve the pair stamped on this capture after family selection.
+pub(super) fn resolve_effective_producer(
+    supplied: Option<crate::native::agent_producer::AgentProducer>,
+    capture: &CaptureOutcome,
+) -> Option<crate::native::agent_producer::AgentProducer> {
+    if supplied.is_some() {
+        return supplied;
+    }
+    match capture {
+        CaptureOutcome::Fresh => None,
+        CaptureOutcome::Reread(preflight) => {
+            preflight.defaults.producer.clone()
+        }
+        CaptureOutcome::Overwrite(selection) => {
+            selection.defaults.producer.clone()
+        }
+    }
+}
+
+pub(super) fn producer_for_capture(
+    matches: &ArgMatches,
+    capture: &CaptureOutcome,
+) -> Result<Option<crate::native::agent_producer::AgentProducer>> {
+    let supplied = parse_cli_producer(matches)?;
+    Ok(resolve_effective_producer(supplied, capture))
+}
+
+/// Print each effective producer key once on a human dry-run.
+pub(super) fn print_producer_lines(
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
+) {
+    let Some(producer) = producer else {
+        return;
+    };
+    println!("agent: {}", producer.name);
+    if let Some(url) = &producer.url {
+        println!("agent_url: {url}");
     }
 }
 
@@ -505,6 +570,7 @@ struct CreatePlan {
     author: Option<String>,
     published: Option<String>,
     summary: Option<String>,
+    producer: Option<crate::native::agent_producer::AgentProducer>,
     source_url: Option<String>,
     source_note: Option<String>,
     source_markdown: Option<String>,
@@ -718,6 +784,20 @@ pub(crate) fn command() -> ClapCommand {
                 .action(ArgAction::Append)
                 .value_parser(clap::builder::OsStringValueParser::new())
                 .help("Vault note, Markdown file, PDF file, PDF URL, arXiv paper URL, Spotify episode URL, Audible book URL, or web article URL; several web article URLs become one reference"),
+        )
+        .arg(
+            Arg::new("agent")
+                .long("agent")
+                .short('g')
+                .value_name("NAME")
+                .help("Credit the synthesis agent that produced this report"),
+        )
+        .arg(
+            Arg::new("agent-url")
+                .long("agent-url")
+                .short('u')
+                .value_name("URL")
+                .help("Hosted page for the credited agent; requires --agent"),
         )
         .arg(
             Arg::new("author")
@@ -935,6 +1015,11 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
             return report_missing_target();
         }
     };
+    // Validate producer flags before recovery, fetch, render, or writes.
+    let supplied_producer = match parse_cli_producer(matches) {
+        Ok(producer) => producer,
+        Err(error) => return report_create_error(error),
+    };
     // Recover an interrupted overwrite before dispatch: a pending intent
     // blocks even dry runs (which stay read-only) until a writing command
     // repairs the vault.
@@ -1151,6 +1236,7 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
             .with_exit_code(2),
         );
     }
+    let producer = resolve_effective_producer(supplied_producer, &capture);
     let options = CreateOptions {
         audio: matches.get_one::<OsString>("audio").map(PathBuf::from),
         author: matches.get_one::<String>("author").cloned(),
@@ -1189,6 +1275,7 @@ fn run_create(matches: &ArgMatches, raw: &[OsString]) -> i32 {
         // One clock sample per run: the minute this create files its
         // reading task or book (`docs/task-instants.md` §Witness rule).
         birth_minute: Some(bob_env::current_datetime()),
+        producer,
     };
 
     match create_pdf(&config, &target_os, &mut prepared, &options) {
@@ -2348,10 +2435,18 @@ fn prepare_local_overwrite_with_book_selection(
     if reprepare {
         let plan = super::overwrite::prepare(config, member, &request, &date)
             .map_err(|refusal| refusal.command_error())?;
-        Ok((plan, request, replacing))
+        Ok((with_effective_producer(plan, options), request, replacing))
     } else {
-        Ok((preview, request, false))
+        Ok((with_effective_producer(preview, options), request, false))
     }
+}
+
+fn with_effective_producer(
+    mut plan: OverwritePreflight,
+    options: &CreateOptions,
+) -> OverwritePreflight {
+    plan.producer = options.producer.clone();
+    plan
 }
 
 fn overwrite_book_selection(
@@ -2385,7 +2480,11 @@ fn prepare_web_overwrite(
         let plan =
             super::overwrite::prepare(config, member, &request, &clock.date)
                 .map_err(|refusal| refusal.command_error())?;
-        return Ok((plan, request, replacing_audio(options)));
+        return Ok((
+            with_effective_producer(plan, options),
+            request,
+            replacing_audio(options),
+        ));
     }
     prepare_local_overwrite(config, options, selection)
 }
@@ -2440,6 +2539,7 @@ pub(super) fn stamp_overwrite_source(
     );
     let captured = super::note::capture_clock().stamp;
     let mut extras = extra_fields;
+    super::push_producer_extras(&mut extras, options.producer.as_ref());
     // `keep_user_fields = keep`: carry the old aliases, topics, and
     // research into the replacement marker whenever the new capture does
     // not supply them. An explicit capture-supplied value wins.
@@ -2768,6 +2868,7 @@ fn overwrite_markdown(
         author: author.clone(),
         published: published.clone(),
         summary: None,
+        producer: options.producer.clone(),
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown.clone()),
@@ -3061,6 +3162,7 @@ fn overwrite_vault_note(
             author: author.clone(),
             published: published.clone(),
             summary: vault_note_summary(&snapshot),
+            producer: options.producer.clone(),
             source_url: None,
             source_note: Some(source_note.clone()),
             source_markdown: Some(snapshot.source_markdown.clone()),
@@ -3354,6 +3456,8 @@ fn create_article_route(
         },
         reread: options.reread().cloned(),
         birth_minute: options.birth_minute,
+        json: options.json,
+        producer: options.producer.clone(),
     };
     // `-i` is accepted and is a no-op: the clip engine always stamps `id`.
     // (`-L` conflicts with `-a` at the CLI, so both can never be set.)
@@ -3831,6 +3935,7 @@ fn create_vault_note_route_with_outcome(
         published.as_deref(),
         summary.as_deref(),
         Some(&source_note),
+        options.producer.as_ref(),
         Some(&clock_stamp),
         false,
         hidden_notes,
@@ -3857,6 +3962,7 @@ fn create_vault_note_route_with_outcome(
         author,
         published,
         summary,
+        producer: options.producer.clone(),
         source_url: None,
         source_note: Some(source_note),
         source_markdown: Some(snapshot.source_markdown.clone()),
@@ -3910,6 +4016,10 @@ fn create_snapshot_plan(
     };
     let audio_uri = play_uri(config, &plan)?;
     if options.dry_run {
+        if options.producer.is_some() && emit_json_dry_run(options, None, None)
+        {
+            return Ok(None);
+        }
         if let (Some(command), Some(flow)) = (listen, listen_flow.as_ref()) {
             println!(
                 "{}",
@@ -4241,6 +4351,7 @@ fn print_snapshot_plan(
         println!("audio: none");
     }
     println!("title: {}", plan.title);
+    print_producer_lines(options.producer.as_ref());
     if let Some(captured) = &plan.captured {
         println!("captured: {captured}");
     }
@@ -5410,6 +5521,12 @@ fn create_markdown_plan(
     };
     let audio_uri = play_uri(config, &plan)?;
     if options.dry_run {
+        // Attributed `-d -j` replaces the whole human preview, including
+        // source-store and local-link lines that follow `print_plan`.
+        if options.producer.is_some() && emit_json_dry_run(options, None, None)
+        {
+            return Ok(());
+        }
         if let Some((command, flow, render_path)) = &listen_setup {
             println!(
                 "{}",
@@ -5807,6 +5924,7 @@ fn create_local_pdf_route(
         &options.parent,
         &pdf_plan,
         id.as_deref(),
+        options.producer.as_ref(),
     )?;
     let info = PdfInfo {
         title: Some(pdf_plan.title.clone()),
@@ -6196,6 +6314,7 @@ fn create_pdf_url_route(
         &options.parent,
         &pdf_plan,
         id.as_deref(),
+        options.producer.as_ref(),
     )?;
     let info = PdfInfo {
         title: Some(pdf_plan.title.clone()),
@@ -6653,6 +6772,7 @@ fn create_arxiv_route(
         &options.parent,
         &pdf_plan,
         id.as_deref(),
+        options.producer.as_ref(),
     )?;
     let info = PdfInfo {
         title: Some(pdf_plan.title.clone()),
@@ -6810,6 +6930,43 @@ pub(super) fn plan_pdf_audio(
     companion_mod::plan_reused_companion(target_plan, extra_beside)
 }
 
+pub(super) fn insert_producer_json(
+    value: &mut serde_json::Value,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
+) {
+    let Some(producer) = producer else {
+        return;
+    };
+    value["agent"] = serde_json::Value::String(producer.name.clone());
+    value["agent_url"] = match &producer.url {
+        Some(url) => serde_json::Value::String(url.clone()),
+        None => serde_json::Value::Null,
+    };
+}
+
+/// JSON dry-run for attributed captures on routes whose no-producer
+/// `-d -j` output stays human.
+pub(super) fn emit_attributed_json_dry_run(
+    json: bool,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
+) -> bool {
+    if !json || producer.is_none() {
+        return false;
+    }
+    let mut value = serde_json::json!({
+        "ok": true,
+        "dry_run": true,
+        "writes": "none",
+    });
+    insert_producer_json(&mut value, producer);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value)
+            .unwrap_or_else(|_| { "{\"ok\":false}".to_string() })
+    );
+    true
+}
+
 /// Print JSON dry-run, replacing human output. Returns true when the
 /// caller should skip the rest of the human dry-run (JSON already
 /// includes `writes: none`). The birth preview rides additively beside
@@ -6827,6 +6984,7 @@ pub(super) fn emit_json_dry_run(
         "dry_run": true,
         "writes": "none",
     });
+    insert_producer_json(&mut value, options.producer.as_ref());
     if let Some(outline) = outline {
         value["outline"] = crate::native::books::dry_run_outline_json(outline);
     }
@@ -7086,6 +7244,7 @@ fn print_pdf_dry_run(
             pdf_plan.published_source.unwrap_or("arxiv api")
         );
     }
+    print_producer_lines(options.producer.as_ref());
     if let Some(captured) = &pdf_plan.captured {
         println!("captured: {captured}");
     }
@@ -7248,6 +7407,7 @@ fn plan_markdown(
         published.as_deref(),
         None,
         None,
+        options.producer.as_ref(),
         Some(&clock.stamp),
         false,
         None,
@@ -7271,6 +7431,7 @@ fn plan_markdown(
         author,
         published,
         summary: None,
+        producer: options.producer.clone(),
         source_url: None,
         source_note: None,
         source_markdown: Some(markdown),
@@ -7332,11 +7493,13 @@ fn compose_markdown_marker(
     published: Option<&str>,
     summary: Option<&str>,
     source_note: Option<&str>,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
     captured: Option<&str>,
     return_links: bool,
     hidden_notes: Option<usize>,
 ) -> Result<String> {
     let mut extras: Vec<(&str, MarkerValue)> = Vec::new();
+    super::push_producer_extras(&mut extras, producer);
     if let Some(author) = author.filter(|value| !value.is_empty()) {
         extras.push(("author", MarkerValue::String(author.to_string())));
     }
@@ -7403,6 +7566,7 @@ fn stamp_marker_for_outcome(
         plan.published.as_deref(),
         plan.summary.as_deref(),
         plan.source_note.as_deref(),
+        plan.producer.as_ref(),
         plan.captured.as_deref(),
         true,
         plan.hidden_notes,
@@ -8143,6 +8307,7 @@ fn print_plan(
     if let Some(published) = &plan.published {
         println!("published: {published} (override)");
     }
+    print_producer_lines(options.producer.as_ref());
     if let Some(captured) = &plan.captured {
         println!("captured: {captured}");
     }
@@ -8224,6 +8389,7 @@ mod tests {
             keep_intake: false,
             book_birth: None,
             birth_minute: None,
+            producer: None,
         }
     }
 
@@ -8571,6 +8737,7 @@ mod tests {
             Some("2026-01-02"),
             Some("A useful dek."),
             None,
+            None,
             Some("2026-10-16T12:00-0400"),
             false,
             None,
@@ -8669,6 +8836,7 @@ mod tests {
             Some("2026-01-02"),
             None,
             None,
+            None,
             Some("2026-10-16T12:00-0400"),
             false,
             None,
@@ -8711,6 +8879,7 @@ mod tests {
             None,
             None,
             Some("eat"),
+            None,
             Some("2026-10-16T12:00-0400"),
             true,
             Some(2),
@@ -8740,6 +8909,7 @@ mod tests {
             None,
             None,
             Some("eat"),
+            None,
             Some("2026-10-16T12:00-0400"),
             false,
             None,
@@ -8764,6 +8934,7 @@ mod tests {
             "mac_inbox",
             &plan.title,
             plan.id.as_deref(),
+            None,
             None,
             None,
             None,
@@ -8870,6 +9041,7 @@ mod tests {
             "sase",
             &pdf_plan,
             Some("report"),
+            None,
         )
         .expect("compose pdf marker");
         let captured_pos = marker
@@ -9411,6 +9583,7 @@ mod tests {
             author: None,
             published: None,
             summary: None,
+            producer: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(LONE_H1_SOURCE.to_string()),
@@ -9606,6 +9779,7 @@ mod tests {
             author: None,
             published: None,
             summary: None,
+            producer: None,
             source_url: None,
             source_note: None,
             source_markdown: Some("# Report".to_string()),
@@ -9920,6 +10094,7 @@ mod tests {
             author: None,
             published: None,
             summary: None,
+            producer: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(source.clone()),
@@ -10148,6 +10323,7 @@ mod tests {
             author: None,
             published: None,
             summary: None,
+            producer: None,
             source_url: None,
             source_note: None,
             source_markdown: Some(mermaid_markdown()),

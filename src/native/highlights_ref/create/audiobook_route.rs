@@ -114,6 +114,7 @@ pub(super) fn create_audiobook_route(
 
     let audio = plan_pdf_audio(config, &target_plan, options, None)?;
     let mut fields = marker_fields(&dossier);
+    super::super::push_producer_extras(&mut fields, options.producer.as_ref());
     fields.push((FIELD_CAPTURED, MarkerValue::String(clock.stamp.clone())));
     let marker = compose_marker(
         &options.status,
@@ -518,6 +519,7 @@ fn print_dry_run(
         _ => println!("library_destination: n/a (external target)"),
     }
     print_facts(dossier, true);
+    print_producer_lines(options.producer.as_ref());
     println!("chapters: {}", chapter_line(dossier));
     println!("cover: {}", if dossier.has_cover() { "yes" } else { "no" });
     println!("captured: {captured}");

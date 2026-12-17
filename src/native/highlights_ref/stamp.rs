@@ -893,6 +893,21 @@ pub(super) fn validate_ref_type(ref_type: &str) -> Result<()> {
     Ok(())
 }
 
+/// Append both producer scalar extras as a unit. Name-only credits omit
+/// `agent_url`; an absent producer adds nothing.
+pub(super) fn push_producer_extras(
+    extras: &mut Vec<(&str, MarkerValue)>,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
+) {
+    let Some(producer) = producer else {
+        return;
+    };
+    extras.push((FIELD_AGENT, MarkerValue::String(producer.name.clone())));
+    if let Some(url) = &producer.url {
+        extras.push((FIELD_AGENT_URL, MarkerValue::String(url.clone())));
+    }
+}
+
 /// Compose a page-1 marker with the required keys plus the optional
 /// provenance extras (`source_url`, `author`, `published`, `captured`,
 /// `return_links`, `hidden_notes`). Extras are inserted in

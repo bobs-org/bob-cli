@@ -171,6 +171,10 @@ pub(super) struct OverwritePreflight {
     /// Book-promotion or chapter-reconciliation overlay for a books
     /// overwrite.
     pub(super) book: Option<book::BookOverwriteOverlay>,
+    /// Effective producer pair stamped on this replacement. Prepare fills
+    /// the selected member's stored pair; create then replaces it with the
+    /// capture's effective pair (explicit `-g`/`-u` or inherited).
+    pub(super) producer: Option<crate::native::agent_producer::AgentProducer>,
 }
 
 /// A typed refusal so route renderers can preserve the established JSON code.
@@ -955,6 +959,10 @@ pub(super) fn prepare(
         .map(|family| family.source_keys)
         .unwrap_or_default(),
         book,
+        producer: crate::native::agent_producer::AgentProducer::from_stored(
+            member.agent.as_deref(),
+            member.agent_url.as_deref(),
+        ),
     })
 }
 
@@ -1546,6 +1554,8 @@ fn render_frozen_note(
     copy_yaml_key(old_map, &mut archive_front, "title");
     copy_yaml_key(old_map, &mut archive_front, "source_url");
     copy_yaml_key(old_map, &mut archive_front, "created");
+    copy_yaml_key(old_map, &mut archive_front, super::FIELD_AGENT);
+    copy_yaml_key(old_map, &mut archive_front, super::FIELD_AGENT_URL);
     // The old store stays as history; the frozen note keeps the pointer
     // so the archived capture still names its saved Markdown.
     copy_yaml_key(old_map, &mut archive_front, super::FIELD_SOURCE_MARKDOWN);
@@ -2183,6 +2193,8 @@ mod tests {
                 highlights: Some(0),
                 source_keys: Vec::new(),
                 is_queued: false,
+                agent: None,
+                agent_url: None,
             }],
             selected: 0,
             source_keys: BTreeSet::new(),
@@ -2217,6 +2229,35 @@ mod tests {
             "source_url must remain a YAML list"
         );
         assert!(yaml.as_mapping().unwrap().get("id").is_none());
+    }
+
+    #[test]
+    fn frozen_frontmatter_copies_agent_and_agent_url() {
+        let old = concat!(
+            "---\n",
+            "title: Paper\n",
+            "agent: research.9n.final\n",
+            "agent_url: https://example.com/lead\n",
+            "created: 2020-01-01\n",
+            "---\n",
+            "# Paper\n",
+        );
+        let frozen = render_frozen_note(
+            old,
+            "ref/papers/paper.md",
+            "2026-10-25",
+            Some("2020-01-01"),
+            "ready",
+            "Paper",
+            0,
+            None,
+        )
+        .expect("frozen note");
+        assert!(frozen.contains("agent: research.9n.final"), "{frozen}");
+        assert!(
+            frozen.contains("agent_url: https://example.com/lead"),
+            "{frozen}"
+        );
     }
 
     #[test]

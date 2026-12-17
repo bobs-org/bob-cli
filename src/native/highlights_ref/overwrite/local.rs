@@ -49,13 +49,12 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
     source_markdown: Option<&str>,
     files_line: Option<&str>,
 ) {
-    if json
-        && (plan.book.is_some()
-            || matches!(
-                book_selection,
-                Some(crate::native::books::BookBirthSelection::WholeBook)
-            ))
-    {
+    let is_book = plan.book.is_some()
+        || matches!(
+            book_selection,
+            Some(crate::native::books::BookBirthSelection::WholeBook)
+        );
+    if json && is_book {
         print_book_dry_run_json(
             plan,
             title,
@@ -63,6 +62,10 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
             explicit_status,
             book_selection,
         );
+        return;
+    }
+    if json && plan.producer.is_some() {
+        print_overwrite_json(plan, title, replacing_audio, explicit_status);
         return;
     }
     println!("ok would replace Highlights-ready PDF");
@@ -73,6 +76,7 @@ pub(in crate::native::highlights_ref) fn print_dry_run_with_source(
         plan.highlights,
     );
     println!("title: {title}");
+    super::super::create::print_producer_lines(plan.producer.as_ref());
     print_archive_line(plan);
     print_task_line(
         plan,
@@ -243,6 +247,34 @@ fn print_book_dry_run(
     }
 }
 
+fn print_overwrite_json(
+    plan: &OverwritePreflight,
+    title: &str,
+    _replacing_audio: bool,
+    explicit_status: Option<&str>,
+) {
+    let mut value = serde_json::json!({
+        "ok": true,
+        "dry_run": true,
+        "overwrite": {
+            "ref_type": plan.ref_type,
+            "stem": plan.member.stem,
+            "title": title,
+            "status": final_status(plan, explicit_status),
+        },
+        "writes": "none",
+    });
+    super::super::create::insert_producer_json(
+        &mut value,
+        plan.producer.as_ref(),
+    );
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value)
+            .unwrap_or_else(|_| { "{\"ok\":false}".to_string() })
+    );
+}
+
 fn print_book_dry_run_json(
     plan: &OverwritePreflight,
     title: &str,
@@ -294,7 +326,7 @@ fn print_book_dry_run_json(
         }
         _ => serde_json::Value::Null,
     };
-    let value = serde_json::json!({
+    let mut value = serde_json::json!({
         "ok": true,
         "dry_run": true,
         "overwrite": {
@@ -316,6 +348,10 @@ fn print_book_dry_run_json(
         "book_overwrite": book,
         "writes": "none",
     });
+    super::super::create::insert_producer_json(
+        &mut value,
+        plan.producer.as_ref(),
+    );
     println!(
         "{}",
         serde_json::to_string_pretty(&value)

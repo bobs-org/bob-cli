@@ -952,6 +952,8 @@ fn highlights_create_help_lists_options_alphabetically() {
     assert_text_order(
         &help,
         &[
+            "-g, --agent",
+            "-u, --agent-url",
             "-A, --author",
             "-a, --audio",
             "-b, --bob-dir",

@@ -48,6 +48,11 @@ bob ref create report.md -k -P sase
 bob ref create https://example.com/essay -H saved.html -P sase
 bob ref create https://example.com/essay -A "Jane Doe" -p 2026-01-02 -d -P sase
 
+# Credit the synthesis agent that produced this report
+bob ref create report.md -P sase -g research.9n.final
+bob ref create report.md -P sase -g research.9n.final -u https://example.com/lead
+bob ref create report.md -P sase -g research.9n.final -d -j
+
 # Merge a reading packet into one reference and PDF (2–20 web articles)
 bob ref create https://example.com/2024/01/tokio-internals-part-1 \
   https://example.com/2024/02/tokio-internals-part-2 -L -P sase
@@ -1752,6 +1757,17 @@ is adopted as the mode (`-f overwrite URL` captures URL with overwrite); an
 explicit `=` value never adopts a following word. A bare `TARGET` that equals
 a mode, or is within edit distance 2 of one, refuses with exit 2: write
 `./overwrite` for a file and `[[overwrite]]` for a vault note.
+
+`-g, --agent NAME` credits the synthesis agent on the new reading. The name
+is 1–64 safe ASCII characters and must contain a letter. `-u, --agent-url URL`
+adds the agent's hosted page and requires `-g`; a URL alone exits 2. First
+capture omits both keys unless you pass them. Bare `-f` inherits the newest
+reading's pair onto the new `__vN`. `-f=overwrite` inherits the selected
+reading's pair, or replaces name and URL together when you pass `-g` (an
+omitted URL clears a stored one). An audio-only attach does not rewrite
+provenance. `-d` prints each effective key once; `-d -j` adds top-level
+`agent` and `agent_url` on attributed previews and leaves existing
+no-producer output unchanged.
 
 Bare `-f` on an already-captured source reads it again as `<stem>__vN`
 beside the earlier readings: the newest reading's parent and type become the

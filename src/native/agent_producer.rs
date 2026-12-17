@@ -14,8 +14,6 @@ pub(crate) struct AgentProducer {
 impl AgentProducer {
     /// Validate explicit producer input. Surrounding whitespace is trimmed
     /// from both fields; URL path/query/fragment spelling is otherwise kept.
-    // The following creation phase wires this seam to `bob ref create` input.
-    #[allow(dead_code)]
     pub(crate) fn validate(
         name: &str,
         url: Option<&str>,

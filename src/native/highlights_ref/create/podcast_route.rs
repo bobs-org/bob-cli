@@ -125,6 +125,7 @@ pub(super) fn create_podcast_route(
     }
     let audio = plan_pdf_audio(config, &target_plan, options, None)?;
     let mut fields = marker_fields(&dossier);
+    super::super::push_producer_extras(&mut fields, options.producer.as_ref());
     fields.push((FIELD_CAPTURED, MarkerValue::String(clock.stamp.clone())));
     let marker = compose_marker(
         &options.status,
@@ -260,7 +261,7 @@ fn overwrite_podcast(
             &plan.title,
             replacing,
             options.explicit_status.as_deref(),
-            false,
+            options.json,
             None,
         );
         return Ok(());
@@ -418,6 +419,12 @@ fn print_dry_run(
     options: &CreateOptions,
     legacy: &[sources_mod::RecordedSource],
 ) {
+    if super::emit_attributed_json_dry_run(
+        options.json,
+        options.producer.as_ref(),
+    ) {
+        return;
+    }
     println!(
         "{} would create Highlights-ready podcast PDF",
         styler.success_prefix(true)
@@ -462,6 +469,7 @@ fn print_dry_run(
     if !byline.is_empty() {
         println!("{}", byline.join(" · "));
     }
+    print_producer_lines(options.producer.as_ref());
     println!(
         "duration: {} · chapters: {} · cover: {}",
         dossier

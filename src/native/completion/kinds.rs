@@ -1034,6 +1034,16 @@ const TABLE: &[Entry] = &[
         arg: "output",
         kind: Kind::Files(Some("*.pdf")),
     },
+    Entry {
+        path: &["ref", "create"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["ref", "create"],
+        arg: "agent-url",
+        kind: Kind::FreeText,
+    },
     // `bob ref find` takes free-text queries and a score floor.
     Entry {
         path: &["ref", "find"],
@@ -1972,6 +1982,14 @@ mod tests {
         assert_eq!(
             lookup_exact(&["ref", "create"], "output"),
             Some(Kind::Files(Some("*.pdf")))
+        );
+        assert_eq!(
+            lookup_exact(&["ref", "create"], "agent"),
+            Some(Kind::FreeText)
+        );
+        assert_eq!(
+            lookup_exact(&["ref", "create"], "agent-url"),
+            Some(Kind::FreeText)
         );
         assert_eq!(lookup_exact(&["completion", "zsh"], "output"), None);
         assert_eq!(lookup_generic("output"), None);

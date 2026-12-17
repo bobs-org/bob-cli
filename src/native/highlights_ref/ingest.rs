@@ -1509,6 +1509,7 @@ fn ingest_pdf_url_route(
         parent,
         &pdf_plan,
         id.as_deref(),
+        None,
     )
     .map_err(command_error)?;
     let info = PdfInfo {
@@ -1651,6 +1652,7 @@ fn ingest_arxiv_route(
         parent,
         &pdf_plan,
         id.as_deref(),
+        None,
     )
     .map_err(command_error)?;
     let info = PdfInfo {

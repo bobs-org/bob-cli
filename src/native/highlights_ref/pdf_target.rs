@@ -561,11 +561,13 @@ pub(super) fn compose_pdf_marker(
     parent: &str,
     plan: &PdfPlan,
     id: Option<&str>,
+    producer: Option<&crate::native::agent_producer::AgentProducer>,
 ) -> Result<String> {
     let mut extras: Vec<(&str, MarkerValue)> = Vec::new();
     if let Some(source_url) = &plan.source_url {
         extras.push(("source_url", MarkerValue::String(source_url.clone())));
     }
+    super::push_producer_extras(&mut extras, producer);
     if let Some(author) = &plan.author {
         extras.push(("author", MarkerValue::String(author.clone())));
     }

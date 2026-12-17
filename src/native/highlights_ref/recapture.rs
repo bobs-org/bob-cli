@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use super::sources::RecordedSource;
-use super::{CommandError, Config};
+use super::{CommandError, Config, FIELD_AGENT, FIELD_AGENT_URL};
+use crate::native::agent_producer::AgentProducer;
 use crate::native::ref_library::{
     build_index, rows_for_notes, LibraryConfig, ParsedFrontmatter, RefRow,
 };
@@ -54,6 +55,10 @@ pub(in crate::native::highlights_ref) struct FamilyMember {
     pub source_keys: Vec<String>,
     /// True for queued intake PDFs.
     pub is_queued: bool,
+    /// Stored `agent` from the member note or queued PDF marker.
+    pub agent: Option<String>,
+    /// Stored `agent_url` from the member note or queued PDF marker.
+    pub agent_url: Option<String>,
 }
 
 /// One selected capture family: the root plus every live member.
@@ -228,6 +233,8 @@ impl RereadPlan {
 pub(in crate::native::highlights_ref) struct FamilyDefaults {
     pub parent: Option<String>,
     pub ref_type: Option<String>,
+    /// Safe producer pair from the member note or queued PDF marker.
+    pub producer: Option<AgentProducer>,
 }
 
 /// Route-specific identity used when a planned title-route stem is already
@@ -271,6 +278,10 @@ pub(super) fn family_defaults(member: &FamilyMember) -> FamilyDefaults {
     FamilyDefaults {
         parent: member.task_path.clone(),
         ref_type: member.ref_type.clone(),
+        producer: AgentProducer::from_stored(
+            member.agent.as_deref(),
+            member.agent_url.as_deref(),
+        ),
     }
 }
 
@@ -799,6 +810,7 @@ pub(super) fn queued_reread(
 ) -> Result<RereadPreflight, CommandError> {
     let relative = vault_relative(target, &config.bob_dir);
     let stem = stem_of_path(&relative);
+    let queued_agent = stored_producer_from_pdf(target);
     let member = FamilyMember {
         path: relative.clone(),
         stem: stem.clone(),
@@ -813,15 +825,15 @@ pub(super) fn queued_reread(
         highlights: None,
         source_keys: Vec::new(),
         is_queued: true,
+        agent: queued_agent.0,
+        agent_url: queued_agent.1,
     };
     let family = select_family(&relative, stem, vec![member]);
     let next = allocate_for_family(config, &family)?;
+    let defaults = family_defaults(family.newest());
     Ok(RereadPreflight {
         plan: RereadPlan { family, stem: next },
-        defaults: FamilyDefaults {
-            parent: None,
-            ref_type: Some(ref_type.to_string()),
-        },
+        defaults,
     })
 }
 
@@ -1622,11 +1634,14 @@ fn member_from_row(row: &RefRow, bob_dir: &Path) -> FamilyMember {
         highlights: note_highlights(bob_dir, &row.path),
         source_keys: comparison_keys(row),
         is_queued: false,
+        agent: row.agent.clone(),
+        agent_url: row.agent_url.clone(),
     }
 }
 
 fn queued_member(hit: &RecordedSource, bob_dir: &Path) -> FamilyMember {
     let relative = vault_relative(&hit.path, bob_dir);
+    let (agent, agent_url) = stored_producer_from_pdf(&hit.path);
     FamilyMember {
         stem: stem_of_path(&relative),
         path: relative.clone(),
@@ -1641,6 +1656,8 @@ fn queued_member(hit: &RecordedSource, bob_dir: &Path) -> FamilyMember {
         highlights: None,
         source_keys: vec![hit.dedupe_key.clone()],
         is_queued: true,
+        agent,
+        agent_url,
     }
 }
 
@@ -1659,7 +1676,28 @@ fn unindexed_member(hit: &RecordedSource, relative: &str) -> FamilyMember {
         highlights: None,
         source_keys: vec![hit.dedupe_key.clone()],
         is_queued: false,
+        agent: None,
+        agent_url: None,
     }
+}
+
+fn stored_producer_from_pdf(path: &Path) -> (Option<String>, Option<String>) {
+    let Ok(marker) = super::marker::read_pdf_marker(path) else {
+        return (None, None);
+    };
+    let Ok(projection) = super::marker::parse_marker(&marker.contents) else {
+        return (None, None);
+    };
+    (
+        projection
+            .get(FIELD_AGENT)
+            .and_then(super::MarkerValue::as_string)
+            .map(str::to_string),
+        projection
+            .get(FIELD_AGENT_URL)
+            .and_then(super::MarkerValue::as_string)
+            .map(str::to_string),
+    )
 }
 
 /// The type directory of a queued intake PDF (`xlib/<type>/…`).
