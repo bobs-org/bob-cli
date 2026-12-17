@@ -105,6 +105,10 @@ pub(crate) struct TookEligible {
     pub(crate) bullet_range: Range<usize>,
     /// Effective type in the spelling from the current type catalog.
     pub(crate) effective_type: Option<String>,
+    /// Normalized effective type key behind `effective_type`, for
+    /// `agree::settle_closed`. Kept alongside the display spelling so the
+    /// assemble phase (bob-cli-109.1.1.4) does not recompute it.
+    pub(crate) effective_type_key: Option<String>,
     pub(crate) clock: ClockResolution,
     /// One-based source placeholder line, useful for fresh-coordinate checks.
     pub(crate) ledger_line: usize,
@@ -268,14 +272,16 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
         reading: input.plan.reading_theme().map(str::to_string),
         default: input.plan.default_type().map(str::to_string),
     });
-    let effective_type = pomodoro_themes::suggest::effective_type_key(
+    let effective_type_key = pomodoro_themes::suggest::effective_type_key(
         &mut resolver,
         input.plan.reading_theme(),
         input.plan.default_type(),
         source_relative,
         line,
-    )
-    .map(|key| input.catalog.display_name(&key, &key));
+    );
+    let effective_type = effective_type_key
+        .as_ref()
+        .map(|key| input.catalog.display_name(key, key));
     let clock =
         pomodoro_homes::effective_clock(&mut resolver, source_relative, line);
 
@@ -293,6 +299,7 @@ pub(crate) fn check_eligibility<V: CloseVault + ?Sized>(
         .len(),
         bullet_range: bullet.line_index..bullet.end_line,
         effective_type,
+        effective_type_key,
         clock,
         ledger_line: matched.entry.line,
     })
@@ -324,6 +331,8 @@ fn vault_relative(root: &Path, path: &Path) -> PathBuf {
     }
     normalized
 }
+
+pub(crate) mod assemble;
 
 #[cfg(test)]
 mod tests;

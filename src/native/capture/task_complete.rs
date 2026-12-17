@@ -1172,7 +1172,12 @@ fn completed_line_hint(
 /// Link liveness for today's staged day file, resolved through the
 /// staged snapshot vault: `Done` for this batch's completed identities,
 /// `Live` for links to open tasks, omitted for anything else.
-fn compute_link_statuses(
+/// Shared staged link resolver for the Took record path: resolve every
+/// ledger link against the staged snapshot, marking batch-completed links
+/// `Done` and open or canceled ones by status. The `-T` submit path
+/// (bob-cli-109.2) calls this for the post-successor day; the assemble
+/// engine takes the resulting map as input so previews and tests share it.
+pub(super) fn compute_link_statuses(
     bob_dir: &Path,
     planner: &CaptureBatchPlanner,
     day_file: &Path,
