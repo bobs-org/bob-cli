@@ -481,7 +481,7 @@ pub(crate) fn with_type_mismatch_lints(
             if key != "meet" {
                 push_lint(
                     format!(
-                        "{} task under {} · {route}#^{} · Ctrl+Shift+M to move or Ctrl+Shift+P t to retype",
+                        "{} task under {} · {route}#^{} · Ctrl+Shift+M to move or Space t to retype",
                         suggestion.theme.name, task.entry_name, task.block_id,
                     ),
                     Some(suggestion.theme.clone()),

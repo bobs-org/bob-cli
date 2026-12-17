@@ -1,4 +1,4 @@
-//! Byte-for-byte parity with the Obsidian `Ctrl+Shift+P` picker's
+//! Byte-for-byte parity with the Obsidian Task Card picker's
 //! `🗓️ **SCHEDULE LOG**` marker and roll-reason text. Mirrors the constants
 //! in the nav plugin's `src/030-schedule-log.js` formatter and its
 //! schedule-log/priority-roll formatters;

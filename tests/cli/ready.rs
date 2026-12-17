@@ -267,13 +267,13 @@ fn overview_human_has_sections_order_and_no_ansi() {
         "expected the quickest win:\n{human}"
     );
     assert!(
-        human.contains("defer Ctrl+Shift+P 1\u{2013}4")
-            && human.contains("drop Ctrl+Shift+P x")
-            && human.contains("sequence Ctrl+Shift+P b"),
+        human.contains("defer Space 1\u{2013}4")
+            && human.contains("drop Space x")
+            && human.contains("sequence Space b"),
         "expected the Task Card ready hint:\n{human}"
     );
     assert!(
-        !human.contains("sequence / defer / drop Ctrl+Shift+P")
+        !human.contains("sequence / defer / drop Space")
             && !human.contains("type to search"),
         "the classic ready hint must not appear:\n{human}"
     );
@@ -453,7 +453,7 @@ fn worklist_lists_file_order_with_also_here() {
     );
     assert!(
         human.contains("Make room for 4:")
-            && human.contains("sequence Ctrl+Shift+P b"),
+            && human.contains("sequence Space b"),
         "expected the make-room footer:\n{human}"
     );
     assert_stdout_has_no_ansi(&output);
@@ -470,13 +470,13 @@ fn overview_human_always_advertises_task_card_keys() {
         assert_success(&output);
         let human = stdout(&output);
         assert!(
-            human.contains("defer Ctrl+Shift+P 1\u{2013}4")
-                && human.contains("drop Ctrl+Shift+P x")
-                && human.contains("sequence Ctrl+Shift+P b"),
+            human.contains("defer Space 1\u{2013}4")
+                && human.contains("drop Space x")
+                && human.contains("sequence Space b"),
             "{day}: expected Task Card ready hints:\n{human}"
         );
         assert!(
-            !human.contains("sequence / defer / drop Ctrl+Shift+P"),
+            !human.contains("sequence / defer / drop Space"),
             "{day}: the classic wording must not appear:\n{human}"
         );
         assert!(

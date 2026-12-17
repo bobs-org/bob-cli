@@ -5,7 +5,7 @@ due prioritized Obsidian task to its own random date inside that task's
 configured priority window. After days or weeks without reviewing tasks, the
 vault fills with overdue P1–P4 tasks that bury the P0 work needing full
 attention. This command is the headless, vault-wide version of the Obsidian
-`Ctrl+Shift+P` picker's same-level 🎲 "roll": it re-schedules the whole
+Task Card picker's same-level 🎲 "roll": it re-schedules the whole
 backlog at once, then publishes the change as a single Git commit that
 cooperates with `bob vault-sync`. The Schedule Log reason token stays
 `randomize`.

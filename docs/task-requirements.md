@@ -666,7 +666,7 @@ as one undo step; a refusal writes nothing and shows its copy:
 | Alt+[ | Opens a reason prompt (`Why drop it? (optional)`) and drops the req with its nested branch; reports `⊘ Dropped “{T}”` (plus `· {k} nested go with it` when `k > 0`) |
 | Alt+] | Restores a dropped req (`↺ Restored “{T}”`); on a pending req refuses with the owner copy below |
 | Ctrl+Enter | Refuses — `Requirements are met when “{Owner}” closes — Ctrl+Enter on the task` |
-| Ctrl+Shift+P | Opens the owner's Task Card |
+| Space | Opens the owner's Task Card |
 | Alt+N, Alt+F, Ctrl+Alt+F, Ctrl+Shift+], Ctrl+Shift+Enter, counted cycles, other lane/schedule gestures | Refuse — `Requirements have no lane or schedule — Ctrl+Shift+T makes it a task` |
 | Any gesture on a carried `[>]` stub | Refuses — `Carried — open the linked task`, and never deletes the stub's link |
 | `o` / `O` | Continues any req line with `- [ ] `, never copying `[-]` or `[>]` |

@@ -14,7 +14,7 @@ default, `bob capture` and Bob Mac Capture file new tasks in `mac_inbox.md`,
 `bob gkeep pull` drains Google Keep into `gkeep_inbox.md`, and `bob gmail sync`
 files `bob`-labelled threads into the area/project named by their routing label, falling back to `gmail_inbox.md` when none or an invalid one is present; `meet_inbox.md` holds no tasks, and `bob gcal sync` writes `[root:: meet_inbox]` on Event Tasks that no other root source claims. New tasks carry no `fresh`
 stamp, so most surface for triage in the NEW tier of the `]s` walk. On an open task in
-an inbox file, every non-closing Ctrl+Shift+P answer and Alt+N ask where the task goes
+an inbox file, every non-closing Task Card answer and Alt+N ask where the task goes
 just before writing; a Ctrl+Shift+Enter link on the task line asks first, so the
 Pomodoro picker suggests the destination's type, while its unlink asks just before
 writing; apply the action in place, then move the task without following it; the route

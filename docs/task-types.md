@@ -979,7 +979,7 @@ section stays in the file for the mirror's `narrowClosed`).
   unchanged, while a planned MEET entry may still move or create below
   but never renames in place.
 - **Lint.** `BUILD task under FIX · sase#^fix-x · Ctrl+Shift+M to move
-  or Ctrl+Shift+P t to retype`.
+  or Space t to retype`.
 
 ## Merged Pomodoros
 

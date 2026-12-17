@@ -790,7 +790,7 @@ default, `bob capture` and Bob Mac Capture file new tasks in `mac_inbox.md`,
 `bob gkeep pull` drains Google Keep into `gkeep_inbox.md`, and `bob gmail sync`
 files `bob`-labelled threads into the area/project named by their routing label, falling back to `gmail_inbox.md` when none or an invalid one is present; `meet_inbox.md` holds no tasks, and `bob gcal sync` writes `[root:: meet_inbox]` on Event Tasks that no other root source claims. New tasks carry no `fresh`
 stamp, so most surface for triage in the NEW tier of the `]s` walk. On an open task in
-an inbox file, every non-closing Ctrl+Shift+P answer and Alt+N ask where the task goes
+an inbox file, every non-closing Task Card answer and Alt+N ask where the task goes
 just before writing; a Ctrl+Shift+Enter link on the task line asks first, so the
 Pomodoro picker suggests the destination's type, while its unlink asks just before
 writing; apply the action in place, then move the task without following it; the route
@@ -1726,7 +1726,7 @@ scopes".
 
 ### Schedule Log {#schedule-log}
 
-When the `<ctrl+shift+p>` Obsidian keymap is used to add the `scheduled` or `priority` dataview property to a task — Task Card `1`–`4` picks a P-level and its frozen date, Enter opens explicit Schedule, and classic search (`/` or type to filter) reaches the same properties — or when `bob capture` uses `%p<N>`, we add a `SCHEDULE LOG` bullet that contains one sub-bullet for each scheduling. Log grammar, opt-in markers, and blank-reason `🤷 no reason given` are unchanged.
+When the Task Card (`Space` in Vim normal mode) is used to add the `scheduled` or `priority` dataview property to a task — Task Card `1`–`4` picks a P-level and its frozen date, Enter opens explicit Schedule, and classic search (`/` or type to filter) reaches the same properties — or when `bob capture` uses `%p<N>`, we add a `SCHEDULE LOG` bullet that contains one sub-bullet for each scheduling. Log grammar, opt-in markers, and blank-reason `🤷 no reason given` are unchanged.
 
 ### Snoozed Task {#snoozed-task}
 
@@ -1883,7 +1883,8 @@ links sit on its own Depends-On line like any task's; while they are open, or
 its inline `scheduled` is future, every open task in its note is Blocked. A
 Blocked task keeps no Task Links under today's open Pomodoros: linking one
 raises its open prerequisites instead, and `bob task reconcile` removes such
-links. Add or remove dep links with Ctrl+Shift+P → Depends on, which
+links. Add or remove dep links with `Space` then `b` in Vim normal mode
+(Depends on; Ctrl+Shift+B is the same stage), which
 fuzzy-searches open tasks across the vault, or by editing the line. A dep link
 is a prerequisite, not a sub-task: closing the dependent never closes its
 targets, and dep links never count as Pomodoro Task Links. See

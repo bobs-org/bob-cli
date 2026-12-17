@@ -40,7 +40,7 @@ bob ready · Tue 2026-10-20 · cap 5 per note
   1 empty · not capped: gkeep_inbox 1 (ready_cap: off)
 
   Make room → bob ready workshop
-  split Ctrl+Shift+N · defer Ctrl+Shift+P 1–4 · drop Ctrl+Shift+P x · sequence Ctrl+Shift+P b
+  split Ctrl+Shift+N · defer Space 1–4 · drop Space x · sequence Space b
 ```
 
 Confirm which notes are CROWDED (over cap), FULL (at cap), or ROOM (under
@@ -60,7 +60,7 @@ match the CLI list.
 
 ## 3. Make deliberate room, then recheck
 
-On a counted task, use one Task Card action (`Ctrl+Shift+P`):
+On a counted task, use one Task Card action (`Space`):
 
 - **Split** a large task (`Ctrl+Shift+N` from the hint line).
 - **Defer** with `1`–`4` (rolls a scheduled date).

@@ -689,7 +689,7 @@ implicitly P0 (do it now, no roll), so there is no `%p0`. An explicit `%s<N>`
 wins the scheduled date; `%p<N>` still writes the priority. A rolled `%p<N>`
 date also writes a `🗓️ **SCHEDULE LOG**` child bullet with one dated `🎲 …`
 entry recording why, byte-for-byte matching what the Obsidian
-`Ctrl+Shift+P` picker writes for the same level with no reason prompt:
+Task Card picker writes for the same level with no reason prompt:
 
 ```markdown
 - [?] #task someday idea [created_at:: 2026-08-07T09:05] [created::2026-08-07] [priority::lowest] [scheduled::2026-11-06]

@@ -236,8 +236,8 @@ example `Fri, Nov 20 · in 19 days`).
 | `dep`     | `Blocked · after <first open prerequisite's clean text>` (+ ` +N`)    | `Ctrl+Shift+B to edit prerequisites`                                  |
 | `prj`     | `Blocked · via project <task's note stem>`                            | best effort, one hop: the note's `^prj` own reason, else `via a parent project`; omitted when unknown |
 | `awaiting`| `Awaiting reply from <who> · nudge Tue, Nov 10 · in 3 days`           | —                                                                     |
-| `p1`–`p4` | `Blocked · P2 deferral · until Fri, Nov 20 · in 19 days`              | `Ctrl+Shift+P to reschedule or change priority`                       |
-| `date`    | `Blocked · until Wed, Nov 4 · in 3 days`                              | `Ctrl+Shift+P to reschedule`                                          |
+| `p1`–`p4` | `Blocked · P2 deferral · until Fri, Nov 20 · in 19 days`              | `Space to reschedule or change priority`                       |
+| `date`    | `Blocked · until Wed, Nov 4 · in 3 days`                              | `Space to reschedule`                                          |
 | `repeat`  | `↻ daily · when done · next Mon, Nov 2 · tomorrow` (`· last ✓ <date>` appended with a chain) | — |
 | `stale`   | `Blocked, but no reason is left`                                      | `Clears on the next reconcile`                                        |
 | + losing  | one line each: `Also after <text>`, `Also via project <stem>`, `Also awaiting reply from <who> · nudge <short date> · <relative>`, `Also scheduled <short date> · <relative>` |                              |
@@ -446,8 +446,8 @@ ready and holds open `[id:: x]`, open `[id:: y]`, and done
 
 | #    | Input                                                                                       | Expected                                                                                                          |
 | ---- | ------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| BM1  | `- [?] #task A [priority:: medium] [scheduled:: 2026-11-20]`                                | `p2` waiting · `Blocked · P2 deferral · until Fri, Nov 20 · in 19 days⏎Ctrl+Shift+P to reschedule or change priority` · bars shown |
-| BM2  | `- [?] #task B [scheduled:: 2026-11-04]`                                                    | `date` waiting · `Blocked · until Wed, Nov 4 · in 3 days⏎Ctrl+Shift+P to reschedule`                              |
+| BM1  | `- [?] #task A [priority:: medium] [scheduled:: 2026-11-20]`                                | `p2` waiting · `Blocked · P2 deferral · until Fri, Nov 20 · in 19 days⏎Space to reschedule or change priority` · bars shown |
+| BM2  | `- [?] #task B [scheduled:: 2026-11-04]`                                                    | `date` waiting · `Blocked · until Wed, Nov 4 · in 3 days⏎Space to reschedule`                              |
 | BM3  | `- [?] #task C [repeat:: every day when done] [scheduled:: 2026-11-02]`                     | `repeat` waiting · `↻ daily · when done · next Mon, Nov 2 · tomorrow` (`· last ✓ <date>` with a chain)           |
 | BM4  | `- [?] #task D [dependsOn:: x]`                                                             | `dep` held · `Blocked · after <x text>⏎Ctrl+Shift+B to edit prerequisites`                                        |
 | BM5  | `- [?] #task D [dependsOn:: d]`                                                             | `stale` · `Blocked, but no reason is left⏎Clears on the next reconcile`                                           |

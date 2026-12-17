@@ -718,7 +718,7 @@ today on a canonical line is a no-op.
 | Surface                | Stamps | Never stamps |
 | ---------------------- | ------ | ------------ |
 | bob-navigation-hotkeys — reverse Blocks stage | Ctrl+Shift+Alt+B, Task Card ⇧B, the palette command, the BLOCKS-line entries, and the BLOCKS chip × all use one writer and stamp each changed dependent T once when its Depends-On line changes, on add and remove, including counted and Task Link gestures | Source N's target-id, lane, and BLOCKS edits, including a minted id and generated mirror; N is never stamped |
-| bob-navigation-hotkeys | Alt+F and Ctrl+Alt+F stamp through `api.freshness.keepLine` (counted only under exact eligibility); Alt+N commit and release; the Ctrl+Shift+P Task Card (`1`–`4`, `0`, Enter/Schedule, `b`, `f`, `x`, Ctrl+D; Ctrl+Shift+B is the same card route as `b`) and the stages its actions open, in single, counted and Task Link mode; each open task moved by Ctrl+Shift+M; routed moves stamp like Ctrl+Shift+M; the Ctrl+Enter recommended roll and decay; decision-card outcomes write through the existing writers (Step and level picks through the priority or lane writer, Stay/Reword through freshness stamp writers, Less often through set-refresh, Drop through the cancel writer plus Rotten Log) | the cancel row (including the decay cancel), create-project-note-from-task, the `!` transclusion toggle (a pure toggle that never rewrites a task line) |
+| bob-navigation-hotkeys | Alt+F and Ctrl+Alt+F stamp through `api.freshness.keepLine` (counted only under exact eligibility); Alt+N commit and release; the Task Card (`Space`; `1`–`4`, `0`, Enter/Schedule, `b`, `f`, `x`, Ctrl+D; Ctrl+Shift+B is the same card route as `b`) and the stages its actions open, in single, counted and Task Link mode; each open task moved by Ctrl+Shift+M; routed moves stamp like Ctrl+Shift+M; the Ctrl+Enter recommended roll and decay; decision-card outcomes write through the existing writers (Step and level picks through the priority or lane writer, Stay/Reword through freshness stamp writers, Less often through set-refresh, Drop through the cancel writer plus Rotten Log) | the cancel row (including the decay cancel), create-project-note-from-task, the `!` transclusion toggle (a pure toggle that never rewrites a task line) |
 | task-status-cycler     | Alt+[ / Alt+] (including counted and transcluded targets) when the result is an open status, including leaving Blocked by hand; Ctrl+Enter reopening a done task; **picked successor offers** on a Done close (Ctrl+Enter / Alt+] into Done), which stamp like Ctrl+Shift+Enter | closing the completed task itself (done or cancelled), unpicked recoveries, cancelled closes, Ctrl+Shift+] bullet → `#task` (that is creation), the dependency-ID normalizer, `recoverBlockedDependents` |
 | block-id-prompt        | Ctrl+Shift+Enter and `^^` when they rewrite the task line (Ready/Blocked → Next, a new block ID) | unlink, Task Link removal, Ctrl+6 rename |
 | `bob capture`          | human `%f` / `%f0` birth stamps on the one created task (plus new-task `%z` snooze, which stamps like a link); dependency drop on an existing dependent; `plan_task_link` (the link direction of `@route+id!`, Ensure Next, solo `@route:id` / `^route:id`, link-then-close), the `x` rows that set `[/]`, an `&note:id` dependency capture that edits an existing open dependent (its Depends-On line, derived fields, or Blocked status), a `*note:id` capture that edits T (its Depends-On line, derived fields, or Blocked status), **picked `--pull-in` successor offers** (same stamp as a manual link); each open task an `--inbox-route` answer moves; each open task a project-note capture move bullet or `- ^^` pick moves (same stamp as Ctrl+Shift+M) | other new tasks on any route (including new tasks with `&` or `*` modifiers), `x` complete of the closed task itself, unpicked successor recoveries, unlink, start rows, sub-bullets, prerequisite target-ID and lane promotion edits, an existing owner's target-ID and lane edits under `*`, an unchanged repeat `&` or `*` |
@@ -809,8 +809,8 @@ same default as any other generic stamp.
    stays with a `]s → POST` hint (Ctrl+Alt+F crosses).
    Keep import is the PRE chore "Import inbox tasks from Google Keep".
 3. Walk commitments through NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER with ]s / Ctrl+Alt+F until the notice says Commitments done. N]s / N[s move N entries along that queue and wrap with the existing notice. N]S / N[S move N occupied groups and wrap at the occupied ends. NEW is never capped or skipped. In PROJECTS, replenish the empty project with Ctrl+Alt+F; stamping a project advances to the correct next entry with its block ID and #hide preserved. References follow the ordinary NEW, lane, TICKLER, and ROTTEN rules as other tasks. In RECURRING the occurrence date has arrived: complete it (Ctrl+Enter), do it today
-   (Ctrl+Shift+Enter), move its scheduled date past today (Ctrl+Shift+P), or skip/stop
-   it from the Task Card (Ctrl+Shift+P x); recurring rows are never stamped.
+   (Ctrl+Shift+Enter), move its scheduled date past today (Space), or skip/stop
+   it from the Task Card (Space x); recurring rows are never stamped.
    Ctrl+Alt+F on a landed RECURRING row behaves like Alt+F: it writes nothing,
    shows the recurring-tier notice, and stays on the row.
    In the lanes, ask "still in this lane?": keep with Ctrl+Alt+F
@@ -838,7 +838,7 @@ same default as any other generic stamp.
    confirms it. Alt+F on a due lane row asks why it stays and always
    writes a rung-qualified entry to the Rotten Log; an early lane row
    stamps quietly.
-   Ctrl+Shift+P `1`–`4` remains available to choose a specific
+   Space `1`–`4` remains available to choose a specific
    priority. Clear CROWDED to 0 (split,
    sequence, defer, drop via `bob ready`) and choose a highlight (≤3
    themes, highlight first). CROWDED does not depend on how far ROTTEN
@@ -877,15 +877,15 @@ lengthen `next_interval` to 2–3 and leave Pending at 1.
 
 Review outcomes, one key each (every row except "edit" stamps by
 itself): still right (Ctrl+Alt+F → next; Alt+F stays); see it less often
-(Ctrl+Shift+P `f`, then 14 / 30 / 90 → next); not now (Alt+P takes the
+(Space `f`, then 14 / 30 / 90 → next); not now (Alt+P takes the
 recommended roll or decay, or sets P1 when the task has no priority → next; a cancel requires a second press; use
-Ctrl+Shift+P `1`–`4` to choose a level); do today (Ctrl+Shift+Enter picks a Pomodoro / Alt+N → next); route an
-inbox task (every non-closing Ctrl+Shift+P answer, Ctrl+Shift+Enter, and Alt+N ask where it goes
+Space `1`–`4` to choose a level); do today (Ctrl+Shift+Enter picks a Pomodoro / Alt+N → next); route an
+inbox task (every non-closing Task Card answer, Ctrl+Shift+Enter, and Alt+N ask where it goes
 as the last step before writing, then answers → next); route to a
-project (Ctrl+Shift+M follows the task; ]s resumes); drop (Ctrl+Shift+P `x` → next); sequence
-(Ctrl+Shift+P `b` → next); wording wrong (edit, then Alt+F stays);
+project (Ctrl+Shift+M follows the task; ]s resumes); drop (Space `x` → next); sequence
+(Space `b` → next); wording wrong (edit, then Alt+F stays);
 already done (Ctrl+Enter → next, never onto a checklist row; a jump pin parks and lands on the pin); recurring occurrence due
-(Ctrl+Enter done · Ctrl+Shift+Enter today · Ctrl+Shift+P reschedule · `]s` skip — never stamped).
+(Ctrl+Enter done · Ctrl+Shift+Enter today · Space reschedule · `]s` skip — never stamped).
 
 A landing is the exact row `]s` just put the cursor on, in today's walk:
 the same note, the same line text, and the row still due. An answer shows
@@ -1719,7 +1719,7 @@ builder near the `Alt+F to decide` string (tests
 - Moving the cursor into a mark, or clicking it, reveals
   `[fresh:: …]` for editing.
 - Alt+F on a `⟳` task flips it to `✓ today` within about a second.
-- Ctrl+Shift+P `f` → 14 shows `/14d` from the next day.
+- Space `f` → 14 shows `/14d` from the next day.
 - `dash.md` and `freshness.md` Tasks results and reading view show
   marks; the freshness.md DUE group shows `⟳`.
 - A hand-broken stamp (`[fresh:: 2026-13-01]`) shows the dashed

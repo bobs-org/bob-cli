@@ -40,7 +40,7 @@ minute instead of `today`; on any other day it reads exactly as before
 
 Hovering any mark shows the exact date and its distance, for example
 `Scheduled Fri, Oct 9 · in 2 days` followed by
-`Ctrl+Shift+P to reschedule`. Moving the cursor into a mark, or
+`Space to reschedule`. Moving the cursor into a mark, or
 clicking it, reveals `[scheduled:: 2026-10-09]` for editing.
 
 A dated note reads `16:39 — text` today and `Dec 8 — text` later,
@@ -123,7 +123,7 @@ containing `::`. Line 1 is `{Verb} {short date} · {relative}`,
 where `{short date}` is the freshness short date (`Fri, Oct 9`, year
 appended across years) and `{relative}` is `today`, `tomorrow`,
 `yesterday`, `in N days`, or `N days ago` in exact days. Line 2,
-scheduled only, is `Ctrl+Shift+P to reschedule`. Examples:
+scheduled only, is `Space to reschedule`. Examples:
 `Created Tue, Sep 29 · 8 days ago`;
 `Scheduled Fri, Oct 9 · in 2 days` + reschedule hint;
 `Done Mon, Oct 5 · 2 days ago`;
@@ -745,8 +745,8 @@ lines. `fold N` is `foldLength` in Live Preview.
 | ---- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
 | DM1  | `- [ ] #task Buy milk [created:: 2026-10-07]`                                                  | created · `today` · when `today` · `Created Wed, Oct 7 · today` · fold 1 · quiet tone                            |
 | DM2  | `- [ ] #task Call mom [created::2026-10-06] ^call`                                             | created · `yesterday` · `Created Tue, Oct 6 · yesterday`                                                         |
-| DM3  | `- [?] #task Ship [scheduled:: 2026-10-08]`                                                    | scheduled · `tomorrow` · `Scheduled Thu, Oct 8 · tomorrow⏎Ctrl+Shift+P to reschedule`                            |
-| DM4  | `[scheduled:: 2026-10-09]`                                                                     | `Fri` · `Scheduled Fri, Oct 9 · in 2 days⏎Ctrl+Shift+P to reschedule`                                            |
+| DM3  | `- [?] #task Ship [scheduled:: 2026-10-08]`                                                    | scheduled · `tomorrow` · `Scheduled Thu, Oct 8 · tomorrow⏎Space to reschedule`                            |
+| DM4  | `[scheduled:: 2026-10-09]`                                                                     | `Fri` · `Scheduled Fri, Oct 9 · in 2 days⏎Space to reschedule`                                            |
 | DM5  | `[scheduled:: 2026-10-13]`                                                                     | `Tue` (Δ 6) · `Scheduled Tue, Oct 13 · in 6 days⏎…`                                                              |
 | DM6  | `[scheduled:: 2026-10-14]`                                                                     | `Oct 14` (Δ 7) · `Scheduled Wed, Oct 14 · in 7 days⏎…`                                                           |
 | DM7  | `- [ ] #task Rename [scheduled:: 2026-10-07]`                                                  | `today` · when `today` (emphasis tone) · `Scheduled Wed, Oct 7 · today⏎…`                                        |

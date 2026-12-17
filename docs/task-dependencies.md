@@ -296,13 +296,13 @@ with no R0 or D3.
 
 | Cursor | Gesture | Edits |
 | --- | --- | --- |
-| A task line | Ctrl+Shift+P then `⇧B` on the Task Card, or Ctrl+Shift+Alt+B | this task's Blocks stage (§15) |
-| A dedicated Task Link | Ctrl+Shift+P then `⇧B`, or Ctrl+Shift+Alt+B | focuses the linked note before opening its Blocks stage on the linked task (§15) |
-| A task line, counted | `N<Ctrl+Shift+P>` then `⇧B`, or `N<Ctrl+Shift+Alt+B>` | these sources in order; each picked task gains every source as a prerequisite (§15) |
-| A `#task` line | Ctrl+Shift+P then `b` on the Task Card (Blocked by), or Ctrl+Shift+B | this task; on `^prj`, the line plus resident side effects (§13) |
-| Anywhere on a Depends-On line, including inside a link | Ctrl+Shift+P (skips the card and the property step) | the **owning** task, never the link under the cursor |
-| A dedicated Task Link | Ctrl+Shift+P then `b`, or Ctrl+Shift+B | focuses the linked note's tab (opening it if needed) before opening the stage on the **linked** task, named in the title |
-| A task line, counted | `N<Ctrl+Shift+P>` then `b`, or `N<Ctrl+Shift+B>` | this task plus the next N (existing add-to-all/remove-from-all, `k/n` badges, no Tab marks) |
+| A task line | Space then `⇧B` on the Task Card, or Ctrl+Shift+Alt+B | this task's Blocks stage (§15) |
+| A dedicated Task Link | Space then `⇧B`, or Ctrl+Shift+Alt+B | focuses the linked note before opening its Blocks stage on the linked task (§15) |
+| A task line, counted | `N<Space>` then `⇧B`, or `N<Ctrl+Shift+Alt+B>` | these sources in order; each picked task gains every source as a prerequisite (§15) |
+| A `#task` line | Space then `b` on the Task Card (Blocked by), or Ctrl+Shift+B | this task; on `^prj`, the line plus resident side effects (§13) |
+| Anywhere on a Depends-On line, including inside a link | Space (skips the card and the property step) | the **owning** task, never the link under the cursor |
+| A dedicated Task Link | Space then `b`, or Ctrl+Shift+B | focuses the linked note's tab (opening it if needed) before opening the stage on the **linked** task, named in the title |
+| A task line, counted | `N<Space>` then `b`, or `N<Ctrl+Shift+B>` | this task plus the next N (existing add-to-all/remove-from-all, `k/n` badges, no Tab marks) |
 | A chip | `＋` / hover `×` | opens the stage / removes that prerequisite |
 | Anywhere | palette command **Edit task dependencies** (`edit-task-dependencies`, no default hotkey) | the task under the cursor |
 | Prose with several links, or a selection spanning tasks | any | refused with a short reason |
@@ -624,17 +624,17 @@ last-blocker badge, and `frees N` summaries (§14.9).
 | Ctrl+Enter on a link on the line | Closes or reopens the **target** only: root-only, no strike, no re-embed, no tree close. Dependents recover immediately. |
 | Cycler strike/restore when a target closes or reopens elsewhere | Skips Depends-On lines. |
 | Alt+] / Alt+[ on the line | Cycles the target of the link under the cursor. Never reformats the bullet. |
-| Ctrl+Shift+Enter on the line | Refused, with a notice pointing to Ctrl+Shift+P. |
+| Ctrl+Shift+Enter on the line | Refused, with a notice pointing to Space. |
 | Ctrl+D on the Depends on row | Deletes the managed line and field, leaving other child content untouched, with immediate recovery. |
 | Hand edits in Obsidian | Once the cursor leaves the edited line (short debounce), nav applies R1/R9 to that task. Deleting the whole line clears the field. Malformed lines are left alone. |
-| `bob capture` `&note:id` (and the Bob Mac Capture `&` picker) | Adds prerequisites to a new task or an explicit `@note+id` dependent through the staged capture writer: new links append in typed order (repeats are no-ops), fields are derived from the managed line, and §5 Blocked/promotion applies in the same batch. Child links outside the managed line remain content. On `^prj`, `&` writes the Depends-On line and applies resident side effects (§13). It absorbs matching unlabelled LINKS in either direction, with writable generated LINKED FROM mirrors, under [task-relations.md §22](task-relations.md#22-plain-links-and-dependencies); labelled relations and protected history remain. Other link edits stay with Ctrl+Shift+P and Ctrl+D. See `docs/capture.md`. |
+| `bob capture` `&note:id` (and the Bob Mac Capture `&` picker) | Adds prerequisites to a new task or an explicit `@note+id` dependent through the staged capture writer: new links append in typed order (repeats are no-ops), fields are derived from the managed line, and §5 Blocked/promotion applies in the same batch. Child links outside the managed line remain content. On `^prj`, `&` writes the Depends-On line and applies resident side effects (§13). It absorbs matching unlabelled LINKS in either direction, with writable generated LINKED FROM mirrors, under [task-relations.md §22](task-relations.md#22-plain-links-and-dependencies); labelled relations and protected history remain. Other link edits stay with Space and Ctrl+D. See `docs/capture.md`. |
 | `bob capture` `*note:id` (and the Bob Mac Capture `*` picker) | Adds the captured (or explicitly selected) task as a prerequisite of an existing open task T: the edge is written on T's Depends-On line, N's BLOCKS line is the generated mirror, and T's live Task Links are consumed (§13.5, PDL8–PDL11). It also absorbs a matching unlabelled LINKS entry in either direction and removes its writable generated LINKED FROM mirror ([task-relations.md §22](task-relations.md#22-plain-links-and-dependencies)); labelled relations and protected history remain. A new N is capped at Next. Existing owners, sub-bullets, and forced `--task`/`--route` mirror `&`. See `docs/capture.md`. |
 | Ctrl+Shift+M, `task archive` | The line moves with its task. Same-note links inside a moved block whose target stayed behind gain the source note path. Moving open tasks **into** a blocked project sets them `[?]`, tags them `#prj_is_blocked`, promotes verifiably open prerequisites to the strongest moved lane, and removes their live links from today's open Pomodoros in the move write. Moving them **out** strips the tag and recovers those without own reasons, writing `[unblocked::]` when [freshness.md §5](freshness.md#5-who-stamps) says to. Closed lines are never edited. |
 | Ctrl+Alt+Shift+N (`create-project-note-from-task`) | Forward: the source's Depends-On line becomes the first child of `^prj`, and its inline `scheduled` stays on `^prj` (rebase same-note links to the source note; never seed that line as a Tasks row; skip the legacy Sub-projects child); the project lands blocked only for a carried open prerequisite or a future inline date. Reverse: the line becomes the restored task's first child and the date stays inline on its root task (links re-formed relative to the destination), with `#^prj` links repointed before Pomodoro cleanup so live links are consumed. `[?]` sources are accepted; blocked residents are tagged/recovered through the shared gate and live links are consumed when they enter a blocked project. Details in §13. |
 | "Rewrite dependency navigation links" command, `migrate-dependency-bullets.mjs` | Deleted. They emit embeds. |
 
 Gestures on a BLOCKS line — including the generated-line notice,
-refused Ctrl+Shift+Enter, and Ctrl+Shift+P acting on the owning
+refused Ctrl+Shift+Enter, and Space acting on the owning
 task — are in §14.8.
 
 ## 9. Plugin api v3 (navigation-hotkeys)
@@ -1147,7 +1147,7 @@ A task that capture itself creates is never stamped fresh (§12.4). See
 
 It **never** prompts, offers, or links on any of the following:
 
-- cancel (the nav Ctrl+Shift+P cancel, Alt+[ into Cancelled);
+- cancel (the nav Space cancel, Alt+[ into Cancelled);
 - reopen;
 - raw checkbox clicks;
 - `bob task reconcile` / hooks;
@@ -4928,7 +4928,7 @@ Warning kinds:
 
 ### 13.10 Gestures on `^prj`
 
-Ctrl+Shift+P → Depends on on `^prj` (and a Task Link to `^prj`) edits
+Space → Depends on on `^prj` (and a Task Link to `^prj`) edits
 its Depends-On line plus resident side effects. One write: the line,
 the `^prj` `[dependsOn::]` field, set `^prj` and every open resident
 to `[?]` when any target is open, tag residents `#prj_is_blocked`,
@@ -5107,7 +5107,7 @@ Only today's open Pomodoros. `promoted[]` is the consumption seed.
 | PDG25 | two managed Depends-On lines, or several `scheduled` fields | nothing dropped; consumption; `drop_refused: dependency_line` or `schedule` |
 | PDG26 | `^route:id=` while a timed Pomodoro runs, or a later item in the batch fails | the batch fails; nothing is dropped; the dry run reports the same failure |
 | PDG27 | plugin Ctrl+Shift+Enter or `^^` on a dependency-blocked target | unchanged PDG1; plugins never drop |
-| PDG28 | Ctrl+Shift+P then `b` or Ctrl+Shift+B Depends on add (single, marked, counted, or Task Link mode) of an open target to an ordinary task that has a live link in today's open Pomodoro | the task is `[?]`; its live links are removed and an emptied open entry is deleted; closed entries are untouched; commitment is transferred; the notice gets `· removed N Pomodoro link(s)` |
+| PDG28 | Space then `b` or Ctrl+Shift+B Depends on add (single, marked, counted, or Task Link mode) of an open target to an ordinary task that has a live link in today's open Pomodoro | the task is `[?]`; its live links are removed and an emptied open entry is deleted; closed entries are untouched; commitment is transferred; the notice gets `· removed N Pomodoro link(s)` |
 | PDG29 | the same add when the dependent lives in today's daily note; or a stale daily note after the snapshot | same-file: those effects land in one undo group. Stale daily: the dependent write stands, the notice adds `; Pomodoro links not removed`, and reconcile repairs it |
 
 ### 13.16 PDC — close vectors
@@ -5440,7 +5440,7 @@ reconcile.
 | Writer | BLOCKS behaviour |
 | --- | --- |
 | nav Blocks stage (Task Card ⇧B, Ctrl+Shift+Alt+B, palette, line entries, counted, marked batches) | Applies the same Depends-On, status, freshness, lane, Pomodoro, and project effects as the equivalent forward edits (§15.6). Same-note writes use one transaction; cross-note sources are prepared before dependent notes, then BLOCKS mirrors follow only committed dependents. An id-less open dependent is named first on the New block ID stage, pre-filled with the SB mint; ↵ writes that id in the same transaction; Esc cancels with nothing written. |
-| nav Depends on stage (Task Card `b`, Ctrl+Shift+B, Ctrl+Shift+P on the line, counted, palette, marked batches) | **Same-note targets:** the owner's BLOCKS edit and any minted dependent id go into the dependent's one transaction, so one Ctrl+Z undoes both. **Cross-note targets:** after the commit, a best-effort follow-up per target note, for old ∪ new targets. It uses the open editor (its own undo entry), otherwise a preimage-checked `vault.process`. On failure the notice gains `· 🧱 BLOCKS not updated`; nothing rolls back. Preparation never writes a reverse entry. Target `＋ id` prompts still come first; then an id-less dependent is named on the New block ID stage, pre-filled with the SB mint. Esc at that prompt cancels the whole gesture. |
+| nav Depends on stage (Task Card `b`, Ctrl+Shift+B, Space on the line, counted, palette, marked batches) | **Same-note targets:** the owner's BLOCKS edit and any minted dependent id go into the dependent's one transaction, so one Ctrl+Z undoes both. **Cross-note targets:** after the commit, a best-effort follow-up per target note, for old ∪ new targets. It uses the open editor (its own undo entry), otherwise a preimage-checked `vault.process`. On failure the notice gains `· 🧱 BLOCKS not updated`; nothing rolls back. Preparation never writes a reverse entry. Target `＋ id` prompts still come first; then an id-less dependent is named on the New block ID stage, pre-filled with the SB mint. Esc at that prompt cancels the whole gesture. |
 | nav removals (chip ×, api v3 `removeDependency`, Ctrl+D on the Depends on row, counted Ctrl+D) | Remove the dependent from each removed target's line, deleting the line when it empties. |
 | nav hand-edit mirror (cursor leaves an edited Depends-On line; undo re-arms it) | Diff the burst baseline's targets against the final targets and mirror the difference. Clearing the whole line removes every old target. This keeps cross-note undo honest. |
 | capture `&` (and Bob Mac Capture through bob) | Stage each added target's BLOCKS entry and the dependent's minted `^id` in the same batch, using the shared Rust planner. The target's block is reported as a `dependency_target` task block. |
@@ -5466,13 +5466,13 @@ JS twin and pinned by the same vectors.
 
 | Gesture | Behaviour |
 | --- | --- |
-| Ctrl+Shift+P on a BLOCKS line | Opens the owning task's Blocks stage directly, without the Task Card. |
+| Space on a BLOCKS line | Opens the owning task's Blocks stage directly, without the Task Card. |
 | Ctrl+Shift+Alt+B on a Depends-On or BLOCKS line | Opens the owning task's Blocks stage directly, never the link under the cursor. |
 | Hand edit (typing, deleting an entry, deleting the line) | Never an edge change. Once per burst, nav shows “🧱 BLOCKS is generated from DEPENDS ON lines · edit it with Ctrl+Shift+Alt+B”. Reconcile restores the line. |
 | Ctrl+Shift+Enter | Refused with the same notice. |
 | Ctrl+Enter on a link | Closes or reopens the linked dependent: root-only, with no strike, no re-embed, and no tree close (as §8 for Depends-On links). |
 | Alt+] / Alt+[ on the line | Cycles the dependent under the cursor; never reformats the bullet. |
-| Ctrl+Shift+P on a Depends-On line, palette Edit task dependencies | Acts on the owning task (its Task Card or Depends on stage), never on the chip under the cursor. |
+| Space on a Depends-On line, palette Edit task dependencies | Acts on the owning task (its Task Card or Depends on stage), never on the chip under the cursor. |
 
 ### 14.9 Chips
 
@@ -5668,7 +5668,7 @@ surrounds it. `verdict` is one of `accept(n)` (a line with n entries),
 | BW6 | add to a T that already lists D | byte-identical; no write; no undo entry |
 | BW7 | T closed, or in the previous daily note | T not written |
 | BW8 | T's BLOCKS line malformed | left alone; D's write stands; suffix `· 🧱 BLOCKS not updated` |
-| BW9 | counted `N<Ctrl+Shift+P>` add-to-all on k dependents | T's single line lists all k, sorted |
+| BW9 | counted `N<Space>` add-to-all on k dependents | T's single line lists all k, sorted |
 | BW10 | hand edit adds / removes a link on D's line (cursor leaves) | T lines updated from the diff |
 | BW11 | Ctrl+Z of a cross-note add in D's editor | the mirror re-fires and removes D from T's line |
 | BW12 | hand edit confined to a BLOCKS line | no graph change; the generated-line notice once |
@@ -5833,11 +5833,11 @@ Pomodoro slot.
 
 | Cursor | Gesture | Opens |
 | --- | --- | --- |
-| A task line | Ctrl+Shift+Alt+B, or Ctrl+Shift+P then ⇧B | The source task's Blocks stage; Back and empty Backspace return to the Task Card |
+| A task line | Ctrl+Shift+Alt+B, or Space then ⇧B | The source task's Blocks stage; Back and empty Backspace return to the Task Card |
 | A dedicated Task Link | Same | Focuses or opens the linked task's note, then opens its Blocks stage |
-| A task line, counted | N<Ctrl+Shift+Alt+B>, or N<Ctrl+Shift+P> then ⇧B | Counted sources: this task and the next N; each picked T gains every source |
+| A task line, counted | N<Ctrl+Shift+Alt+B>, or N<Space> then ⇧B | Counted sources: this task and the next N; each picked T gains every source |
 | A Depends-On line or a BLOCKS line | Ctrl+Shift+Alt+B | The owning task's Blocks stage directly, never the link under the cursor |
-| A BLOCKS line | Ctrl+Shift+P | The owning task's Blocks stage directly, without a Task Card |
+| A BLOCKS line | Space | The owning task's Blocks stage directly, without a Task Card |
 | An open-owner BLOCKS chip row | ＋ / hover × | Opens the stage / removes that dependent (§15.8) |
 | Anywhere | Palette command Task card: Blocks (reverse Depends on), id task-card-blocks | Same as the chord |
 
@@ -5847,7 +5847,7 @@ Entry refusals close the Task Card and show a short Notice:
 - A closed N: 🧱 A finished task can't block another task · reopen it first.
 - N in done/ or the previous daily note: the existing read-only refusal.
 - Fenced N, prose with several links, or a selection spanning tasks: the
-  existing Ctrl+Shift+P refusal.
+  existing Space refusal.
 - A blockquoted N: 🧱 Blocks can't be edited inside a blockquote.
 - N has no id and its path cannot be encoded: 🧱 This note's path can't
   be a dependency id · add [id::] or rename the note.
@@ -6171,7 +6171,7 @@ forward gesture or gestures.
 | RBU4 | Footer | block / remove / apply N |
 | RBU5 | Subtitle | Correct at rest, with marks, and with name-first suffix |
 | RBU6 | Task Card | Row order, ⇧B, “2 tasks · frees 1”, and unavailable reasons |
-| RBU7 | Ctrl+Shift+P and Ctrl+Shift+Alt+B on BLOCKS; Ctrl+Shift+Alt+B on Depends-On | Owner's Blocks stage directly |
+| RBU7 | Space and Ctrl+Shift+Alt+B on BLOCKS; Ctrl+Shift+Alt+B on Depends-On | Owner's Blocks stage directly |
 | RBU8 | Hand edit on a BLOCKS line | New generated-line notice |
 
 **RBC — chip controls (chips decision)**

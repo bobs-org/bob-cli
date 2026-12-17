@@ -230,7 +230,7 @@ fn plan_source_cancel(
         Err(TaskCancelError::Refused(CancelSourceVerdict::Recurring)) => {
             return Err(CaptureError::usage_code(
                 format!(
-                    "“{}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+                    "“{}” repeats — skip or stop it from the Task Card (Space x)",
                     first_source.text,
                 ),
                 "relation_cancels_recurring_task",

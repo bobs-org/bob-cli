@@ -19,7 +19,8 @@ links sit on its own Depends-On line like any task's; while they are open, or
 its inline `scheduled` is future, every open task in its note is Blocked. A
 Blocked task keeps no Task Links under today's open Pomodoros: linking one
 raises its open prerequisites instead, and `bob task reconcile` removes such
-links. Add or remove dep links with Ctrl+Shift+P → Depends on, which
+links. Add or remove dep links with `Space` then `b` in Vim normal mode
+(Depends on; Ctrl+Shift+B is the same stage), which
 fuzzy-searches open tasks across the vault, or by editing the line. A dep link
 is a prerequisite, not a sub-task: closing the dependent never closes its
 targets, and dep links never count as Pomodoro Task Links. See

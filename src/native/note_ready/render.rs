@@ -405,10 +405,10 @@ fn render_overview_sized(
     output
 }
 
-/// Crowded-note remedies. The Task Card is the only `Ctrl+Shift+P`
-/// surface, so the hint always names the card's keys.
+/// Crowded-note remedies. The Task Card is opened with Space, so the
+/// hint always names the card's keys.
 fn ready_gesture_hint() -> &'static str {
-    "split Ctrl+Shift+N \u{b7} defer Ctrl+Shift+P 1\u{2013}4 \u{b7} drop Ctrl+Shift+P x \u{b7} sequence Ctrl+Shift+P b"
+    "split Ctrl+Shift+N \u{b7} defer Space 1\u{2013}4 \u{b7} drop Space x \u{b7} sequence Space b"
 }
 
 /// Freshness label for one worklist row: `new`, `rotten Nd`,
@@ -686,7 +686,7 @@ mod tests {
         );
         assert!(
             output.contains(
-                "split Ctrl+Shift+N \u{b7} defer Ctrl+Shift+P 1\u{2013}4 \u{b7} drop Ctrl+Shift+P x \u{b7} sequence Ctrl+Shift+P b"
+                "split Ctrl+Shift+N \u{b7} defer Space 1\u{2013}4 \u{b7} drop Space x \u{b7} sequence Space b"
             ),
             "{output}"
         );
@@ -698,13 +698,10 @@ mod tests {
         let hint = ready_gesture_hint();
         assert_eq!(
             hint,
-            "split Ctrl+Shift+N \u{b7} defer Ctrl+Shift+P 1\u{2013}4 \u{b7} drop Ctrl+Shift+P x \u{b7} sequence Ctrl+Shift+P b"
+            "split Ctrl+Shift+N \u{b7} defer Space 1\u{2013}4 \u{b7} drop Space x \u{b7} sequence Space b"
         );
         assert!(!hint.contains("type to search"), "{hint}");
-        assert!(
-            !hint.contains("sequence / defer / drop Ctrl+Shift+P"),
-            "{hint}"
-        );
+        assert!(!hint.contains("sequence / defer / drop Space"), "{hint}");
     }
 
     #[test]
@@ -724,17 +721,14 @@ mod tests {
             scan.today = day;
             let output = render_overview(&scan, false, &Styler::plain());
             assert!(
-                output.contains("defer Ctrl+Shift+P 1\u{2013}4"),
+                output.contains("defer Space 1\u{2013}4"),
                 "{day}: {output}"
             );
-            assert!(output.contains("drop Ctrl+Shift+P x"), "{day}: {output}");
-            assert!(
-                output.contains("sequence Ctrl+Shift+P b"),
-                "{day}: {output}"
-            );
+            assert!(output.contains("drop Space x"), "{day}: {output}");
+            assert!(output.contains("sequence Space b"), "{day}: {output}");
             assert!(!output.contains("type to search"), "{day}: {output}");
             assert!(
-                !output.contains("sequence / defer / drop Ctrl+Shift+P"),
+                !output.contains("sequence / defer / drop Space"),
                 "{day}: {output}"
             );
         }
@@ -832,7 +826,7 @@ mod tests {
             blocked: 0,
             recurring: 0,
         };
-        let expected = "Make room for 2: split Ctrl+Shift+N \u{b7} defer Ctrl+Shift+P 1\u{2013}4 \u{b7} drop Ctrl+Shift+P x \u{b7} sequence Ctrl+Shift+P b";
+        let expected = "Make room for 2: split Ctrl+Shift+N \u{b7} defer Space 1\u{2013}4 \u{b7} drop Space x \u{b7} sequence Space b";
         let before =
             render_worklist(&scan, &scan.report.notes[0], &also, &plain);
         assert!(before.contains(expected), "{before}");

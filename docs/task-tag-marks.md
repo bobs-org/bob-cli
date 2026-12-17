@@ -33,7 +33,7 @@ dash.md Tasks results:  - [ ] Rename the queue input  ▮▮▮  + Sep 29   (tas
 ```
 
 Hovering the generic glyph shows `#task · tracked task` plus the demote hint.
-An explicit type shows `FIX · set on this task · … · Ctrl+Shift+P t to change`.
+An explicit type shows `FIX · set on this task · … · Space t to change`.
 An inherited type stays a plain hash whose tooltip reads `BUILD · from dev`.
 Moving the cursor into the glyph, or clicking it, reveals `#task`
 for editing; moving into the folded field reveals `[type:: X]`.
@@ -188,10 +188,10 @@ name.
 The generic text is exactly `#task · tracked task` followed by
 `Ctrl+Shift+] to demote to a bullet` (lines joined with `\n`). An
 explicit type uses
-`FIX · set on this task · dev suggests BUILD · Ctrl+Shift+P t to change`.
+`FIX · set on this task · dev suggests BUILD · Space t to change`.
 An inherited type uses `BUILD · from dev` on the plain glyph. A
 disagreeing ledger link uses
-`BUILD task under FIX · Ctrl+Shift+M to move · Ctrl+Shift+P t to retype`.
+`BUILD task under FIX · Ctrl+Shift+M to move · Space t to retype`.
 None of these strings contain `::`, because Dataview re-scans
 `innerHTML`. Exported as `TASK_TAG_MARK_TOOLTIP`,
 `taskTagIdentityTooltip`, and `ledgerTypeDisagreeTooltip`.
@@ -815,7 +815,7 @@ checkbox state still never tint the hash.
 
 | # | Input | Expected |
 | --- | --- | --- |
-| TI1 | `- [ ] #task Do [type:: FIX]` | field `FIX`; identity shown as `#FIX` in type ink; tooltip `FIX · set on this task · … · Ctrl+Shift+P t to change`; aria `#task · type FIX`; `[type:: FIX]` folded |
+| TI1 | `- [ ] #task Do [type:: FIX]` | field `FIX`; identity shown as `#FIX` in type ink; tooltip `FIX · set on this task · … · Space t to change`; aria `#task · type FIX`; `[type:: FIX]` folded |
 | TI2 | `- [ ] #task Do [theme:: WRITE]` | same as TI1 for legacy `theme` |
 | TI3 | `- [ ] #task Restart athena` with inherited BUILD | hash only; tooltip `BUILD · from dev`; `data-bob-type` absent until inherited toggle is on |
 | TI4 | `- [ ] #task #ref Harness [type:: BUILD]` | book plus `BUILD` name |

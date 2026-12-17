@@ -105,7 +105,7 @@ pub(super) fn plan_relation_cancel(
         CancelSourceVerdict::Recurring => (
             "recurring",
             format!(
-                "“{}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+                "“{}” repeats — skip or stop it from the Task Card (Space x)",
                 source.text
             ),
         ),

@@ -1074,7 +1074,7 @@ fn cancel_recurring_source_disables_cancel_rows() {
     assert_eq!(json["relation_cancel"]["verdict"], "recurring");
     assert_eq!(
         json["relation_cancel"]["message"],
-        "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)"
+        "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Space x)"
     );
     // Every cancel row is disabled with an empty replacement; other
     // rows are untouched (none here beyond the typed row).
@@ -1082,7 +1082,7 @@ fn cancel_recurring_source_disables_cancel_rows() {
         if row["cancels_source"] == true {
             assert_eq!(
                 row["disabled_reason"],
-                "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)"
+                "“Weekly review 🔁” repeats — skip or stop it from the Task Card (Space x)"
             );
             assert_eq!(row["replacement"], "");
         }
@@ -1552,7 +1552,7 @@ fn moving_estimate_skips_refused_closed_and_nonmoving_cues() {
         assert_eq!(cancel["verdict"], "recurring", "{raw}");
         assert_eq!(
             cancel["message"],
-            "“Weekly sync 🔁 every week” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)",
+            "“Weekly sync 🔁 every week” repeats — skip or stop it from the Task Card (Space x)",
             "{raw}"
         );
         assert!(cancel.get("dependents_estimate").is_none(), "{raw}");

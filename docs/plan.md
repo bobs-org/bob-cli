@@ -1053,12 +1053,12 @@ bob ready · Thu 2026-10-01 · cap 5 per note
   1 empty · not capped: gkeep_inbox 1 (ready_cap: off) · ↻ 1 recurring   (-a for all)
 
   Make room → bob ready sase_remote
-  split Ctrl+Shift+N · defer Ctrl+Shift+P 1–4 · drop Ctrl+Shift+P x · sequence Ctrl+Shift+P b
+  split Ctrl+Shift+N · defer Space 1–4 · drop Space x · sequence Space b
 ```
 
-The last hint line always names the Task Card keys: `defer Ctrl+Shift+P 1–4`,
-`drop Ctrl+Shift+P x`, and `sequence Ctrl+Shift+P b`. The Task Card is the only
-`Ctrl+Shift+P` surface, so the hint does not depend on the date (`BOB_NOW`
+The last hint line always names the Task Card keys: `defer Space 1–4`,
+`drop Space x`, and `sequence Space b`. The Task Card is opened with
+`Space`, so the hint does not depend on the date (`BOB_NOW`
 changes the scan's day, not this line) and never mentions searching.
 
 Exit codes: 0 for a report (even when notes are crowded), 1 for a

@@ -131,7 +131,7 @@ archive to active synchronization. Basename links do not search `done/`, and
 parent traversal, missing archive files, missing task blocks, and conflicting
 block IDs still warn.
 
-The Bob Navigation Hotkeys `Ctrl+Shift+P` picker already removes a task's live
+The Bob Navigation Hotkeys Task Card already removes a task's live
 links from today's open Pomodoros the moment that task is given a future
 `scheduled` date (see
 [projects.md](projects.md#deferring-a-task-prunes-it-from-todays-open-pomodoros)),
@@ -230,7 +230,7 @@ produce a canceled-reference report. Duplicate cleanup remains physical-line
 only. When a completed parent bullet is relocated, canceled links beneath it
 follow the same rules, so nested notes move with it.
 
-The `Ctrl+Shift+P` Cancel row in Bob Navigation Hotkeys, and a
+The Task Card Cancel row in Bob Navigation Hotkeys, and a
 [cancel-label commit](task-relations.md#17-cancel-labels), apply an
 immediate prune of today's open-Pomodoro links using dedicated-bullet
 / token semantics: a dedicated link bullet with no authored child content is

@@ -401,7 +401,7 @@ Writes stamp nothing.
 
 | Gesture | LINKS line | LINKED FROM line |
 | --- | --- | --- |
-| Ctrl+Shift+P | Opens the owner's Links stage | Opens the owner's Linked-from stage |
+| Space | Opens the owner's Links stage | Opens the owner's Linked-from stage |
 | Ctrl+Shift+L / Ctrl+Shift+Alt+L | Act on the owning task, never the chip under the cursor | Same |
 | Ctrl+Shift+Enter | Refused: `🪢 LINKS entries are relations, not Task Links · edit them with Ctrl+Shift+L` | Refused with the generated-line notice |
 | Ctrl+Enter / Alt+] / Alt+[ on a link | Acts on the linked task root-only (no strike, re-embed, tree close, or reformat), as on dependency lines | Same |
@@ -877,7 +877,7 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 | LG5 | id-less T | block-ID prompt; Escape writes and mints nothing |
 | LG6 | closed T / archived T | allowed / allowed, no mirror, suffix `· archived: shown live only` |
 | LG7 | Linked-from stage ↵ on S | If S lacks `^block-id`, New block ID is pre-filled with the SB mint; ↵ writes S's LINKS and this task's mirror |
-| LG8 | Ctrl+Shift+P on a LINKS / LINKED FROM line | the owner's Links / Linked-from stage |
+| LG8 | Space on a LINKS / LINKED FROM line | the owner's Links / Linked-from stage |
 | LG9 | Ctrl+D on the Links to / Linked from row | every link and its mirror entries removed / refused |
 | LG10 | hand edit adds / removes / relabels a LINKS entry, cursor leaves | mirrors follow; Ctrl+Z re-fires the mirror |
 | LG11 | hand edit confined to LINKED FROM | notice once; no edge change |
@@ -1528,7 +1528,7 @@ note stem, shown only when S is not in the active note (nav), or for
 | Consequence strip (nav) | `⊘ Cancels “{S}” · removes its links from today's open Pomodoros · unblocks dependents` (no Pomodoro clause when S has no block id, as Task Card does) |
 | `^prj` suffix | `· takes its 1 open task with it` / `· takes its {N} open tasks with it`, or `· takes its {N} open tasks and {M} sub-projects with it` (`1 sub-project` when M is 1); N counts open residents and M counts open direct child projects in the `## Projects` catalog; no suffix when both are 0 |
 | Verdict `already_closed` (muted) | `Already Cancelled · link only` / `Stays Done · link only`; capture prints this as a muted human line only |
-| Verdict `recurring` (disabled row) | `“{S}” repeats — skip or stop it from the Task Card (Ctrl+Shift+P x)` |
+| Verdict `recurring` (disabled row) | `“{S}” repeats — skip or stop it from the Task Card (Space x)` |
 | Verdict `new_task` (disabled row, refusal) | `“{S}” is new — it would be born cancelled · to retire “{T}”, use ~~` |
 | Inverse hint (muted) | `“supersedes” never cancels · to retire “{T}”, use ~~ with “superseded by”` (nav says `⇧L` instead of `~~`) |
 | Return hint (nav) | `↵ link & cancel` |

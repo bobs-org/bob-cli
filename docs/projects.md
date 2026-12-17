@@ -578,16 +578,16 @@ A managed source-task log of either kind — schedule (`🗓️ **SCHEDULE LOG**
 instead. It lands as a direct child of the new project's `^prj` task rather
 than a new `## Tasks` task line, preserving its marker spelling and nested
 entries, and keeping source order when both kinds are present. Later
-`Ctrl+Shift+P` and `Ctrl+Shift+Enter` edits on the `^prj` task continue
+`Space` and `Ctrl+Shift+Enter` edits on the `^prj` task continue
 appending to the matching log.
 
 ### Task Card
 
-`Ctrl+Shift+P` (`bob-navigation-hotkeys:set-bullet-property`, palette
+`Space` in Vim normal mode (`bob-navigation-hotkeys:set-bullet-property`, palette
 **Task card (set properties)**) always opens the Task Card. There is no plugin
 setting, no activation date, and no filtered property list: the card is the
 only surface. A `taskCard` value left in the plugin's saved data by the old
-setting is ignored. Direct Depends-On-line, BLOCKS-line (`Ctrl+Shift+P` or
+setting is ignored. Direct Depends-On-line, BLOCKS-line (`Space` or
 `Ctrl+Shift+Alt+B` on the line), chip (including a BLOCKS row's ＋), palette
 dependency, and decay Less often entries still skip the card and open their
 stage. A commit
@@ -644,7 +644,7 @@ More use the strict parser: ISO, `M/D`, `M-D`, `+Nd/w/m`, and preset forms.
 ### Scheduling from the `^prj` task
 
 With the cursor on a valid `#task ... ^prj` lifecycle task, Bob Navigation
-Hotkeys' `Ctrl+Shift+P` Task Card **Schedule** action writes canonical
+Hotkeys' `Space` Task Card **Schedule** action writes canonical
 `[scheduled:: YYYY-MM-DD]` on `^prj` and immediately propagates task-level
 schedules. A future project date blocks every open resident, adds
 `#prj_is_blocked`, and removes their live Task Links from today's open
@@ -678,7 +678,7 @@ touches it.
 
 ### Priority property and scheduled rolls
 
-The same `Ctrl+Shift+P` picker offers a `priority` property for ordinary tasks
+The same Task Card offers a `priority` property for ordinary tasks
 and `^prj` lifecycle tasks. The picker shows P-level labels, but the Markdown
 stores Obsidian Tasks' native priority names:
 
@@ -703,7 +703,7 @@ because the rolled date is treated as an explicit commitment once written.
 
 Choosing P1, P2, P3, or P4 writes the priority and rolls a `scheduled` date
 inside that level's configured window in one guarded edit. Counted sessions
-(`N<Ctrl+Shift+P>`) apply the same priority to each selected task while rolling
+(`N<Space>`) apply the same priority to each selected task while rolling
 an independent scheduled date per task, and each generated schedule-log reason
 records that task's own selected offset. On a `^prj` lifecycle task, priority
 and the rolled date stay inline on `^prj`, using the same project schedule
@@ -729,7 +729,7 @@ deterministic-reason rules.
 `bob capture <text> %p<N>` writes the same `[priority:: ...]` field and rolls
 a date from the same configured window from the command line, reading the
 same `~/.config/bob/config.yml` levels as the picker. `N` is the P-level key
-(1-4 today), so `%p2` matches pressing `Ctrl+Shift+P` then `2` on the Task
+(1-4 today), so `%p2` matches pressing `Space` then `2` on the Task
 Card. Capture leaves the task's `[ ]` marker as written; `bob task reconcile`
 is what later marks a future-scheduled task Blocked, not capture itself. A
 rolled `%p<N>` also writes a `🗓️ **SCHEDULE LOG**` entry in the stamped form
@@ -867,13 +867,13 @@ matching the freshness repair flag, scoped to
 `data-tooltip-position="top"`, lines joined with `\n`, never
 containing `::`. Value names are capitalized (`High`). On the
 ladder: `P2 · Medium priority`, then `Rolls 8–30 days ahead`, then
-`Ctrl+Shift+P to change` (equal bounds read `Rolls 5 days ahead`;
+`Space to change` (equal bounds read `Rolls 5 days ahead`;
 1–1 reads `Rolls 1 day ahead`). Off the ladder with the ladder
 known: `Highest priority`, then `Not on the P1–P4 ladder` (first
 and last ladder labels, or the single label for a one-level
-ladder), then `Ctrl+Shift+P to change`. Ladder unknown (missing,
+ladder), then `Space to change`. Ladder unknown (missing,
 unreadable, or invalid config, no matching entry, or mobile):
-`Medium priority`, then `Ctrl+Shift+P to change`.
+`Medium priority`, then `Space to change`.
 
 **Surfaces and interaction.** Live Preview uses a `Prec.highest`
 ViewPlugin emitting `Decoration.replace` with a widget; when the
@@ -882,7 +882,7 @@ and the widget restores the gap, so the mark beats Dataview's pill
 widget by position. The mark hides while any selection range
 overlaps the field span, and a mousedown places the cursor at the
 field start and focuses the editor — it never writes;
-`Ctrl+Shift+P` stays the one way to change priority. Widget
+`Space` stays the one way to change priority. Widget
 equality compares a model key, so unchanged marks never flicker;
 rebuilds happen on doc, viewport, or selection changes, Live Preview
 or file switches, and a refresh effect. No marks in source mode.
@@ -930,12 +930,12 @@ across re-renders and costly; CSS on Tasks' own
 
 | #    | Input                                                      | Expected                                                                               |
 | ---- | ---------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| PM1  | `- [ ] #task A [priority:: high] ^a`                       | 4 bars · `P1 · High priority⏎Rolls 2–7 days ahead⏎Ctrl+Shift+P to change` · fold space |
+| PM1  | `- [ ] #task A [priority:: high] ^a`                       | 4 bars · `P1 · High priority⏎Rolls 2–7 days ahead⏎Space to change` · fold space |
 | PM2  | `- [?] #task B [priority::medium] [scheduled::2026-10-22]` | 3 bars · `P2 · Medium priority⏎Rolls 8–30 days ahead⏎…` · not a digit row under blocked-reason marks with a 2026-11-01 today (the date is past), so the bars stay |
 | PM3  | `- [ ] #task C (priority:: low)`                           | 2 bars · P3, 31–90                                                                     |
 | PM4  | `- [ ] #task D [ priority:: lowest ]`                      | 1 bar · P4, 91–365                                                                     |
-| PM5  | `- [ ] #task E [priority:: highest]`                       | urgent · `Highest priority⏎Not on the P1–P4 ladder⏎Ctrl+Shift+P to change`             |
-| PM6  | PM2 with the ladder unknown                                | 3 bars · `Medium priority⏎Ctrl+Shift+P to change`                                      |
+| PM5  | `- [ ] #task E [priority:: highest]`                       | urgent · `Highest priority⏎Not on the P1–P4 ladder⏎Space to change`             |
+| PM6  | PM2 with the ladder unknown                                | 3 bars · `Medium priority⏎Space to change`                                      |
 | PM7  | `- [ ] #task F [priority:: High]`                          | no mark (repair pill)                                                                  |
 | PM8  | `- [ ] #task G [priority:: P2]`                            | no mark                                                                                |
 | PM9  | `- [ ] #task H [priority:: high] [priority:: low]`         | no mark on either                                                                      |
@@ -967,7 +967,7 @@ across re-renders and costly; CSS on Tasks' own
 
 `Ctrl+Enter` (`Cmd+Enter` on macOS) takes the recommended roll in one
 keypress, and the date it will write is shown in the Task Card's
-recommendation banner. `Ctrl+Shift+P` followed by `Ctrl+Enter` applies the
+recommendation banner. `Space` followed by `Ctrl+Enter` applies the
 cached recommendation from the card's first screen with no navigation; the
 same chord also works inside the Schedule stage. The roll follows a configurable
 decay ladder read from the task's Schedule Log. A level is re-rolled `rolls` times
@@ -1074,7 +1074,7 @@ The `decay` block lives on the priority property in
 decays); `levels[].rolls` overrides it for one level. `decay` and `rolls` are
 rejected on non-priority properties, as `levels` is.
 
-In batch sessions (`N<Ctrl+Shift+P>` and Task Link), every open target with a
+In batch sessions (`N<Space>` and Task Link), every open target with a
 configured priority gets its own recommendation from its own line and Schedule
 Log, and the `scheduled` row previews the mix (for example
 `4 tasks · 2 roll · 1 decay · 1 cancel`). Targets with no recommendation are
@@ -1148,7 +1148,7 @@ retains the anchor; stale inputs rebuild for a fresh choice.
 
 ### Schedule-log reason prompt
 
-The log records every scheduled change the `Ctrl+Shift+P` Task Card makes; the
+The log records every scheduled change the `Space` Task Card makes; the
 prompt appears only when the reason is not already known. After choosing a
 `scheduled` date from a typed date or a preset in the Schedule stage, one
 review opens before anything is written: Reason focused, plus optional Work
@@ -1222,7 +1222,7 @@ skipped when the resulting date equals the date the task already has, because
 writing a change that did not happen would be noise. A typed reason is a
 human decision and is written even when the chosen date equals the current
 one. Pressing `Ctrl+D` to remove `scheduled` still writes nothing; removal is
-not a reschedule. In a counted priority session (`N<Ctrl+Shift+P>` →
+not a reschedule. In a counted priority session (`N<Space>` →
 `priority`), each task's entry uses its own previous priority level, since
 counted tasks can start from different levels. The counted `scheduled` session
 (pinned roll suggestion) still applies one shared reason, because the
@@ -1278,7 +1278,7 @@ Markdown preserved; `::` warns as an inline field. The notice adds a
 
 ### Deferring a task prunes it from today's open Pomodoros
 
-When one of these `Ctrl+Shift+P` gestures leaves a task carrying a strictly
+When one of these `Space` gestures leaves a task carrying a strictly
 future `scheduled` date, Bob Navigation Hotkeys also removes every live link
 to that task from today's daily note that sits under an **open** top-level
 Pomodoro entry:
@@ -1287,7 +1287,7 @@ Pomodoro entry:
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `scheduled` → future date (typed, preset, or pinned roll) | the one task                                                                                                 |
 | `priority` → P1–P4 (rolls a future date)                  | the one task                                                                                                 |
-| `N<Ctrl+Shift+P>` → either of the above                   | every counted target whose own resulting date is future                                                      |
+| `N<Space>` → either of the above                   | every counted target whose own resulting date is future                                                      |
 | `^prj` project `scheduled` → future date                  | every ordinary task that got a future schedule from the project, **plus the `^prj` task itself**             |
 
 An "open" Pomodoro entry is a top-level (`- [c] ...`) checkbox line in the
@@ -1336,7 +1336,7 @@ a `not removed` chip — the write is never retried automatically.
 
 ### Cancelling a task
 
-The `Ctrl+Shift+P` Task Card (`bob-navigation-hotkeys:set-bullet-property`)
+The `Space` Task Card (`bob-navigation-hotkeys:set-bullet-property`)
 offers **Cancel** as `x`. It appears only when at least one target is an open
 `#task` (`" "`, `*`, `/`, or `?`); it is hidden on closed tasks, plain
 bullets, and anywhere the cursor is not on a task or Task Link. The key opens
@@ -1350,7 +1350,7 @@ same Task Card gesture. The decay
 card accepts `x` as an alias for existing `d` Drop.
 
 The row supports the picker's three target modes: the `#task` line under the
-cursor, a counted session (`N<Ctrl+Shift+P>` cancels the current task plus
+cursor, a counted session (`N<Space>` cancels the current task plus
 the next N tasks, skipping already-closed targets), and a Task Link session
 (cancels the linked open tasks in their own notes). `^prj` lifecycle tasks
 are allowed; `bob projects sync` already maps `[-]` to `status: canceled`.
@@ -1430,7 +1430,7 @@ notice card summarizes the result with `removed N Pomodoro links`,
 `unblocked N dependents`, and plan-budget chips as applicable.
 
 Refusals write nothing: recurring tasks in a counted or Task Link batch (a `[repeat:: …]`, `(repeat:: …)`, or
-`🔁` line — skip or stop a single recurring task from the Task Card with `Ctrl+Shift+P x`), stale preimages (the note changed under the picker), and a failed
+`🔁` line — skip or stop a single recurring task from the Task Card with `Space x`), stale preimages (the note changed under the picker), and a failed
 Pomodoro prune (reported as a `Pomodoro links not removed` warning chip,
 never rolled back). A single cancel is one editor undo step.
 
@@ -1528,7 +1528,7 @@ next sync.
 
 ### Inbox routing
 
-On an open inbox task, `Ctrl+Shift+P`, `Alt+P`, `Alt+N`, and the `Ctrl+Shift+Enter`
+On an open inbox task, `Space`, `Alt+P`, `Alt+N`, and the `Ctrl+Shift+Enter`
 unlink ask where the task goes as the last step before they write. `Alt+P`
 applies the Task Card recommendation in one key, so it routes like any other
 Task Card commit. A
