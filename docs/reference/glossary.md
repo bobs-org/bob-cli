@@ -1083,6 +1083,19 @@ header wherever it mounts.
 Not the `[!notebooks]` catalog on an owner note, a task home, or a review
 queue. See `docs/reference/plugins/notebook-card.md`.
 
+### Occurrence Chain {#occurrence-chain}
+
+*Aliases: recurring chain.*
+
+An occurrence chain defined by
+[Bob Owns Recurring Occurrence Spawn](../develop/decisions.md#bob-owns-recurring-occurrence-spawn) is the sequence of recurring task
+occurrences connected by the inert relation label `recurred from`
+and its inverse `recurred to`. Each selected new occurrence points to the previous
+occurrence's [Record](#record); the inverse mirror lets the earlier occurrence show that
+successor. Under `recur.auto_link=smart`, plain checklist occurrences stay unlinked
+unless their record or authored block ID makes the history useful. A chain is not a
+[Task Dependency Link](#task-dependency-link), [Task Link](#task-link), or [Successor Offer](#successor-offer).
+
 ### Off-Clock Pomodoro {#off-clock-pomodoro}
 
 *Aliases: off-clock session, untracked pomodoro, untracked session.*
@@ -1399,6 +1412,32 @@ exact bytes in git. Keeping a version never changes the note.
 Not a git commit, not the reference note a reading copy files, and not the `source.md`
 saved beside one. See [Prose Snapshots Are Archive-First](../develop/decisions.md#prose-snapshots-are-archive-first) and `docs/prose.md`
 "Snapshots".
+
+### Recipe {#recipe}
+
+*Aliases: recurring recipe.*
+
+A recurring task's recipe, as set by
+[Bob Owns Recurring Occurrence Spawn](../develop/decisions.md#bob-owns-recurring-occurrence-spawn), is the working anatomy carried into
+its next occurrence: eligible req subtrees, every named
+drawer other than **Notes**, and open nested `#task` subtasks. A req subtree with a
+completed or dropped step may travel as a reset copy; `#once` reqs and their subtrees
+stay on the closed occurrence. The recipe is defined by task anatomy roles, not by
+title text or a per-line pin marker.
+
+Notes, logs, wires, relations, closed subtasks, and skipped-step stubs stay behind as
+the occurrence's [Record](#record).
+
+### Record {#record}
+
+*Aliases: recurring occurrence record.*
+
+A recurring task's record, as set by
+[Bob Owns Recurring Occurrence Spawn](../develop/decisions.md#bob-owns-recurring-occurrence-spawn), is the history retained on its
+closed occurrence while the eligible [Recipe](#recipe) moves forward.
+It includes Notes and loose notes, logs, wires, relations, closed subtasks, one-time
+reqs, and skipped-step stubs. The record keeps what happened on that occurrence
+available beside the next one.
 
 ### Record Card {#record-card}
 

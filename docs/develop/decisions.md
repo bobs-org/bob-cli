@@ -565,6 +565,66 @@ Superseded in part: tombstoned rows are no longer "never re-added";
 `bob gcal sync -F` re-adds them and a replaced Events section holds instead of
 tombstoning. See [A Forced Sync Resets The Day](#gcal-force-resets-the-day).
 
+## Bob Owns Recurring Occurrence Spawn {#bob-owns-recurring-occurrence-spawn}
+
+**Status:** Accepted
+
+Bob's managed close paths own recurring occurrence spawn, carry each eligible recipe, retain the closed occurrence's record, and chain selected occurrences.
+
+**Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and vault task notes.
+
+**Claim.** Bob owns the spawn of every recurring occurrence closed through a managed
+path. Tasks recurrence grammar stays verbatim on disk; Bob parses it and plans the next
+dates, then writes the next task and routes its anatomy by role. Eligible reqs, named
+drawers other than Notes, and open subtasks form the traveling [Recipe](../reference/glossary.md#recipe).
+Notes, logs, wires, relations, closed subtasks, one-time reqs, and skipped-step stubs
+remain as the closed occurrence's [Record](../reference/glossary.md#record). Under `recur.auto_link=smart`,
+non-checklist occurrences chain, while checklist occurrences chain only when the
+closed row left a record or has an authored ID. The reserved inert relation pair is
+`recurred from` / `recurred to`; a linked series forms an [Occurrence Chain](../reference/glossary.md#occurrence-chain).
+The chain is not a dependency, Task Link, or successor offer.
+
+This record supersedes in part [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due):
+its RECURRING tier, no-stamp rule, and walk answers remain in force, but a recurring
+row does not leave the walk by asking Obsidian Tasks to cancel or spawn it. Managed
+Done, Skip, and Stop writes go through Bob's occurrence planner.
+
+**Why.** Obsidian Tasks does not carry task children into the next occurrence, and its
+cancel status does not create the next occurrence. Patching the row after Tasks closes
+it cannot give capture, linked closes, and editor gestures one shared result. Bob's
+planner can preserve the existing Tasks syntax while moving work, retaining history,
+and adding an inert link in one guarded write. Role-based routing keeps standing
+instructions without copying old notes, logs, or completed dependencies forward.
+
+Rejected alternatives:
+
+- **Let Tasks own the spawn.** It leaves the recipe on the closed task and cannot
+  provide one shared close contract to Bob's other surfaces.
+- **Copy every child.** Logs, wires, completed requirements, and satisfied dependencies
+  would repeat on later occurrences.
+- **Link every occurrence.** Bare checklist rows would create thousands of low-value
+  IDs and links; smart scope links checklist occurrences only when they retain useful
+  history or an authored ID.
+- **Keep a hidden series or template object.** It duplicates the task body and adds a
+  second source of truth for edits.
+
+Evidence: `plan:202612/recurring_task_continuity.md` (accepted A1–A3, routing table,
+and managed planner contract); bead `bob-cli-105.7` (`js_twin` API and planner twin);
+bob-cli `src/native/task_recur/` and the shared `tests/fixtures/task_recur/` vectors.
+
+**Cost.** Bob maintains the Rust planner and the ledger-tools JavaScript twin against
+shared vectors, and every managed close surface must use the guarded planner. Raw
+checkbox edits outside those paths remain unowned until the recurring-recipe backstop
+reports them.
+
+**Reopens when.** The user changes which surface owns occurrence creation, or Obsidian
+Tasks provides an atomic spawn that preserves the same anatomy and chain contract on
+every managed path.
+
+Links [Recurring Occurrences Walk When Due](#recurring-occurrences-walk-when-due), [A Task Block Has One Anatomy, And Only Notes Wear The Dot](#task-block-anatomy),
+[Task Requirements Are Met With Their Task](#task-reqs-are-met-with-their-task), and
+[Drawers Keep Their Real Names](#drawers-keep-their-names).
+
 ## Books Are Read Chapter By Chapter In A Book Project {#books-are-read-chapter-by-chapter}
 
 **Status:** Accepted
@@ -4109,7 +4169,7 @@ see [Record Note](../reference/glossary.md#record-note) and [Task Drawer](../ref
 
 ## Recurring Occurrences Walk When Due {#recurring-occurrences-walk-when-due}
 
-**Status:** Accepted
+**Status:** Superseded in part by [Bob Owns Recurring Occurrence Spawn](#bob-owns-recurring-occurrence-spawn)
 
 The ]s walk is PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING → TICKLER → ROTTEN → POST; due recurring occurrences walk in RECURRING (never stamped); schema 13 retired REFERENCES so refs use ordinary groups; a ^prj walks in PROJECTS only when it lacks #hide.
 
@@ -4192,7 +4252,10 @@ snooze).
 Links [Review Walk Is Tiered With Daily Lane Review](#review-walk-is-tiered) (the older nine-tier order,
 blanket recurring exclusion, and REFERENCES claim this record
 supersedes in part) and [Answering A Walk Landing Advances The Walk](#answering-advances-the-walk)
-(RECURRING answers stay; Ctrl+Alt+F refuses).
+(RECURRING answers stay; Ctrl+Alt+F refuses), and
+[Bob Owns Recurring Occurrence Spawn](#bob-owns-recurring-occurrence-spawn) (retires the clause that a recurring
+task leaves the walk through cancellation by Obsidian Tasks; the walk tier and
+no-stamp rules remain).
 
 ## Ref Rename Keeps Reference Identity {#ref-rename-keeps-identity}
 
