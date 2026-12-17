@@ -26,6 +26,8 @@ use super::{
 };
 use crate::native::style::Styler;
 
+pub(crate) mod carry;
+
 /// Pandoc metadata key carrying the collect-pass manifest path.
 pub(crate) const MANIFEST_METADATA_KEY: &str = "bob-local-links-manifest";
 
@@ -46,6 +48,7 @@ const KEEP_SCHEMES: &[&str] = &["http", "https", "mailto", "tel", "obsidian"];
 pub(crate) struct LocalLinksFilter {
     pub(crate) filter: PathBuf,
     pub(crate) results: PathBuf,
+    pub(crate) carry_rel_paths: Vec<PathBuf>,
 }
 
 /// `--lua-filter` then `--metadata bob-local-links-results=…`.
@@ -71,6 +74,12 @@ pub(crate) enum LinkOutcome {
         sha256: String,
         bytes: u64,
     },
+    Carried {
+        uri: String,
+        path: String,
+        sha256: String,
+        bytes: u64,
+    },
     Unlinked {
         reason: UnlinkReason,
     },
@@ -86,6 +95,10 @@ pub(crate) enum UnlinkReason {
     #[allow(dead_code)]
     UnsupportedFileType,
     OptOut,
+    TooLarge,
+    WouldNotSync,
+    CapReached,
+    CarriedCopyDiffers(PathBuf),
 }
 
 impl UnlinkReason {
@@ -101,6 +114,12 @@ impl UnlinkReason {
             }
             Self::UnsupportedFileType => "unsupported file type".to_string(),
             Self::OptOut => "opt-out".to_string(),
+            Self::TooLarge => "too large".to_string(),
+            Self::WouldNotSync => "would not sync".to_string(),
+            Self::CapReached => "cap reached".to_string(),
+            Self::CarriedCopyDiffers(path) => {
+                format!("carried copy differs ({})", path.display())
+            }
         }
     }
 }
@@ -180,6 +199,7 @@ pub(crate) struct LocalLinksPass {
     opt_out: bool,
     had_local_targets: bool,
     warnings: Vec<String>,
+    pub(crate) carry: Option<carry::CarryPlan>,
 }
 
 impl LocalLinksPass {
@@ -191,6 +211,7 @@ impl LocalLinksPass {
             opt_out: false,
             had_local_targets: false,
             warnings: Vec::new(),
+            carry: None,
         }
     }
 
@@ -212,6 +233,7 @@ impl LocalLinksPass {
 
 /// Cheap dry-run summary. Runs collect+resolve when pandoc is available
 /// so the line matches a real create.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn dry_run_line(
     pandoc: Option<&OsStr>,
     source: &Path,
@@ -219,10 +241,29 @@ pub(crate) fn dry_run_line(
     vault_root: &Path,
     scratch: &Path,
 ) -> Option<String> {
+    dry_run_line_with_carry(pandoc, source, markdown, vault_root, scratch, None)
+}
+
+pub(crate) fn dry_run_line_with_carry(
+    pandoc: Option<&OsStr>,
+    source: &Path,
+    markdown: &str,
+    vault_root: &Path,
+    scratch: &Path,
+    carry_store: Option<(&str, &str, &[u8])>,
+) -> Option<String> {
     if !has_link_candidates(markdown) {
         return None;
     }
-    let pass = prepare(pandoc, source, source, markdown, vault_root, scratch);
+    let pass = prepare_with_carry(
+        pandoc,
+        source,
+        source,
+        markdown,
+        vault_root,
+        scratch,
+        carry_store,
+    );
     pass.files_line()
 }
 
@@ -286,6 +327,7 @@ fn has_bare_uri_candidate(markdown: &str) -> bool {
 /// Collect → resolve → write `results.json`. Never fails the import:
 /// a collect error still installs a swap filter that demotes non-keep
 /// links so scheme-less `/URI` cannot ship.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(
     pandoc: Option<&OsStr>,
     collect_source: &Path,
@@ -293,6 +335,26 @@ pub(crate) fn prepare(
     markdown: &str,
     vault_root: &Path,
     scratch: &Path,
+) -> LocalLinksPass {
+    prepare_with_carry(
+        pandoc,
+        collect_source,
+        origin_source,
+        markdown,
+        vault_root,
+        scratch,
+        None,
+    )
+}
+
+pub(crate) fn prepare_with_carry(
+    pandoc: Option<&OsStr>,
+    collect_source: &Path,
+    origin_source: &Path,
+    markdown: &str,
+    vault_root: &Path,
+    scratch: &Path,
+    carry_store: Option<(&str, &str, &[u8])>,
 ) -> LocalLinksPass {
     let source_repo = source_repo_for(origin_source);
     if !has_link_candidates(markdown) {
@@ -332,6 +394,7 @@ pub(crate) fn prepare(
             vault_root,
             source_repo,
             true,
+            carry_store,
         );
     };
     let collected = match collect(pandoc, collect_source, &workdir) {
@@ -346,6 +409,7 @@ pub(crate) fn prepare(
                 vault_root,
                 source_repo,
                 true,
+                carry_store,
             );
         }
     };
@@ -358,6 +422,7 @@ pub(crate) fn prepare(
         vault_root,
         source_repo,
         false,
+        carry_store,
     )
 }
 
@@ -381,12 +446,14 @@ fn fallback_pass(
         filter: Some(LocalLinksFilter {
             filter: filter_path,
             results: results_path,
+            carry_rel_paths: Vec::new(),
         }),
         files: Vec::new(),
         source_repo,
         opt_out: false,
         had_local_targets: true,
         warnings: Vec::new(),
+        carry: None,
     }
 }
 
@@ -400,6 +467,7 @@ fn resolved_pass(
     vault_root: &Path,
     source_repo: Option<StoredSourceRepo>,
     force_safety_net: bool,
+    carry_store: Option<(&str, &str, &[u8])>,
 ) -> LocalLinksPass {
     let ctx = ResolveContext::new(origin_source, vault_root);
     let mut first_order: Vec<String> = Vec::new();
@@ -420,9 +488,63 @@ fn resolved_pass(
         *counts.entry(item.target.clone()).or_insert(0) += 1;
     }
     let mut had_local_targets = force_safety_net;
+    let mut carry = if !opt_out {
+        carry_store.map(|(ref_type, stem, source_bytes)| {
+            carry::prepare(
+                &ctx.source_dir,
+                &ctx.boundary,
+                vault_root,
+                ref_type,
+                stem,
+                source_bytes,
+                &first_order,
+                scratch_from_results(&results_path),
+            )
+        })
+    } else {
+        None
+    };
+    if let Some(plan) = &mut carry {
+        warnings.append(&mut plan.warnings);
+    }
     for target in &first_order {
         let autolink = autolink_only.get(target).copied().unwrap_or(false);
-        let outcome = resolve_target(target, autolink, opt_out, &ctx);
+        let mut outcome = resolve_target(target, autolink, opt_out, &ctx);
+        if matches!(outcome, LinkOutcome::Unlinked { .. })
+            && let Some(plan) = &carry
+            && let Some(decision) = plan.linked.get(target)
+        {
+            outcome = match decision {
+                Ok(index) => {
+                    let file = &plan.files[*index];
+                    let path =
+                        file.relative.to_string_lossy().replace('\\', "/");
+                    let (_, fragment) = split_query_fragment(target);
+                    let fragment = fragment
+                        .filter(|value| !value.is_empty())
+                        .map(|value| {
+                            if let Some(id) = value.strip_prefix('^') {
+                                LinkFragment::Block(id.to_string())
+                            } else {
+                                LinkFragment::Heading(value.to_string())
+                            }
+                        });
+                    LinkOutcome::Carried {
+                        uri: obsidian_uri_with_fragment(
+                            &ctx.vault_name,
+                            &path,
+                            fragment.as_ref(),
+                        ),
+                        path,
+                        sha256: file.sha256.clone(),
+                        bytes: file.bytes,
+                    }
+                }
+                Err(reason) => LinkOutcome::Unlinked {
+                    reason: reason.clone(),
+                },
+            };
+        }
         match &outcome {
             LinkOutcome::Keep => {
                 by_target.insert(
@@ -434,6 +556,16 @@ fn resolved_pass(
                 );
             }
             LinkOutcome::Vault { uri, .. } => {
+                had_local_targets = true;
+                by_target.insert(
+                    target.clone(),
+                    SwapEntry {
+                        action: "rewrite".to_string(),
+                        uri: Some(uri.clone()),
+                    },
+                );
+            }
+            LinkOutcome::Carried { uri, .. } => {
                 had_local_targets = true;
                 by_target.insert(
                     target.clone(),
@@ -469,18 +601,49 @@ fn resolved_pass(
             warnings.push(message);
         }
     }
+    if let Some(plan) = &carry {
+        for file in &plan.files {
+            if file.target.starts_with("image in ") {
+                files.push(StoredFile {
+                    target: file.target.clone(),
+                    kind: FileKind::Carried,
+                    path: Some(
+                        file.relative.to_string_lossy().replace('\\', "/"),
+                    ),
+                    uri: None,
+                    sha256: Some(file.sha256.clone()),
+                    bytes: Some(file.bytes),
+                    reason: None,
+                });
+            }
+        }
+        files.extend(plan.extra_files.iter().cloned());
+    }
     let _ = write_results(&results_path, &SwapResults { opt_out, by_target });
+    let carry_rel_paths = carry
+        .as_ref()
+        .map(carry::CarryPlan::relative_paths)
+        .unwrap_or_default();
     LocalLinksPass {
         filter: Some(LocalLinksFilter {
             filter: filter_path,
             results: results_path,
+            carry_rel_paths,
         }),
         files,
         source_repo,
         opt_out,
         had_local_targets,
         warnings,
+        carry,
     }
+}
+
+fn scratch_from_results(results: &Path) -> &Path {
+    results
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or_else(|| Path::new("."))
 }
 
 fn should_warn(reason: &UnlinkReason, autolink: bool) -> bool {
@@ -502,6 +665,20 @@ fn stored_file(target: &str, outcome: &LinkOutcome) -> Option<StoredFile> {
         } => Some(StoredFile {
             target: target.to_string(),
             kind: FileKind::Vault,
+            path: Some(path.clone()),
+            uri: Some(uri.clone()),
+            sha256: Some(sha256.clone()),
+            bytes: Some(*bytes),
+            reason: None,
+        }),
+        LinkOutcome::Carried {
+            uri,
+            path,
+            sha256,
+            bytes,
+        } => Some(StoredFile {
+            target: target.to_string(),
+            kind: FileKind::Carried,
             path: Some(path.clone()),
             uri: Some(uri.clone()),
             sha256: Some(sha256.clone()),
@@ -1178,6 +1355,68 @@ mod tests {
         );
         assert_eq!(uri, expected);
         assert!(uri.contains("%23"), "fragment inside file param: {uri}");
+    }
+
+    #[test]
+    fn rung5_carries_outside_markdown_and_records_its_digest() {
+        let temp = TempDir::new("rung5");
+        let repo = temp.path.join("checkout");
+        let vault = temp.path.join("vault");
+        fs::create_dir_all(repo.join("source")).expect("source dir");
+        fs::create_dir_all(&vault).expect("vault");
+        git_init(&repo);
+        git_init(&vault);
+        let source = repo.join("source/doc.md");
+        let markdown = "# Source\n\n[read](../reference.md#Part)\n";
+        let source_bytes = markdown.as_bytes();
+        fs::write(&source, markdown).expect("source");
+        let reference = b"# Reference\n";
+        fs::write(repo.join("reference.md"), reference).expect("reference");
+        let fake_pandoc = temp.path.join("pandoc");
+        fs::write(
+            &fake_pandoc,
+            "#!/bin/sh\nfor arg in \"$@\"; do\n  case \"$arg\" in bob-local-links-manifest=*) manifest=\"${arg#*=}\";; esac\ndone\nprintf '%s\\n' '[{\"target\":\"../reference.md#Part\",\"autolink\":false}]' > \"$manifest\"\n",
+        )
+        .expect("fake pandoc");
+        let mut permissions = fs::metadata(&fake_pandoc).unwrap().permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o755);
+        fs::set_permissions(&fake_pandoc, permissions).expect("executable");
+
+        let pass = prepare_with_carry(
+            Some(fake_pandoc.as_os_str()),
+            &source,
+            &source,
+            markdown,
+            &vault,
+            &temp.path.join("scratch"),
+            Some(("chat", "reading", source_bytes)),
+        );
+        let file = pass
+            .files
+            .iter()
+            .find(|file| file.kind == FileKind::Carried)
+            .expect("carried manifest entry");
+        let hash12 = super::super::source_store::hash12_for(source_bytes);
+        assert_eq!(
+            file.path.as_deref(),
+            Some(
+                format!(
+                    "_generated/ref-files/chat/reading--{hash12}/reference.md"
+                )
+                .as_str()
+            )
+        );
+        let expected_sha = hex::encode(Sha256::digest(reference));
+        assert_eq!(file.sha256.as_deref(), Some(expected_sha.as_str()));
+        assert_eq!(file.bytes, Some(reference.len() as u64));
+        assert!(pass.files_line().unwrap().contains("1 carried"));
+        assert!(
+            file.uri
+                .as_deref()
+                .is_some_and(|uri| uri.contains("%23Part")),
+            "fragment should be carried: {file:?}"
+        );
     }
 
     #[test]

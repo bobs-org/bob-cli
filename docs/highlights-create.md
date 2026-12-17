@@ -754,8 +754,23 @@ Eligibility:
 | `http`/`https`/`mailto`/`tel`/`obsidian` | Keep byte-exact |
 | Other URI scheme (`ftp:`, bare `create.rs:12`) | Plain text. Warn for an explicit link; a pandoc autolink is silent |
 | Vault file outside a dot directory (including `lib/*.pdf`) | `obsidian://open` |
+| Existing carriable file outside the vault but inside the source repository | Copy it into `_generated/ref-files/` and rewrite to `obsidian://open` |
 | Directory, missing file, encoded `%2F`/`%5C`, symlink escape, or path outside the source git repository | Plain text plus a `warning:` |
-| Image or SVG authored as `[label](file.png)` | Open the original file (`obsidian://open`) |
+| Vault image or SVG authored as `[label](file.png)` | Open the original file (`obsidian://open`) |
+
+Carried files live at
+`_generated/ref-files/<ref_type>/<stem>--<source-hash12>/<source-repository-relative-path>`.
+Bob carries `.md`, PNG, JPEG, GIF, WebP, SVG, PDF, MP3, M4A, OGG, OPUS, MP4,
+MOV, WebM, and MKV files. A carried Markdown file also carries its directly
+embedded local images, one level deep; it does not walk links inside those
+images or links inside the carried Markdown. Carried bytes are write-once:
+identical copies are reused, and a changed destination stays untouched while
+that link prints as text with a warning. Each render carries at most 200
+files. The attachment safeguards warn at 50 MiB and demote a file at 95 MiB
+or more; destinations Git would ignore are also demoted. Carried files are
+installed with the saved source before the PDF and join the same intake commit.
+The PDF and code catalog record each carried path, byte count, and SHA-256.
+Dry runs show the same carry plan and write no vault files.
 
 A path is resolved against the source file's directory after splitting
 off `?query` and `#fragment`. Percent-encoded separators (`%2F`, `%5C`),
@@ -769,11 +784,12 @@ non-keep-scheme link prints as plain text, and the summary reads
 
 On success, after the return-pill `links:` line, bob prints `files:`
 only when the document had local targets, listing the nonzero counts
-(`files: 4 in vault · 2 unlinked`; later `reference` and `carried`
-classes join this line). Each distinct unlinked target also prints one
+(`files: 4 in vault · 2 references · 3 carried (412.6 KiB) · 1 unlinked`).
+Each distinct unlinked target also prints one
 `warning:` on stderr with a short reason (`missing`, `directory`,
 `outside the source repository`, `unsupported file type`,
-`unknown scheme <s>`) and `(N links)` when the same target appears more
+`unknown scheme <s>`, `too large`, `would not sync`, `cap reached`, or
+`carried copy differs (<path>)`) and `(N links)` when the same target appears more
 than once. `--dry-run` prints the same `files:` plan without rendering.
 
 Every fresh bob-rendered PDF also passes a post-render link gate before

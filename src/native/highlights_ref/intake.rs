@@ -648,6 +648,15 @@ impl IntakeSession {
             if let Some(parent) = source_abs.parent() {
                 path_set.insert(parent.join("code.json"));
             }
+            path_set.extend(
+                super::source_store::carried_paths_for_pdf(
+                    &config.bob_dir,
+                    pointer,
+                    &plan.marker.source_pdf_sha256,
+                )
+                .into_iter()
+                .map(|relative| config.bob_dir.join(relative)),
+            );
         }
         if let Some(pointer) = plan.stable_metadata.source_chapters.as_deref() {
             path_set.insert(config.bob_dir.join(pointer));

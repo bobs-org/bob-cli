@@ -35,7 +35,7 @@ use super::{
 };
 use super::{
     bob_dir_arg, compose_marker, dry_run_arg, lib_dir_arg, plan_default_target,
-    plan_exact_output, print_next_step, ref_dir_arg, stamp_and_install_with,
+    plan_exact_output, print_next_step, ref_dir_arg,
     stamp_and_install_with_listen, validate_ref_type, xlib_dir_arg,
     AudioCopyPlan, CommandError, Config, DefaultTargetIdentity, MarkerValue,
     PdfInfo, RenamedFrom, Result, TargetPlan, TargetWorkflow, COMMAND_NAME,
@@ -2779,7 +2779,26 @@ fn overwrite_markdown(
         &config.bob_dir,
         scratch.path(),
         &mut filters,
+        Some((
+            plan.ref_type.as_str(),
+            plan.member.stem.as_str(),
+            markdown.as_bytes(),
+        )),
     );
+    if let Some(planned) = request.planned_source_store.as_mut() {
+        planned.carried_rel_paths = local_links_pass
+            .carry
+            .as_ref()
+            .map(super::local_links::carry::CarryPlan::relative_paths)
+            .unwrap_or_default();
+        plan = super::overwrite::prepare(
+            config,
+            selection.family.selected_member(),
+            &request,
+            &plan.planned_date,
+        )
+        .map_err(|refusal| refusal.command_error())?;
+    }
     let reports = render_temp_pdf_from(
         &pandoc,
         &create_plan,
@@ -2826,7 +2845,7 @@ fn overwrite_markdown(
         extras,
         &PdfInfo::default(),
     )?;
-    let source_store = stage_overwrite_source_store(
+    let mut source_store = stage_overwrite_source_store(
         config,
         &plan,
         scratch.path(),
@@ -2844,6 +2863,11 @@ fn overwrite_markdown(
             source_repo: local_links_pass.source_repo.clone(),
         },
     )?;
+    if let Some(planned) = &request.planned_source_store {
+        source_store.planned.carried_rel_paths =
+            planned.carried_rel_paths.clone();
+    }
+    source_store.carried = local_links_pass.carry.clone();
     let rebind_source = canonical.display().to_string();
     let audio = stage_overwrite_audio(
         options,
@@ -3039,7 +3063,26 @@ fn overwrite_vault_note(
             &config.bob_dir,
             scratch.path(),
             &mut filters,
+            Some((
+                plan.ref_type.as_str(),
+                plan.member.stem.as_str(),
+                store_markdown.as_bytes(),
+            )),
         );
+        if let Some(planned) = request.planned_source_store.as_mut() {
+            planned.carried_rel_paths = local_links_pass
+                .carry
+                .as_ref()
+                .map(super::local_links::carry::CarryPlan::relative_paths)
+                .unwrap_or_default();
+            plan = super::overwrite::prepare(
+                config,
+                selection.family.selected_member(),
+                &request,
+                &plan.planned_date,
+            )
+            .map_err(|refusal| refusal.command_error())?;
+        }
         let reports = render_temp_pdf_from(
             &pandoc,
             &create_plan,
@@ -3138,7 +3181,7 @@ fn overwrite_vault_note(
         extras,
         &info,
     )?;
-    let source_store = stage_overwrite_source_store(
+    let mut source_store = stage_overwrite_source_store(
         config,
         &plan,
         scratch.path(),
@@ -3159,6 +3202,13 @@ fn overwrite_vault_note(
             })
             .unwrap_or_default(),
     )?;
+    if let Some(planned) = &request.planned_source_store {
+        source_store.planned.carried_rel_paths =
+            planned.carried_rel_paths.clone();
+    }
+    source_store.carried = overwrite_local_links
+        .as_ref()
+        .and_then(|pass| pass.carry.clone());
     let listen_target = if options.plain {
         stamped.display().to_string()
     } else {
@@ -5332,12 +5382,20 @@ fn create_markdown_plan(
             if let Some(line) = super::diagrams::dry_run_line(markdown) {
                 println!("{line}");
             }
-            if let Some(line) = super::local_links::dry_run_line(
+            let carry_key = super::source_store::store_context_for_target(
+                config,
+                &plan.target_plan(),
+            )
+            .map(|(ref_type, stem, _)| (ref_type, stem));
+            if let Some(line) = super::local_links::dry_run_line_with_carry(
                 pandoc_command().as_deref(),
                 Path::new(&plan.source),
                 markdown,
                 &config.bob_dir,
                 scratch.path(),
+                carry_key.as_ref().map(|(ref_type, stem)| {
+                    (ref_type.as_str(), stem.as_str(), markdown.as_bytes())
+                }),
             ) {
                 println!("{line}");
             }
@@ -5379,6 +5437,11 @@ fn create_markdown_plan(
         Path::new(&plan.source).parent(),
     );
     filters.diagrams = diagram_pass.filter.clone();
+    let carry_key = super::source_store::store_context_for_target(
+        config,
+        &plan.target_plan(),
+    )
+    .map(|(ref_type, stem, _)| (ref_type, stem));
     let local_links_pass = attach_local_links(
         Some(pandoc.as_os_str()),
         &frozen_source,
@@ -5387,6 +5450,11 @@ fn create_markdown_plan(
         &config.bob_dir,
         scratch.path(),
         &mut filters,
+        carry_key.as_ref().and_then(|(ref_type, stem)| {
+            plan.source_markdown.as_deref().map(|markdown| {
+                (ref_type.as_str(), stem.as_str(), markdown.as_bytes())
+            })
+        }),
     );
     let (page_count, render_reports) = match &listen_setup {
         Some((command, flow, _)) => {
@@ -5447,6 +5515,10 @@ fn create_markdown_plan(
                 &PdfInfo::default(),
                 flow,
                 options.force.is_some(),
+                local_links_pass
+                    .carry
+                    .as_ref()
+                    .map(|carry| (carry, config.bob_dir.as_path())),
             ) {
                 Ok(page_count) => page_count,
                 Err(error) => {
@@ -5481,13 +5553,15 @@ fn create_markdown_plan(
                 .and_then(|marker| {
                     let session =
                         super::marker_write::MarkerWriteSession::for_explicit_write()?;
-                    stamp_and_install_with(
+                    super::stamp::stamp_and_install_with_carry(
                         &session,
                         &render_path,
                         &plan.target,
                         &marker,
                         &PdfInfo::default(),
                         plan.audio.as_ref(),
+                        local_links_pass.carry.as_ref(),
+                        Some(&config.bob_dir),
                     )
                     .map(|page_count| (render_reports, page_count))
                 })
@@ -7623,14 +7697,16 @@ fn attach_local_links(
     vault_root: &Path,
     scratch: &Path,
     filters: &mut RenderFilters,
+    carry_store: Option<(&str, &str, &[u8])>,
 ) -> super::local_links::LocalLinksPass {
-    let pass = super::local_links::prepare(
+    let pass = super::local_links::prepare_with_carry(
         pandoc,
         frozen_source,
         origin_source,
         markdown,
         vault_root,
         scratch,
+        carry_store,
     );
     filters.local_links = pass.filter.clone();
     pass
@@ -7849,7 +7925,14 @@ fn render_temp_pdf_from(
     // catalog maps pages, so copy equals click.
     let mut removed: Vec<super::link_gate::GateFinding> = Vec::new();
     if let Some(vault_root) = vault_root {
-        let ctx = super::link_gate::GateContext::for_vault(vault_root);
+        let empty_carries = Vec::new();
+        let carries = filters
+            .local_links
+            .as_ref()
+            .map(|local_links| local_links.carry_rel_paths.as_slice())
+            .unwrap_or(&empty_carries);
+        let ctx =
+            super::link_gate::GateContext::for_render(vault_root, carries);
         if cfg!(test) {
             let stats = super::link_gate::inspect(render_path, &ctx)
                 .map_err(CommandError::new)?;

@@ -520,6 +520,7 @@ pub(crate) struct PlannedSourceStore {
     pub(crate) source_rel: String,
     pub(crate) code_rel: String,
     pub(crate) audible_rel: Option<String>,
+    pub(crate) carried_rel_paths: Vec<PathBuf>,
 }
 
 impl PlannedSourceStore {
@@ -554,6 +555,7 @@ impl PlannedSourceStore {
             pointer,
             code_rel,
             audible_rel,
+            carried_rel_paths: Vec::new(),
         }
     }
 }
@@ -566,6 +568,7 @@ pub(crate) struct StagedStoreFiles {
     pub(crate) scratch_source: PathBuf,
     pub(crate) scratch_code: PathBuf,
     pub(crate) scratch_audible: Option<PathBuf>,
+    pub(crate) carried: Option<super::local_links::carry::CarryPlan>,
 }
 
 /// Write `source.md` and `code.json` into `scratch` (outside the vault)
@@ -633,6 +636,7 @@ pub(crate) fn stage_store_files(
         scratch_source,
         scratch_code,
         scratch_audible,
+        carried: None,
     })
 }
 
@@ -840,6 +844,37 @@ pub(crate) fn read_store(bob_dir: &Path, pointer: &str) -> StoreRead {
         bytes: Some(bytes),
         catalog: Some(catalog),
     }
+}
+
+/// Carried file destinations whose manifest belongs to this exact PDF.
+/// Intake calls this after the store pointer has been checked, then adds
+/// the returned paths to the same scoped commit as the PDF and note.
+pub(super) fn carried_paths_for_pdf(
+    bob_dir: &Path,
+    pointer: &str,
+    pdf_sha256: &str,
+) -> Vec<PathBuf> {
+    let stored = read_store(bob_dir, pointer);
+    let Some(catalog) = stored.catalog else {
+        return Vec::new();
+    };
+    if catalog.pdf.sha256 != pdf_sha256 {
+        return Vec::new();
+    }
+    catalog
+        .files
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|file| file.kind == super::local_links::FileKind::Carried)
+        .filter_map(|file| file.path.map(PathBuf::from))
+        .filter(|path| {
+            !path.is_absolute()
+                && path.starts_with("_generated/ref-files")
+                && path.components().all(|component| {
+                    matches!(component, std::path::Component::Normal(_))
+                })
+        })
+        .collect()
 }
 
 /// One doctor finding against the write-once source store.
@@ -1696,6 +1731,68 @@ mod tests {
         );
         assert_eq!(vault["files"][0]["kind"], "vault");
         assert_eq!(vault["files"][0]["target"], "hello.md");
+        let _ = fs::remove_dir_all(&bob_dir);
+    }
+
+    #[test]
+    fn intake_carry_paths_require_the_matching_pdf_and_safe_generated_root() {
+        let bob_dir = temp_bob_dir("carry-paths");
+        let bytes = b"# Source\n";
+        let carried =
+            "_generated/ref-files/chat/report--123456789abc/report.md";
+        let catalog = catalog_with_langs(&[]);
+        let outcome = write_store(
+            &bob_dir,
+            StoreWriteParams {
+                ref_type: "chat",
+                stem: "report",
+                source_bytes: bytes,
+                route: "markdown",
+                origin: "/tmp/source.md".to_string(),
+                source_note: None,
+                source_note_sha256: None,
+                source_note_options: None,
+                pdf_rel: "lib/chat/report.pdf".to_string(),
+                pdf_sha256: "ab".repeat(32),
+                catalog: &catalog,
+                verified: None,
+                audible_snapshot: None,
+                files: Some(vec![
+                    StoredFile {
+                        target: "report.md".to_string(),
+                        kind: super::super::local_links::FileKind::Carried,
+                        path: Some(carried.to_string()),
+                        uri: None,
+                        sha256: Some("cd".repeat(32)),
+                        bytes: Some(9),
+                        reason: None,
+                    },
+                    StoredFile {
+                        target: "bad".to_string(),
+                        kind: super::super::local_links::FileKind::Carried,
+                        path: Some(
+                            "_generated/ref-files/../../outside".to_string(),
+                        ),
+                        uri: None,
+                        sha256: Some("ef".repeat(32)),
+                        bytes: Some(1),
+                        reason: None,
+                    },
+                ]),
+                source_repo: None,
+            },
+        )
+        .expect("write source store");
+        assert_eq!(
+            carried_paths_for_pdf(&bob_dir, &outcome.pointer, &"ab".repeat(32)),
+            [PathBuf::from(carried)]
+        );
+        assert!(carried_paths_for_pdf(
+            &bob_dir,
+            &outcome.pointer,
+            &"00".repeat(32),
+        )
+        .is_empty());
         let _ = fs::remove_dir_all(&bob_dir);
     }
 

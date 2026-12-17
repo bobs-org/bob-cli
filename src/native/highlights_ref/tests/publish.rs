@@ -727,6 +727,7 @@ fn stamp_and_install_with_listen_grant_installs_episode_and_pdf() {
         &stamp_info(),
         &flow,
         false,
+        None,
     )
     .expect("install");
     assert_eq!(pages, 1);
@@ -761,6 +762,7 @@ fn stamp_and_install_with_listen_hold_installs_neither() {
         &stamp_info(),
         &flow,
         false,
+        None,
     )
     .expect_err("hold");
     assert_eq!(error.code, Some("coordination_timeout"));

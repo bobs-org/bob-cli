@@ -1043,6 +1043,28 @@ pub(super) fn stamp_and_install_with(
     info: &PdfInfo,
     audio: Option<&AudioCopyPlan>,
 ) -> Result<usize> {
+    stamp_and_install_with_carry(
+        session,
+        rendered_pdf,
+        target,
+        marker,
+        info,
+        audio,
+        None,
+        None,
+    )
+}
+
+pub(super) fn stamp_and_install_with_carry(
+    session: &MarkerWriteSession,
+    rendered_pdf: &Path,
+    target: &Path,
+    marker: &str,
+    info: &PdfInfo,
+    audio: Option<&AudioCopyPlan>,
+    carry: Option<&super::local_links::carry::CarryPlan>,
+    vault_root: Option<&Path>,
+) -> Result<usize> {
     let mut document = Document::load(rendered_pdf).map_err(|error| {
         CommandError::new(format!(
             "read rendered PDF {}: {error}",
@@ -1056,7 +1078,21 @@ pub(super) fn stamp_and_install_with(
     }
     let snapshot = super::publish::capture_destination(target)?;
     super::publish::publish_public_pdf(session, target, &snapshot, || {
-        let created = super::companion::copy_audio_for_install(audio)?;
+        let created_carry = match (carry, vault_root) {
+            (Some(plan), Some(vault)) => Some(plan.install(vault)?),
+            _ => None,
+        };
+        let created = match super::companion::copy_audio_for_install(audio) {
+            Ok(created) => created,
+            Err(error) => {
+                if let (Some(plan), Some(vault), Some(created)) =
+                    (carry, vault_root, created_carry.as_deref())
+                {
+                    plan.rollback(vault, created);
+                }
+                return Err(error);
+            }
+        };
         let installed = if snapshot.is_absent() {
             super::publish::save_pdf_no_clobber(target, &mut document)
         } else {
@@ -1064,6 +1100,11 @@ pub(super) fn stamp_and_install_with(
         };
         if let Err(error) = installed {
             super::companion::cleanup_audio_on_failure(created.as_ref());
+            if let (Some(plan), Some(vault), Some(created)) =
+                (carry, vault_root, created_carry.as_deref())
+            {
+                plan.rollback(vault, created);
+            }
             return Err(error);
         }
         Ok(page_count)
@@ -1083,6 +1124,7 @@ pub(super) fn stamp_and_install_with_listen(
     info: &PdfInfo,
     flow: &ListenFlow,
     force: bool,
+    carry: Option<(&super::local_links::carry::CarryPlan, &Path)>,
 ) -> Result<usize> {
     let mut document = Document::load(rendered_pdf).map_err(|error| {
         CommandError::new(format!(
@@ -1097,7 +1139,21 @@ pub(super) fn stamp_and_install_with_listen(
     }
     let snapshot = super::publish::capture_destination(target)?;
     super::publish::publish_public_pdf(session, target, &snapshot, || {
-        let created = super::listen::install_listen_audio(flow, force)?;
+        let created_carry = match carry {
+            Some((plan, vault)) => Some(plan.install(vault)?),
+            None => None,
+        };
+        let created = match super::listen::install_listen_audio(flow, force) {
+            Ok(created) => created,
+            Err(error) => {
+                if let (Some((plan, vault)), Some(created)) =
+                    (carry, created_carry.as_deref())
+                {
+                    plan.rollback(vault, created);
+                }
+                return Err(error);
+            }
+        };
         let installed = if snapshot.is_absent() {
             super::publish::save_pdf_no_clobber(target, &mut document)
         } else {
@@ -1105,6 +1161,11 @@ pub(super) fn stamp_and_install_with_listen(
         };
         if let Err(error) = installed {
             super::companion::cleanup_audio_on_failure(created.as_ref());
+            if let (Some((plan, vault)), Some(created)) =
+                (carry, created_carry.as_deref())
+            {
+                plan.rollback(vault, created);
+            }
             return Err(error);
         }
         Ok(page_count)

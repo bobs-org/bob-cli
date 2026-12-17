@@ -700,6 +700,25 @@ pub(super) fn prepare(
         if let Some(audible) = &store.audible_rel {
             touched.insert(PathBuf::from(audible));
         }
+        for relative in &store.carried_rel_paths {
+            if !relative.starts_with("_generated/ref-files")
+                || !super::local_links::carry::destination_is_contained(
+                    &config.bob_dir,
+                    relative,
+                )
+            {
+                return Err(OverwriteRefusal::new(
+                    "not_in_sync",
+                    format!(
+                        "invalid or escaping carried-file destination: {}",
+                        relative.display()
+                    ),
+                    Some("repair the carried destination before retrying"),
+                    2,
+                ));
+            }
+        }
+        touched.extend(store.carried_rel_paths.iter().cloned());
     }
     let user_fields = ["aliases", "topics", "research"]
         .into_iter()

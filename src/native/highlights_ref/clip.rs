@@ -741,6 +741,7 @@ pub(super) fn capture_article(
                 &info,
                 flow,
                 options.force.is_some(),
+                None,
             ) {
                 Ok(page_count) => page_count,
                 Err(error) => {

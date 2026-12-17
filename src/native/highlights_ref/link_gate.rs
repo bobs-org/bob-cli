@@ -74,6 +74,17 @@ impl<'a> GateContext<'a> {
             reference_resolves: None,
         }
     }
+
+    pub(crate) fn for_render(
+        vault_root: &'a Path,
+        carry_rel_paths: &'a [PathBuf],
+    ) -> Self {
+        Self {
+            vault_root,
+            carry_rel_paths,
+            reference_resolves: None,
+        }
+    }
 }
 
 /// One offending or counted annotation.
@@ -820,6 +831,28 @@ mod tests {
         assert!(classes.contains(&LinkClass::UnknownScheme));
         assert!(classes.contains(&LinkClass::GotoR));
         assert!(classes.contains(&LinkClass::Launch));
+    }
+
+    #[test]
+    fn render_gate_accepts_a_carried_destination_from_this_render() {
+        let tmp = tempdir("carried-destination");
+        let vault = vault_with_note(&tmp, "notes/hello.md");
+        let relative = PathBuf::from(
+            "_generated/ref-files/chat/reading--123456789abc/reports/sibling.md",
+        );
+        let uri = format!(
+            "obsidian://open?vault=v&file={}",
+            super::super::note_snapshot::percent_encode(
+                &relative.to_string_lossy()
+            )
+        );
+        let pdf = tmp.join("carried.pdf");
+        pdf_with_links(&pdf, &[(uri.as_str(), [10, 700, 100, 720])], &[]);
+        let ctx =
+            GateContext::for_render(&vault, std::slice::from_ref(&relative));
+        let stats = inspect(&pdf, &ctx).expect("inspect carried link");
+        assert_eq!(stats.obsidian_open, 1);
+        assert!(stats.violations.is_empty());
     }
 
     #[test]

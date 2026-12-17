@@ -913,6 +913,26 @@ fn staged_created_writes(
                 });
             }
         }
+        if let Some(carry) = &store.carried {
+            for file in &carry.files {
+                let relative =
+                    file.relative.to_string_lossy().replace('\\', "/");
+                let created = plan.bundle_preimages.iter().any(|preimage| {
+                    preimage.path == relative && preimage.sha256.is_none()
+                });
+                if created {
+                    let Some(scratch) = file.staged.as_deref() else {
+                        return Err(CommandError::new(format!(
+                            "new carried destination has no staged bytes: {relative}"
+                        )));
+                    };
+                    writes.push(recovery::PendingWrite {
+                        path: relative,
+                        sha256: hash_file(scratch)?,
+                    });
+                }
+            }
+        }
     }
     Ok(writes)
 }
@@ -1235,6 +1255,11 @@ fn validate_staged_files(
             if let Some(snapshot) = store.scratch_audible.as_deref() {
                 files.push(("audible.json", snapshot));
             }
+            if let Some(carry) = &store.carried {
+                files.extend(carry.files.iter().filter_map(|file| {
+                    file.staged.as_deref().map(|path| ("carried file", path))
+                }));
+            }
             files
         })
         .unwrap_or_default();
@@ -1379,6 +1404,7 @@ fn ensure_staged_store_is_preflighted(
     if planned.source_rel != store.planned.source_rel
         || planned.code_rel != store.planned.code_rel
         || planned.audible_rel != store.planned.audible_rel
+        || planned.carried_rel_paths != store.planned.carried_rel_paths
     {
         return Err(CommandError::new(
             "staged source store does not match the overwrite preflight",
@@ -1399,7 +1425,12 @@ fn ensure_staged_store_is_preflighted(
             .any(|preimage| preimage.path == *path),
         None => store.scratch_audible.is_none(),
     };
-    if source_ok && code_ok && audible_ok {
+    let carried_ok = store.planned.carried_rel_paths.iter().all(|path| {
+        plan.bundle_preimages
+            .iter()
+            .any(|preimage| preimage.path == path.to_string_lossy())
+    });
+    if source_ok && code_ok && audible_ok && carried_ok {
         Ok(())
     } else {
         Err(CommandError::new(
@@ -1505,6 +1536,7 @@ fn apply_and_verify(
         if let Some(path) = &store.planned.audible_rel {
             all_paths.insert(PathBuf::from(path));
         }
+        all_paths.extend(store.planned.carried_rel_paths.iter().cloned());
     }
     if let Some(annotated) = &plan.annotated {
         all_paths.insert(PathBuf::from(&annotated.bundle.note_path));
@@ -1546,6 +1578,9 @@ fn apply_and_verify(
             ));
         };
         move_annotated_bundle(config, plan, scope)?;
+    }
+    if let Some(store) = &staged.source_store {
+        install_staged_carried_files(config, plan, store)?;
     }
     publish_audio(config, plan, staged)?;
     #[cfg(test)]
@@ -2202,6 +2237,46 @@ fn write_expected_file(
         CommandError::new(format!("could not read staged PDF: {error}"))
     })?;
     write_expected_bytes(config, plan, relative, &bytes)
+}
+
+fn install_staged_carried_files(
+    config: &Config,
+    plan: &OverwritePreflight,
+    store: &source_store::StagedStoreFiles,
+) -> Result<(), CommandError> {
+    let Some(carry) = &store.carried else {
+        return Ok(());
+    };
+    for file in &carry.files {
+        let Some(staged) = &file.staged else {
+            continue;
+        };
+        if !crate::native::highlights_ref::local_links::carry::destination_is_contained(
+            &config.bob_dir,
+            &file.relative,
+        ) {
+            return Err(CommandError::new(format!(
+                "carried destination leaves the vault: {}",
+                file.relative.display()
+            )));
+        }
+        let relative = file.relative.to_string_lossy().replace('\\', "/");
+        let bytes = fs::read(staged).map_err(|error| {
+            CommandError::new(format!(
+                "could not read staged carried file {}: {error}",
+                staged.display()
+            ))
+        })?;
+        if bytes.len() as u64 != file.bytes
+            || hex::encode(Sha256::digest(&bytes)) != file.sha256
+        {
+            return Err(CommandError::new(format!(
+                "staged carried file changed after planning: {relative}"
+            )));
+        }
+        write_expected_bytes(config, plan, &relative, &bytes)?;
+    }
+    Ok(())
 }
 
 fn install_staged_source_store(
