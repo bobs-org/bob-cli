@@ -1665,6 +1665,7 @@ fn value_probe(
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 }
             });
         let value_start = input.value_range.0;

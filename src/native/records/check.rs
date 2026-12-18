@@ -1,6 +1,6 @@
 //! Validation of Record Note folders against config or album schemas.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use chrono::NaiveDate;
@@ -143,6 +143,8 @@ impl TypeReport {
             None => self.check_config_type(record_type, note),
         }
 
+        let mut stored_values = BTreeMap::new();
+        let mut syntax_invalid_fields = HashSet::new();
         for field in &record_type.fields {
             match field_state(note, field) {
                 FieldInputState::Absent if field.required => self.push(
@@ -162,15 +164,24 @@ impl TypeReport {
                             Some(&field.key),
                             format!("required field {} is empty", field.key),
                         ),
-                    Ok(
-                        ValidatedFieldInput::Empty
-                        | ValidatedFieldInput::Value(_),
-                    ) => {}
+                    Ok(ValidatedFieldInput::Empty) => {}
+                    Ok(ValidatedFieldInput::Value(value)) => {
+                        stored_values.insert(field.key.clone(), value);
+                    }
                     Err(diagnostic) => {
-                        self.push_diagnostic(Some(&file), &diagnostic, "error")
+                        syntax_invalid_fields.insert(field.key.clone());
+                        self.push_diagnostic(Some(&file), &diagnostic, "error");
                     }
                 },
             }
+        }
+        for diagnostic in super::rules::check_stored_rules(
+            record_type,
+            &stored_values,
+            &syntax_invalid_fields,
+            today,
+        ) {
+            self.push_diagnostic(Some(&file), &diagnostic, "error");
         }
 
         for field in &note.fields {
@@ -744,6 +755,7 @@ mod tests {
                 max: None,
                 description: None,
                 numbered: None,
+                always_sets: Vec::new(),
             }],
             legacy: Vec::new(),
         }
@@ -912,6 +924,96 @@ mod tests {
         assert!(
             !relative.iter().any(|path| path.starts_with("linked_eat")),
             "symlinks stay excluded: {relative:?}"
+        );
+    }
+
+    #[test]
+    fn check_reports_rule_mismatch_and_conditional_require_without_simulating_fills(
+    ) {
+        let yaml = r#"
+records:
+  reading:
+    dir: readings
+    label: Reading
+    fields:
+      kind:
+        values:
+          essay:
+            label: Essay
+            rules:
+              set: {track: feature}
+      track:
+        values:
+          feature:
+            label: Feature
+            rules:
+              set: {tier: longform}
+              require: [url]
+      tier: {}
+      url: {values: url}
+"#;
+        let config = super::super::schema::parse_records_config(
+            yaml,
+            Path::new("/c.yml"),
+        )
+        .unwrap();
+        let rt = config.record_type("reading").unwrap();
+        let temp = tempfile::tempdir().expect("temp");
+        let vault = temp.path();
+
+        // `kind=essay` expects `track=feature`, while `track` is missing on disk.
+        // Check must NOT simulate `track=feature` to fire `tier`/`url` rules.
+        let missing_hop = vault.join("readings/missing_hop.md");
+        write(
+            &missing_hop,
+            "---\nparent: \"[[readings]]\"\ntype: \"[[reading]]\"\ntitle: Missing Hop\nkind: essay\n---\n",
+        );
+        // `track=feature` persisted directly with drifted `tier` and missing `url`.
+        let drifted = vault.join("readings/drifted.md");
+        write(
+            &drifted,
+            "---\nparent: \"[[readings]]\"\ntype: \"[[reading]]\"\ntitle: Drifted\nkind: essay\ntrack: feature\ntier: short\n---\n",
+        );
+
+        let mut catalog = crate::native::records::RecordCatalog::new(vault);
+        let folder = catalog.folder("readings");
+        let mut report = TypeReport::for_folder(
+            rt.id.clone(),
+            rt.label.clone(),
+            rt.dir.clone(),
+            folder,
+        );
+        for note in folder.notes() {
+            report.check_note(
+                rt,
+                note,
+                NaiveDate::from_ymd_opt(2026, 11, 8).unwrap(),
+                None,
+                None,
+            );
+        }
+
+        let codes_for = |file: &str| -> Vec<(&'static str, Option<&str>)> {
+            report
+                .findings
+                .iter()
+                .filter(|f| f.file.as_deref() == Some(file))
+                .map(|f| (f.code, f.field.as_deref()))
+                .collect()
+        };
+
+        // `missing_hop.md`: only `track` mismatch; no simulated cascade to `tier` or `url`.
+        assert_eq!(
+            codes_for("readings/missing_hop.md"),
+            vec![("record_rule_mismatch", Some("track"))]
+        );
+        // `drifted.md`: `tier` mismatch and conditional `url` required.
+        assert_eq!(
+            codes_for("readings/drifted.md"),
+            vec![
+                ("record_rule_mismatch", Some("tier")),
+                ("record_rule_field_required", Some("url")),
+            ]
         );
     }
 }

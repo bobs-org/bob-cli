@@ -57,6 +57,7 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
     ("field", "min", Coverage::Op("field.set")),
     ("field", "max", Coverage::Op("field.set")),
     ("field", "numbered", Coverage::Op("field.set")),
+    ("field", "always_sets", Coverage::Op("field.set")),
     ("record", "noun", Coverage::Migration),
     ("record", "label", Coverage::Op("album.set")),
     ("record", "plural", Coverage::Op("album.set")),
@@ -66,6 +67,7 @@ const CLASSIFICATIONS: &[(&str, &str, Coverage)] = &[
     ("choice", "label", Coverage::Op("choice.set")),
     ("choice", "parent", Coverage::Op("choice.set")),
     ("choice", "description", Coverage::Op("choice.set")),
+    ("choice", "rules", Coverage::Op("choice.set")),
     ("album", "parent", Coverage::Identity("album residence")),
     (
         "album",

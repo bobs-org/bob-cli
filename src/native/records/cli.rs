@@ -830,17 +830,33 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         "walk_files": album.as_ref().map(planned_walk_files_json).unwrap_or_default(),
         "warnings": walk_warnings,
         "agent": agent_json(agent.as_ref(), signed),
-        "properties": plan.properties.iter().map(|property| json!({
-            "key": property.key,
-            "label": property.label,
-            "state": property.state.as_str(),
-            "value": property.display,
-            "source": match property.source {
-                Some(super::plan::RecordPropertySource::Typed) => Some("typed"),
-                Some(super::plan::RecordPropertySource::Default) => Some("default"),
-                None => None,
-            },
-        })).collect::<Vec<_>>(),
+        "properties": plan.properties.iter().map(|property| {
+            let mut row = serde_json::Map::from_iter([
+                ("key".to_owned(), json!(property.key)),
+                ("label".to_owned(), json!(property.label)),
+                ("state".to_owned(), json!(property.state.as_str())),
+                ("value".to_owned(), json!(property.display)),
+                (
+                    "source".to_owned(),
+                    json!(match property.source {
+                        Some(super::plan::RecordPropertySource::Typed) => {
+                            Some("typed")
+                        }
+                        Some(super::plan::RecordPropertySource::Default) => {
+                            Some("default")
+                        }
+                        Some(super::plan::RecordPropertySource::Rule) => {
+                            Some("rule")
+                        }
+                        None => None,
+                    }),
+                ),
+            ]);
+            if let Some(origin) = &property.rule_by {
+                row.insert("rule_by".to_owned(), rule_origin_json(origin));
+            }
+            Value::Object(row)
+        }).collect::<Vec<_>>(),
     });
     merge_kind_metadata(&mut payload, &kind);
     if let Some(album) = album.as_ref() {
@@ -1966,14 +1982,22 @@ fn envelope_inverse_ops(
             .and_then(|row| row.current.as_ref())
     };
     let changed = |field: &str| plan.changed.iter().any(|key| key == field);
-    let named = ops.iter().rev().map(|op| op.field());
+    let named: Vec<&str> = ops.iter().rev().map(|op| op.field()).collect();
+    let cascaded = plan
+        .changed
+        .iter()
+        .map(String::as_str)
+        .filter(|field| *field != ORDER_FIELD && !named.contains(field));
     let managed_order = if changed(ORDER_FIELD) {
-        !named.clone().any(|field| field == ORDER_FIELD)
+        !named.contains(&ORDER_FIELD)
     } else {
         plan.left_siblings && current(ORDER_FIELD).is_some()
     };
     named
+        .iter()
+        .copied()
         .filter(|field| changed(field))
+        .chain(cascaded)
         .chain(managed_order.then_some(ORDER_FIELD))
         .map(|field| match current(field) {
             Some(value) => json!({
@@ -2342,6 +2366,17 @@ fn report_update_incomplete(
     2
 }
 
+pub(super) fn rule_origin_json(
+    origin: &super::rules::RecordRuleOrigin,
+) -> Value {
+    json!({
+        "field": origin.field,
+        "field_label": origin.field_label,
+        "choice": origin.choice,
+        "choice_label": origin.choice_label,
+    })
+}
+
 fn update_property_json(
     property: &super::plan::PlannedUpdateProperty,
 ) -> Value {
@@ -2356,17 +2391,22 @@ fn update_property_json(
     let source = property.source.map(|source| match source {
         super::plan::RecordPropertySource::Typed => "typed",
         super::plan::RecordPropertySource::Default => "default",
+        super::plan::RecordPropertySource::Rule => "rule",
     });
-    json!({
-        "key": property.key,
-        "label": property.label,
-        "state": property.state.as_str(),
-        "value": value,
-        "display": property.display,
-        "before": before,
-        "before_display": property.current_display,
-        "source": source,
-    })
+    let mut row = serde_json::Map::from_iter([
+        ("key".to_owned(), json!(property.key)),
+        ("label".to_owned(), json!(property.label)),
+        ("state".to_owned(), json!(property.state.as_str())),
+        ("value".to_owned(), json!(value)),
+        ("display".to_owned(), json!(property.display)),
+        ("before".to_owned(), json!(before)),
+        ("before_display".to_owned(), json!(property.current_display)),
+        ("source".to_owned(), json!(source)),
+    ]);
+    if let Some(origin) = &property.rule_by {
+        row.insert("rule_by".to_owned(), rule_origin_json(origin));
+    }
+    Value::Object(row)
 }
 
 fn update_warning_text(warning: &super::schema::RecordDiagnostic) -> String {
@@ -2735,12 +2775,23 @@ fn print_show(
             .as_str()
             .map(|default| format!(" · default: {default}"))
             .unwrap_or_default();
+        let always_sets = value["always_sets"]
+            .as_array()
+            .filter(|items| !items.is_empty())
+            .map(|items| {
+                let names = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(" · always sets: {names}")
+            })
+            .unwrap_or_default();
         println!(
-            "  {} {} ({kind}, {required}{}){}",
+            "  {} {} ({kind}, {required}{}){default}{always_sets}",
             field_label(&field.kind),
             styler.bold(&field.label),
             if field.list { ", list" } else { "" },
-            default
         );
         if let Some(description) = value["description"].as_str() {
             println!("      {}", styler.dim(description));
@@ -2749,10 +2800,10 @@ fn print_show(
             .as_array()
             .filter(|choices| !choices.is_empty())
         {
-            if choices
-                .iter()
-                .any(|choice| choice["description"].as_str().is_some())
-            {
+            if choices.iter().any(|choice| {
+                choice["description"].as_str().is_some()
+                    || choice.get("rules").is_some()
+            }) {
                 let schema_choices = match &field.kind {
                     FieldKind::Choices(choices) => choices.as_slice(),
                     _ => &[],
@@ -2765,6 +2816,12 @@ fn print_show(
                     if let Some(description) = choice["description"].as_str() {
                         display.push_str(" — ");
                         display.push_str(&styler.dim(description));
+                    }
+                    if let Some(rules_summary) =
+                        choice_rules_summary(choice.get("rules"))
+                    {
+                        display.push_str("  ");
+                        display.push_str(&styler.dim(&rules_summary));
                     }
                     println!("{}{display}", " ".repeat(8 + depth * 2));
                 }
@@ -2831,6 +2888,36 @@ fn record_choice_depth(
         }
     }
     depth
+}
+
+fn choice_rules_summary(rules: Option<&Value>) -> Option<String> {
+    let rules = rules?.as_object()?;
+    let mut parts = Vec::new();
+    if let Some(set) = rules.get("set").and_then(Value::as_object)
+        && !set.is_empty()
+    {
+        let items = set
+            .iter()
+            .map(|(k, v)| {
+                let val =
+                    v.as_str().map_or_else(|| v.to_string(), str::to_owned);
+                format!("{k}={val}")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(format!("set: {items}"));
+    }
+    if let Some(req) = rules.get("require").and_then(Value::as_array)
+        && !req.is_empty()
+    {
+        let items = req
+            .iter()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(", ");
+        parts.push(format!("require: {items}"));
+    }
+    (!parts.is_empty()).then(|| format!("[{}]", parts.join("; ")))
 }
 
 fn print_check(payload: &Value, format: OutputFormat) {

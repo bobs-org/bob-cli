@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fmt,
     ops::Range,
     path::{Path, PathBuf},
@@ -46,10 +46,11 @@ pub(crate) const FIELD_KEYS: &[&str] = &[
     "min",
     "max",
     "numbered",
+    "always_sets",
 ];
 /// Authored attributes accepted inside a mapping-form choice entry.
 pub(crate) const CHOICE_ENTRY_KEYS: &[&str] =
-    &["label", "parent", "description"];
+    &["label", "parent", "description", "rules"];
 /// Soft aim and hard warning threshold for choice and field descriptions.
 pub(crate) const DESCRIPTION_AIM: usize = 100;
 pub(crate) const DESCRIPTION_LIMIT: usize = 140;
@@ -85,6 +86,19 @@ pub(crate) enum RecordDiagnosticCode {
     InvalidList,
     MissingTitle,
     NoteRead,
+    RuleSourceInvalid,
+    RuleInvalid,
+    RuleTargetUnknown,
+    RuleSelfTarget,
+    RuleRedundant,
+    RuleRequireAlreadyRequired,
+    RuleWriterConflict,
+    RuleCycle,
+    RuleValueInvalid,
+    RuleIncomplete,
+    RuleMismatch,
+    RuleFieldRequired,
+    RuleLocked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -196,6 +210,11 @@ impl RecordDiagnostic {
         match self.code {
             RecordDiagnosticCode::UnknownField => "record_unknown_field",
             RecordDiagnosticCode::MissingTitle => "record_title",
+            RecordDiagnosticCode::RuleMismatch => "record_rule_mismatch",
+            RecordDiagnosticCode::RuleFieldRequired => {
+                "record_rule_field_required"
+            }
+            RecordDiagnosticCode::RuleLocked => "record_rule_locked",
             RecordDiagnosticCode::InvalidValue
             | RecordDiagnosticCode::InvalidDate
             | RecordDiagnosticCode::InvalidLink
@@ -205,6 +224,32 @@ impl RecordDiagnostic {
             | RecordDiagnosticCode::InvalidList
             | RecordDiagnosticCode::InvalidChoice => "record_invalid_value",
             _ => "record_invalid_value",
+        }
+    }
+
+    pub(crate) fn album_issue_code(&self) -> &'static str {
+        match self.code {
+            RecordDiagnosticCode::RuleSourceInvalid => {
+                "album_rule_source_invalid"
+            }
+            RecordDiagnosticCode::RuleInvalid => "album_rule_invalid",
+            RecordDiagnosticCode::RuleTargetUnknown => {
+                "album_rule_target_unknown"
+            }
+            RecordDiagnosticCode::RuleSelfTarget => "album_rule_self_target",
+            RecordDiagnosticCode::RuleRedundant => "album_rule_redundant",
+            RecordDiagnosticCode::RuleRequireAlreadyRequired => {
+                "album_rule_require_already_required"
+            }
+            RecordDiagnosticCode::RuleWriterConflict => {
+                "album_rule_writer_conflict"
+            }
+            RecordDiagnosticCode::RuleCycle => "album_rule_cycle",
+            RecordDiagnosticCode::RuleValueInvalid => {
+                "album_rule_value_invalid"
+            }
+            RecordDiagnosticCode::RuleIncomplete => "album_rule_incomplete",
+            _ => "album_schema_invalid",
         }
     }
 }
@@ -321,8 +366,11 @@ impl<'a> RecordSchemaSource<'a> {
                 record_line,
             } => {
                 let key_path = self.key_path.join(".");
-                let line =
-                    line_by_path.get(&key_path).copied().unwrap_or(record_line);
+                let line = album_line_for_path(
+                    line_by_path,
+                    &self.key_path,
+                    record_line,
+                );
                 let mut diagnostic = RecordDiagnostic::album(
                     self.path,
                     line,
@@ -336,6 +384,20 @@ impl<'a> RecordSchemaSource<'a> {
             }
         }
     }
+}
+
+fn album_line_for_path(
+    line_by_path: &HashMap<String, usize>,
+    key_path: &[String],
+    fallback: usize,
+) -> usize {
+    for len in (1..=key_path.len()).rev() {
+        let prefix = key_path[..len].join(".");
+        if let Some(line) = line_by_path.get(&prefix) {
+            return *line;
+        }
+    }
+    fallback
 }
 
 impl std::error::Error for RecordDiagnostic {}
@@ -377,6 +439,7 @@ pub(crate) struct AlbumRecordSchemaParse {
     pub(crate) plural: Option<String>,
     pub(crate) record_type: Option<RecordType>,
     pub(crate) diagnostic: Option<RecordDiagnostic>,
+    pub(crate) warnings: Vec<RecordDiagnostic>,
 }
 
 impl RecordType {
@@ -404,6 +467,8 @@ pub(crate) struct RecordField {
     /// is distinct from explicit `false` so update-protocol round trips
     /// stay exact. The effective flag is [`RecordField::is_numbered`].
     pub(crate) numbered: Option<bool>,
+    /// Choice-only contract listing targets that every choice sets via `rules.set`.
+    pub(crate) always_sets: Vec<String>,
 }
 
 impl RecordField {
@@ -448,6 +513,9 @@ impl RecordField {
                             JsonValue::String(description.to_owned()),
                         );
                     }
+                    if let Some(rules) = choice_rules_json(&choice.rules) {
+                        entry.insert("rules".to_owned(), rules);
+                    }
                     JsonValue::Object(entry)
                 })
                 .collect::<Vec<_>>(),
@@ -484,6 +552,15 @@ impl RecordField {
         }
         if let Some(numbered) = self.numbered {
             field["numbered"] = JsonValue::Bool(numbered);
+        }
+        if !self.always_sets.is_empty() {
+            field["always_sets"] = JsonValue::Array(
+                self.always_sets
+                    .iter()
+                    .cloned()
+                    .map(JsonValue::String)
+                    .collect(),
+            );
         }
         field
     }
@@ -557,6 +634,9 @@ pub(crate) fn album_schema_fingerprint(
             if let Some(numbered) = field.numbered {
                 parts.push(json!(["numbered", numbered]));
             }
+            if !field.always_sets.is_empty() {
+                parts.push(json!(["always_sets", field.always_sets]));
+            }
             JsonValue::Array(parts)
         })
         .collect::<Vec<_>>();
@@ -628,16 +708,67 @@ fn float_semantic_json(value: Option<f64>) -> JsonValue {
 }
 
 fn choice_semantic_json(choice: &RecordChoice) -> JsonValue {
-    match (
+    let mut parts = match (
         effective_choice_parent(choice),
         effective_description(choice.description.as_deref()),
     ) {
-        (None, None) => json!([choice.value, choice.label]),
-        (Some(parent), None) => json!([choice.value, choice.label, parent]),
-        (parent, Some(description)) => {
-            json!([choice.value, choice.label, parent, description])
+        (None, None) => vec![json!(choice.value), json!(choice.label)],
+        (Some(parent), None) => {
+            vec![json!(choice.value), json!(choice.label), json!(parent)]
         }
+        (parent, Some(description)) => {
+            vec![
+                json!(choice.value),
+                json!(choice.label),
+                json!(parent),
+                json!(description),
+            ]
+        }
+    };
+    if !choice.rules.is_empty() {
+        parts.push(json!(["rules", choice_rules_semantic_json(&choice.rules)]));
     }
+    JsonValue::Array(parts)
+}
+
+fn choice_rules_json(rules: &ChoiceRules) -> Option<JsonValue> {
+    if rules.is_empty() {
+        return None;
+    }
+    let mut obj = serde_json::Map::new();
+    if !rules.set.is_empty() {
+        let set = rules
+            .set
+            .iter()
+            .map(|(target, value)| (target.clone(), record_value_json(value)))
+            .collect();
+        obj.insert("set".to_owned(), JsonValue::Object(set));
+    }
+    if !rules.require.is_empty() {
+        obj.insert(
+            "require".to_owned(),
+            JsonValue::Array(
+                rules
+                    .require
+                    .iter()
+                    .cloned()
+                    .map(JsonValue::String)
+                    .collect(),
+            ),
+        );
+    }
+    Some(JsonValue::Object(obj))
+}
+
+fn choice_rules_semantic_json(rules: &ChoiceRules) -> JsonValue {
+    let set = rules
+        .set
+        .iter()
+        .map(|(target, value)| {
+            (target.clone(), record_value_semantic_json(value))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    json!([JsonValue::Object(set), rules.require])
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -684,7 +815,19 @@ pub(crate) enum PropertyStorageKind {
     Number,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct ChoiceRules {
+    pub(crate) set: BTreeMap<String, RecordValue>,
+    pub(crate) require: Vec<String>,
+}
+
+impl ChoiceRules {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.set.is_empty() && self.require.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RecordChoice {
     pub(crate) value: String,
     pub(crate) label: String,
@@ -693,6 +836,7 @@ pub(crate) struct RecordChoice {
     /// invalid YAML (non-string or multiline) and is omitted from JSON and
     /// the fingerprint.
     pub(crate) description: Option<String>,
+    pub(crate) rules: ChoiceRules,
 }
 
 /// Sentinel prefix marking a non-string `parent` YAML value. Valid choice
@@ -1090,7 +1234,7 @@ pub(crate) fn parse_records_config(
             RecordDiagnosticCode::InvalidField,
             "fields",
         )?;
-        let mut fields = Vec::with_capacity(field_map.len());
+        let mut parsed_fields = Vec::with_capacity(field_map.len());
         for (field_key_value, field_value) in field_map {
             let Some(key) = field_key_value.as_str() else {
                 return Err(RecordDiagnostic::config(
@@ -1122,7 +1266,8 @@ pub(crate) fn parse_records_config(
                     "field name is reserved by record-note frontmatter",
                 ));
             }
-            let field = parse_field(field_value, &source.field(key), key)?;
+            let parsed = parse_field_raw(field_value, &source.field(key), key)?;
+            let field = &parsed.field;
             if let Some((previous_kind, previous_list, previous_type)) =
                 property_shapes.get(key)
             {
@@ -1149,8 +1294,10 @@ pub(crate) fn parse_records_config(
                     (field.kind.storage_kind(), field.list, id.to_owned()),
                 );
             }
-            fields.push(field);
+            parsed_fields.push(parsed);
         }
+        let _ = resolve_and_validate_rules(&mut parsed_fields, &source)?;
+        let fields = parsed_fields.into_iter().map(|pf| pf.field).collect();
         let legacy = parse_legacy(type_map, &source.at("legacy"))?;
         types.push(RecordType {
             id: id.to_owned(),
@@ -1195,6 +1342,7 @@ pub(crate) fn parse_album_record_schema(
                 plural: None,
                 record_type: None,
                 diagnostic: Some(diagnostic),
+                warnings: Vec::new(),
             };
         }
         None => {
@@ -1212,6 +1360,7 @@ pub(crate) fn parse_album_record_schema(
                 plural: None,
                 record_type: None,
                 diagnostic: Some(diagnostic),
+                warnings: Vec::new(),
             };
         }
     };
@@ -1273,7 +1422,7 @@ pub(crate) fn parse_album_record_schema(
         let dated_notes =
             source_optional_bool(mapping, "dated_notes", false, &source)?;
         let fields_value = mapping_get(mapping, "fields");
-        let mut fields = Vec::new();
+        let mut parsed_fields = Vec::new();
         if let Some(fields_value) = fields_value {
             let Some(field_map) = fields_value.as_mapping() else {
                 return Err(source.at("fields").diagnostic(
@@ -1284,7 +1433,7 @@ pub(crate) fn parse_album_record_schema(
                     ),
                 ));
             };
-            fields.reserve(field_map.len());
+            parsed_fields.reserve(field_map.len());
             for (field_key_value, field_value) in field_map {
                 let Some(key) = field_key_value.as_str() else {
                     return Err(source.at("fields").diagnostic(
@@ -1308,29 +1457,39 @@ pub(crate) fn parse_album_record_schema(
                         "field name is reserved by record-note frontmatter",
                     ));
                 }
-                fields.push(parse_field(field_value, &field_source, key)?);
+                parsed_fields.push(parse_field_raw(
+                    field_value,
+                    &field_source,
+                    key,
+                )?);
             }
         }
         let legacy = parse_legacy(mapping, &source.at("legacy"))?;
-        Ok(RecordType {
-            id: noun.to_owned(),
-            dir: stem.to_owned(),
-            label,
-            emoji,
-            parent: Some(format!("[[{stem}]]")),
-            dated_notes,
-            fields,
-            legacy,
-        })
+        let warnings = resolve_and_validate_rules(&mut parsed_fields, &source)?;
+        let fields = parsed_fields.into_iter().map(|pf| pf.field).collect();
+        Ok((
+            RecordType {
+                id: noun.to_owned(),
+                dir: stem.to_owned(),
+                label,
+                emoji,
+                parent: Some(format!("[[{stem}]]")),
+                dated_notes,
+                fields,
+                legacy,
+            },
+            warnings,
+        ))
     })();
 
     match result {
-        Ok(record_type) => AlbumRecordSchemaParse {
+        Ok((record_type, warnings)) => AlbumRecordSchemaParse {
             noun_claim: Some(record_type.id.clone()),
             label: Some(record_type.label.clone()),
             plural: display_plural,
             record_type: Some(record_type),
             diagnostic: None,
+            warnings,
         },
         Err(diagnostic) => AlbumRecordSchemaParse {
             noun_claim,
@@ -1338,6 +1497,7 @@ pub(crate) fn parse_album_record_schema(
             plural: display_plural,
             record_type: None,
             diagnostic: Some(diagnostic),
+            warnings: Vec::new(),
         },
     }
 }
@@ -1413,11 +1573,23 @@ fn recover_album_noun(value: &Value) -> Option<String> {
     })
 }
 
-fn parse_field(
+struct ParsedField {
+    field: RecordField,
+    raw_rules: Vec<RawChoiceRules>,
+    raw_always_sets: Option<Value>,
+}
+
+struct RawChoiceRules {
+    choice_index: usize,
+    choice_value: String,
+    value: Value,
+}
+
+fn parse_field_raw(
     value: &Value,
     source: &RecordSchemaSource<'_>,
     key: &str,
-) -> Result<RecordField, RecordDiagnostic> {
+) -> Result<ParsedField, RecordDiagnostic> {
     let field_map = value.as_mapping().ok_or_else(|| {
         source.diagnostic(
             RecordDiagnosticCode::InvalidField,
@@ -1441,7 +1613,7 @@ fn parse_field(
         ));
     }
 
-    let kind = parse_field_kind(field_map, source)?;
+    let (kind, raw_rules) = parse_field_kind_with_rules(field_map, source)?;
     let min = source_optional_number(field_map, "min", source)?;
     let max = source_optional_number(field_map, "max", source)?;
     if (min.is_some() || max.is_some()) && kind != FieldKind::Number {
@@ -1468,6 +1640,7 @@ fn parse_field(
             "numbered is only valid for choices fields",
         ));
     }
+    let raw_always_sets = mapping_get(field_map, "always_sets").cloned();
     let mut field = RecordField {
         key: key.to_owned(),
         label,
@@ -1480,6 +1653,7 @@ fn parse_field(
         max,
         description,
         numbered,
+        always_sets: Vec::new(),
     };
     if let Some(default_value) = mapping_get(field_map, "default") {
         if key == "status" {
@@ -1491,28 +1665,35 @@ fn parse_field(
         field.default =
             Some(parse_default(default_value, &field, &source.at("default"))?);
     }
-    Ok(field)
+    Ok(ParsedField {
+        field,
+        raw_rules,
+        raw_always_sets,
+    })
 }
 
-fn parse_field_kind(
+fn parse_field_kind_with_rules(
     field_map: &Mapping,
     source: &RecordSchemaSource<'_>,
-) -> Result<FieldKind, RecordDiagnostic> {
+) -> Result<(FieldKind, Vec<RawChoiceRules>), RecordDiagnostic> {
     let source = source.at("values");
     let Some(value) = mapping_get(field_map, "values") else {
-        return Ok(FieldKind::Text);
+        return Ok((FieldKind::Text, Vec::new()));
     };
     if let Some(kind) = value.as_str() {
-        return match kind {
-            "date" => Ok(FieldKind::Date),
-            "link" => Ok(FieldKind::Link),
-            "url" => Ok(FieldKind::Url),
-            "number" => Ok(FieldKind::Number),
-            _ => Err(source.diagnostic(
-                RecordDiagnosticCode::InvalidFieldKind,
-                format!("values must be date, link, url, number, or a non-empty choice mapping; got {kind:?}"),
-            )),
+        let field_kind = match kind {
+            "date" => FieldKind::Date,
+            "link" => FieldKind::Link,
+            "url" => FieldKind::Url,
+            "number" => FieldKind::Number,
+            _ => {
+                return Err(source.diagnostic(
+                    RecordDiagnosticCode::InvalidFieldKind,
+                    format!("values must be date, link, url, number, or a non-empty choice mapping; got {kind:?}"),
+                ));
+            }
         };
+        return Ok((field_kind, Vec::new()));
     }
     let Some(choices) = value.as_mapping() else {
         return Err(source.diagnostic(
@@ -1530,6 +1711,7 @@ fn parse_field_kind(
         ));
     }
     let mut parsed = Vec::with_capacity(choices.len());
+    let mut raw_rules = Vec::new();
     for (choice_value, label_value) in choices {
         let Some(choice) = choice_value.as_str() else {
             return Err(source.diagnostic(
@@ -1558,6 +1740,7 @@ fn parse_field_kind(
                 label: label.to_owned(),
                 parent: None,
                 description: None,
+                rules: ChoiceRules::default(),
             });
             continue;
         }
@@ -1592,7 +1775,7 @@ fn parse_field_kind(
                 return Err(source.diagnostic(
                     RecordDiagnosticCode::InvalidChoice,
                     format!(
-                        "choice {choice:?} has unknown key {key:?}; expected label, parent, and description",
+                        "choice {choice:?} has unknown key {key:?}; expected label, parent, description, and rules",
                     ),
                 ));
             }
@@ -1626,14 +1809,636 @@ fn parse_field_kind(
         let description = entry
             .get(Value::String("description".to_owned()))
             .and_then(parse_description_value);
+        if let Some(rules_val) = entry.get(Value::String("rules".to_owned())) {
+            raw_rules.push(RawChoiceRules {
+                choice_index: parsed.len(),
+                choice_value: choice.to_owned(),
+                value: rules_val.clone(),
+            });
+        }
         parsed.push(RecordChoice {
             value: choice.to_owned(),
             label: label.to_owned(),
             parent,
             description,
+            rules: ChoiceRules::default(),
         });
     }
-    Ok(FieldKind::Choices(parsed))
+    Ok((FieldKind::Choices(parsed), raw_rules))
+}
+
+/// Pass 2 schema validation across all parsed fields: resolves `rules` and
+/// `always_sets`, validates targets/values/writer conflicts/cycles, and returns
+/// non-fatal schema warnings (such as `album_rule_require_already_required`).
+fn resolve_and_validate_rules(
+    parsed: &mut [ParsedField],
+    source: &RecordSchemaSource<'_>,
+) -> Result<Vec<RecordDiagnostic>, RecordDiagnostic> {
+    // 1. Source validity must precede structural rule checks so a `list: true`
+    // choice field with malformed `rules` or `always_sets` on non-choice fields
+    // deterministically yields `album_rule_source_invalid`.
+    for pf in parsed.iter() {
+        let field_source = source.field(&pf.field.key);
+        let is_scalar_choices =
+            matches!(pf.field.kind, FieldKind::Choices(_)) && !pf.field.list;
+        if let Some(first) = pf.raw_rules.first()
+            && !is_scalar_choices
+        {
+            return Err(field_source
+                .at("values")
+                .at(&first.choice_value)
+                .at("rules")
+                .diagnostic(
+                    RecordDiagnosticCode::RuleSourceInvalid,
+                    format!(
+                        "choice rules on field {:?} require a single-value choices field",
+                        pf.field.key
+                    ),
+                ));
+        }
+        if pf.raw_always_sets.is_some() && !is_scalar_choices {
+            return Err(field_source.at("always_sets").diagnostic(
+                RecordDiagnosticCode::RuleSourceInvalid,
+                format!(
+                    "always_sets on field {:?} requires a single-value choices field",
+                    pf.field.key
+                ),
+            ));
+        }
+    }
+
+    let fields_snapshot: Vec<RecordField> =
+        parsed.iter().map(|pf| pf.field.clone()).collect();
+    let index_by_key: HashMap<&str, usize> = fields_snapshot
+        .iter()
+        .enumerate()
+        .map(|(idx, field)| (field.key.as_str(), idx))
+        .collect();
+    let mut warnings = Vec::new();
+
+    // 2. Parse `always_sets` and per-choice `rules`.
+    for pf in parsed.iter_mut() {
+        let field_key = pf.field.key.clone();
+        let field_source = source.field(&field_key);
+
+        if let Some(raw_always) = pf.raw_always_sets.take() {
+            let always_source = field_source.at("always_sets");
+            let seq = raw_always.as_sequence().ok_or_else(|| {
+                always_source.diagnostic(
+                    RecordDiagnosticCode::RuleInvalid,
+                    format!(
+                        "always_sets must be a non-empty list; got {}",
+                        yaml_kind(&raw_always)
+                    ),
+                )
+            })?;
+            if seq.is_empty() {
+                return Err(always_source.diagnostic(
+                    RecordDiagnosticCode::RuleInvalid,
+                    "always_sets must not be empty",
+                ));
+            }
+            let mut seen = HashSet::new();
+            for item in seq {
+                let target = item.as_str().ok_or_else(|| {
+                    always_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "always_sets items must be field name strings; got {}",
+                            yaml_kind(item)
+                        ),
+                    )
+                })?;
+                if target.trim().is_empty() {
+                    return Err(always_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        "always_sets items must be non-empty field names",
+                    ));
+                }
+                let target_source = always_source.at(target);
+                validate_rule_target(
+                    &field_key,
+                    target,
+                    &index_by_key,
+                    &target_source,
+                )?;
+                if !seen.insert(target.to_owned()) {
+                    return Err(target_source.diagnostic(
+                        RecordDiagnosticCode::RuleRedundant,
+                        format!(
+                            "field {:?} lists target {:?} more than once in always_sets",
+                            field_key, target
+                        ),
+                    ));
+                }
+                pf.field.always_sets.push(target.to_owned());
+            }
+        }
+
+        let raw_rules = std::mem::take(&mut pf.raw_rules);
+        if raw_rules.is_empty() {
+            continue;
+        }
+        let mut parsed_rules = Vec::with_capacity(raw_rules.len());
+        for raw in raw_rules {
+            let choice_source = field_source.at("values").at(&raw.choice_value);
+            let rules_source = choice_source.at("rules");
+            let rules_map = raw.value.as_mapping().ok_or_else(|| {
+                rules_source.diagnostic(
+                    RecordDiagnosticCode::RuleInvalid,
+                    format!(
+                        "choice {:?} rules must be a mapping; got {}",
+                        raw.choice_value,
+                        yaml_kind(&raw.value)
+                    ),
+                )
+            })?;
+            if rules_map.is_empty() {
+                return Err(rules_source.diagnostic(
+                    RecordDiagnosticCode::RuleInvalid,
+                    format!(
+                        "choice {:?} rules mapping must define set or require",
+                        raw.choice_value
+                    ),
+                ));
+            }
+            for key in rules_map.keys() {
+                let Some(key_str) = key.as_str() else {
+                    return Err(rules_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "choice {:?} rules keys must be strings; got {}",
+                            raw.choice_value,
+                            yaml_kind(key)
+                        ),
+                    ));
+                };
+                if !matches!(key_str, "set" | "require") {
+                    return Err(rules_source.at(key_str).diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "choice {:?} rules has unknown key {:?}; expected set and require",
+                            raw.choice_value, key_str
+                        ),
+                    ));
+                }
+            }
+
+            let mut choice_rules = ChoiceRules::default();
+            if let Some(set_val) = mapping_get(rules_map, "set") {
+                let set_source = rules_source.at("set");
+                let set_map = set_val.as_mapping().ok_or_else(|| {
+                    set_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "rules.set on choice {:?} must be a mapping; got {}",
+                            raw.choice_value,
+                            yaml_kind(set_val)
+                        ),
+                    )
+                })?;
+                if set_map.is_empty() {
+                    return Err(set_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "rules.set on choice {:?} must not be empty",
+                            raw.choice_value
+                        ),
+                    ));
+                }
+                for (k_val, v_val) in set_map {
+                    let target = k_val.as_str().ok_or_else(|| {
+                        set_source.diagnostic(
+                            RecordDiagnosticCode::RuleInvalid,
+                            format!(
+                                "rules.set keys on choice {:?} must be strings; got {}",
+                                raw.choice_value,
+                                yaml_kind(k_val)
+                            ),
+                        )
+                    })?;
+                    if target.trim().is_empty() {
+                        return Err(set_source.diagnostic(
+                            RecordDiagnosticCode::RuleInvalid,
+                            "rules.set target field name must be non-empty",
+                        ));
+                    }
+                    let target_source = set_source.at(target);
+                    let target_idx = validate_rule_target(
+                        &field_key,
+                        target,
+                        &index_by_key,
+                        &target_source,
+                    )?;
+                    let value = parse_rule_set_value(
+                        v_val,
+                        &fields_snapshot[target_idx],
+                        &target_source,
+                    )?;
+                    choice_rules.set.insert(target.to_owned(), value);
+                }
+            }
+
+            if let Some(req_val) = mapping_get(rules_map, "require") {
+                let req_source = rules_source.at("require");
+                let req_seq = req_val.as_sequence().ok_or_else(|| {
+                    req_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "rules.require on choice {:?} must be a list; got {}",
+                            raw.choice_value,
+                            yaml_kind(req_val)
+                        ),
+                    )
+                })?;
+                if req_seq.is_empty() {
+                    return Err(req_source.diagnostic(
+                        RecordDiagnosticCode::RuleInvalid,
+                        format!(
+                            "rules.require on choice {:?} must not be empty",
+                            raw.choice_value
+                        ),
+                    ));
+                }
+                let mut seen_req = HashSet::new();
+                for item in req_seq {
+                    let target = item.as_str().ok_or_else(|| {
+                        req_source.diagnostic(
+                            RecordDiagnosticCode::RuleInvalid,
+                            format!(
+                                "rules.require entries on choice {:?} must be strings; got {}",
+                                raw.choice_value,
+                                yaml_kind(item)
+                            ),
+                        )
+                    })?;
+                    if target.trim().is_empty() {
+                        return Err(req_source.diagnostic(
+                            RecordDiagnosticCode::RuleInvalid,
+                            "rules.require target field name must be non-empty",
+                        ));
+                    }
+                    let target_source = req_source.at(target);
+                    let target_idx = validate_rule_target(
+                        &field_key,
+                        target,
+                        &index_by_key,
+                        &target_source,
+                    )?;
+                    if !seen_req.insert(target.to_owned()) {
+                        return Err(target_source.diagnostic(
+                            RecordDiagnosticCode::RuleRedundant,
+                            format!(
+                                "choice {:?} lists target {:?} more than once in require",
+                                raw.choice_value, target
+                            ),
+                        ));
+                    }
+                    if choice_rules.set.contains_key(target) {
+                        return Err(target_source.diagnostic(
+                            RecordDiagnosticCode::RuleRedundant,
+                            format!(
+                                "choice {:?} cannot both set and require target field {:?}",
+                                raw.choice_value, target
+                            ),
+                        ));
+                    }
+                    if fields_snapshot[target_idx].required {
+                        warnings.push(target_source.diagnostic(
+                            RecordDiagnosticCode::RuleRequireAlreadyRequired,
+                            format!(
+                                "choice {:?} rule require names target field {:?} which already has required: true",
+                                raw.choice_value, target
+                            ),
+                        ));
+                    }
+                    choice_rules.require.push(target.to_owned());
+                }
+            }
+
+            parsed_rules.push((raw.choice_index, choice_rules));
+        }
+
+        if let FieldKind::Choices(choices) = &mut pf.field.kind {
+            for (choice_index, choice_rules) in parsed_rules {
+                choices[choice_index].rules = choice_rules;
+            }
+        }
+    }
+
+    // 3. Enforce `always_sets` completeness: every choice must explicitly set
+    // every listed target (subtrack `parent` edges never inherit rules).
+    for pf in parsed.iter() {
+        if pf.field.always_sets.is_empty() {
+            continue;
+        }
+        let FieldKind::Choices(choices) = &pf.field.kind else {
+            continue;
+        };
+        for target in &pf.field.always_sets {
+            for choice in choices {
+                if !choice.rules.set.contains_key(target) {
+                    return Err(source
+                        .field(&pf.field.key)
+                        .at("values")
+                        .at(&choice.value)
+                        .diagnostic(
+                            RecordDiagnosticCode::RuleIncomplete,
+                            format!(
+                                "field {:?} declares always_sets for {:?}, which choice {:?} does not set",
+                                pf.field.key, target, choice.value
+                            ),
+                        ));
+                }
+            }
+        }
+    }
+
+    // 4. Reject multiple controlling source fields writing the same `set` target.
+    let mut target_writer: HashMap<&str, &str> = HashMap::new();
+    for pf in parsed.iter() {
+        let FieldKind::Choices(choices) = &pf.field.kind else {
+            continue;
+        };
+        let mut owned_targets: HashMap<&str, &str> = HashMap::new();
+        for choice in choices {
+            for target in choice.rules.set.keys() {
+                owned_targets
+                    .entry(target.as_str())
+                    .or_insert(choice.value.as_str());
+            }
+        }
+        let mut ordered: Vec<(&str, &str)> =
+            owned_targets.into_iter().collect();
+        ordered.sort_by_key(|(target, _)| *target);
+        for (target, choice_value) in ordered {
+            if let Some(&first_field) = target_writer.get(target) {
+                return Err(source
+                    .field(&pf.field.key)
+                    .at("values")
+                    .at(choice_value)
+                    .at("rules")
+                    .at("set")
+                    .at(target)
+                    .diagnostic(
+                        RecordDiagnosticCode::RuleWriterConflict,
+                        format!(
+                            "target field {:?} is controlled by multiple fields ({} and {})",
+                            target, first_field, pf.field.key
+                        ),
+                    ));
+            }
+            target_writer.insert(target, pf.field.key.as_str());
+        }
+    }
+
+    // 5. Reject cycles in the directed field-level `set` graph.
+    let fields: Vec<RecordField> =
+        parsed.iter().map(|pf| pf.field.clone()).collect();
+    find_rule_cycle(&fields, &index_by_key, source)?;
+
+    Ok(warnings)
+}
+
+fn validate_rule_target(
+    source_field: &str,
+    target: &str,
+    index_by_key: &HashMap<&str, usize>,
+    source: &RecordSchemaSource<'_>,
+) -> Result<usize, RecordDiagnostic> {
+    if target == source_field {
+        return Err(source.diagnostic(
+            RecordDiagnosticCode::RuleSelfTarget,
+            format!(
+                "choice rule on field {source_field:?} cannot target itself"
+            ),
+        ));
+    }
+    index_by_key.get(target).copied().ok_or_else(|| {
+        source.diagnostic(
+            RecordDiagnosticCode::RuleTargetUnknown,
+            format!(
+                "choice rule target {target:?} does not name a declared field"
+            ),
+        )
+    })
+}
+
+fn parse_rule_set_value(
+    value: &Value,
+    target: &RecordField,
+    source: &RecordSchemaSource<'_>,
+) -> Result<RecordValue, RecordDiagnostic> {
+    if matches!(value, Value::Null) {
+        return Err(source.diagnostic(
+            RecordDiagnosticCode::RuleValueInvalid,
+            format!(
+                "rule set value for field {:?} must not be empty",
+                target.key
+            ),
+        ));
+    }
+    if target.list {
+        let items = value.as_sequence().ok_or_else(|| {
+            source.diagnostic(
+                RecordDiagnosticCode::RuleValueInvalid,
+                format!(
+                    "list rule set value for field {:?} must be a sequence; got {}",
+                    target.key,
+                    yaml_kind(value)
+                ),
+            )
+        })?;
+        if items.is_empty() {
+            return Err(source.diagnostic(
+                RecordDiagnosticCode::RuleValueInvalid,
+                format!(
+                    "list rule set value for field {:?} must not be empty",
+                    target.key
+                ),
+            ));
+        }
+        let values = items
+            .iter()
+            .map(|item| parse_rule_set_scalar(item, target, source))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(RecordValue::List(values));
+    }
+    if value.is_sequence() {
+        return Err(source.diagnostic(
+            RecordDiagnosticCode::RuleValueInvalid,
+            format!(
+                "scalar rule set value for field {:?} must not be a list",
+                target.key
+            ),
+        ));
+    }
+    parse_rule_set_scalar(value, target, source).map(RecordValue::Scalar)
+}
+
+fn parse_rule_set_scalar(
+    value: &Value,
+    target: &RecordField,
+    source: &RecordSchemaSource<'_>,
+) -> Result<RecordScalar, RecordDiagnostic> {
+    let invalid = |msg: String| {
+        source.diagnostic(
+            RecordDiagnosticCode::RuleValueInvalid,
+            format!(
+                "rule set value for field {:?} is invalid: {msg}",
+                target.key
+            ),
+        )
+    };
+    if matches!(value, Value::Null) {
+        return Err(invalid("value must not be empty".to_owned()));
+    }
+    let input = match (&target.kind, value) {
+        (FieldKind::Number, Value::Number(number)) => {
+            if !number.as_f64().is_some_and(f64::is_finite) {
+                return Err(invalid(
+                    "expected a finite integer or decimal number".to_owned(),
+                ));
+            }
+            number.to_string()
+        }
+        (FieldKind::Number, _) => {
+            return Err(invalid(format!(
+                "expected an integer or decimal number; got {}",
+                yaml_kind(value)
+            )));
+        }
+        (FieldKind::Text, Value::Bool(flag)) => flag.to_string(),
+        (FieldKind::Text, Value::Number(number)) => {
+            if !number.as_f64().is_some_and(f64::is_finite) {
+                return Err(invalid("expected a finite number".to_owned()));
+            }
+            number.to_string()
+        }
+        (FieldKind::Text, Value::String(text)) => {
+            if text.trim().is_empty() {
+                return Err(invalid("value must not be empty".to_owned()));
+            }
+            text.clone()
+        }
+        (FieldKind::Choices(_), Value::Bool(flag)) => flag.to_string(),
+        (FieldKind::Date, Value::String(text)) => {
+            if text.trim().is_empty() {
+                return Err(invalid("date value must not be empty".to_owned()));
+            }
+            if matches!(text.as_str(), "today" | "yesterday") {
+                return Err(invalid(format!(
+                    "relative date token {text:?} is not allowed in static rules"
+                )));
+            }
+            text.clone()
+        }
+        (
+            FieldKind::Choices(_) | FieldKind::Link | FieldKind::Url,
+            Value::String(text),
+        ) => {
+            if text.trim().is_empty() {
+                return Err(invalid("value must not be empty".to_owned()));
+            }
+            text.clone()
+        }
+        (_, _) => {
+            return Err(invalid(format!(
+                "expected a {} scalar{}; got {}",
+                target.kind.display_name(),
+                if target.list { " member" } else { "" },
+                yaml_kind(value)
+            )));
+        }
+    };
+    let date =
+        NaiveDate::from_ymd_opt(2000, 1, 1).expect("valid validation date");
+    validate_scalar(target, &input, date)
+        .map(|scalar| match scalar {
+            RecordScalar::Number(number) if number == 0.0 => {
+                RecordScalar::Number(0.0)
+            }
+            other => other,
+        })
+        .map_err(|error| invalid(error.message))
+}
+
+fn find_rule_cycle(
+    fields: &[RecordField],
+    index_by_key: &HashMap<&str, usize>,
+    source: &RecordSchemaSource<'_>,
+) -> Result<(), RecordDiagnostic> {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); fields.len()];
+    for (u, field) in fields.iter().enumerate() {
+        let FieldKind::Choices(choices) = &field.kind else {
+            continue;
+        };
+        let mut nexts = Vec::new();
+        for choice in choices {
+            for target in choice.rules.set.keys() {
+                if let Some(&v) = index_by_key.get(target.as_str()) {
+                    nexts.push(v);
+                }
+            }
+        }
+        nexts.sort_unstable();
+        nexts.dedup();
+        adj[u] = nexts;
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Visit {
+        Unvisited,
+        Visiting,
+        Done,
+    }
+
+    fn dfs(
+        u: usize,
+        adj: &[Vec<usize>],
+        fields: &[RecordField],
+        source: &RecordSchemaSource<'_>,
+        state: &mut [Visit],
+        stack: &mut Vec<usize>,
+    ) -> Result<(), RecordDiagnostic> {
+        state[u] = Visit::Visiting;
+        stack.push(u);
+        for &v in &adj[u] {
+            match state[v] {
+                Visit::Visiting => {
+                    let pos = stack.iter().position(|&x| x == v).unwrap_or(0);
+                    let mut chain: Vec<&str> = stack[pos..]
+                        .iter()
+                        .map(|&idx| fields[idx].key.as_str())
+                        .collect();
+                    chain.push(fields[v].key.as_str());
+                    return Err(source.field(&fields[v].key).diagnostic(
+                        RecordDiagnosticCode::RuleCycle,
+                        format!(
+                            "choice rule set edges form a cycle: {}",
+                            chain.join(" -> ")
+                        ),
+                    ));
+                }
+                Visit::Unvisited => {
+                    dfs(v, adj, fields, source, state, stack)?;
+                }
+                Visit::Done => {}
+            }
+        }
+        stack.pop();
+        state[u] = Visit::Done;
+        Ok(())
+    }
+
+    let mut state = vec![Visit::Unvisited; fields.len()];
+    let mut stack = Vec::new();
+    for u in 0..fields.len() {
+        if state[u] == Visit::Unvisited {
+            dfs(u, &adj, fields, source, &mut state, &mut stack)?;
+        }
+    }
+    Ok(())
 }
 
 fn parse_default(
@@ -2438,6 +3243,7 @@ mod tests {
             max,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -2845,6 +3651,7 @@ records:
                 label: "Liked".into(),
                 parent: None,
                 description: None,
+                rules: super::ChoiceRules::default(),
             }]),
             false,
             None,
@@ -3079,9 +3886,9 @@ records:
             );
             if name == "unknown key" {
                 assert!(
-                    error
-                        .message
-                        .contains("expected label, parent, and description"),
+                    error.message.contains(
+                        "expected label, parent, description, and rules"
+                    ),
                     "{error}"
                 );
             }
@@ -3388,5 +4195,259 @@ records:
             fingerprint_of(&one_field("{numbered: false, values: {a: A}}"));
         assert_ne!(absent_fp, off_fp);
         assert_ne!(on_fp, off_fp);
+    }
+
+    #[test]
+    fn choice_rules_and_always_sets_parse_normalize_and_emit_json() {
+        let yaml = r#"
+records:
+  reading:
+    dir: readings
+    label: Reading
+    fields:
+      role:
+        values: {anchor: Anchor, bridge: Bridge}
+      partner:
+        values: link
+      score:
+        values: number
+        min: 0
+      note: {}
+      date:
+        values: date
+      url:
+        values: url
+      summary: {}
+      flag:
+        values: {"false": "False", "true": "True"}
+      kind:
+        always_sets: [role, score]
+        values:
+          essay:
+            label: Essay
+            rules:
+              set:
+                role: anchor
+                score: 0
+                note: false
+                partner: kelly
+                date: "2026-10-07"
+                url: "https://example.com"
+                flag: false
+              require: [summary]
+          note:
+            label: Note
+            rules:
+              set:
+                role: bridge
+                score: 5
+"#;
+        let parsed = parse(yaml).unwrap();
+        let rt = parsed.record_type("reading").unwrap();
+        let kind = rt.field("kind").unwrap();
+        assert_eq!(
+            kind.always_sets,
+            vec!["role".to_owned(), "score".to_owned()]
+        );
+        let FieldKind::Choices(choices) = &kind.kind else {
+            panic!("kind should be choices");
+        };
+        assert_eq!(
+            choices[0].rules.set.get("role"),
+            Some(&RecordValue::Scalar(RecordScalar::Choice(
+                "anchor".to_owned()
+            )))
+        );
+        assert_eq!(
+            choices[0].rules.set.get("score"),
+            Some(&RecordValue::Scalar(RecordScalar::Number(0.0)))
+        );
+        assert_eq!(
+            choices[0].rules.set.get("note"),
+            Some(&RecordValue::Scalar(RecordScalar::Text("false".to_owned())))
+        );
+        assert_eq!(
+            choices[0].rules.set.get("partner"),
+            Some(&RecordValue::Scalar(RecordScalar::Link(
+                "[[kelly]]".to_owned()
+            )))
+        );
+        assert_eq!(
+            choices[0].rules.set.get("flag"),
+            Some(&RecordValue::Scalar(RecordScalar::Choice(
+                "false".to_owned()
+            )))
+        );
+        assert_eq!(choices[0].rules.require, vec!["summary".to_owned()]);
+
+        let json = kind.schema_json(None, 0, &[0, 0]);
+        assert_eq!(json["always_sets"], serde_json::json!(["role", "score"]));
+        assert_eq!(json["choices"][0]["rules"]["set"]["partner"], "[[kelly]]");
+        assert_eq!(json["choices"][0]["rules"]["set"]["score"], 0.0);
+        assert_eq!(
+            json["choices"][0]["rules"]["require"],
+            serde_json::json!(["summary"])
+        );
+    }
+
+    #[test]
+    fn choice_rules_fingerprint_is_additive_only_when_present() {
+        let base_a = fingerprint_of(&one_field("{values: {a: A, b: B}}"));
+        let base_b = fingerprint_of(&one_field(
+            "{values: {a: {label: A}, b: {label: B}}}",
+        ));
+        assert_eq!(base_a, base_b);
+
+        let with_rules = r#"
+records:
+  sample:
+    dir: sample
+    label: Sample
+    fields:
+      value:
+        values:
+          a: {label: A, rules: {set: {other: ok}}}
+          b: B
+      other: {}
+"#;
+        let without_rules = r#"
+records:
+  sample:
+    dir: sample
+    label: Sample
+    fields:
+      value:
+        values:
+          a: A
+          b: B
+      other: {}
+"#;
+        assert_ne!(fingerprint_of(with_rules), fingerprint_of(without_rules));
+
+        let with_always = r#"
+records:
+  sample:
+    dir: sample
+    label: Sample
+    fields:
+      value:
+        always_sets: [other]
+        values:
+          a: {label: A, rules: {set: {other: x}}}
+          b: {label: B, rules: {set: {other: y}}}
+      other: {}
+"#;
+        let without_always = r#"
+records:
+  sample:
+    dir: sample
+    label: Sample
+    fields:
+      value:
+        values:
+          a: {label: A, rules: {set: {other: x}}}
+          b: {label: B, rules: {set: {other: y}}}
+      other: {}
+"#;
+        assert_ne!(fingerprint_of(with_always), fingerprint_of(without_always));
+    }
+
+    #[test]
+    fn choice_rule_static_errors_cover_all_invariants() {
+        let check = |yaml: &str, expected: RecordDiagnosticCode| {
+            let err = parse(yaml).unwrap_err();
+            assert_eq!(err.code, expected, "got {err} for:\n{yaml}");
+        };
+
+        // rule_source_invalid: list: true choices with rules or always_sets, and always_sets on text/number.
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      tags:\n        list: true\n        values:\n          a: {label: A, rules: 123}\n",
+            RecordDiagnosticCode::RuleSourceInvalid,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      note:\n        always_sets: [other]\n      other: {}\n",
+            RecordDiagnosticCode::RuleSourceInvalid,
+        );
+
+        // rule_invalid: bad rules / always_sets shapes
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {}}\n",
+            RecordDiagnosticCode::RuleInvalid,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {unknown: 1}}\n",
+            RecordDiagnosticCode::RuleInvalid,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        always_sets: []\n        values: {a: A}\n",
+            RecordDiagnosticCode::RuleInvalid,
+        );
+
+        // self_target & target_unknown
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {set: {k: a}}}\n",
+            RecordDiagnosticCode::RuleSelfTarget,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {require: [missing]}}\n",
+            RecordDiagnosticCode::RuleTargetUnknown,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        always_sets: [title]\n        values: {a: A}\n",
+            RecordDiagnosticCode::RuleTargetUnknown,
+        );
+
+        // redundant: same target in set & require, or duplicated in require/always_sets
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {set: {other: ok}, require: [other]}}\n      other: {}\n",
+            RecordDiagnosticCode::RuleRedundant,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {label: A, rules: {require: [other, other]}}\n      other: {}\n",
+            RecordDiagnosticCode::RuleRedundant,
+        );
+
+        // value_invalid: empty, relative dates, type mismatches, out of range
+        for bad in [
+            "set: {txt: null}",
+            "set: {txt: ''}",
+            "set: {txt: '   '}",
+            "set: {tags: []}",
+            "set: {dt: today}",
+            "set: {dt: yesterday}",
+            "set: {num: '5'}",
+            "set: {num: -1}",
+            "set: {role: bogus}",
+            "set: {link_f: false}",
+        ] {
+            check(
+                &format!(
+                    "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        values:\n          a: {{label: A, rules: {{{bad}}}}}\n      txt: {{}}\n      tags: {{list: true}}\n      dt: {{values: date}}\n      num: {{values: number, min: 0}}\n      role: {{values: {{good: Good}}}}\n      link_f: {{values: link}}\n"
+                ),
+                RecordDiagnosticCode::RuleValueInvalid,
+            );
+        }
+
+        // incomplete: always_sets omits child choice (no inheritance from parent)
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k:\n        always_sets: [role]\n        values:\n          parent_c: {label: P, rules: {set: {role: a}}}\n          child_c: {label: C, parent: parent_c}\n      role: {values: {a: A}}\n",
+            RecordDiagnosticCode::RuleIncomplete,
+        );
+
+        // writer_conflict: two different fields setting the same target
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      k1:\n        values:\n          a: {label: A, rules: {set: {role: x}}}\n      k2:\n        values:\n          b: {label: B, rules: {set: {role: x}}}\n      role: {}\n",
+            RecordDiagnosticCode::RuleWriterConflict,
+        );
+
+        // cycle: 2-cycle and 3-cycle in set graph
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      a:\n        values:\n          a1: {label: A1, rules: {set: {b: b1}}}\n      b:\n        values:\n          b1: {label: B1, rules: {set: {a: a1}}}\n",
+            RecordDiagnosticCode::RuleCycle,
+        );
+        check(
+            "records:\n  s:\n    dir: s\n    label: S\n    fields:\n      a:\n        values:\n          a1: {label: A1, rules: {set: {b: b1}}}\n      b:\n        values:\n          b1: {label: B1, rules: {set: {c: c1}}}\n      c:\n        values:\n          c1: {label: C1, rules: {set: {a: a1}}}\n",
+            RecordDiagnosticCode::RuleCycle,
+        );
     }
 }

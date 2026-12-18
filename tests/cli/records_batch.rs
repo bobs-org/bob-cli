@@ -1039,3 +1039,219 @@ fn check_golden(name: &str, actual: &str) {
             .context_radius(2)
     );
 }
+
+#[test]
+fn rules_cascade_lock_optional_clear_undo_and_drifted_notes() {
+    let temp = TempDir::new("bob-cli-records-rules-batch");
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    fs::create_dir_all(vault.join("items")).expect("create folder");
+    write_file(&config, "other: true\n");
+    write_file(
+        &vault.join("body.md"),
+        "---\ntype: [[area]]\n---\n\n# Body\n",
+    );
+    write_file(
+        &vault.join("items.md"),
+        concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[body]]\"\n",
+            "summary: Structured items.\n",
+            "record:\n",
+            "  noun: item\n",
+            "  label: Item\n",
+            "  dated_notes: true\n",
+            "  fields:\n",
+            "    kind:\n",
+            "      values:\n",
+            "        seed:\n",
+            "          label: Seed\n",
+            "          rules:\n",
+            "            set: {role: anchor}\n",
+            "        bloom:\n",
+            "          label: Bloom\n",
+            "          rules:\n",
+            "            set: {role: bridge}\n",
+            "            require: [url]\n",
+            "    role: {values: {anchor: Anchor, bridge: Bridge}}\n",
+            "    url: {values: url}\n",
+            "    tag: {}\n",
+            "---\n\n",
+            "# Items\n",
+        ),
+    );
+    write_file(
+        &vault.join("items/alpha.md"),
+        "---\nparent: \"[[items]]\"\ntype: \"[[record]]\"\ntitle: Alpha\nkind: seed\nrole: anchor\nurl: https://example.com\n---\n\n## Notes\n\n- Seed note\n",
+    );
+    write_file(
+        &vault.join("items/drifted.md"),
+        "---\nparent: \"[[items]]\"\ntype: \"[[record]]\"\ntitle: Drifted\nkind: bloom\nrole: anchor\n---\n\n## Notes\n\n- Old\n",
+    );
+    let fixture = Beats {
+        _temp: temp,
+        vault,
+        config,
+    };
+    let show_fp = |stem: &str| -> String {
+        let out = records(&fixture, &["show", "item", stem, "-f", "json"]);
+        assert_success(&out);
+        payload(&out)["record"]["fingerprint"]
+            .as_str()
+            .expect("fp")
+            .to_owned()
+    };
+
+    // 1. Direct edit or clear of locked `role` while `kind=seed` is unchanged refuses `record_rule_locked`.
+    for bad_op in [
+        json!({"op": "field.set", "field": "role", "value": "bridge"}),
+        json!({"op": "field.unset", "field": "role"}),
+    ] {
+        let env = json!({
+            "schema_version": 1,
+            "expect": show_fp("alpha"),
+            "ops": [bad_op],
+        })
+        .to_string();
+        let res = records_stdin(
+            &fixture,
+            &["update", "item", "alpha", "-i", "-", "-f", "json"],
+            Some(&env),
+        );
+        assert_eq!(res.status.code(), Some(2), "{}", format_output(&res));
+        assert_eq!(payload(&res)["error"]["code"], "record_rule_locked");
+    }
+
+    // 2. Single update switching `kind: seed -> bloom` auto-cascades `role: anchor -> bridge`,
+    // includes `role` in `changed` and `inverse_ops`, and single-step Undo restores exact bytes.
+    let before_alpha =
+        fs::read_to_string(fixture.vault.join("items/alpha.md")).unwrap();
+    let switch_env = json!({
+        "schema_version": 1,
+        "expect": show_fp("alpha"),
+        "ops": [{"op": "field.set", "field": "kind", "value": "bloom"}],
+    })
+    .to_string();
+    let switched = records_stdin(
+        &fixture,
+        &["update", "item", "alpha", "-i", "-", "-f", "json"],
+        Some(&switch_env),
+    );
+    assert_success(&switched);
+    let switched_json = payload(&switched);
+    assert_eq!(switched_json["changed"], json!(["kind", "role"]));
+    let inverse = switched_json["inverse_ops"].as_array().unwrap();
+    assert!(inverse
+        .iter()
+        .any(|op| op["field"] == "role" && op["value"] == "anchor"));
+    let undo_env = json!({
+        "schema_version": 1,
+        "expect": switched_json["fingerprint_after"],
+        "ops": inverse,
+    })
+    .to_string();
+    let undone = records_stdin(
+        &fixture,
+        &["update", "item", "alpha", "-i", "-", "-f", "json"],
+        Some(&undo_env),
+    );
+    assert_success(&undone);
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("items/alpha.md")).unwrap(),
+        before_alpha
+    );
+
+    // 3. Clearing optional source `kind` leaves persisted `role: anchor` untouched.
+    let clear_env = json!({
+        "schema_version": 1,
+        "expect": show_fp("alpha"),
+        "ops": [{"op": "field.unset", "field": "kind"}],
+    })
+    .to_string();
+    let cleared = records_stdin(
+        &fixture,
+        &["update", "item", "alpha", "-i", "-", "-f", "json"],
+        Some(&clear_env),
+    );
+    assert_success(&cleared);
+    let after_clear =
+        fs::read_to_string(fixture.vault.join("items/alpha.md")).unwrap();
+    assert!(after_clear.contains("role: anchor"), "{after_clear}");
+    assert!(!after_clear.contains("kind:"), "{after_clear}");
+    let restore_clear = json!({
+        "schema_version": 1,
+        "expect": payload(&cleared)["fingerprint_after"],
+        "ops": payload(&cleared)["inverse_ops"],
+    })
+    .to_string();
+    assert_success(&records_stdin(
+        &fixture,
+        &["update", "item", "alpha", "-i", "-", "-f", "json"],
+        Some(&restore_clear),
+    ));
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("items/alpha.md")).unwrap(),
+        before_alpha
+    );
+
+    // 4. Unrelated note-only CLI edit on drifted record succeeds and keeps drifted field untouched;
+    // then batch envelope cascades `alpha` + updates unrelated `tag` on `drifted`, and batch
+    // Undo restores the whole tree byte-for-byte.
+    let drifted_note_edit = records(
+        &fixture,
+        &[
+            "update",
+            "item",
+            "drifted",
+            "-n",
+            "Unrelated note",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&drifted_note_edit);
+    let drifted_after_note =
+        fs::read_to_string(fixture.vault.join("items/drifted.md")).unwrap();
+    assert!(
+        drifted_after_note.contains("role: anchor"),
+        "{drifted_after_note}"
+    );
+    assert!(
+        drifted_after_note.contains("Unrelated note"),
+        "{drifted_after_note}"
+    );
+
+    let before_tree = tree(&fixture.vault);
+    let batch_env = json!({
+        "schema_version": 1,
+        "expect_records": {
+            "alpha": show_fp("alpha"),
+            "drifted": show_fp("drifted"),
+        },
+        "ops": [
+            {"op": "field.set", "stem": "alpha", "field": "kind", "value": "bloom"},
+            {"op": "field.set", "stem": "drifted", "field": "tag", "value": "kept"},
+        ],
+    })
+    .to_string();
+    let batched = records_stdin(
+        &fixture,
+        &["update", "item", "-i", "-", "-f", "json"],
+        Some(&batch_env),
+    );
+    assert_success(&batched);
+    let batch_json = payload(&batched);
+    let drifted_md =
+        fs::read_to_string(fixture.vault.join("items/drifted.md")).unwrap();
+    assert!(drifted_md.contains("role: anchor"), "{drifted_md}");
+    assert!(drifted_md.contains("tag:"), "{drifted_md}");
+
+    let undo_batch = records_stdin(
+        &fixture,
+        &["update", "item", "-i", "-", "-f", "json"],
+        Some(&batch_json["inverse"].to_string()),
+    );
+    assert_success(&undo_batch);
+    assert_eq!(tree(&fixture.vault), before_tree);
+}

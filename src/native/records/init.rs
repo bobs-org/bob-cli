@@ -141,7 +141,9 @@ fn yaml_plain_or_quoted(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::records::schema::{RecordField, RecordType};
+    use crate::native::records::schema::{
+        ChoiceRules, RecordField, RecordType,
+    };
 
     fn widget_type() -> RecordType {
         RecordType {
@@ -160,12 +162,14 @@ mod tests {
                         label: "🔖 To try".to_owned(),
                         parent: None,
                         description: None,
+                        rules: ChoiceRules::default(),
                     },
                     RecordChoice {
                         value: "done".to_owned(),
                         label: "✅ Done".to_owned(),
                         parent: None,
                         description: None,
+                        rules: ChoiceRules::default(),
                     },
                 ]),
                 required: true,
@@ -176,6 +180,7 @@ mod tests {
                 max: None,
                 description: None,
                 numbered: None,
+                always_sets: Vec::new(),
             }],
             legacy: Vec::new(),
         }
@@ -189,12 +194,14 @@ mod tests {
                 label: "🔖 To watch".to_owned(),
                 parent: None,
                 description: None,
+                rules: ChoiceRules::default(),
             },
             RecordChoice {
                 value: "watched".to_owned(),
                 label: "✅ Watched".to_owned(),
                 parent: None,
                 description: None,
+                rules: ChoiceRules::default(),
             },
         ]);
         assert_eq!(

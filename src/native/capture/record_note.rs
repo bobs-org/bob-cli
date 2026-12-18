@@ -1195,6 +1195,7 @@ fn note_file_property(
         source: property.source.map(|source| match source {
             RecordPropertySource::Typed => "typed",
             RecordPropertySource::Default => "default",
+            RecordPropertySource::Rule => "rule",
         }),
         before: None,
         before_display: None,
@@ -1209,7 +1210,10 @@ fn update_note_file_property(
         label: property.label.clone(),
         value: property.value.as_ref().map(record_value_json),
         display: property.display.clone(),
-        source: property.source.map(|_| "typed"),
+        source: property.source.map(|source| match source {
+            RecordPropertySource::Rule => "rule",
+            _ => "typed",
+        }),
         before: property.current.as_ref().map(record_value_json),
         before_display: property.current_display.clone(),
     }

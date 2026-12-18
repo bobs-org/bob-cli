@@ -15,6 +15,7 @@ pub(crate) mod plan;
 pub(crate) mod prose_gate;
 pub(crate) mod protocol;
 pub(crate) mod render;
+pub(crate) mod rules;
 pub(crate) mod schema;
 pub(crate) mod show;
 pub(crate) mod stem;
@@ -52,11 +53,13 @@ pub(crate) use render::{
     RenderedRecord,
 };
 #[allow(unused_imports)]
+pub(crate) use rules::RecordRuleOrigin;
+#[allow(unused_imports)]
 pub(crate) use schema::{
     choice_label_from_yaml, choice_parent_is_invalid_sentinel,
     effective_choice_parent, invalid_parent_kind, invalid_parent_sentinel,
-    record_value_json, FieldInputState, FieldKind, RecordChoice, RecordDate,
-    RecordDiagnostic, RecordDiagnosticCode, RecordField, RecordFieldInput,
-    RecordScalar, RecordType, RecordValue, RecordsConfig, ValidatedFieldInput,
-    IDENTITY_FIELD_NAMES, INVALID_PARENT_SENTINEL,
+    record_value_json, ChoiceRules, FieldInputState, FieldKind, RecordChoice,
+    RecordDate, RecordDiagnostic, RecordDiagnosticCode, RecordField,
+    RecordFieldInput, RecordScalar, RecordType, RecordValue, RecordsConfig,
+    ValidatedFieldInput, IDENTITY_FIELD_NAMES, INVALID_PARENT_SENTINEL,
 };

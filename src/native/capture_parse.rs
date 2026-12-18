@@ -3710,6 +3710,7 @@ fn parse_record_field(
         source: field.source.map(|source| match source {
             RecordPropertySource::Typed => "typed",
             RecordPropertySource::Default => "default",
+            RecordPropertySource::Rule => "rule",
         }),
         range: (ranges.len() == 1).then(|| ranges[0]),
         value_ranges: if ranges.len() > 1 { ranges } else { Vec::new() },

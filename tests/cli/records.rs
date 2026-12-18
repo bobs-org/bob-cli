@@ -5163,3 +5163,227 @@ fn records_tidy_leaves_signed_notes_untouched() {
         "signed bytes untouched"
     );
 }
+
+#[test]
+fn records_rules_new_show_and_check_end_to_end() {
+    let temp = TempDir::new("bob-cli-records-rules");
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    fs::create_dir_all(vault.join("items")).expect("create folder");
+    write_file(&config, "other: true\n");
+    write_file(
+        &vault.join("body.md"),
+        "---\ntype: [[area]]\n---\n\n# Body\n",
+    );
+    write_file(
+        &vault.join("items.md"),
+        concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[body]]\"\n",
+            "summary: Structured items.\n",
+            "record:\n",
+            "  noun: item\n",
+            "  label: Item\n",
+            "  fields:\n",
+            "    kind:\n",
+            "      always_sets: [role, rating]\n",
+            "      values:\n",
+            "        essay:\n",
+            "          label: Essay\n",
+            "          rules:\n",
+            "            set:\n",
+            "              role: anchor\n",
+            "              rating: 0\n",
+            "              flag: false\n",
+            "              partner: kelly\n",
+            "            require: [url]\n",
+            "        note:\n",
+            "          label: Note\n",
+            "          rules:\n",
+            "            set:\n",
+            "              role: bridge\n",
+            "              rating: 5\n",
+            "    role:\n",
+            "      default: bridge\n",
+            "      values: {anchor: Anchor, bridge: Bridge}\n",
+            "    rating: {values: number, min: 0}\n",
+            "    flag: {}\n",
+            "    partner: {values: link}\n",
+            "    url: {values: url}\n",
+            "---\n\n",
+            "# Items\n",
+        ),
+    );
+    let fixture = RecordsFixture {
+        _temp: temp,
+        vault,
+        config,
+    };
+
+    // `show <type>` surfaces `always_sets` and choice `rules` in JSON and human output.
+    let show_type_json = records_command(&fixture)
+        .args(["show", "item", "-f", "json"])
+        .output()
+        .expect("show type json");
+    assert_success(&show_type_json);
+    let type_payload = json(&show_type_json);
+    let kind_schema = &type_payload["fields"][0];
+    assert_eq!(
+        kind_schema["always_sets"],
+        serde_json::json!(["role", "rating"])
+    );
+    assert_eq!(
+        kind_schema["choices"][0]["rules"]["set"]["partner"],
+        "[[kelly]]"
+    );
+    assert_eq!(
+        kind_schema["choices"][0]["rules"]["require"],
+        serde_json::json!(["url"])
+    );
+    let show_type_human = records_command(&fixture)
+        .args(["show", "item"])
+        .output()
+        .expect("show type human");
+    assert_success(&show_type_human);
+    let show_type_text = stdout(&show_type_human);
+    assert!(
+        show_type_text.contains("always sets: role, rating"),
+        "{show_type_text}"
+    );
+    assert!(show_type_text.contains("require: url"), "{show_type_text}");
+
+    // `new` incomplete when rule-required `url` is omitted, while `set` filled `role` over its default.
+    let incomplete = records_command(&fixture)
+        .args([
+            "new",
+            "item",
+            "Missing Url",
+            "-s",
+            "kind=essay",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("incomplete new");
+    assert_eq!(incomplete.status.code(), Some(2));
+    let inc_payload = json(&incomplete);
+    assert_eq!(inc_payload["missing"], serde_json::json!(["url"]));
+
+    // Explicit contradicting `role=bridge` refuses with `record_rule_mismatch`.
+    let mismatch = records_command(&fixture)
+        .args([
+            "new",
+            "item",
+            "Bad Role",
+            "-s",
+            "kind=essay",
+            "-s",
+            "role=bridge",
+            "-s",
+            "url=https://example.com",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("mismatch new");
+    assert_eq!(mismatch.status.code(), Some(2));
+    let mismatch_payload = json(&mismatch);
+    assert_eq!(
+        mismatch_payload["invalid"][0]["code"],
+        "record_rule_mismatch"
+    );
+
+    // Explicit normalized link match (`partner=kelly`), zero number, and false text succeed.
+    let created = records_command(&fixture)
+        .args([
+            "new",
+            "item",
+            "Essay One",
+            "-s",
+            "kind=essay",
+            "-s",
+            "partner=kelly",
+            "-s",
+            "url=https://example.com",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("create valid item");
+    assert_success(&created);
+    let created_payload = json(&created);
+    assert_eq!(created_payload["status"], "written");
+    let role_prop = created_payload["properties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["key"] == "role")
+        .unwrap();
+    assert_eq!(role_prop["source"], "rule");
+    assert_eq!(role_prop["rule_by"]["field"], "kind");
+    let created_md =
+        fs::read_to_string(fixture.vault.join("items/essay_one.md")).unwrap();
+    assert!(created_md.contains("role: anchor"), "{created_md}");
+    assert!(created_md.contains("rating: 0"), "{created_md}");
+    assert!(
+        created_md.contains("flag: \"false\"")
+            || created_md.contains("flag: false"),
+        "{created_md}"
+    );
+    assert!(
+        created_md.contains("partner: \"[[kelly]]\""),
+        "{created_md}"
+    );
+
+    // `show <type> <record>` reports `locked` and `rule_by`.
+    let show_rec = records_command(&fixture)
+        .args(["show", "item", "essay_one", "-f", "json"])
+        .output()
+        .expect("show record json");
+    assert_success(&show_rec);
+    let rec_payload = json(&show_rec);
+    let props = rec_payload["record"]["properties"].as_array().unwrap();
+    let role_row = props.iter().find(|p| p["key"] == "role").unwrap();
+    assert_eq!(role_row["locked"], true);
+    assert_eq!(role_row["rule_by"]["choice"], "essay");
+    let url_row = props.iter().find(|p| p["key"] == "url").unwrap();
+    assert_eq!(url_row["required"], true);
+    assert_eq!(url_row["rule_by"]["choice"], "essay");
+
+    let show_rec_human = records_command(&fixture)
+        .args(["show", "item", "essay_one"])
+        .output()
+        .expect("show record human");
+    assert_success(&show_rec_human);
+    assert!(stdout(&show_rec_human).contains("[locked by kind=essay]"));
+
+    // Write drifted note on disk and verify `records check`.
+    write_file(
+        &fixture.vault.join("items/drifted.md"),
+        "---\nparent: \"[[items]]\"\ntype: \"[[item]]\"\ntitle: Drifted\nkind: essay\nrole: bridge\n---\n",
+    );
+    let checked = records_command(&fixture)
+        .args(["check", "item", "-f", "json"])
+        .output()
+        .expect("check item");
+    assert_eq!(checked.status.code(), Some(1));
+    let check_payload = json(&checked);
+    let findings = check_payload["types"][0]["findings"].as_array().unwrap();
+    assert!(
+        findings.iter().any(|f| {
+            f["file"] == "items/drifted.md"
+                && f["code"] == "record_rule_mismatch"
+                && f["field"] == "role"
+        }),
+        "{findings:?}"
+    );
+    assert!(
+        findings.iter().any(|f| {
+            f["file"] == "items/drifted.md"
+                && f["code"] == "record_rule_field_required"
+                && f["field"] == "url"
+        }),
+        "{findings:?}"
+    );
+}

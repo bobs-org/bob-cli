@@ -466,6 +466,7 @@ mod tests {
                         label: (*label).to_owned(),
                         parent: None,
                         description: None,
+                        rules: crate::native::records::ChoiceRules::default(),
                     })
                     .collect(),
             ),
@@ -477,6 +478,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -493,6 +495,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -509,6 +512,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -525,6 +529,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -1288,36 +1293,42 @@ mod tests {
                     label: "📦 Child".to_owned(),
                     parent: Some("branch".to_owned()),
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "root_two".to_owned(),
                     label: "🪝 Root Two".to_owned(),
                     parent: None,
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "leaf".to_owned(),
                     label: "🍃 Leaf".to_owned(),
                     parent: Some("child".to_owned()),
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "branch".to_owned(),
                     label: "🧱 Branch".to_owned(),
                     parent: None,
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "empty_child".to_owned(),
                     label: "🕳️ Empty child".to_owned(),
                     parent: Some("branch".to_owned()),
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "root_one".to_owned(),
                     label: "🔮 Root One".to_owned(),
                     parent: None,
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
             ]),
             required: false,
@@ -1328,6 +1339,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         };
         let FieldKind::Choices(choices) = &field.kind else {
             unreachable!();
@@ -1562,12 +1574,14 @@ mod tests {
                     label: "Child".to_owned(),
                     parent: Some("missing".to_owned()),
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "root".to_owned(),
                     label: "Root".to_owned(),
                     parent: None,
                     description: None,
+                    rules: crate::native::records::ChoiceRules::default(),
                 },
             ]),
             required: false,
@@ -1578,6 +1592,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         };
         let FieldKind::Choices(choices) = &invalid.kind else {
             unreachable!();

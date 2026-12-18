@@ -756,7 +756,7 @@ fn created_date(note: &IndexedRecord) -> Option<NaiveDate> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::records::schema::RecordChoice;
+    use crate::native::records::schema::{ChoiceRules, RecordChoice};
 
     fn choices(key: &str, values: &[(&str, &str)]) -> RecordField {
         RecordField {
@@ -770,6 +770,7 @@ mod tests {
                         label: (*label).to_owned(),
                         parent: None,
                         description: None,
+                        rules: ChoiceRules::default(),
                     })
                     .collect(),
             ),
@@ -781,6 +782,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -797,6 +799,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 

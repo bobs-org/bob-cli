@@ -1064,6 +1064,7 @@ mod tests {
                         label: (*label).to_owned(),
                         parent: None,
                         description: None,
+                        rules: crate::native::records::ChoiceRules::default(),
                     })
                     .collect(),
             ),
@@ -1075,6 +1076,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -1096,6 +1098,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 

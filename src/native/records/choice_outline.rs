@@ -409,7 +409,7 @@ impl ChoiceOutline {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::records::schema::RecordChoice;
+    use crate::native::records::schema::{ChoiceRules, RecordChoice};
 
     fn choice(value: &str, label: &str) -> RecordChoice {
         RecordChoice {
@@ -417,6 +417,7 @@ mod tests {
             label: label.to_owned(),
             parent: None,
             description: None,
+            rules: ChoiceRules::default(),
         }
     }
 
@@ -426,6 +427,7 @@ mod tests {
             label: label.to_owned(),
             parent: Some(parent.to_owned()),
             description: None,
+            rules: ChoiceRules::default(),
         }
     }
 
@@ -437,6 +439,7 @@ mod tests {
                 crate::native::records::schema::invalid_parent_sentinel(kind),
             ),
             description: None,
+            rules: ChoiceRules::default(),
         }
     }
 

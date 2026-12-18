@@ -56,6 +56,7 @@ pub(crate) struct RecordCreateRequest<'a> {
 pub(crate) enum RecordPropertySource {
     Typed,
     Default,
+    Rule,
 }
 
 /// State of one property in a planned record.
@@ -100,6 +101,7 @@ pub(crate) struct PlannedRecordProperty {
     pub(crate) value: Option<RecordValue>,
     pub(crate) display: Option<String>,
     pub(crate) source: Option<RecordPropertySource>,
+    pub(crate) rule_by: Option<super::rules::RecordRuleOrigin>,
     pub(crate) source_ranges: Option<Vec<Range<usize>>>,
 }
 
@@ -339,35 +341,125 @@ pub(crate) fn plan_fields(
     inputs: &[RecordFieldInput],
     today: chrono::NaiveDate,
 ) -> RecordFieldPlan {
-    let mut properties = Vec::with_capacity(record_type.fields.len());
-    let mut missing = Vec::new();
     let mut invalid = Vec::new();
-    let mut values = BTreeMap::new();
+    let mut rule_inputs = std::collections::HashMap::new();
 
     for field in &record_type.fields {
         let ranges = source_ranges_for(inputs, &field.key);
-        let property =
-            match combine_field_inputs(field, inputs, &record_type.id) {
-                Ok(state) => build_property(
-                    field,
-                    state,
-                    today,
-                    &record_type.id,
-                    ranges.clone(),
-                    &mut missing,
-                    &mut invalid,
-                ),
-                Err(mut diagnostic) => {
-                    diagnostic.source_ranges = ranges.clone();
-                    invalid.push(diagnostic);
-                    empty_property(field, RecordPropertyState::Invalid, ranges)
+        let parsed = match combine_field_inputs(field, inputs, &record_type.id)
+        {
+            Ok(state) => match validate_field_input(field, &state, today) {
+                Ok(ValidatedFieldInput::Absent) => {
+                    super::rules::RuleFieldInput::Absent
                 }
-            };
-        if let Some(value) = &property.value {
-            values.insert(field.key.clone(), value.clone());
-        }
-        properties.push(property);
+                Ok(ValidatedFieldInput::Empty) => {
+                    super::rules::RuleFieldInput::SuppliedEmpty { ranges }
+                }
+                Ok(ValidatedFieldInput::Value(validated)) => {
+                    match resolve_value_dates(&validated, today) {
+                        Ok(resolved) => super::rules::RuleFieldInput::Valid {
+                            value: resolved,
+                            ranges,
+                        },
+                        Err(message) => {
+                            let mut diagnostic = RecordDiagnostic::value(
+                                field,
+                                RecordDiagnosticCode::InvalidDate,
+                                message,
+                            );
+                            diagnostic.record_type =
+                                Some(record_type.id.clone());
+                            diagnostic.source_ranges = ranges;
+                            invalid.push(diagnostic);
+                            super::rules::RuleFieldInput::Invalid
+                        }
+                    }
+                }
+                Err(mut diagnostic) => {
+                    diagnostic.record_type = Some(record_type.id.clone());
+                    diagnostic.source_ranges = ranges;
+                    invalid.push(diagnostic);
+                    super::rules::RuleFieldInput::Invalid
+                }
+            },
+            Err(mut diagnostic) => {
+                diagnostic.source_ranges = ranges;
+                invalid.push(diagnostic);
+                super::rules::RuleFieldInput::Invalid
+            }
+        };
+        rule_inputs.insert(field.key.clone(), parsed);
     }
+
+    let eval =
+        super::rules::evaluate_create_rules(record_type, &rule_inputs, today);
+    let mut properties = Vec::with_capacity(record_type.fields.len());
+    for field in &record_type.fields {
+        let source_ranges = source_ranges_for(inputs, &field.key);
+        let rule_by = eval.rule_by.get(&field.key).cloned();
+        let (required, state, value, display, source) =
+            if eval.invalid_keys.contains(&field.key) {
+                (
+                    eval.required_fields.contains(&field.key),
+                    RecordPropertyState::Invalid,
+                    None,
+                    None,
+                    None,
+                )
+            } else if let Some(value) = eval.values.get(&field.key) {
+                let source = eval.sources.get(&field.key).copied();
+                let state = match source {
+                    Some(RecordPropertySource::Default) => {
+                        RecordPropertyState::Default
+                    }
+                    Some(
+                        RecordPropertySource::Typed
+                        | RecordPropertySource::Rule,
+                    ) => RecordPropertyState::Set,
+                    None => RecordPropertyState::None,
+                };
+                (
+                    eval.required_fields.contains(&field.key),
+                    state,
+                    Some(value.clone()),
+                    Some(display_value(field, value, today)),
+                    source,
+                )
+            } else if eval.missing.contains(&field.key) {
+                (
+                    true,
+                    RecordPropertyState::Missing,
+                    None,
+                    None,
+                    eval.sources.get(&field.key).copied(),
+                )
+            } else {
+                (
+                    eval.required_fields.contains(&field.key),
+                    RecordPropertyState::None,
+                    None,
+                    None,
+                    None,
+                )
+            };
+        properties.push(PlannedRecordProperty {
+            key: field.key.clone(),
+            label: field.label.clone(),
+            kind: field.kind.clone(),
+            required,
+            list: field.list,
+            state,
+            value,
+            display,
+            source,
+            rule_by,
+            source_ranges,
+        });
+    }
+
+    invalid.extend(eval.invalid);
+    let values = eval.values;
+    let missing = eval.missing;
 
     let mut unknown_seen = HashSet::new();
     for input in inputs {
@@ -414,7 +506,7 @@ pub(crate) fn plan_fields(
     }
 }
 
-fn combine_field_inputs(
+pub(super) fn combine_field_inputs(
     field: &RecordField,
     inputs: &[RecordFieldInput],
     record_type: &str,
@@ -473,126 +565,6 @@ fn combine_field_inputs(
     } else {
         Ok(FieldInputState::Absent)
     }
-}
-
-fn build_property(
-    field: &RecordField,
-    input: FieldInputState,
-    today: chrono::NaiveDate,
-    record_type: &str,
-    source_ranges: Option<Vec<Range<usize>>>,
-    missing: &mut Vec<String>,
-    invalid: &mut Vec<RecordDiagnostic>,
-) -> PlannedRecordProperty {
-    let mut state = RecordPropertyState::None;
-    let mut value = None;
-    let mut source = None;
-
-    match validate_field_input(field, &input, today) {
-        Ok(ValidatedFieldInput::Absent) => {
-            if let Some(default) = &field.default {
-                if is_empty_list(default) {
-                    if field.required {
-                        missing.push(field.key.clone());
-                        state = RecordPropertyState::Missing;
-                    }
-                } else {
-                    match resolve_value_dates(default, today) {
-                        Ok(resolved) => {
-                            value = Some(resolved);
-                            source = Some(RecordPropertySource::Default);
-                            state = RecordPropertyState::Default;
-                        }
-                        Err(message) => {
-                            let mut diagnostic = RecordDiagnostic::value(
-                                field,
-                                RecordDiagnosticCode::InvalidDate,
-                                message,
-                            );
-                            diagnostic.record_type =
-                                Some(record_type.to_owned());
-                            invalid.push(diagnostic);
-                            state = RecordPropertyState::Invalid;
-                        }
-                    }
-                }
-            } else if field.required {
-                missing.push(field.key.clone());
-                state = RecordPropertyState::Missing;
-            }
-        }
-        Ok(ValidatedFieldInput::Empty) => {
-            if field.required {
-                missing.push(field.key.clone());
-                state = RecordPropertyState::Missing;
-            }
-        }
-        Ok(ValidatedFieldInput::Value(validated)) => {
-            match resolve_value_dates(&validated, today) {
-                Ok(resolved) => {
-                    value = Some(resolved);
-                    source = Some(RecordPropertySource::Typed);
-                    state = RecordPropertyState::Set;
-                }
-                Err(message) => {
-                    let mut diagnostic = RecordDiagnostic::value(
-                        field,
-                        RecordDiagnosticCode::InvalidDate,
-                        message,
-                    );
-                    diagnostic.record_type = Some(record_type.to_owned());
-                    diagnostic.source_ranges = source_ranges.clone();
-                    invalid.push(diagnostic);
-                    state = RecordPropertyState::Invalid;
-                }
-            }
-        }
-        Err(mut diagnostic) => {
-            diagnostic.record_type = Some(record_type.to_owned());
-            diagnostic.source_ranges = source_ranges.clone();
-            invalid.push(diagnostic);
-            state = RecordPropertyState::Invalid;
-        }
-    }
-
-    let display = value
-        .as_ref()
-        .map(|value| display_value(field, value, today));
-    PlannedRecordProperty {
-        key: field.key.clone(),
-        label: field.label.clone(),
-        kind: field.kind.clone(),
-        required: field.required,
-        list: field.list,
-        state,
-        value,
-        display,
-        source,
-        source_ranges,
-    }
-}
-
-fn empty_property(
-    field: &RecordField,
-    state: RecordPropertyState,
-    source_ranges: Option<Vec<Range<usize>>>,
-) -> PlannedRecordProperty {
-    PlannedRecordProperty {
-        key: field.key.clone(),
-        label: field.label.clone(),
-        kind: field.kind.clone(),
-        required: field.required,
-        list: field.list,
-        state,
-        value: None,
-        display: None,
-        source: None,
-        source_ranges,
-    }
-}
-
-fn is_empty_list(value: &RecordValue) -> bool {
-    matches!(value, RecordValue::List(values) if values.is_empty())
 }
 
 fn resolve_value_dates(
@@ -1080,6 +1052,8 @@ pub(crate) struct PlannedUpdateProperty {
     pub(crate) current: Option<RecordValue>,
     pub(crate) current_display: Option<String>,
     pub(crate) source: Option<RecordPropertySource>,
+    pub(crate) rule_by: Option<super::rules::RecordRuleOrigin>,
+    pub(crate) locked: bool,
     pub(crate) source_ranges: Option<Vec<Range<usize>>>,
 }
 
@@ -1237,6 +1211,64 @@ pub(crate) fn plan_update(
     let currents: BTreeMap<String, Option<RecordValue>> =
         snapshot_currents(record_type, &snapshot.mapping, today);
 
+    let mut rule_inputs = std::collections::HashMap::new();
+    for field in &record_type.fields {
+        let ranges = source_ranges_for(request.fields, &field.key);
+        let parsed = if invalid_keys.iter().any(|key| key == &field.key) {
+            super::rules::RuleFieldInput::Invalid
+        } else if let Some(value) = effective.get(&field.key) {
+            super::rules::RuleFieldInput::Valid {
+                value: value.clone(),
+                ranges,
+            }
+        } else if removed.iter().any(|key| key == &field.key)
+            || missing_keys.iter().any(|key| key == &field.key)
+        {
+            super::rules::RuleFieldInput::SuppliedEmpty { ranges }
+        } else {
+            super::rules::RuleFieldInput::Absent
+        };
+        rule_inputs.insert(field.key.clone(), parsed);
+    }
+
+    let rule_eval = super::rules::evaluate_update_rules(
+        record_type,
+        &currents,
+        &rule_inputs,
+        today,
+    );
+    for (key, value) in &rule_eval.cascaded {
+        effective.insert(key.clone(), value.clone());
+    }
+    for key in &rule_eval.missing_targets {
+        removed.retain(|item| item != key);
+        if !missing.iter().any(|item| item == key) {
+            missing.push(key.clone());
+        }
+        if !missing_keys.iter().any(|item| item == key) {
+            missing_keys.push(key.clone());
+        }
+    }
+    for diagnostic in &rule_eval.invalid {
+        if let Some(field) = &diagnostic.field {
+            effective.remove(field);
+            removed.retain(|item| item != field);
+            missing.retain(|item| item != field);
+            missing_keys.retain(|item| item != field);
+            if !invalid_keys.iter().any(|item| item == field) {
+                invalid_keys.push(field.clone());
+            }
+        }
+        invalid.push(diagnostic.clone());
+    }
+    missing.sort_by_key(|key| {
+        record_type
+            .fields
+            .iter()
+            .position(|field| &field.key == key)
+            .unwrap_or(usize::MAX)
+    });
+
     // An untouched pre-filled edit must change no bytes: drop supplied
     // valued edits whose resolved value equals the snapshot's resolved
     // current value, and drop removals of already-absent keys. This keeps
@@ -1271,6 +1303,13 @@ pub(crate) fn plan_update(
         .filter(|input| !no_op_keys.iter().any(|key| key == &input.key))
         .cloned()
         .collect();
+    let mut applied_fields = filtered_fields.clone();
+    for (key, value) in &rule_eval.cascaded {
+        if !no_op_keys.iter().any(|name| name == key) {
+            applied_fields
+                .push(super::rules::record_value_to_input(key, value));
+        }
+    }
 
     let properties = update_properties(
         record_type,
@@ -1280,6 +1319,7 @@ pub(crate) fn plan_update(
         &removed,
         &missing_keys,
         &invalid_keys,
+        &rule_eval,
         today,
     );
 
@@ -1296,7 +1336,7 @@ pub(crate) fn plan_update(
             properties,
             missing,
             invalid,
-            warnings: Vec::new(),
+            warnings: rule_eval.warnings,
             left_siblings: false,
         });
     }
@@ -1306,7 +1346,7 @@ pub(crate) fn plan_update(
     let applied = apply_record_update(&RecordUpdateRequest {
         record_type,
         original: request.original,
-        fields: &filtered_fields,
+        fields: &applied_fields,
         notes: request.notes,
         note_stamp: record_type.dated_notes.then_some(
             crate::native::note_stamp::NoteStamp {
@@ -1320,6 +1360,8 @@ pub(crate) fn plan_update(
         super::super::highlights_ref::split_frontmatter(&applied.markdown)
             .map(|(_, body)| body)
             .unwrap_or_default();
+    let mut warnings = rule_eval.warnings;
+    warnings.extend(applied.warnings);
 
     Ok(RecordUpdatePlan {
         record_type: record_type.id.clone(),
@@ -1333,7 +1375,7 @@ pub(crate) fn plan_update(
         properties,
         missing,
         invalid,
-        warnings: applied.warnings,
+        warnings,
         left_siblings: false,
     })
 }
@@ -1525,6 +1567,7 @@ fn update_properties(
     removed: &[String],
     missing_keys: &[String],
     invalid_keys: &[String],
+    rule_eval: &super::rules::UpdateRuleEval,
     today: NaiveDate,
 ) -> Vec<PlannedUpdateProperty> {
     record_type
@@ -1536,19 +1579,27 @@ fn update_properties(
             let current_display = current
                 .as_ref()
                 .map(|value| display_value(field, value, today));
+            let rule_by = rule_eval.rule_by.get(&field.key).cloned();
+            let locked = rule_eval.locked_fields.contains(&field.key);
+            let required = rule_eval.required_fields.contains(&field.key);
             if missing_keys.iter().any(|key| key == &field.key) {
+                let source = (!field.required
+                    || rule_eval.cleared_missing.contains(&field.key))
+                .then_some(RecordPropertySource::Rule);
                 return PlannedUpdateProperty {
                     key: field.key.clone(),
                     label: field.label.clone(),
                     kind: field.kind.clone(),
-                    required: field.required,
+                    required: true,
                     list: field.list,
                     state: RecordPropertyState::Missing,
                     value: None,
                     display: None,
                     current,
                     current_display,
-                    source: None,
+                    source,
+                    rule_by,
+                    locked,
                     source_ranges,
                 };
             }
@@ -1557,7 +1608,7 @@ fn update_properties(
                     key: field.key.clone(),
                     label: field.label.clone(),
                     kind: field.kind.clone(),
-                    required: field.required,
+                    required,
                     list: field.list,
                     state: RecordPropertyState::Invalid,
                     value: None,
@@ -1565,6 +1616,8 @@ fn update_properties(
                     current,
                     current_display,
                     source: None,
+                    rule_by,
+                    locked,
                     source_ranges,
                 };
             }
@@ -1573,7 +1626,7 @@ fn update_properties(
                     key: field.key.clone(),
                     label: field.label.clone(),
                     kind: field.kind.clone(),
-                    required: field.required,
+                    required,
                     list: field.list,
                     state: RecordPropertyState::None,
                     value: None,
@@ -1581,23 +1634,32 @@ fn update_properties(
                     current,
                     current_display,
                     source: None,
+                    rule_by,
+                    locked,
                     source_ranges,
                 };
             }
             if let Some(value) = effective.get(&field.key) {
                 let display = Some(display_value(field, value, today));
+                let source = if rule_eval.cascaded.contains_key(&field.key) {
+                    RecordPropertySource::Rule
+                } else {
+                    RecordPropertySource::Typed
+                };
                 return PlannedUpdateProperty {
                     key: field.key.clone(),
                     label: field.label.clone(),
                     kind: field.kind.clone(),
-                    required: field.required,
+                    required,
                     list: field.list,
                     state: RecordPropertyState::Set,
                     value: Some(value.clone()),
                     display,
                     current,
                     current_display,
-                    source: Some(RecordPropertySource::Typed),
+                    source: Some(source),
+                    rule_by,
+                    locked,
                     source_ranges,
                 };
             }
@@ -1607,13 +1669,14 @@ fn update_properties(
                     Some(value.clone()),
                     Some(display_value(field, value, today)),
                 ),
+                None if required => (RecordPropertyState::Missing, None, None),
                 None => (RecordPropertyState::None, None, None),
             };
             PlannedUpdateProperty {
                 key: field.key.clone(),
                 label: field.label.clone(),
                 kind: field.kind.clone(),
-                required: field.required,
+                required,
                 list: field.list,
                 state,
                 value,
@@ -1621,6 +1684,8 @@ fn update_properties(
                 current,
                 current_display,
                 source: None,
+                rule_by,
+                locked,
                 source_ranges,
             }
         })
@@ -3078,6 +3143,201 @@ records:
             .expect("category property");
         assert_eq!(category.current_display.as_deref(), Some("python"));
         assert_eq!(category.display.as_deref(), Some("rust"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn rules_plan_create_cascade_lock_drift_and_optional_clear() {
+        let yaml = r#"
+records:
+  reading:
+    dir: readings
+    label: Reading
+    dated_notes: true
+    fields:
+      section: {default: general}
+      tier: {}
+      kind:
+        values:
+          seed:
+            label: Seed
+            rules:
+              set: {section: seeds}
+          essay:
+            label: Essay
+            rules:
+              set: {section: essays, mode: deep}
+          note:
+            label: Note
+      mode:
+        values:
+          light: Light
+          deep:
+            label: Deep
+            rules:
+              set: {tier: long}
+              require: [url]
+      url: {values: url}
+      note_tag: {}
+"#;
+        let cfg = parse_records_config(yaml, Path::new("/c.yml")).unwrap();
+        let root = temp_dir("rules");
+        fs::create_dir_all(root.join("readings")).unwrap();
+        let mut catalog = RecordCatalog::new(&root);
+        let now = NaiveDate::from_ymd_opt(2026, 11, 8)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap();
+
+        // Create with `kind=essay`: cascades through `mode=deep -> tier=long`,
+        // overrides `section`'s `default: general`, and requires missing `url`.
+        let incomplete = plan_create(
+            RecordCreateRequest {
+                config: &cfg,
+                record_type: "reading",
+                title: "First",
+                explicit_stem: None,
+                fields: &[input(
+                    "kind",
+                    FieldInputState::SuppliedValues(vec!["essay".to_owned()]),
+                )],
+                notes: &[],
+                now,
+                timezone: Some(chrono_tz::America::New_York),
+                vault_root: &root,
+                reserved_paths: &[],
+                agent: None,
+            },
+            &mut catalog,
+        )
+        .unwrap();
+        assert_eq!(incomplete.missing, vec!["url".to_owned()]);
+        assert!(incomplete.markdown.is_none());
+        let sec = incomplete
+            .properties
+            .iter()
+            .find(|p| p.key == "section")
+            .unwrap();
+        assert_eq!(sec.source, Some(RecordPropertySource::Rule));
+        assert_eq!(sec.display.as_deref(), Some("essays"));
+
+        // Supplying `url` creates note with cascaded fields rendered cleanly.
+        let created = plan_create(
+            RecordCreateRequest {
+                config: &cfg,
+                record_type: "reading",
+                title: "First",
+                explicit_stem: None,
+                fields: &[
+                    input(
+                        "kind",
+                        FieldInputState::SuppliedValues(vec![
+                            "essay".to_owned()
+                        ]),
+                    ),
+                    input(
+                        "url",
+                        FieldInputState::SuppliedValues(vec![
+                            "https://example.com".to_owned(),
+                        ]),
+                    ),
+                ],
+                notes: &[],
+                now,
+                timezone: Some(chrono_tz::America::New_York),
+                vault_root: &root,
+                reserved_paths: &[],
+                agent: None,
+            },
+            &mut catalog,
+        )
+        .unwrap();
+        assert!(created.missing.is_empty() && created.invalid.is_empty());
+        let md = created.markdown.clone().unwrap();
+        fs::write(root.join("readings/first.md"), &md).unwrap();
+
+        let mut catalog = RecordCatalog::new(&root);
+        let target =
+            resolve_update_target(&cfg, &mut catalog, "reading", "first")
+                .unwrap();
+
+        // Direct edit or clear of locked `section` without changing `kind` refuses RuleLocked.
+        let locked_edit = plan_update(PlanUpdateRequest {
+            target: &target,
+            original: &md,
+            fields: &[input(
+                "section",
+                FieldInputState::SuppliedValues(vec!["other".to_owned()]),
+            )],
+            notes: &[],
+            now,
+            agent: None,
+        })
+        .unwrap();
+        assert_eq!(locked_edit.invalid.len(), 1);
+        assert_eq!(
+            locked_edit.invalid[0].code,
+            RecordDiagnosticCode::RuleLocked
+        );
+
+        // Switching `kind` from `essay` -> `seed` auto-cascades `section` -> `seeds`,
+        // leaving `mode` & `tier` untouched cleanly.
+        let switched = plan_update(PlanUpdateRequest {
+            target: &target,
+            original: &md,
+            fields: &[input(
+                "kind",
+                FieldInputState::SuppliedValues(vec!["seed".to_owned()]),
+            )],
+            notes: &[],
+            now,
+            agent: None,
+        })
+        .unwrap();
+        assert!(switched.invalid.is_empty() && switched.missing.is_empty());
+        assert_eq!(
+            switched.changed,
+            vec!["section".to_owned(), "kind".to_owned()]
+        );
+        let switched_md = switched.markdown.unwrap();
+        assert!(switched_md.contains(r#"section: "seeds""#));
+        assert!(switched_md.contains("mode: deep"));
+
+        // Clearing optional source `kind=` leaves persisted targets untouched.
+        let cleared_opt = plan_update(PlanUpdateRequest {
+            target: &target,
+            original: &md,
+            fields: &[input("kind", FieldInputState::SuppliedEmpty)],
+            notes: &[],
+            now,
+            agent: None,
+        })
+        .unwrap();
+        assert!(cleared_opt.invalid.is_empty());
+        assert_eq!(cleared_opt.changed, vec!["kind".to_owned()]);
+        assert!(cleared_opt
+            .markdown
+            .unwrap()
+            .contains(r#"section: "essays""#));
+
+        // Pre-existing drifted note: unrelated note-only update succeeds with warning,
+        // without rewriting the drifted field.
+        let drifted = "---\nparent: \"[[readings]]\"\ntype: \"[[reading]]\"\ntitle: Drifted\nkind: essay\nsection: wrong\nmode: deep\n---\n\n# Drifted\n";
+        let note_only = plan_update(PlanUpdateRequest {
+            target: &target,
+            original: drifted,
+            fields: &[],
+            notes: &[RecordNoteInput::bullet("Still works")],
+            now,
+            agent: None,
+        })
+        .unwrap();
+        assert!(note_only.invalid.is_empty() && note_only.missing.is_empty());
+        let note_only_md = note_only.markdown.unwrap();
+        assert!(note_only_md.contains("section: wrong"));
+        assert!(note_only_md.contains("Still works"));
+        assert!(!note_only.warnings.is_empty());
+
         fs::remove_dir_all(root).unwrap();
     }
 }

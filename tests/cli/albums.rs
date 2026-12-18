@@ -1802,3 +1802,83 @@ fn collect_files(
         }
     }
 }
+
+#[test]
+fn albums_check_reports_rule_errors_and_require_already_required_warning() {
+    let (_temp, vault) = vault_fixture("albums-rules-check");
+    write_note(&vault, "body.md", area_note());
+    write_note(
+        &vault,
+        "valid_sibling.md",
+        &album(
+            "body",
+            "Sibling",
+            "Valid sibling album.",
+            "dish",
+            "",
+            "    kind:\n      description: Kind.\n      always_sets: [role]\n      values:\n        a:\n          label: A\n          description: A choice.\n          rules:\n            set: {role: anchor}\n    role:\n      description: Role.\n      values:\n        anchor: {label: Anchor, description: Anchor role.}\n",
+        ),
+    );
+    write_note(
+        &vault,
+        "warned.md",
+        &album(
+            "body",
+            "Warned",
+            "Has require on required field.",
+            "note_item",
+            "",
+            "    kind:\n      description: Kind.\n      values:\n        a:\n          label: A\n          description: A.\n          rules:\n            require: [url]\n    url:\n      description: Link URL.\n      required: true\n      values: url\n",
+        ),
+    );
+    write_note(
+        &vault,
+        "broken.md",
+        &album(
+            "body",
+            "Broken",
+            "Has invalid rule date.",
+            "bad_item",
+            "",
+            "    kind:\n      description: Kind.\n      values:\n        a:\n          label: A\n          description: A.\n          rules:\n            set: {when: today}\n    when:\n      description: Date.\n      values: date\n",
+        ),
+    );
+
+    let output = albums_command(&vault)
+        .args(["check", "-f", "json"])
+        .output()
+        .expect("run albums check");
+    assert_eq!(output.status.code(), Some(1), "{}", format_output(&output));
+    let payload = json(&output);
+
+    let valid = album_by_stem(&payload, "valid_sibling");
+    assert!(valid["schema_fingerprint"].is_string(), "{valid}");
+    assert!(
+        valid["issues"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|issue| issue["severity"] != "error"),
+        "{valid}"
+    );
+    let warned = album_by_stem(&payload, "warned");
+    assert!(warned["schema_fingerprint"].is_string(), "{warned}");
+    let warned_issues = warned["issues"].as_array().expect("warned issues");
+    assert!(
+        warned_issues.iter().any(|issue| {
+            issue["severity"] == "warning"
+                && issue["code"] == "album_rule_require_already_required"
+        }),
+        "expected album_rule_require_already_required in {warned_issues:?}"
+    );
+    let broken = album_by_stem(&payload, "broken");
+    assert_eq!(broken["schema_fingerprint"], Value::Null, "{broken}");
+    let broken_issues = broken["issues"].as_array().expect("broken issues");
+    assert!(
+        broken_issues.iter().any(|issue| {
+            issue["severity"] == "error"
+                && issue["code"] == "album_rule_value_invalid"
+        }),
+        "expected album_rule_value_invalid in {broken_issues:?}"
+    );
+}

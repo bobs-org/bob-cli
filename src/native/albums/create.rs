@@ -796,7 +796,7 @@ pub(crate) fn plan_create(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native::records::schema::RecordChoice;
+    use crate::native::records::schema::{ChoiceRules, RecordChoice};
 
     #[test]
     fn album_schema_emitter_uses_indented_yaml_sequences() {
@@ -809,12 +809,14 @@ mod tests {
                     label: "To try".to_owned(),
                     parent: None,
                     description: None,
+                    rules: ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
                     parent: None,
                     description: None,
+                    rules: ChoiceRules::default(),
                 },
             ]),
             required: true,
@@ -825,6 +827,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }];
         let legacy = ["lid".to_owned(), "source_*".to_owned()];
         let rendered = render_album_record_schema(

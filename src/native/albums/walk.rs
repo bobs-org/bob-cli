@@ -969,6 +969,7 @@ mod tests {
                     .and_then(Value::as_str)
                     .map(str::to_owned),
                 description: None,
+                rules: crate::native::records::ChoiceRules::default(),
             })
             .collect();
         RecordField {
@@ -983,6 +984,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 
@@ -1112,6 +1114,7 @@ mod tests {
                         value: format!("c{index}"),
                         label: format!("C{index}"),
                         description: None,
+                        rules: crate::native::records::ChoiceRules::default(),
                     })
                     .collect(),
             ),
@@ -1123,6 +1126,7 @@ mod tests {
             max: None,
             description: None,
             numbered: None,
+            always_sets: Vec::new(),
         }
     }
 

@@ -484,7 +484,8 @@ fn record_properties(
     planned: Option<&[super::plan::PlannedUpdateProperty]>,
     today: chrono::NaiveDate,
 ) -> Vec<Value> {
-    record_type
+    let mut stored_values = BTreeMap::new();
+    let parsed: Vec<_> = record_type
         .fields
         .iter()
         .map(|field| {
@@ -494,67 +495,85 @@ fn record_properties(
             let raw =
                 raw_yaml.map(yaml_to_canonical_json).unwrap_or(Value::Null);
             let state_input = yaml_field_state(raw_yaml);
+            let validated = match &state_input {
+                FieldInputState::SuppliedValues(_)
+                | FieldInputState::SuppliedLiteralValues(_) => {
+                    let result =
+                        validate_field_input(field, &state_input, today);
+                    if let Ok(ValidatedFieldInput::Value(val)) = &result {
+                        stored_values.insert(field.key.clone(), val.clone());
+                    }
+                    Some(result)
+                }
+                FieldInputState::Absent | FieldInputState::SuppliedEmpty => {
+                    None
+                }
+            };
+            (field, line, raw, validated)
+        })
+        .collect();
+
+    let rule_info =
+        super::rules::inspect_stored_rules(record_type, &stored_values);
+
+    parsed
+        .into_iter()
+        .map(|(field, line, raw, validated)| {
             let planned_row = planned
                 .and_then(|rows| rows.iter().find(|row| row.key == field.key));
-            let (state, value, display) = match &state_input {
-                FieldInputState::Absent | FieldInputState::SuppliedEmpty => {
-                    if field.required {
+            let required = rule_info.required_fields.contains(&field.key);
+            let locked = rule_info.locked_fields.contains(&field.key);
+            let rule_by = rule_info.rule_by.get(&field.key);
+
+            let (state, value, display) = match validated {
+                None
+                | Some(Ok(
+                    ValidatedFieldInput::Empty | ValidatedFieldInput::Absent,
+                )) => {
+                    if required {
                         (RecordPropertyState::Missing, Value::Null, None)
                     } else {
                         (RecordPropertyState::None, Value::Null, None)
                     }
                 }
-                FieldInputState::SuppliedValues(_)
-                | FieldInputState::SuppliedLiteralValues(_) => {
-                    match validate_field_input(field, &state_input, today) {
-                        Ok(ValidatedFieldInput::Value(validated)) => {
-                            let display = planned_row
-                                .and_then(|row| {
-                                    row.current_display
-                                        .clone()
-                                        .or(row.display.clone())
-                                })
-                                .unwrap_or_else(|| {
-                                    display_value(field, &validated, today)
-                                });
-                            (
-                                RecordPropertyState::Set,
-                                record_value_json(&validated),
-                                Some(display),
-                            )
-                        }
-                        Ok(
-                            ValidatedFieldInput::Empty
-                            | ValidatedFieldInput::Absent,
-                        ) => {
-                            if field.required {
-                                (
-                                    RecordPropertyState::Missing,
-                                    Value::Null,
-                                    None,
-                                )
-                            } else {
-                                (RecordPropertyState::None, Value::Null, None)
-                            }
-                        }
-                        Err(_) => {
-                            (RecordPropertyState::Invalid, Value::Null, None)
-                        }
-                    }
+                Some(Ok(ValidatedFieldInput::Value(val))) => {
+                    let display = planned_row
+                        .and_then(|row| {
+                            row.current_display.clone().or(row.display.clone())
+                        })
+                        .unwrap_or_else(|| display_value(field, &val, today));
+                    (
+                        RecordPropertyState::Set,
+                        record_value_json(&val),
+                        Some(display),
+                    )
+                }
+                Some(Err(_)) => {
+                    (RecordPropertyState::Invalid, Value::Null, None)
                 }
             };
-            json!({
-                "key": field.key,
-                "label": field.label,
-                "kind": field.kind.kind_name(),
-                "required": field.required,
-                "list": field.list,
-                "state": state.as_str(),
-                "value": value,
-                "display": display,
-                "raw": raw,
-                "line": line,
-            })
+            let mut row = serde_json::Map::from_iter([
+                ("key".to_owned(), json!(field.key)),
+                ("label".to_owned(), json!(field.label)),
+                ("kind".to_owned(), json!(field.kind.kind_name())),
+                ("required".to_owned(), json!(required)),
+                ("list".to_owned(), json!(field.list)),
+                ("state".to_owned(), json!(state.as_str())),
+                ("value".to_owned(), value),
+                ("display".to_owned(), json!(display)),
+                ("raw".to_owned(), raw),
+                ("line".to_owned(), json!(line)),
+            ]);
+            if locked {
+                row.insert("locked".to_owned(), json!(true));
+            }
+            if let Some(origin) = rule_by {
+                row.insert(
+                    "rule_by".to_owned(),
+                    super::cli::rule_origin_json(origin),
+                );
+            }
+            Value::Object(row)
         })
         .collect()
 }
@@ -987,7 +1006,7 @@ fn print_record(payload: &Value, kind: &ResolvedRecordKind, json_output: bool) {
             label.to_owned()
         };
         let state = row["state"].as_str().unwrap_or("none");
-        let value = match state {
+        let mut value = match state {
             "missing" => styler.yellow("missing"),
             "invalid" => {
                 let raw = row["raw"]
@@ -998,6 +1017,27 @@ fn print_record(payload: &Value, kind: &ResolvedRecordKind, json_output: bool) {
             "none" => styler.dim("—"),
             _ => row["display"].as_str().unwrap_or("").to_owned(),
         };
+        if let Some(origin) = row.get("rule_by").and_then(Value::as_object) {
+            let origin_field =
+                origin.get("field").and_then(Value::as_str).unwrap_or("");
+            let origin_choice =
+                origin.get("choice").and_then(Value::as_str).unwrap_or("");
+            if state == "missing" {
+                value.push_str(&format!(
+                    "  {}",
+                    styler.dim(&format!(
+                        "(required by {origin_field}={origin_choice})"
+                    ))
+                ));
+            } else if row["locked"].as_bool() == Some(true) {
+                value.push_str(&format!(
+                    "  {}",
+                    styler.dim(&format!(
+                        "[locked by {origin_field}={origin_choice}]"
+                    ))
+                ));
+            }
+        }
         println!("  {}  {value}", pad_right(&named, label_width));
     }
     let findings = record["findings"].as_array().cloned().unwrap_or_default();
@@ -1081,5 +1121,56 @@ mod tests {
             record_outside_folder(vault, "eat", "stray"),
             Some(PathBuf::from("stray.md"))
         );
+    }
+
+    #[test]
+    fn show_properties_expose_rule_provenance_lock_and_required_state() {
+        let yaml = r#"
+records:
+  reading:
+    dir: readings
+    label: Reading
+    fields:
+      kind:
+        values:
+          essay:
+            label: Essay
+            rules:
+              set: {section: essays}
+              require: [url]
+      section: {}
+      url: {values: url}
+"#;
+        let parsed = super::super::schema::parse_records_config(
+            yaml,
+            Path::new("/config.yml"),
+        )
+        .unwrap();
+        let rt = parsed.record_type("reading").unwrap();
+        let md = "---\nkind: essay\nsection: essays\n---\n";
+        let mapping = parse_frontmatter_mapping(md);
+        let rows = record_properties(
+            rt,
+            mapping.as_ref(),
+            &BTreeMap::new(),
+            None,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 8).unwrap(),
+        );
+        let row = |key: &str| {
+            rows.iter()
+                .find(|entry| entry["key"] == key)
+                .unwrap()
+                .clone()
+        };
+        let section = row("section");
+        assert_eq!(section["state"], "set");
+        assert_eq!(section["locked"], true);
+        assert_eq!(section["rule_by"]["field"], "kind");
+        assert_eq!(section["rule_by"]["choice"], "essay");
+        let url = row("url");
+        assert_eq!(url["required"], true);
+        assert_eq!(url["state"], "missing");
+        assert_eq!(url["rule_by"]["field"], "kind");
+        assert!(url.get("locked").is_none());
     }
 }

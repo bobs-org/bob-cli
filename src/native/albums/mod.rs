@@ -358,6 +358,7 @@ pub(crate) fn parse_album_declaration(
             plural: None,
             record_type: None,
             diagnostic: Some(diagnostic),
+            warnings: Vec::new(),
         }
     } else {
         parse_album_record_schema(
@@ -438,6 +439,9 @@ pub(crate) fn parse_album_declaration(
     }
     if let Some(diagnostic) = parsed_schema.diagnostic.as_ref() {
         findings.push(schema_finding(&path, diagnostic));
+    }
+    for warning in &parsed_schema.warnings {
+        findings.push(schema_warning(&path, warning));
     }
     if let Some(record_type) = parsed_schema.record_type.as_ref() {
         if let Some(index_by) = index_by.as_deref()
@@ -1607,9 +1611,21 @@ fn mapping_get<'a>(mapping: &'a Mapping, key: &str) -> Option<&'a Value> {
 }
 
 fn schema_finding(path: &str, diagnostic: &RecordDiagnostic) -> AlbumFinding {
+    schema_issue(AlbumIssueSeverity::Error, path, diagnostic)
+}
+
+fn schema_warning(path: &str, diagnostic: &RecordDiagnostic) -> AlbumFinding {
+    schema_issue(AlbumIssueSeverity::Warning, path, diagnostic)
+}
+
+fn schema_issue(
+    severity: AlbumIssueSeverity,
+    path: &str,
+    diagnostic: &RecordDiagnostic,
+) -> AlbumFinding {
     AlbumFinding {
-        code: "album_schema_invalid",
-        severity: AlbumIssueSeverity::Error,
+        code: diagnostic.album_issue_code(),
+        severity,
         path: path.to_owned(),
         line_number: diagnostic.line_number,
         key_path: diagnostic.key_path.clone(),
@@ -2676,5 +2692,40 @@ mod tests {
             findings[0].key_path.as_deref(),
             Some("record.fields.status.values")
         );
+    }
+
+    #[test]
+    fn album_rule_errors_and_require_warning_surface_exact_codes() {
+        let invalid = outline_album(
+            "    kind:\n      values:\n        a: {label: A, rules: {set: {dt: today}}}\n    dt: {values: date}\n",
+        );
+        assert!(invalid.record_type.is_none());
+        let diag = invalid.schema_diagnostic.as_ref().unwrap();
+        assert_eq!(
+            diag.code,
+            crate::native::records::RecordDiagnosticCode::RuleValueInvalid
+        );
+        let errors: Vec<_> = invalid
+            .findings
+            .iter()
+            .filter(|finding| finding.code == "album_rule_value_invalid")
+            .collect();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].severity, AlbumIssueSeverity::Error);
+
+        let warned = outline_album(
+            "    kind:\n      description: Kind of note.\n      values:\n        a:\n          label: A\n          description: Type A.\n          rules:\n            require: [url]\n    url:\n      description: Reference URL.\n      required: true\n      values: url\n",
+        );
+        assert!(warned.schema_diagnostic.is_none());
+        assert!(warned.record_type.is_some());
+        let req_warnings: Vec<_> = warned
+            .findings
+            .iter()
+            .filter(|finding| {
+                finding.code == "album_rule_require_already_required"
+            })
+            .collect();
+        assert_eq!(req_warnings.len(), 1);
+        assert_eq!(req_warnings[0].severity, AlbumIssueSeverity::Warning);
     }
 }

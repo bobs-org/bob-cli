@@ -1372,6 +1372,16 @@ fn find_insert_position(
     if let Some(end) = predecessor_end {
         return end + 1;
     }
+    if let Some(successor_start) = record_type
+        .fields
+        .iter()
+        .skip(target + 1)
+        .filter_map(|field| spans.iter().find(|span| span.name == field.key))
+        .map(|span| span.key_line)
+        .min()
+    {
+        return successor_start;
+    }
     if let Some(created) = spans.iter().find(|span| span.name == "created") {
         return created.key_line;
     }
@@ -2014,18 +2024,21 @@ mod tests {
                             label: "🔖 To try".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                         RecordChoice {
                             value: "liked".to_owned(),
                             label: "💚 Liked".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                         RecordChoice {
                             value: "not_liked".to_owned(),
                             label: "🚫 Not liked".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                     ]),
                     required: true,
@@ -2036,6 +2049,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2049,6 +2063,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "location".to_owned(),
@@ -2062,6 +2077,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "companions".to_owned(),
@@ -2075,6 +2091,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "visited".to_owned(),
@@ -2088,6 +2105,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2101,6 +2119,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
             ],
             legacy: vec!["lid".to_owned(), "source_*".to_owned()],
@@ -2125,18 +2144,21 @@ mod tests {
                             label: "🔖 To try".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                         RecordChoice {
                             value: "subscribed".to_owned(),
                             label: "🎧 Subscribed".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                         RecordChoice {
                             value: "unsubscribed".to_owned(),
                             label: "🚫 Unsubscribed".to_owned(),
                             parent: None,
                             description: None,
+                            rules: super::super::schema::ChoiceRules::default(),
                         },
                     ]),
                     required: true,
@@ -2147,6 +2169,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "category".to_owned(),
@@ -2160,6 +2183,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
                 RecordField {
                     key: "url".to_owned(),
@@ -2173,6 +2197,7 @@ mod tests {
                     max: None,
                     description: None,
                     numbered: None,
+                    always_sets: Vec::new(),
                 },
             ],
             legacy: vec!["zorg_id".to_owned(), "source_*".to_owned()],
@@ -2616,12 +2641,14 @@ mod tests {
                     label: "False".to_owned(),
                     parent: None,
                     description: None,
+                    rules: super::super::schema::ChoiceRules::default(),
                 },
                 RecordChoice {
                     value: "liked".to_owned(),
                     label: "Liked".to_owned(),
                     parent: None,
                     description: None,
+                    rules: super::super::schema::ChoiceRules::default(),
                 },
             ]);
         }
@@ -2858,6 +2885,21 @@ mod tests {
                 && location_at < created_at,
             "schema order:\n{}",
             applied.markdown
+        );
+
+        let missing_first = "---\nparent: \"[[eat]]\"\ntype: \"[[restaurant]]\"\ntitle: \"New\"\ncategory: \"Ramen\"\n---\n\n# New\n";
+        let restored = apply_record_update(&RecordUpdateRequest {
+            record_type: &record_type,
+            original: missing_first,
+            fields: &[field_input("status", &["liked"])],
+            notes: &[],
+            note_stamp: Some(NoteStamp::human(NOTE_STAMP)),
+            today: TODAY,
+        })
+        .expect("leading field inserts before successor");
+        assert_eq!(
+            restored.markdown,
+            "---\nparent: \"[[eat]]\"\ntype: \"[[restaurant]]\"\ntitle: \"New\"\nstatus: liked\ncategory: \"Ramen\"\n---\n\n# New\n"
         );
     }
 
@@ -3436,12 +3478,14 @@ mod tests {
                 label: "Fiction".to_owned(),
                 parent: None,
                 description: None,
+                rules: super::super::schema::ChoiceRules::default(),
             },
             super::super::schema::RecordChoice {
                 value: "other".to_owned(),
                 label: "Other".to_owned(),
                 parent: None,
                 description: None,
+                rules: super::super::schema::ChoiceRules::default(),
             },
         ]);
         category.list = true;
