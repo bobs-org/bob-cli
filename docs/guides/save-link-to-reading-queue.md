@@ -50,16 +50,16 @@ bob capture 'https://example.com/article @workshop'
 
 ```text { .no-copy title="Output" }
 ✓ queued  example.com/article → workshop
-  new to your library · reading task lands in workshop.md
+  clipping in the background · reading task lands in workshop.md
 ```
 
-`queued … → reading queue` names the job. It is not yet a row in
-`bob ref list`. Quote the URL when the shell would treat `#` as a comment.
+`queued … → workshop` confirms the job. Check `bob ref list` after filing.
+Quote URLs containing `#`.
 `-r workshop` files the same way, and a typed `@mac_inbox` files it later.
 `-R` / `--no-ref` keeps the URL as an ordinary task.
 
-On a Mac, paste the same URL into the capture panel, confirm the preview
-says it would queue, and submit.
+On a Mac, paste the URL with `@workshop`, confirm the preview says
+`would queue`, and submit.
 
 ## 2. Inspect the job, then the reading queue
 

@@ -1798,16 +1798,15 @@ them, so neither does this.
 
 *Status: implemented in capture and nav.*
 
-There is one verdict function per engine: Rust
-`task_complete::verdicts` and JS `planRelationCompleteEffects`. Shared
-`rule` vectors pin both, so the cue can never disagree with the write.
+In capture, the verdict describes what committing the label will do to
+the source. Bob checks the recurrence rule and dates when planning the close.
 
 | Source state | Verdict | Effect |
 | --- | --- | --- |
 | Completable: `[ ]` Ready, `[*]` Next, `[/]` In Progress, `[?]` Blocked | `completes` | link and complete (Blocked included, as `!` allows) |
 | `^prj` task, completable | `completes` (project) | as `!` / Ctrl+Enter; copy adds "its N open tasks stay open" |
 | Done, Cancelled, or any other status | `already_closed` | link or relabel only; never Cancelled → Done; keep original date |
-| Recurring (`is_recurring_task_line`) | `recurring` | refused before writing; complete-label rows disabled |
+| Open recurring source in capture | `completes` | [Close this occurrence](recurring-tasks.md#done-planning) and write the next one, as with `!` |
 | `~` source is the task this capture item creates | `new_task` | refused before writing, with a `~~` hint |
 | Item also starts, Pomodoro-links, or adds `&` / `*` to S | `conflict` | refused `relation_complete_conflicts_with_item_action` |
 | One commit both cancels and completes the same S | `conflict` | refused `relation_close_effects_conflict` |
@@ -1887,10 +1886,10 @@ new field is omitted when it does not apply, so output with no
 - **`capture-complete`, `relation_label` context:**
   - Rows gain `completes_source: true` when the row's key is
     configured, and the shared `configured: true` on overlay rows.
-  - A complete-label row gets the existing `disabled_reason` when the
-    verdict is `recurring` or `new_task`.
+  - A `new_task` verdict disables the complete-label row with
+    `disabled_reason`. Recurring sources stay selectable.
   - The response gains
-    `relation_complete: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?}, verdict: "completes"|"already_closed"|"recurring"|"new_task", message, hint?}`.
+    `relation_complete: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?}, verdict: "completes"|"already_closed"|"new_task", message, hint?}`.
     It is present only when at least one complete label is configured.
     It never scans the vault. It sits beside `relation_cancel` when
     both kinds are configured.
@@ -1905,8 +1904,8 @@ new field is omitted when it does not apply, so output with no
   - `warnings[]` gains `{code: "relation_completed_source", label, message}`.
     The human renderer prints the ✓ row once.
   - Offers join top-level `pull_in` and its numbering.
-  - Refusal codes: `relation_completes_new_task`,
-    `relation_completes_recurring_task`,
+  - Refusal codes include `relation_completes_new_task`,
+    `recurring_rule_unsupported`, `recurring_undated`,
     `relation_complete_conflicts_with_item_action`,
     `relation_close_effects_conflict`.
 - **`bob relations list`:**

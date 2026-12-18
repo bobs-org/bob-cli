@@ -5,8 +5,10 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-Capture and protocol helper envelopes. See [JSON outputs](json-outputs.md) for
-every other machine-readable command envelope.
+For a single `bob capture -f json` result, read the item at the top level.
+For a batch, read `captures[]` in order. The top level also repeats the
+first item. Other commands are listed in [JSON outputs](json-outputs.md).
+
 ## Capture and protocol helpers
 
 Parse/complete/rewrite never submit drafts. ID/name helpers can write; `-d` previews.
@@ -37,10 +39,10 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
 rebuilds bytes. Existing-block edits use `task_blocks`,
 `pomodoro_blocks`, or `section_blocks`.
-An existing-task tag result has `kind: "task_tag"`, `block_id`,
-`previous_task_line`, and the final `task_line`; `placement` is `updated`
-or `unchanged`. Its `task_blocks` entry carries role `tag_edited`, without
-toggle or ledger fields.
+Requirement rows in those blocks, `capture-pomodoros --tasks`, and
+`pull_in.groups[].rows[]` can carry [`req.created_at`](../task-instants.md#requirement-readers)
+as `YYYY-MM-DDTHH:MM`. Bob omits missing or invalid minutes.
+
 Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
 `clip` aggregates them. A clipboard read adds `clip_sha256`.
 
@@ -144,6 +146,9 @@ bob capture-complete -c 5 -f json -- '@eat#'
 
 Near-spellings warn `record_value_near` with no rewrite. Parse reports
 `severity`/`code`/`message`/`range`; complete adds `authored`/`proposed`.
+
+### Past Pomodoro links and clock pins
+
 Parsed `pomodoro_past.links[]` has `route`/`block_id`, optional `active: true`
 (`^`); source ranges are top-level `spans`. Aliases resolve at capture. Close
 reports retained links and clock (`off_clock: true`; omitted/false means Worked).
@@ -152,6 +157,32 @@ The lexical `capture-parse` `segment` has `raw`, `kind: "clock"`,
 Execution reports resolved geometry and `window`. See
 [past Pomodoros](../capture.md#recording-a-past-pomodoro) and
 [Gap Time fills](../gap-time.md#fills).
+
+### Task tags
+
+Grammar 51 distinguishes a tag added to a new task (`mode: "task"`) from
+a tag-only edit on an existing task (`mode: "task_tag"`). The latter
+requires a marker-only plus target. For example, with the built-in catalog,
+`%o:of` qualifies for [editor expansion](../capture.md#tag-expansion).
+Only the full name `%o:off` is executable.
+
+```bash
+bob capture-complete -c 16 -f json -- '@work+prep %o:of'
+bob capture-parse -f json -- '@work+prep %o:off'
+```
+
+```text { .no-copy title="Output (selected fields)" }
+{"context":"task_tag","query":"of","replacement":{"start":11,"end":16},"auto_apply":{"index":0,"peel":{"text":"%o:o","cursor_after":15},"overtype":"f"},"candidates":[{"tag":"#off","replacement":"%o:off","cursor_after":17}]}
+{"ok":true,"schema_version":1,"grammar":51,"mode":"task_tag","route":"work","block_id":"prep","body":"","needs":[],"diagnostics":[]}
+```
+
+For an existing task, `bob capture` reports `kind: "task_tag"`, `block_id`,
+`previous_task_line`, and the final `task_line`. The `placement` is
+`updated` or `unchanged`. The edit carries the `tag_edited` role in
+`task_blocks` and leaves the ledger alone.
+
+For new tasks, these examples cover a resolved tag, an incomplete name,
+the menu, and a misplaced directive.
 
 ```bash
 bob capture-parse -f json -- 'Fix it %o:agent'
@@ -167,9 +198,12 @@ bob capture-parse -f json -- 'Review %o:agent #off'
 {"ok":true,"schema_version":1,"grammar":51,"input":"Review %o:agent #off","body":"Review %o:agent #off","mode":"task","needs":[],"spans":[],"diagnostics":[{"severity":"error","code":"misplaced_task_tag","message":"`%o:agent` stays task text because `#off` follows it — put the tag directive last","range":[7,15],"rewrite":{"start":7,"end":20,"replacement":"#off %o:agent","label":"put %o:agent last"}}]}
 ```
 
-Grammar 50 drops `off_clock`/`agent_request` spans; adds codes
-`tag_not_configured`/`tag_bob_owned`/`retired_agent_marker`/`misplaced_task_tag`/`tag_conflict`
-(groups `clock`/`agent`).
+The spans are `task_tag_sigil` and `task_tag`. [Tag diagnostics](../capture.md#tags)
+include `incomplete_task_tag`, `tag_not_configured`, `tag_bob_owned`,
+`retired_agent_marker`, `misplaced_task_tag`, and `tag_conflict` (clock or
+agent group).
+
+### Relation labels
 
 `relation_label` rows include `label`, `key`, `count`, `replacement`,
 `inverse`, `hide_replacement` (`||`). A typed query row is first (`typed`,
@@ -225,14 +259,16 @@ See [Album tracks](../records.md#album-tracks).
 | `bob projects sync` | `-f json` | Lifecycle/catalog events, changes, findings, commit, sync, warnings; dry runs add diffs | `schema_version: 1` | [Projects](../projects.md#commands) |
 | `bob projects cancel`, `reopen` | `-f json`; `-d` previews | `project`, `cascade`/`restore`, `pomodoro_links_removed`, `dependents_unblocked`, `write_images`, `commit`, `warnings`, `refusal` | `schema_version: 1` | [Project cancellation](../projects.md#cancelling-a-project) |
 
+Capture may include `project_note.parent_catalog` (`path`, `action`) when the
+parent catalog changes. Dry runs set `dry_run: true`.
+
 ### Task log reports {#task-log-reports}
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob logs list` | `-f json` | Schedule/work/rotten/cancel/gap phrase catalog, matching, frecency, exclusions, warnings; `recency_precision`=`minute`; `last_used`=minute/date | `schema_version: 1` | [Log Recall](../log-recall.md) |
 
-Capture may include `project_note.parent_catalog` (`path`, `action`) when the
-parent catalog changes; dry runs set `dry_run: true`.
+### Dependencies and plain links
 
 Task relation captures add per-item `absorbed_plain_links[]` when a
 dependency removes plain links, with `{path, line, source, target,
@@ -251,6 +287,25 @@ refuses with `dependency_and_plain_link`. These fields are additive.
 `report -c` adds [`charts`](../bank.md#report-charts) `{version, granularity, buckets[], groups[], categories}` for `week`/`quarter`/`iso_year`/`all_time` periods.
 `subscriptions` adds `album`, `totals`, ledger entries, `issues`, `findings[]`.
 
+### Recurring closes
+
+An open [recurring task](../recurring-tasks.md) in the `!` picker has
+`recurring: true`. Recurrence alone leaves the row selectable. On a
+successful `!note:id` close, `task_line` describes the closed occurrence.
+`task_complete.recurrence` describes the new one. A configured complete
+label reports the same object under `relation_completes[].task_complete`.
+
+| Field | Meaning |
+| --- | --- |
+| `spawn_line` | Markdown task line for the next occurrence |
+| `next_start`, `next_scheduled`, `next_due` | New dates, each omitted if absent |
+| `still_due` | The first fixed-cadence step landed on or before the close date, so Bob advanced one more time |
+| `chain_target`, `minted_ids[]` | Previous occurrence's block ID when linked, and any newly assigned IDs |
+| `moved_requirements`, `moved_subtasks`, `moved_drawers[]` | Counts of requirements and subtasks moved, plus drawer names when present |
+
+Ordinary closes omit `recurrence`. An unsupported or undated rule aborts
+the batch with exit 2 and `recurring_rule_unsupported` or `recurring_undated`.
+
 ### Session edits and successor offers
 
 Per-item session payloads are unversioned:
@@ -260,12 +315,11 @@ Per-item session payloads are unversioned:
 | Named task landing | Destination endpoint `merged: {before, after, added}` when the destination gains the task's type; `task_theme` is omitted unless an explicit type marker reports its result or a MEET landing changes the task's type |
 | `=/` split | `kind: "pomodoro_split"`, with `pomodoro_split: {path, entry_line, before, after, base, created, stayed_links}`; `created[]` contains `type`, `line`, `name`, and `moved_links` |
 | `=*` merge | `kind: "pomodoro_merge"`, with `pomodoro_merge: {path, entry_line, before, after, source_role, explicit?, absorbed}`; `source_role` is `current`, `next_up`, or `named`, `explicit` is the equivalent fully named token when an implied choice round-trips, and `absorbed[]` contains `name`, `role` (`named` or `next`), `from_line`, `moved_lines`, and `dropped_duplicates` |
-| `-T/--took` | Additive per-item `took` on the `!note:id` item; omitted when the flag is absent so ordinary `!` JSON stays byte-identical. See [Took receipts](#took-receipts) |
+| `-T/--took` | The `!note:id` item includes a [`took` receipt](#took-receipts) only when the flag is present. |
 | Dry-run `!note:id` close | Additive per-item `past_record` offer on dry runs only; omitted on commit. See [`past_record` offer](#past-record-offer) |
 
-Both return batch `pomodoro_blocks`.
-See [split](../capture.md#splitting-a-merged-pomodoro) and
-[merge](../capture.md#merging-pomodoros).
+[Split](../capture.md#splitting-a-merged-pomodoro) and
+[merge](../capture.md#merging-pomodoros) also return batch `pomodoro_blocks`.
 
 #### Took receipts {#took-receipts}
 

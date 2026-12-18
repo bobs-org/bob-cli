@@ -105,7 +105,7 @@ anything is written, and any failure rolls the whole batch back.
 | --- | --- |
 | Bare public URL | Refuse the whole batch with `ref_parent_required`; name a parent (`URL @route`, `@@route`, `-r route`, or typed `@mac_inbox`) or pass `-R, --no-ref` to keep it a task |
 | `URL @route` or `@route URL` | Queue the reference under that route (aliases resolve; source `explicit`) |
-| `URL %l` | Queue the reference with companion audio requested (`ref.listen` true; same parent selection as a bare URL: default, `@@route` global, or `-r` forced) |
+| `URL %l` | Request companion audio (`ref.listen` true). A new reference needs a parent from `@@route`, `-r route`, or an explicit route. |
 | `URL %l @route` or `@route URL %l` | Queue the reference with companion audio under that explicit parent |
 | Bare URL with `-r route` | Queue the reference under that route (source `explicit`) |
 | `@@route` | Draft-wide destination, anywhere in the draft, for otherwise-unrouted items (notes when the route is a notebook); also routes default (routeless) refs (source `global`) |
@@ -491,14 +491,15 @@ unscheduled, or `[?]` when a scheduled property is resolved, and routes to
 section as described below. The created date uses the local date from
 `BOB_NOW`, `DATE`, or the system clock.
 
-Every new task line also records its birth minute. The `created_at`
+An ordinary new task also records its birth minute. The `created_at`
 companion comes from the same clock sample as `created`, one per draft, and
 sits directly left of the line's Tasks suffix: before `[created::]`,
 `[priority::]`, `[scheduled::]`, and `^id`, and before a trailing tag such
 as `#off` or `#agent`. A `%f` birth reads `[fresh::] [created_at::]
 [created::]`. A body with `[repeat::]` or its own `[created::]` gets the
-date alone, and bullets, sub-bullets, drawers, requirements, and notes never
-get a companion ([witness rule](task-instants.md#witness-rule)).
+date alone. Bullets, drawers, and notes have no task minute
+([witness rule](task-instants.md#witness-rule)). Requirements added later
+can carry their own [birth minute](#requirement-birth-minutes).
 
 Every task line a capture closes records its close minute the same way:
 `!` completes and the embedded subtasks they close, complete and cancel
@@ -2001,7 +2002,7 @@ the token and the edge.
 | `%c<N>` (N ≥ 2) | content | Live clipboard plus history, N values in all. `%c1` is `%c` |
 | `%n` | item | Capture the item as a plain-text note on a Pomodoro, or create a notebook on a complete `@parent^id@` caret seal |
 | `%t` | item | Mark this item as the draft's template; see [Bulk templates](#bulk-templates) |
-| `%l` | item | Queue a bare-URL reference with companion audio (`URL %l`) |
+| `%l` | item | Queue a routed reference with companion audio (`URL %l @route`) |
 | `%f` | task | Fresh Next: `[*]` plus `[fresh:: today]`, no Today link, no block ID |
 | `%f0` | task | Fresh Ready P0: `[ ]` plus `[fresh:: today]`, no priority field |
 | `%s` / `%s<N>` | task | Schedule N days out (`%s` is `%s1`); `%s0` stays valid |
@@ -2297,8 +2298,8 @@ aliases resolve to the canonical route (so `URL @bob-cli` files under
 `bob`). The body holds only the URL; the input token and its canonical parent
 stay distinct, and the parent source is `explicit`, `global`, or `default`
 (`default` only survives on no-op verdicts). A new link prints
-`queued example.com/essay → sase` with the detail
-`new to your library · reading task lands in sase.md`. That line means the
+`queued  example.com/essay → sase` with the detail
+`clipping in the background · reading task lands in sase.md`. That line means the
 job was saved. The refusal is exit 2 with `code: ref_parent_required` and a
 `ref_parent_required.items` array in draft order (`item`, `url`, `display`,
 `verdict`, `line`, `insert_at`); splicing ` @<route>` at an `insert_at`
@@ -4169,11 +4170,11 @@ one all-or-nothing batch, so a refusal writes nothing. This is
 exactly what `!note:id` runs against the same staged snapshot.
 `~~` finishes the picked task; `~` on the task the item creates is
 refused (`relation_completes_new_task`, with a `~~` hint).
-Recurring sources close through the recurrence planner instead of
-refusing, like `!`. Undated and unparseable recurring sources refuse
+As with `!`, Bob closes a [recurring source](recurring-tasks.md#done-planning)
+and writes the next occurrence. Undated and unparseable recurring sources refuse
 with `recurring_undated` / `recurring_rule_unsupported`. An item
 that also changes the source through `=` / `:` / `&` / `*` / `!`
-(`relation_complete_conflicts_with_item_action`). A source that one
+fails with `relation_complete_conflicts_with_item_action`. A source that one
 item or batch would both cancel and complete is refused
 (`relation_close_effects_conflict`). Already-closed sources link
 only. Offers join the batch's single offer set: numbered, picked with
@@ -4556,7 +4557,7 @@ exit 2 and I/O-class errors exit 1:
 | No such note | 2 | `no such note: nosuchnote` |
 | Canceled task | 1 | `` `^cx` in sase.md is Canceled; reopen it before completing it `` |
 | Unknown status | 1 | `` `^wx` in sase.md has status `[>]`; only Ready, Blocked, Next, and In Progress tasks can be completed `` |
-| Recurring task with an unparseable or undated rule | 1 | `recurring task cannot complete: unsupported recurrence rule: '...'` / `recurring task cannot complete: recurring task has no due, scheduled, or start date for rule '...'` (`recurring_rule_unsupported` / `recurring_undated`) |
+| Recurring task with an unparseable or undated rule | 2 | `recurring task cannot complete: unsupported recurrence rule: '...'` / `recurring task cannot complete: recurring task has no due, scheduled, or start date for rule '...'` (`recurring_rule_unsupported` / `recurring_undated`) |
 | Missing ID (with a close-match suggestion when one is close) | 1 | `no task with block ID ^missing in sase.md (run 'bob capture-tasks -r sase.md' to list task block IDs)` |
 | Duplicate ID | 1 | `block ID ^dup appears 2 times in sase.md; make it unique before capturing` |
 | Non-task line | 1 | `^nt1 in sase.md is not a task (line 6: plain line ^nt1)` |
@@ -4566,7 +4567,8 @@ exit 2 and I/O-class errors exit 1:
 Pass `-T/--took <ANSWER>` with one whole-item `!note:id` close to record
 that close's past Pomodoro. The answer is `0` (done, no session) or a
 duration from the `x=` grammar (`1`, `3!`, `2~1245`, `fix2`). Without
-`-T` the close is unchanged, including human and JSON output.
+`-T` the close follows normal link retirement. A dry run still reports the
+[`past_record` offer](reference/json-capture.md#past-record-offer).
 
 The flag applies to exactly one `!note:id` item in the draft. Zero such
 items is usage error `took_needs_close` (exit 2). Two or more is
@@ -8836,8 +8838,9 @@ configured cancel label cancels it; with `~~` the picked source is the one
 completed or cancelled. When the label moves dependents, those open tasks
 wait on the target before the close
 ([moving dependents](task-relations.md#23-moving-dependents)). Today's
-ledger link, successors, and keep-moving offers follow, and the same
-conflict and recurring-task refusals roll the whole draft back. The item's `parent_line`, `parent_text`,
+ledger link, successors, and keep-moving offers follow. A complete label
+on a recurring source writes the next occurrence. A cancel label on one
+refuses the whole draft. The item's `parent_line`, `parent_text`,
 `parent_status_symbol`, and `parent_status_name` describe the parent after
 every staged effect (a `&` block, a `*` lane change, a relation close, or a
 same-note mirror that moved its line), and agree with its `task_blocks`
@@ -9473,6 +9476,14 @@ Useful options:
 - `-E, --expand`: print a `%t` template draft's expansion and exit before vault
   access or planning
 - `-f, --format human|json`: human confirmation or stable JSON for callers
+- `-g, --gap-note TEXT` writes a [Gap Note](gap-notes.md#capture) for this
+  capture's offer. Without an offer it refuses the capture.
+- `-T, --took ANSWER` [records past work](#recording-a-past-pomodoro-with-took)
+  for one whole-item `!note:id` close. `0` completes without a session.
+- `-k, --carry PICKS` carries selected [requirements](task-dependencies.md#1225-requirements-on-the-successor-card)
+  into tasks. It accepts a comma list and can be repeated.
+- `-j, --jump-offer N|KEY` focuses one offer or requirement after capture,
+  regardless of its outcome.
 - `-i, --inbox-route ANSWER`: route an inbox task this capture changes:
   `<N|KEY>=<NOTE>` moves it, `<N|KEY>=` keeps it in its inbox, `keep` keeps
   every otherwise unanswered candidate; repeatable. See
@@ -12182,13 +12193,14 @@ allowed, `🍅` markers stripped — places its task when it sits outside fenced
 code and Depends-On lines and resolves to an open task: links under the
 running entry read `running`, under a completed entry `worked`, under any
 other open entry `queued`, and outside `## Pomodoros` `noted`, keeping the
-strongest role. Recurring tasks and tasks another `!` item in the draft
-already names stay visible with `recurring` / `already_selected` and a
-`disabled_reason` but no insertable replacement. Empty queries list today rows
+strongest role. The `recurring` flag is for display. Recurring rows are
+selectable and rank with other tasks. A task named by another `!` item in
+the draft stays visible with `already_selected`, a `disabled_reason`, and
+an empty replacement. Empty queries list today rows
 first (running in ledger order, then worked most-recent-first, then queued in
 ledger order, then noted in document order), then In Progress and Next by note
-path and line, then all other open tasks; hidden rows sink within their
-section and recurring rows sink last. A nonempty query keeps today matches on
+path and line, then all other open tasks. Hidden rows sink within their
+section. A nonempty query keeps today matches on
 top by score, then all other matches by score, using the shared tiered matcher
 over the task text, locator, `locator:block-id`, block ID, note path, section,
 and today Pomodoro name. For example `bob capture-complete -c 1 -- '!'`

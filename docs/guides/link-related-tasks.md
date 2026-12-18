@@ -70,9 +70,8 @@ the matching `🪢 **LINKED FROM:**` entry on a writable target, and the live
 relation chips show both sides. Reconcile repairs the stored mirror if a
 write was skipped or the line was edited.
 
-Relations never block a task, count as Pomodoro Task Links, change status or
-schedule, or change priority or freshness. Use [Add prerequisites while
-capturing](add-prerequisites.md) when one task must finish before another.
+For a link alone, avoid [labels that close or merge the source](../reference/configuration.md#relations).
+To block one task on another, [add a prerequisite](add-prerequisites.md).
 
 ## Related
 

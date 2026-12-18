@@ -619,7 +619,7 @@ installation, so specify `--usermode` on future package operations too.
 Verify with the `latex_packages` doctor row (`ok` with all packages checked)
 and then a real render: a doctor exit of zero alone does not establish render
 readiness, because missing render dependencies are warnings by design,
-and Markdown `--dry-run` returns before pandoc runs.
+and Markdown `--dry-run` skips PDF rendering.
 
 The `[WARNING] Deprecated: --highlight-style` line is unrelated noise
 from pandoc, not the fatal error; the `! LaTeX Error` line names the
@@ -628,21 +628,34 @@ actual missing file. See the official
 the [CTAN needspace entry](https://ctan.org/pkg/needspace) confirms its
 TeX Live package name.
 
-`--dry-run` plans the import and skips installing the final PDF and audio.
-`-j, --json` requires `--dry-run` and prints the plan as JSON (`ok`,
-`dry_run`, `writes: "none"`). Audible books and `-t books` PDFs add an
-`outline` object (classified chapters, block ids, lengths) and a
-`book_birth` object (the full birth plan: project contents, chapter tasks
-and edges, reference embed/catalog/source pointer, parent catalog change,
-warnings, write set). The human dry-run prints the birth plan immediately
-before `writes: none` instead of the plain **Chapter outline** section.
+## Dry-run output
 
-What it still does depends on the target:
+`--dry-run` plans the import without installing the final PDF or audio.
+`-j, --json` requires `--dry-run`. The output depends on the source and
+[agent credit](#recapture).
+
+| First import with `-d -j` | Standard output |
+| --- | --- |
+| PDF or Audible book | JSON with `ok`, `dry_run`, and `writes: "none"`. Book plans can include `outline` and `book_birth`. |
+| Markdown file or vault note without a credit | Human-readable preview, including the chapter plan for `-t books`. |
+| Markdown file or vault note with a credit | A short JSON object with `ok`, `dry_run`, `writes`, `agent`, and `agent_url`. This omits the chapter plan even for `-t books`. |
+
+For a vault note eligible for [automatic versioning](snapshots.md#keeping-from-bob-ref-create),
+the `snapshot:` line can precede the preview on stdout, including a JSON
+object. For a machine-readable version preview, `bob snapshots keep NOTE -f json`
+reports the version and reading copy without writing.
+
+The book `outline` lists classified chapters, block IDs, and lengths.
+`book_birth` describes the project, chapter tasks and dependencies, reference
+embed and catalog, source pointer, parent catalog change, warnings, and files
+to write. The human preview prints the plan before `writes: none`.
+
+The preview can still read files and fetch URLs.
 
 | Target | During `--dry-run` |
 | --- | --- |
 | Local PDF | Reads the local file and prints the plan. No renderer runs |
-| Markdown | Returns before pandoc and XeLaTeX run. When Mermaid fences are present, prints their approximate count; dry-run never starts the adapter or browser |
+| Markdown | May run pandoc to check [local links](#local-file-links). Skips XeLaTeX and the Mermaid adapter. The human preview estimates the number of Mermaid diagrams. |
 | PDF URL | Downloads the PDF with `curl`, then prints the plan |
 | arXiv | Downloads the API metadata and the PDF, then prints the plan |
 | Spotify episode | Downloads the episode metadata and cover, then prints the plan. Nothing renders |
@@ -650,7 +663,7 @@ What it still does depends on the target:
 | Web article with `--html` | Skips the `curl` classification fetch, launches the browser in html-file mode, and loads the page. Image localization and the PDF write are skipped |
 
 URL targets still use the network during `--dry-run`. Use
-`bob capture --dry-run '<URL>'` to preview automatic URL routing from local
+`bob capture --dry-run '<URL> @mac_inbox'` to preview URL routing from local
 state only.
 
 ## Targets

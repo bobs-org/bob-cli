@@ -16,7 +16,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | --- | --- |
 | [Bare public URL](#bare-public-url) | Requires a named parent to queue |
 | [`URL @route` / `@route URL`](#url-at-route) | Route the reference |
-| [`URL %l` / `URL %l @route`](#url-listen) | Reference plus audio |
+| [`URL %l` / `URL %l @route`](#url-listen) | Reference plus audio, requires a parent |
 | [`-r route`](#cli-route) | Force URL or task route |
 | [`@@route`](#global-route) | Default destination for unrouted items |
 | [`%t`](#template) | Expand one capture per template row |
@@ -51,7 +51,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`~~note:block-id`](#tilde-tilde-link) | That task links to this task, with an optional label |
 | [`^route:block-id ~note:id`](#tilde-existing) | Relate an existing owner |
 | [`!` / `!query`](#bang-picker) | **Picker:** choose a task to complete |
-| [`!note:block-id`](#bang-complete) | Complete an existing open task |
+| [`!note:block-id`](#bang-complete) | Complete a task, optionally recording past work with `-T` |
 | [`+[N]`](#plus-adjust) | Extend today's timed Pomodoro |
 | [`-[N]`](#minus-adjust) | Shorten today's timed Pomodoro |
 | [`++[N]`](#plus-plus-shift) | Shift the session later |
@@ -89,7 +89,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%s` / `%s<N>`](#percent-schedule) | Schedule N days ahead; checkbox tasks start Blocked |
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
-| [`%o:<tag>`](#percent-tag) | Tag new task (`#off`, `#agent`, …) |
+| [`%o:<tag>`](#percent-tag) | Add a catalog tag |
 | [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
@@ -110,7 +110,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | `*` | `*note:id`, `x*`, `=*source` | Block task, park links, or merge sessions |
 | `/` | `=/base#type` | Split a merged session |
 | `*` | Line-initial bare `*` | Markdown bullet, not a blocked-task marker |
-| `~` | `~note:id|label`, `~note:id||label`; `x~`, `=~` | Relation label or drop links on close/start |
+| `~` | `~note:id\|label`, `~note:id\|\|label`, `x~`, `=~` | Relation label or drop links on close/start |
 | `~` | `~/path`, `~5m`, mid-line `~x:y` | Not relation syntax |
 | `~~` | `~~note:id`; `~~old~~` | Reverse relation; strikethrough |
 | `!` | `!note:id`, `x!`, `x=E!` | Complete task/links or permit closed-edge repair |
@@ -144,7 +144,6 @@ A sign or `=` followed by prose (`Plan +5`, `= foo`) stays task text. Capital `X
 | `z:<when>`, bare `z:` | Retired; write `%z<when>` |
 | `$<N>`, bare `$` | Retired; write `%p<N>` |
 | `p:<N>` | Retired; write `%p<N>` |
-
 | `#now` / a free `#tag` at an item edge | Refused with `type_not_configured` unless the name is configured; a bare `@route` adds the heading hint |
 | `t:fix` | Ordinary prose; `t:` is retired as a type marker |
 | `x#bugs` | Error: `x` always closes the running session; write `x =bugs` to close then start |
@@ -302,10 +301,9 @@ Contract: [Command-line options](../capture.md#command-line-options) and
 
 #### Inbox task destinations
 
-A status change to an existing inbox task offers its whole top-level block
-for routing. Repeatable `-i N=note` or `--inbox-route KEY=note` moves it after
-the action; `-i N=` keeps one and `-i keep` keeps all unanswered candidates.
-Use numbers or keys from the draft's `inbox_route` preview.
+Changing an inbox task's status offers to move its top-level block.
+Repeat `-i N=note` or `--inbox-route KEY=note` using `inbox_route` preview
+numbers or keys. `-i N=` keeps one, `-i keep` all unanswered tasks.
 
 For an existing Ready task `^triage` in `mac_inbox.md`:
 
@@ -821,9 +819,8 @@ Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
 ### `!` / `!query` {#bang-picker}
 
-Incomplete: pick an open task to complete (`task_complete`). Accepting
-inserts `!<note>:<block-id>`. `!fix`, `!sase:`, and `!"Shopping List` are
-still typing the query.
+Picking an open task inserts `!<note>:<block-id>`. Queries like `!fix`,
+`!sase:`, and `!"Shopping List` still need a selection (`task_complete`).
 
 ```bash
 bob capture '!'
@@ -837,9 +834,10 @@ Contract: [Completing tasks with '!'](../capture.md#completing-tasks-with).
 
 ### `!note:block-id` {#bang-complete}
 
-Complete that existing open task. The token must be the whole capture item.
-`bob capture` closes it exactly as `x!N` would, retires its Task Links, and
-unblocks dependents. Extra text is `invalid_task_complete`.
+The token must occupy the whole item (`invalid_task_complete` otherwise).
+Bob closes the task, retires its links, and unblocks eligible dependents.
+For a [recurring task](../recurring-tasks.md#done-planning), Bob also writes
+the next occurrence above the closed one.
 
 ```bash
 bob capture '!work:prep'
@@ -853,7 +851,14 @@ bob capture '!work:prep'
 - [x] #task Prep the intake [closed_at:: 2026-10-20T12:00] [created::2026-10-20]  [completion:: 2026-10-20] ^prep
 ```
 
-Contract: [Completing tasks with '!'](../capture.md#completing-tasks-with).
+The [`-T` / `--took` option](../capture.md#recording-a-past-pomodoro-with-took)
+applies to one `!` item with a single eligible link under today's planned
+Pomodoros and no running session. `3` requests 15 minutes, `0` skips the
+session. Recurring tasks are ineligible.
+
+```bash
+bob capture --dry-run -T 3 -- '!work:prep'
+```
 
 ## Adjustments, shifts, and session start
 
@@ -1252,14 +1257,11 @@ and `- .`/`- ;`/`- ^.` rewrite the same way on Move bullets.
 
 ### `@route:block-id@` {#project-note-offer}
 
-Create the same project note, then **offer** its open tasks as successors of the
-new `^prj` task. Nothing is linked until you pick it: `-p 1,3`,
-`-p <key>`, or `-p all` link the picked rows exactly as if each had been
-authored as a ` :<id>` child, and the default (or `-p none`) links only the
-explicit ` :` children. `--require-pull-in-choice` refuses write-free while
-offers are unanswered. A picked task is **not** stamped fresh. `#pomodoro`
-after the seal sends explicit links and picks under that Pomodoro, which is
-created only when something lands there.
+Create the project note and offer its open tasks as successors of `^prj`.
+By default (`-p none`), only explicit `:id` children get links. `-p 1,3`,
+`-p <key>`, or `-p all` also links the chosen tasks without stamping them
+fresh. `--require-pull-in-choice` blocks writes until answered. A trailing
+`#pomodoro` names the destination, created only when a link lands there.
 
 ```bash
 printf 'Ship the intake flow @work:intake-flow@\n- Name the stages\n- Draft the memo\n' \
@@ -1336,8 +1338,14 @@ Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-exi
 
 ### Tag an existing task {#plus-tag-existing}
 
-A marker-only `@route+id %o:<tag>` adds a catalog tag to an eligible open
-task. A bare `@route+id` still means Ensure Next.
+`@route+id %o:<tag>` adds a tag to one open task without changing its
+lane or ledger. The item takes no text or children. Repeating the tag
+succeeds unchanged. A different tag in the same clock or agent group gives
+`tag_conflict`. A bare `@route+id` still means Ensure Next.
+
+```bash
+bob capture --dry-run '@work+prep %o:off'
+```
 
 Contract: [Tags](../capture.md#tags).
 
@@ -1555,9 +1563,10 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 
 ### `%o:<tag>` {#percent-tag}
 
-`%o:<tag>` writes a catalog tag onto a new task in typed order, or onto an
-eligible existing task with a marker-only `@route+id` target. Bare `%o` and
-`%a` are retired.
+[`bob tags`](cli/tags.md) lists the catalog. `%o:<tag>` tags a new task
+or [one existing task](#plus-tag-existing). Editors expand unique matches.
+The CLI requires the full name. `%o` and `%o:` are incomplete. Use
+`%o:off` for off-clock work and `%o:agent` in place of `%a`.
 
 ```bash
 bob capture 'Walk the dog %o:off'
@@ -1569,9 +1578,8 @@ Contract: [Tags (`%o:`)](../capture.md#tags).
 
 ### Bare `%` {#percent-picker}
 
-The `%` directive menu lists item directives (`%c`, `%n`, `%t`, `%l`) and task directives
-(`%f`, `%s`, `%z`, `%p`, `%o:<tag>`). `%c` names its destination; disabled rows
-explain the refusal. Mac Capture rewrites `\` to `%` in these positions.
+The `%` menu lists item and task directives. `%c` names its destination.
+Disabled rows explain why. Mac Capture rewrites `\` to `%` here.
 
 Contract: [Directives (`%`)](../capture.md#directives).
 
@@ -1610,10 +1618,9 @@ Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
 ### `#<type>` {#hash-type}
 
-Reserved task tags (clock `#off`, `#on`, `#offclock`, `#off-clock`,
-`#untracked`; agent `#agent`, `#agent_plan`, `#agent_research`) stay verbatim
-on new tasks, never types or completion choices. Use `%o:<tag>` with a
-marker-only plus target to add a catalog tag to an existing task.
+[Clock tags](vault-format.md#task-clock-tags-and-note-defaults) and
+`#agent`, `#agent_plan`, `#agent_research` remain literal tags on new tasks.
+They never appear as types.
 
 An edge `#type` types or retypes its target. Slugs start with an ASCII letter
 and use letters, digits, or hyphens; quote other names (`#"DEEP WORK"`).

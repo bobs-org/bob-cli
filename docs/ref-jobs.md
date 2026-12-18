@@ -1,11 +1,11 @@
 # Ref jobs (`bob ref jobs`)
 
-A bare public link captured with `bob capture` is never clipped
-inline: capture queues one durable **ref job** and returns at once,
-and a detached background worker clips it through the same typed
-ingest as `bob ref create`. The capture confirmation says
-`queued … → reading queue`. That names the job, not a row in
-`bob ref list`. Capture planning and submission do not fetch
+For an eligible public URL with a [named parent](capture.md#saving-links-to-your-reading-queue),
+`bob capture` queues one durable **ref job** and returns at once.
+A missing parent gives `ref_parent_required`. A detached worker clips the
+URL through the same pipeline as `bob ref create`. The confirmation
+`queued … → workshop` names the destination. The reading appears in
+`bob ref list` once filed. Capture planning and submission do not fetch
 the URL; the worker needs network access and the target's normal
 [import dependencies](highlights-create.md#prerequisites).
 A failed clip falls back to exactly the inbox task capture would

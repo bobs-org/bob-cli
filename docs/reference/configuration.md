@@ -10,10 +10,13 @@ validated separately.
 
 ## Configuration file
 
-The CLI selects one YAML file: nonempty `BOB_CONFIG_FILE`; otherwise
-`$XDG_CONFIG_HOME/bob/config.yml` if `XDG_CONFIG_HOME` is nonempty; otherwise
-`~/.config/bob/config.yml`. The selected path and `XDG_CONFIG_HOME` expand
-leading `~` or `~/`, but not `~someone`.
+Bob selects the first applicable YAML path.
+
+1. `$BOB_CONFIG_FILE` when set and nonempty
+2. `$XDG_CONFIG_HOME/bob/config.yml` when `XDG_CONFIG_HOME` is nonempty
+3. `~/.config/bob/config.yml`
+
+The selected path and `XDG_CONFIG_HOME` expand leading `~` or `~/` only.
 
 ```yaml
 timezone: America/New_York
@@ -56,7 +59,7 @@ report a setup error when the `priority` property is absent.
 
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
-| `timezone` | IANA timezone name, such as `America/New_York` | Unset uses the host timezone; automatic snooze sweeps skip. When set, Bob uses this timezone for its current date and time, daily-note selection, and date stamps. Invalid names are configuration errors. |
+| `timezone` | Valid IANA name such as `America/New_York` | Sets the clock, daily note, and stamps. Unset uses host time and skips automatic snooze sweeps. Invalid names fail. |
 
 A valid `BOB_NOW` takes precedence over `DATE`, which overrides the live clock.
 Offset-free values use Bob's timezone; RFC 3339 `BOB_NOW` values preserve the instant.
@@ -71,13 +74,14 @@ record notes: its **value is written into the vault**
 
 ### `agents`
 
-`agents.folder` (default `agents`) names the
-[agent notes](../agents.md#species) folder.
+- `agents.folder` defaults to `agents` for [agent notes](../agents.md#species).
+- `agents.writer` names the [dispatch host](../agents.md#writer-pin). Missing or
+  mismatched pins refuse claims, anchors, dispatch updates, and refusal writes
+  with `not_writer`. Manual binds need no pin.
 
 ### `properties` and priority windows
 
-The CLI finds priority settings by exact `values: priority`.
-Other `properties` entries describe fields for integrations.
+Priority settings require exact `values: priority`. Other entries describe integration fields.
 
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
@@ -98,14 +102,14 @@ See [priority and schedule rolls](../plan.md#config) and
 | Key | Type and allowed value | Default | Effect |
 | --- | --- | --- | --- |
 | `capture.max_saved_templates` | Integer, 0–36 | `36` | Maximum saved `%t` templates; `0` disables saving. |
-| `capture.clipboard_history` | `auto`, `alfred`, `clipy`, `command`, or `off` | `auto` | Provider for `%c<N>` (N ≥ 2): `auto` tries Alfred then Clipy on macOS; named managers are macOS-only; `command` uses `capture.clipboard_history_command`; `off` refuses counted reads while `%c` works. |
+| `capture.clipboard_history` | `auto`, `alfred`, `clipy`, `command`, or `off` | `auto` | `%c<N>` (N ≥ 2). Auto tries Alfred then Clipy (macOS only). `command` uses the next setting. `off` disables history. |
 | `capture.clipboard_history_command` | Non-empty list of non-empty strings | Unset | Argv for `command`; Bob appends count and expects newest-first JSON. |
-| `capture.type_leads` | Mapping: type name → one-line lead or `null` | Unset | Editor-only title text; trimmed, parser-validated, ≤64 chars ([typing tasks](../capture.md#typing-tasks-with-type)). |
+| `capture.type_leads` | Type → one-line lead or `null` | Unset | [Editor title prefix](../capture.md#typing-tasks-with-type), trimmed and validated, ≤64 characters. |
 | `capture.type_accelerators` | Type → one ASCII letter from its name, or `null` | Unset | Key in `#`, `=`, and `x=` menus; duplicate letters and clock-tag prefixes warn and are skipped. |
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
 | `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys match; invalid entries warn and are skipped. |
 | `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in configured scopes. |
-| `capture.tags` | List (below) | Built-in six | [`%o:` and Task Card Tags catalog](../capture.md#tags) |
+| `capture.tags` | Ordered list below | Six built-ins | [Catalog](../capture.md#tags) for `bob tags`, `%o:`, and Task Card Tags. |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
 Unresolved scopes refuse capture ([route scopes](../capture.md#route-scopes)).
@@ -214,7 +218,7 @@ planning. See [archive contract](../task-archive.md#command).
 | --- | --- | --- | --- |
 | `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset (no configured types) | Declares the task type vocabulary and each type's color. `themes` remains a legacy alias with the same shape. |
 
-Keys are single type names; quote YAML numbers and booleans. Values are
+Quote numeric and boolean type names. Values are
 case-insensitive palette slots (`blue`, `orange`, `aqua`, `yellow`, `magenta`,
 `green`, `violet`, `red`), `auto`, or null. `auto` and null fall through to
 pin, exempt, area, then hash. Invalid values, duplicate normalized names,
@@ -222,9 +226,8 @@ non-mappings, or both `types` and `themes` discard the vocabulary with warnings
 in `bob types list`, `bob plan`, and `bob capture`. Configured colors override
 pins; `bob types color` refuses them with `config_color`.
 
-When configured, this vocabulary also restricts new Pomodoro names, including
-every `+` component. Existing open names remain selectable; see
-[named starts](capture-syntax.md#equals-named).
+Each component of a new [Pomodoro name](capture-syntax.md#equals-named)
+must match the configured vocabulary. Existing open names remain selectable.
 
 See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
 
@@ -247,15 +250,14 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 | `relations.successor_labels` | List of relation labels | `[]` | Offer eligible sources when Bob parks or completes their target with `plan.link_unblocked` enabled; later links make no offer ([successor labels](../task-relations.md#20-successor-labels)). |
 | `relations.merge_labels` | List of relation labels | `[]` | Merge an open source into the target on commit; capture and `bob task merge` default to `merged into` ([merge labels](../task-relations.md#21-merge-labels)). |
 
-Invalid `linked_from_*` values warn, falling back to `true`. See
-[Task relations](../task-relations.md#12-kill-switch-outputs-and-warnings).
+Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-outputs-and-warnings)
+and default to `true`. The source owns LINKS. Parking leaves the target
+Pending and unlinked today.
 
-LINKS belongs to the source task; parking leaves the target In Progress (Pending), unlinked today.
-
-Missing, `null`, and `[]` label lists are empty. Non-lists warn and disable
-that list; invalid entries are skipped and duplicate keys collapse. Shared keys
-warn and drop from conflicting lists. Hiding a label (capture's `||`) affects
-suggestions only; its effect still applies.
+Missing or `null` lists are empty. Non-lists warn and disable that list.
+Bob skips invalid entries, collapses duplicates, and warns before dropping
+conflicting keys. `recurred from` and `recurred to` are reserved for history.
+`||` hides suggestions only.
 
 Cancel and complete lists also accept `{label, dependents: free|move}`
 ([§23](../task-relations.md#23-moving-dependents)). A bad mapping is skipped
@@ -264,9 +266,9 @@ whole (link only). Merge always moves dependents; no `dependents` key.
 ### `recur`
 
 `recur.auto_link`: `smart` (default), `all`, `non_checklist`, or `off`.
-`smart` links non-checklist tasks plus PRE/POST checklists with records or
-authored IDs. Invalid values error; see
-[Recurring tasks](../recurring-tasks.md#occurrence-chain).
+`smart` [links occurrences](../recurring-tasks.md#occurrence-chain) except
+PRE/POST checklists without records or authored IDs. Capture and Pomodoro
+closes fall back to `smart` for invalid values.
 
 ### `freshness`
 
@@ -455,9 +457,8 @@ Malformed metric definitions warn without blocking other metrics.
 
 ## `BOB_*` environment variables
 
-Unset or empty values use the listed fallback unless noted. Paths expand `~`
-only where noted. Command strings split on whitespace without shell quoting
-unless noted otherwise.
+Unless specified, empty means unset, paths preserve `~`, and commands split
+on whitespace without shell quoting.
 
 ### Vault, clock, and state
 

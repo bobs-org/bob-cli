@@ -74,17 +74,18 @@ paths and Amazon product pages keep the ordinary-item or refusal behavior
 described under [URL routing](#url-routing).
 
 `bob ref create --dry-run` skips installing the final PDF and audio. A local
-PDF or Markdown file stays local: Markdown returns before pandoc runs. A PDF
+PDF or Markdown file stays local. Bob may run pandoc to check
+[local file links](highlights-create.md#local-file-links). A PDF
 URL is downloaded, and an arXiv target downloads both the metadata and the
 PDF, before the dry-run report. A web article, including `--html`, launches
 the browser and loads the page, then skips image localization and the PDF
 write. For an offline link preview, use `bob capture --dry-run '<URL> @<route>'`.
 
-When the target is a prose note, `bob ref create` archives its exact source
-bytes in `.bob/prose-snapshots/` before rendering. Dry runs say which version
-would be archived. An archive failure is reported as a warning and does not
-stop PDF creation; an output path outside the Highlights library skips the
-archive.
+Before printing an [eligible vault note](snapshots.md#eligibility),
+`bob ref create` keeps its source text or reuses a matching version.
+Tracks and records share the album's history. A failure to keep warns
+and printing continues. See [automatic versions and exceptions](snapshots.md#keeping-from-bob-ref-create)
+and [dry-run output](highlights-create.md#dry-run-output).
 
 The reading queue is derived from notes under `ref/`. A pending capture job or
 an intake PDF under `xlib/` does not appear in `ref list` until a scan creates
@@ -130,7 +131,7 @@ pointers, digest mismatches, missing catalogs, orphans, and ignored
 `code.json` files, with `bob ref attach-source` and
 [Reference sources](vault-git-sync.md#reference-sources) as hints.
 Frozen notes under `ref_history/` keep their pointer, so a store the
-archive still names is not an orphan. Doctor never writes.
+archive still names is not an orphan. Doctor leaves the vault unchanged.
 Catalogs that predate link recording append
 `· N without links — bob ref recatalog` without changing the row's level.
 
@@ -1470,8 +1471,8 @@ the same envelope with `command: "ref today"` and the error codes in
 Bare public links captured with `bob capture`, shared to Google Keep
 and pulled with `bob gkeep pull`, or previewed with `bob capture-parse`
 are classified as references instead of inbox tasks. A routed capture saves a
-background job and prints `→ reading queue` before any note exists; a bare
-URL with a default parent refuses with `ref_parent_required`.
+background job and prints the destination, such as `→ workshop`. A new
+URL without a named parent refuses with `ref_parent_required`.
 Keep clips an intake PDF during `pull`. `bob ref scan` writes the note
 that `bob ref list` shows. `capture-parse` only classifies. The
 classifier, policy, and offline verdict below are shared by every entry

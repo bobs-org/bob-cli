@@ -55,7 +55,7 @@ stay in the parent).
 | Thing | Fate |
 | --- | --- |
 | S's task line | `[-]` with `[cancelled:: today]` and the merge's `[closed_at::]` minute, the run's one clock (a Cancel Log provenance entry carries the same minute). `^id`, fields, and the creation date are kept, so every link to S still resolves. |
-| S's description | For a task T, becomes one depth-1 requirement `- [ ] <description>` in T's reqs zone. Its head gets a trailing `[created_at:: M]` at the merge's minute (the same minute as S's `closed_at`) through the [requirement write gate](task-instants.md#write-gate): it stays plain when M is exactly T's valid `created_at`, when T is recurring, and when the capture draft doing the merge created T (a `<` merge-in). For a drawer or section, becomes the plain title bullet `- <description>`. The text comes from Bob's description extractor (`note_tasks::clean_description`). It carries **no link back to S**: a ring would draw ⊘ beside live work, and S would gain a reverse mention. Provenance is T's _merged from_ chip. The copy and every title the merge reports drop S's [agent link](agents.md#bind); S's cancelled line keeps it. |
+| S's description | On task T, becomes a depth-1 requirement `- [ ] <description>`. Its [birth minute](task-instants.md#write-gate) matches S's `closed_at`, omitted if T was born in that minute or created in the same draft (`<`). A drawer or section gets a plain title bullet `- <description>`. Bob extracts the description with `note_tasks::clean_description`. The copy omits the link back to S to avoid a cancelled status ring and reverse mention. T's _merged from_ chip records provenance. The copy and reported titles omit S's [agent link](agents.md#bind), which stays on S's cancelled line. |
 | S's authored body (continuation paragraphs, tables, fences, and authored children) | Copied under the new requirement or title bullet with relative structure kept, including bytes before the first child and body text without a list wrapper. Under a task, S's reqs become depth-2 reqs, keep their bytes (a `created_at` they carry included, and none is added), and bold drawers remain notes; under a drawer or section the existing plain-title shape is kept. S keeps the originals. Copies strip only live `^id` anchors and live `[id::]` fields outside inline and fenced code; inline-code and fenced-code bytes (including literal `[id:: ...]`, `^id`, wiki links, and Markdown links) are preserved byte-for-byte, and ordinary non-task prose containing `#task` is never treated as a task row. Same-note block links in the copy (`[[#^x]]`, `(#^x)`) name S's note. Same-named drawers are **not** flattened into T's drawers. |
 | S's open nested tasks | The merge is refused (`merge_source_open_subtasks`). |
 | S's managed children: Depends-On, BLOCKS, LINKS, LINKED FROM, and the Schedule, Work, Rotten, and Cancel logs | Stay on S as history. An existing Cancel Log gets `*YYYY-MM-DD HH:MM* — 🪢 merged into [[T]]` prepended, as relation cancels do today. |
@@ -84,6 +84,10 @@ Blocked), then **T is offered once**.
   and stamps it fresh. Bob never auto-links.
 
 ## 4. Containers and the strict section resolver
+
+A recurring task refuses a direct merge (`merge_target_recurring`).
+Its Notes drawer can receive the material without making it a standing
+requirement on every [occurrence](recurring-tasks.md#done-planning).
 
 - **Task:** `task_block_layout::insert_reqs` appends each source as a depth-1
   req at the end of T's reqs zone. If T had no reqs, the first-req scoop

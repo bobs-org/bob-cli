@@ -1,6 +1,6 @@
 ---
 title: Agent notes
-description: The agent note species at agents/<YYYY>/<stem>.md, its v1 frontmatter, states, Bob-managed region, inert agent text, the bob agents bind task-line writer and dispatch claims, the human-only accept, drop and redo verbs, the bob agents requests contract, the agents.writer pin, the bob agents anchor writer, the bob agents refuse warning row, and bob agents JSON.
+description: Agent note files, task requests, dispatch, review actions, and JSON responses from bob agents.
 ---
 
 # Agent notes
@@ -30,8 +30,9 @@ not by a configured type: [Go To Notes](capture.md#going-to-a-note-with) lists a
 the agents folder as kind `agent` (rank 4). It is **not** a
 [property-card](props.md) species in v1, so no `=` editor owns its keys.
 
-The task line links the note once, when the agent is [bound](#bind). Every
-later state change is written to the agent note only, never to the task line.
+[Binding](#bind) links the agent note from the task. Progress updates,
+[drop](#drop), and [redo](#redo) leave the task alone. [Accept](#accept)
+also completes an eligible open task.
 
 ## Example
 
@@ -366,11 +367,15 @@ the note is still in that state, so a card will not act on a note that
 changed since it rendered. An already-accepted note is a no-op
 (`changed: false`), even when `-s` still names the pre-accept state.
 
-In one vault-lock transaction it completes the bound task through the same
-engine as `bob capture '!note:…'` and sets the note to `accepted`, with a
-timeline entry and `state_since`. A Gmail-bound task refuses with
-`mail_close_confirmation_required`; a recurring task refuses like capture.
-An already-done task skips the complete and only writes the note.
+Under one vault lock, Bob completes the bound task and sets the note to
+`accepted` with a timeline entry and `state_since`. If the task is already
+Done, Bob updates only the note. The following restrictions apply even to
+Done tasks.
+
+- A recurring task refuses with `invalid_value`. The
+  [`!note:id` gesture](capture.md#completing-tasks-with) can close a
+  recurring task and write its next occurrence independently of acceptance.
+- A Gmail-bound task refuses with `mail_close_confirmation_required`.
 
 ## Drop {#drop}
 

@@ -5,10 +5,9 @@ description: Task-line anatomy, lanes, fields, and the note types that make up a
 
 # Vault format
 
-A Bob vault is an Obsidian Markdown folder. Linked contracts specify behavior.
-
-Paths are relative to the vault root: `--bob-dir`, then `BOB_DIR`, then `~/bob`.
-Examples: [demo vault](../start/first-bob-day.md), `BOB_NOW=2026-10-20`.
+A Bob vault is an Obsidian Markdown folder. Paths are relative to the vault
+root. `--bob-dir` overrides `BOB_DIR`, which defaults to `~/bob`.
+See the [demo vault](../start/first-bob-day.md) for a working example.
 
 ## Task-line anatomy
 
@@ -33,20 +32,16 @@ Rendered line (canonical Markdown has no callout markers):
 | 11 | `[dependsOn:: work__prep]` | Derived projection of the Depends-On line. |
 | 12 | `^queue` | Trailing block ID. Task Links and capture tokens point here. |
 
-A dedicated Task Link under today's open Pomodoros adds a display-only 🍅
-Today mark.
-
-The freshness group (`fresh`, `refresh`, `keeps`, `unblocked`), then the
-minute companions (`closed_at`, `created_at`), sit before the trailing Tasks
-suffix (`scheduled`, `created`, `id`, `dependsOn`). The block ID is last.
-The `[type::]` (`[theme::]` legacy) and `[root::]` fields sit before the
-trailing metadata run (other fields, tags, `^id`); freshness stamps land
-after them.
+`type` and `root` precede freshness fields (`fresh`, `refresh`, `keeps`,
+`unblocked`), then `closed_at` and `created_at`. On this layout,
+[`@route+id %o:hide`](capture-syntax.md#plus-tag-existing) inserts `#hide`
+after the stamps and before Tasks fields such as `scheduled` and `created`.
+The block ID stays last.
 
 Captured blocked dependent:
 
 ```bob-task
-- [?] #task Review the intake queue [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
+- [?] #task Review the intake queue [created_at:: 2026-10-20T12:00] [created::2026-10-20] [id:: work__queue] [dependsOn:: work__prep] ^queue
 ```
 
 Contract: [Task type suggestions](../task-types.md#pt13-task-type-suggestions),
@@ -83,9 +78,10 @@ Contract: [Getting started](../getting-started.md#vault-requirements),
 [Task Status Hooks](../task-status-hooks.md),
 [Next and Pending are sticky](../develop/decisions.md#task-lanes-are-sticky).
 
-Nested checkboxes without `#task` are [requirements](../task-requirements.md),
-not lanes. `#task` list lines have one [anatomy](../task-anatomy.md) role;
-only notes wear the default dot.
+Checkboxes without `#task` directly under a task or requirement are
+[requirements](../task-requirements.md). Later additions can carry their own
+[`created_at`](../task-instants.md#write-gate) before any `^anchor`.
+Only [notes](../task-anatomy.md) wear the default dot.
 
 ## Authored and derived fields
 
@@ -93,8 +89,8 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 
 | Field | Form | Ownership |
 | --- | --- | --- |
-| `scheduled` | `[scheduled:: YYYY-MM-DD]` | Authored. Capture `%s<N>` and `%p<N>`, Task Card, and `bob task reroll` write it. A Gmail reply hold also writes it while exact `#awaiting_reply` is present (send-local date plus `gmail.sync.reply_wait_days`); a new outgoing turn replaces it, and a reply or bounce removes the tag and this field together. A date after today blocks the task. |
-| `due` | `[due:: YYYY-MM-DD]` | Authored Tasks field. Bob almost never writes it; date marks do not render it. |
+| `scheduled` | `[scheduled:: YYYY-MM-DD]` | `%s<N>`, `%p<N>`, Task Card, or `bob task reroll`. Future dates block. Each outgoing Gmail turn with `#awaiting_reply` resets the date to local send date plus `gmail.sync.reply_wait_days`. Replies and bounces remove both. |
+| `due`, `start` | `[due:: YYYY-MM-DD]`, `[start:: YYYY-MM-DD]` | Authored Tasks dates. Date marks leave them untouched. |
 | `created` | `[created::YYYY-MM-DD]` | Written on capture (local date from `BOB_NOW`, `DATE`, or the clock). |
 | `completion` | `[completion:: YYYY-MM-DD]` | Written when the task is Done. |
 | `cancelled` | `[cancelled:: YYYY-MM-DD]` | Written when the task is Cancelled. |
@@ -107,7 +103,7 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `refresh` | `[refresh:: N]` | Optional per-task interval, 1–365 days. |
 | `keeps` | `[keeps:: N]` | Human keep streak on the current rung, 1–999. Reconcile lane raises clear it; automation never increments it. |
 | `unblocked` | `[unblocked:: YYYY-MM-DD]` | Machine WRITE on automatic Blocked → Ready recovery, unless a skip applies. |
-| `repeat` | `[repeat:: every day when done]` | Authored Tasks recurrence rule that must start with `every`; PRE/POST checklist rows need `when done`; rendered as a [recurrence mark](../date-marks.md#recurrence-not-a-date). |
+| `repeat` | `[repeat:: every day when done]` | [Rules](../recurring-tasks.md#rules-bob-understands) start with `every`. Bob advances from `due`, then `scheduled`, then `start` in preference order. `when done` counts from the action date. PRE/POST checklists need it. See [recurrence marks](../date-marks.md#recurrence-not-a-date). |
 | `type` (`theme` legacy) | `[type:: NAME]` or `(type:: NAME)` (`[theme:: NAME]` / `(theme:: NAME)` still read) | Authored deliberate exception to the suggested type. Exactly one valid field across both keys sets the task; duplicates or an invalid value fall back to inheritance with a `repair` marker. Closed tasks keep the field as history. |
 | `root` | `[root:: NOTE]` or `(root:: NOTE)` | Authored as-if-residence home. Exactly one field whose value resolves to a note X attributes the task as if it lived in X; duplicates, invalid values, missing/ambiguous notes, and notes with no area or project are ignored with a stats lint. Closed tasks keep the field, and it keeps applying. |
 
@@ -180,8 +176,8 @@ transition dates inside the italic lead: `*STAMP · FROM → TO*`,
 `*STAMP · TO*`, or `*STAMP*`; legacy `*FROM → TO*` and `*TO*` stay valid.
 Field dates such as `[cancelled::]` stay dates.
 
-Notes captured onto an existing task lead with `*STAMP* — `
-([contract](../capture.md#task-note-stamps)).
+Capture prefixes plain [task notes](../capture.md#task-note-stamps) with
+`*STAMP* — ` unless filed in the task's creation draft or recorded birth minute.
 
 Rotten bodies keep their rung grammar: a counted keep is
 `*STAMP* — <reason> · kept N× in <Rung>` (or `at <Level>` for P-levels);
@@ -210,7 +206,7 @@ DST minutes.
 | --- | --- | --- |
 | Lane | Ready / Next / Pending / Blocked / Done / Cancelled | Checkbox symbol (see above). |
 | Freshness | Whether a human has confirmed the task as written, and whether that confirmation is still due | `[fresh::]`, `[refresh::]`, `[keeps::]`, `[unblocked::]`. Never a lane change. |
-| Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. Not a tag, field, or path filter. |
+| Today | Open tasks with a dedicated Task Link under today's **open** Pomodoros | Computed at read time. The 🍅 mark is display-only. |
 
 The morning walk visits PRE → NEW → PROJECTS → PENDING → NEXT → RECURRING →
 TICKLER → ROTTEN → POST. Tiers are a review queue, not extra checkboxes.
@@ -740,8 +736,8 @@ source_pdf: "[[lib/papers/example.pdf]]"
 ---
 ```
 
-Optional one-line `summary:` supplies the Ref Card's dek; absence leaves no
-placeholder.
+Optional `summary:` supplies the Ref Card subtitle. `agent` and `agent_url`
+[credit a synthesis agent](../highlights-create.md#recapture).
 
 ```bob-task
 - [ ] #task #ref [[lib/papers/example.pdf]] #hide ^ref
@@ -840,8 +836,7 @@ attachments, and confirmed sending.
 
 ## Directory tree
 
-Default layout relative to `BOB_DIR`. Only some paths are required; others
-appear when a command writes them.
+Default paths relative to the vault root.
 
 ```text
 vault/
@@ -872,9 +867,12 @@ vault/
 ├── img/                     # imported images
 ├── vid/                     # imported MP4, MOV, WebM, and MKV videos
 ├── file/                    # other imported files and clipboard snippets
+├── _generated/ref-files/    # local files copied for PDF links
 ├── _conflicts/              # local copies vault-sync could not merge
 ├── _templates/              # skipped by lane queries
 ├── .bob/                    # machine data; never scanned as notes
+│   ├── snapshots/           # kept note and album source files
+│   ├── prose-snapshots/     # kept prose versions
 │   ├── ref-sources/         # write-once saved Markdown + code.json catalogs
 │   ├── themes/              # synced per-host theme preference journals
 │   ├── relations/           # synced per-host relation-label preference journals
@@ -898,10 +896,10 @@ vault/
 | `.obsidian/plugins/obsidian-tasks-plugin/data.json` | Needed for Dataview Tasks and Blocked writes | none |
 | `.obsidian/plugins/dataview/data.json` | Optional; read by `bob query` rendering and snapshot inline-query detection | none |
 
-`.bob/` is machine data (preference journals, Keep import receipts, and
-saved reference sources). Note walkers never scan it as vault notes:
-task archive, link repair, project and ready scans, task-status hooks,
-`bob query`, and the gkeep ledger skip it.
+Note scans skip `.bob/`. [Snapshots](../snapshots.md#the-stores) keep source
+versions. [Reference sources](../highlights-create.md#saved-markdown) preserve
+the Markdown prepared for a PDF. [Carried files](../highlights-create.md#local-file-links)
+keep local PDF links usable.
 
 `.bob/gmail/<host>.jsonl` holds body-free Gmail receipts, one JSON object
 per line with `v`, `ts`, `host`, `kind`, and `value`. Sync enrolls by

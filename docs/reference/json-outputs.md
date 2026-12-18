@@ -5,11 +5,12 @@ description: Machine-readable Bob output contracts.
 
 # JSON outputs
 
-Examples: `BOB_NOW`, `TZ=UTC`.
+Examples use `BOB_NOW=2026-10-20T12:00:00` and `TZ=UTC`.
 
 ## Framing
 
-JSON is stdout; chatter is stderr. Usage errors exit 2.
+JSON goes to stdout and diagnostics to stderr. [Reference import previews](../highlights-create.md#dry-run-output)
+can include human-readable output. Usage errors exit 2.
 Some helper errors are unversioned
 `{"ok":false,"error":"…"}`.
 
@@ -20,7 +21,7 @@ bob capture-parse -f json -- 'Buy milk @dev'
 ```
 
 ```text { .no-copy title="Output (selected fields)" }
-{"ok":true,"schema_version":1,"grammar":50,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
+{"ok":true,"schema_version":1,"grammar":51,"input":"Buy milk @dev","body":"Buy milk","mode":"task","route":"dev","section":null,"block_id":null,"needs":[],"spans":[{"start":9,"end":13,"kind":"route"}],"diagnostics":[]}
 ```
 
 ```bash
@@ -37,7 +38,14 @@ bob plan -f json -b /path/to/synthetic-vault
 
 ## Capture and protocol helpers
 
-Capture and protocol helper envelopes now live on [Capture JSON outputs](json-capture.md#capture-and-protocol-helpers): capture, parse, complete, rewrite, targets, tasks, templates, record and album reports, area, notebook, project, task-log and bank reports, session edits, move-choice, inbox-routing, mail-close, and similar-task results, including [capture snooze](json-capture.md#capture-snooze), [record notes](json-capture.md#record-notes), [Took receipts](json-capture.md#took-receipts), and [task-type tag teaching](json-capture.md#task-type-tag-teaching).
+[Capture JSON outputs](json-capture.md#capture-and-protocol-helpers) covers
+drafts, editor commands, discovery, and templates. Common lookups include
+[tags](json-capture.md#task-tags), [recurring closes](json-capture.md#recurring-closes),
+[past work](json-capture.md#took-receipts), and [successor offers](json-capture.md#session-edits-and-successor-offers).
+That page also lists [album](json-capture.md#album-reports),
+[record](json-capture.md#record-reports), [area](json-capture.md#area-reports),
+[notebook](json-capture.md#notebook-reports), [project](json-capture.md#project-reports),
+[task log](json-capture.md#task-log-reports), and [bank](json-capture.md#bank-reports) reports.
 
 ## Plan, readiness, freshness, and stats
 
@@ -141,17 +149,53 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob prose extract`, `inline`, `align` | `-f json` | ProseConversion (optional `summary`) or [align plan](../records.md#aligning-sections-with-headings); preview unless `-w` | `schema_version: 1` | [ProseConversion](../prose.md#json-proseconversion-v1) |
 
 `bob articles` aliases `bob prose`. `bob nightly` has no JSON flag.
-[`bob agents`](../agents.md#json): `schema_version: 1`.
+
+## Note snapshots
+
+[`bob snapshots`](cli/snapshots.md) defaults to `list`. JSON reports use
+`-f json`, `schema_version: 1`, and a `command` such as `snapshots.keep`.
+[`show`](../snapshots.md#show) prints the original bytes and has no JSON flag.
+
+| Command | Result |
+| --- | --- |
+| `bob snapshots list [NOTE]` | `subjects[]` with versions, reading copies, and live changes. A named note adds `note` and `target`. A track and its album share a history. |
+| `bob snapshots keep NOTE` | `written`, `version`, `reading`, `sync`, `warnings`, and `error`. `-m` skips the PDF. `-s VERSION` prints from kept text. |
+| `bob snapshots diff NOTE [FROM] [TO]` | `from`, `to`, `changed`, and `engine` with [kind-specific results](../snapshots.md#snapshot_diff_v1). Defaults to the latest version against the live note. |
+| `bob snapshots check` | `ok` and `findings[]`. Findings give exit 1. |
+| `bob snapshots recover NOTE` | `recover.matched[]` and `recover.unmatched[]` for [exact matches in vault Git](../snapshots.md#recovering-old-reading-copies), plus `written`, `sync`, `warnings`, and `error`. |
+
+Both `keep` and `recover` preview unless passed `-w`. A keep can succeed
+even when printing fails (exit 1). The [version ID](../snapshots.md#history)
+is stable across syncs. A `vN` number can change when an earlier version
+arrives. See [snapshot JSON](../snapshots.md#json) and [exit codes](../snapshots.md#exit-codes).
+
+## Agent notes and requests
+
+[`bob agents`](../agents.md#json) defaults to `list`. All subcommands
+accept `-f json` and return `ok` and `schema_version: 1`.
+
+| Command | Result |
+| --- | --- |
+| `bob agents requests` | Tagged tasks in `requests[]`, with `count`, `eligible`, and `warnings[]`. Blocked tasks are listed but ineligible. |
+| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) include untagged tasks. Line numbers start at 1. A valid requirement birth minute appears in `snapshot.reqs[].created_at`. |
+| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress` and `report_artifact`. |
+| `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
+| `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, and `events_added`. |
+| `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, `redo` adds `change_request`. |
 
 ## References, jobs, Keep, plugins, and status
 
 `ref find/list/show` rows contain `book: null` or a [book](../books.md#json)
 summary `{project, chapters: {total, read, skipped, current}}`.
 Only `show` adds nonempty `chapters.rows`.
+The [reference row](../ref.md#json-envelope) also carries `agent` and
+`agent_url` for the agent credited with producing the report. Each can
+be null. The hosted agent page is separate from the source URL.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
+| `bob ref create` | `-d -j` (dry run only) | JSON plans contain `ok`, `dry_run`, `writes: "none"`, and optional `agent` and `agent_url`. Book plans can include `outline`, `book_birth`, or `book_overwrite`. Markdown and vault notes can produce human text on stdout. | Unversioned | [Output by source](../highlights-create.md#dry-run-output), [credits and recapture](../highlights-create.md#recapture) |
 | `bob ref find` | `-f json` | Library verdicts and title candidates | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref list` | `-f json` | Reading state, dates, parents, nullable `source_markdown` | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref show` | `-f json` | Note, annotation pointers, nullable `source_markdown`, nonempty `sections` | `schema_version: 1` | [Reference library](../ref.md) |

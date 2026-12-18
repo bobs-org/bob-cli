@@ -5,12 +5,13 @@ description: Recurrence rules, occurrence planning, recipe movement, and chain l
 
 # Recurring tasks
 
-Bob owns the recurring spawn: every managed close of a recurring task goes
-through one planner that writes the next occurrence with Tasks' dates and
-Tasks syntax on disk. The engine behind it is pure (`src/native/task_recur/`)
-and pinned to Tasks 8.7.0 by golden vectors
-(`tests/fixtures/task_recur/rule_vectors.json`), whose expected dates were
-computed by Tasks' own `Recurrence` — never hand-authored.
+Bob keeps each closed occurrence as a record. **Done** completes it and
+**Skip** cancels it. Both write the next occurrence immediately above the
+record. **Stop** cancels the occurrence and ends the series.
+
+The repeat rule and dates use Obsidian Tasks syntax. The date examples
+in `tests/fixtures/task_recur/rule_vectors.json` use expected values
+computed by Tasks 8.7.0.
 
 ## Rules Bob understands
 
@@ -36,9 +37,10 @@ then start. Other present dates keep their day offset from the reference —
 a task due two days after its scheduled date keeps that gap. `when done`
 counts from the gesture day instead (closing late pushes the next occurrence
 out; closing early pulls it in). Fixed-cadence rules step from the reference
-date, even when that date is still past. The close planner advances one more
-run when the resulting reference is still on or before the gesture day; any
-remaining overdue run is reported with `still_due`.
+date. If that first step lands on or before the day of the action, Bob
+sets `still_due: true` and advances exactly one more time. The flag records
+the extra step. For example, closing a daily task due October 19 on October
+20 produces October 21 with `still_due: true`.
 
 Month-end clamps instead of skipping: `every month` from January 31 lands on
 February 28. A rule that names its day skips months without one: `every
@@ -64,7 +66,8 @@ Short forms expand to canonical Tasks English. A trailing `!` adds
 
 ## Refusals
 
-A close on a recurring row never guesses. Two refusals name the rule:
+Done and Skip require a supported rule and at least one date. Stop needs
+neither to end the series. A whole-item `!` close exits 2 on either error.
 
 - `unsupported recurrence rule: '<rule>'` (`recurring_rule_unsupported`) — the
   text is outside the grammar above. This includes rules Tasks would silently
@@ -81,18 +84,14 @@ before close time:
 | --- | --- | --- |
 | `recurring_invalid_rule` | An open row's `[repeat::]` is outside the grammar. The message quotes the rule. | Edit the field, or press `r` on the Task Card to rewrite the rule with a live next-three preview. |
 | `recurring_stale_fields` | An open recurring row still carries `[fresh::]`, `[keeps::]`, `[unblocked::]`, or `[created_at::]`. | `bob task tidy` strips those fields. |
-| `recurring_recipe_stranded` | An open clone sits adjacent to a closed occurrence that still has the recipe (reqs or named drawers) while the open row has none. Report only; names both lines. | Leave the pair; the next epic's raw-click backstop repairs it. |
+| `recurring_recipe_stranded` | A closed occurrence still has requirements or named drawers and the adjacent open copy has neither. | The report names both lines. Check which instructions belong on the open task. |
 | `recurring_undated` | An open recurring row has no scheduled, due, or start date. | Add a date. |
 
 ## Done planning
 
-For a managed Done, Bob closes the current occurrence and plans its next
-occurrence in the same postimage. The next task is placed immediately above
-the closed task. Its checkbox is `[?]` when its earliest date is in the
-future and `[ ]` otherwise. Fixed cadence advances from the current reference
-date; `when done` advances from the gesture day. If a fixed cadence still
-lands on or before the gesture day, Bob advances one additional run and marks
-`still_due` in the close summary.
+Bob writes both occurrences in one edit. The next task (the spawn) is
+Blocked `[?]` when its earliest date is in the future and Ready `[ ]`
+otherwise. The standing instructions that travel with it form its recipe.
 
 The spawn keeps the description, tags, repeat rule, type, priority, refresh
 setting, and other ordinary fields. It gets `[created:: today]` and the next
@@ -143,9 +142,6 @@ Stop ends the series. The closed row is `[-]` with `[cancelled::]` and
 when the caller passes one), and Bob writes no spawn and no chain. Recipe
 rows stay on the cancelled task.
 
-Neither kind calls the ordinary close-field helper after the planner has
-already written `[closed_at::]`; a second pass would strip the minute.
-
 ## Reopen reversal
 
 Reopening a managed recurring close asks `plan_reopen_reversal`. It finds
@@ -171,48 +167,32 @@ bob-plugins copies both files.
 
 ## Surfaces
 
-Every managed close of a recurring task goes through the planner:
-
-- `!` (`bob capture -d` whole-item completion) routes a recurring root
-  through `plan_recurring_close(Done)` inside the staged batch, then runs
-  successors, retirement, offer-close, and settle exactly once. The JSON
-  gains an additive `recurrence` object with the spawn line, next dates,
-  chain target, minted IDs, and moved counts. Unparseable and undated
-  rules refuse with `recurring_rule_unsupported` / `recurring_undated`,
-  naming the rule.
-- The `!` picker lists recurring rows as enabled; the `recurring` flag
-  stays for display. There is no sink-last sort and no disabled reason.
-- Pomodoro `x` / `=x` routes a recurring linked root through the planner.
-  A recurring descendant reached by a tree close stays open with reason
-  `recurring` under both root policies — a chore embedded under other
-  work never closes implicitly.
-- Relation complete labels on a recurring target close through the
-  planner (Done). Relation cancel labels keep refusing, naming Skip or
-  Stop on the Task Card, because a label cannot say which one. Relation
-  merge labels keep refusing a recurring source.
-- Merging into a recurring task refuses with `merge_target_recurring`:
-  merge into its Notes drawer instead, so the source does not recur
-  forever. Drawer and section targets on a recurring task stay allowed.
-- No message says Tasks writes the next occurrence. Closes that Bob now
-  owns name Bob's spawn; refusals that stay refused name `!` or the Task
-  Card Skip/Stop gesture.
-- Mac Capture inherits all of this through bob's JSON with no Swift
-  change and no protocol capability change.
+| Action | Effect on a recurring task |
+| --- | --- |
+| [`bob capture '!work:water'`](capture.md#completing-tasks-with) | Done. `-d` previews the close and `-f json` reports [the next occurrence](reference/json-capture.md#recurring-closes). The `!` picker ranks recurring tasks normally. |
+| [`-T` / `--took`](capture.md#recording-a-past-pomodoro-with-took) | Ineligible for recording a past session with the close. |
+| Pomodoro close with a Done outcome, such as `x!` | Done for a directly linked task. A recurring descendant reached through another task stays open with reason `recurring`. |
+| [Complete label](task-relations.md#18-complete-labels) in capture | Done for the source of the relation. |
+| Cancel label | Refused. The [Task Card](projects.md#task-card) offers Skip or Stop with `Space x` on a single recurring task. |
+| [Merge](task-merge.md) | A recurring task cannot be the source or the destination task. A drawer or section remains a valid destination. |
+| [`bob agents accept`](agents.md#accept) | Refused with `invalid_value`. |
 
 ## Pilot checklist
 
-Live with three shapes for a week before trusting the chain: a bare daily
-checklist row, a chip-heavy review with reqs and a named drawer, and an
-overdue fixed-date chore. Close each through its usual surface (`!`, `x!`,
-or Ctrl+Enter) and check four things after every close:
+Each Done or Skip creates exactly one next occurrence. With the default
+`smart` linking policy, these cases illustrate what remains on each task.
 
-- the next occurrence exists with Tasks' dates and the recipe aboard;
-- the closed row keeps the record and no history link points at the wrong
-  occurrence;
-- no duplicate head: one spawn per close, never two;
-- no retyped instructions: standing text lives in a named drawer, not the title.
+| Original task | Expected result |
+| --- | --- |
+| Daily PRE checklist item without an ID or record | A new occurrence without a history link |
+| Review with open requirements, a named drawer, and a Work Log | Requirements and drawer on the new occurrence, Work Log on the closed one |
+| Overdue fixed-date chore | One or two date advances, with a history link to the closed occurrence |
 
-`bob freshness list` stays free of `recurring_*` rows through the week. A
-raw checkbox click outside the managed surfaces leaves the recipe behind;
-`recurring_recipe_stranded` names the pair until the backstop repairs it,
-so close through a managed surface next time.
+A raw checkbox click outside these actions can leave the recipe behind.
+`bob freshness list` reports the affected pair as `recurring_recipe_stranded`.
+
+## Related
+
+- [Capture syntax](reference/capture-syntax.md#bang-complete)
+- [Recurring task configuration](reference/configuration.md#recur)
+- [Freshness review](freshness.md)
