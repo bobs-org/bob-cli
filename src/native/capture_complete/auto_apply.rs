@@ -34,7 +34,7 @@ pub(super) fn configured_types(
     accelerators: &crate::native::config::TypeAcceleratorsConfig,
 ) -> Option<Vec<ConfiguredType>> {
     catalog.configured_themes().map(|types| {
-        types
+        let raw: Vec<ConfiguredType> = types
             .iter()
             .map(|theme| ConfiguredType {
                 name: theme.name.clone(),
@@ -49,7 +49,8 @@ pub(super) fn configured_types(
                     })
                     .flatten(),
             })
-            .collect()
+            .collect();
+        type_expansion::sanitize_configured_types(&raw)
     })
 }
 
@@ -1011,15 +1012,7 @@ fn claimed_by_other(
     target: &ConfiguredType,
     prefix: &str,
 ) -> bool {
-    if prefix.len() != 1 {
-        return false;
-    }
-    let letter = prefix.as_bytes()[0].to_ascii_lowercase() as char;
-    configured.iter().any(|candidate| {
-        !candidate.hidden
-            && candidate.key != target.key
-            && candidate.accelerator == Some(letter)
-    })
+    type_expansion::claimed_by_other(configured, target, prefix)
 }
 
 fn unique_type<'a>(
@@ -1030,11 +1023,7 @@ fn unique_type<'a>(
 }
 
 fn name_has_prefix(name: &str, key: &str, query: &str) -> bool {
-    let query_slug = selector_slug(query);
-    let query_key = normalize_component(query);
-    (!query_slug.is_empty() && selector_slug(name).starts_with(&query_slug))
-        || (!query_key.is_empty()
-            && normalize_component(key).starts_with(&query_key))
+    type_expansion::name_has_prefix(name, key, query)
 }
 
 fn expandable_field(

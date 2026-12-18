@@ -752,7 +752,7 @@
       "name": "today-prefix-create-substring",
       "draft": "=bo",
       "today": [
-        "- [ ] () \u2014 ROBOT"
+        "- [ ] () — ROBOT"
       ],
       "history": {
         "2026-10-23": [
@@ -793,7 +793,7 @@
       "name": "prefix-shadowing",
       "draft": "=sase",
       "today": [
-        "- [ ] () \u2014 SASE V18"
+        "- [ ] () — SASE V18"
       ],
       "history": {
         "2026-10-23": [
@@ -817,8 +817,8 @@
       "name": "again-prefix-shadowing",
       "draft": "=sase",
       "today": [
-        "- [x] () \u2014 SASE",
-        "- [ ] () \u2014 SASE V18"
+        "- [x] () — SASE",
+        "- [ ] () — SASE V18"
       ],
       "history": {},
       "hidden": [],
@@ -863,7 +863,7 @@
       "name": "completed-link-context",
       "draft": "@inbox_t:foo1#bob",
       "today": [
-        "- [x] () \u2014 BOB"
+        "- [x] () — BOB"
       ],
       "history": {},
       "hidden": [],
@@ -880,7 +880,7 @@
       "name": "completed-start-context",
       "draft": "=bob",
       "today": [
-        "- [x] () \u2014 BOB"
+        "- [x] () — BOB"
       ],
       "history": {},
       "hidden": [],
@@ -1033,7 +1033,7 @@
       "name": "create-before-utilities",
       "draft": "=zzz",
       "today": [
-        "- [ ] (0900-0930) \u2014 RUN",
+        "- [ ] (0900-0930) — RUN",
         "- [ ] ()"
       ],
       "history": {
@@ -1063,7 +1063,7 @@
       "name": "today-component-exclusion-before-query",
       "draft": "=decks",
       "today": [
-        "- [ ] () \u2014 BOB + DECKS"
+        "- [ ] () — BOB + DECKS"
       ],
       "history": {
         "2026-10-23": [
@@ -1110,7 +1110,7 @@
       "name": "hidden-today-stays",
       "draft": "=bob",
       "today": [
-        "- [ ] () \u2014 BOB"
+        "- [ ] () — BOB"
       ],
       "history": {
         "2026-10-23": [
@@ -1131,8 +1131,8 @@
       "name": "literal-distinguishes-today-slug-collision",
       "draft": "=#\"SASE-V18",
       "today": [
-        "- [ ] () \u2014 SASE V18",
-        "- [ ] () \u2014 SASE-V18"
+        "- [ ] () — SASE V18",
+        "- [ ] () — SASE-V18"
       ],
       "history": {},
       "hidden": [],
@@ -1291,7 +1291,7 @@
       "name": "bob-2",
       "theme": "BOB",
       "today": [
-        "- [ ] () \u2014 BOB BUILD"
+        "- [ ] () — BOB BUILD"
       ],
       "draft": "=bo",
       "replacement": "#\"BOB\""
@@ -1300,7 +1300,7 @@
       "name": "bob-3",
       "theme": "BOB",
       "today": [
-        "- [ ] () \u2014 BOB BUILD"
+        "- [ ] () — BOB BUILD"
       ],
       "draft": "=bo",
       "replacement": "#\"BOB\""
@@ -1344,15 +1344,15 @@
       "name": "deep-work-9",
       "theme": "DEEP WORK",
       "today": [],
-      "draft": "=#\u201cDEEP",
+      "draft": "=#“DEEP",
       "replacement": "\"DEEP WORK\""
     },
     {
       "name": "again-prefix-shadowing",
       "theme": "SASE",
       "today": [
-        "- [x] () \u2014 SASE",
-        "- [ ] () \u2014 SASE V18"
+        "- [x] () — SASE",
+        "- [ ] () — SASE V18"
       ],
       "draft": "=sase",
       "replacement": "#\"SASE\""
@@ -2132,8 +2132,8 @@
       "id": "set-unicode-title",
       "op": "set",
       "name": "WRITE",
-      "before": "- [ ] Caf\u00e9 r\u00e9sum\u00e9 \u65e5\u672c\u8a9e ^id",
-      "after": "- [ ] Caf\u00e9 r\u00e9sum\u00e9 \u65e5\u672c\u8a9e [type:: WRITE] ^id"
+      "before": "- [ ] Café résumé 日本語 ^id",
+      "after": "- [ ] Café résumé 日本語 [type:: WRITE] ^id"
     },
     {
       "id": "set-unknown-trailing-key",
@@ -6309,6 +6309,3338 @@
         }
       ],
       "expected": null
+    }
+  ],
+  "type_expand": [
+    {
+      "name": "live-single-b",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "b",
+      "expected": {
+        "key": "build",
+        "name": "BUILD",
+        "kind": "prefix",
+        "accelerator": "b"
+      },
+      "accelerators": {
+        "build": "b",
+        "chore": "c",
+        "clean": "l",
+        "fix": "f",
+        "meet": "m",
+        "plan": "p",
+        "read": "r",
+        "test": "t",
+        "write": "w"
+      },
+      "ranges": {
+        "build": [
+          0,
+          1
+        ],
+        "chore": [
+          0,
+          1
+        ],
+        "clean": [
+          1,
+          2
+        ],
+        "fix": [
+          0,
+          1
+        ],
+        "meet": [
+          0,
+          1
+        ],
+        "plan": [
+          0,
+          1
+        ],
+        "read": [
+          0,
+          1
+        ],
+        "test": [
+          0,
+          1
+        ],
+        "write": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "name": "live-single-c",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "c",
+      "expected": {
+        "key": "chore",
+        "name": "CHORE",
+        "kind": "claimed",
+        "accelerator": "c"
+      }
+    },
+    {
+      "name": "live-single-l",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "l",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "claimed",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "live-single-f",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "f",
+      "expected": {
+        "key": "fix",
+        "name": "FIX",
+        "kind": "prefix",
+        "accelerator": "f"
+      }
+    },
+    {
+      "name": "live-single-m",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "m",
+      "expected": {
+        "key": "meet",
+        "name": "MEET",
+        "kind": "prefix",
+        "accelerator": "m"
+      }
+    },
+    {
+      "name": "live-single-p",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "p",
+      "expected": {
+        "key": "plan",
+        "name": "PLAN",
+        "kind": "prefix",
+        "accelerator": "p"
+      }
+    },
+    {
+      "name": "live-single-r",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "r",
+      "expected": {
+        "key": "read",
+        "name": "READ",
+        "kind": "prefix",
+        "accelerator": "r"
+      }
+    },
+    {
+      "name": "live-single-t",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "t",
+      "expected": {
+        "key": "test",
+        "name": "TEST",
+        "kind": "prefix",
+        "accelerator": "t"
+      }
+    },
+    {
+      "name": "live-single-w",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "w",
+      "expected": {
+        "key": "write",
+        "name": "WRITE",
+        "kind": "prefix",
+        "accelerator": "w"
+      }
+    },
+    {
+      "name": "live-redirect-cl",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "cl",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "prefix",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "live-redirect-cle",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "cle",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "prefix",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "live-redirect-clean",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "clean",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "prefix",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "live-redirect-ch",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "ch",
+      "expected": {
+        "key": "chore",
+        "name": "CHORE",
+        "kind": "prefix",
+        "accelerator": "c"
+      }
+    },
+    {
+      "name": "live-redirect-cho",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "cho",
+      "expected": {
+        "key": "chore",
+        "name": "CHORE",
+        "kind": "prefix",
+        "accelerator": "c"
+      }
+    },
+    {
+      "name": "learn-l-claimed",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "LEARN",
+          "key": "learn",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "l",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "claimed",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "learn-le-prefix",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "LEARN",
+          "key": "learn",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "le",
+      "expected": {
+        "key": "learn",
+        "name": "LEARN",
+        "kind": "prefix",
+        "accelerator": "le"
+      },
+      "accelerators": {
+        "clean": "l",
+        "learn": "le"
+      },
+      "ranges": {
+        "clean": [
+          1,
+          2
+        ],
+        "learn": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "name": "hidden-b-blocked",
+      "configured": [
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOB",
+          "key": "bob",
+          "hidden": true,
+          "accelerator": "b"
+        }
+      ],
+      "query": "b",
+      "expected": null
+    },
+    {
+      "name": "hidden-bo-blocked",
+      "configured": [
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOB",
+          "key": "bob",
+          "hidden": true,
+          "accelerator": "b"
+        }
+      ],
+      "query": "bo",
+      "expected": null
+    },
+    {
+      "name": "hidden-bob-blocked",
+      "configured": [
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOB",
+          "key": "bob",
+          "hidden": true,
+          "accelerator": "b"
+        }
+      ],
+      "query": "bob",
+      "expected": null
+    },
+    {
+      "name": "hidden-boo-prefix",
+      "configured": [
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOB",
+          "key": "bob",
+          "hidden": true,
+          "accelerator": "b"
+        }
+      ],
+      "query": "boo",
+      "expected": {
+        "key": "books",
+        "name": "BOOKS",
+        "kind": "prefix",
+        "accelerator": "boo"
+      },
+      "accelerators": {
+        "books": "boo",
+        "bob": null
+      },
+      "ranges": {
+        "books": [
+          0,
+          3
+        ],
+        "bob": null
+      }
+    },
+    {
+      "name": "invalid-c-duplicate-null",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "c",
+      "expected": null
+    },
+    {
+      "name": "invalid-ch-ambiguous-null",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "ch",
+      "expected": null
+    },
+    {
+      "name": "invalid-cho-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "cho",
+      "expected": {
+        "key": "chore",
+        "name": "CHORE",
+        "kind": "prefix",
+        "accelerator": "cho"
+      }
+    },
+    {
+      "name": "invalid-cha-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "cha",
+      "expected": {
+        "key": "chat",
+        "name": "CHAT",
+        "kind": "prefix",
+        "accelerator": "cha"
+      }
+    },
+    {
+      "name": "invalid-op-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "op",
+      "expected": {
+        "key": "ops",
+        "name": "OPS",
+        "kind": "prefix",
+        "accelerator": "op"
+      },
+      "accelerators": {
+        "chore": "cho",
+        "chat": "cha",
+        "fix": "f",
+        "write": "w",
+        "ops": "op",
+        "until": "unti"
+      },
+      "ranges": {
+        "chore": [
+          0,
+          3
+        ],
+        "chat": [
+          0,
+          3
+        ],
+        "fix": [
+          0,
+          1
+        ],
+        "write": [
+          0,
+          1
+        ],
+        "ops": [
+          0,
+          2
+        ],
+        "until": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "invalid-unti-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "unti",
+      "expected": {
+        "key": "until",
+        "name": "UNTIL",
+        "kind": "prefix",
+        "accelerator": "unti"
+      }
+    },
+    {
+      "name": "reserved-clock-o",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "o",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-of",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "of",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-off",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "off",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-on",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "on",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-offclock",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "offclock",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-off-clock",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "off-clock",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-u",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "u",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-un",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "un",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-unt",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "unt",
+      "expected": null
+    },
+    {
+      "name": "reserved-clock-untracked",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": "z"
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": "wr"
+        },
+        {
+          "name": "OPS",
+          "key": "ops",
+          "hidden": false,
+          "accelerator": "o"
+        },
+        {
+          "name": "UNTIL",
+          "key": "until",
+          "hidden": false,
+          "accelerator": "u"
+        }
+      ],
+      "query": "untracked",
+      "expected": null
+    },
+    {
+      "name": "agent-exact-agent-null",
+      "configured": [
+        {
+          "name": "AGENT",
+          "key": "agent",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_PLAN",
+          "key": "agent_plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_RESEARCH",
+          "key": "agent_research",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "agent",
+      "expected": null
+    },
+    {
+      "name": "agent-exact-agent_plan-null",
+      "configured": [
+        {
+          "name": "AGENT",
+          "key": "agent",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_PLAN",
+          "key": "agent_plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_RESEARCH",
+          "key": "agent_research",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "agent_plan",
+      "expected": null
+    },
+    {
+      "name": "agent-exact-agent_research-null",
+      "configured": [
+        {
+          "name": "AGENT",
+          "key": "agent",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_PLAN",
+          "key": "agent_plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENT_RESEARCH",
+          "key": "agent_research",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "agent_research",
+      "expected": null
+    },
+    {
+      "name": "agents-a-prefix",
+      "configured": [
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "a",
+      "expected": {
+        "key": "agents",
+        "name": "AGENTS",
+        "kind": "prefix",
+        "accelerator": "a"
+      },
+      "accelerators": {
+        "agents": "a"
+      },
+      "ranges": {
+        "agents": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "name": "agents-agent-null",
+      "configured": [
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "agent",
+      "expected": null
+    },
+    {
+      "name": "agents-agents-prefix",
+      "configured": [
+        {
+          "name": "AGENTS",
+          "key": "agents",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "agents",
+      "expected": {
+        "key": "agents",
+        "name": "AGENTS",
+        "kind": "prefix",
+        "accelerator": "a"
+      }
+    },
+    {
+      "name": "hash-l-claimed",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "#l",
+      "expected": {
+        "key": "clean",
+        "name": "CLEAN",
+        "kind": "claimed",
+        "accelerator": "l"
+      }
+    },
+    {
+      "name": "hash-b-prefix",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "#b",
+      "expected": {
+        "key": "build",
+        "name": "BUILD",
+        "kind": "prefix",
+        "accelerator": "b"
+      }
+    },
+    {
+      "name": "hash-double-null",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "##l",
+      "expected": null
+    },
+    {
+      "name": "hash-lone-null",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "#",
+      "expected": null
+    },
+    {
+      "name": "reject-empty",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "",
+      "expected": null
+    },
+    {
+      "name": "reject-hash-lone",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "#",
+      "expected": null
+    },
+    {
+      "name": "reject-double-hash",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "##l",
+      "expected": null
+    },
+    {
+      "name": "reject-leading-space",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": " l",
+      "expected": null
+    },
+    {
+      "name": "reject-trailing-space",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "l ",
+      "expected": null
+    },
+    {
+      "name": "reject-plus",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "b+f",
+      "expected": null
+    },
+    {
+      "name": "reject-dquote",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "\"b",
+      "expected": null
+    },
+    {
+      "name": "reject-curly-open",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "“b",
+      "expected": null
+    },
+    {
+      "name": "reject-curly-close",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "”b",
+      "expected": null
+    },
+    {
+      "name": "reject-backslash",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "b\\",
+      "expected": null
+    },
+    {
+      "name": "empty-catalog-null",
+      "configured": [],
+      "query": "b",
+      "expected": null
+    },
+    {
+      "name": "fix-ambiguous-f-null",
+      "configured": [
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "FIXUP",
+          "key": "fixup",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "f",
+      "expected": null
+    },
+    {
+      "name": "fix-ambiguous-fi-null",
+      "configured": [
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "FIXUP",
+          "key": "fixup",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "fi",
+      "expected": null
+    },
+    {
+      "name": "fix-ambiguous-fix-null",
+      "configured": [
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "FIXUP",
+          "key": "fixup",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "fix",
+      "expected": null
+    },
+    {
+      "name": "fix-fixu-prefix",
+      "configured": [
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "FIXUP",
+          "key": "fixup",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "fixu",
+      "expected": {
+        "key": "fixup",
+        "name": "FIXUP",
+        "kind": "prefix",
+        "accelerator": "fixu"
+      },
+      "accelerators": {
+        "fix": null,
+        "fixup": "fixu"
+      },
+      "ranges": {
+        "fix": null,
+        "fixup": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "name": "unclaimed-c-null",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "c",
+      "expected": null
+    },
+    {
+      "name": "unclaimed-ch-null",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "ch",
+      "expected": null
+    },
+    {
+      "name": "unclaimed-cho-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "cho",
+      "expected": {
+        "key": "chore",
+        "name": "CHORE",
+        "kind": "prefix",
+        "accelerator": "cho"
+      }
+    },
+    {
+      "name": "unclaimed-cha-prefix",
+      "configured": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHAT",
+          "key": "chat",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "cha",
+      "expected": {
+        "key": "chat",
+        "name": "CHAT",
+        "kind": "prefix",
+        "accelerator": "cha"
+      },
+      "accelerators": {
+        "chore": "cho",
+        "chat": "cha"
+      },
+      "ranges": {
+        "chore": [
+          0,
+          3
+        ],
+        "chat": [
+          0,
+          3
+        ]
+      }
+    },
+    {
+      "name": "range-checks-display",
+      "configured": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        },
+        {
+          "name": "CLEAN",
+          "key": "clean",
+          "hidden": false,
+          "accelerator": "l"
+        },
+        {
+          "name": "FIX",
+          "key": "fix",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "MEET",
+          "key": "meet",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "PLAN",
+          "key": "plan",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "READ",
+          "key": "read",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "TEST",
+          "key": "test",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "WRITE",
+          "key": "write",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "query": "b",
+      "expected": {
+        "key": "build",
+        "name": "BUILD",
+        "kind": "prefix",
+        "accelerator": "b"
+      },
+      "range_checks": [
+        {
+          "text": "FIXUP",
+          "accelerator": "fixu",
+          "expected": [
+            0,
+            4
+          ]
+        },
+        {
+          "text": "CLEAN",
+          "accelerator": "l",
+          "expected": [
+            1,
+            2
+          ]
+        },
+        {
+          "text": "CLEAN",
+          "accelerator": "L",
+          "expected": [
+            1,
+            2
+          ]
+        },
+        {
+          "text": "CHORE",
+          "accelerator": "c",
+          "expected": [
+            0,
+            1
+          ]
+        },
+        {
+          "text": "LEVEL",
+          "accelerator": "l",
+          "expected": [
+            0,
+            1
+          ]
+        },
+        {
+          "text": "FIX",
+          "accelerator": null,
+          "expected": null
+        },
+        {
+          "text": "BUILD",
+          "accelerator": "x",
+          "expected": null
+        },
+        {
+          "text": "FIXUP",
+          "accelerator": "ixup",
+          "expected": null
+        },
+        {
+          "text": "DEEP WORK",
+          "accelerator": "deep-",
+          "expected": null
+        },
+        {
+          "text": "DEEP-WORK",
+          "accelerator": "deep-",
+          "expected": [
+            0,
+            5
+          ]
+        },
+        {
+          "text": "CAFÉ",
+          "accelerator": "café",
+          "expected": [
+            0,
+            4
+          ]
+        },
+        {
+          "text": "🚀 BUILD",
+          "accelerator": "b",
+          "expected": [
+            2,
+            3
+          ]
+        }
+      ]
     }
   ]
 }
