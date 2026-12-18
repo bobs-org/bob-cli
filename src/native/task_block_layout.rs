@@ -29,11 +29,11 @@
 //! created; an existing `## NOTES` spelling is kept), with column-zero
 //! bullets.
 //!
-//! **Zero-req tasks keep today's placement.** A task with no reqs files a
-//! loose note at the tail, before its first managed log, and authored notes
-//! and drawers may interleave: capture has always written notes after the
-//! drawers, and tidy never reshuffles that history. For such a task only the
-//! Cancel Log, managed-link, and log zones are enforced.
+//! **Zero-req tasks keep loose notes.** A task with no reqs files an implicit
+//! note after the leading children through the authored zone, before the
+//! first drawer or trailing log. Tidy repairs authored children that drift
+//! below drawers and keeps `NOTES` first on every task. Handwritten drift
+//! remains valid until tidy runs.
 //!
 //! This module is pure: no filesystem, no clock. The shared RL and RW vectors
 //! live in `tests/fixtures/task_reqs/` and are copied byte for byte by the
@@ -59,8 +59,8 @@ mod tests;
 // names every type yet.
 #[allow(unused_imports)]
 pub(crate) use tidy::{
-    canonicalize_new_req_block, plan_tidy, CanonicalReqBlock, TidyPlan,
-    TidyPolicy,
+    canonicalize_new_task_block, plan_tidy, CanonicalReqBlock,
+    CanonicalTaskBlock, TidyPlan, TidyPolicy,
 };
 #[allow(unused_imports)]
 pub(crate) use writers::{
@@ -102,9 +102,8 @@ pub(crate) enum ChildKind {
     ManagedLink,
     /// A requirement: the end of the reqs zone.
     Req,
-    /// A loose authored child (a note or a nested `#task`). On a task that
-    /// owns reqs it lands at the end of the authored zone; on a task with no
-    /// reqs it keeps today's tail slot, before the first managed log.
+    /// A loose authored child (a note or a nested `#task`). It lands after
+    /// the leading children through the authored zone, before any drawer.
     Authored,
     /// A new drawer header other than `NOTES`: before the first managed log.
     Drawer,
@@ -349,11 +348,20 @@ fn slot_line(
             .last_in(|zone| zone == Zone::Reqs)
             .map(after)
             .unwrap_or_else(managed_end),
-        ChildKind::Authored if block.owns_reqs() => block
-            .last_in(|zone| zone <= Zone::Authored)
-            .map(after)
-            .unwrap_or_else(managed_end),
-        ChildKind::Authored | ChildKind::Drawer => tail(),
+        ChildKind::Authored => {
+            let last = block
+                .children
+                .iter()
+                .take_while(|child| child.zone <= Zone::Authored)
+                .last();
+            last.map(after).unwrap_or_else(|| {
+                block
+                    .children
+                    .first()
+                    .map_or(block.last_line + 1, |child| child.line)
+            })
+        }
+        ChildKind::Drawer => tail(),
         ChildKind::NotesDrawer => block
             .first_in(Zone::Drawers)
             .map_or_else(tail, |drawer| drawer.line),
@@ -465,7 +473,7 @@ pub(crate) fn notes_create_title(
 /// Where a Bob-written loose note on `task` files, following the NOTES rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum NoteHome {
-    /// A non-project task with no reqs: a loose child at today's tail slot.
+    /// A non-project task with no reqs: a loose child in the authored slot.
     Loose(Slot),
     /// A req-owning task that already keeps a `NOTES` drawer.
     Notes(Drawer),
@@ -532,34 +540,29 @@ pub(crate) struct Violation {
 }
 
 /// Sort key of a child: its zone rank, plus a sub-rank that puts `NOTES`
-/// first among the drawers of a req-owning task. On a task with no reqs the
-/// authored and drawer zones share one rank (see the module docs).
-fn sort_key(child: &BlockChild, owns_reqs: bool) -> (u8, u8) {
+/// first among drawers on every task.
+fn sort_key(child: &BlockChild) -> (u8, u8) {
     let rank = match child.zone {
         Zone::CancelLog => 0,
         Zone::ManagedLinks => 1,
         Zone::Reqs => 2,
         Zone::Authored => 3,
-        Zone::Drawers if owns_reqs => 4,
-        Zone::Drawers => 3,
+        Zone::Drawers => 4,
         Zone::Logs => 5,
     };
-    let sub = u8::from(
-        owns_reqs && child.zone == Zone::Drawers && !child.is_notes_drawer(),
-    );
+    let sub = u8::from(child.zone == Zone::Drawers && !child.is_notes_drawer());
     (rank, sub)
 }
 
 /// Child positions (into [`TaskBlock::children`]) in canonical order: a
 /// stable sort, so authored order survives inside each zone.
 pub(crate) fn desired_order(block: &TaskBlock) -> Vec<usize> {
-    let owns_reqs = block.owns_reqs();
     let mut movable: Vec<usize> = (0..block.children.len())
         .filter(|&index| {
             !matches!(block.children[index].kind, TaskChildKind::Wire)
         })
         .collect();
-    movable.sort_by_key(|&index| sort_key(&block.children[index], owns_reqs));
+    movable.sort_by_key(|&index| sort_key(&block.children[index]));
     let mut movable = movable.into_iter();
     let order: Vec<usize> = block
         .children
@@ -597,7 +600,7 @@ pub(crate) fn layout_violations(
         if matches!(child.kind, TaskChildKind::Wire) {
             continue;
         }
-        let key = sort_key(child, owns_reqs);
+        let key = sort_key(child);
         if highest.is_some_and(|highest| key < highest) {
             let kind = if child.zone == Zone::Drawers && child.is_notes_drawer()
             {

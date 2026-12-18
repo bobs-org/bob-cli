@@ -112,21 +112,26 @@ fn caret_and_at_links_file_identical_note_blocks() {
         let vault = temp.path().join("vault");
         fs::create_dir_all(&vault).expect("create vault");
         let (day_file, _, _) = write_link_fixture(&vault);
-        let draft = format!("{marker}\n- foo\n- **Future Work**\n  - detail");
+        let draft = format!("{marker}\n- **Future Work**\n  - detail\n- foo");
         let output = run_capture(&vault, &day_file, &draft, &["-f", "json"]);
         assert_success(&output);
         let json: Value =
             serde_json::from_str(stdout(&output).trim()).expect("capture JSON");
         assert_eq!(json["kind"], "pomodoro_link", "{json}");
-        assert_eq!(json["notes"][0]["text"], "foo", "{json}");
         assert_eq!(
-            json["notes"][1]["drawer"]["title"], "Future Work",
+            json["notes"][0]["drawer"]["title"], "Future Work",
             "{json}"
         );
-        snapshots.push((
-            fs::read_to_string(vault.join("cash.md")).expect("read task"),
-            fs::read_to_string(day_file).expect("read day"),
-        ));
+        assert_eq!(json["notes"][1]["text"], "foo", "{json}");
+        let task =
+            fs::read_to_string(vault.join("cash.md")).expect("read task");
+        let foo = task.find("foo").expect("loose note");
+        let drawer = task.find("**Future Work**").expect("drawer");
+        assert!(
+            foo < drawer,
+            "loose note should precede the drawer:\n{task}"
+        );
+        snapshots.push((task, fs::read_to_string(day_file).expect("read day")));
     }
     assert_eq!(snapshots[0], snapshots[1]);
 }

@@ -230,7 +230,7 @@
     },
     {
       "id": "RL11",
-      "title": "zero-req note keeps the tail slot after the drawers",
+      "title": "zero-req note uses the authored slot before the drawer",
       "kind": "authored",
       "source_lines": [
         "- [ ] #task A ^a",
@@ -242,7 +242,7 @@
       "task": 1,
       "expect": {
         "indent": "\t",
-        "line": 5
+        "line": 3
       }
     },
     {
@@ -463,6 +463,106 @@
         "indent": "\t",
         "line": 6
       }
+    },
+    {
+      "id": "RL66",
+      "title": "authored slot precedes Required Fields",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL67",
+      "title": "authored slot follows managed links and precedes drawers",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- 🧱 **BLOCKS:** [[#^blocked|Blocked]]",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-18 11:00* — worked"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 3
+      }
+    },
+    {
+      "id": "RL68",
+      "title": "authored slot does not cross a drawer to reach drifted prose",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)",
+        "\t- a drifted loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL69",
+      "title": "authored slot stops before a drawer and pinned Gmail wire",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL73",
+      "title": "authored slot precedes Notes and other drawers",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- keep",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 2
+      }
+    },
+    {
+      "id": "RL74",
+      "title": "authored slot follows a whole note subtree before the drawer blank",
+      "kind": "authored",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- a loose note",
+        "\t\t- nested checklist",
+        "",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 4
+      }
     }
   ],
   "violations": [
@@ -583,7 +683,7 @@
     },
     {
       "id": "RL29",
-      "title": "a task with no reqs may keep a note after its drawer",
+      "title": "a loose note after a drawer violates zone order without reqs",
       "source_lines": [
         "- [ ] #task A ^a",
         "\t- **Future Work**",
@@ -592,7 +692,12 @@
         "\t- 🛠️ **WORK LOG**"
       ],
       "task": 1,
-      "expect": []
+      "expect": [
+        {
+          "kind": "out-of-zone",
+          "line": 4
+        }
+      ]
     },
     {
       "id": "RL30",
@@ -657,6 +762,24 @@
           "kind": "note-outside-notes"
         }
       ]
+    },
+    {
+      "id": "RL71",
+      "title": "Notes drawer comes first even without requirements",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t- **Notes**",
+        "\t\t- keep"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "kind": "notes-not-first",
+          "line": 4
+        }
+      ]
     }
   ],
   "tidy": [
@@ -696,7 +819,7 @@
     },
     {
       "id": "RL35",
-      "title": "a task with no reqs keeps its note after the drawer",
+      "title": "tidy moves a zero-req note above a drawer",
       "source_lines": [
         "- [ ] #task A ^a",
         "\t- **Future Work**",
@@ -705,7 +828,18 @@
         "\t- 🛠️ **WORK LOG**"
       ],
       "task": 1,
-      "expect": null
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- a note after the drawer",
+          "\t- **Future Work**",
+          "\t\t- later",
+          "\t- 🛠️ **WORK LOG**"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
     },
     {
       "id": "RL36",
@@ -1127,12 +1261,70 @@
         "notes_filed": 1,
         "notes_created": true
       }
+    },
+    {
+      "id": "RL72",
+      "title": "tidy puts Notes before other drawers without requirements",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t- **Notes**",
+        "\t\t- keep"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- **Notes**",
+          "\t\t- keep",
+          "\t- **Future Work**",
+          "\t\t- later"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL75",
+      "title": "tidy preserves a pinned wire while moving authored subtrees before drawers",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)",
+        "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+        "\t- loose note",
+        "\t\t- nested checklist",
+        "\t- [ ] #task Subtask ^sub",
+        "\t\t- subtask child",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-12-18 11:00* — worked"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- loose note",
+          "\t\t- nested checklist",
+          "\t- [[mail/2026/thread.md|✉️ Reply thread]]",
+          "\t- [ ] #task Subtask ^sub",
+          "\t\t- subtask child",
+          "\t- **Required Fields**",
+          "\t\t- ask (the question)",
+          "\t- 🛠️ **WORK LOG**",
+          "\t\t- *2026-12-18 11:00* — worked"
+        ],
+        "moves": 2,
+        "notes_filed": 0,
+        "notes_created": false
+      }
     }
   ],
   "note_homes": [
     {
       "id": "RL48",
-      "title": "a task with no reqs keeps the loose tail slot",
+      "title": "a task with no reqs uses the loose authored slot",
       "source_lines": [
         "- [ ] #task A ^a",
         "\t- a note",
@@ -1325,6 +1517,21 @@
       "task": 4,
       "expect": {
         "home": "new-notes"
+      }
+    },
+    {
+      "id": "RL70",
+      "title": "zero-req task with Required Fields keeps a loose note home",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Required Fields**",
+        "\t\t- ask (the question)"
+      ],
+      "task": 1,
+      "expect": {
+        "home": "loose",
+        "line": 2,
+        "indent": "\t"
       }
     }
   ]

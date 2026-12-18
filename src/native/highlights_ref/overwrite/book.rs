@@ -53,7 +53,7 @@ use crate::native::ref_tasks::{
 };
 use crate::native::task_anatomy::{task_anatomy, AnatomyRole};
 use crate::native::task_block_layout::{
-    canonicalize_new_req_block, NOTES_KEY, NOTES_SECTION_TITLE,
+    canonicalize_new_task_block, NOTES_KEY, NOTES_SECTION_TITLE,
 };
 use crate::native::task_fields::all_inline_fields;
 use crate::native::task_move::{
@@ -3207,7 +3207,7 @@ fn promote_req_or_subtask(
     let (first, rest) = split_first_line(&rebased);
     let mut block = promote_task_line(&first, created_date, keep_mark);
     block.push_str(rest);
-    match canonicalize_new_req_block(&block, settings) {
+    match canonicalize_new_task_block(&block, settings) {
         Some(canonical) => canonical.updated,
         None => block,
     }
@@ -5561,7 +5561,11 @@ mod tests {
              \t\t- look this up\n\
              \t- [>] carried stub [[#^sub]]\n\
              \t- [ ] nested work #task ^sub\n\
-             \t\t- subtask note\n",
+             \t\t- subtask note\n\
+             \t- [ ] drawer-first work #task ^drawer-sub\n\
+             \t\t- **Future Work**\n\
+             \t\t\t- later\n\
+             \t\t- loose before drawer\n",
             "",
         );
         seed_classic(&config, &parent);
@@ -5609,6 +5613,11 @@ mod tests {
                 && tasks.contains("subtask note"),
             "anchored subtask becomes a ## Tasks row: {dest}"
         );
+        let loose = tasks
+            .find("loose before drawer")
+            .expect("promoted loose note");
+        let drawer = tasks.find("**Future Work**").expect("promoted drawer");
+        assert!(loose < drawer, "promoted task children are ordered: {dest}");
         assert!(
             notes.contains("loose note with **bytes**")
                 && notes.contains("filed already")

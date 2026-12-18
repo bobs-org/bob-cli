@@ -5234,18 +5234,17 @@ fn plan_capture_item_inner(
         CaptureKind::Task
             | CaptureKind::TaskWithBlockId { .. }
             | CaptureKind::Pomodoro { close: None, .. }
+    ) && let Some(canonical) = task_block_layout::canonicalize_new_task_block(
+        &capture_block,
+        task_settings,
     ) {
-        let settings = note_tasks::read_settings(&request.bob_dir);
-        if let Some(canonical) = task_block_layout::canonicalize_new_req_block(
-            &capture_block,
-            &settings,
-        ) {
+        if let Some(requirements) = canonical.requirements.as_ref() {
             requirement_writes.push(RequirementWriteJson::from_canonical(
-                &canonical,
+                requirements,
                 request.dry_run,
             ));
-            capture_block = canonical.updated;
         }
+        capture_block = canonical.updated;
     }
     let preview_rows = if matches!(
         &parsed.kind,
@@ -5464,9 +5463,9 @@ fn plan_capture_item_inner(
                             marker,
                             ..
                         } => {
-                            // The header would be created at the
-                            // plain-child anchor; report where the notes
-                            // would land without staging it.
+                            // A new drawer header uses its drawer slot;
+                            // `NOTES` goes first among drawers, while other
+                            // drawers stay before the trailing logs.
                             let anchor =
                                 task_block_layout::drawer_header_offset(
                                     &contents,
@@ -5493,8 +5492,8 @@ fn plan_capture_item_inner(
                 }
             } else {
                 // Report where the note lands without staging it: the
-                // block-layout module owns the slot (loose tail, or
-                // `NOTES` on a task that owns reqs).
+                // block-layout module owns the authored slot or `NOTES`
+                // home for a requirement owner.
                 let (drawer, offset) = match task_block_layout::note_home(
                     &contents, parent, &settings,
                 ) {

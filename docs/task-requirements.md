@@ -135,9 +135,9 @@ The zones, in order:
 3. **Reqs.** Each req moves with its whole subtree.
 4. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
    A direct Gmail wire is managed and pinned in its existing direct-child slot.
-5. **Drawers.** `NOTES` comes first (writers create `- **Notes**`; an existing
-   bold Notes header is reused as-is), then the other drawers in authored
-   order.
+5. **Drawers.** `NOTES` comes first on every task (writers create
+   `- **Notes**`; an existing bold Notes header is reused as-is), then the
+   other drawers in authored order.
 6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
@@ -187,14 +187,16 @@ first-req scoop and `bob task tidy` move each loose direct note of the
 `^prj` task (whole subtree) into that section, dedenting each line by the
 task's child indent unit.
 
-**Non-project zero-req tasks keep today's placement.** A task with no reqs
-files a loose note at the tail, before its first Schedule, Work, or Rotten Log
-(else at the end of the block), and its authored notes and drawers may
-interleave: capture has always written notes after the drawers, and tidy never
-reshuffles that history. For such a task only the Cancel Log, managed-link,
-and log zones are enforced. The NOTES-first drawer rule applies to a task that
-owns a req. A `^prj` task is the exception: its note home is always the
-project's `## Notes` section, even before it owns a requirement.
+**Non-project zero-req tasks keep loose notes.** An implicit CLI note uses the
+authored slot: after the leading children through the authored zone, before
+the first drawer or trailing log. An existing `**Notes**` drawer does not
+change that implicit home; an explicit `#notes` target still selects it. The
+Obsidian headline and managed-line note shortcut keeps its existing preference
+for an existing Notes drawer. New task blocks are ordered by zone when they
+are created. Capture into an existing task inserts only the new child, so old
+handwritten drift remains in place until `bob task tidy` repairs that open
+task. A `^prj` task is the exception: its note home is always the project's
+`## Notes` section, even before it owns a requirement.
 
 ### 3.1 Insertion slots
 
@@ -210,13 +212,13 @@ trailing blank lines.
 | `cancel-log`   | The task's first child, directly after the task line.                                                                              |
 | `managed-link` | After the last Cancel Log or managed-link subtree; else before the first child. Finer ordering inside the zone is the link writers'. |
 | `req`          | After the last req's subtree; else the managed-link slot.                                                                          |
-| `authored`     | A task that owns reqs: after the last child up to the authored zone. A task with no reqs: the tail slot.                           |
-| `drawer`       | Before the first Schedule, Work, or Rotten Log; else the end of the block.                                                         |
+| `authored`     | After the last leading child through the authored zone; if there is no such child, before the first child, or at the block end when empty. Stops before the first drawer or trailing log. |
+| `drawer`       | Before the first Schedule, Work, Rotten, or Reopen Log; else the end of the block.                                                 |
 | `notes-drawer` | Before the first drawer; else the `drawer` slot.                                                                                   |
 | `log`          | The end of the block.                                                                                                              |
 
 `note_home(contents, task)` answers where a Bob-written loose note files:
-`loose` (a task with no reqs: the `authored` tail slot), `notes` (the task's
+`loose` (a task with no reqs: the `authored` slot), `notes` (the task's
 existing notes drawer, whatever its spelling), or `new-notes` (create
 `- **Notes**`, first among the drawers, then file in it). `ensure_drawer`
 routes through the same slots, so a created notes drawer lands first among
@@ -231,8 +233,8 @@ except after a Cancel Log, and a new managed log appends as the last child.
 
 `layout_violations` reports each child that sits after a child of a later
 zone (`out-of-zone`), a `NOTES` drawer that is not first among the drawers
-(`notes-not-first`), and, on a req-owning task, a loose note outside `NOTES`
-(`note-outside-notes`).
+(`notes-not-first`) on any task, and, on a req-owning task, a loose note
+outside `NOTES` (`note-outside-notes`).
 
 `plan_tidy(contents, task, policy)` is a pure plan for one **open** task
 block; a done or cancelled task is never tidied, because history is never
@@ -241,8 +243,9 @@ rewritten. It:
 1. files a req-owning task's loose direct notes into `NOTES` (creating it
    only when a note moves), rebasing their indentation under the drawer;
 2. moves whole child subtrees into their zones, with a stable sort so authored
-   order survives inside each zone and `NOTES` leads the drawers. Gmail wires
-   keep their existing direct-child slot and do not participate in zone order.
+   order survives inside each zone and `NOTES` leads the drawers on every
+   task. Zero-req notes stay loose. Gmail wires keep their existing
+   direct-child slot and do not participate in zone order.
 
 It returns `None` when the block is already canonical, so a second run
 reports nothing. The plan carries `moves` (the fewest subtrees that changed
@@ -337,10 +340,12 @@ at any depth.
 
 `bob task tidy [ROUTE...]` repairs layout drift on request. It runs
 `plan_tidy` (§3.2) over every **open** `#task` block in the vault, so whole
-subtrees move into their zones and a req-owning task's loose notes are filed
-into `NOTES`. On a `^prj` owner that home is the note's `## Notes` section
-(§3). Tick's `tidy` step is the only background caller; no writer and no
-`bob task reconcile` ever reorders a block.
+subtrees move into their zones, a req-owning task's loose notes are filed
+into `NOTES`, and zero-req notes stay loose above drawers. On a `^prj` owner
+the notes home is the note's `## Notes` section (§3). Tick's `tidy` step is
+the only background caller; capture orders newly created blocks, while
+capture into an existing task does not repair unrelated drift. No writer and
+no `bob task reconcile` reorders an existing block.
 
 - **Scope.** Every note except archive history under `done/`, plus the
   always-excluded `_generated/`, `_templates/`, `_conflicts/`, and dot

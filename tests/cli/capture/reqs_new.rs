@@ -419,6 +419,65 @@ fn a_zero_req_new_task_stays_byte_identical_and_omits_requirements() {
 }
 
 #[test]
+fn an_out_of_order_zero_req_new_task_previews_and_writes_canonical_children() {
+    let (_temp, vault) = vault();
+    let draft = concat!(
+        "@work Fix nothing\n",
+        "- **Future Work**\n",
+        "  - later\n",
+        "- a loose note\n",
+        "  - nested checklist",
+    );
+    let dry = capture_json(&vault, &["--dry-run"], draft);
+    assert!(dry.get("requirements").is_none(), "{dry}");
+    assert_eq!(
+        dry["sub_bullets"],
+        serde_json::json!([
+            "\t- **Future Work**",
+            "\t\t- later",
+            "\t- a loose note",
+            "\t\t- nested checklist",
+        ]),
+        "{dry}"
+    );
+    let preview = dry["preview_rows"].as_array().expect("preview rows");
+    assert_eq!(
+        preview
+            .iter()
+            .map(|row| (
+                row["text"].as_str().unwrap(),
+                row["role"].as_str().unwrap()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (preview[0]["text"].as_str().unwrap(), "parent"),
+            ("\t- a loose note", "authored"),
+            ("\t\t- nested checklist", "authored"),
+            ("\t- **Future Work**", "managed"),
+            ("\t\t- later", "authored"),
+        ],
+        "{dry}"
+    );
+    assert_eq!(preview[0]["depth"], 0, "{dry}");
+    assert_eq!(preview[1]["depth"], 1, "{dry}");
+    assert_eq!(preview[2]["depth"], 2, "{dry}");
+
+    let real = capture_json(&vault, &[], draft);
+    assert_dry_matches_real(&dry, &real);
+    assert!(real.get("requirements").is_none(), "{real}");
+    let note = read_work(&vault);
+    let task = note
+        .find("#task Fix nothing")
+        .map(|start| &note[start..])
+        .expect("written task");
+    let note_line = task.find("a loose note").expect("loose note");
+    let drawer_line = task.find("**Future Work**").expect("drawer");
+    assert!(note_line < drawer_line, "{task}");
+    assert!(task.contains("\t\t- nested checklist\n"), "{task}");
+    tidy_reports_nothing(&vault);
+}
+
+#[test]
 fn a_single_requirement_uses_singular_copy() {
     let (_temp, vault) = vault();
     let dry = capture_json(

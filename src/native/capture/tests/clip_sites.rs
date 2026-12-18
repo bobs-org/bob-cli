@@ -408,15 +408,15 @@ fn drawer_sites_become_drawer_entries() {
     );
     let expected = block(&[
         &format!("- [ ] #task Plan trip {BORN}"),
+        "\t- note",
         "\t- **Future Work**",
         "\t\t- later",
         "\t\t- pasted",
-        "\t- note",
     ]);
     assert_eq!(inbox.trim_end(), expected);
     assert_eq!(
         preview_roles(&batch.items[0]),
-        ["parent", "managed", "authored", "clip", "authored"]
+        ["parent", "authored", "managed", "authored", "clip"]
     );
 
     // A drawer holding only a clip is not empty: the parsed header
@@ -441,7 +441,7 @@ fn drawer_sites_become_drawer_entries() {
 #[test]
 fn a_repeated_drawer_headers_site_follows_the_merged_entries() {
     let fixture = ClipFixture::new("pasted", &[]);
-    let (_, inbox) = fixture.staged(
+    let (batch, inbox) = fixture.staged(
         "Plan trip\n- **Future Work**\n  - a\n- note\n- **Future Work** %c\n  - b",
         INBOX_FILE,
     );
@@ -449,12 +449,39 @@ fn a_repeated_drawer_headers_site_follows_the_merged_entries() {
         inbox.trim_end(),
         block(&[
             &format!("- [ ] #task Plan trip {BORN}"),
+            "\t- note",
             "\t- **Future Work**",
             "\t\t- a",
             "\t\t- b",
             "\t\t- pasted",
-            "\t- note",
         ])
+    );
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "managed", "authored", "authored", "clip"]
+    );
+}
+
+#[test]
+fn parent_clip_follows_loose_note_before_drawer_and_drawer_clip_stays_nested() {
+    let fixture = ClipFixture::new("pasted", &[]);
+    let (batch, inbox) = fixture.staged(
+        "Plan trip %c\n- note\n- **Future Work** %c\n  - later",
+        INBOX_FILE,
+    );
+    let expected = block(&[
+        &format!("- [ ] #task Plan trip {BORN}"),
+        "\t- note",
+        "\t- pasted",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "\t\t- pasted",
+    ]);
+    assert_eq!(inbox.trim_end(), expected);
+    assert_eq!(preview_text(&batch.items[0]), expected);
+    assert_eq!(
+        preview_roles(&batch.items[0]),
+        ["parent", "authored", "clip", "managed", "authored", "clip"]
     );
 }
 

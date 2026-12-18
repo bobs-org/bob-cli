@@ -111,8 +111,8 @@ pub(super) fn plan_sub_bullet_capture(
                 }),
             )
         } else {
-            // The block-layout module owns the slot: a loose note keeps the
-            // tail slot before the managed logs, and a task that owns reqs
+            // The block-layout module owns the slot: a loose note stays in
+            // the authored zone before drawers, and a task that owns reqs
             // keeps its notes in `NOTES` (`docs/task-requirements.md` §3).
             match task_block_layout::note_home(&contents, parent, settings) {
                 task_block_layout::NoteHome::Loose(slot) => {

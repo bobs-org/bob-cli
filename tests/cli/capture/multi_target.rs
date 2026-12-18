@@ -497,10 +497,10 @@ fn note_less_bullets_and_drawers_are_filed_to_each_member() {
         fs::read_to_string(&note).expect("read note"),
         concat!(
             "- [ ] #task Alpha ^a\n",
+            "  - *2026-07-31 10:11* — Ping Alice\n",
             "  - **Requirements**\n",
             "    - existing\n",
             "    - *2026-07-31 10:11* — Postgres 17\n",
-            "  - *2026-07-31 10:11* — Ping Alice\n",
             "- [ ] #task Beta ^b\n",
             "  - *2026-07-31 10:11* — Ping Alice\n",
             "  - **REQUIREMENTS**\n",

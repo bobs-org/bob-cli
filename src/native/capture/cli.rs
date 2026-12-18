@@ -75,8 +75,9 @@ terminal '%f', '%s', '%p', '%z', '%o:<tag>', '%...', and '@route' marker configu
 capture item and is stripped from the rendered line it was typed on; a second \
 line in the same item resolving the same marker is ambiguous and fails before \
 anything is written. Only an item's first line keeps the established leading \
-'@route text' form. Authored children render before any clipboard children \
-and the priority schedule log.\n\n\
+'@route text' form. New task blocks are written in zone order; line-owned \
+clips stay with their anchors, and a parent clip follows authored notes \
+before drawers.\n\n\
 Gmail URLs stay tasks. Saved threads link offline; other resolvable URLs are linked by a detached worker after capture. Capture never calls Gmail.\n\n\
 All items are planned against in-memory note snapshots before commit. Later \
 items see earlier planned edits to the same target, and any parse, clipboard, \
@@ -578,10 +579,15 @@ the choice-required flow refuses the batch while offers exist and no pick was \
 made. With no open task to offer or link, the '#<pomodoro>' name is rejected.\n\n\
 Use '@<route>+<block-id>' in the same leading or trailing position to capture \
 an ordinary child bullet beneath an existing task without a [created::] stamp. It \
-renders as '- <body>' and writes only the optional scheduled property. The complete \
-new child is placed before the selected task's first direct-child Schedule Log or \
-Work Log; if neither managed log exists, the child is appended at the end of the \
-task block. The note and task must already exist. Existing child indentation and \
+renders as '- <body>' and writes only the optional scheduled property. On a \
+zero-req task, an implicit note uses the authored slot after a leading \
+Cancel Log, managed links, requirements, and authored children, before the \
+first drawer or trailing \
+Schedule, Work, Rotten, or Reopen Log. A direct Gmail wire stays pinned in \
+its existing slot, and insertion stops at the first drawer. A req-owning task \
+files notes in Notes; an explicit '#notes' selects a drawer. Capturing on an \
+existing task inserts the new child without reordering other existing lines. \
+The note and task must already exist. Existing child indentation and \
 line endings are preserved; run 'bob capture-tasks -r <route>' to list eligible \
 task block IDs. A trailing '#<drawer>' component, as in \
 '@<route>+<block-id>#<drawer>', names an existing child drawer by key; a \

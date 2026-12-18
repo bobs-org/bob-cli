@@ -4,10 +4,19 @@ use crate::support::*;
 use std::fs;
 
 fn capture_json(vault: &std::path::Path, draft: &str) -> serde_json::Value {
+    capture_json_with_args(vault, &[], draft)
+}
+
+fn capture_json_with_args(
+    vault: &std::path::Path,
+    args: &[&str],
+    draft: &str,
+) -> serde_json::Value {
     let output = bob_command()
         .arg("capture")
         .arg("-b")
         .arg(vault)
+        .args(args)
         .arg("-f")
         .arg("json")
         .arg(draft)
@@ -132,8 +141,110 @@ fn worked_example_files_notes_drawers_json_and_human() {
     let file = fs::read_to_string(vault.join("foo.md")).expect("foo.md");
     assert_eq!(
         file,
-        "- [ ] #task Upgrade Postgres [created::2026-07-31] ^bar\n  - **Requirements**\n    - 2 GB RAM\n    - *2026-06-15 00:00* — Postgres 17 minimum\n  - *2026-06-15 00:00* — Ping Alice about the cutover\n  - **FUTURE WORK**\n    - *2026-06-15 00:00* — Try logical replication\n  - *2026-06-15 00:00* — Benchmarks look fine\n    - p99 under 40 ms\n",
+        "- [ ] #task Upgrade Postgres [created::2026-07-31] ^bar\n  - *2026-06-15 00:00* — Ping Alice about the cutover\n  - *2026-06-15 00:00* — Benchmarks look fine\n    - p99 under 40 ms\n  - **Requirements**\n    - 2 GB RAM\n    - *2026-06-15 00:00* — Postgres 17 minimum\n  - **FUTURE WORK**\n    - *2026-06-15 00:00* — Try logical replication\n",
         "file mismatch"
+    );
+}
+
+#[test]
+fn loose_notes_precede_required_fields_without_changing_their_home() {
+    let temp = TempDir::new("bob-cli-note-bullets-required-fields");
+    let vault = temp.path().join("vault");
+    let original = concat!(
+        "- [ ] #task Create [[question]] album! ^create-questions-album\n",
+        "\t- **Required Fields**\n",
+        "\t\t- ask (the question)\n",
+    );
+    write_cash(&vault, original);
+    let before = fs::read_to_string(vault.join("cash.md")).expect("before");
+    let dry = capture_json_with_args(
+        &vault,
+        &["--dry-run"],
+        "@cash+create-questions-album\n- first note",
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("cash.md")).expect("after dry run"),
+        before
+    );
+    let rows = dry["task_blocks"][0]["lines"]
+        .as_array()
+        .expect("task block lines");
+    let texts = rows
+        .iter()
+        .map(|row| row["text"].as_str().expect("line text"))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts[0],
+        "- [ ] #task Create [[question]] album! ^create-questions-album"
+    );
+    assert!(texts[1].contains("first note"), "{texts:?}");
+    assert_eq!(texts[2], "\t- **Required Fields**");
+    assert_eq!(texts[3], "\t\t- ask (the question)");
+    assert_eq!(rows[1]["change"], "added", "{rows:?}");
+    assert_eq!(rows[2]["change"], "unchanged", "{rows:?}");
+    assert_eq!(rows[3]["change"], "unchanged", "{rows:?}");
+
+    let real =
+        capture_json(&vault, "@cash+create-questions-album\n- first note");
+    assert_eq!(dry["task_blocks"], real["task_blocks"]);
+    let expected = concat!(
+        "- [ ] #task Create [[question]] album! ^create-questions-album\n",
+        "\t- *2026-06-15 00:00* — first note\n",
+        "\t- **Required Fields**\n",
+        "\t\t- ask (the question)\n",
+    );
+    assert_eq!(fs::read_to_string(vault.join("cash.md")).unwrap(), expected);
+
+    capture_json(
+        &vault,
+        "@cash+create-questions-album\n- second note\n- third note",
+    );
+    let written = fs::read_to_string(vault.join("cash.md")).expect("notes");
+    let second = written.find("second note").expect("second");
+    let third = written.find("third note").expect("third");
+    let drawer = written.find("**Required Fields**").expect("drawer");
+    assert!(second < third && third < drawer, "{written}");
+    let tidy = bob_command()
+        .args(["task", "tidy", "-f", "json"])
+        .env("BOB_DIR", &vault)
+        .env("BOB_NOW", "2026-06-15")
+        .output()
+        .expect("task tidy");
+    assert_success(&tidy);
+    let tidy_json: serde_json::Value =
+        serde_json::from_str(stdout(&tidy).trim()).expect("tidy JSON");
+    assert_eq!(tidy_json["changes"], serde_json::json!([]), "{tidy_json}");
+}
+
+#[test]
+fn implicit_zero_req_notes_stay_loose_when_explicit_notes_use_the_drawer() {
+    let temp = TempDir::new("bob-cli-note-bullets-explicit-notes");
+    let vault = temp.path().join("vault");
+    write_cash(
+        &vault,
+        concat!(
+            "- [ ] #task Implicit ^implicit\n",
+            "\t- **Notes**\n",
+            "\t\t- existing\n",
+            "- [ ] #task Explicit ^explicit\n",
+            "\t- **Notes**\n",
+            "\t\t- existing\n",
+        ),
+    );
+    capture_json(&vault, "@cash+implicit\n- loose note");
+    capture_json(&vault, "@cash+explicit#notes\n- drawer note");
+    let file = fs::read_to_string(vault.join("cash.md")).expect("cash.md");
+    assert!(
+        file.contains(
+            "- [ ] #task Implicit ^implicit\n\t- *2026-06-15 00:00* — loose note\n\t- **Notes**"
+        ),
+        "implicit note stays loose: {file}"
+    );
+    assert!(
+        file.contains(
+            "- [ ] #task Explicit ^explicit\n\t- **Notes**\n\t\t- existing\n\t\t- *2026-06-15 00:00* — drawer note"
+        ),
+        "explicit #notes uses the drawer: {file}"
     );
 }
 

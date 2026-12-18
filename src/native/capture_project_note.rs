@@ -10,7 +10,8 @@
 //! resolved body, the current datetime (`bob_env::current_datetime()`), the
 //! resolved scheduled date, the resolved priority field, pre-rendered
 //! schedule-log lines, the item's authored sub-bullets with their task
-//! IDs, and the note-task settings used to canonicalize requirement rows.
+//! IDs, and the note-task settings used to canonicalize each rendered task
+//! row's child order and requirement metadata.
 //! `render_project_note` returns the file contents plus a small
 //! summary (`basename`, rendered `^prj` line, section titles, task count) for
 //! the execution layer's JSON contract.
@@ -22,8 +23,9 @@
 //! ordinary task content. Nested checkbox bullets
 //! under a task row are that row's requirements: the row is canonicalized
 //! so reqs sit in the reqs zone and loose notes file into `NOTES` (created
-//! only when a note lands). Rows without reqs, sections, moves, and the
-//! `^prj` line stay as authored. Managed schedule/work log markers are
+//! only when a note lands). A zero-req row is also reordered when needed,
+//! while its loose notes remain loose. Sections, moves, and the `^prj` line
+//! stay as authored. Managed schedule/work log markers are
 //! deliberately not special-cased here: a capture draft authors a brand-new
 //! task rather than moving an existing one, so a log-shaped bullet is an
 //! ordinary task or section bullet.
@@ -39,7 +41,9 @@ use super::capture_dependency_tasks::has_hide_tag;
 use super::capture_language::{split_leading_checkbox, AuthoredSubBullet};
 use super::note_tasks::{NoteTaskSettings, TaskStatusType};
 use super::projects::edits::normalize_prj_is_blocked_tag;
-use super::task_block_layout::{canonicalize_new_req_block, CanonicalReqBlock};
+use super::task_block_layout::{
+    canonicalize_new_task_block, CanonicalReqBlock,
+};
 use super::task_instants::stamp_birth;
 
 /// Placeholder task kept under `## Tasks` when no authored task children were
@@ -68,7 +72,7 @@ pub(crate) struct ProjectNoteRenderInput<'a> {
     pub(crate) schedule_log_lines: &'a [String],
     pub(crate) sub_bullets: &'a [AuthoredSubBullet],
     pub(crate) status_types: BTreeMap<char, TaskStatusType>,
-    /// Settings for canonicalizing a `## Tasks` row that owns requirements.
+    /// Settings for placing children on newly rendered `## Tasks` rows.
     /// The renderer never reads the vault; the caller supplies them.
     pub(crate) settings: &'a NoteTaskSettings,
 }
@@ -563,16 +567,12 @@ pub(crate) fn render_project_note_with_clips(
             raw_lines.extend(owner_clip_lines);
             let row_block = raw_lines.join("\n");
             let row_lines: Vec<String> =
-                match canonicalize_new_req_block(&row_block, input.settings) {
+                match canonicalize_new_task_block(&row_block, input.settings) {
                     Some(canonical) => {
-                        req_writes.push(canonical);
-                        req_writes
-                            .last()
-                            .expect("just pushed canonical row")
-                            .updated
-                            .lines()
-                            .map(str::to_string)
-                            .collect()
+                        if let Some(requirements) = canonical.requirements {
+                            req_writes.push(requirements);
+                        }
+                        canonical.updated.lines().map(str::to_string).collect()
                     }
                     None => raw_lines,
                 };
@@ -994,6 +994,24 @@ mod tests {
         ));
         assert_eq!(rendered.task_count, 2);
         assert!(!rendered.contents.contains(PLACEHOLDER_TASK_BODY));
+    }
+
+    #[test]
+    fn zero_req_task_rows_reorder_notes_before_drawers_without_req_writes() {
+        let sub_bullets = vec![
+            bullet("Call Morgan Stanley", AuthoredDepth::FIRST),
+            bullet("**Future Work**", AuthoredDepth::NESTED),
+            bullet("Try logical replication", deep(3)),
+            bullet("Ask about timing", AuthoredDepth::NESTED),
+        ];
+        let rendered = render_project_note(&base_input(&sub_bullets));
+        assert!(rendered.contents.contains(
+            "- [ ] #task Call Morgan Stanley [created_at:: 2026-09-20T14:31] [created::2026-09-20]\n\
+             \t- Ask about timing\n\
+             \t- **Future Work**\n\
+             \t\t- Try logical replication\n"
+        ));
+        assert!(rendered.req_writes.is_empty());
     }
 
     /// Witness rule (docs/task-instants.md): residents Bob stamps with

@@ -106,21 +106,29 @@ is authoritative. Summarized:
 3. **Requirements.** Each req moves with its whole subtree.
 4. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
    wires, in authored order.
-5. **Drawers.** Notes first on a req-owning task, then the other drawers in
+5. **Drawers.** Notes first on every task, then the other drawers in
    authored order.
 6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
 Notes have one home per task shape ([task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)):
 
-- A non-project task with no reqs keeps loose notes as implicit Notes.
-  Drawers may interleave; no Notes header is forced.
+- A non-project task with no reqs keeps implicit notes loose. They use the
+  authored slot before the first drawer or trailing log, even when a Notes
+  drawer already exists. An explicit `#notes` target still selects that
+  drawer. The Obsidian headline and managed-line shortcut keeps its existing
+  preference for an existing Notes drawer.
 - A task that owns a req files direct notes into a `- **Notes**` drawer,
   born only when a note lands in it. The first-req scoop files existing
   loose notes in the same write. A drifted top-level note is still a
   `note`.
 - A `^prj` task always uses the project note's `## Notes` section.
 - A req's own notes stay under that req.
+
+New task blocks are written in zone order. Capture into an existing task
+inserts the new child at its slot and leaves other handwritten drift in place;
+`bob task tidy` repairs drift on open tasks. Closed task history is not
+rewritten.
 
 ## Marker grammar
 

@@ -60,7 +60,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL65`) and `writes.json` (`RW1`–`RW93`) pin the task
+`layout.json` (`RL1`–`RL75`) and `writes.json` (`RW1`–`RW93`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -72,6 +72,12 @@ req→note, CRLF); `RL61` also proves a bold `**Notes**` drawer is reused.
 `RL62`–`RL63` pin the `^prj` `## Notes` home before its first requirement.
 `RL64`–`RL65` and `RW69` pin Gmail wire preservation through layout checks,
 tidy, and the first-req scoop; `RL65` also covers the managed REOPEN LOG.
+`RL66`–`RL70` pin the authored insertion slot before a drawer, including
+drifted notes and a pinned Gmail wire. `RL71`–`RL73` pin `NOTES`-first
+ordering and authored placement on zero-req tasks. `RL74` keeps a nested
+note subtree ahead of a drawer without consuming the blank line before it;
+`RL75` pins tidy's whole-subtree ordering while the Gmail wire stays in its
+original direct-child slot.
 `RW35` and `RW58`–`RW68` pin the Ctrl+] drawer lift: any recognized drawer
 entry becomes a req, and a drawer the gesture empties loses its header.
 `RW70`–`RW85` pin the Ctrl+] birth-minute translation

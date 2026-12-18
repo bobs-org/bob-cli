@@ -555,7 +555,7 @@ fn a_note_without_a_final_newline_keeps_that_state() {
 }
 
 #[test]
-fn canonicalize_new_req_block_files_notes_and_keeps_req_subtrees() {
+fn canonicalize_new_task_block_files_notes_and_keeps_req_subtrees() {
     let settings = settings();
     let block = concat!(
         "- [ ] #task Ship the exporter [created::2026-06-15]\n",
@@ -569,11 +569,15 @@ fn canonicalize_new_req_block_files_notes_and_keeps_req_subtrees() {
         "\t\t- *2026-06-16* — tomorrow",
     );
     let canonical =
-        canonicalize_new_req_block(block, &settings).expect("owns reqs");
-    assert_eq!(canonical.owner, "Ship the exporter");
-    assert_eq!(canonical.added, 2);
-    assert_eq!(canonical.notes_filed, 1);
-    assert!(canonical.notes_created);
+        canonicalize_new_task_block(block, &settings).expect("owns reqs");
+    let requirements = canonical
+        .requirements
+        .as_ref()
+        .expect("requirement metadata");
+    assert_eq!(requirements.owner, "Ship the exporter");
+    assert_eq!(requirements.added, 2);
+    assert_eq!(requirements.notes_filed, 1);
+    assert!(requirements.notes_created);
     assert_eq!(
         canonical.updated,
         concat!(
@@ -625,22 +629,54 @@ fn a_drawer_lift_keeps_an_already_empty_sibling_drawer() {
 }
 
 #[test]
-fn canonicalize_new_req_block_leaves_zero_req_and_closed_blocks() {
+fn canonicalize_new_task_block_reorders_zero_req_and_keeps_closed_blocks() {
     let settings = settings();
     let zero_req = concat!(
         "- [ ] #task No reqs [created::2026-06-15]\n",
         "\t- just a note",
     );
-    assert_eq!(canonicalize_new_req_block(zero_req, &settings), None);
+    assert_eq!(canonicalize_new_task_block(zero_req, &settings), None);
+    let drifted = concat!(
+        "- [ ] #task No reqs [created::2026-06-15]\n",
+        "\t- **Future Work**\n",
+        "\t\t- later\n",
+        "\t- loose note",
+    );
+    let canonical = canonicalize_new_task_block(drifted, &settings)
+        .expect("drawer-first block is reordered");
+    assert_eq!(canonical.requirements, None);
+    assert_eq!(
+        canonical.updated,
+        concat!(
+            "- [ ] #task No reqs [created::2026-06-15]\n",
+            "\t- loose note\n",
+            "\t- **Future Work**\n",
+            "\t\t- later",
+        )
+    );
+    assert!(!canonical.updated.ends_with('\n'));
+    assert_eq!(
+        canonicalize_new_task_block(&canonical.updated, &settings),
+        None
+    );
+
+    let closed_drift = concat!(
+        "- [x] #task Closed [created::2026-06-15]\n",
+        "\t- **Future Work**\n",
+        "\t\t- later\n",
+        "\t- loose note",
+    );
+    assert_eq!(canonicalize_new_task_block(closed_drift, &settings), None);
     let closed = concat!(
         "- [x] #task Done already [created::2026-06-15]\n",
         "\t- leftover note\n",
         "\t- [ ] still a req",
     );
-    let canonical = canonicalize_new_req_block(closed, &settings)
+    let canonical = canonicalize_new_task_block(closed, &settings)
         .expect("closed owns reqs");
     assert_eq!(canonical.updated, closed);
-    assert_eq!(canonical.added, 1);
-    assert_eq!(canonical.notes_filed, 0);
-    assert!(!canonical.notes_created);
+    let requirements = canonical.requirements.expect("closed requirements");
+    assert_eq!(requirements.added, 1);
+    assert_eq!(requirements.notes_filed, 0);
+    assert!(!requirements.notes_created);
 }

@@ -1757,15 +1757,21 @@ The span never covers the bullet marker or the text, and its wire object adds
 `sub_bullet_depths` reports authored levels after any list shift and may
 exceed 2 beneath requirements. Admitted requirements on a new task, list
 task, Pomodoro-created task, or project-note row land in the reqs zone with
-their subtrees, checkbox kept. Loose notes of that owner file into `NOTES`
-(created only when a note lands). JSON `sub_bullets` stay the authored child
-lines; the written block is canonical. A block with no requirements stays as
-authored. On an existing task, note-less `@route+id` inserts every
+their subtrees, checkbox kept. Loose notes of a new task that owns
+requirements file into `NOTES` (created only when a note lands). A new
+zero-req task keeps its notes loose and writes its child subtrees in zone
+order, with authored children before drawers and trailing logs. JSON
+`sub_bullets` stay in draft order; the written block and `preview_rows` show
+the ordered result. On an existing task, note-less `@route+id` inserts every
 first-level requirement group at the end of the reqs zone before planning its
 notes. Its first requirement scoops only pre-existing loose notes; later
 notes from the same draft file into `NOTES`. The same-line `@route+id [ ]
 text` form inserts the item and its authored children as one requirement
-block. Both forms preview the scoop and report the requirements added.
+block. Both forms preview the scoop and report the requirements added. An
+implicit note on an existing zero-req task stays loose, even if `**Notes**`
+exists; an explicit `#notes` selects that drawer. Capture inserts at the
+authored slot without repairing unrelated drift. `bob task tidy` repairs
+drift on open tasks; closed task history is preserved.
 
 Requirements never get a note-stamp lead; the notes do (see
 [Task-note stamps](#task-note-stamps)). A requirement written with its new
@@ -1782,9 +1788,11 @@ marker. Backspace immediately after `[ ] ` removes the entire four-byte marker
 as one edit, even when it was not just expanded. Pasting text and `bob capture`
 do not apply this typing assist.
 
-Authored children render before clipboard children and the priority
-schedule log, so the full block order is: parent line, authored children,
-clipboard children, then the schedule log.
+New task blocks are written in zone order. A line-owned clip stays with its
+anchor; a parent clip follows the authored notes and stays before drawers, and
+a drawer-owned clip stays inside that drawer. A priority Schedule Log stays
+last. Existing-task captures insert only their new child or clip at its
+placement slot.
 
 ### Lists: several tasks or notes at once
 
@@ -8586,20 +8594,31 @@ The same child-note placement applies when `@<route>:<block-id>` or
 `^<route>:<block-id>` links that task into today's Pomodoro and is followed by
 authored bullets; see [Linking and starting existing tasks](#linking-and-starting-existing-tasks).
 
-When the selected task already has a direct-child Schedule Log, Work Log, or
-Rotten Log, the complete new child — including any authored children, clipboard
-children, or a `%p<N>`-generated Schedule Log nested under that child — is
-inserted immediately before the earliest of those managed logs. A Schedule Log is the
-`🗓️ **SCHEDULE LOG**` child that records schedule changes; a Work Log is the
-`🛠️ **WORK LOG**` child that records work summaries; a Rotten Log is the
-`🥀 **ROTTEN LOG**` child that records keep history. Nested or lookalike log
-markers do not move the insertion point. Tasks with neither managed log still
-append at the end of the task block.
+For a zero-req task, an implicit note uses the authored slot: after a leading
+Cancel Log, managed links, requirements, and authored children, before the
+first drawer or trailing log. The slot keeps the note and its complete
+subtree together. It stops at the first drawer even when a drifted note or
+pinned Gmail wire appears later. A loose note with a child therefore stays
+above a drawer.
+When the selected task already has a direct-child Schedule Log, Work Log,
+Rotten Log, or Reopen Log, the complete new child — including any authored
+children, clipboard children, or a `%p<N>`-generated Schedule Log nested
+under that child — is inserted in the authored slot before the earliest of
+those trailing logs. A Schedule Log is the `🗓️ **SCHEDULE LOG**` child that
+records schedule changes; a Work Log is the `🛠️ **WORK LOG**` child that
+records work summaries; a Rotten Log is the `🥀 **ROTTEN LOG**` child that
+records keep history; a Reopen Log records a reopened task. Nested or
+lookalike log markers do not move the insertion point. With no leading child,
+the authored slot is before the first child or at the end of an empty block.
 
 A task that owns a [requirement](task-requirements.md) keeps its notes in a
 `NOTES` drawer instead: a captured note files at the end of that drawer, and the
 drawer is created (first among the task's drawers) only when a note lands in
 it. A task with no requirements keeps the placement described above.
+This applies to CLI note capture; the Obsidian headline and managed-line
+shortcut still prefers an existing Notes drawer. An explicit `#notes`
+selector also uses it. Inserting into an existing task does not reorder its
+other children; use `bob task tidy` to repair open-task drift.
 
 The marker composes with terminal `%s<N>`, `%p<N>`, and `%c` in
 either order. Scheduled properties are still rendered for consistency even
@@ -8804,20 +8823,23 @@ writes
 
 ```markdown
 - [ ] #task Upgrade Postgres [created::2026-07-31] ^bar
-  - NOTES
-    - 2 GB RAM
-    - *2026-07-31 11:22* — Postgres 17 minimum
   - *2026-07-31 11:22* — Ping Alice about the cutover
-  - FUTURE WORK
-    - *2026-07-31 11:22* — Try logical replication
   - *2026-07-31 11:22* — Benchmarks look fine
     - p99 under 40 ms
+  - **Notes**
+    - 2 GB RAM
+    - *2026-07-31 11:22* — Postgres 17 minimum
+  - **Future Work**
+    - *2026-07-31 11:22* — Try logical replication
 ```
 
-Plain notes land at the plain-child anchor (the end of the task block, before
-the earliest direct Schedule, Work, or Rotten Log) in draft order. Drawer
-bullets naming an existing drawer append at that drawer's end; naming a
-missing drawer creates it at the plain-child anchor. A childless bold
+Plain notes land in the authored zone in draft order, before the first drawer
+or trailing Schedule, Work, Rotten, or Reopen Log. Drawer bullets naming an
+existing drawer append at that drawer's end; naming a missing drawer creates
+it at the drawer slot, before the first trailing log. `NOTES` comes first
+among all drawers. New task blocks are canonicalized at creation; capture on
+an existing task inserts new content at its slot and leaves old drift for
+`bob task tidy` to repair on open tasks. A childless bold
 container is refused with `empty_drawer_bullet`, and a childless drawer
 shortcut is refused because capture never creates an empty drawer. On a
 `^prj` target drawers are the note's `##` sections. With a glued
@@ -8830,8 +8852,10 @@ target and `&`, `*`, `~` keep it as owner.
 `%c` is line-owned here too. A note's, requirement's, or drawer bullet's
 `%c` files the clipboard beneath that line, a slot (`- %c`) files it in
 place, and a header `%c` (or `--clip`) files it as clip notes on the task,
-or inside a glued drawer, after the authored notes (see
-[Clipboard notes](#clipboard-notes)). The screenshot draft `@route+id` +
+or inside a glued drawer. On a zero-req task, parent clips follow loose
+authored notes and stay before drawers; clips owned by a drawer stay nested
+there. See [Clipboard notes](#clipboard-notes). The screenshot draft
+`@route+id` +
 `- [ ] Fix issue %c` adds the requirement with the clipboard nested under
 it. With adjacent targets every task receives identical bytes from one
 clipboard read.
@@ -8865,8 +8889,10 @@ With adjacent targets, Bob reads the requested clipboard values once and
 places the same notes beneath each task. A long identical value reuses one
 snippet file across the run.
 
-Clipboard lines land at the plain-child anchor in clipboard order, using the
-task's child indentation. A counted `%c<N>` flattens every entry in order.
+Clipboard lines land in the authored slot in clipboard order, using the
+task's child indentation. The slot follows a leading Cancel Log, managed
+links, requirements, and authored children, before the first drawer or
+trailing log. A counted `%c<N>` flattens every entry in order.
 With `@route+id#drawer`, every line files inside that drawer: an existing
 drawer appends at its end, a missing drawer is created at the plain-child
 anchor. On a `^prj` target the selector names a `##` section. A separate
@@ -8877,8 +8903,9 @@ byte for byte.
 Each top-level clipboard row gets its own [task-note stamp](#task-note-stamps).
 
 Item-wide `%s<N>` and `%p<N>` are refused on this form with the
-`multi_note_marker` teaching error. `--dry-run` previews exactly the lines
-that would be written; with `--dry-run --no-clip` it reports
+`multi_note_marker` teaching error. `--dry-run` previews the insertion
+placement and exactly the lines that would be written; with
+`--dry-run --no-clip` it reports
 `clip: {"status": "not_read", "count": N}`, validates the parent and drawer,
 stages no bytes, and exits 0. JSON reports `kind: "sub_bullet"` with empty
 `text` and `task_line`, and `clip.lines` at the task's child level with no

@@ -505,6 +505,61 @@ fn a_clean_route_writes_and_commits_nothing() {
     assert_eq!(head(&vault), before);
 }
 
+#[test]
+fn tidy_moves_zero_req_notes_above_drawers_and_leaves_closed_history() {
+    let temp = TempDir::new("task-tidy-zero-req-drawer");
+    let vault = fixture(&temp);
+    let before = concat!(
+        "- [ ] #task Repair ^repair\n",
+        "\t- **Future Work**\n",
+        "\t\t- later\n",
+        "\t- loose note\n",
+        "- [x] #task Closed ^closed\n",
+        "\t- **Future Work**\n",
+        "\t\t- keep drawer\n",
+        "\t- note after drawer\n",
+    );
+    write(&vault, "work.md", before);
+    git_in(&vault, ["add", "work.md"]);
+    git_in(&vault, ["commit", "-q", "-m", "zero req tidy fixture"]);
+    git_in(&vault, ["push", "-q"]);
+
+    let dry = run(&vault, &temp, &["work", "-f", "json"]);
+    assert_success(&dry);
+    let dry_json = json_of(&dry);
+    let task = &dry_json["changes"][0]["tasks"][0];
+    assert_eq!(task["moves"], 1, "{dry_json}");
+    assert_eq!(task["notes_filed"], 0, "{dry_json}");
+    assert_eq!(task["notes_created"], false, "{dry_json}");
+    assert_eq!(read(&vault, "work.md"), before);
+
+    let apply = run(&vault, &temp, &["work", "-a", "-f", "json"]);
+    assert_success(&apply);
+    let apply_json = json_of(&apply);
+    let task = &apply_json["changes"][0]["tasks"][0];
+    assert_eq!(task["moves"], 1, "{apply_json}");
+    assert_eq!(task["notes_filed"], 0, "{apply_json}");
+    assert_eq!(task["notes_created"], false, "{apply_json}");
+    let expected = concat!(
+        "- [ ] #task Repair ^repair\n",
+        "\t- loose note\n",
+        "\t- **Future Work**\n",
+        "\t\t- later\n",
+        "- [x] #task Closed ^closed\n",
+        "\t- **Future Work**\n",
+        "\t\t- keep drawer\n",
+        "\t- note after drawer\n",
+    );
+    assert_eq!(read(&vault, "work.md"), expected);
+    assert_untouched(&vault);
+
+    let clean = run(&vault, &temp, &["work", "-a", "-f", "json"]);
+    assert_success(&clean);
+    let clean_json = json_of(&clean);
+    assert_eq!(clean_json["changes"], json!([]), "{clean_json}");
+    assert_eq!(read(&vault, "work.md"), expected);
+}
+
 /// Minute companions (`docs/task-instants.md`): an open line's invalid
 /// `closed_at` is dropped and a stale-host `created_at` moves to its
 /// slot; the closed line keeps its mismatched companion as history.

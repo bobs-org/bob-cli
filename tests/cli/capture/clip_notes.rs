@@ -548,6 +548,47 @@ fn clip_notes_dry_run_no_clip_atomicity() {
 }
 
 #[test]
+fn no_clip_dry_run_reports_loose_insertion_before_drawer_at_eof() {
+    let temp = TempDir::new("bob-cli-clip-notes-no-clip-drawer");
+    let vault = temp.path().join("vault");
+    let clipboard = temp.path().join("clipboard");
+    write_clipboard(&clipboard, "#!/bin/sh\nprintf 'hello\\n'\n");
+    let original = concat!(
+        "- [ ] #task Parent ^id\n",
+        "\t- **Required Fields**\n",
+        "\t\t- ask (the question)\n",
+    );
+    write_file(&vault.join("cash.md"), original);
+
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("--dry-run")
+        .arg("--no-clip")
+        .arg("-f")
+        .arg("json")
+        .arg("@cash+id %c")
+        .env("BOB_CLIPBOARD_CMD", &clipboard)
+        .env("BOB_NOW", "2026-07-31")
+        .output()
+        .expect("dry-run no-clip");
+    assert_success(&output);
+    let json: serde_json::Value =
+        serde_json::from_str(stdout(&output).trim()).expect("dry JSON");
+    assert_eq!(json["clip"]["status"], "not_read", "{json}");
+    assert_eq!(json["placement"], "inserted", "{json}");
+    assert!(
+        json["drawer"].is_null(),
+        "loose notes use no drawer: {json}"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("cash.md")).expect("cash after dry"),
+        original
+    );
+}
+
+#[test]
 fn clip_notes_land_beside_a_relationship() {
     // Phase `clip-existing-tasks`: a header `%c` on a relationship owner
     // files clip notes on the existing task instead of needing text, and

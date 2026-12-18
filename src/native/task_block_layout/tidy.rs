@@ -11,7 +11,9 @@ use super::{
         insert_lines, physical_lines, pull_ranges, rebased,
         restore_final_newline, with_ending, Pulled,
     },
-    ensure_notes_drawer, find_task, notes_drawer, TaskBlock,
+    ensure_notes_drawer, find_task, notes_drawer,
+    task_children::TaskChildKind,
+    TaskBlock,
 };
 
 /// What `plan_tidy` may assume about the vault.
@@ -54,7 +56,7 @@ pub(crate) fn plan_tidy(
     let mut updated = contents.to_string();
     let mut notes_filed = 0;
     let mut notes_created = false;
-    let block = TaskBlock::read(
+    let mut block = TaskBlock::read(
         contents,
         task,
         &settings.global_filter,
@@ -67,10 +69,16 @@ pub(crate) fn plan_tidy(
         notes_filed = scoop.filed;
         notes_created = scoop.created;
         updated = scoop.updated;
+        let refreshed = find_task(&updated, task.line_index, settings)?;
+        block = TaskBlock::read(
+            &updated,
+            &refreshed,
+            &settings.global_filter,
+            &settings.gmail_folder,
+        );
     }
-    let refreshed = find_task(&updated, task.line_index, settings)?;
     let mut moves = 0;
-    if let Some((reordered, count)) = reorder(&updated, &refreshed, settings) {
+    if let Some((reordered, count)) = reorder(&updated, &block) {
         updated = reordered;
         moves = count;
     }
@@ -86,8 +94,6 @@ pub(crate) fn plan_tidy(
 /// A newly written task block after its reqs and notes have been placed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CanonicalReqBlock {
-    /// The standalone block, canonical when the task is open.
-    pub(crate) updated: String,
     /// Owner display text (`NoteTask::description`).
     pub(crate) owner: String,
     /// Requirement lines written under this owner, any depth.
@@ -98,18 +104,27 @@ pub(crate) struct CanonicalReqBlock {
     pub(crate) notes_created: bool,
 }
 
-/// Canonicalize a standalone newly-written task block that owns
-/// requirements: reqs sit in the reqs zone, loose notes file into `NOTES`
-/// (created only when a note lands), other drawers follow, logs last.
+/// A newly written task block after its children have been placed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CanonicalTaskBlock {
+    /// The standalone block, canonical when the task is open.
+    pub(crate) updated: String,
+    /// Requirement metadata, present only when the block owns requirements.
+    pub(crate) requirements: Option<CanonicalReqBlock>,
+}
+
+/// Canonicalize a standalone newly-written task block. Requirement owners
+/// use the existing scoop and summary path. A zero-req open task gets a
+/// stable reorder only when its children are out of zone; its notes remain
+/// loose. Closed zero-req blocks stay byte-identical.
 ///
-/// Returns `None` when the block's first line is not an open-or-closed
-/// task or the task owns no reqs, so a zero-req capture stays
-/// byte-identical. A task that is not open keeps authored order and still
-/// reports the reqs it already holds.
-pub(crate) fn canonicalize_new_req_block(
+/// Returns `None` when the first line is not a task or no change or
+/// requirement metadata is needed. A closed requirement owner keeps its
+/// exact text and still reports the requirements it already holds.
+pub(crate) fn canonicalize_new_task_block(
     block: &str,
     settings: &NoteTaskSettings,
-) -> Option<CanonicalReqBlock> {
+) -> Option<CanonicalTaskBlock> {
     let task = find_task(block, 0, settings)?;
     let read = TaskBlock::read(
         block,
@@ -117,42 +132,55 @@ pub(crate) fn canonicalize_new_req_block(
         &settings.global_filter,
         &settings.gmail_folder,
     );
-    if !read.owns_reqs() {
+    if read.owns_reqs() {
+        let (updated, notes_filed, notes_created) =
+            if task.status_type.is_open() {
+                match plan_tidy(block, &task, &TidyPolicy { settings }) {
+                    Some(plan) => {
+                        (plan.updated, plan.notes_filed, plan.notes_created)
+                    }
+                    None => (block.to_string(), 0, false),
+                }
+            } else {
+                (block.to_string(), 0, false)
+            };
+        let task = find_task(&updated, 0, settings)?;
+        let added = task_reqs::req_forest(&updated, &task, settings).len();
+        let requirements = (added > 0).then_some(CanonicalReqBlock {
+            owner: task.description.clone(),
+            added,
+            notes_filed,
+            notes_created,
+        });
+        return Some(CanonicalTaskBlock {
+            updated,
+            requirements,
+        });
+    }
+    if !task.status_type.is_open() {
         return None;
     }
-    let (updated, notes_filed, notes_created) = if task.status_type.is_open() {
-        match plan_tidy(block, &task, &TidyPolicy { settings }) {
-            Some(plan) => (plan.updated, plan.notes_filed, plan.notes_created),
-            None => (block.to_string(), 0, false),
-        }
-    } else {
-        (block.to_string(), 0, false)
-    };
-    let task = find_task(&updated, 0, settings)?;
-    let added = task_reqs::req_forest(&updated, &task, settings).len();
-    (added > 0).then_some(CanonicalReqBlock {
+    let (updated, _) = reorder(block, &read)?;
+    let updated = restore_final_newline(block, updated);
+    (updated != block).then_some(CanonicalTaskBlock {
         updated,
-        owner: task.description.clone(),
-        added,
-        notes_filed,
-        notes_created,
+        requirements: None,
     })
 }
 
 /// Reorder the children into canonical order, returning the new note and
 /// the number of subtrees that moved.
-fn reorder(
-    contents: &str,
-    task: &NoteTask,
-    settings: &NoteTaskSettings,
-) -> Option<(String, usize)> {
-    let block = TaskBlock::read(
-        contents,
-        task,
-        &settings.global_filter,
-        &settings.gmail_folder,
-    );
-    let order = desired_order(&block);
+fn reorder(contents: &str, block: &TaskBlock) -> Option<(String, usize)> {
+    if block
+        .children
+        .iter()
+        .filter(|child| !matches!(child.kind, TaskChildKind::Wire))
+        .count()
+        < 2
+    {
+        return None;
+    }
+    let order = desired_order(block);
     if order.iter().enumerate().all(|(slot, &index)| slot == index) {
         return None;
     }
