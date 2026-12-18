@@ -1620,6 +1620,104 @@ Evidence: `plan:202611/close_selection_explicit_mode.md`;
 
 [Event Task Links Close By The Clock](#event-task-links-close-by-the-clock)
 
+## Closing A Planned Task Asks How Long It Took {#closing-a-planned-task-asks-how-long-it-took}
+
+**Status:** Accepted
+
+Closing a non-exempt task linked under today's untimed Pomodoro placeholder with no running timer asks how long it took before writing; Enter records 5m, clean digits commit at once, 0 consumes without a session, Esc cancels, and Obsidian supports same-day take-back.
+
+**Applies to.** `bob-cli`, `bob-plugins` (`bob-ledger-tools`, `task-status-cycler`),
+Bob Mac Capture, and vault daily and task notes.
+
+**Claim.** Closing an eligible task opens the Took card ("How long did it take?")
+before anything is written — on Obsidian `Ctrl+Enter` and on `!note:id` + Return in
+Bob Mac Capture. A close is eligible only when all of the following hold: the gesture
+completes one non-recurring `#task` that is neither an Event Task nor a `#gtd`
+`#pre`/`#post` checklist row; today's daily note holds a single live dedicated Task
+Link to that task under an open untimed `()` placeholder; and no timed Pomodoro row
+is open (including an overdue running row). Bulk/multi-task closes and mobile are
+exempt in v1.
+
+Both surfaces share one keyboard contract over `bob`'s precomputed `past_record`
+offer ([Bob Mac Capture Is A Thin Client Of bob](#mac-capture-is-a-thin-client),
+[Start Now Shows The Gap It Brackets](#start-now-shows-the-gap-it-brackets)):
+
+- **Ask first, write last.** Nothing changes on disk until the user answers.
+- **`Enter`** records the highlighted default: 5 minutes ending now (`1`).
+- **`1`–`9`** commit immediately when the chosen option is `ok` in a non-annotated
+  slot. Any dirty window (trim needed, annotated gap, or conflict) explains first on
+  the first press and commits only when the same digit is pressed again.
+- **`~` / `Tab`**, **`Shift-Tab`**, **`↑`/`↓`** cycle the time slot (`ending now`,
+  `after the last session`, then open gaps newest first, up to 6 slots); **`h`/`l`**,
+  **`←`/`→`** move the duration highlight; **`=`** edits the raw answer token in place.
+- **`0`** closes the task with no Pomodoro session: its link is consumed from today's
+  plan, its child notes stay as clean text, and its placeholder is removed only when
+  that operation emptied it ([Consumption Keeps Notes And Recorded Time](#consumption-keeps-notes-and-recorded-time)).
+- **`Esc` / `q` / `Ctrl+[`** cancel with nothing written anywhere, keeping the task
+  open and the walk in place ([q-and-ctrl-bracket-mirror-esc](#q-and-ctrl-bracket-mirror-esc)).
+- **Running session (`no_card` in v1).** When any timed row is open, no card opens
+  and the link joins the running session as before.
+- **Take-back (Obsidian).** `task-status-cycler` retains an in-memory before/after
+  byte receipt per handed identity so a same-day `Ctrl+Enter` reopen restores the
+  ledger only when the daily note is still unchanged since `bob`'s write; an edited
+  ledger stays recorded.
+- **Ordering and parity.** Obsidian keeps its close pipeline (Mail `y`-gate, Tasks
+  status + `[closed_at::]`, recovery, successor picker) and runs one retry-safe,
+  ledger-only `bob capture -T` settle last so picked successors land in the
+  predecessor's placeholder before it can be emptied. Mac Capture completes the task
+  and records the row in one `bob capture -T` batch. Unplaced `-T` records keep `x=`
+  Gap Note offer parity ([Gap Notes Follow Their Stretch](#gap-notes-follow-their-stretch)); placed
+  records and `0` stay silent.
+
+**Why.** Under Pomodoro Marker retirement rule 2, closing a task whose link sat under
+an untimed placeholder dumped the struck link into the last completed Pomodoro in
+document order with zero recorded minutes — landing in the wrong type 7 of 8 times
+(median 39 minutes late) in the 63-day vault census, forcing Bryan to type manual
+`x=NAME<n>=!<k>` commands about 1.3 times per day (80 times in 63 days). In the same
+480-record census, 55% of past records overall (68% in December) were 5 minutes, 92%
+were 1–3 blocks, 84% ended within 5 minutes of being written, and zero relocations
+into a running row occurred after 2026-11-16. One-key clean digits plus take-back
+match the frequent 5-minute ending-now workflow without silently inventing time on an
+ordinary close.
+
+Rejected alternatives:
+
+- **Enter closes with no session (`enter_default = no_time`).** Adds an extra digit
+  to the 55–68% 5-minute case on tasks already planned and worked today.
+- **Digits only stage; Enter commits (`digit_commit = staged`).** Costs one extra
+  keystroke on every clean record; the dirty-window two-press guard and take-back
+  provide safety without slowing clean closes.
+- **Answer `0` strikes the link in place (`zero_disposition = strike_in_place`).**
+  Leaves closed links under open placeholders and disagrees with existing consumption
+  writers.
+- **Open the card while another timer runs (`running_session = earlier_slots`).**
+  Deferred to v1.1 given zero running-row relocations since 2026-11-16; manual `x=`
+  still covers the case.
+- **Record automatically without asking.** 32–48% of records are not 5 minutes; a
+  hidden write on `Ctrl+Enter` would fabricate ledger history.
+
+**Cost.** Whole-item `!note:id` dry runs compute a bounded slot table (at most 6
+slots × 9 digits) gated on `past_record.supported`; Obsidian maintains an in-memory
+take-back receipt and skips its own retirement only for the handed identity; both
+clients mirror or gate on `bob`'s authoritative eligibility check
+([Today Is Read From The Ledger, Never Written To Tasks](#today-is-read-from-the-ledger),
+[Ctrl+Enter Carries The Last PRE Chore Into The Next Group](#ctrl-enter-leaves-pre),
+[Event Task Links Close By The Clock](#event-task-links-close-by-the-clock),
+[Answering A Walk Landing Advances The Walk](#answering-advances-the-walk),
+[A Jump Successor Lands Last And Parks The Walk](#successor-jump-parks-the-walk),
+[Task Lines Carry Their Birth And Close Minutes](#task-lines-carry-birth-and-close-minutes)).
+
+**Reopens when.** Bryan's ~20-close trial shows most eligible prompts end in `0` or
+`Esc` (flipping `enter_default` to `no_time`), running-session closes need earlier
+slots, or multi-task batch closes need a shared-session card.
+
+**Evidence.** `research:202612/ctrl_enter_took_card/ctrl_enter_took_card__final.md`
+(63-day vault git census and Dec 1–15 saved-ledger sample), `plan:202612/took_card.md`,
+and epic `bob-cli-109` accepted reviewer decisions (`enter_default = record_5m`,
+`digit_commit = instant`, `zero_disposition = consume`, `running_session = no_card`,
+`memory_took_decisions = yes`). See also
+[A Took Record Carries Only The Closed Task's Links](#took-record-carries-only-closed-task-links).
+
 ## Code Copy Reads bob's Render-Time Catalog {#code-copy-reads-render-time-catalog}
 
 **Status:** Accepted
@@ -6730,6 +6828,69 @@ proves unreliable.
 Superseded in part by [READY Is Freshness-Gated With NEW and ROTTEN Review](#ready-is-freshness-gated) for the dash
 section list only (TODAY → NEW → PENDING → NEXT → READY); the ledger-only
 Today claim above is unchanged.
+
+## A Took Record Carries Only The Closed Task's Links {#took-record-carries-only-closed-task-links}
+
+**Status:** Accepted
+
+A `-T/--took` record writes a fresh closed Pomodoro holding only the closed task's dedicated link and child notes, leaving sibling links, prose, and the placeholder intact unless emptied.
+
+**Applies to.** `bob-cli` capture (`-T/--took`, `past_record` offer, and the
+identity-scoped past record engine), `task_complete` retirement overrides, and
+clients selecting from `past_record`.
+
+**Claim.** A Took record never reuses the source untimed placeholder the way `x=NAME`
+does. Instead, `bob capture -T/--took` plans placement with the shared `x=` past
+planner (preflight, overlap guards, `!` trims, clock pins, and chronological insert),
+names the new closed row from the closed task's effective type via `settle_closed`
+(falling back to the placeholder's name, gated by
+[Pomodoro Names Are Configured Types](#pomodoro-names-are-configured-types) for explicit answer names),
+and moves only that resolved `(vault-relative path, block ID)` identity's dedicated
+link bullet plus its own child notes into the fresh row in canonical struck form
+(`🍅 ~~[[…]]~~`). Sibling links, sibling notes, prose bullets, and the source
+placeholder remain in place; the placeholder is removed only when that operation
+emptied it ([Consumption Keeps Notes And Recorded Time](#consumption-keeps-notes-and-recorded-time)). Every other
+completed identity in the same capture keeps normal retirement rules and can never
+land in the new row. `bob task reconcile` passes no override and stays byte-identical.
+
+This deliberately scopes closes by task identity rather than placeholder reuse:
+[Named Clock Pins Record Their Placeholder](#named-clock-pins-record-their-placeholder) continues to govern `x=`
+clock pins unchanged (because a clock pin's placement suffix says *when*, not *what*),
+whereas a Took close already knows *what* task closed and records only that identity.
+
+**Why.** In the 63-day vault git census, 62% of exact-flow placeholders held sibling
+links beside the closed task. Reusing the placeholder (the `x=NAME` rule) falsely
+credited those sibling links as worked in the new session, and disposable-vault write
+experiments showed that `x=NAME` placeholder reuse also dragged unrelated prose notes
+(such as "for later") under the placeholder into completed history. Client-composed
+positional drafts (`x=NAME<n>=!<k>`) additionally go stale whenever the lineup shifts
+between preview and commit, and `x=` completes write date-only completions without
+`[closed_at::]` minutes ([Task Lines Carry Their Birth And Close Minutes](#task-lines-carry-birth-and-close-minutes)).
+Selecting by resolved task identity eliminates positional drift, protects siblings
+and prose, and keeps `bob` as the sole ledger writer.
+
+Rejected alternatives:
+
+- **Reuse the source placeholder like `x=NAME`.** Credits sibling links (62% of real
+  cases) and moves unrelated placeholder prose into history.
+- **Compile a client-side `x=NAME<n>=!<k>` draft.** Positional indices go stale
+  between preview and commit, inherit placeholder reuse, and skip `[closed_at::]`.
+- **Append a second link via `x=<n> @note:id`.** Leaves the original unstruck link
+  stranded under the placeholder and duplicates the link.
+
+**Cost.** `retire_completed_links_with_override` and the reconcile structural planner
+accept an optional per-identity destination override used solely by `-T/--took`; the
+engine re-verifies eligibility and fresh coordinates at commit over staged text.
+
+**Reopens when.** Batch multi-task Took closes introduce an explicit multi-identity
+selection set, or `x=` placeholder semantics themselves change.
+
+**Evidence.** `research:202612/ctrl_enter_took_card/ctrl_enter_took_card__final.md`
+(§2 62% sibling-link census; §3 12 disposable-vault write experiments demonstrating
+sibling credit and prose drag), `plan:202612/took_card.md`,
+`plan:202612/took_record_engine.md`, and epic `bob-cli-109`. See also
+[Closing A Planned Task Asks How Long It Took](#closing-a-planned-task-asks-how-long-it-took) and
+[Named Clock Pins Record Their Placeholder](#named-clock-pins-record-their-placeholder).
 
 ## Tree Notes Walk Sibling Rings And Tour Their Parents {#tree-notes-walk-sibling-rings}
 
