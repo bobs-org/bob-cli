@@ -60,7 +60,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL75`) and `writes.json` (`RW1`–`RW93`) pin the task
+`layout.json` (`RL1`–`RL75`) and `writes.json` (`RW1`–`RW99`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -78,8 +78,12 @@ ordering and authored placement on zero-req tasks. `RL74` keeps a nested
 note subtree ahead of a drawer without consuming the blank line before it;
 `RL75` pins tidy's whole-subtree ordering while the Gmail wire stays in its
 original direct-child slot.
-`RW35` and `RW58`–`RW68` pin the Ctrl+] drawer lift: any recognized drawer
-entry becomes a req, and a drawer the gesture empties loses its header.
+`RW35`, `RW58`–`RW68`, and `RW94`–`RW99` pin the Ctrl+] drawer lift: any
+recognized drawer entry becomes a req, a drawer the gesture empties loses its
+header, and the lifted entry stops at the drawer boundary and at any nonblank
+non-list line at or shallower than its own indent (headings, column-0 prose,
+horizontal rules, and same-indent prose inside the drawer), while preserving
+internal blank lines in nested subtrees and CRLF line endings.
 `RW70`–`RW85` pin the Ctrl+] birth-minute translation
 (`docs/task-requirements.md` §5): a plain, unsigned, timed note lead becomes
 the req's trailing `[created_at::]` through the write gate (plain in the

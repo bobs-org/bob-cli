@@ -602,12 +602,7 @@ fn note_to_req(
                     drawers.iter().find(|drawer| drawer.line_index() == parent)
                 {
                     return lift_drawer_note(
-                        contents,
-                        target,
-                        &task,
-                        &drawer.key,
-                        drawer.entry_count == 0,
-                        settings,
+                        contents, target, &task, drawer, settings,
                     );
                 }
             }
@@ -679,25 +674,28 @@ fn note_to_req(
     })
 }
 
-/// The last nonblank line of a drawer entry's subtree, trailing blank lines
-/// excluded the way the depth-1 path uses `content_end`.
+/// The last nonblank line of a drawer entry's subtree, bounded by
+/// `drawer_block_end` and excluding trailing blank lines the way the depth-1
+/// path uses `content_end`.
 fn drawer_entry_content_end(
     lines: &[super::super::capture::LineSpan<'_>],
     start: usize,
+    drawer_block_end: usize,
 ) -> usize {
     let indent = leading_spaces_or_tabs_len(lines[start].text);
     let mut end = start;
     for index in start + 1..lines.len() {
+        if lines[index - 1].end >= drawer_block_end {
+            break;
+        }
         let text = lines[index].text;
-        if list_item_body(text).is_some()
-            && leading_spaces_or_tabs_len(text) <= indent
-        {
+        if text.trim().is_empty() {
+            continue;
+        }
+        if leading_spaces_or_tabs_len(text) <= indent {
             break;
         }
         end = index;
-    }
-    while end > start && lines[end].text.trim().is_empty() {
-        end -= 1;
     }
     end
 }
@@ -714,10 +712,11 @@ fn lift_drawer_note(
     contents: &str,
     target: ReqTarget<'_>,
     task: &super::super::note_tasks::NoteTask,
-    source_key: &str,
-    source_empty_before: bool,
+    drawer: &capture_drawers::Drawer,
     settings: &super::super::note_tasks::NoteTaskSettings,
 ) -> Written<ToggleWrite> {
+    let source_key = drawer.key.as_str();
+    let source_empty_before = drawer.entry_count == 0;
     let refuse_parent =
         || WriteRefusal::new("req_parent", task_reqs::copy::REQ_PARENT);
     let lines = line_spans(contents);
@@ -730,7 +729,8 @@ fn lift_drawer_note(
     };
     let converted =
         req_from_note(text, body, lines[task.line_index].text, &[], None);
-    let entry_end = drawer_entry_content_end(&lines, target.line_index);
+    let entry_end =
+        drawer_entry_content_end(&lines, target.line_index, drawer.block_end);
     let block = TaskBlock::read(
         contents,
         task,

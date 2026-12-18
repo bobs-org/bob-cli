@@ -2146,6 +2146,183 @@
       "expect": {
         "refused": "not_a_note"
       }
+    },
+    {
+      "id": "RW94",
+      "title": "lifting the last Notes entry directly above a blank line and heading keeps Notes under the task",
+      "op": "toggle",
+      "line": 5,
+      "source_lines": [
+        "- [ ] #task Choice-Field Rules ^choice-field-rules",
+        "\t- [ ] first req",
+        "\t- **Notes**",
+        "\t\t- keep me",
+        "\t\t- lift me",
+        "",
+        "### Next & In Progress",
+        "- [ ] #task Next task ^next"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 3,
+        "lines": [
+          "- [ ] #task Choice-Field Rules ^choice-field-rules",
+          "\t- [ ] first req",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\t- keep me",
+          "",
+          "### Next & In Progress",
+          "- [ ] #task Next task ^next"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW95",
+      "title": "lifting the sole Notes entry before a blank line and heading removes only the emptied header",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- lift me",
+        "",
+        "### Next & In Progress",
+        "- [ ] #task Next task ^next"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "",
+          "### Next & In Progress",
+          "- [ ] #task Next task ^next"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW96",
+      "title": "lifting a drawer entry with an internal blank line and deeper continuation moves the full subtree before a heading",
+      "op": "toggle",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- keep me",
+        "\t\t- lift me",
+        "\t\t\t- nested detail",
+        "",
+        "\t\t\t\tdeeper continuation",
+        "",
+        "### Next & In Progress"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t\t- nested detail",
+          "",
+          "\t\t\tdeeper continuation",
+          "\t- **Notes**",
+          "\t\t- keep me",
+          "",
+          "### Next & In Progress"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW97",
+      "title": "lifting the last entry of a named drawer directly above column-0 prose and a rule at EOF stops before the prose",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Future Work**",
+        "\t\t- later",
+        "Column-0 prose right after the task.",
+        "---"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] later",
+          "Column-0 prose right after the task.",
+          "---"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW98",
+      "title": "lifting a drawer entry followed by a non-list line at the entry indent stops before it and keeps the drawer header",
+      "op": "toggle",
+      "line": 3,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- **Notes**",
+        "\t\t- lift me",
+        "\t\tplain line at entry indent"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\tplain line at entry indent"
+        ],
+        "notes_created": false,
+        "scooped": 0
+      }
+    },
+    {
+      "id": "RW99",
+      "title": "CRLF zero-req task with a loose note and Notes entry before a heading scoops into existing Notes and keeps CRLF",
+      "op": "toggle",
+      "eol": "crlf",
+      "line": 4,
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t- loose note",
+        "\t- **Notes**",
+        "\t\t- lift me",
+        "",
+        "### Next & In Progress"
+      ],
+      "expect": {
+        "depth": 1,
+        "direction": "note-to-req",
+        "line": 2,
+        "lines": [
+          "- [ ] #task A ^a",
+          "\t- [ ] lift me",
+          "\t- **Notes**",
+          "\t\t- loose note",
+          "",
+          "### Next & In Progress"
+        ],
+        "notes_created": false,
+        "scooped": 1
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

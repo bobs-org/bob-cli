@@ -841,7 +841,10 @@ and `vault-migration` phases.)
   writers (`RW54`–`RW57`, `RW91`), the Ctrl+] birth-minute translation in both
   directions (`RW70`–`RW85`, `RW92`), and the last-requirement in-place rule
   (`RW31`, `RW86`–`RW93`): an in-place edit keeps its line versus inserting a
-  new note at the tail, with the existing-drawer and `^prj` exceptions.
+  new note at the tail, with the existing-drawer and `^prj` exceptions; and the
+  drawer-lift boundary rules (`RW35`, `RW58`–`RW68`, `RW94`–`RW99`), including
+  headings, column-0 prose/rules, same-indent non-list lines, internal blank
+  lines in nested subtrees, and CRLF zero-req scoops.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note

@@ -629,6 +629,40 @@ fn a_drawer_lift_keeps_an_already_empty_sibling_drawer() {
 }
 
 #[test]
+fn a_drawer_lift_before_heading_at_eof_preserves_no_final_newline() {
+    let settings = settings();
+    let contents = concat!(
+        "- [ ] #task Choice-Field Rules ^choice-field-rules\n",
+        "\t- **Notes**\n",
+        "\t\t- keep me\n",
+        "\t\t- lift me\n",
+        "\n",
+        "### Next & In Progress",
+    );
+    assert!(!contents.ends_with('\n'));
+    let physical = lines_of(contents);
+    let target = writers::ReqTarget {
+        line_index: 3,
+        preimage: physical[3].as_str(),
+    };
+    let write =
+        writers::toggle_note_req(contents, target, &settings).expect("lifts");
+    assert!(!write.updated.ends_with('\n'));
+    assert_eq!(
+        write.updated,
+        concat!(
+            "- [ ] #task Choice-Field Rules ^choice-field-rules\n",
+            "\t- [ ] lift me\n",
+            "\t- **Notes**\n",
+            "\t\t- keep me\n",
+            "\n",
+            "### Next & In Progress",
+        )
+    );
+    assert_eq!(write.line_index, 1);
+}
+
+#[test]
 fn canonicalize_new_task_block_reorders_zero_req_and_keeps_closed_blocks() {
     let settings = settings();
     let zero_req = concat!(
