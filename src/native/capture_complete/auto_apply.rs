@@ -9,6 +9,8 @@ use super::{
         RouteCandidateKind,
     },
 };
+pub(super) use crate::native::pomodoro_themes::type_expansion::ConfiguredType;
+
 use crate::native::{
     capture_language::selector_slug,
     capture_language::{
@@ -17,17 +19,9 @@ use crate::native::{
     },
     capture_pomodoros::{PomodoroScan, PomodoroState},
     plan_budget::normalize_component,
-    pomodoro_themes::Catalog,
+    pomodoro_themes::{type_expansion, Catalog},
     task_tags::{TaskTagCatalog, TaskTagEntry},
 };
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct ConfiguredType {
-    pub(super) name: String,
-    pub(super) key: String,
-    pub(super) hidden: bool,
-    pub(super) accelerator: Option<char>,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TodayName {
@@ -984,45 +978,32 @@ fn shortest_prefix(
     today: &[TodayName],
     context: CompletionContext,
 ) -> Option<String> {
-    let slug = selector_slug(&target.name);
-    let mut prefix = String::new();
-    for character in slug.chars() {
-        prefix.push(character);
-        if unique_type(configured, &prefix)
-            .is_some_and(|unique| unique.key == target.key)
-            && (context != CompletionContext::TaskType
-                || (!crate::native::clock_tags::is_reserved_prefix(&prefix)
-                    && !crate::native::agent_tags::is_reserved_type_name(
-                        &prefix,
-                    )))
-            && !claimed_by_other(configured, target, &prefix)
-            && (!is_pomodoro_context(context)
-                || !today.iter().any(|today_name| {
-                    today_name.key != target.key
-                        && name_has_prefix(
-                            &today_name.name,
-                            &today_name.key,
-                            &prefix,
-                        )
-                }))
-        {
-            return Some(prefix);
-        }
-    }
-    None
+    type_expansion::shortest_prefix(
+        target,
+        configured,
+        |prefix| {
+            context == CompletionContext::TaskType
+                && (crate::native::clock_tags::is_reserved_prefix(prefix)
+                    || crate::native::agent_tags::is_reserved_type_name(prefix))
+                || is_pomodoro_context(context)
+                    && today.iter().any(|today_name| {
+                        today_name.key != target.key
+                            && name_has_prefix(
+                                &today_name.name,
+                                &today_name.key,
+                                prefix,
+                            )
+                    })
+        },
+        |target, prefix| claimed_by_other(configured, target, prefix),
+    )
 }
 
 fn accelerator_target<'a>(
     configured: &'a [ConfiguredType],
     query: &str,
 ) -> Option<&'a ConfiguredType> {
-    if query.len() != 1 || !query.as_bytes()[0].is_ascii_alphabetic() {
-        return None;
-    }
-    let letter = query.as_bytes()[0].to_ascii_lowercase() as char;
-    configured.iter().find(|candidate| {
-        !candidate.hidden && candidate.accelerator == Some(letter)
-    })
+    type_expansion::accelerator_target(configured, query)
 }
 
 fn claimed_by_other(
@@ -1045,21 +1026,7 @@ fn unique_type<'a>(
     configured: &'a [ConfiguredType],
     query: &str,
 ) -> Option<&'a ConfiguredType> {
-    if selector_slug(query).is_empty()
-        || normalize_component(query).is_empty()
-        || query.contains('+')
-    {
-        return None;
-    }
-    let mut matches = configured.iter().filter(|candidate| {
-        name_has_prefix(&candidate.name, &candidate.key, query)
-    });
-    let target = matches.next()?;
-    matches
-        .next()
-        .is_none()
-        .then_some(target)
-        .filter(|target| !target.hidden)
+    type_expansion::unique_type(configured, query)
 }
 
 fn name_has_prefix(name: &str, key: &str, query: &str) -> bool {

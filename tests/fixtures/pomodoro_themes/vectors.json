@@ -752,7 +752,7 @@
       "name": "today-prefix-create-substring",
       "draft": "=bo",
       "today": [
-        "- [ ] () — ROBOT"
+        "- [ ] () \u2014 ROBOT"
       ],
       "history": {
         "2026-10-23": [
@@ -793,7 +793,7 @@
       "name": "prefix-shadowing",
       "draft": "=sase",
       "today": [
-        "- [ ] () — SASE V18"
+        "- [ ] () \u2014 SASE V18"
       ],
       "history": {
         "2026-10-23": [
@@ -817,8 +817,8 @@
       "name": "again-prefix-shadowing",
       "draft": "=sase",
       "today": [
-        "- [x] () — SASE",
-        "- [ ] () — SASE V18"
+        "- [x] () \u2014 SASE",
+        "- [ ] () \u2014 SASE V18"
       ],
       "history": {},
       "hidden": [],
@@ -863,7 +863,7 @@
       "name": "completed-link-context",
       "draft": "@inbox_t:foo1#bob",
       "today": [
-        "- [x] () — BOB"
+        "- [x] () \u2014 BOB"
       ],
       "history": {},
       "hidden": [],
@@ -880,7 +880,7 @@
       "name": "completed-start-context",
       "draft": "=bob",
       "today": [
-        "- [x] () — BOB"
+        "- [x] () \u2014 BOB"
       ],
       "history": {},
       "hidden": [],
@@ -1033,7 +1033,7 @@
       "name": "create-before-utilities",
       "draft": "=zzz",
       "today": [
-        "- [ ] (0900-0930) — RUN",
+        "- [ ] (0900-0930) \u2014 RUN",
         "- [ ] ()"
       ],
       "history": {
@@ -1063,7 +1063,7 @@
       "name": "today-component-exclusion-before-query",
       "draft": "=decks",
       "today": [
-        "- [ ] () — BOB + DECKS"
+        "- [ ] () \u2014 BOB + DECKS"
       ],
       "history": {
         "2026-10-23": [
@@ -1110,7 +1110,7 @@
       "name": "hidden-today-stays",
       "draft": "=bob",
       "today": [
-        "- [ ] () — BOB"
+        "- [ ] () \u2014 BOB"
       ],
       "history": {
         "2026-10-23": [
@@ -1131,8 +1131,8 @@
       "name": "literal-distinguishes-today-slug-collision",
       "draft": "=#\"SASE-V18",
       "today": [
-        "- [ ] () — SASE V18",
-        "- [ ] () — SASE-V18"
+        "- [ ] () \u2014 SASE V18",
+        "- [ ] () \u2014 SASE-V18"
       ],
       "history": {},
       "hidden": [],
@@ -1291,7 +1291,7 @@
       "name": "bob-2",
       "theme": "BOB",
       "today": [
-        "- [ ] () — BOB BUILD"
+        "- [ ] () \u2014 BOB BUILD"
       ],
       "draft": "=bo",
       "replacement": "#\"BOB\""
@@ -1300,7 +1300,7 @@
       "name": "bob-3",
       "theme": "BOB",
       "today": [
-        "- [ ] () — BOB BUILD"
+        "- [ ] () \u2014 BOB BUILD"
       ],
       "draft": "=bo",
       "replacement": "#\"BOB\""
@@ -1344,15 +1344,15 @@
       "name": "deep-work-9",
       "theme": "DEEP WORK",
       "today": [],
-      "draft": "=#“DEEP",
+      "draft": "=#\u201cDEEP",
       "replacement": "\"DEEP WORK\""
     },
     {
       "name": "again-prefix-shadowing",
       "theme": "SASE",
       "today": [
-        "- [x] () — SASE",
-        "- [ ] () — SASE V18"
+        "- [x] () \u2014 SASE",
+        "- [ ] () \u2014 SASE V18"
       ],
       "draft": "=sase",
       "replacement": "#\"SASE\""
@@ -2132,8 +2132,8 @@
       "id": "set-unicode-title",
       "op": "set",
       "name": "WRITE",
-      "before": "- [ ] Café résumé 日本語 ^id",
-      "after": "- [ ] Café résumé 日本語 [type:: WRITE] ^id"
+      "before": "- [ ] Caf\u00e9 r\u00e9sum\u00e9 \u65e5\u672c\u8a9e ^id",
+      "after": "- [ ] Caf\u00e9 r\u00e9sum\u00e9 \u65e5\u672c\u8a9e [type:: WRITE] ^id"
     },
     {
       "id": "set-unknown-trailing-key",
@@ -6256,6 +6256,59 @@
         "LATER"
       ],
       "expected": "BUILD + FIX + WRITE"
+    }
+  ],
+  "type_expansion": [
+    {
+      "name": "claimed-accelerator",
+      "query": "c",
+      "types": [
+        {
+          "name": "CHORE",
+          "key": "chore",
+          "hidden": false,
+          "accelerator": "c"
+        }
+      ],
+      "expected": "CHORE"
+    },
+    {
+      "name": "unique-prefix",
+      "query": "bu",
+      "types": [
+        {
+          "name": "BUILD",
+          "key": "build",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        }
+      ],
+      "expected": "BUILD"
+    },
+    {
+      "name": "hidden-competitor-blocks-unique-prefix",
+      "query": "bo",
+      "types": [
+        {
+          "name": "BOOKS",
+          "key": "books",
+          "hidden": false,
+          "accelerator": null
+        },
+        {
+          "name": "BOB",
+          "key": "bob",
+          "hidden": true,
+          "accelerator": null
+        }
+      ],
+      "expected": null
     }
   ]
 }

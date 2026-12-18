@@ -111,6 +111,7 @@ pub(crate) mod suggest;
 pub(crate) mod suggest_cli;
 #[cfg(test)]
 mod tests;
+pub(crate) mod type_expansion;
 pub(crate) mod write;
 
 pub(crate) use cli::run_list;
