@@ -4606,6 +4606,12 @@ bob capture -T 1 -- '!sase:fix'
 Answer `0` prints `✓ Done · no session`. JSON adds a per-item `took`
 object; see [Took receipts](reference/json-capture.md#took-receipts).
 
+Gap Note offers follow `x=` parity: an unplaced `-T/--took` record (such
+as `-T 1`) offers exactly like an unplaced `x=` tail record, while placed
+records (`-T 1~`, `-T 1~1245`) and `-T 0` stay silent like placed `x=`
+records. `-g/--gap-note` stages the offered pin in the same atomic batch;
+see [Gap Notes](gap-notes.md#capture).
+
 A dry run of a whole-item `!note:id` close also carries a per-item
 `past_record` offer with the Took card's slot table: one entry per
 duration for `ending now`, `after the last session`, and each open gap,

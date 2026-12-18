@@ -1512,6 +1512,8 @@ pub(super) struct TookJson {
     pub(super) row: Option<TookRowJson>,
     pub(super) source: TookSourceJson,
     pub(super) disposition: &'static str,
+    #[serde(skip)]
+    pub(super) tail_recorded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

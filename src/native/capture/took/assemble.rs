@@ -1637,9 +1637,20 @@ mod tests {
                 "}\n",
             ),
         );
+        let state_dir = vault.path.join(".state");
+        let config_dir = vault.path.join(".config");
+        let cache_dir = vault.path.join(".cache");
+        std::fs::create_dir_all(&state_dir).expect("isolated state dir");
+        std::fs::create_dir_all(&config_dir).expect("isolated config dir");
+        std::fs::create_dir_all(&cache_dir).expect("isolated cache dir");
+        let config_path = vault.write("config.yml", "");
         let _env = crate::native::env::TestEnvGuard::set(&[
             ("BOB_NOW", Some(std::ffi::OsStr::new("2026-12-16 15:00"))),
             ("BOB_DAY_FILE", Some(day_path.as_os_str())),
+            ("XDG_STATE_HOME", Some(state_dir.as_os_str())),
+            ("XDG_CONFIG_HOME", Some(config_dir.as_os_str())),
+            ("XDG_CACHE_HOME", Some(cache_dir.as_os_str())),
+            ("BOB_CONFIG_FILE", Some(config_path.as_os_str())),
         ]);
         let args = vec![
             std::ffi::OsString::from("--bob-dir"),

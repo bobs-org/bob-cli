@@ -274,9 +274,9 @@ current minute. Offers exist for today only.
 | Gesture | Candidate |
 | --- | --- |
 | Start (`=`, `=name`, link starts, Obsidian start snippets) | The uncovered stretch that ends at the started row's start: the gap it just settled. Never the head stretch before the day's first session. |
-| Unplaced tail record (`x=`, `x=3`, `x=build2 x=fix3`) | The stretch ending at the stack's earliest start |
+| Unplaced tail record (`x=`, `x=3`, `x=build2 x=fix3`, unplaced `-T/--took` such as `-T 1`, `-T 3`) | The stretch ending at the stack's earliest start |
 | Close (`x`, `Nx`, Obsidian Ctrl+Enter) | When the closed row's end is before now: the open tail starting at that end. A close that is on time or early offers nothing. |
-| Never | Placed records and fills (`~`, `~n`, `~HHMM`, `~~`, `…+`), `+N`/`-N` resizes, hand edits, `bob gcal sync`, reconcile, `bob snooze wake` |
+| Never | Placed records and fills (`~`, `~n`, `~HHMM`, `~~`, `…+`, placed `-T ...~...` such as `-T 1~`), `+N`/`-N` resizes, `-T 0`, hand edits, `bob gcal sync`, reconcile, `bob snooze wake` |
 
 A candidate survives only if it is at least `gaps.note_prompt` minutes
 long and has no attached note. Of the survivors, the one with the latest

@@ -515,3 +515,138 @@ fn not_applicable_carries_reason() {
     assert_eq!(value["code"], "took_not_applicable");
     assert_eq!(value["reason"], "not_today");
 }
+
+#[test]
+fn standalone_took_offers_gap_note_with_x_parity() {
+    let (_t, vault, day) = golden_vault("bob-cli-took-gap-open");
+    let value = run_json(
+        &vault,
+        &day,
+        &["-T", "1"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    let gap = &value["gap_note"];
+    assert_eq!(gap["offer"]["pin"], "1355", "{value}");
+    assert_eq!(gap["offer"]["start"], "13:55", "{value}");
+    assert_eq!(gap["offer"]["end"], "14:50", "{value}");
+    assert_eq!(gap["offer"]["minutes"], 55, "{value}");
+    assert_eq!(gap["offer"]["open"], false, "{value}");
+    assert!(gap["written"].is_null(), "{value}");
+    assert!(
+        gap["offer"]["display"]["hint"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("bob gaps note"),
+        "{value}"
+    );
+
+    let (_h, hv, hd) = golden_vault("bob-cli-took-gap-human");
+    let human = stdout(&run_capture(
+        &hv,
+        &hd,
+        &["-T", "1"],
+        &["!dev:ref-claude-reset-support-request"],
+    ));
+    assert!(human.contains("bob gaps note"), "{human}");
+}
+
+#[test]
+fn already_done_took_offers_same_gap_note() {
+    let temp = TempDir::new("bob-cli-took-gap-already");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(vault.join("2026")).expect("create vault");
+    write_toggle_task_settings(&vault);
+    write_file(
+        &vault.join("dev.md"),
+        "- [x] Read Claude reset support request [completion:: 2026-12-16] #task ^ref-claude-reset-support-request\n",
+    );
+    let day = write_day(&vault, GOLDEN_DAY_BEFORE);
+    let value = run_json(
+        &vault,
+        &day,
+        &["-T", "1"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    assert_eq!(value["task_complete"]["action"], "already_done");
+    let gap = &value["gap_note"];
+    assert_eq!(gap["offer"]["pin"], "1355", "{value}");
+    assert_eq!(gap["offer"]["start"], "13:55", "{value}");
+    assert_eq!(gap["offer"]["end"], "14:50", "{value}");
+    assert_eq!(gap["offer"]["minutes"], 55, "{value}");
+    assert_eq!(gap["offer"]["open"], false, "{value}");
+}
+
+#[test]
+fn took_gap_note_write_clears_offer() {
+    let (_t, vault, day) = golden_vault("bob-cli-took-gap-write");
+    let value = run_json(
+        &vault,
+        &day,
+        &["-T", "1", "-g", "lunch"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    let gap = &value["gap_note"];
+    assert!(gap["offer"].is_null(), "{value}");
+    assert_eq!(gap["written"]["at"], "13:55", "{value}");
+    assert_eq!(gap["written"]["text"], "lunch", "{value}");
+    let after = day_text(&day);
+    assert!(after.contains("## Gaps"), "{after}");
+    assert!(after.contains("- **1355** lunch"), "{after}");
+}
+
+#[test]
+fn took_zero_stays_silent_on_noteworthy_gap() {
+    let (_t, vault, day) = golden_vault("bob-cli-took-gap-zero");
+    let value = run_json(
+        &vault,
+        &day,
+        &["-T", "0"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    assert!(
+        value.get("gap_note").is_none(),
+        "placed -T 0 must stay silent: {value}"
+    );
+}
+
+#[test]
+fn placed_took_stays_silent() {
+    let (_t, vault, day) = golden_vault("bob-cli-took-gap-placed");
+    let value = run_json(
+        &vault,
+        &day,
+        &["-T", "1~"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    assert!(
+        value.get("gap_note").is_none(),
+        "placed -T 1~ must stay silent: {value}"
+    );
+
+    let (_t2, vault2, day2) = golden_vault("bob-cli-took-gap-placed-clock");
+    let value2 = run_json(
+        &vault2,
+        &day2,
+        &["-T", "1~1245"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    assert!(
+        value2.get("gap_note").is_none(),
+        "placed -T 1~1245 must stay silent: {value2}"
+    );
+}
+
+#[test]
+fn dry_run_took_omits_gap_note() {
+    let (_t, vault, day) = golden_vault("bob-cli-took-gap-dry");
+    let value = run_json(
+        &vault,
+        &day,
+        &["--dry-run", "-T", "1"],
+        &["!dev:ref-claude-reset-support-request"],
+    );
+    assert!(
+        value.get("gap_note").is_none(),
+        "--dry-run -T 1 must omit gap_note: {value}"
+    );
+}

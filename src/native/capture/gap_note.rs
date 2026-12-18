@@ -441,6 +441,12 @@ fn gestures_from_items(items: &[&CaptureItemResult]) -> Vec<(usize, Gesture)> {
         {
             touched.push((past.line, Gesture::TailRecorded));
         }
+        if let Some(took) = item.took.as_ref()
+            && took.tail_recorded
+            && let Some(row) = took.row.as_ref()
+        {
+            touched.push((row.line, Gesture::TailRecorded));
+        }
     }
     touched
 }

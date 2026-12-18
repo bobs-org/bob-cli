@@ -2694,6 +2694,11 @@ fn took_json_from(
         ),
         None => ("skipped", None),
     };
+    let tail_recorded = settlement.filed_row.is_some()
+        && matches!(
+            request.took,
+            Some(super::took::TookAnswer::Past(ref spec)) if spec.segment.is_none()
+        );
     TookJson {
         answer: request.took_raw.clone().unwrap_or_default(),
         outcome,
@@ -2704,6 +2709,7 @@ fn took_json_from(
             removed: !settlement.retirement.removed_placeholders.is_empty(),
         },
         disposition,
+        tail_recorded,
     }
 }
 
