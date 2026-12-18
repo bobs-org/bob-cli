@@ -32,11 +32,10 @@ Rendered line (canonical Markdown has no callout markers):
 | 11 | `[dependsOn:: work__prep]` | Derived projection of the Depends-On line. |
 | 12 | `^queue` | Trailing block ID. Task Links and capture tokens point here. |
 
-`type` and `root` precede freshness fields (`fresh`, `refresh`, `keeps`,
-`unblocked`), then `closed_at` and `created_at`. On this layout,
-[`@route+id %o:hide`](capture-syntax.md#plus-tag-existing) inserts `#hide`
-after the stamps and before Tasks fields such as `scheduled` and `created`.
-The block ID stays last.
+When present, `type` and `root` precede the freshness fields, followed by
+`closed_at` and `created_at`. On the example line above,
+[`@route+queue %o:hide`](capture-syntax.md#plus-tag-existing) inserts `#hide`
+between `unblocked` and `scheduled`. The block ID stays last.
 
 Captured blocked dependent:
 
@@ -90,7 +89,7 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | Field | Form | Ownership |
 | --- | --- | --- |
 | `scheduled` | `[scheduled:: YYYY-MM-DD]` | `%s<N>`, `%p<N>`, Task Card, or `bob task reroll`. Future dates block. Each outgoing Gmail turn with `#awaiting_reply` resets the date to local send date plus `gmail.sync.reply_wait_days`. Replies and bounces remove both. |
-| `due`, `start` | `[due:: YYYY-MM-DD]`, `[start:: YYYY-MM-DD]` | Authored Tasks dates. Date marks leave them untouched. |
+| `due`, `start` | `[due:: YYYY-MM-DD]`, `[start:: YYYY-MM-DD]` | Tasks dates used in recurrence calculations. Neither renders as a date mark. |
 | `created` | `[created::YYYY-MM-DD]` | Written on capture (local date from `BOB_NOW`, `DATE`, or the clock). |
 | `completion` | `[completion:: YYYY-MM-DD]` | Written when the task is Done. |
 | `cancelled` | `[cancelled:: YYYY-MM-DD]` | Written when the task is Cancelled. |
@@ -103,7 +102,7 @@ Edit the human-owned inputs. Reconciliation and capture project the rest.
 | `refresh` | `[refresh:: N]` | Optional per-task interval, 1–365 days. |
 | `keeps` | `[keeps:: N]` | Human keep streak on the current rung, 1–999. Reconcile lane raises clear it; automation never increments it. |
 | `unblocked` | `[unblocked:: YYYY-MM-DD]` | Machine WRITE on automatic Blocked → Ready recovery, unless a skip applies. |
-| `repeat` | `[repeat:: every day when done]` | [Rules](../recurring-tasks.md#rules-bob-understands) start with `every`. Bob advances from `due`, then `scheduled`, then `start` in preference order. `when done` counts from the action date. PRE/POST checklists need it. See [recurrence marks](../date-marks.md#recurrence-not-a-date). |
+| `repeat` | `[repeat:: every day when done]` | [Rules](../recurring-tasks.md#rules-bob-understands) start with `every`. The first available date in order `due`, `scheduled`, `start` anchors the series. `when done` counts from the close date. Freshness flags PRE/POST checklists missing `when done`. See [recurrence marks](../date-marks.md#recurrence-not-a-date). |
 | `type` (`theme` legacy) | `[type:: NAME]` or `(type:: NAME)` (`[theme:: NAME]` / `(theme:: NAME)` still read) | Authored deliberate exception to the suggested type. Exactly one valid field across both keys sets the task; duplicates or an invalid value fall back to inheritance with a `repair` marker. Closed tasks keep the field as history. |
 | `root` | `[root:: NOTE]` or `(root:: NOTE)` | Authored as-if-residence home. Exactly one field whose value resolves to a note X attributes the task as if it lived in X; duplicates, invalid values, missing/ambiguous notes, and notes with no area or project are ignored with a stats lint. Closed tasks keep the field, and it keeps applying. |
 
@@ -736,8 +735,9 @@ source_pdf: "[[lib/papers/example.pdf]]"
 ---
 ```
 
-Optional `summary:` supplies the Ref Card subtitle. `agent` and `agent_url`
-[credit a synthesis agent](../highlights-create.md#recapture).
+Optional `summary:` supplies the Ref Card subtitle. `agent` names the
+[synthesis agent](../highlights-create.md#recapture). Optional `agent_url`
+links to its hosted page.
 
 ```bob-task
 - [ ] #task #ref [[lib/papers/example.pdf]] #hide ^ref

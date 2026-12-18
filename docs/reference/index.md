@@ -43,8 +43,8 @@ Find a command, check a vault field, or look up a JSON response.
 - [Prose notes](../prose.md) for formatting, section numbering, and adoption.
 - [Note snapshots](../snapshots.md) for kept versions, comparisons, and PDF reading copies.
 - [Albums and record notes](../records.md) for album schemas, collections, and field validation.
-- [Reference imports](../highlights-create.md) for Markdown, PDFs, web pages,
-  and Spotify podcast episodes.
+- [Reference imports](../highlights-create.md) for vault notes, Markdown, PDFs,
+  web pages, Spotify episodes, and Audible books.
 - [Meeting notes](../meeting-notes.md) for filing or replacing a reference note linked to a calendar task.
 
 ## Integrations and versions

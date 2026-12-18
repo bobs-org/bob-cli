@@ -48,7 +48,7 @@ frontmatter.
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
 | Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; Audible book links become `books` dossiers; use `-k` to queue it in `xlib/` |
-| Save a bare public link quickly | `bob capture '<URL> @<route>'` | Name a parent when the routing policy admits the URL; the job files the note when it runs, and a queued clip appears in `ref list` after the host's intake drain (`bob ref scan -i`). A bare URL refuses with `ref_parent_required` |
+| Queue a public link | `bob capture '<URL> @<route>'` | A new job requires a parent. The reading appears in `ref list` after the worker or a later scan files the note. |
 | Inspect or process background imports | `bob ref jobs`, `bob ref jobs run` | List jobs, or fetch pending links; see [ref jobs](ref-jobs.md) |
 | Drain queued PDFs | `bob ref scan -i` (`--intake-only`) | File only the PDFs and late audio queued in `xlib/` (pull, note, reading task, one commit each, push); exits 1 while anything stays queued |
 | Repair references or sync annotations | `bob ref scan --dry-run`, then `bob ref scan` | Preview, then process queued PDFs and sync notes/annotations |
@@ -87,9 +87,9 @@ Tracks and records share the album's history. A failure to keep warns
 and printing continues. See [automatic versions and exceptions](snapshots.md#keeping-from-bob-ref-create)
 and [dry-run output](highlights-create.md#dry-run-output).
 
-The reading queue is derived from notes under `ref/`. A pending capture job or
-an intake PDF under `xlib/` does not appear in `ref list` until a scan creates
-its note; successful `bob ref create` calls file the note inline by default.
+The reading queue is derived from notes under `ref/`. A pending job or
+a PDF waiting in `xlib/` alone produces no row. By default, `bob ref create`
+files the note during the import.
 `bob ref scan -f json` reports the same scan as a versioned JSON
 envelope (see [JSON output](highlights-ref-sync.md#json-output)); its client
 is the Refs panel in Bob Mac Capture, which runs it when Bryan presses ⌘S
@@ -1468,15 +1468,16 @@ the same envelope with `command: "ref today"` and the error codes in
 
 ## URL routing
 
-Bare public links captured with `bob capture`, shared to Google Keep
-and pulled with `bob gkeep pull`, or previewed with `bob capture-parse`
-are classified as references instead of inbox tasks. A routed capture saves a
-background job and prints the destination, such as `→ workshop`. A new
-URL without a named parent refuses with `ref_parent_required`.
-Keep clips an intake PDF during `pull`. `bob ref scan` writes the note
-that `bob ref list` shows. `capture-parse` only classifies. The
-classifier, policy, and offline verdict below are shared by every entry
-point; nothing in this section fetches the URL.
+Bob classifies eligible public links offline. What happens next depends
+on the command.
+
+- `bob capture-parse` reports the classification.
+- `bob capture` requires a [parent](capture.md#saving-links-to-your-reading-queue)
+  to queue a new job (`ref_parent_required`). The confirmation names the
+  destination, such as `→ workshop`. The worker fetches the URL.
+- `bob gkeep pull` clips the URL during the pull. Both the worker and Keep
+  try to file the note immediately. A PDF left in `xlib/` awaits intake
+  with `bob ref scan -i`.
 
 A token is a reference URL only when it has no whitespace, carries an
 optional single `<…>` wrapper, uses `http`/`https`, passes
@@ -1532,14 +1533,12 @@ effective policy as `url routing: capture on · gkeep on · excludes
 google.com, …`, or `url routing: warn (off: …)` when the file is invalid.
 
 `bob capture --no-ref '<URL>'` and `bob gkeep pull --no-ref` bypass routing
-for one invocation. Capture also keeps an item as a task when it has extra
-prose, markers, child lines, a global destination, or forced destination flags.
-`bob capture-parse` reads this policy from the config file. It does not open
-the vault or fetch the URL. `-R`, `capture: false`, and an invalid config
-all keep its links classified as tasks.
+for one invocation. A URL can take `%l` for audio and a parent from
+`@route`, `-r route`, or `@@route` on a separate line. Extra prose or
+child lines keep the item a task. `bob capture-parse` reads this policy
+from the config file.
 
-Capture queues links for background clipping through durable ref jobs; a
-failed clip falls back to exactly the inbox task capture would have written,
-plus a ⚠️ bullet. Google Keep imports clip inline during `pull`: retryable
+If a capture job fails to clip, its fallback is a URL task in the chosen
+parent with a ⚠️ retry bullet. For Google Keep imports, retryable
 failures stay in Keep, while permanent failures become tasks with a warning.
 See [ref jobs](ref-jobs.md) and [Keep URL imports](gkeep.md#url-only-notes-go-to-the-reading-queue).

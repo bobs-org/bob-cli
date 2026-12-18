@@ -236,7 +236,7 @@ reuse the same address; different bytes at an existing address refuse.
 | none | Book project from the first confident source above |
 | `-c FILE` | Book project from the authored outline |
 | `-W, --whole-book` | Classic single reading task (`^ref-<id>` in the parent's `## Tasks`), no project, no catalog |
-| `-d, --dry-run` | Prints the project, chapters, catalogs, and warnings before `writes: none`. [JSON output](highlights-create.md#dry-run-output) for PDF and Audible book plans can include `outline` and `book_birth`. |
+| `-d, --dry-run` | Previews the project, chapters, and catalogs before `writes: none`, or confirms single-task mode for `-W`. Warnings go to stderr. [Output with `-j`](highlights-create.md#dry-run-output) depends on the source and agent credit. |
 
 `-c` and `-W` conflict. Both refuse, with a teaching message, unless the
 final reference type is `books`. Every filing path births the same shape

@@ -9,9 +9,9 @@ tags:
 
 # Link related tasks
 
-Use a task relation to record why two tasks are connected. A relation is
-authored from one task to another and stays separate from prerequisites and
-Pomodoro work links.
+A relation points from the **source** task to the **target**. To link them
+without changing status, avoid
+[labels that close or merge the source](../reference/configuration.md#relations).
 
 ## Choose a direction
 
@@ -70,7 +70,6 @@ the matching `🪢 **LINKED FROM:**` entry on a writable target, and the live
 relation chips show both sides. Reconcile repairs the stored mirror if a
 write was skipped or the line was edited.
 
-For a link alone, avoid [labels that close or merge the source](../reference/configuration.md#relations).
 To block one task on another, [add a prerequisite](add-prerequisites.md).
 
 ## Related

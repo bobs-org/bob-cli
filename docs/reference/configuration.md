@@ -10,7 +10,7 @@ validated separately.
 
 ## Configuration file
 
-Bob selects the first applicable YAML path.
+Bob selects one path by environment variable, even if the file is missing.
 
 1. `$BOB_CONFIG_FILE` when set and nonempty
 2. `$XDG_CONFIG_HOME/bob/config.yml` when `XDG_CONFIG_HOME` is nonempty
@@ -81,7 +81,7 @@ record notes: its **value is written into the vault**
 
 ### `properties` and priority windows
 
-Priority settings require exact `values: priority`. Other entries describe integration fields.
+Bob reads the first property with exactly `values: priority`.
 
 | Key | Type and rules | Default or effect |
 | --- | --- | --- |
@@ -226,8 +226,8 @@ non-mappings, or both `types` and `themes` discard the vocabulary with warnings
 in `bob types list`, `bob plan`, and `bob capture`. Configured colors override
 pins; `bob types color` refuses them with `config_color`.
 
-Each component of a new [Pomodoro name](capture-syntax.md#equals-named)
-must match the configured vocabulary. Existing open names remain selectable.
+When types are configured, each `+` component of a new [Pomodoro name](capture-syntax.md#equals-named)
+must match one. Existing open names remain selectable.
 
 See [task type suggestions](../task-types.md#pt12-type-vocabulary-and-display).
 
@@ -252,12 +252,12 @@ See [task dependency links](../task-dependencies.md#14-blocks-lines).
 
 Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-outputs-and-warnings)
 and default to `true`. The source owns LINKS. Parking leaves the target
-Pending and unlinked today.
+Pending (In Progress) and unlinked today.
 
 Missing or `null` lists are empty. Non-lists warn and disable that list.
 Bob skips invalid entries, collapses duplicates, and warns before dropping
-conflicting keys. `recurred from` and `recurred to` are reserved for history.
-`||` hides suggestions only.
+keys shared across lists. `recurred from` and `recurred to` are reserved
+for history. `||` hides suggestions but preserves label effects.
 
 Cancel and complete lists also accept `{label, dependents: free|move}`
 ([§23](../task-relations.md#23-moving-dependents)). A bad mapping is skipped

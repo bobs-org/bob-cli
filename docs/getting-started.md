@@ -279,10 +279,10 @@ require the [priority configuration](projects.md#priority-property-and-scheduled
 
 ## Save and read references
 
-Bob's reference pipeline files the PDF into `lib/`, writes its note under
-`ref/`, and creates a reading task. Name an area or project, or use
-`@mac_inbox` to file it later. The capture confirmation
-`queued … → mac_inbox` means Bob saved the background job.
+Check [import dependencies](highlights-create.md#prerequisites) with
+`bob ref doctor`. Filing needs a [Git vault](vault-git-sync.md#vault-git-root).
+Replace the example URL with an article. Choose an area or project for
+the reading task, or use `@mac_inbox` to decide later.
 
 ```bash
 bob capture --dry-run 'https://example.com/article @mac_inbox'
@@ -291,11 +291,9 @@ bob ref jobs
 bob ref find 'https://example.com/article' --include-intake
 ```
 
-The capture preview reads local state and writes nothing. The submit queues
-the job; the worker fetches the link independently of the capture process.
-`bob ref jobs` shows that job. While the PDF is queued in `xlib/`,
-`find --include-intake` can locate it. Once filed, plain `bob ref find`
-finds the note.
+The preview checks local state. `queued … → mac_inbox` confirms Bob saved
+the job. The worker fetches the article. `find --include-intake` can find
+a PDF waiting in `xlib/`. Once filed, plain `bob ref find` finds the note.
 
 For companion audio, add `%l` to the routed URL (`URL %l @route`).
 Extra prose, child bullets, or other capture markers keep it a task.
@@ -305,8 +303,13 @@ literals, and the default excluded hosts (`google.com`, `googleplex.com`,
 subdomains) stay tasks. Use `--no-ref` for a task, or configure the
 [URL routing policy](ref.md#url-routing).
 
-For a `clipped` PDF waiting in `xlib/`, preview intake, file it, and check
-the reading queue.
+Check the job status.
+
+- **filed** (`ingested` in JSON) means the note is ready. Run `bob ref list`.
+- **clipped** in `lib/` means filing stopped after the move.
+  Preview with `bob ref scan --dry-run`, then run `bob ref scan`.
+- **clipped** in `xlib/` means the PDF awaits filing. Preview and
+  file all waiting imports, then check the reading queue.
 
 ```bash
 bob ref scan --intake-only --dry-run
@@ -314,15 +317,11 @@ bob ref scan --intake-only
 bob ref list
 ```
 
-If the job says `filed` (`ingested` in JSON), the note is already in the
-library. For `incomplete` intake, the PDF reached `lib/` without its note.
-Preview with `bob ref scan --dry-run`, then run `bob ref scan`.
-Failed clips become inbox tasks with a warning and retry command.
-See [ref jobs](ref-jobs.md) for recovery.
+For a failed clip, look for a URL task with a retry command in the
+chosen parent. See [ref jobs](ref-jobs.md) for recovery.
 
-Check dependencies with `bob ref doctor`. To import a local PDF, Markdown
-report, or URL immediately, run `bob ref create <TARGET> -P <area-or-project>`.
-This writes the intake PDF; then run the scan steps above. Local PDFs are
+For immediate import, run `bob ref create <TARGET> -P <area-or-project>`.
+It normally files the reference. Scan only if filing is pending. Local PDFs are
 stamped as-is; Markdown needs pandoc, XeLaTeX, DejaVu fonts, and LaTeX
 packages; web articles need `uv` and a browser. `bob ref create --dry-run`
 skips installing the final PDF, and a web article, PDF URL, or arXiv target
@@ -359,8 +358,8 @@ The path above is illustrative; use the actual note path Bob reports.
 | `gcal sync` | Contact Google Calendar, then write one day's `## Events` rows and today's MEET Task Links into the daily note and append `.bob/gcal/<host>.jsonl`; commits are left to vault-sync; `-d` prints the diff without writing |
 | `gkeep list`, `gkeep pull` | Contact Keep; `pull` writes inbox tasks or intake PDFs, commits the Keep inbox note when tasks were written unless `--no-commit`, then archives verified Keep notes unless `--no-archive`; a clips-only pull skips that commit; `pull --dry-run` still contacts Keep and does not clip. A valid note `@route` chooses a clip's parent ahead of `-P` |
 | `gkeep migrate-markers`, `gkeep migrate-tasks` | Rewrite Keep task Markdown and local import evidence offline, with no Keep credentials or network. `--dry-run` previews. In a Git vault, a live run commits changed notes and import evidence unless `--no-commit` |
-| `ref create`, `ref scan`, `ref sync` | Write PDFs and reference notes. `create` can [keep a version](snapshots.md#keeping-from-bob-ref-create) before printing. `--listen` narrates audio. Dry runs still fetch URLs. Scans can run a pre-scan hook. `scan -f json` prints one report. |
-| `ref jobs run` | Fetch queued links for their stored destination vaults; write intake PDFs or fallback inbox tasks |
+| `ref create`, `ref scan`, `ref sync` | Write PDFs and reference notes. `create` can [keep a version](snapshots.md#keeping-from-bob-ref-create) before printing or request narration with `--listen`. Its dry run can fetch URLs. Full scans can run a pre-scan hook. `scan -f json` prints one report. |
+| `ref jobs run` | Fetch queued links for their stored vaults, file references or queue PDFs, and write fallback tasks in the chosen parent if clipping fails |
 | `ref migrate-tasks --write`, `ref migrate-zorg --write` | Copy legacy reading records into `ref/zorg/` or move open ref tasks into parent notes and commit them; sync before and after unless `--offline` |
 | `completion install`, `completion uninstall` | Change shell adapter files and the completion manifest |
 

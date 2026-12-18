@@ -631,24 +631,27 @@ TeX Live package name.
 ## Dry-run output
 
 `--dry-run` plans the import without installing the final PDF or audio.
-`-j, --json` requires `--dry-run`. The output depends on the source and
-[agent credit](#recapture).
+`-j, --json` requires `--dry-run`. Before parsing stdout, check the source
+and whether the reading [credits an agent](#recapture) (`-g NAME`).
 
 | First import with `-d -j` | Standard output |
 | --- | --- |
-| PDF or Audible book | JSON with `ok`, `dry_run`, and `writes: "none"`. Book plans can include `outline` and `book_birth`. |
-| Markdown file or vault note without a credit | Human-readable preview, including the chapter plan for `-t books`. |
-| Markdown file or vault note with a credit | A short JSON object with `ok`, `dry_run`, `writes`, `agent`, and `agent_url`. This omits the chapter plan even for `-t books`. |
+| Local PDF, PDF URL, arXiv paper, or Audible book | JSON with `ok`, `dry_run`, and `writes: "none"`. Book plans can include `outline` and `book_birth`. |
+| Markdown file or vault note | Without credit, a human-readable preview including the book plan for `-t books`. With credit, a short JSON object without the book plan. |
+| Web article, collection of articles, or Spotify episode | Without credit, a human-readable preview. With credit, the short JSON object. |
 
-For a vault note eligible for [automatic versioning](snapshots.md#keeping-from-bob-ref-create),
-the `snapshot:` line can precede the preview on stdout, including a JSON
-object. For a machine-readable version preview, `bob snapshots keep NOTE -f json`
-reports the version and reading copy without writing.
+The short object contains `ok`, `dry_run`, `writes: "none"`, `agent`, and
+`agent_url` (null without a URL). For a vault note eligible for
+[automatic versioning](snapshots.md#keeping-from-bob-ref-create), a
+`snapshot:` line can precede even the JSON object on stdout.
+`bob snapshots keep NOTE -f json` previews the version and reading copy
+as JSON without writing.
 
 The book `outline` lists classified chapters, block IDs, and lengths.
 `book_birth` describes the project, chapter tasks and dependencies, reference
 embed and catalog, source pointer, parent catalog change, warnings, and files
-to write. The human preview prints the plan before `writes: none`.
+to write. To see the chapter plan for a Markdown or vault-note book, use
+`-d` without `-j`. The human preview prints the plan before `writes: none`.
 
 The preview can still read files and fetch URLs.
 

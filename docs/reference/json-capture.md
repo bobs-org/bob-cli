@@ -5,9 +5,10 @@ description: Machine-readable capture and protocol contracts.
 
 # Capture JSON outputs
 
-For a single `bob capture -f json` result, read the item at the top level.
-For a batch, read `captures[]` in order. The top level also repeats the
-first item. Other commands are listed in [JSON outputs](json-outputs.md).
+For a successful `bob capture -f json`, read `captures[]` in order when
+present. Otherwise the top level holds the only item. A batch repeats the
+first item at the top level, so count it only once. Other commands are
+listed in [JSON outputs](json-outputs.md).
 
 ## Capture and protocol helpers
 
@@ -39,9 +40,10 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 New blocks expose `preview_rows[]` (`text`, `depth`, `role`): joining `text`
 rebuilds bytes. Existing-block edits use `task_blocks`,
 `pomodoro_blocks`, or `section_blocks`.
-Requirement rows in those blocks, `capture-pomodoros --tasks`, and
-`pull_in.groups[].rows[]` can carry [`req.created_at`](../task-instants.md#requirement-readers)
-as `YYYY-MM-DDTHH:MM`. Bob omits missing or invalid minutes.
+Requirement lines in block previews and `capture-pomodoros --tasks` can
+carry [`req.created_at`](../task-instants.md#requirement-readers) as
+`YYYY-MM-DDTHH:MM`. The same field appears on requirement rows at
+`pull_in.groups[].rows[].req.created_at`. Bob omits missing or invalid minutes.
 
 Clipboard sites appear in `clips[]` (`site`, `anchor`, `target`, `clip`);
 `clip` aggregates them. A clipboard read adds `clip_sha256`.
@@ -160,11 +162,11 @@ Execution reports resolved geometry and `window`. See
 
 ### Task tags
 
-Grammar 51 distinguishes a tag added to a new task (`mode: "task"`) from
-a tag-only edit on an existing task (`mode: "task_tag"`). The latter
-requires a marker-only plus target. For example, with the built-in catalog,
-`%o:of` qualifies for [editor expansion](../capture.md#tag-expansion).
-Only the full name `%o:off` is executable.
+In grammar 51, `capture-parse` reports `mode: "task"` for a new task and
+`mode: "task_tag"` for an edit consisting of one `@route+id` target and
+tags. With the built-in catalog, `capture-complete` proposes
+[`%o:off` for `%o:of`](../capture.md#tag-expansion). Submit the expanded
+name to `bob capture`.
 
 ```bash
 bob capture-complete -c 16 -f json -- '@work+prep %o:of'
@@ -178,8 +180,8 @@ bob capture-parse -f json -- '@work+prep %o:off'
 
 For an existing task, `bob capture` reports `kind: "task_tag"`, `block_id`,
 `previous_task_line`, and the final `task_line`. The `placement` is
-`updated` or `unchanged`. The edit carries the `tag_edited` role in
-`task_blocks` and leaves the ledger alone.
+`updated` or `unchanged`. The edited block lists `tag_edited` in
+`task_blocks[].roles[]`. The edit leaves the Pomodoro ledger alone.
 
 For new tasks, these examples cover a resolved tag, an incomplete name,
 the menu, and a misplaced directive.
@@ -290,10 +292,11 @@ refuses with `dependency_and_plain_link`. These fields are additive.
 ### Recurring closes
 
 An open [recurring task](../recurring-tasks.md) in the `!` picker has
-`recurring: true`. Recurrence alone leaves the row selectable. On a
-successful `!note:id` close, `task_line` describes the closed occurrence.
-`task_complete.recurrence` describes the new one. A configured complete
-label reports the same object under `relation_completes[].task_complete`.
+`recurring: true`. Recurrence alone leaves the row selectable. When
+`!note:id` completes a recurring task, `task_line` describes the closed
+occurrence and `task_complete.recurrence` describes the next one.
+A configured complete label reports the same object at
+`relation_completes[].task_complete.recurrence`.
 
 | Field | Meaning |
 | --- | --- |
@@ -301,9 +304,10 @@ label reports the same object under `relation_completes[].task_complete`.
 | `next_start`, `next_scheduled`, `next_due` | New dates, each omitted if absent |
 | `still_due` | The first fixed-cadence step landed on or before the close date, so Bob advanced one more time |
 | `chain_target`, `minted_ids[]` | Previous occurrence's block ID when linked, and any newly assigned IDs |
-| `moved_requirements`, `moved_subtasks`, `moved_drawers[]` | Counts of requirements and subtasks moved, plus drawer names when present |
+| `moved_requirements`, `moved_subtasks`, `moved_drawers[]` | Counts of requirements (including reset copies) and open subtasks transferred, plus names of transferred drawers |
 
-Ordinary closes omit `recurrence`. An unsupported or undated rule aborts
+Empty `minted_ids` and `moved_drawers` arrays are omitted. Ordinary closes
+and `already_done` results omit `recurrence`. An unsupported or undated rule aborts
 the batch with exit 2 and `recurring_rule_unsupported` or `recurring_undated`.
 
 ### Session edits and successor offers
@@ -510,7 +514,10 @@ Each has `key`, 1-based `n`, before/after status, `answer`, and
 `outcome` (`pending`/`kept`/`moved`). Only nonempty candidates add `destinations`.
 Dry runs include these fields. See [Inbox routing](../capture.md#routing-inbox-tasks-out).
 
-Bare queued URLs: `ref_parent_required` ([contract](../capture.md#saving-links-to-your-reading-queue)).
+### Reference jobs
+
+A URL that would queue a job without a named parent returns
+[`ref_parent_required`](../capture.md#saving-links-to-your-reading-queue).
 
 ### Mail-close results
 

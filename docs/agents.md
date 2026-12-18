@@ -367,15 +367,17 @@ the note is still in that state, so a card will not act on a note that
 changed since it rendered. An already-accepted note is a no-op
 (`changed: false`), even when `-s` still names the pre-accept state.
 
-Under one vault lock, Bob completes the bound task and sets the note to
-`accepted` with a timeline entry and `state_since`. If the task is already
-Done, Bob updates only the note. The following restrictions apply even to
-Done tasks.
+Under one vault lock, Bob checks the bound task, completes it if open,
+then sets the agent note to `accepted` with a timeline entry and
+`state_since`. If the task is already Done, Bob updates only the note.
 
-- A recurring task refuses with `invalid_value`. The
-  [`!note:id` gesture](capture.md#completing-tasks-with) can close a
-  recurring task and write its next occurrence independently of acceptance.
-- A Gmail-bound task refuses with `mail_close_confirmation_required`.
+Bob checks these restrictions **before** skipping a Done task.
+
+- Recurring tasks return `invalid_value`. [`bob capture '!note:id'`](capture.md#completing-tasks-with)
+  closes an open occurrence and creates the next one. The agent note
+  stays in review, and the closed task still fails the recurrence check.
+- Cancelled tasks return `invalid_value`. Reopen the task before accepting.
+- Gmail-bound tasks return `mail_close_confirmation_required`.
 
 ## Drop {#drop}
 

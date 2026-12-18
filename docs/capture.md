@@ -103,9 +103,9 @@ anything is written, and any failure rolls the whole batch back.
 
 | Marker | Meaning |
 | --- | --- |
-| Bare public URL | Refuse the whole batch with `ref_parent_required`; name a parent (`URL @route`, `@@route`, `-r route`, or typed `@mac_inbox`) or pass `-R, --no-ref` to keep it a task |
+| Bare public URL | A new reference needs a parent (`ref_parent_required`). Use `URL @route`, `@@route` on a separate line, `-r route`, or `@mac_inbox`. Use `-R, --no-ref` for a task. |
 | `URL @route` or `@route URL` | Queue the reference under that route (aliases resolve; source `explicit`) |
-| `URL %l` | Request companion audio (`ref.listen` true). A new reference needs a parent from `@@route`, `-r route`, or an explicit route. |
+| `URL %l` | Request companion audio (`ref.listen` true). Supply the parent with `@@route` on another line or `-r route`. |
 | `URL %l @route` or `@route URL %l` | Queue the reference with companion audio under that explicit parent |
 | Bare URL with `-r route` | Queue the reference under that route (source `explicit`) |
 | `@@route` | Draft-wide destination, anywhere in the draft, for otherwise-unrouted items (notes when the route is a notebook); also routes default (routeless) refs (source `global`) |
@@ -496,10 +496,12 @@ companion comes from the same clock sample as `created`, one per draft, and
 sits directly left of the line's Tasks suffix: before `[created::]`,
 `[priority::]`, `[scheduled::]`, and `^id`, and before a trailing tag such
 as `#off` or `#agent`. A `%f` birth reads `[fresh::] [created_at::]
-[created::]`. A body with `[repeat::]` or its own `[created::]` gets the
-date alone. Bullets, drawers, and notes have no task minute
-([witness rule](task-instants.md#witness-rule)). Requirements added later
-can carry their own [birth minute](#requirement-birth-minutes).
+[created::]`. Bob omits `created_at` if the body has `[repeat::]` or
+`[created::]`. Ordinary task capture still appends today's `[created::]`
+even when the text includes a creation date. Bullets, drawers, and notes
+have no task minute ([witness rule](task-instants.md#witness-rule)).
+Requirements added later can carry their own
+[birth minute](#requirement-birth-minutes).
 
 Every task line a capture closes records its close minute the same way:
 `!` completes and the embedded subtasks they close, complete and cancel
@@ -511,8 +513,9 @@ in one capture shares one minute. It sits directly left of the Tasks suffix,
 beside `[completion::]` or `[cancelled::]`:
 `- [x] #task Fix flaky gkeep test [closed_at:: 2026-10-05T09:30] [completion:: 2026-10-05] ^fix-flaky`.
 A sized Pomodoro close stamps the draft's minute, not the earlier session
-end. A close dated another day (a session closed on yesterday's ledger
-after midnight), a recurring line, and the tasks a
+end. For a [recurring close](recurring-tasks.md#done-planning), the closed
+occurrence gets `closed_at` and the new occurrence gets a creation date
+without a minute. Ordinary closes dated another day and the tasks a
 [past recording](#recording-a-past-pomodoro) completes get the date alone
 ([witness rule](task-instants.md#witness-rule)).
 
@@ -1419,7 +1422,7 @@ file: `rollback of <path> failed: …`.
 Reference jobs are written before note files. If the note write fails, Bob
 removes the jobs it just created and appends
 `; removed ref jobs created by this capture`. A later clip failure writes a
-fallback inbox task for that link and leaves the other captured items in
+fallback task in that link's parent and leaves the other captured items in
 place.
 
 Same-line session-operator chains split the same way: a physical line holding
@@ -2286,13 +2289,12 @@ See [Link emails to tasks](guides/link-emails-to-tasks.md) for setup and recover
 
 ### Saving links to your reading queue
 
-A capture item that is nothing but one bare public link becomes a reference
-item (`kind: "ref"`) instead of an inbox task. A bare URL with a default
-parent refuses the whole batch with `ref_parent_required` before anything is
-written: `bob capture 'https://example.com/essay'` exits 2 with
+An eligible public link alone becomes a reference item (`kind: "ref"`).
+If it would queue a job, omitting the parent aborts the batch before
+any writes. For a new URL, `bob capture 'https://example.com/essay'` exits 2 with
 `example.com/essay would become a reference, which needs a home`. Name a
 parent with exactly one ordinary leading or trailing `@route`
-(`URL @sase` or `@sase URL`), a bare URL under a plain `@@sase` declaration,
+(`URL @sase` or `@sase URL`), a plain `@@sase` declaration on another line,
 a bare URL with `-r sase`, or a typed `@mac_inbox` to file it later:
 aliases resolve to the canonical route (so `URL @bob-cli` files under
 `bob`). The body holds only the URL; the input token and its canonical parent
@@ -2305,14 +2307,11 @@ job was saved. The refusal is exit 2 with `code: ref_parent_required` and a
 `verdict`, `line`, `insert_at`); splicing ` @<route>` at an `insert_at`
 offset files that item, in descending offset order for batches, and
 `insert_at` is null for template rows.
-The reading queue in `bob ref list` is the reference note. The background job
-files it when it runs; a queued clip appears after the host's intake drain
-(`bob ref scan -i`). Quote the URL when the shell would treat `#` as a
-comment.
+The reading appears in `bob ref list` when the worker or a later scan
+files the note. See [job states and recovery](ref-jobs.md#lifecycle).
 
-Append `%l` immediately after the URL (the next
-whitespace-delimited token on the same line, one or more spaces/tabs) to
-request companion audio: `https://example.blog.com/somepost %l @sase` clips like
+Use `%l` as a separate token on the URL line for companion audio.
+`https://example.blog.com/somepost %l @sase` clips like
 `bob ref create <URL> -P sase -L`. `URL %l @sase` and
 `@sase URL %l` combine listen with an explicit parent; a bare `URL %l`
 refuses like a bare URL, while `@@route` global, `-r` forced, or typed
@@ -4362,11 +4361,13 @@ engine, in this order and all against the staged batch snapshot:
    Progress `[/]` complete. An already-Done task is an idempotent no-op
    (`action: "already_done"`, nothing written). Canceled and unknown
    statuses fail with an actionable error.
-3. **Recurring roots go through the planner.** A line with
-   `[repeat:: …]`, `(repeat:: …)`, or `🔁` closes via the recurrence
-   planner (Done): the recipe moves to the next occurrence, the record
-   stays, and the chain links per `recur.auto_link`. The JSON gains an
-   additive `recurrence` object. Unparseable and undated rules refuse
+3. **Recurring roots go through the planner.** Bob detects
+   `[repeat:: …]`, `(repeat:: …)`, or `🔁`. The planner needs a supported
+   rule and a date in Dataview format. Bob moves
+   [standing instructions](recurring-tasks.md#done-planning)
+   to the next occurrence and links the pair according to `recur.auto_link`.
+   JSON includes [`task_complete.recurrence`](reference/json-capture.md#recurring-closes).
+   Unparseable and undated rules refuse
    with `recurring_rule_unsupported` / `recurring_undated`, naming the rule.
 4. **Close the tree** exactly as `x!N` writes it: the root gets `x` plus
    `[completion:: YYYY-MM-DD]` beside the draft's `[closed_at::]` minute
@@ -4376,12 +4377,7 @@ engine, in this order and all against the staged batch snapshot:
    open and reported, never silently dropped). A Blocked descendant and
    everything below it stay open. Unlike `x!N`, the root may
    be Blocked.
-5. **Retire Task Links** in today's daily note (when it has a
-   `## Pomodoros` section): every completed identity is struck, its bullets
-   move to the running entry (else the last completed entry), emptied
-   placeholders are removed, and a carried copy is dropped when the
-   destination already links the task.
-6. **Recover dependents and offer successors.** Blocked `[?]` dependents
+5. **Recover dependents and offer successors.** Blocked `[?]` dependents
    that name a completed task's `[id::]`, have no other open dependency,
    and have no strictly future `scheduled` date recover to their derived
    rank, exactly like Task Status Cycler's Ctrl+Enter recovery. Every
@@ -4393,10 +4389,12 @@ engine, in this order and all against the staged batch snapshot:
    write, per
    [task-dependencies.md §12](task-dependencies.md#12-successor-offers)
    and [§12.15](task-dependencies.md#1215-keep-moving-offers-leaf-projects).
-   Capture never prompts and never auto-links. Picked successor links
-   are placed **before** retirement runs (step 5), so retirement strikes
-   or moves the predecessor around them and the vacated slot keeps the
-   pick.
+   Capture never prompts. Selected successors keep the predecessor's slot.
+6. **Retire Task Links** in today's `## Pomodoros` section. Bob strikes
+   completed links, moves their bullets to the running entry or the last
+   completed entry, removes emptied placeholders, and drops a carried copy
+   when the destination already links the task. [`-T`](#recording-a-past-pomodoro-with-took)
+   changes this step for the named task.
 
 Parking is separate from close-time dependent recovery. A parked `[/]`
 task can offer sources of configured `starts after` relations through
@@ -9476,14 +9474,14 @@ Useful options:
 - `-E, --expand`: print a `%t` template draft's expansion and exit before vault
   access or planning
 - `-f, --format human|json`: human confirmation or stable JSON for callers
-- `-g, --gap-note TEXT` writes a [Gap Note](gap-notes.md#capture) for this
-  capture's offer. Without an offer it refuses the capture.
+- `-g, --gap-note TEXT` explains a [gap in today's timeline](gap-notes.md#capture).
+  The capture must offer a gap to annotate.
 - `-T, --took ANSWER` [records past work](#recording-a-past-pomodoro-with-took)
   for one whole-item `!note:id` close. `0` completes without a session.
-- `-k, --carry PICKS` carries selected [requirements](task-dependencies.md#1225-requirements-on-the-successor-card)
-  into tasks. It accepts a comma list and can be repeated.
-- `-j, --jump-offer N|KEY` focuses one offer or requirement after capture,
-  regardless of its outcome.
+- `-k, --carry PICKS` turns selected [requirements](task-dependencies.md#1225-requirements-on-the-successor-card)
+  into separate tasks. Separate picks with commas or repeat the option.
+- `-j, --jump-offer N|KEY` reports where to find one offer or requirement
+  after capture, regardless of its outcome.
 - `-i, --inbox-route ANSWER`: route an inbox task this capture changes:
   `<N|KEY>=<NOTE>` moves it, `<N|KEY>=` keeps it in its inbox, `keep` keeps
   every otherwise unanswered candidate; repeatable. See
@@ -9983,11 +9981,13 @@ staged text by routed move, block ID, then cleaned description and settled
 ordinal for ID-less tasks. A missing target sets `landing: null` without
 failing the capture. Dry-run and real-run JSON have the same jump object;
 see [task-dependencies.md §12.24](task-dependencies.md#1224-js-jump-successor-contract-and-vectors).
-The batch-level
-`task_blocks` array gains roles `"completed"` (the root and each closed
-subtask), `"unblocked"` (each recovered or picked dependent), and
-`"keep_moving"` (each keep-moving pick), and `"relation_successor"`
-(each picked relation successor); see [Task blocks](#task-blocks).
+For an ordinary close, the batch-level `task_blocks` array marks the root
+and each closed subtask with `"completed"`. For a recurring close, read
+`task_line` for the closed occurrence and
+[`task_complete.recurrence`](reference/json-capture.md#recurring-closes)
+for the next one. Other [task block](#task-blocks) roles include
+`"unblocked"` for recovered or picked dependents, `"keep_moving"` for
+keep-moving picks, and `"relation_successor"` for picked relation successors.
 Human output prints
 `✓ completed [*] → [x] <text>  <note> ^<id>` (dry-run: `would complete`),
 one indented row per closed subtask and left-open descendant, a `ledger`
@@ -12199,8 +12199,9 @@ the draft stays visible with `already_selected`, a `disabled_reason`, and
 an empty replacement. Empty queries list today rows
 first (running in ledger order, then worked most-recent-first, then queued in
 ledger order, then noted in document order), then In Progress and Next by note
-path and line, then all other open tasks. Hidden rows sink within their
-section. A nonempty query keeps today matches on
+path and line, then all other open tasks. Visible tasks precede hidden
+ones within each Pomodoro entry, the noted group, and each remaining group.
+A nonempty query keeps today matches on
 top by score, then all other matches by score, using the shared tiered matcher
 over the task text, locator, `locator:block-id`, block ID, note path, section,
 and today Pomodoro name. For example `bob capture-complete -c 1 -- '!'`

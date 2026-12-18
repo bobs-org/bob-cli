@@ -1,21 +1,22 @@
 # Ref jobs (`bob ref jobs`)
 
-For an eligible public URL with a [named parent](capture.md#saving-links-to-your-reading-queue),
-`bob capture` queues one durable **ref job** and returns at once.
-A missing parent gives `ref_parent_required`. A detached worker clips the
-URL through the same pipeline as `bob ref create`. The confirmation
-`queued … → workshop` names the destination. The reading appears in
-`bob ref list` once filed. Capture planning and submission do not fetch
-the URL; the worker needs network access and the target's normal
-[import dependencies](highlights-create.md#prerequisites).
-A failed clip falls back to exactly the inbox task capture would
-have written, plus a ⚠️ bullet with the reason and a retry command.
+`bob capture 'https://example.com/article @workshop'` saves a background
+**ref job** for a new, eligible link. The confirmation `queued … → workshop`
+names the parent for the reading task. Without a
+[named parent](capture.md#saving-links-to-your-reading-queue), a URL that
+would queue a new job returns `ref_parent_required`. A link already filed,
+queued, or clipping creates no new job.
+
+The worker fetches the URL using the target's normal
+[import dependencies](highlights-create.md#prerequisites). The reading
+appears in `bob ref list` once filed. If clipping fails, the worker tries
+to save the URL as a task in the parent note with a ⚠️ retry bullet.
 
 ## Lifecycle
 
 ```
 pending → clipping → ingested | clipped | already in library | already queued
-                  ↘ fell back (clip failed, inbox task written)
+                  ↘ fell back (clip failed, task written in the parent)
                   ↘ stuck (the fallback write itself failed)
 ```
 

@@ -8,20 +8,19 @@ tags:
 
 # Save a link to your reading queue
 
-This guide saves one supported public URL as a background reference job.
-Capture returns at once and does not fetch the URL. The job files the PDF,
-reference note, and reading task later. Success of the capture is the queued
-job; the reading list updates when the clip finishes.
+Queue a public URL, then check that Bob filed its PDF, reference note,
+and reading task. A background worker fetches the URL after capture.
 
 ## Before you start
 
-Install the CLI and point it at your vault. The host that runs the clip needs
-the usual [import dependencies](../highlights-create.md#prerequisites). Mac
-Capture submits the same draft through `bob capture`.
+Point the CLI at your [Git vault](../vault-git-sync.md#vault-git-root) and
+check the [import dependencies](../highlights-create.md#prerequisites).
+Replace the example URL with a new article and `workshop` with an existing
+area or project.
 
 ## 1. Preview and queue a supported URL
 
-A bare URL refuses until it names a parent:
+A new reference needs a parent. This preview shows the missing-parent error.
 
 ```bash
 bob capture --dry-run 'https://example.com/article'
@@ -31,7 +30,7 @@ bob capture --dry-run 'https://example.com/article'
 bob capture: example.com/article would become a reference, which needs a home — add `@<area-or-project>`, type `@mac_inbox` to file it later, or use `-R` to keep it a plain task
 ```
 
-Name the parent, then preview and submit:
+Preview with the parent included.
 
 ```bash
 bob capture --dry-run 'https://example.com/article @workshop'
@@ -53,13 +52,11 @@ bob capture 'https://example.com/article @workshop'
   clipping in the background · reading task lands in workshop.md
 ```
 
-`queued … → workshop` confirms the job. Check `bob ref list` after filing.
-Quote URLs containing `#`.
-`-r workshop` files the same way, and a typed `@mac_inbox` files it later.
-`-R` / `--no-ref` keeps the URL as an ordinary task.
+`queued … → workshop` confirms the job. Use `@mac_inbox` to decide where
+to file the reading task later, or `--no-ref` for an ordinary task.
 
-On a Mac, paste the URL with `@workshop`, confirm the preview says
-`would queue`, and submit.
+In Mac Capture, paste the URL with `@workshop`, check the destination,
+and choose **Queue**.
 
 ## 2. Inspect the job, then the reading queue
 
@@ -67,18 +64,17 @@ On a Mac, paste the URL with `@workshop`, confirm the preview says
 bob ref jobs
 ```
 
-Pending, clipping, and stuck jobs always show. A finished clip from the last
-7 days shows without `--all`. When the worker files the note you should see
-`filed` (or `clipped` if the PDF is waiting in `xlib/`).
+For `pending` or `clipping`, check again later. For `filed`, check the
+reading queue below. For `clipped`, preview the indicated scan with
+`--dry-run` before running it. Use `bob ref scan -i` for PDFs waiting
+in `xlib/` or `bob ref scan` for incomplete imports in `lib/`.
 
 ```bash
 bob ref list
 ```
 
-`bob ref list` is the reading queue: queued and started reference notes
-under `ref/`. A job that only clipped to `xlib/` appears here after
-`bob ref scan -i`. `already in library` at capture time means the link was
-already known and no new job was queued.
+`bob ref list` shows queued and started reading notes under `ref/`.
+`already in library` at capture time means Bob skipped the duplicate.
 
 Hosts without a dot, IP literals, and configured exclude hosts stay tasks.
 See [URL routing](../ref.md#url-routing). To import immediately instead of
@@ -86,10 +82,9 @@ queueing, run `bob ref create 'https://example.com/article' -P mac_inbox`.
 
 ## If it goes wrong
 
-If `bob ref jobs` still shows `pending` after an hour, the detached kick did
-not run. Run `bob ref jobs run` and read `worker.log`. A failed clip writes
-the URL as a task plus a ⚠️ retry bullet; a failed fallback parks the job as
-`stuck`. Recover that with
+If the job stays `pending`, run `bob ref jobs run`. Look for a failed
+clip in the parent note as a URL task with a ⚠️ retry bullet. If that
+write failed too, see
 [Recover a stuck reference job](recover-reference-job.md). Extra words,
 tags, or child lines on the draft keep the URL as a task.
 

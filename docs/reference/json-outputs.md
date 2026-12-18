@@ -9,10 +9,11 @@ Examples use `BOB_NOW=2026-10-20T12:00:00` and `TZ=UTC`.
 
 ## Framing
 
-JSON goes to stdout and diagnostics to stderr. [Reference import previews](../highlights-create.md#dry-run-output)
-can include human-readable output. Usage errors exit 2.
-Some helper errors are unversioned
-`{"ok":false,"error":"…"}`.
+Read JSON from stdout and check the exit status. Usage errors exit 2.
+Some commands include warnings or errors in the response. Other diagnostics
+go to stderr. [Reference import previews](../highlights-create.md#dry-run-output)
+can include human-readable text on stdout even with `-j`.
+Some helper errors are unversioned, such as `{"ok":false,"error":"…"}`.
 
 `…` marks omitted fields.
 
@@ -164,8 +165,9 @@ Theme fields: `themes`, `theme_refs`, `added_theme_refs`, `theme_hues`.
 | `bob snapshots check` | `ok` and `findings[]`. Findings give exit 1. |
 | `bob snapshots recover NOTE` | `recover.matched[]` and `recover.unmatched[]` for [exact matches in vault Git](../snapshots.md#recovering-old-reading-copies), plus `written`, `sync`, `warnings`, and `error`. |
 
-Both `keep` and `recover` preview unless passed `-w`. A keep can succeed
-even when printing fails (exit 1). The [version ID](../snapshots.md#history)
+Both `keep` and `recover` preview unless passed `-w`. If printing fails
+after `keep -w` saves the text, the command exits 1. Check `version` and
+`reading` separately. The [version ID](../snapshots.md#history)
 is stable across syncs. A `vN` number can change when an earlier version
 arrives. See [snapshot JSON](../snapshots.md#json) and [exit codes](../snapshots.md#exit-codes).
 
@@ -176,12 +178,15 @@ accept `-f json` and return `ok` and `schema_version: 1`.
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Tagged tasks in `requests[]`, with `count`, `eligible`, and `warnings[]`. Blocked tasks are listed but ineligible. |
-| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) include untagged tasks. Line numbers start at 1. A valid requirement birth minute appears in `snapshot.reqs[].created_at`. |
+| `bob agents requests` | Open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
+| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
 | `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress` and `report_artifact`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, and `events_added`. |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, `redo` adds `change_request`. |
+
+In either form of `requests`, each task has an `eligible` boolean.
+`snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
 
 ## References, jobs, Keep, plugins, and status
 
@@ -195,7 +200,7 @@ be null. The hosted agent page is separate from the source URL.
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
 | `bob audible search` | `--json` / `-j` | Ranked hits plus `filed_stem`; empty `[]` exits 1 | Unversioned | [Audible](../highlights-create.md#audible) |
-| `bob ref create` | `-d -j` (dry run only) | JSON plans contain `ok`, `dry_run`, `writes: "none"`, and optional `agent` and `agent_url`. Book plans can include `outline`, `book_birth`, or `book_overwrite`. Markdown and vault notes can produce human text on stdout. | Unversioned | [Output by source](../highlights-create.md#dry-run-output), [credits and recapture](../highlights-create.md#recapture) |
+| `bob ref create` | `-d -j` (dry run only) | Output can include human text or consist entirely of it. JSON plans contain `ok`, `dry_run`, `writes: "none"`, and optional `agent` and `agent_url`. Book plans can include `outline`, `book_birth`, or `book_overwrite`. | Unversioned | [Output by source](../highlights-create.md#dry-run-output), [credits and recapture](../highlights-create.md#recapture) |
 | `bob ref find` | `-f json` | Library verdicts and title candidates | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref list` | `-f json` | Reading state, dates, parents, nullable `source_markdown` | `schema_version: 1` | [Reference library](../ref.md) |
 | `bob ref show` | `-f json` | Note, annotation pointers, nullable `source_markdown`, nonempty `sections` | `schema_version: 1` | [Reference library](../ref.md) |

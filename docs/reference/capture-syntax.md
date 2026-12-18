@@ -301,9 +301,9 @@ Contract: [Command-line options](../capture.md#command-line-options) and
 
 #### Inbox task destinations
 
-Changing an inbox task's status offers to move its top-level block.
-Repeat `-i N=note` or `--inbox-route KEY=note` using `inbox_route` preview
-numbers or keys. `-i N=` keeps one, `-i keep` all unanswered tasks.
+Preview the status change first. For each `inbox_route` candidate,
+`-i N=note` or `--inbox-route KEY=note` moves its top-level task block.
+`-i N=` keeps one, `-i keep` all unanswered candidates.
 
 For an existing Ready task `^triage` in `mac_inbox.md`:
 
@@ -322,8 +322,9 @@ Contract: [Routing inbox tasks out](../capture.md#routing-inbox-tasks-out).
 
 ### Bare public URL {#bare-public-url}
 
-A bare URL that would queue refuses the batch with `ref_parent_required`.
-Name a parent (`URL @route`, `@@route`, `-r`, `@mac_inbox`) or pass `-R`.
+A new reference without a parent aborts the batch (`ref_parent_required`).
+Use `URL @route`, `@@route` on another line, `-r route`, or `@mac_inbox`.
+`-R` captures a task.
 
 ```bash
 bob capture --dry-run 'https://example.com/article'
@@ -362,8 +363,8 @@ Contract: [Saving links to your reading queue](../capture.md#saving-links-to-you
 
 ### `URL %l` {#url-listen}
 
-A bare `URL %l` refuses; `URL %l @route` queues the reference with companion
-audio (`ref.listen` true).
+`URL %l @route` requests companion audio (`ref.listen` true).
+`URL %l` needs a parent from `-r` or `@@route`.
 
 ```bash
 bob capture --dry-run 'https://example.com/article %l @work'
@@ -819,8 +820,8 @@ Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).
 
 ### `!` / `!query` {#bang-picker}
 
-Picking an open task inserts `!<note>:<block-id>`. Queries like `!fix`,
-`!sase:`, and `!"Shopping List` still need a selection (`task_complete`).
+In the editor, select a task to insert `!<note>:<block-id>`. The CLI
+rejects unfinished queries such as `!fix` or `!sase:`.
 
 ```bash
 bob capture '!'
@@ -834,10 +835,24 @@ Contract: [Completing tasks with '!'](../capture.md#completing-tasks-with).
 
 ### `!note:block-id` {#bang-complete}
 
-The token must occupy the whole item (`invalid_task_complete` otherwise).
-Bob closes the task, retires its links, and unblocks eligible dependents.
-For a [recurring task](../recurring-tasks.md#done-planning), Bob also writes
-the next occurrence above the closed one.
+Use `!note:block-id` as the whole item. Extra text triggers
+`invalid_task_complete` in `capture-parse`.
+Bob closes the task, unblocks eligible dependents, then retires today's
+Task Links. A [recurring close](../recurring-tasks.md#done-planning)
+also creates the next occurrence.
+
+To record past work as part of the close, preview
+[`-T` / `--took`](../capture.md#recording-a-past-pomodoro-with-took)
+first. It needs one `!` item, one live link under a planned Pomodoro
+today, and no running session. `3` requests 15 minutes, `0` skips
+recording. Recurring tasks are ineligible.
+
+```bash
+bob capture --dry-run -T 3 -- '!work:prep'
+```
+
+Remove `--dry-run` to record the time and close the task. To close
+without recording time, use the plain command.
 
 ```bash
 bob capture '!work:prep'
@@ -849,15 +864,6 @@ bob capture '!work:prep'
 
 ```bob-task
 - [x] #task Prep the intake [closed_at:: 2026-10-20T12:00] [created::2026-10-20]  [completion:: 2026-10-20] ^prep
-```
-
-The [`-T` / `--took` option](../capture.md#recording-a-past-pomodoro-with-took)
-applies to one `!` item with a single eligible link under today's planned
-Pomodoros and no running session. `3` requests 15 minutes, `0` skips the
-session. Recurring tasks are ineligible.
-
-```bash
-bob capture --dry-run -T 3 -- '!work:prep'
 ```
 
 ## Adjustments, shifts, and session start
@@ -1257,11 +1263,11 @@ and `- .`/`- ;`/`- ^.` rewrite the same way on Move bullets.
 
 ### `@route:block-id@` {#project-note-offer}
 
-Create the project note and offer its open tasks as successors of `^prj`.
-By default (`-p none`), only explicit `:id` children get links. `-p 1,3`,
-`-p <key>`, or `-p all` also links the chosen tasks without stamping them
-fresh. `--require-pull-in-choice` blocks writes until answered. A trailing
-`#pomodoro` names the destination, created only when a link lands there.
+Offer the new project's visible, unlinked Ready, Next, and Pending tasks
+for today's Pomodoros. Only `:id` children link by default (`-p none`).
+`-p 1,3`, `-p <key>`, or `-p all` links picks without stamping them fresh.
+`--require-pull-in-choice` requires an answer for offers. A trailing
+`#pomodoro` names the destination, created only for a link.
 
 ```bash
 printf 'Ship the intake flow @work:intake-flow@\n- Name the stages\n- Draft the memo\n' \
@@ -1338,10 +1344,10 @@ Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-exi
 
 ### Tag an existing task {#plus-tag-existing}
 
-`@route+id %o:<tag>` adds a tag to one open task without changing its
-lane or ledger. The item takes no text or children. Repeating the tag
-succeeds unchanged. A different tag in the same clock or agent group gives
-`tag_conflict`. A bare `@route+id` still means Ensure Next.
+`@route+id %o:<tag>` tags one open task without changing its lane or ledger.
+Use only the target and tags. Resubmitting the edit leaves it unchanged.
+A different clock or agent tag in the same group gives `tag_conflict`.
+`@route+id` alone means Ensure Next.
 
 ```bash
 bob capture --dry-run '@work+prep %o:off'
@@ -1564,8 +1570,8 @@ Contract: [Scheduling and priority](../capture.md#scheduling-and-priority).
 ### `%o:<tag>` {#percent-tag}
 
 [`bob tags`](cli/tags.md) lists the catalog. `%o:<tag>` tags a new task
-or [one existing task](#plus-tag-existing). Editors expand unique matches.
-The CLI requires the full name. `%o` and `%o:` are incomplete. Use
+or [one existing task](#plus-tag-existing). Editors can [expand](../capture.md#tag-expansion)
+shortcuts. `bob capture` needs full names. `%o` and `%o:` are incomplete. Use
 `%o:off` for off-clock work and `%o:agent` in place of `%a`.
 
 ```bash

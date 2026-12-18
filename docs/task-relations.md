@@ -1751,26 +1751,17 @@ free dependents, while the managed `dependents: move` mappings move them.
 
 *Status: implemented in capture and nav.*
 
-There is nothing new about Done. Each surface composes its **existing**
-managed Done with the relation write.
+**Capture (CLI and Mac)** stages the LINKS edit, T's mirror, and the
+[`!note:id` close](capture.md#completing-tasks-with) together.
 
-**Capture (CLI and Mac)** runs exactly what `!note:id` runs, against
-the same staged batch as the LINKS edit:
-
-1. tree close: `[x]` plus `  [completion:: today]` on S, and embedded
-   `![[…]]` subtasks per `!`'s rules;
-2. scoped Task Link retirement in today's daily note;
-3. dependent recovery with `[unblocked::]`, unless the label moves
-   dependents ([§23](#23-moving-dependents)): moved dependents wait
-   on T before this recovery runs, so they never get `[unblocked::]`;
-4. successor offers. They join the batch's single offer set: numbered,
-   picked with `-p/--pull-in`, and gated by
-   `--require-pull-in-choice`. Moved dependents are never offered.
-
-The LINKS edit, T's mirror, and all of the above are one
-all-or-nothing batch. `!`'s other rules hold verbatim: Blocked roots
-complete, embedded descendants follow `!`, and status-group moves stay
-with reconcile.
+1. Bob completes S, including a Blocked source, and closes eligible
+   embedded subtasks. A recurring S also gets a next occurrence.
+2. Bob recovers eligible dependents. [Moved dependents](#23-moving-dependents)
+   already wait on T, so they get no `[unblocked::]` stamp or offer.
+3. Successors join the batch's numbered offers. `-p` selects them and
+   `--require-pull-in-choice` can require a decision.
+4. Bob retires the completed tasks' links in today's daily note after
+   placing selected successors.
 
 **Obsidian (nav)** runs exactly what Ctrl+Enter on the task line runs:
 
@@ -1798,18 +1789,25 @@ them, so neither does this.
 
 *Status: implemented in capture and nav.*
 
-In capture, the verdict describes what committing the label will do to
-the source. Bob checks the recurrence rule and dates when planning the close.
+In capture, the label picker shows the effect on the source. A
+`completes` verdict leaves the row selectable. The dry run or submission
+then checks the recurrence rule and dates.
 
-| Source state | Verdict | Effect |
+| Source state | Picker verdict | Effect |
 | --- | --- | --- |
 | Completable: `[ ]` Ready, `[*]` Next, `[/]` In Progress, `[?]` Blocked | `completes` | link and complete (Blocked included, as `!` allows) |
 | `^prj` task, completable | `completes` (project) | as `!` / Ctrl+Enter; copy adds "its N open tasks stay open" |
 | Done, Cancelled, or any other status | `already_closed` | link or relabel only; never Cancelled → Done; keep original date |
-| Open recurring source in capture | `completes` | [Close this occurrence](recurring-tasks.md#done-planning) and write the next one, as with `!` |
+| Existing recurring source in a completable status | `completes` | [Close this occurrence](recurring-tasks.md#done-planning) and create the next one. In Obsidian, this needs Bob Ledger Tools. |
 | `~` source is the task this capture item creates | `new_task` | refused before writing, with a `~~` hint |
-| Item also starts, Pomodoro-links, or adds `&` / `*` to S | `conflict` | refused `relation_complete_conflicts_with_item_action` |
-| One commit both cancels and completes the same S | `conflict` | refused `relation_close_effects_conflict` |
+
+Capture also checks the whole draft before writing.
+
+- With `~`, an `&` or `*` in the same item conflicts with completing S.
+  With `~~`, a `*` naming S conflicts. Both cases return
+  `relation_complete_conflicts_with_item_action`.
+- Labels that would both complete S and cancel or merge it return
+  `relation_close_effects_conflict`, even across separate items.
 
 More edge cases:
 
@@ -1889,13 +1887,13 @@ new field is omitted when it does not apply, so output with no
   - A `new_task` verdict disables the complete-label row with
     `disabled_reason`. Recurring sources stay selectable.
   - The response gains
-    `relation_complete: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?}, verdict: "completes"|"already_closed"|"new_task", message, hint?}`.
+    `relation_complete: {source: {path, block_id?, text, status_symbol, status_name, project_open_tasks?}, verdict: "completes"|"already_closed"|"new_task", message, dependents_estimate?, hint?}`.
     It is present only when at least one complete label is configured.
     It never scans the vault. It sits beside `relation_cancel` when
     both kinds are configured.
 - **`capture-parse`:** relation-label spans gain `completes_source: true`.
 - **`capture` (dry run and commit), per item:**
-  - `relation_completes[]: {source: {path, line, block_id, text}, target: {path, block_id, text}, labels[], action: "added"|"relabeled", previous_status, previous_status_name, project_open_tasks?, task_complete, message}`.
+  - `relation_completes[]: {source: {path, line, block_id, text}, target: {path, block_id, text}, labels[], action: "added"|"relabeled", previous_status, previous_status_name, project_open_tasks?, task_complete, message, dependents?}`.
     `task_complete` is exactly the object `!note:id` reports for S,
     with `raw` set to the relation token. It is serialized only for
     sources that completed.
