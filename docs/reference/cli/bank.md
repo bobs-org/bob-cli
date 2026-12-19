@@ -241,7 +241,7 @@ Examples:
   bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4
   cat request.json | bob bank flag -i - -f json
 
-See docs/bank.md for bank-row selectors and docs/tasks.md for task homes.
+See docs/bank.md for bank-row selectors and docs/capture.md for task homes.
 ```
 
 ## bob bank import
@@ -424,4 +424,4 @@ See docs/bank.md for the subscriptions contract.
 ## Related
 
 - [Bank](../../bank.md)
-- [tasks](../../tasks.md)
+- [Capture](../../capture.md)

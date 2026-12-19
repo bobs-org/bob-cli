@@ -88,9 +88,31 @@ touching its checkbox, so a correction never disturbs the tick; there `-`
 (or Delete) removes the category. **Bank: note this row** opens only the
 note line.
 
-Row basics: `$` is required, `+` is money in, `⚑` or `!!` flags a row to
-look into, and `—` or `--` starts a note. `[cat:: cash]` is an ATM; an
-`[acct:: cash]` row traces where that cash went and never counts in Out.
+To investigate a suspicious charge or group of charges without losing
+your filing rhythm:
+
+- Inside the Category card, press `!` to mark or unmark the current row
+  while staying on it, then file it as usual. When the walk finishes
+  with marked rows, press Enter on the summary screen to flag them.
+- In any `bank/YYYY-MM.md` note, press `Alt+M` to toggle a row mark
+  (or a Visual selection / Vim `N<Alt+M>` count), and `Alt+Shift+M` to
+  clear marks. Marks stay in memory across months and edits with an
+  amber gutter rail and a floating staging pill.
+- Press `Alt+F` (on marked rows, or directly on a single row with no
+  marks) to open the **Bank Flag Card**: review or edit the title, pick
+  a destination home (`cash.md` by default, or `kelly.md` / another area
+  or project), optionally press `Ctrl+Tab` to append to an existing open
+  flag task, add a context note, and press Enter (or Shift+Enter to jump
+  to the new task). Bob writes bidirectional `|⚑` links into an
+  unstamped `NEW` morning-review `#task` so the inquiry surfaces in your
+  next `]s` review. Completing (`[x]`) or cancelling (`[-]`) that task
+  settles the chip (`⚑ ✓` / `⚑ ✕`) and clears active flagged counts
+  automatically without rewriting `bank/YYYY-MM.md`.
+
+Row basics: `$` is required, `+` is money in, `⚑` or `!!` marks a manual
+flag (upgraded to a `[[<home>#^<id>|⚑]]` task link when flagged), and
+`—` or `--` starts a note. `[cat:: cash]` is an ATM; an `[acct:: cash]`
+row traces where that cash went and never counts in Out.
 
 ## 3. Glance mid-week (optional)
 
@@ -129,6 +151,7 @@ catch-up — and fix stragglers with **Bank: set category**. Then:
 
 ```bash
 bob bank check
+bob bank list -F
 bob bank report
 ```
 

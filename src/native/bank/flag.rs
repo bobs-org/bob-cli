@@ -606,7 +606,9 @@ fn bank_parent_route(scan: &BankScan) -> Option<String> {
     let contents = scan.hub.as_ref()?.contents.as_str();
     let frontmatter = parse_frontmatter(contents)?;
     let parent = frontmatter_value(&frontmatter, "parent")?;
-    Some(parent_notes::normalize_parent_input(parent))
+    let trimmed = projects::trim_yaml_scalar(parent);
+    let normalized = parent_notes::normalize_parent_input(trimmed);
+    (!normalized.is_empty()).then_some(normalized)
 }
 
 fn resolve_home(
@@ -1711,6 +1713,21 @@ mod tests {
             resolve_home(vault.path(), "20261112").unwrap_err().code,
             "daily_note_holds_no_tasks"
         );
+    }
+
+    #[test]
+    fn default_route_strips_yaml_quotes_on_bank_parent() {
+        let vault = vault();
+        for fm in [
+            "---\nparent: \"[[cash]]\"\n---\n",
+            "---\nparent: '[[cash]]'\n---\n",
+        ] {
+            write(vault.path(), "bank.md", fm);
+            let scan = scan::scan_bank(vault.path());
+            let plan = plan(vault.path(), &scan, &options(&["a1b2c3d4"]), None)
+                .expect("plan with quoted parent");
+            assert_eq!(plan.task_path, "cash.md");
+        }
     }
 
     #[test]

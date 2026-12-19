@@ -238,7 +238,7 @@ pub(crate) fn build_cli_flag() -> ClapCommand {
             "Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.",
         )
         .after_help(
-            "Examples:\n  bob bank flag 8f3a2c1d\n  bob bank flag bank/2026-11.md:24 -r kelly\n  bob bank flag 8f3a2c1d 0ca11fee -n \"Ask merchant about both charges\" -d\n  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4\n  cat request.json | bob bank flag -i - -f json\n\nSee docs/bank.md for bank-row selectors and docs/tasks.md for task homes.",
+            "Examples:\n  bob bank flag 8f3a2c1d\n  bob bank flag bank/2026-11.md:24 -r kelly\n  bob bank flag 8f3a2c1d 0ca11fee -n \"Ask merchant about both charges\" -d\n  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4\n  cat request.json | bob bank flag -i - -f json\n\nSee docs/bank.md for bank-row selectors and docs/capture.md for task homes.",
         )
         .disable_help_flag(true)
         .arg(flag_ids_arg())

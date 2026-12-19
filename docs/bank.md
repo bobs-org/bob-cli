@@ -9,16 +9,17 @@ are shown and never written into notes. Weekly ritual:
 commands over bank rows, bank month notes, their import journal, the hub's
 `bank:` setup, and the subscription records rows link to. Bare
 `bob bank` runs the read-only `list`. This page is the contract. `check`,
-`config`, `list`, `report`, `subscriptions`, `ensure`, `ack`, and `import` ship now, including account
+`config`, `list`, `report`, `subscriptions`, `ensure`, `ack`, `flag`, and `import` ship now, including account
 balance verdicts and deliberate restoration of missing imported rows.
 
 ```text
-bob bank [list] [-a] [-b DIR] [-f human|json] [-m MONTH]
+bob bank [list] [-a] [-b DIR] [-F] [-f human|json] [-m MONTH]
 bob bank ack [ID...] [-b DIR] [-D DAY] [-d] [-f human|json]
 bob bank check [-b DIR] [-f human|json]
 bob bank config [show] [-b DIR] [-f human|json]
 bob bank config update [-b DIR] [-d] [-f human|json] [-i FILE]
 bob bank ensure [-b DIR] [-D DAY] [-f human|json] [-o]
+bob bank flag [ID|PATH:LINE...] [-a TASK] [-b DIR] [-d] [-f human|json] [-i FILE] [-n NOTE] [-r HOME] [-t TITLE]
 bob bank import [FILE...] [-a ALIAS] [-b DIR] [-D] [-d] [-F] [-f human|json]
 bob bank report [-b DIR] [-D DAY] [-f human|json] [-m MONTH] [-p PERIOD] [-s] [-w WEEK] [-y YEAR]
 bob bank subscriptions [-a] [-b DIR] [-f human|json]
@@ -35,6 +36,8 @@ bob bank subscriptions [-a] [-b DIR] [-f human|json]
   reports, and 0 for the teaching empty state.
 - `ack` exits 2 when an ID is unknown or isn't a row, and changes nothing
   on a refusal.
+- `flag` exits 2 on refused selectors, stale preimages, invalid task
+  homes, or option conflicts, and 1 on runtime, lock, or write failures.
 - `ensure` exits 2 on an invalid day or configuration.
 - `import` exits 2 on refused input or an unsafe/ambiguous batch, and 1
   on runtime failures. `import -D` exits 1 when the import succeeded but a
@@ -42,7 +45,9 @@ bob bank subscriptions [-a] [-b DIR] [-f human|json]
 - Real I/O failures are reported on stderr and exit 1.
 - `check`, `config show`, `list`, and `report` are read-only: vault
   bytes, index, and HEAD are unchanged. `ensure` and `ack` are guarded
-  writes with no commit, which vault-sync carries. `config update` is a
+  writes with no commit, which vault-sync carries. `flag` is an atomic
+  guarded write under the vault maintenance lock (no commit, which
+  vault-sync carries). `config update` is a
   guarded write with one scoped `bank: config` commit plus pre/post
   sync. `import` is a guarded write with one scoped `bank: import`
   commit plus pre/post sync (see [Import](#import)). `-d` previews diffs
@@ -321,7 +326,7 @@ checklist line.
 Canonical tail order:
 
 ```text
-- [ ] $AMOUNT Payee [cat:: k] [acct:: a] [[links]] ⚑ — note ^bank-id
+- [ ] $AMOUNT Payee [cat:: k] [acct:: a] [[links]] [[<home>#^<id>|⚑]] — note ^bank-id
 ```
 
 - **Box.** `[ ]` is waiting; `[x]` or `[X]` is acknowledged. Any other
@@ -332,13 +337,23 @@ Canonical tail order:
   out. Parsed to signed integer cents. JSON uses negative for out.
 - **Payee.** Text after the amount up to the first ` [`, `[[`, `—`, `--`,
   `⚑`, `!!`, or trailing ` ^id`. Trimmed; must not be empty.
-- **Tail**, in any order: `[cat:: key]`, `[acct:: alias]`, wikilinks, `⚑`
-  or `!!` (flag), and a note after the first `—`, `--`, or flag.
-- **Note.** After the first `⚑`, `!!`, `—`, or `--` (not followed by `-`)
-  that is not inside a field or link, the note value is that tail with
-  whole `[k:: v]` fields, whole `[[…]]` wikilinks, `⚑`, and `!!` removed,
-  whitespace collapsed, and one leading `—` or `--` marker dropped. Empty
-  means no note.
+- **Tail**, in any order: `[cat:: key]`, `[acct:: alias]`, wikilinks
+  (including `[[<home>#^<id>|⚑]]` flag links), bare `⚑` or `!!`, and a
+  note after the first `—`, `--`, or bare flag.
+- **Flag links (`|⚑`).** A `[[<target>#^<id>|⚑]]` wikilink connects a
+  bank row to an ordinary `#task` in `<target>`. Bob resolves each
+  distinct target note at read time with bounded reads (`O(distinct
+  targets)`), classifying the linked task as `open`, `done`, `cancelled`,
+  or `missing`. Active `flagged` is true for bare `⚑`/`!!` rows and rows
+  with at least one `open` or `missing` flag task; closing (`[x]`) or
+  cancelling (`[-]`) the flag task clears active `flagged` with zero
+  rewrites to `bank/YYYY-MM.md`. `bob bank flag` upgrades a bare `⚑` or
+  `!!` token in place into `[[<home>#^<id>|⚑]]`.
+- **Note.** After the first bare `⚑`, `!!`, `—`, or `--` (not followed by
+  `-`) that is not inside a field or link, the note value is that tail
+  with whole `[k:: v]` fields, whole `[[…]]` wikilinks (including `|⚑`
+  flag links), `⚑`, and `!!` removed, whitespace collapsed, and one
+  leading `—` or `--` marker dropped. Empty means no note.
 - **ID.** Trailing `^bank-<hex>` carries bank identity. Any other trailing
   block ID is ignored.
 - **Empty stub.** `- [x] $` or `- [ ] $` with nothing after `$` is ignored
@@ -359,14 +374,18 @@ the [Bob Navigation Hotkeys reference](reference/plugins/bob-navigation-hotkeys.
 
 ## Ownership
 
-bob writes a row once. After that, bob makes only two edits to a row:
-`ack` ticks `[ ]` to `[x]`, and `import` appends ` ^bank-<hex>` to a typed
-row it matched. A match changes only the trailing bank ID: checkbox,
-wording, fields, links, notes, existing non-bank IDs, and child bullets
-stay byte-identical. The Category card never writes rows itself: the
-category it files and the note it saves are Bryan's edits in his editor,
-each applied through a single editor transaction (the category with the
-tick, the note on its own). Bryan's edits always win.
+bob writes a row once. After that, bob makes only three bounded edits to a
+row: `ack` ticks `[ ]` to `[x]`, `import` appends ` ^bank-<hex>` to a
+typed row it matched, and `flag` inserts or upgrades
+`[[<home>#^<flag-id>|⚑]]` in the wikilink cluster before `— note` and
+`^bank-<hex>`. All other row tokens (checkbox, amount, payee, `[cat::]`,
+`[acct::]`, other links, `— note`, `^bank-<hex>`, and child bullets) stay
+byte-identical. `bob bank import` excludes block links (`#^`) and flag
+links (`|⚑`) from repeat-merchant link learning so flagging one charge
+never propagates onto future imports. The Category card never writes rows
+itself: the category it files and the note it saves are Bryan's edits in
+his editor, each applied through a single editor transaction (the category
+with the tick, the note on its own). Bryan's edits always win.
 
 ## Import
 
@@ -743,8 +762,9 @@ membership refuses the import. Warning-only checks still exit 0.
 ## Commands
 
 `list` (the bare default) shows the waiting queue across every month,
-grouped by day, oldest first. `-a` shows all rows, and `-m` limits the
-output to one month.
+grouped by day, oldest first. `-a` shows all rows, `-F` (`--flagged`)
+shows actively flagged rows oldest first even when nothing is waiting, and
+`-m` limits the output to one month.
 
 `report` explains one period with exact cents. Week boundaries are ISO,
 Monday first. `report -D` yields one day, including the data used by a
@@ -774,6 +794,35 @@ opens the note in Obsidian.
 
 `ack` ticks the named waiting rows, every waiting row of `-D DAY`, or
 both. A row that is already ticked is a no-op.
+
+`flag` plans and atomically commits bidirectional links between one or
+more selected bank rows and an ordinary `#task` in a valid task home.
+Rows are selected by `^bank-<hex>` / `bank-<hex>` / `<hex>` ID,
+`bank/YYYY-MM.md:LINE` for typed ID-less rows, or a `-i FILE` (`-` for
+stdin) `schema_version: 1` JSON envelope carrying `rows[]` preimages and
+an optional `expect` destination digest. Duplicate `^bank-` IDs, unknown
+selectors, stale row preimages, and invalid option combinations refuse
+with exit 2 and write nothing. Without `-a`, `flag` defaults `-r/--route`
+to `bank.md`'s `parent:` target (typically `cash`), refuses invalid task
+homes (`bank.md`, `root.md`, notebooks, albums, prose, daily notes), mints
+a vault-unique `^flag-<8-hex>` ID across active and `done/` notes, and
+creates an unstamped Ready `[ ] #task` carrying `[created_at::]` /
+`[created::]` (no `[fresh::]`, no `#off`, so it enters the `NEW` tier of
+the morning `]s` review), an optional Zone-4 context note (`-n`), and a
+Zone-5 `- **Flagged rows**` drawer listing the selected rows
+chronologically (ID-less typed rows link to their day heading with
+`— awaiting import`). Smart default titles (`-t` overrides) use sanitized
+vault row fields and never net mixed inflows and outflows. With
+`-a HOME#^ID`, `flag` appends row bullets to an open flag task (refusing
+missing, done, or cancelled tasks and same-task row duplicates while
+allowing a second separate inquiry when a row already links to a
+different open task), clears `[fresh::]`/`[keeps::]` on unscheduled Ready
+tasks to re-enter `NEW` while keeping `Next` `[*]` and `In Progress`
+`[/]` sticky, and updates the task title only while it still matches the
+deterministic generated title. Every modified note is round-trip verified
+before writing under a 5s bounded vault maintenance lock; `-d` prints
+unified diffs without locking or writing, and JSON returns `write_images`
+for guarded plugin undo.
 
 `import` plans the whole batch, then writes new rows and the journal in
 one scoped commit (see [Import](#import)). `-d` previews month and
@@ -810,7 +859,7 @@ album prints the `bob albums create` teaching state. See
 | Cash out | Outflows with `[cat:: cash]`, labelled "destination unknown". Cash-account rows sum into "cash traced". |
 | Unclassified | Uncategorized outflows (inside Out) and uncategorized inflows (outside In). Always shown, never hidden. |
 | Breakdown | Out by category, in declared order, then `cash`, then unclassified. Each entry has a share of Out. |
-| Waiting / flagged | Counts of `[ ]` rows and `⚑` rows. |
+| Waiting / flagged | Counts of `[ ]` rows and actively flagged rows (bare `⚑`/`!!` or `open`/`missing` flag tasks). |
 
 An inflow with a spending category (for example, a restaurant refund
 tagged `dining`) is counted as unclassified in, and `check` gives the
@@ -1039,7 +1088,8 @@ follows the envelope below. `issues` counts errors and warnings (not info).
 | `bank_row_no_checkbox` | warning | An amount-led list item with no checkbox |
 | `bank_row_zero` | warning | A `$0.00` row |
 | `bank_field_unknown` | warning | An inline field other than `cat` or `acct` |
-| `bank_flagged` | info | Each `⚑` row |
+| `bank_flagged` | info | A bare `⚑`/`!!` row, or a row with at least one `open` or `missing` flag task (omitted once all linked flag tasks are `done` or `cancelled`) |
+| `bank_flag_task_missing` | warning | A `[[<target>#^<id>|⚑]]` link whose target note or `#^<id>` `#task` is missing |
 | `bank_inflow_category` | info | An inflow with a spending category |
 
 `bank_journal_malformed` is a warning for a skipped journal line, with
@@ -1105,10 +1155,14 @@ with no `match` and no rule.
 `schema_version: 1`. Amounts are always signed integer `*_cents`, never
 strings or floats. Every report shares the objects below. A row is
 `{path, line, date, account, cents, payee, category, links, note,
-flagged, acknowledged, id, origin, suggestion, subscription,
+flagged, flag_tasks, acknowledged, id, origin, suggestion, subscription,
 bank_recurring, subscription_candidate}`; `origin` is `typed` (no ID),
 `matched` (ID with journal `matched` evidence), or `imported` (an ID
 without journal evidence, including every journaled `written` row).
+`flag_tasks` is `[]` or a list of `{target, path, id, status, title}`
+entries where `status` is `open`, `done`, `cancelled`, or `missing`;
+`flagged` is true when bare-flagged or when any `flag_tasks[]` entry is
+`open` or `missing`.
 `suggestion` is `{category, source}` or `null`; `source` is `rule`,
 `subscription`, `learned`, or `bank`. Hidden and undeclared categories are
 never suggested; a subscription category fills an uncategorized attributed
@@ -1126,7 +1180,7 @@ bank rule. A missing or invalid album forces the whole projection to
 `{key, emoji, label, builtin, hotkey, group, hidden}`; `hotkey` and
 `group` are a string or `null`.
 
-- `list` adds `filter` (`waiting` or `all`), `month`,
+- `list` adds `filter` (`waiting`, `all`, or `flagged`), `month`,
   `config_fingerprint` (`sha256:` or `null` when YAML cannot be parsed),
   `days[] {date, heading, path, line, rows[]}`,
   `counts {rows, waiting, flagged}`, and `warnings[]`/`findings[]` carrying
@@ -1159,10 +1213,11 @@ bank rule. A missing or invalid album forces the whole projection to
   `coverage {tracked_since, imported_through, start, through, complete}`
   (dates are `YYYY-MM-DD` or `null`; `through` is always a date), and
   `navigation {waiting {path, line, date}, first {path, line, date},
-  months[]}` (`waiting` is the oldest waiting row in the period,
-  `first` the day heading of the earliest counted-money day, `months`
-  the vault-relative month notes holding the period's rows; each target
-  is `null` when absent),
+  flagged {path, line, date}, months[]}` (`waiting` is the oldest waiting
+  row in the period, `first` the day heading of the earliest
+  counted-money day, `flagged` the oldest actively flagged row in the
+  period, `months` the vault-relative month notes holding the period's
+  rows; each target is `null` when absent),
   `balances[] {alias, label, kind, hero, state, reason, cents, as_of,
   wanted, stale, open {date, cents}, change_cents,
   coverage {since, through}, anchors {count, agree},
@@ -1199,6 +1254,11 @@ bank rule. A missing or invalid album forces the whole projection to
 - `ack` prints the envelope `ok`, `dry_run`, `changed`,
   `changes[] {path, diff?}`, `findings`, `commit`, `sync`, and
   `warnings`, plus `acknowledged[]`, `already[]`, and `unknown[]`.
+- `flag` prints `ok`, `schema_version`, `dry_run`, `changed`,
+  `task {path, line, id, title, target, created, appended, created_at}`,
+  `rows[] {path, line, bank_id, date}`, `changes[] {path, diff?}`, and
+  `write_images[] {path, before_sha256, after_sha256}` (or `ok: false`,
+  `schema_version: 1`, `error {code, message}` on refusal).
 - `import` prints the envelope `ok`, `today`, `categories`, `accounts`,
   `issues`, `dry_run`, `changed`, `changes[] {path, diff?}`,
   `findings[] {code, path, line, message}`, `commit {sha, subject}`,
