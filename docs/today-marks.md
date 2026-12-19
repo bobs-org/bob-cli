@@ -147,6 +147,10 @@ live-region announcement.
   editor command with no default hotkey and jumps for the task on the cursor
   line. If that line is not on today's plan, it shows `Not on today's plan` (or
   `No task on this line`).
+- **Today walk (`]t` / `[t` and `]T` / `[T`)** is the forward counterpart that
+  walks from today's ledger out into open `#task` definitions in
+  first-occurrence ledger order; see
+  [Today walk in Bob Navigation Hotkeys](reference/plugins/bob-navigation-hotkeys.md#today-walk).
 
 ## Toggle
 

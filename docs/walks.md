@@ -6,7 +6,8 @@ headless report. It is read-only: it never stamps a task, never walks a
 queue, and never writes the vault.
 
 The families are `s` (review), `w` (lanes), and `b` (bank), always in that
-order. `n` never carries attention and is never in the report. A family's
+order. `t` (Today walk) and `n` (links) never carry attention and stay out of
+the report (schema 1 stays `s`, `w`, `b`). A family's
 mark is on exactly when the family is `available` and has `attention`.
 bob-ledger-tools' selector pushes and Bob Mac Capture's idle-agenda marks
 both follow this page.

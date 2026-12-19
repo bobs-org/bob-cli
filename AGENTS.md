@@ -196,9 +196,9 @@ card, step down); Task Dependency Link (task dep link, dep link); Task Drawer (d
 Task Freshness (freshness); Task Link (task block link); Task Mention (mention, text
 mention); Task Merge; Task Relation (relation, LINKS line, LINKED FROM line); Task
 Requirement (req, task req); Task Split; Task Successor (successor); Task Type (type,
-theme, pomodoro theme, pomodoro-theme); Took Panel (Took card); Top-Level Project (top
-project); Track Card (track title card); Walker Footer (walk footer, lane footer, links
-footer, bank footer); Work Log
+theme, pomodoro theme, pomodoro-theme); Today Walk (t walk, today bracket walk); Took
+Panel (Took card); Top-Level Project (top project); Track Card (track title card);
+Walker Footer (walk footer, lane footer, links footer, bank footer); Work Log
 
 ### 3.3 Task Bead Types (task_types)
 

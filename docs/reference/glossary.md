@@ -2160,6 +2160,35 @@ type removes it from Recent suggestions only. See `docs/task-types.md`.
 This is not a SASE bead `task_type`, a note's frontmatter `type:`, a Pomodoro home, or
 an Obsidian appearance theme.
 
+### Today Walk {#today-walk}
+
+*Aliases: t walk, today bracket walk.*
+
+The `t` bracket walk over open `#task` definitions linked under today's open
+[Pomodoro](#pomodoro)s: `[t` / `]t` step through walked tasks in first-occurrence ledger
+order (wrapping), `[T` / `]T` jump to the first walked task of the previous / next
+occupied open Pomodoro (cycling), and `[[` / `]]` and `[{` / `]}` repeat them while
+`t` is the selected family in `[[ s t w n b ]]`. Membership mirrors
+[Today Is Read From The Ledger, Never Written To Tasks](../develop/decisions.md#today-is-read-from-the-ledger): dedicated first-child [Task Link](#task-link)s
+under open Pomodoros resolving to a unique open `#task`, deduplicated by task
+identity while keeping pure ledger order (`running_behavior = running_entry`).
+[Snoozed Task](#snoozed-task)s stay out until woken into a live link.
+
+Origin resolution checks five tiers: a walked task under the cursor; a cursor inside
+today's `## Pomodoros` (`daily_pomodoro_origin = dive`: a [Task Link](#task-link) lands on its
+linked task, and an open Pomodoro header or non-link child enters its first or last
+walked task); a live same-day anchor; an anchor-gap neighbor after a close, unlink, or
+snooze; and cold start (forward `]t` / `]T` enter the running Pomodoro first when
+active, else the first walked task; `[t` / `[T` enter from the end). Each landing
+shows a toast tinted by the Pomodoro's [Task Type](#task-type) hue and updates the `t` panel of
+the [Walker Footer](#walker-footer).
+
+Like [Link Walk](#link-walk) (`n`), `t` is strictly read-only, navigation-only, and
+attention-free: it never stamps [Task Freshness](#task-freshness), creates daily notes,
+auto-advances, mutates `]s` or `]w` walk state, or marks selector attention
+(`bob walks` keeps `s`, `w`, `b`). See
+`docs/reference/plugins/bob-navigation-hotkeys.md#today-walk`.
+
 ### Took Panel {#took-panel}
 
 *Aliases: Took card.*
@@ -2224,7 +2253,7 @@ or a [Record Card](#record-card). See
 
 *Aliases: walk footer, lane footer, links footer, bank footer.*
 
-One contextual bob-ledger-tools status-bar panel that explains the active bracket walk. Exactly one member shows at a time, chosen by the persisted bracket family (`s` / `w` / `n` / `b`) — never by cursor, timer, or remaining work. The four members are the [Morning GTD Review Footer](#morning-gtd-review-footer) for `s`, the lane footer for `w` (a pure view over walk-membership counts with lane answer hints), the links footer for `n` (a destination compass over the note's step and group stops — written or authored links first, then the stops Bob derives for days, periods, grouped records, and the sibling rings of area, project, notebook, and prose notes (see [Link Walk](#link-walk))), and the bank footer for `b` (a scope-first view over [Bank Row](#bank-row) walk membership: the scope word first — `WAITING` or `ALL` — with day arms, money only for the cursor row, and an account meter that never claims health it was not told). Every panel fills the same slots — glyph + position, current group, detail, hint, remaining groups, meter — wears its walk's hues, and sheds end-first as the bar narrows. A selected walk always paints, including calm clear states; clear is distinct from loading/unavailable (Tasks indexing, Today loading) and from the unset family, where no saved walk shows no panel. Positions are queue membership, never completion progress, and the panel is a read-only projection: it never stamps, moves, or creates tasks. Off-family dots mark the selector: `s` while `]s` has any row to land on (in the hue of the group it enters first), `w` in the badge red while any PENDING/NEXT/READY lane is over its limit, and `b` in amber while bank rows wait; the selected family's own letter wears that same hue as readable ink instead of a dot. The walker footer is not the `[[ s w n b ]]` selector, a landing toast, the [Day Strip](#day-strip), or a stats strip.
+One contextual bob-ledger-tools status-bar panel that explains the active bracket walk. Exactly one member shows at a time, chosen by the persisted bracket family (`s` / `t` / `w` / `n` / `b`) — never by cursor, timer, or remaining work. The five members are the [Morning GTD Review Footer](#morning-gtd-review-footer) for `s`, the today footer for `t` (a read-only view over [Today Walk](#today-walk) showing the Pomodoro-hue position, active session, task detail, wake hint, and contextual meter — link overage, snoozed count, or sessions — plus `Today clear` when empty), the lane footer for `w` (a pure view over walk-membership counts with lane answer hints), the links footer for `n` (a destination compass over the note's step and group stops — written or authored links first, then the stops Bob derives for days, periods, grouped records, and the sibling rings of area, project, notebook, and prose notes (see [Link Walk](#link-walk))), and the bank footer for `b` (a scope-first view over [Bank Row](#bank-row) walk membership: the scope word first — `WAITING` or `ALL` — with day arms, money only for the cursor row, and an account meter that never claims health it was not told). Every panel fills the same slots — glyph + position, current group, detail, hint, remaining groups, meter — wears its walk's hues, and sheds end-first as the bar narrows. A selected walk always paints, including calm clear states; clear is distinct from loading/unavailable (Tasks indexing, Today loading) and from the unset family, where no saved walk shows no panel. Positions are queue membership, never completion progress, and the panel is a read-only projection: it never stamps, moves, or creates tasks. Off-family dots mark the selector: `s` while `]s` has any row to land on (in the hue of the group it enters first), `w` in the badge red while any PENDING/NEXT/READY lane is over its limit, and `b` in amber while bank rows wait (`t` and `n` carry no selector attention); the selected family's own letter wears that same hue as readable ink instead of a dot. The walker footer is not the `[[ s t w n b ]]` selector, a landing toast, the [Day Strip](#day-strip), or a stats strip.
 
 ### Work Log {#work-log}
 
