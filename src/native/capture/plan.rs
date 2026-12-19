@@ -1089,6 +1089,9 @@ fn plan_capture_batch_inner(
                         "reference capture invariant failed: missing verdict",
                     )
                     })?;
+                if let Some(warning) = assignment.intent.warning.as_ref() {
+                    warnings.push(CaptureWarning::Text(warning.clone()));
+                }
                 let (mut planned, staged) =
                     plan_ref_item(request, parsed_item, assignment, now)
                         .map_err(|mut error| {
@@ -3037,14 +3040,15 @@ fn plan_ref_item(
         task_line: fallback_task_line.clone(),
     });
     let listen = intent.listen;
+    let video =
+        intent.route_hint == crate::native::url_routing::RouteHint::Video;
     let podcast =
         intent.route_hint == crate::native::url_routing::RouteHint::Podcast;
     let audiobook =
         intent.route_hint == crate::native::url_routing::RouteHint::Audiobook;
-    let already_audio = podcast || audiobook;
-    // Spotify episodes and Audible books are already audio: the job is
-    // planned without listen so a queued `%l` still files, and
-    // `listen_hint` names the already-audio line.
+    let listen_ignored = podcast || audiobook || video;
+    // Podcast/audiobook links already provide audio; videos play in the
+    // YouTube app. In each case `%l` is recorded but creates no TTS job.
     let staged = queued.then(|| ref_jobs::NewJob {
         source: "capture".to_string(),
         bob_dir: request.bob_dir.clone(),
@@ -3053,7 +3057,7 @@ fn plan_ref_item(
         dedupe_key: intent.dedupe_key.clone(),
         display: intent.display.clone(),
         route_hint: intent.route_hint.as_str().to_string(),
-        listen: listen && !already_audio,
+        listen: listen && !listen_ignored,
         parent: Some(parent_route.clone()),
         fallback: ref_jobs::JobFallback {
             relative_target: fallback_target,
@@ -3062,12 +3066,14 @@ fn plan_ref_item(
     });
     // Unlike an explicit `ref create -L`, the shorthand never adds audio
     // to existing captures: a marked but unchanged item queues nothing
-    // and carries the explicit retry command instead. `%l` on a Spotify
-    // episode or Audible book is ignored on both queued and unchanged
-    // items.
-    let listen_hint = if listen && already_audio {
+    // and carries the explicit retry command instead. `%l` on podcast,
+    // audiobook, or video links is ignored on queued and unchanged items.
+    let listen_hint = if listen && listen_ignored {
         Some(if audiobook {
             crate::native::highlights_ref::audible::listen_ignored_hint()
+        } else if video {
+            crate::native::highlights_ref::youtube::listen_ignored_hint()
+                .to_string()
         } else {
             crate::native::highlights_ref::spotify::SpotifyEpisode::listen_ignored_hint(
                 &intent.cleaned,

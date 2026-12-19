@@ -4663,6 +4663,22 @@ pub(super) fn print_human_ref_item_success(
     } else if reference.listen && queued {
         detail.push_str(" · companion audio requested");
     }
+    if reference.library.verdict == "in_library"
+        && let Some(video) =
+            crate::native::highlights_ref::youtube::YouTubeLink::parse(
+                &reference.url,
+            )
+            .and_then(|link| link.video().cloned())
+        && let Some(seconds) = video.shared_at_seconds
+        && let Some(canonical) =
+            crate::native::highlights_ref::youtube::YouTubeLink::Video(video)
+                .canonical_url()
+    {
+        detail.push_str(&format!(
+            " · [{}]({canonical}&t={seconds}s)",
+            crate::native::highlights_ref::youtube::format_timestamp(seconds),
+        ));
+    }
     println!("  {}", styler.dim(&detail));
 }
 

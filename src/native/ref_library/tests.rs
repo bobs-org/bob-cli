@@ -711,6 +711,9 @@ fn query_classification_table() {
         ("audible:us:1250834384", QueryKind::Audible),
         ("AUDIBLE:1250834384", QueryKind::Audible),
         ("audible:uk:1473564956", QueryKind::Audible),
+        ("youtube:CikQoscoTsQ", QueryKind::Youtube),
+        ("YOUTUBE:CikQoscoTsQ", QueryKind::Youtube),
+        ("youtube:short", QueryKind::Name),
         ("ref/papers/x", QueryKind::Path),
         ("note.pdf", QueryKind::Path),
         ("ea_graph", QueryKind::Name),
@@ -864,6 +867,38 @@ fn spotify_spellings_share_one_identity_key() {
         );
     assert_eq!(stored_uri.keys, stored.keys);
     assert!(stored_uri.opaque.is_empty());
+}
+
+#[test]
+fn youtube_spellings_share_canonical_and_video_identity_keys() {
+    let id = "CikQoscoTsQ";
+    let stored =
+        stored_identity(&[format!("https://youtu.be/{id}?si=share&t=83s")]);
+    assert_eq!(
+        stored.keys,
+        vec![
+            format!("https://www.youtube.com/watch?v={id}"),
+            format!("youtube:{id}"),
+        ]
+    );
+    for query in [
+        format!("https://youtube.com/watch?v={id}"),
+        format!("https://youtube.com/shorts/{id}?t=1m23s"),
+        format!("https://youtube-nocookie.com/embed/{id}"),
+        format!("YOUTUBE:{id}"),
+    ] {
+        let keys = if query.to_ascii_lowercase().starts_with("youtube:") {
+            vec![format!("youtube:{id}")]
+        } else {
+            url_query_keys(&query)
+        };
+        assert!(
+            keys.iter().any(|key| stored.keys.contains(key)),
+            "{query} must find the stored video: {keys:?}"
+        );
+    }
+    let other = url_query_keys("https://youtu.be/Abcdefghijk");
+    assert!(!other.contains(&format!("youtube:{id}")));
 }
 
 #[test]

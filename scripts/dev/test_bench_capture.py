@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -199,6 +200,32 @@ class BenchCaptureTests(unittest.TestCase):
         self.assertEqual(bench_capture.percentile([5, 1, 3, 4, 2], 0.50), 3)
         self.assertEqual(bench_capture.statistics.median([1, 2, 3, 4]), 2.5)
 
+    def test_video_lane_benchmarks_timestamped_listen_dry_run(self):
+        lane = bench_capture.selected_lanes(["dry-run-video"])[0]
+        draft = "https://youtu.be/CikQoscoTsQ?t=83s %l @sase"
+        self.assertNotIn(
+            "dry-run-video",
+            [lane.name for lane in bench_capture.selected_lanes(None)],
+        )
+        self.assertEqual(bench_capture.lane_needs(lane), ("route",))
+        self.assertEqual(
+            bench_capture.lane_argv(
+                lane, SimpleNamespace(video=draft)
+            ),
+            bench_capture.dry_run_argv(draft),
+        )
+        article_lane = bench_capture.selected_lanes(
+            ["dry-run-article"]
+        )[0]
+        article = "https://example.com/capture-bench @sase"
+        self.assertEqual(bench_capture.lane_needs(article_lane), ("route",))
+        self.assertEqual(
+            bench_capture.lane_argv(
+                article_lane, SimpleNamespace(article=article)
+            ),
+            bench_capture.dry_run_argv(article),
+        )
+
     def test_row_count_reads_complete_related_and_targets(self):
         self.assertEqual(
             bench_capture.row_count('{"candidates": [{}, {}, {}]}'), 3
@@ -334,7 +361,7 @@ class BenchCaptureTests(unittest.TestCase):
                 },
                 [
                     "--only",
-                    "parse-plain,parse-typed,dry-run-link,complete-plus,complete-slash,complete-star,parse-after-commit,rewrite-record-comma,complete-record-ref,complete-record-wikilink-note,complete-wikilink-note-query",
+                    "parse-plain,parse-typed,dry-run-link,dry-run-video,dry-run-article,complete-plus,complete-slash,complete-star,parse-after-commit,rewrite-record-comma,complete-record-ref,complete-record-wikilink-note,complete-wikilink-note-query",
                     "--runs",
                     "1",
                     "--warmup",
@@ -360,6 +387,14 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertEqual(payload["drafts"]["block_id"], "deep-fix")
             self.assertEqual(payload["drafts"]["type_name"], "focus")
             self.assertEqual(payload["drafts"]["link"], "@sase+deep-fix")
+            self.assertEqual(
+                payload["drafts"]["video"],
+                "https://youtu.be/CikQoscoTsQ?t=83s %l @sase",
+            )
+            self.assertEqual(
+                payload["drafts"]["article"],
+                "https://example.com/capture-bench @sase",
+            )
             self.assertEqual(payload["drafts"]["typed"], "#focus buy milk")
             self.assertEqual(payload["drafts"]["star"], "buy milk *")
             self.assertEqual(payload["drafts"]["goto"], "/")
@@ -383,6 +418,14 @@ class BenchCaptureTests(unittest.TestCase):
             self.assertEqual(
                 payload["lanes"]["complete-wikilink-note-query"][str(binary)]["argv"][-1],
                 "[[d",
+            )
+            self.assertEqual(
+                payload["lanes"]["dry-run-video"][str(binary)]["argv"][-1],
+                "https://youtu.be/CikQoscoTsQ?t=83s %l @sase",
+            )
+            self.assertEqual(
+                payload["lanes"]["dry-run-article"][str(binary)]["argv"][-1],
+                "https://example.com/capture-bench @sase",
             )
             self.assertEqual(
                 payload["lanes"]["complete-slash"][str(binary)]["argv"][-1],

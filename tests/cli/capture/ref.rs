@@ -540,6 +540,92 @@ fn capture_spotify_episode_queues_a_podcast_ref_and_shows_stay_tasks() {
     );
 }
 
+#[test]
+fn capture_youtube_video_routes_synchronously_with_offset_and_listen_hint() {
+    let temp = TempDir::new("bob-cli-capture-ref-youtube");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    write_file(&vault.join("sase.md"), "---\ntype: [[area]]\n---\n");
+    let id = "CikQoscoTsQ";
+    let shared = format!("https://youtu.be/{id}?si=share&t=83s");
+    let canonical = format!("https://www.youtube.com/watch?v={id}");
+
+    let bare = capture(&temp, &vault, &["-d", "-f", "json", &shared])
+        .output()
+        .expect("run bare YouTube capture");
+    assert_eq!(bare.status.code(), Some(2), "{}", format_output(&bare));
+    assert_eq!(parse_json(&bare)["code"], "ref_parent_required");
+
+    let draft = format!("{shared} %l @sase");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", &draft])
+        .output()
+        .expect("dry-run YouTube capture");
+    assert_success(&output);
+    let json = parse_json(&output);
+    assert_eq!(json["kind"], "ref", "{json}");
+    assert_eq!(json["placement"], "queued", "{json}");
+    assert_eq!(json["ref"]["url"], shared, "{json}");
+    assert_eq!(json["ref"]["cleaned_url"], canonical, "{json}");
+    assert_eq!(json["ref"]["dedupe_key"], canonical, "{json}");
+    assert_eq!(json["ref"]["route_hint"], "video", "{json}");
+    assert_eq!(json["ref"]["listen"], true, "{json}");
+    assert_eq!(
+        json["ref"]["listen_hint"],
+        "YouTube videos play on YouTube · %l ignored",
+        "{json}"
+    );
+    assert!(pending_files(&temp).is_empty(), "dry runs enqueue nothing");
+
+    let prose = format!("watch this later {shared}");
+    let output = capture(&temp, &vault, &["-d", "-f", "json", &prose])
+        .output()
+        .expect("run prose plus YouTube URL capture");
+    assert_success(&output);
+    assert_eq!(parse_json(&output)["kind"], "task");
+
+    for url in [
+        "https://youtube.com/@creator",
+        "https://youtube.com/clip/xyz",
+        "https://youtube.com/playlist?list=PLx",
+        "https://music.youtube.com/watch?v=CikQoscoTsQ",
+    ] {
+        let output = capture(&temp, &vault, &["-d", "-f", "json", url])
+            .output()
+            .expect("run unsupported YouTube capture");
+        assert_success(&output);
+        assert_eq!(parse_json(&output)["kind"], "task", "{url}");
+    }
+
+    let excluded = temp.path().join("exclude-youtu-be.yml");
+    write_file(
+        &excluded,
+        "highlights:\n  url_routing:\n    exclude_hosts: [youtu.be]\n",
+    );
+    let output = capture(&temp, &vault, &["-d", "-f", "json", &shared])
+        .env("BOB_CONFIG_FILE", &excluded)
+        .output()
+        .expect("run explicitly excluded YouTube host capture");
+    assert_success(&output);
+    assert_eq!(parse_json(&output)["kind"], "task");
+
+    write_file(
+        &vault.join("ref/videos/already-filed.md"),
+        &format!(
+            "---\ntitle: Filed Video\nstatus: ready\nsource_url: {canonical}\nsource_pdf: lib/videos/already-filed.pdf\n---\n\n- [ ] ^ref\n"
+        ),
+    );
+    let moment = format!("https://youtube.com/watch?v={id}&t=83s @sase");
+    let output = capture(&temp, &vault, &[&moment])
+        .output()
+        .expect("run already-filed YouTube moment capture");
+    assert_success(&output);
+    assert!(
+        stdout(&output).contains(&format!("[1:23]({canonical}&t=83s)")),
+        "human output should offer the moment link:\n{}",
+        format_output(&output)
+    );
+}
+
 const AUDIBLE_CANONICAL: &str = "https://www.audible.com/pd/1250834384";
 
 #[test]

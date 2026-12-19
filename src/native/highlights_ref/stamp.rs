@@ -94,6 +94,9 @@ pub(super) const MARKER_EXTRA_ORDER: &[&str] = &[
     FIELD_AGENT_URL,
     "author",
     "published",
+    "duration_seconds",
+    "video_format",
+    "shared_at_seconds",
     "summary",
     "captured",
     "return_links",
@@ -2173,6 +2176,9 @@ mod tests {
                 ),
                 ("author", MarkerValue::String(String::new())),
                 ("published", MarkerValue::String("2026-04-27".to_string())),
+                ("shared_at_seconds", MarkerValue::Number("83".to_string())),
+                ("video_format", MarkerValue::String("short".to_string())),
+                ("duration_seconds", MarkerValue::Number("45".to_string())),
             ],
         )
         .expect("marker");
@@ -2185,6 +2191,9 @@ mod tests {
              - source_url: https://example.com/article\n\
              - source_note: zk/harbor_cranes\n\
              - published: 2026-04-27\n\
+             - duration_seconds: 45\n\
+             - video_format: short\n\
+             - shared_at_seconds: 83\n\
              - captured: 2026-10-01\n"
         );
         let parsed = parse_marker_with_normalization(&marker).expect("marker");
@@ -2200,6 +2209,9 @@ mod tests {
             Some(&MarkerValue::String("[[zk/harbor_cranes]]".to_string()))
         );
         assert!(is_standard_user_field(FIELD_SOURCE_NOTE));
+        for key in ["duration_seconds", "video_format", "shared_at_seconds"] {
+            assert!(is_standard_user_field(key), "{key}");
+        }
         assert!(unknown_synced_fields(&parsed.projection).is_empty());
         let snapshot = projection_snapshot_json(&parsed.projection);
         assert_eq!(

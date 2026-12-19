@@ -201,6 +201,12 @@ impl RoleContext {
                         "The reference importer or reread lineage maintains this field.",
                     );
                 }
+                "duration_seconds" | "video_format" | "shared_at_seconds" => {
+                    return owned_derived(
+                        "reference importer",
+                        "The video reference importer derives this field from its YouTube source.",
+                    );
+                }
                 "agent" | "agent_url" => {
                     return owned_derived(
                         "reference importer",
@@ -883,6 +889,16 @@ mod tests {
                 context(NoteKind::Note, None).classify(key).role
                     != Some(Role::Derived)
             );
+        }
+        for key in ["duration_seconds", "video_format", "shared_at_seconds"] {
+            let role = reference.classify(key);
+            assert_eq!(role.role, Some(Role::Derived), "{key}");
+            assert_eq!(
+                role.owner.as_deref(),
+                Some("reference importer"),
+                "{key}"
+            );
+            assert_eq!(role.editor, None, "{key}");
         }
         assert_eq!(
             reference.classify("highlights_marker_hash").role,

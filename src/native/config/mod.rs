@@ -197,6 +197,15 @@ pub(crate) enum PodcastEnrich {
     Off,
 }
 
+/// `highlights.youtube.enrich`: whether zero-config video metadata is
+/// enriched by the YouTube metadata ladder (the default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum YoutubeEnrich {
+    #[default]
+    Auto,
+    Off,
+}
+
 /// `highlights.audible.chapters`: whether an Audible book capture
 /// fetches the book's first-party chapter metadata (the default).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -223,6 +232,8 @@ pub(crate) struct HighlightsConfig {
     table_prose_words: u32,
     annotation_task_relation: Option<String>,
     podcast_enrich: PodcastEnrich,
+    youtube_enrich: YoutubeEnrich,
+    youtube_api_key: Option<String>,
     audible_chapters: AudibleChapters,
 }
 
@@ -242,6 +253,8 @@ impl Default for HighlightsConfig {
             table_prose_words: DEFAULT_TABLE_PROSE_WORDS,
             annotation_task_relation: None,
             podcast_enrich: PodcastEnrich::Auto,
+            youtube_enrich: YoutubeEnrich::Auto,
+            youtube_api_key: None,
             audible_chapters: AudibleChapters::Auto,
         }
     }
@@ -405,6 +418,23 @@ impl HighlightsConfig {
     /// `highlights.podcasts.enrich` (default `auto`).
     pub(crate) fn podcast_enrich(&self) -> PodcastEnrich {
         self.podcast_enrich
+    }
+
+    /// `highlights.youtube.enrich` (default `auto`).
+    #[allow(dead_code)]
+    pub(crate) fn youtube_enrich(&self) -> YoutubeEnrich {
+        self.youtube_enrich
+    }
+
+    /// The environment variable overrides config at the point the metadata
+    /// tier is selected.
+    #[allow(dead_code)]
+    pub(crate) fn youtube_api_key(&self) -> Option<String> {
+        std::env::var("BOB_YOUTUBE_API_KEY")
+            .ok()
+            .map(|key| key.trim().to_string())
+            .filter(|key| !key.is_empty())
+            .or_else(|| self.youtube_api_key.clone())
     }
 
     /// `highlights.audible.chapters` (default `auto`). The audiobook
@@ -661,6 +691,8 @@ struct RawHighlights {
     #[serde(default)]
     podcasts: Option<RawPodcasts>,
     #[serde(default)]
+    youtube: Option<RawYoutube>,
+    #[serde(default)]
     audible: Option<RawAudible>,
 }
 
@@ -668,6 +700,14 @@ struct RawHighlights {
 struct RawPodcasts {
     #[serde(default)]
     enrich: Option<serde_yaml::Value>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawYoutube {
+    #[serde(default)]
+    enrich: Option<serde_yaml::Value>,
+    #[serde(default)]
+    api_key: Option<serde_yaml::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -945,6 +985,49 @@ fn parse_podcast_enrich(
     }
 }
 
+fn parse_youtube_enrich(
+    raw: Option<&serde_yaml::Value>,
+    path: &Path,
+) -> Result<YoutubeEnrich, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(YoutubeEnrich::Auto);
+    };
+    let folded = match raw {
+        serde_yaml::Value::String(text) => text.trim().to_ascii_lowercase(),
+        _ => String::new(),
+    };
+    match folded.as_str() {
+        "auto" => Ok(YoutubeEnrich::Auto),
+        "off" => Ok(YoutubeEnrich::Off),
+        _ => {
+            let shown = serde_yaml::to_string(raw)
+                .map(|text| text.trim().to_string())
+                .unwrap_or_default();
+            Err(ConfigError::Invalid(format!(
+                "highlights.youtube.enrich in {} must be one of auto, off (got '{shown}')",
+                path.display()
+            )))
+        }
+    }
+}
+
+fn parse_youtube_api_key(
+    raw: Option<&serde_yaml::Value>,
+    path: &Path,
+) -> Result<Option<String>, ConfigError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let Some(key) = raw.as_str().map(str::trim).filter(|key| !key.is_empty())
+    else {
+        return Err(ConfigError::Invalid(format!(
+            "highlights.youtube.api_key in {} must be a non-empty string",
+            path.display()
+        )));
+    };
+    Ok(Some(key.to_string()))
+}
+
 pub(crate) fn parse_highlights_config(
     text: &str,
     path: &Path,
@@ -1041,6 +1124,22 @@ pub(crate) fn parse_highlights_config(
             .and_then(|audible| audible.chapters.as_ref()),
         path,
     )?;
+    let youtube_enrich = parse_youtube_enrich(
+        config
+            .highlights
+            .as_ref()
+            .and_then(|highlights| highlights.youtube.as_ref())
+            .and_then(|youtube| youtube.enrich.as_ref()),
+        path,
+    )?;
+    let youtube_api_key = parse_youtube_api_key(
+        config
+            .highlights
+            .as_ref()
+            .and_then(|highlights| highlights.youtube.as_ref())
+            .and_then(|youtube| youtube.api_key.as_ref()),
+        path,
+    )?;
 
     Ok(HighlightsConfig {
         pre_scan_hook,
@@ -1063,6 +1162,8 @@ pub(crate) fn parse_highlights_config(
         table_prose_words,
         annotation_task_relation,
         podcast_enrich,
+        youtube_enrich,
+        youtube_api_key,
         audible_chapters,
     })
 }
@@ -1375,6 +1476,34 @@ highlights:
                 format!(
                     "highlights.podcasts.enrich in /config.yml must be one of auto, off (got '{shown}')"
                 )
+            );
+        }
+    }
+
+    #[test]
+    fn parses_highlights_youtube_settings() {
+        let path = Path::new("/config.yml");
+        let parse = |text: &str| parse_highlights_config(text, path);
+        assert_eq!(
+            parse("highlights:\n  youtube: {}\n")
+                .expect("default")
+                .youtube_enrich(),
+            YoutubeEnrich::Auto
+        );
+        let configured = parse(
+            "highlights:\n  youtube:\n    enrich: ' OFF '\n    api_key: ' key-123 '\n",
+        )
+        .expect("valid YouTube configuration");
+        assert_eq!(configured.youtube_enrich(), YoutubeEnrich::Off);
+        assert_eq!(configured.youtube_api_key.as_deref(), Some("key-123"));
+        for text in [
+            "highlights:\n  youtube:\n    enrich: sometimes\n",
+            "highlights:\n  youtube:\n    api_key: '   '\n",
+            "highlights:\n  youtube:\n    api_key: false\n",
+        ] {
+            assert!(
+                parse(text).is_err(),
+                "invalid YouTube configuration should fail: {text}"
             );
         }
     }

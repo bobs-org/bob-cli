@@ -130,6 +130,7 @@ mod sources;
 pub(crate) mod spotify;
 mod stamp;
 mod sync;
+pub(crate) mod youtube;
 // Shared prose-table records and improved-grid pass for pandoc PDF renders.
 #[allow(dead_code)]
 pub(crate) mod table_layout;
@@ -225,9 +226,7 @@ pub(crate) const MANAGED_BODY_END: &str = "<!-- highlights:end -->";
 // read-only rows on these without exposing task-line or projection types.
 pub(crate) use arxiv::ArxivPaper;
 pub(crate) use cli::{bob_dir_arg, ref_dir_arg, xlib_dir_arg};
-pub(crate) use clip_url::{
-    dedupe_key_for, humanize_stem, percent_decode, validate_and_clean,
-};
+pub(crate) use clip_url::{humanize_stem, percent_decode, validate_and_clean};
 pub(crate) use continuation::group_page_label;
 pub(crate) use frontmatter::split_frontmatter;
 pub(crate) use marker::{
@@ -300,6 +299,9 @@ const COMMON_USER_FIELDS: &[&str] = &[
     FIELD_AGENT_URL,
     "author",
     "published",
+    "duration_seconds",
+    "video_format",
+    "shared_at_seconds",
     "summary",
     FIELD_CAPTURED,
     FIELD_RETURN_LINKS,

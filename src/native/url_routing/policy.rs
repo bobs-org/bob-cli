@@ -5,7 +5,9 @@
 
 use crate::native::{
     config::{self, ConfigError},
-    highlights_ref::{audible::AudibleLink, spotify::SpotifyLink},
+    highlights_ref::{
+        audible::AudibleLink, spotify::SpotifyLink, youtube::YouTubeLink,
+    },
 };
 
 use super::UrlIntent;
@@ -21,8 +23,6 @@ pub(crate) enum RoutingEntry {
 pub(crate) const DEFAULT_EXCLUDE_HOSTS: &[&str] = &[
     "google.com",
     "googleplex.com",
-    "youtube.com",
-    "youtu.be",
     "github.com",
     "x.com",
     "twitter.com",
@@ -81,9 +81,9 @@ impl UrlRoutingPolicy {
     /// Whether `intent` is admitted for `entry`: the entry toggle is
     /// on, the host matches no exclusion (each entry matches the host
     /// and every subdomain), a Spotify link names an episode or is a
-    /// short link, and an Audible link names a book (shows, music, and
-    /// other Spotify paths, non-book Audible paths, and Amazon product
-    /// pages stay ordinary items, exactly like excluded hosts).
+    /// short link, and an Audible link names a book. Non-episode Spotify
+    /// links, non-book Audible links, Amazon product pages, and unsupported
+    /// YouTube links stay ordinary items, as do explicitly excluded hosts.
     pub(crate) fn admits(
         &self,
         intent: &UrlIntent,
@@ -106,7 +106,15 @@ impl UrlRoutingPolicy {
         {
             return false;
         }
+        if crate::native::highlights_ref::youtube::is_youtube_host(
+            &intent.source_host,
+        ) && YouTubeLink::parse(&intent.original)
+            .is_some_and(|link| link.video().is_none())
+        {
+            return false;
+        }
         !self.is_excluded(&intent.host)
+            && !self.is_excluded(&intent.source_host)
     }
 
     fn is_excluded(&self, host: &str) -> bool {
@@ -153,8 +161,10 @@ mod tests {
             cleaned: format!("https://{host}/a"),
             dedupe_key: format!("https://{host}/a"),
             host: host.to_string(),
+            source_host: host.to_string(),
             display: format!("{host}/a"),
             route_hint: super::super::intent::RouteHint::Article,
+            warning: None,
         }
     }
 
@@ -175,9 +185,9 @@ mod tests {
     #[test]
     fn subdomain_matching() {
         let policy = UrlRoutingPolicy::default();
-        assert!(policy.is_excluded("youtube.com"));
-        assert!(policy.is_excluded("m.youtube.com"));
-        assert!(policy.is_excluded("www.youtube.com"));
+        assert!(!policy.is_excluded("youtube.com"));
+        assert!(!policy.is_excluded("m.youtube.com"));
+        assert!(!policy.is_excluded("www.youtube.com"));
         assert!(!policy.is_excluded("notyoutube.com"));
         assert!(!policy.is_excluded("example.com"));
     }
@@ -206,6 +216,39 @@ mod tests {
             assert!(!policy.admits(&intent, RoutingEntry::Capture), "{raw}");
             assert!(!policy.admits(&intent, RoutingEntry::Gkeep), "{raw}");
         }
+    }
+
+    #[test]
+    fn youtube_admits_single_videos_and_honors_original_host_exclusions() {
+        let policy = UrlRoutingPolicy::default();
+        for raw in [
+            "https://youtube.com/watch?v=CikQoscoTsQ",
+            "https://youtu.be/CikQoscoTsQ",
+            "https://youtube.com/shorts/CikQoscoTsQ",
+        ] {
+            let intent = super::super::classify_token(raw).expect("classify");
+            assert_eq!(
+                intent.route_hint,
+                super::super::intent::RouteHint::Video
+            );
+            assert!(policy.admits(&intent, RoutingEntry::Capture), "{raw}");
+            assert!(policy.admits(&intent, RoutingEntry::Gkeep), "{raw}");
+        }
+        for raw in [
+            "https://youtube.com/@creator",
+            "https://youtube.com/clip/xyz",
+            "https://youtube.com/playlist?list=PLx",
+            "https://music.youtube.com/watch?v=CikQoscoTsQ",
+        ] {
+            let intent = super::super::classify_token(raw).expect("classify");
+            assert!(!policy.admits(&intent, RoutingEntry::Capture), "{raw}");
+        }
+        let mut explicit = UrlRoutingPolicy::default();
+        explicit.exclude_hosts = vec!["youtu.be".to_string()];
+        let intent =
+            super::super::classify_token("https://youtu.be/CikQoscoTsQ")
+                .expect("classify");
+        assert!(!explicit.admits(&intent, RoutingEntry::Capture));
     }
 
     #[test]
@@ -248,9 +291,11 @@ mod tests {
             gkeep: true,
             exclude_hosts: Vec::new(),
         };
-        assert!(
-            policy.admits(&intent_for("youtube.com"), RoutingEntry::Capture)
-        );
+        let video = super::super::classify_token(
+            "https://youtube.com/watch?v=CikQoscoTsQ",
+        )
+        .expect("video URL classifies");
+        assert!(policy.admits(&video, RoutingEntry::Capture));
     }
 
     #[test]

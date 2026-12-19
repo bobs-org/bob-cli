@@ -48,7 +48,8 @@ pub(crate) use coverage::{parse_zorg_records, record_is_mirrored, ZorgRecord};
 pub(crate) use frontmatter::ParsedFrontmatter;
 pub(crate) use identity::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
-    parse_audible_query, stored_identity, url_query_keys, QueryKind,
+    parse_audible_query, parse_youtube_query, stored_identity, url_query_keys,
+    QueryKind,
 };
 pub(crate) use list::{
     fill_git_dates, filter_list, parse_since_cutoff, row_date, select,

@@ -10,7 +10,7 @@ use std::cmp::{Ordering, Reverse};
 
 use super::identity::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
-    parse_audible_query, url_query_keys, QueryKind,
+    parse_audible_query, parse_youtube_query, url_query_keys, QueryKind,
 };
 use super::row::RefRow;
 use super::status::reading_state_rank;
@@ -74,6 +74,13 @@ pub(crate) fn resolve_query(
                 parse_audible_query(trimmed).expect("classified audible");
             exact_hits(rows, MatchKind::Identity, |row| {
                 row.identity.keys.iter().any(|key| keys.contains(key))
+            })
+        }
+        QueryKind::Youtube => {
+            let id = parse_youtube_query(trimmed).expect("classified youtube");
+            let key = crate::native::highlights_ref::youtube::youtube_key(&id);
+            exact_hits(rows, MatchKind::Identity, |row| {
+                row.identity.keys.iter().any(|stored| stored == &key)
             })
         }
         QueryKind::Path => resolve_path(rows, bob_dir, trimmed),

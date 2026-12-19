@@ -10,8 +10,8 @@ use serde::Serialize;
 
 use super::{
     classify_query, doi_keys, normalize_doi_query, parse_arxiv_query,
-    parse_audible_query, path_matches, resolve_query, stored_identity,
-    url_query_keys, MatchKind, QueryKind, RefIndex, RefRow,
+    parse_audible_query, parse_youtube_query, path_matches, resolve_query,
+    stored_identity, url_query_keys, MatchKind, QueryKind, RefIndex, RefRow,
 };
 use crate::native::highlights_ref::IntakeRecord;
 
@@ -187,6 +187,11 @@ fn query_keys(query: &str, kind: QueryKind) -> Vec<String> {
             .map(|doi| doi_keys(&doi))
             .unwrap_or_default(),
         QueryKind::Audible => parse_audible_query(query).unwrap_or_default(),
+        QueryKind::Youtube => parse_youtube_query(query)
+            .map(|id| {
+                vec![crate::native::highlights_ref::youtube::youtube_key(&id)]
+            })
+            .unwrap_or_default(),
         QueryKind::Path | QueryKind::Name | QueryKind::Title => Vec::new(),
     }
 }
@@ -197,6 +202,7 @@ fn query_kind_name(kind: QueryKind) -> &'static str {
         QueryKind::Arxiv => "arxiv",
         QueryKind::Doi => "doi",
         QueryKind::Audible => "audible",
+        QueryKind::Youtube => "youtube",
         QueryKind::Path => "path",
         QueryKind::Name => "name",
         QueryKind::Title => "title",

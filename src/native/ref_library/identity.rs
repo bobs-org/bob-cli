@@ -11,7 +11,7 @@ use regex::Regex;
 use std::sync::OnceLock;
 
 use crate::native::highlights_ref::{
-    audible, percent_decode, spotify, validate_and_clean, ArxivPaper,
+    audible, percent_decode, spotify, validate_and_clean, youtube, ArxivPaper,
 };
 
 /// Stored identity for one row's `source_url` + `url` values.
@@ -37,6 +37,14 @@ pub(crate) fn stored_identity(urls: &[String]) -> StoredIdentity {
         match validate_and_clean(value) {
             Ok(cleaned) => {
                 push_unique(&mut identity.keys, cleaned.dedupe_key.clone());
+                if let Some(video) = youtube::YouTubeLink::parse(value)
+                    .and_then(|link| link.video().cloned())
+                {
+                    push_unique(
+                        &mut identity.keys,
+                        youtube::youtube_key(&video.id),
+                    );
+                }
                 if let Some((code, asin)) =
                     audible::book_identity(&cleaned.dedupe_key)
                 {
@@ -104,6 +112,7 @@ pub(crate) enum QueryKind {
     Arxiv,
     Doi,
     Audible,
+    Youtube,
     Path,
     Name,
     Title,
@@ -127,6 +136,9 @@ pub(crate) fn classify_query(raw: &str) -> QueryKind {
     }
     if parse_audible_query(query).is_some() {
         return QueryKind::Audible;
+    }
+    if youtube::parse_youtube_query(query).is_some() {
+        return QueryKind::Youtube;
     }
     if query.contains('/')
         || query.to_lowercase().ends_with(".md")
@@ -158,6 +170,11 @@ pub(crate) fn url_query_keys(raw: &str) -> Vec<String> {
             {
                 keys.push(audible::audible_key(&code, &asin));
             }
+            if let Some(video) = youtube::YouTubeLink::parse(raw)
+                .and_then(|link| link.video().cloned())
+            {
+                keys.push(youtube::youtube_key(&video.id));
+            }
             if let Some(paper) = ArxivPaper::parse(raw) {
                 keys.push(format!("arxiv:{}", paper.id));
             }
@@ -175,6 +192,11 @@ pub(crate) fn url_query_keys(raw: &str) -> Vec<String> {
 /// `audible:<ASIN>`.
 pub(crate) fn parse_audible_query(query: &str) -> Option<Vec<String>> {
     audible::parse_audible_query(query)
+}
+
+/// The case-preserved video ID for a `youtube:<ID>` lookup.
+pub(crate) fn parse_youtube_query(query: &str) -> Option<String> {
+    youtube::parse_youtube_query(query)
 }
 
 /// The canonical `https://open.spotify.com/<kind>/<id>` for a

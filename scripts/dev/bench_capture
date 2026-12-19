@@ -143,7 +143,11 @@ LANES = (
         strip_commit_caches=True,
     ),
 )
-LANE_BY_NAME = {lane.name: lane for lane in LANES}
+VIDEO_LANE = CaptureLane("dry-run-video", "dry-run", "video")
+ARTICLE_LANE = CaptureLane("dry-run-article", "dry-run", "article")
+LANE_BY_NAME = {
+    lane.name: lane for lane in (*LANES, ARTICLE_LANE, VIDEO_LANE)
+}
 COMMAND_TIMEOUT_SECONDS = 180
 PLAIN_DRAFT = "buy milk"
 REWRITE_DRAFT = "."
@@ -170,6 +174,8 @@ class DiscoveredDrafts:
     plain: str
     typed: str
     routed: str
+    video: str
+    article: str
     start: str
     link: str
     rewrite: str
@@ -579,6 +585,10 @@ def lane_needs(lane: CaptureLane) -> Tuple[str, ...]:
         return ("type_name",)
     if lane.draft_attr == "routed":
         return ("route",)
+    if lane.draft_attr == "video":
+        return ("route",)
+    if lane.draft_attr == "article":
+        return ("route",)
     if lane.draft_attr == "start":
         return ("pomodoro_name",)
     if lane.draft_attr == "link":
@@ -714,6 +724,16 @@ def discover_drafts(
 
     typed = f"#{type_name} {PLAIN_DRAFT}" if type_name else PLAIN_DRAFT
     routed = f"@{route} new task" if route else PLAIN_DRAFT
+    video = (
+        f"https://youtu.be/CikQoscoTsQ?t=83s %l @{route}"
+        if route
+        else PLAIN_DRAFT
+    )
+    article = (
+        f"https://example.com/capture-bench @{route}"
+        if route
+        else PLAIN_DRAFT
+    )
     start = f"={pomodoro_name}" if pomodoro_name else PLAIN_DRAFT
     if not link:
         link = f"@{route}+{block_id}" if route and block_id else PLAIN_DRAFT
@@ -721,6 +741,8 @@ def discover_drafts(
         plain=PLAIN_DRAFT,
         typed=typed,
         routed=routed,
+        video=video,
+        article=article,
         start=start,
         link=link,
         rewrite=REWRITE_DRAFT,
@@ -749,11 +771,13 @@ def selected_lanes(values: Optional[Sequence[str]]) -> Tuple[CaptureLane, ...]:
     }
     unknown = sorted(requested - LANE_BY_NAME.keys())
     if unknown:
-        choices = ", ".join(lane.name for lane in LANES)
+        choices = ", ".join(LANE_BY_NAME)
         raise BenchError(
             f"unknown --only lane(s): {', '.join(unknown)}; choose from {choices}"
         )
-    return tuple(lane for lane in LANES if lane.name in requested)
+    return tuple(
+        lane for lane in LANE_BY_NAME.values() if lane.name in requested
+    )
 
 
 def parse_positive_int(value: str) -> int:
@@ -786,6 +810,8 @@ def build_parser() -> argparse.ArgumentParser:
             "rewrite-record-comma, dry-run-plain, "
             "dry-run-routed, dry-run-typed, dry-run-start, dry-run-link, "
             "capture-related, capture-targets, parse-after-commit. "
+            "Optional URL lanes: dry-run-article (base-compatible) and "
+            "dry-run-video (requires YouTube support). "
             "Vault-specific ids are taken from capture-complete before timing. "
             "complete-slash uses `/` or `\\` depending on which still opens "
             "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
@@ -915,6 +941,8 @@ def result_object(
             "plain": drafts.plain,
             "typed": drafts.typed,
             "routed": drafts.routed,
+            "video": drafts.video,
+            "article": drafts.article,
             "start": drafts.start,
             "link": drafts.link,
             "rewrite": drafts.rewrite,

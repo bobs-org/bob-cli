@@ -272,6 +272,29 @@ fn find_medium_twins_are_one_identity() {
 }
 
 #[test]
+fn find_youtube_id_query_matches_any_video_url_spelling() {
+    let (_temp, vault) = fixture_vault("bob-cli-ref-find-youtube-id");
+    let id = "CikQoscoTsQ";
+    let videos = vault.join("ref/videos");
+    fs::create_dir_all(&videos).expect("create video refs");
+    fs::write(
+        videos.join("credits.md"),
+        format!(
+            "---\nref_type: videos\ntitle: Credits\nstatus: ready\nsource_url: https://youtu.be/{id}?t=83\nsource_pdf: lib/videos/credits.pdf\n---\n\n- [ ] ^ref\n"
+        ),
+    )
+    .expect("write video ref");
+
+    let query = format!("youtube:{id}");
+    let document = run_find_json(&vault, &[query.as_str()]);
+    let result = result_for(&document, &query);
+    assert_eq!(result["query_kind"], "youtube");
+    assert_eq!(result["verdict"], "in_library");
+    assert_eq!(result["matches"].as_array().unwrap().len(), 1);
+    assert_eq!(result["matches"][0]["ref"]["path"], "ref/videos/credits.md");
+}
+
+#[test]
 fn find_doi_and_arxiv_doi_queries() {
     let (_temp, vault) = fixture_vault("bob-cli-ref-find-doi");
     let document = run_find_json(

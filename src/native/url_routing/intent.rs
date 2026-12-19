@@ -7,8 +7,8 @@
 //! non-empty labels.
 
 use crate::native::highlights_ref::{
-    audible::AudibleLink, dedupe_key_for, spotify::SpotifyLink,
-    validate_and_clean, ArxivPaper,
+    audible::AudibleLink, spotify::SpotifyLink, validate_and_clean,
+    youtube::YouTubeLink, ArxivPaper,
 };
 
 /// How the URL would likely be clipped. Only a hint; the real route is
@@ -23,6 +23,8 @@ pub(crate) enum RouteHint {
     Podcast,
     /// An Audible book link.
     Audiobook,
+    /// A single YouTube video link.
+    Video,
 }
 
 impl RouteHint {
@@ -33,6 +35,7 @@ impl RouteHint {
             RouteHint::Article => "article",
             RouteHint::Podcast => "podcast",
             RouteHint::Audiobook => "audiobook",
+            RouteHint::Video => "video",
         }
     }
 }
@@ -48,10 +51,14 @@ pub(crate) struct UrlIntent {
     pub(crate) dedupe_key: String,
     /// Lowercase host without a leading `www.`.
     pub(crate) host: String,
+    /// Normalized host from the user's URL before canonicalization.
+    pub(crate) source_host: String,
     /// Scheme-stripped display form.
     pub(crate) display: String,
     /// Clip-route hint.
     pub(crate) route_hint: RouteHint,
+    /// A parser warning that should be shown while preserving the URL route.
+    pub(crate) warning: Option<String>,
 }
 
 /// Classify one token as URL intent. Returns `None` unless every
@@ -82,12 +89,19 @@ pub(crate) fn classify_token(token: &str) -> Option<UrlIntent> {
     if labels.len() < 2 || labels.iter().any(|label| label.is_empty()) {
         return None;
     }
-    let dedupe_key = match ArxivPaper::parse(&cleaned.cleaned) {
-        Some(paper) => paper.dedupe_key(),
-        None => dedupe_key_for(&parsed),
+    let is_arxiv = ArxivPaper::parse(&cleaned.cleaned).is_some();
+    let dedupe_key = cleaned.dedupe_key.clone();
+    let youtube = if crate::native::highlights_ref::youtube::is_youtube_host(
+        &cleaned.source_host,
+    ) {
+        YouTubeLink::parse(&original)
+    } else {
+        None
     };
-    let route_hint = if ArxivPaper::parse(&cleaned.cleaned).is_some() {
+    let route_hint = if is_arxiv {
         RouteHint::Arxiv
+    } else if youtube.as_ref().is_some_and(|link| link.video().is_some()) {
+        RouteHint::Video
     } else if SpotifyLink::parse(&cleaned.cleaned)
         .is_some_and(|link| link.is_routable())
     {
@@ -101,13 +115,19 @@ pub(crate) fn classify_token(token: &str) -> Option<UrlIntent> {
     } else {
         RouteHint::Article
     };
+    let warning = youtube
+        .as_ref()
+        .and_then(YouTubeLink::video)
+        .and_then(|video| video.warning.clone());
     Some(UrlIntent {
         original,
         display: display_url(&cleaned.cleaned),
         dedupe_key,
         host: cleaned.host,
+        source_host: cleaned.source_host,
         cleaned: cleaned.cleaned,
         route_hint,
+        warning,
     })
 }
 
@@ -363,6 +383,47 @@ mod tests {
             .expect("port URL classifies");
         assert_eq!(intent.display, "example.com:8443/a");
         assert_eq!(intent.dedupe_key, "https://example.com:8443/a");
+    }
+
+    #[test]
+    fn youtube_video_intents_canonicalize_and_keep_offset_warnings() {
+        let video =
+            classify_token("https://youtu.be/CikQoscoTsQ?si=share&t=83s")
+                .expect("video URL classifies");
+        assert_eq!(video.route_hint, RouteHint::Video);
+        assert_eq!(video.route_hint.as_str(), "video");
+        assert_eq!(
+            video.cleaned,
+            "https://www.youtube.com/watch?v=CikQoscoTsQ"
+        );
+        assert_eq!(video.dedupe_key, video.cleaned);
+        assert_eq!(video.host, "youtube.com");
+        assert_eq!(video.warning, None);
+
+        let malformed = classify_token(
+            "https://youtube.com/watch?v=CikQoscoTsQ&t=not-a-time",
+        )
+        .expect("video URL stays routable");
+        assert_eq!(malformed.route_hint, RouteHint::Video);
+        assert!(malformed.warning.is_some());
+
+        for raw in [
+            "https://youtube.com/clip/xyz",
+            "https://youtube.com/playlist?list=PLx",
+            "https://youtube.com/@creator",
+            "https://music.youtube.com/watch?v=CikQoscoTsQ",
+            "https://youtube-nocookie.com/watch?v=CikQoscoTsQ",
+        ] {
+            let intent = classify_token(raw).expect("YouTube URL classifies");
+            assert_eq!(intent.route_hint, RouteHint::Article, "{raw}");
+            assert!(
+                !super::super::policy::UrlRoutingPolicy::default().admits(
+                    &intent,
+                    super::super::policy::RoutingEntry::Capture
+                ),
+                "{raw}"
+            );
+        }
     }
 
     #[test]

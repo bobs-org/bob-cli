@@ -8,6 +8,8 @@
 //! A Spotify entity link records and dedupes as its canonical
 //! `https://open.spotify.com/<kind>/<id>` (see `spotify.rs`), and an
 //! Audible book link as `https://www.<host>/pd/<ASIN>` (see `audible.rs`).
+//! A YouTube single-video link records as `https://www.youtube.com/watch?v=<ID>`
+//! with any shared moment kept separately (see `youtube.rs`).
 
 use std::borrow::Cow;
 
@@ -42,6 +44,8 @@ pub(crate) struct WebUrl {
     pub(crate) dedupe_key: String,
     /// The lowercase host without a leading `www.`, for stem fallbacks.
     pub(crate) host: String,
+    /// The input host, normalized for routing exclusions.
+    pub(crate) source_host: String,
 }
 
 /// Validate `raw` as a public `http(s)` URL and return its cleaned forms.
@@ -63,6 +67,7 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
     let host = url.host_str().ok_or_else(|| {
         CommandError::new(format!("URL has no host: {raw:?}"))
     })?;
+    let source_host = normalize_host(host);
     reject_private_host(host)?;
     // Every spelling of one Spotify entity (intl/embed prefixes, the
     // play host, share tokens, `?t=`) records and dedupes as
@@ -72,6 +77,7 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
             dedupe_key: canonical.clone(),
             cleaned: canonical,
             host: "open.spotify.com".to_string(),
+            source_host,
         });
     }
     // Every spelling of one Audible book (www./m./bare hosts, slug or
@@ -87,6 +93,19 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
             dedupe_key: canonical.clone(),
             cleaned: canonical,
             host,
+            source_host,
+        });
+    }
+    // Every supported YouTube spelling shares one canonical URL identity;
+    // a shared timestamp remains separate derived metadata.
+    if super::youtube::is_youtube_host(host)
+        && let Some(canonical) = super::youtube::canonical_entity_url(raw)
+    {
+        return Ok(WebUrl {
+            dedupe_key: canonical.clone(),
+            cleaned: canonical,
+            host: "youtube.com".to_string(),
+            source_host,
         });
     }
     let mut cleaned = url.clone();
@@ -98,6 +117,7 @@ pub(crate) fn validate_and_clean(raw: &str) -> Result<WebUrl> {
         cleaned,
         dedupe_key,
         host: normalize_host(host),
+        source_host,
     })
 }
 
@@ -119,6 +139,12 @@ pub(crate) fn dedupe_key_for(url: &url::Url) -> String {
         return canonical;
     }
     if let Some(canonical) = super::audible::canonical_entity_url(url.as_str())
+    {
+        return canonical;
+    }
+    if url.host_str().is_some_and(super::youtube::is_youtube_host)
+        && let Some(canonical) =
+            super::youtube::canonical_entity_url(url.as_str())
     {
         return canonical;
     }
@@ -1128,6 +1154,27 @@ mod tests {
         ))
         .expect("lookalike");
         assert!(lookalike.cleaned.contains("si=x"));
+    }
+
+    #[test]
+    fn youtube_spellings_share_one_canonical_identity() {
+        let id = "CikQoscoTsQ";
+        let canonical = format!("https://www.youtube.com/watch?v={id}");
+        for spelling in [
+            format!("https://youtube.com/watch?v={id}&list=PLx&index=2&si=x"),
+            format!("https://www.youtube.com/watch?v={id}&feature=share"),
+            format!("https://m.youtube.com/watch?v={id}&t=83"),
+            format!("https://youtu.be/{id}?t=1m23s"),
+            format!("https://youtube.com/shorts/{id}?pp=x"),
+            format!("https://youtube-nocookie.com/embed/{id}"),
+        ] {
+            let cleaned = validate_and_clean(&spelling).expect("YouTube link");
+            assert_eq!(cleaned.cleaned, canonical, "{spelling}");
+            assert_eq!(cleaned.dedupe_key, canonical, "{spelling}");
+            assert_eq!(cleaned.host, "youtube.com", "{spelling}");
+            let parsed = url::Url::parse(&spelling).expect("parse URL");
+            assert_eq!(dedupe_key_for(&parsed), canonical, "{spelling}");
+        }
     }
 
     #[test]
