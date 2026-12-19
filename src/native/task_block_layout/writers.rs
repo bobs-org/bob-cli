@@ -501,6 +501,7 @@ fn req_to_note(
                         TaskChildKind::Requirement { .. } => {
                             "requirement"
                         }
+                        TaskChildKind::SaseBlock => "SASE block",
                         _ => "managed line",
                     };
                     return Err(WriteRefusal::new(

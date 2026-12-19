@@ -30,6 +30,7 @@ role. The vector strings are `role` / `kind`:
 | `subtask` | `- [ ] … #task` | native checkbox (unchanged) | lane styling |
 | `req` | `- [ ] text` (task or req child) | diamond family (unchanged) | owner hue |
 | `drawer` | `- **Notes**` | tray, dashed when empty (unchanged) | owner hue, muted |
+| `sase-block` | ` ```sase … ``` ` (direct recipe fence) | paired angle brackets `< >` | sase-block |
 | `note` | `- prose`, `- [[#^id\|stub]]`, `1. item` | **native dot (or number); the only dot** | native, untinted |
 | `checklist` | a checkbox under a note or inside a drawer | native checkbox | native |
 | `link`/`depends-on` | `⛓️ **DEPENDS ON:** …` | chain link | link-authored |
@@ -77,6 +78,11 @@ Classification rules:
   `note`.
 - A child of a managed link line or of a wire is classified as if it sat
   under a note.
+- A direct `sase` fence opener is a `sase-block` row at depth 1 with the
+  owner's state; its body and closer lines get no row. Bullet and bare
+  openers are equivalent, including empty and invalid candidates. Deeper
+  examples (under a req, note, drawer, or log), quoted fences, other
+  languages, and extra info words stay inert with their original parent.
 - `__Title__`, ALL-CAPS prose, bold bullets deeper than a direct child, and
   malformed managed rows (for example `- 🗓️ SCHEDULE LOG` with no bold) are
   `note`.
@@ -95,7 +101,7 @@ vectors, and a mark before any writer emits it.
 
 ## Zones and note homes
 
-Direct children sit in six writer zones. Zone order is a writer rule plus
+Direct children sit in seven writer zones. Zone order is a writer rule plus
 `bob task tidy`, never a validity rule; authored order inside a zone
 survives. The layout contract in [task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)
 is authoritative. Summarized:
@@ -103,12 +109,14 @@ is authoritative. Summarized:
 1. **Cancel Log.** First wherever a Cancel Log exists.
 2. **Managed links.** DEPENDS ON, BLOCKS, MOVED, LINKS, LINKED FROM, legacy
    Sub-projects.
-3. **Requirements.** Each req moves with its whole subtree.
-4. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
+3. **SASE block.** The single direct `sase` recipe fence, if any, with its
+   exact fence extent.
+4. **Requirements.** Each req moves with its whole subtree.
+5. **Authored.** Loose notes, nested `#task` subtasks, and direct Gmail
    wires, in authored order.
-5. **Drawers.** Notes first on every task, then the other drawers in
+6. **Drawers.** Notes first on every task, then the other drawers in
    authored order.
-6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+7. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
 Notes have one home per task shape ([task requirements §3](task-requirements.md#3-task-block-layout-and-the-notes-drawer)):
@@ -145,7 +153,7 @@ headers still get their glyph.
 
 **Hierarchy = actionability.** Loudness follows this order, asserted through
 computed ink contrast: note dot ≈ req diamond > drawer tray > link-authored
-> log-header > link-generated > link-frozen > log-entry. Log-entry now covers
+> sase-block > log-header > link-generated > link-frozen > log-entry. Log-entry now covers
 the row text as well as its tick; links, inline code, and emoji keep their own
 color. New glyphs use
 `--text-muted` or `--text-faint` plus an opacity tier, defined once as CSS
@@ -163,6 +171,9 @@ suppressed at rest once the slot glyph shows it:
 - Raw managed link lines (no chip widget, for example legacy
   Sub-projects or chips toggled off): hide the leading emoji, as on log
   headers. A chip widget always wins the line, so the two never stack.
+- SASE block openers: hide the fence run and `sase` info text at rest,
+  showing `< >` in the slot. Fence body and closer lines carry no row and
+  keep their fenced-code rendering.
 
 Emoji show again on the caret line, in source mode, with the toggle off,
 and with the plugin unloaded.
@@ -188,9 +199,9 @@ the row text already names the row, so screen readers hear it once. Wrapped
 text hangs under the text column, not under the glyph.
 
 **One marker owner per row.** Req marks keep reqs and drawer marks keep
-drawers. Anatomy marks own only `link`, `wire`, `log-header`, and
-`log-entry` rows, and never paint `note`, `checklist`, `subtask`, `req`, or
-`drawer` rows.
+drawers. Anatomy marks own only `link`, `wire`, `sase-block`, `log-header`,
+and `log-entry` rows, and never paint `note`, `checklist`, `subtask`,
+`req`, or `drawer` rows.
 
 **Toggle.** `Toggle task anatomy marks` (body class
 `bob-task-anatomy-marks`, data key `taskAnatomyMarks`, default on, synced
@@ -206,6 +217,7 @@ the shipped SVG `d` values (a circle is a `<circle>` element).
 | Mark | Path |
 | --- | --- |
 | Log-entry tick | `M8 4.6v6.8` |
+| SASE code brackets `< >` | `M10 3.5 5.5 8l4.5 4.5 M6 3.5l4.5 4.5L6 12.5` |
 | LINKS ↗ | `M4 12 12 4 M6.2 4H12v5.8` |
 | LINKED FROM ↙ | `M12 4 4 12 M4 6.2V12h5.8` |
 | DEPENDS ON chain | `M6.5 9.5 9.5 6.5 M5.2 7.2 3.4 9a2.8 2.8 0 0 0 4 4l1.8-1.8 M10.8 8.8 12.6 7a2.8 2.8 0 0 0-4-4L6.8 4.8` |
@@ -237,6 +249,7 @@ computed ink contrast against the pane, in light and dark themes:
 | Tier | Rows | Ink | Opacity |
 | --- | --- | --- | --- |
 | link-authored | DEPENDS ON, LINKS, wire | `--text-muted` | `1` |
+| sase-block | SASE recipe fence | `--text-muted` | `0.95` |
 | log-header | every log header | `--text-muted` | `0.9` |
 | link-generated | BLOCKS, LINKED FROM | `--text-muted` | `0.76` |
 | link-frozen | MOVED, legacy Sub-projects | `--text-faint` | `0.9` |
@@ -265,7 +278,7 @@ The edges of that guarantee:
 
 ## Vectors
 
-`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA24`) is the
+`tests/fixtures/task_anatomy/vectors.json` (`TA1`–`TA30`) is the
 authoritative role-model contract. bob-cli owns the file; plugins copy it
 byte for byte. A Rust test runs every case. Cases cover the screenshot
 task, every role in the table above, nested `#task` boundaries, fences,

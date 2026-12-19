@@ -113,6 +113,12 @@ pub(crate) fn fence_marker(line: &str) -> Option<MarkdownFence> {
     Prefix::parse(line).opener(line)
 }
 
+/// Byte offset where a fence opener's info string starts: the end of the
+/// backtick/tilde run that [`fence_marker`] recognized on the same line.
+pub(crate) fn opener_info_start(line: &str, marker: &MarkdownFence) -> usize {
+    Prefix::parse(line).body_start + marker.length
+}
+
 pub(crate) fn closes_fence(line: &str, open: MarkdownFence) -> bool {
     let (start, column) = indentation(line, usize::MAX);
     // Never parse a list prefix here. A marker after a bullet is literal.

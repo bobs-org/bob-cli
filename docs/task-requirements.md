@@ -138,13 +138,18 @@ The zones, in order:
 1. **Cancel Log.** It stays first wherever a Cancel Log exists. This is the
    existing contract.
 2. **Managed links.** DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
-3. **Reqs.** Each req moves with its whole subtree.
-4. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
+3. **SASE block.** The single direct `sase` recipe fence, if any. The child
+   owns its exact fence extent (bounded end), not the generic
+   through-next-sibling extent, so guards and writers copy byte-preserving
+   ranges. It never counts as authored prose, a note home, or scoopable
+   content.
+4. **Reqs.** Each req moves with its whole subtree.
+5. **Authored.** Loose notes and nested `#task` subtasks, in authored order.
    A direct Gmail wire is managed and pinned in its existing direct-child slot.
-5. **Drawers.** `NOTES` comes first on every task (writers create
+6. **Drawers.** `NOTES` comes first on every task (writers create
    `- **Notes**`; an existing bold Notes header is reused as-is), then the
    other drawers in authored order.
-6. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
+7. **Logs.** SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative
    order.
 
 **Zone rules:**
@@ -157,6 +162,14 @@ The zones, in order:
   it as a managed line, and task merge keeps it with the source task so the
   Gmail watch remains attached. A child checkbox under the wire is a checklist,
   not a requirement. Other link-only bullets remain notes.
+- A direct `sase` fence is one recipe child: the opener line carries the
+  whole bounded extent, body and closer lines carry no rows, and the block
+  never counts as authored prose. First-req scoops never file it into
+  `NOTES`, tidy keeps it in the SASE zone with separators preserved, task
+  split refuses it as a managed line and leaves the recipe on the original
+  task, and task merge never copies it onto an unrelated task. A `sase`
+  fence under a req, note, drawer, or log stays inert with its original
+  parent, as do quoted fences, other languages, and extra info words.
 - Under a req, children keep authored order. Reqs and notes interleave
   freely there, and a req never gets its own `NOTES` drawer.
 - Order is a writer rule plus `bob task tidy`, which runs on request and from
@@ -217,7 +230,8 @@ trailing blank lines.
 | -------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `cancel-log`   | The task's first child, directly after the task line.                                                                              |
 | `managed-link` | After the last Cancel Log or managed-link subtree; else before the first child. Finer ordering inside the zone is the link writers'. |
-| `req`          | After the last req's subtree; else the managed-link slot.                                                                          |
+| `sase-block`   | After the last SASE block; else the managed-link slot.                                                                             |
+| `req`          | After the last req's subtree; else the SASE-block slot (after the SASE block, else managed links).                                 |
 | `authored`     | After the last leading child through the authored zone; if there is no such child, before the first child, or at the block end when empty. Stops before the first drawer or trailing log. |
 | `drawer`       | Before the first Schedule, Work, Rotten, or Reopen Log; else the end of the block.                                                 |
 | `notes-drawer` | Before the first drawer; else the `drawer` slot.                                                                                   |

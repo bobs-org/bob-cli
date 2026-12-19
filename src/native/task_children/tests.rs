@@ -196,23 +196,47 @@ fn physical_fences_hide_rows_and_never_parent_a_later_sibling() {
             "- [ ] #task Next #agent ^next\r\n"
         );
         let children = classify_direct_children(&source, owner, &settings);
-        assert!(matches!(
-            &children[..],
-            [
-                ClassifiedTaskChild {
-                    kind: TaskChildKind::Requirement { .. },
-                    ..
-                },
-                ClassifiedTaskChild {
-                    kind: TaskChildKind::Drawer { .. },
-                    ..
-                },
-                ClassifiedTaskChild {
-                    kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
-                    ..
-                },
-            ]
-        ));
+        if language == "sase" {
+            assert!(matches!(
+                &children[..],
+                [
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::SaseBlock,
+                        ..
+                    },
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::Requirement { .. },
+                        ..
+                    },
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::Drawer { .. },
+                        ..
+                    },
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
+                        ..
+                    },
+                ]
+            ));
+        } else {
+            assert!(matches!(
+                &children[..],
+                [
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::Requirement { .. },
+                        ..
+                    },
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::Drawer { .. },
+                        ..
+                    },
+                    ClassifiedTaskChild {
+                        kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
+                        ..
+                    },
+                ]
+            ));
+        }
         let drawers = capture_drawers::drawers(&source, owner);
         assert_eq!(drawers.len(), 1);
         assert_eq!(drawers[0].entry_count, 1);
@@ -226,14 +250,27 @@ fn physical_fences_hide_rows_and_never_parent_a_later_sibling() {
             &settings.global_filter,
             &settings.gmail_folder,
         );
-        assert_eq!(
-            rows.iter().map(|r| (r.role, r.depth)).collect::<Vec<_>>(),
-            [
-                (AnatomyRole::Req, 1),
-                (AnatomyRole::Drawer, 1),
-                (AnatomyRole::Note, 2),
-                (AnatomyRole::Link, 1)
-            ]
-        );
+        if language == "sase" {
+            assert_eq!(
+                rows.iter().map(|r| (r.role, r.depth)).collect::<Vec<_>>(),
+                [
+                    (AnatomyRole::SaseBlock, 1),
+                    (AnatomyRole::Req, 1),
+                    (AnatomyRole::Drawer, 1),
+                    (AnatomyRole::Note, 2),
+                    (AnatomyRole::Link, 1)
+                ]
+            );
+        } else {
+            assert_eq!(
+                rows.iter().map(|r| (r.role, r.depth)).collect::<Vec<_>>(),
+                [
+                    (AnatomyRole::Req, 1),
+                    (AnatomyRole::Drawer, 1),
+                    (AnatomyRole::Note, 2),
+                    (AnatomyRole::Link, 1)
+                ]
+            );
+        }
     }
 }

@@ -336,6 +336,7 @@ fn zones_name_every_task_child_kind() {
         ("\t- ❌ **CANCEL LOG**", Zone::CancelLog),
         ("\t- ⛓️ **DEPENDS ON:** [[#^a]]", Zone::ManagedLinks),
         ("\t- 🧱 **MOVED:** [[#^d]] → [[#^t]]", Zone::ManagedLinks),
+        ("\t- ```sase", Zone::SaseBlock),
         ("\t- [ ] a requirement", Zone::Reqs),
         ("\t- [-] dropped requirement", Zone::Reqs),
         ("\t- a plain note", Zone::Authored),
@@ -355,6 +356,8 @@ fn zones_name_every_task_child_kind() {
         assert_eq!(zone_of(&kind), zone, "{line}");
     }
     assert!(Zone::CancelLog < Zone::ManagedLinks);
+    assert!(Zone::ManagedLinks < Zone::SaseBlock);
+    assert!(Zone::SaseBlock < Zone::Reqs);
     assert!(Zone::Drawers < Zone::Logs);
 }
 

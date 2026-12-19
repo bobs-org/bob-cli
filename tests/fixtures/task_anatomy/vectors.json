@@ -23,19 +23,123 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
-          {"line": 7, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "schedule", "origin": null, "depth": 1},
-          {"line": 8, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
-          {"line": 9, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
-          {"line": 10, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "rotten", "origin": null, "depth": 1},
-          {"line": 11, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
-          {"line": 12, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
-          {"line": 13, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2},
-          {"line": 14, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "rotten", "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "linked-from",
+            "origin": "generated",
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "schedule",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "schedule",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 9,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "schedule",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 10,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "rotten",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 11,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "rotten",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 12,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "rotten",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 13,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "rotten",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 14,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "rotten",
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -51,10 +155,42 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -70,10 +206,42 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -90,11 +258,51 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "subtask", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 3, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 3, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "subtask",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 3,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 3,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -111,11 +319,51 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "cancel", "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "cancel", "origin": null, "depth": 3},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "cancel", "origin": null, "depth": 4},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 3
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 4
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -130,9 +378,33 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "reopen", "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "reopen", "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "reopen",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "reopen",
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -148,10 +420,42 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "schedule", "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "schedule", "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "schedule",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "schedule",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -165,8 +469,24 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -187,14 +507,78 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "depends-on", "origin": "authored", "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "link", "kind": "blocks", "origin": "generated", "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "link", "kind": "moved", "origin": "frozen", "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "link", "kind": "links", "origin": "authored", "depth": 1},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1},
-          {"line": 7, "owner": 1, "owner_state": "open", "role": "link", "kind": "subprojects", "origin": "legacy", "depth": 1},
-          {"line": 9, "owner": 8, "owner_state": "open", "role": "link", "kind": "links", "origin": "authored", "depth": 1},
-          {"line": 10, "owner": 8, "owner_state": "open", "role": "link", "kind": "linked-from", "origin": "generated", "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "depends-on",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "blocks",
+            "origin": "generated",
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "moved",
+            "origin": "frozen",
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "links",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "linked-from",
+            "origin": "generated",
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "subprojects",
+            "origin": "legacy",
+            "depth": 1
+          },
+          {
+            "line": 9,
+            "owner": 8,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "links",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 10,
+            "owner": 8,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "linked-from",
+            "origin": "generated",
+            "depth": 1
+          }
         ]
       }
     },
@@ -210,10 +594,42 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "wire",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -230,11 +646,51 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "checklist",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "checklist",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -249,9 +705,33 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -269,8 +749,24 @@
       ],
       "expect": {
         "rows": [
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 7, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -287,7 +783,15 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -301,8 +805,24 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -317,9 +837,33 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 3}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 3
+          }
         ]
       }
     },
@@ -333,8 +877,24 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "done", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "done", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "done",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "done",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -349,9 +909,33 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "cancelled", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "cancelled", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "cancelled", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "cancelled",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "cancelled",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "cancelled",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -366,8 +950,24 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -383,10 +983,42 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "drawer", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -403,11 +1035,51 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "link", "kind": "depends-on", "origin": "authored", "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "checklist", "kind": null, "origin": null, "depth": 2},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "depends-on",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "checklist",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "wire",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -422,9 +1094,33 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "req", "kind": null, "origin": null, "depth": 2},
-          {"line": 4, "owner": 1, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
         ]
       }
     },
@@ -442,7 +1138,15 @@
       ],
       "expect": {
         "rows": [
-          {"line": 7, "owner": 6, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1}
+          {
+            "line": 7,
+            "owner": 6,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     },
@@ -459,11 +1163,353 @@
       ],
       "expect": {
         "rows": [
-          {"line": 2, "owner": 1, "owner_state": "open", "role": "wire", "kind": null, "origin": null, "depth": 1},
-          {"line": 3, "owner": 1, "owner_state": "open", "role": "subtask", "kind": null, "origin": null, "depth": 1},
-          {"line": 4, "owner": 3, "owner_state": "open", "role": "note", "kind": null, "origin": null, "depth": 1},
-          {"line": 5, "owner": 1, "owner_state": "open", "role": "log-header", "kind": "work", "origin": null, "depth": 1},
-          {"line": 6, "owner": 1, "owner_state": "open", "role": "log-entry", "kind": "work", "origin": null, "depth": 2}
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "wire",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "subtask",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 4,
+            "owner": 3,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "work",
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA25",
+      "title": "bare sase block between managed links and reqs",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] First requirement",
+        "\t- **Notes**",
+        "\t\t- filed"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "depends-on",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA26",
+      "title": "bullet sase opener matches the bare form",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ```sase",
+        "\t  hello",
+        "\t  ```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA27",
+      "title": "duplicate sase blocks each get a row",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\ta",
+        "\t```",
+        "\t```sase",
+        "\tb",
+        "\t```"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA28",
+      "title": "unclosed sase block quarantines decoy task and req",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\t- [ ] #task Trap #agent ^trap",
+        "\t- [ ] Decoy req",
+        "- [ ] #task Next ^next"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA29",
+      "title": "depth-two sase under a req stays inert",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement",
+        "\t\t```sase",
+        "\t\tinner",
+        "\t\t```",
+        "\t- **Notes**",
+        "\t\t- A note"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 6,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 7,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          }
+        ]
+      }
+    },
+    {
+      "id": "TA30",
+      "title": "sase block among every neighboring zone",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-11-01* — scope cut",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] First requirement",
+        "\t- loose note",
+        "\t- **Notes**",
+        "\t\t- filed",
+        "\t- 🛠️ **WORK LOG**"
+      ],
+      "expect": {
+        "rows": [
+          {
+            "line": 2,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 3,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-entry",
+            "kind": "cancel",
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 4,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "link",
+            "kind": "depends-on",
+            "origin": "authored",
+            "depth": 1
+          },
+          {
+            "line": 5,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "sase-block",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 8,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "req",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 9,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 10,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "drawer",
+            "kind": null,
+            "origin": null,
+            "depth": 1
+          },
+          {
+            "line": 11,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "note",
+            "kind": null,
+            "origin": null,
+            "depth": 2
+          },
+          {
+            "line": 12,
+            "owner": 1,
+            "owner_state": "open",
+            "role": "log-header",
+            "kind": "work",
+            "origin": null,
+            "depth": 1
+          }
         ]
       }
     }

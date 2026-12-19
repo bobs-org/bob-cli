@@ -63,7 +63,7 @@ change edits the contract and this fixture together.
 
 # Layout and writer vectors
 
-`layout.json` (`RL1`–`RL75`) and `writes.json` (`RW1`–`RW99`) pin the task
+`layout.json` (`RL1`–`RL80`) and `writes.json` (`RW1`–`RW99`) pin the task
 block layout module (`src/native/task_block_layout.rs`, contract
 `docs/task-requirements.md` §3). bob-cli owns both files; each plugin copies
 them byte for byte after updating bob-cli first. A behavior change edits the
@@ -81,6 +81,10 @@ ordering and authored placement on zero-req tasks. `RL74` keeps a nested
 note subtree ahead of a drawer without consuming the blank line before it;
 `RL75` pins tidy's whole-subtree ordering while the Gmail wire stays in its
 original direct-child slot.
+`RL76`–`RL80` pin the SASE zone: the `sase-block` slot after the managed
+links, the first-req slot after the SASE block, the out-of-zone violation
+for a block after a req, tidy's move of the block ahead of the reqs, and
+the unchanged loose note home on a zero-req task with a block.
 `RW35`, `RW58`–`RW68`, and `RW94`–`RW99` pin the Ctrl+] drawer lift: any
 recognized drawer entry becomes a req, a drawer the gesture empties loses its
 header, and the lifted entry stops at the drawer boundary and at any nonblank
@@ -107,9 +111,10 @@ that would be a drawer or Gmail wire refuses as `not_a_note`.
 `slots[]`, `violations[]`, `tidy[]`, and `note_homes[]` each hold cases with
 `id`, `title`, `source_lines`, `task` (the task's line), and `expect`:
 
-- `slots[]` adds `kind` (`cancel-log`, `managed-link`, `req`, `authored`,
-  `drawer`, `notes-drawer`, `log`); `expect` is `{line, indent}`, the line to
-  insert before (one past the last line appends) and the indentation.
+- `slots[]` adds `kind` (`cancel-log`, `managed-link`, `sase-block`,
+  `req`, `authored`, `drawer`, `notes-drawer`, `log`); `expect` is
+  `{line, indent}`, the line to insert before (one past the last line
+  appends) and the indentation.
 - `violations[]`: `expect` lists `{line, kind}` with `kind` one of
   `out-of-zone`, `notes-not-first`, `note-outside-notes`, in document order.
 - `tidy[]`: `expect` is `null` when the block is canonical (and for a task

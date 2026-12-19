@@ -32,6 +32,10 @@ pub(crate) enum ManagedLogKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TaskChildKind {
     Authored,
+    /// One direct SASE recipe fence opener. Body and closer lines belong to
+    /// the fence and never appear as separate children; the opener carries
+    /// the whole bounded extent through the layout module.
+    SaseBlock,
     /// Gmail's direct link-only child wire. It is managed for transfer and
     /// scoop purposes, while its authored slot remains pinned by task tidy.
     Wire,
@@ -139,6 +143,10 @@ pub(crate) fn classify_task_child_with_filter_and_gmail_folder(
         return TaskChildKind::Wire;
     }
 
+    if is_sase_block_opener_text(line) {
+        return TaskChildKind::SaseBlock;
+    }
+
     if let Some(open) = nested_task_open {
         if carries_task_filter(line, global_filter) {
             return TaskChildKind::NestedTask { open };
@@ -191,6 +199,44 @@ pub(crate) fn is_gmail_wire_bullet_in_folder(
     target
         .strip_prefix(gmail_folder)
         .is_some_and(|remainder| remainder.starts_with('/'))
+}
+
+/// True when `line` opens a `sase` fence: a bullet or bare opener whose
+/// info string is exactly `sase` (ASCII case-insensitive). Depth and
+/// ownership are decided by the caller through [`is_sase_block_line`]; this
+/// text check alone only keeps single-line classifiers (split candidates,
+/// req toggles) from mistaking a bullet opener for an authored note.
+pub(crate) fn is_sase_block_opener_text(line: &str) -> bool {
+    let Some(marker) = markdown::fence_marker(line) else {
+        return false;
+    };
+    let info = &line[markdown::opener_info_start(line, &marker)..];
+    info.trim().eq_ignore_ascii_case("sase")
+}
+
+/// True when `line_index` opens a direct `sase` child fence of `owner_line`:
+/// the fence owner is the task, it is a direct child, and its info string is
+/// exactly `sase`. Covers bullet and bare openers, empty blocks, and invalid
+/// (duplicate, unclosed, ambiguous-indent) candidates alike; deeper examples
+/// and other languages stay inert.
+pub(crate) fn is_sase_block_line(
+    index: &markdown::MarkdownIndex,
+    line_index: usize,
+    owner_line: usize,
+) -> bool {
+    if !index.fences.iter().any(|fence| {
+        fence.open_line == line_index
+            && fence.info.trim().eq_ignore_ascii_case("sase")
+    }) {
+        return false;
+    }
+    // The opener's list parent is the owning task for both scanned and
+    // range-only indexes: `MarkdownIndex::parse` never assigns task owners,
+    // so the owner fields stay empty there while the parent chain survives.
+    index
+        .lines
+        .get(line_index)
+        .is_some_and(|info| info.parent == Some(owner_line))
 }
 
 /// True when the checkbox body carries the task filter as a whole token.
@@ -256,6 +302,16 @@ pub(crate) fn classify_direct_children_with(
         .skip(parent.line_index + 1)
         .take_while(|(_, line)| line.end <= parent.block_end)
         .filter_map(|(line_index, line)| {
+            // A SASE fence opener comes before the normal fenced-line and
+            // list-item skips: bare openers have no list body and no opener
+            // is live, yet each direct candidate is one child. Body and
+            // closer lines never match: they sit inside the fence range.
+            if is_sase_block_line(index, line_index, parent.line_index) {
+                return Some(ClassifiedTaskChild {
+                    line_index,
+                    kind: TaskChildKind::SaseBlock,
+                });
+            }
             if !index.is_child_of(line_index, parent.line_index)
                 || list_item_body(line.text).is_none()
             {

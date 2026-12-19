@@ -1,18 +1,21 @@
 //! Task block layout: the one place that answers "where does a new child of
 //! kind K go?" (`docs/task-requirements.md` §3).
 //!
-//! A task's direct children sit in six zones, in order:
+//! A task's direct children sit in seven zones, in order:
 //!
 //! 1. **Cancel Log** — first wherever a Cancel Log exists.
 //! 2. **Managed links** — DEPENDS ON, BLOCKS, SUB-PROJECTS, LINKS, LINKED FROM.
-//! 3. **Reqs** — each req moves with its whole subtree.
-//! 4. **Authored** — loose notes and nested `#task` subtasks, authored order.
-//! 5. **Drawers** — `NOTES` first, then the others in authored order.
-//! 6. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
+//! 3. **SASE block** — the single direct `sase` recipe fence, if any.
+//! 4. **Reqs** — each req moves with its whole subtree.
+//! 5. **Authored** — loose notes and nested `#task` subtasks, authored order.
+//! 6. **Drawers** — `NOTES` first, then the others in authored order.
+//! 7. **Logs** — SCHEDULE, WORK, ROTTEN, REOPEN, in their existing relative order.
 //!
 //! Gmail's direct link-only wire is a managed child pinned to its authored
 //! slot. Tidy and first-req scoops leave it in place; merge keeps it with the
-//! source task so its watch remains intact.
+//! source task so its watch remains intact. The SASE block keeps its exact
+//! fence extent (not the generic through-next-sibling extent) and never
+//! counts as authored prose, a note home, or scoopable content.
 //!
 //! Order inside a zone is authored order and is never re-sorted. Order is a
 //! writer rule plus `bob task tidy`, which runs on request and from bob tick's
@@ -87,6 +90,7 @@ const DEFAULT_FILTER: &str = "#task";
 pub(crate) enum Zone {
     CancelLog,
     ManagedLinks,
+    SaseBlock,
     Reqs,
     Authored,
     Drawers,
@@ -101,6 +105,9 @@ pub(crate) enum ChildKind {
     /// A managed link line: the end of the managed-link zone (the per-kind
     /// writers keep their finer order inside the zone).
     ManagedLink,
+    /// The task's SASE recipe fence: after the last SASE block, else the
+    /// managed-link slot. Later writers set, replace, and clear this zone.
+    SaseBlock,
     /// A requirement: the end of the reqs zone.
     Req,
     /// A loose authored child (a note or a nested `#task`). It lands after
@@ -120,6 +127,7 @@ impl ChildKind {
         match self {
             Self::CancelLog => "cancel-log",
             Self::ManagedLink => "managed-link",
+            Self::SaseBlock => "sase-block",
             Self::Req => "req",
             Self::Authored => "authored",
             Self::Drawer => "drawer",
@@ -134,6 +142,7 @@ impl ChildKind {
         [
             Self::CancelLog,
             Self::ManagedLink,
+            Self::SaseBlock,
             Self::Req,
             Self::Authored,
             Self::Drawer,
@@ -234,13 +243,42 @@ impl TaskBlock {
         let children = classified
             .iter()
             .enumerate()
-            .map(|(index, child)| BlockChild {
-                line: child.line_index,
-                end: classified
-                    .get(index + 1)
-                    .map_or(last_line, |next| next.line_index - 1),
-                zone: zone_of(&child.kind),
-                kind: child.kind.clone(),
+            .map(|(position, child)| {
+                // A SASE child keeps its exact fence extent (bounded end),
+                // not the generic through-next-sibling extent: separators
+                // and unclassified text around it stay unowned so guards
+                // and writers copy byte-preserving ranges.
+                let end = if matches!(
+                    child.kind,
+                    TaskChildKind::SaseBlock
+                ) {
+                    index
+                        .fences
+                        .iter()
+                        .find(|fence| {
+                            fence.open_line == child.line_index
+                        })
+                        .map_or(
+                            classified.get(position + 1).map_or(
+                                last_line,
+                                |next| next.line_index - 1,
+                            ),
+                            |fence| {
+                                fence.end_line.saturating_sub(1).min(last_line)
+                            },
+                        )
+                } else {
+                    classified.get(position + 1).map_or(
+                        last_line,
+                        |next| next.line_index - 1,
+                    )
+                };
+                BlockChild {
+                    line: child.line_index,
+                    end,
+                    zone: zone_of(&child.kind),
+                    kind: child.kind.clone(),
+                }
             })
             .collect();
         Self {
@@ -270,6 +308,7 @@ pub(crate) fn zone_of(kind: &TaskChildKind) -> Zone {
     match kind {
         TaskChildKind::ManagedLog(ManagedLogKind::Cancel) => Zone::CancelLog,
         TaskChildKind::ManagedLink(_) => Zone::ManagedLinks,
+        TaskChildKind::SaseBlock => Zone::SaseBlock,
         TaskChildKind::Requirement { .. } => Zone::Reqs,
         TaskChildKind::Authored
         | TaskChildKind::Wire
@@ -345,13 +384,28 @@ fn slot_line(
     block: &TaskBlock,
     kind: ChildKind,
 ) -> usize {
-    let after = |child: &BlockChild| child.content_end(lines) + 1;
+    // A SASE child ends at its exact fence extent, so `after` uses the raw
+    // end (its closer is never blank) instead of trimming payload blanks
+    // that are significant recipe bytes.
+    let after = |child: &BlockChild| {
+        if matches!(child.kind, TaskChildKind::SaseBlock) {
+            child.end + 1
+        } else {
+            child.content_end(lines) + 1
+        }
+    };
     let managed_end = || {
         block
             .last_in(|zone| zone <= Zone::ManagedLinks)
             .map(after)
             .or_else(|| block.children.first().map(|child| child.line))
             .unwrap_or(block.last_line + 1)
+    };
+    let sase_end = || {
+        block
+            .last_in(|zone| zone == Zone::SaseBlock)
+            .map(after)
+            .unwrap_or_else(managed_end)
     };
     let tail = || {
         block
@@ -361,10 +415,11 @@ fn slot_line(
     match kind {
         ChildKind::CancelLog => block.task_line + 1,
         ChildKind::ManagedLink => managed_end(),
+        ChildKind::SaseBlock => sase_end(),
         ChildKind::Req => block
             .last_in(|zone| zone == Zone::Reqs)
             .map(after)
-            .unwrap_or_else(managed_end),
+            .unwrap_or_else(sase_end),
         ChildKind::Authored => {
             let last = block
                 .children
@@ -562,10 +617,11 @@ fn sort_key(child: &BlockChild) -> (u8, u8) {
     let rank = match child.zone {
         Zone::CancelLog => 0,
         Zone::ManagedLinks => 1,
-        Zone::Reqs => 2,
-        Zone::Authored => 3,
-        Zone::Drawers => 4,
-        Zone::Logs => 5,
+        Zone::SaseBlock => 2,
+        Zone::Reqs => 3,
+        Zone::Authored => 4,
+        Zone::Drawers => 5,
+        Zone::Logs => 6,
     };
     let sub = u8::from(child.zone == Zone::Drawers && !child.is_notes_drawer());
     (rank, sub)

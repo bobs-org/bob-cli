@@ -563,6 +563,47 @@
         "indent": "\t",
         "line": 4
       }
+    },
+    {
+      "id": "RL76",
+      "title": "sase block lands after the managed links",
+      "kind": "sase-block",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ❌ **CANCEL LOG**",
+        "\t\t- *2026-11-01* — earlier",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement",
+        "\t\t- a note on the req",
+        "\t- loose note",
+        "\t- **Notes**",
+        "\t\t- an entry",
+        "\t- 🛠️ **WORK LOG**",
+        "\t\t- *2026-11-02* — worked"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 5
+      }
+    },
+    {
+      "id": "RL77",
+      "title": "first req lands after the sase block, not the managed links",
+      "kind": "req",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "indent": "\t",
+        "line": 6
+      }
     }
   ],
   "violations": [
@@ -778,6 +819,24 @@
         {
           "kind": "notes-not-first",
           "line": 4
+        }
+      ]
+    },
+    {
+      "id": "RL78",
+      "title": "a sase block after a req is out of zone",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement",
+        "\t```sase",
+        "\trecipe",
+        "\t```"
+      ],
+      "task": 1,
+      "expect": [
+        {
+          "line": 3,
+          "kind": "out-of-zone"
         }
       ]
     }
@@ -1319,6 +1378,30 @@
         "notes_filed": 0,
         "notes_created": false
       }
+    },
+    {
+      "id": "RL79",
+      "title": "tidy moves the sase block ahead of the reqs",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement",
+        "\t```sase",
+        "\trecipe",
+        "\t```"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- [ ] First requirement"
+        ],
+        "moves": 1,
+        "notes_filed": 0,
+        "notes_created": false
+      }
     }
   ],
   "note_homes": [
@@ -1531,6 +1614,24 @@
       "expect": {
         "home": "loose",
         "line": 2,
+        "indent": "\t"
+      }
+    },
+    {
+      "id": "RL80",
+      "title": "sase block leaves the zero-req loose note home after it",
+      "source_lines": [
+        "- [ ] #task A ^a",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- **Future Work**",
+        "\t\t- later"
+      ],
+      "task": 1,
+      "expect": {
+        "home": "loose",
+        "line": 5,
         "indent": "\t"
       }
     }

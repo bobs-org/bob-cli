@@ -3039,7 +3039,8 @@ fn map_promoted_anatomy(
             Some(
                 AnatomyRole::Link
                 | AnatomyRole::LogHeader
-                | AnatomyRole::LogEntry,
+                | AnatomyRole::LogEntry
+                | AnatomyRole::SaseBlock,
             ) => {
                 owner.push_str(span);
             }

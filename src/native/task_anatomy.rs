@@ -15,8 +15,8 @@ use super::{
     capture::{line_spans, list_item_body, LineSpan},
     note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
     task_children::{
-        classify_task_child_with_filter_and_gmail_folder, ManagedLinkKind,
-        ManagedLogKind, TaskChildKind,
+        self, classify_task_child_with_filter_and_gmail_folder,
+        ManagedLinkKind, ManagedLogKind, TaskChildKind,
     },
     task_reqs, task_status_hooks,
 };
@@ -53,6 +53,7 @@ impl OwnerState {
 pub(crate) enum AnatomyRole {
     Subtask,
     Req,
+    SaseBlock,
     Drawer,
     Note,
     Checklist,
@@ -67,6 +68,7 @@ impl AnatomyRole {
         match self {
             Self::Subtask => "subtask",
             Self::Req => "req",
+            Self::SaseBlock => "sase-block",
             Self::Drawer => "drawer",
             Self::Note => "note",
             Self::Checklist => "checklist",
@@ -143,12 +145,34 @@ pub(crate) fn anatomy_for_note(
     let mut rows = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
         let info = &scan.markdown.lines[line_index];
-        if !info.live || list_item_body(line.text).is_none() {
-            continue;
-        }
         let Some((owner, depth)) = parent_owner(scan, line_index) else {
             continue;
         };
+        // A SASE fence opener comes before the fenced-line and list-item
+        // skips: bare openers have no list body and no opener is live, yet
+        // each direct candidate is one `sase-block` row at depth 1. Body
+        // and closer lines have no rows.
+        if depth == 1
+            && task_children::is_sase_block_line(
+                &scan.markdown,
+                line_index,
+                owner.line_index,
+            )
+        {
+            rows.push(AnatomyRow {
+                line_index,
+                owner_line: owner.line_index,
+                owner_state: OwnerState::of(owner),
+                role: AnatomyRole::SaseBlock,
+                kind: None,
+                origin: None,
+                depth,
+            });
+            continue;
+        }
+        if !info.live || list_item_body(line.text).is_none() {
+            continue;
+        }
         let role = classify_line(
             lines,
             scan,
@@ -270,6 +294,7 @@ fn row_from_direct_child(
             make(AnatomyRole::Subtask, None, None)
         }
         TaskChildKind::Requirement { .. } => make(AnatomyRole::Req, None, None),
+        TaskChildKind::SaseBlock => make(AnatomyRole::SaseBlock, None, None),
         TaskChildKind::Drawer { .. } => make(AnatomyRole::Drawer, None, None),
         TaskChildKind::Wire => make(AnatomyRole::Wire, None, None),
         TaskChildKind::ManagedLink(link) => make(

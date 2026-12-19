@@ -964,6 +964,7 @@ fn collect_candidates(
                         | TaskChildKind::ManagedLog(_)
                         | TaskChildKind::Wire
                         | TaskChildKind::NestedTask { .. }
+                        | TaskChildKind::SaseBlock
                 )
             {
                 continue;
@@ -1104,6 +1105,7 @@ fn select_candidates(
                     TaskChildKind::ManagedLink(_)
                         | TaskChildKind::ManagedLog(_)
                         | TaskChildKind::Wire
+                        | TaskChildKind::SaseBlock
                 ) || raw.trim_start().starts_with("- (**")
                 {
                     return Err(error("split_managed_line", "Managed line — Bob writes it; split a note or drawer entry instead"));

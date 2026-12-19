@@ -195,13 +195,28 @@ fn reorder(contents: &str, block: &TaskBlock) -> Option<(String, usize)> {
     let physical = physical_lines(contents);
     let ending = super::super::capture::document_line_ending(contents);
     let first_child = block.children.first()?.line;
+    // A SASE child owns its exact fence extent only; separators and
+    // unclassified text between it and the next sibling still belong to the
+    // block, so the reorder window covers them with the preceding child.
+    // Every other child already extends through the next sibling.
+    let cover_end = |position: usize| {
+        let child = &block.children[position];
+        if !matches!(child.kind, TaskChildKind::SaseBlock) {
+            return child.end;
+        }
+        block
+            .children
+            .get(position + 1)
+            .map_or(block.last_line, |next| next.line.saturating_sub(1))
+            .max(child.end)
+    };
     let mut out = String::with_capacity(contents.len());
     for line in &physical[..first_child] {
         out.push_str(line);
     }
     for &index in &order {
         let child = &block.children[index];
-        for line in &physical[child.line..=child.end] {
+        for line in &physical[child.line..=cover_end(index)] {
             out.push_str(&with_ending(line, ending));
         }
     }
