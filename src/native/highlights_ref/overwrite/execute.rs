@@ -913,6 +913,20 @@ fn staged_created_writes(
                 });
             }
         }
+        if let (Some(relative), Some(scratch)) = (
+            store.planned.video_rel.as_deref(),
+            store.scratch_video.as_deref(),
+        ) {
+            let created = plan.bundle_preimages.iter().any(|preimage| {
+                preimage.path == relative && preimage.sha256.is_none()
+            });
+            if created {
+                writes.push(recovery::PendingWrite {
+                    path: relative.to_string(),
+                    sha256: hash_file(scratch)?,
+                });
+            }
+        }
         if let Some(carry) = &store.carried {
             for file in &carry.files {
                 let relative =
@@ -1255,6 +1269,9 @@ fn validate_staged_files(
             if let Some(snapshot) = store.scratch_audible.as_deref() {
                 files.push(("audible.json", snapshot));
             }
+            if let Some(snapshot) = store.scratch_video.as_deref() {
+                files.push(("video.json", snapshot));
+            }
             if let Some(carry) = &store.carried {
                 files.extend(carry.files.iter().filter_map(|file| {
                     file.staged.as_deref().map(|path| ("carried file", path))
@@ -1404,6 +1421,7 @@ fn ensure_staged_store_is_preflighted(
     if planned.source_rel != store.planned.source_rel
         || planned.code_rel != store.planned.code_rel
         || planned.audible_rel != store.planned.audible_rel
+        || planned.video_rel != store.planned.video_rel
         || planned.carried_rel_paths != store.planned.carried_rel_paths
     {
         return Err(CommandError::new(
@@ -1425,12 +1443,19 @@ fn ensure_staged_store_is_preflighted(
             .any(|preimage| preimage.path == *path),
         None => store.scratch_audible.is_none(),
     };
+    let video_ok = match &store.planned.video_rel {
+        Some(path) => plan
+            .bundle_preimages
+            .iter()
+            .any(|preimage| preimage.path == *path),
+        None => store.scratch_video.is_none(),
+    };
     let carried_ok = store.planned.carried_rel_paths.iter().all(|path| {
         plan.bundle_preimages
             .iter()
             .any(|preimage| preimage.path == path.to_string_lossy())
     });
-    if source_ok && code_ok && audible_ok && carried_ok {
+    if source_ok && code_ok && audible_ok && video_ok && carried_ok {
         Ok(())
     } else {
         Err(CommandError::new(
@@ -1534,6 +1559,9 @@ fn apply_and_verify(
         all_paths.insert(PathBuf::from(&store.planned.source_rel));
         all_paths.insert(PathBuf::from(&store.planned.code_rel));
         if let Some(path) = &store.planned.audible_rel {
+            all_paths.insert(PathBuf::from(path));
+        }
+        if let Some(path) = &store.planned.video_rel {
             all_paths.insert(PathBuf::from(path));
         }
         all_paths.extend(store.planned.carried_rel_paths.iter().cloned());
@@ -2337,6 +2365,20 @@ fn install_staged_source_store(
             let snapshot_bytes = fs::read(scratch).map_err(|error| {
                 CommandError::new(format!(
                     "could not read staged audible.json: {error}"
+                ))
+            })?;
+            write_expected_bytes(config, plan, relative, &snapshot_bytes)?;
+        }
+    }
+    if let (Some(relative), Some(scratch)) = (
+        store.planned.video_rel.as_deref(),
+        store.scratch_video.as_deref(),
+    ) {
+        let destination = config.bob_dir.join(relative);
+        if !destination.exists() {
+            let snapshot_bytes = fs::read(scratch).map_err(|error| {
+                CommandError::new(format!(
+                    "could not read staged video.json: {error}"
                 ))
             })?;
             write_expected_bytes(config, plan, relative, &snapshot_bytes)?;
@@ -4306,6 +4348,7 @@ mod tests {
             catalog: &catalog,
             verified: None,
             audible_snapshot: None,
+            video_snapshot: None,
             files: None,
             source_repo: None,
         };

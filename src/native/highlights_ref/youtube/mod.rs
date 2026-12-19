@@ -1,8 +1,14 @@
-//! Pure YouTube single-video link grammar and identity helpers.
+//! YouTube single-video grammar plus the bot-gate-resilient metadata
+//! ladder ([`metadata`]), chapter extraction ([`chapters`]), and offline
+//! dossier builder ([`dossier`]).
 //!
 //! Parsing never performs network I/O. A routable video is canonicalized to
 //! `https://www.youtube.com/watch?v=<ID>`; share offsets remain separate so
 //! they can be recorded on the reference or rendered as a copyable moment.
+
+pub(crate) mod chapters;
+pub(crate) mod dossier;
+pub(crate) mod metadata;
 
 use url::Url;
 
@@ -515,6 +521,279 @@ pub(crate) fn format_timestamp(seconds: u32) -> String {
 #[allow(dead_code)]
 pub(crate) fn listen_ignored_hint() -> &'static str {
     "YouTube videos play on YouTube · %l ignored"
+}
+
+/// Short vs standard video, from the `/shorts/<ID>` probe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum VideoFormat {
+    Short,
+    Standard,
+}
+
+impl VideoFormat {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Short => "short",
+            Self::Standard => "standard",
+        }
+    }
+}
+
+/// One video chapter: where it starts and what it is called.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct YoutubeChapter {
+    pub(crate) start_secs: u32,
+    pub(crate) title: String,
+}
+
+/// Everything the ladder learned about one video.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct YoutubeMetadata {
+    pub(crate) video_id: String,
+    pub(crate) title: String,
+    pub(crate) original_title: String,
+    pub(crate) channel: Option<String>,
+    pub(crate) channel_url: Option<String>,
+    pub(crate) channel_handle: Option<String>,
+    pub(crate) published: Option<String>,
+    pub(crate) duration_seconds: Option<u32>,
+    pub(crate) video_format: VideoFormat,
+    pub(crate) shared_at_seconds: Option<u32>,
+    pub(crate) description: String,
+    pub(crate) chapters: Vec<YoutubeChapter>,
+    pub(crate) chapters_source: String,
+    pub(crate) thumbnail_url: Option<String>,
+    pub(crate) metadata_tier: String,
+}
+
+/// Parse an ISO-8601 duration (`PT#H#M#S`) into whole seconds.
+/// `None` for anything else.
+pub(crate) fn parse_iso8601_seconds(raw: &str) -> Option<u32> {
+    let rest = raw.strip_prefix("PT")?;
+    if rest.is_empty() {
+        return None;
+    }
+    let mut total: u64 = 0;
+    let mut cursor = rest;
+    let mut seen = false;
+    for designator in ['H', 'M', 'S'] {
+        if let Some(index) = cursor.find(designator) {
+            let (number, after) = cursor.split_at(index);
+            let value: u64 = number.parse().ok()?;
+            total =
+                total.checked_add(value.checked_mul(match designator {
+                    'H' => 3600,
+                    'M' => 60,
+                    _ => 1,
+                })?)?;
+            seen = true;
+            cursor = &after[1..];
+        }
+    }
+    if !seen || !cursor.is_empty() || total > u64::from(u32::MAX) {
+        None
+    } else {
+        Some(total as u32)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    //! A fake `curl` serving canned YouTube responses by exact URL. No
+    //! test touches the network.
+
+    use std::{
+        fs,
+        path::{Path, PathBuf},
+    };
+
+    use crate::native::env::TestEnvGuard;
+
+    /// One fake curl: oEmbed, shorts, watch, API, and poster surfaces
+    /// answer 404 until served.
+    pub(crate) struct FakeYoutube {
+        pub(crate) root: tempfile::TempDir,
+        _guard: TestEnvGuard,
+    }
+
+    impl FakeYoutube {
+        pub(crate) fn new() -> Self {
+            let root = tempfile::tempdir().expect("fake curl root");
+            let script = write_fake_curl(root.path());
+            let guard = TestEnvGuard::set(&[
+                ("FAKE_CURL_ROOT", Some(root.path().as_os_str())),
+                (
+                    super::super::fetch::ENV_CURL_OVERRIDE,
+                    Some(script.as_os_str()),
+                ),
+                (
+                    super::super::fetch::ENV_RESOLVE_OVERRIDE,
+                    Some(std::ffi::OsStr::new("*=203.0.113.1")),
+                ),
+            ]);
+            Self {
+                root,
+                _guard: guard,
+            }
+        }
+
+        fn serve(&self, surface: &str, status: u16, body: &[u8]) {
+            let root = self.root.path();
+            fs::write(
+                root.join(format!("{surface}.status")),
+                status.to_string(),
+            )
+            .expect("write fake status");
+            fs::write(root.join(format!("{surface}.type")), "text/html")
+                .expect("write fake type");
+            fs::write(root.join(format!("{surface}.body")), body)
+                .expect("write fake body");
+        }
+
+        /// Serve the oEmbed floor for one video ID (JSON body).
+        pub(crate) fn serve_oembed(
+            &self,
+            video_id: &str,
+            status: u16,
+            body: &str,
+        ) {
+            self.serve_url(
+                &super::metadata::oembed_url(video_id),
+                status,
+                body.as_bytes(),
+            );
+        }
+
+        /// Serve the `/shorts/<ID>` probe (HTML body).
+        pub(crate) fn serve_shorts(
+            &self,
+            video_id: &str,
+            status: u16,
+            body: &str,
+        ) {
+            self.serve_url(
+                &super::metadata::shorts_url(video_id),
+                status,
+                body.as_bytes(),
+            );
+        }
+
+        /// Serve the watch page (HTML body).
+        pub(crate) fn serve_watch(
+            &self,
+            video_id: &str,
+            status: u16,
+            body: &str,
+        ) {
+            self.serve_url(
+                &super::metadata::watch_url(video_id),
+                status,
+                body.as_bytes(),
+            );
+        }
+
+        /// Serve the Data API v3 response (JSON body).
+        pub(crate) fn serve_api(
+            &self,
+            video_id: &str,
+            status: u16,
+            body: &str,
+        ) {
+            self.serve_url(
+                &super::metadata::data_api_url(video_id, "key"),
+                status,
+                body.as_bytes(),
+            );
+        }
+
+        /// Serve a poster URL with raw bytes.
+        pub(crate) fn serve_poster(
+            &self,
+            url: &str,
+            status: u16,
+            content_type: &str,
+            body: &[u8],
+        ) {
+            let root = self.root.path();
+            let surface = url_surface(url);
+            fs::write(
+                root.join(format!("{surface}.status")),
+                status.to_string(),
+            )
+            .expect("write fake status");
+            fs::write(root.join(format!("{surface}.type")), content_type)
+                .expect("write fake type");
+            fs::write(root.join(format!("{surface}.body")), body)
+                .expect("write fake body");
+        }
+
+        fn serve_url(&self, url: &str, status: u16, body: &[u8]) {
+            let surface = url_surface(url);
+            let root = self.root.path();
+            fs::write(
+                root.join(format!("{surface}.status")),
+                status.to_string(),
+            )
+            .expect("write fake status");
+            fs::write(root.join(format!("{surface}.type")), "application/json")
+                .expect("write fake type");
+            fs::write(root.join(format!("{surface}.body")), body)
+                .expect("write fake body");
+        }
+
+        pub(crate) fn scratch(&self, name: &str) -> PathBuf {
+            let dir = self.root.path().join("scratch").join(name);
+            fs::create_dir_all(&dir).expect("create scratch");
+            dir
+        }
+    }
+
+    pub(crate) fn url_surface(url: &str) -> String {
+        let key: String = url
+            .bytes()
+            .map(|byte| {
+                if byte.is_ascii_alphanumeric() {
+                    byte as char
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("url-{key}")
+    }
+
+    fn write_fake_curl(dir: &Path) -> PathBuf {
+        let path = dir.join("fake-curl.sh");
+        let script = r#"#!/bin/sh
+ROOT="$FAKE_CURL_ROOT"
+dest=""
+url=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then dest="$arg"; fi
+  prev="$arg"
+  url="$arg"
+done
+key="url-$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_')"
+if [ -f "$ROOT/$key.status" ] || [ -f "$ROOT/$key.exit" ]; then
+  surface="$key"
+else
+  surface="missing"
+fi
+if [ -f "$ROOT/$surface.exit" ]; then
+  printf 'curl: fake failure\n' >&2
+  exit "$(cat "$ROOT/$surface.exit")"
+fi
+status=404
+type="text/html"
+if [ -f "$ROOT/$surface.status" ]; then status="$(cat "$ROOT/$surface.status")"; fi
+if [ -f "$ROOT/$surface.type" ]; then type="$(cat "$ROOT/$surface.type")"; fi
+if [ -f "$ROOT/$surface.body" ]; then cp "$ROOT/$surface.body" "$dest"; else : > "$dest"; fi
+printf '%s\n%s\n\n' "$status" "$type"
+"#;
+        crate::native::test_stub::write_executable_stub(&path, script);
+        path
+    }
 }
 
 #[cfg(test)]

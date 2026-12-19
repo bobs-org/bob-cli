@@ -1,0 +1,26 @@
+{
+  "kind": "youtube_video",
+  "title": "Goku vs Grim Reaper",
+  "source_url": "https://www.youtube.com/watch?v=CikQoscoTsQ",
+  "captured": "2026-12-19",
+  "published": "2026-12-17",
+  "language": "en",
+  "youtube_video": {
+    "video_id": "CikQoscoTsQ",
+    "channel": "DB Clips",
+    "channel_url": "https://www.youtube.com/@dbclips",
+    "channel_handle": "@dbclips",
+    "video_format": "short",
+    "duration_seconds": 45,
+    "shared_at_seconds": null,
+    "poster": "assets/thumb.jpg",
+    "access_url": "https://www.youtube.com/watch?v=CikQoscoTsQ",
+    "description_html": "<p>Goku powers up.</p>",
+    "chapters": [],
+    "chapters_source": "none",
+    "metadata_tier": "yt_initial_data",
+    "provenance": [
+      {"label": "Metadata", "source": "yt_initial_data"}
+    ]
+  }
+}

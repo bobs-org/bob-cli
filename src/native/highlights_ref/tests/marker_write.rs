@@ -175,6 +175,7 @@ fn write_birth_source(config: &Config, pdf: &Path) -> String {
             catalog: &catalog,
             verified: None,
             audible_snapshot: None,
+            video_snapshot: None,
             files: None,
             source_repo: None,
         },

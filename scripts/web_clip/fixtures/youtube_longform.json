@@ -1,0 +1,32 @@
+{
+  "kind": "youtube_video",
+  "title": "How Software Factories Ship",
+  "source_url": "https://www.youtube.com/watch?v=zASe_52Wtfw",
+  "captured": "2026-12-19",
+  "published": "2026-07-01",
+  "language": "en",
+  "youtube_video": {
+    "video_id": "zASe_52Wtfw",
+    "channel": "Engineering Talks",
+    "channel_url": "https://www.youtube.com/@engtalks",
+    "channel_handle": "@engtalks",
+    "video_format": "standard",
+    "duration_seconds": 8820,
+    "shared_at_seconds": 83,
+    "poster": "assets/thumb.jpg",
+    "access_url": "https://www.youtube.com/watch?v=zASe_52Wtfw",
+    "description_html": "<p>Intro at 00:00, deep dive at <a href=\"https://www.youtube.com/watch?v=zASe_52Wtfw&t=83s\">01:23</a>.</p><p>Subscribe to my channel for more.</p>",
+    "chapters": [
+      {"start_secs": 0, "title": "Intro"},
+      {"start_secs": 83, "title": "Software factories explained"},
+      {"start_secs": 526, "title": "Code review at scale"},
+      {"start_secs": 1235, "title": "Hiring"}
+    ],
+    "chapters_source": "description",
+    "metadata_tier": "yt_initial_data",
+    "provenance": [
+      {"label": "Metadata", "source": "yt_initial_data"},
+      {"label": "Chapters", "source": "description"}
+    ]
+  }
+}

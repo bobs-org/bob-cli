@@ -23,7 +23,8 @@ Ops:
   as fitted vector PDFs with per-diagram error isolation.
 - ``render``: print one Bob-built ``article.json`` offline (no network,
   no Defuddle, no fidelity verdict). ``podcast_episode`` payloads print as
-  episode dossiers; ``audiobook`` payloads print as Book Dossiers.
+  episode dossiers; ``audiobook`` payloads print as Book Dossiers;
+  ``youtube_video`` payloads print as Video Dossiers.
 
 Siblings loaded at runtime (same directory, on ``sys.path``):
 
@@ -2430,12 +2431,15 @@ def _render_request(request: dict) -> tuple[str, dict, str, str, dict]:
         sys.path.insert(0, WEB_CLIP_DIR)
     import web_clip_render
     if (web_clip_render.is_podcast_episode(article)
-            or web_clip_render.is_audiobook(article)):
+            or web_clip_render.is_audiobook(article)
+            or web_clip_render.is_youtube_video(article)):
         try:
             if web_clip_render.is_podcast_episode(article):
                 web_clip_render.validate_episode(article)
-            else:
+            elif web_clip_render.is_audiobook(article):
                 web_clip_render.validate_audiobook(article)
+            else:
+                web_clip_render.validate_youtube_video(article)
         except web_clip_render.PayloadError as exc:
             raise AdapterFail(
                 "invalid_request", f"article_json: {exc}") from exc
@@ -2445,7 +2449,8 @@ def _render_request(request: dict) -> tuple[str, dict, str, str, dict]:
 def op_render(request: dict) -> dict:
     """Print one Bob-built article.json offline (no network, no Defuddle).
 
-    Rust writes the payload (a ``podcast_episode`` or ``audiobook`` dossier,
+    Rust writes the payload (a ``podcast_episode``, ``audiobook``, or
+    ``youtube_video`` dossier,
     or an ordinary article) and its ``assets/``; this op only typesets and
     prints it, so there is no fidelity verdict.
     """
@@ -3136,6 +3141,20 @@ def _audiobook_fixture(fixtures_dir: str) -> dict:
         return json.load(handle)
 
 
+def _youtube_short_fixture(fixtures_dir: str) -> dict:
+    """The Short Poster payload used by the video dossier renderer."""
+    with open(os.path.join(fixtures_dir, "youtube_short.json"),
+              encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def _youtube_longform_fixture(fixtures_dir: str) -> dict:
+    """The Long-Form Video Dossier payload."""
+    with open(os.path.join(fixtures_dir, "youtube_longform.json"),
+              encoding="utf-8") as handle:
+        return json.load(handle)
+
+
 def _write_test_cover(path: str, size: int = 300) -> None:
     from PIL import Image
 
@@ -3705,6 +3724,163 @@ def _audiobook_render_failures(fixtures_dir: str) -> list[str]:
     return failures
 
 
+def _youtube_render_failures(fixtures_dir: str) -> list[str]:
+    """Pure YouTube dossier checks: no browser, no network."""
+    import copy
+    import tempfile
+
+    if WEB_CLIP_DIR not in sys.path:
+        sys.path.insert(0, WEB_CLIP_DIR)
+    import web_clip_render as render
+
+    failures: list[str] = []
+
+    def check(label: str, condition: bool) -> None:
+        if not condition:
+            failures.append(f"youtube: {label}")
+
+    def build(payload: dict, cover_size: int | None = 300
+              ) -> tuple[str, str, dict, list[str]]:
+        article = copy.deepcopy(payload)
+        render.validate_youtube_video(article)
+        warnings: list[str] = []
+        with tempfile.TemporaryDirectory(prefix="bob-youtube-") as root:
+            assets = os.path.join(root, "assets")
+            render_assets = os.path.join(root, "render", "assets")
+            os.makedirs(render_assets)
+            if cover_size is not None:
+                _write_test_cover(os.path.join(assets, "thumb.jpg"),
+                                  cover_size)
+            prepared, images = render.prepare_youtube_video(
+                article, sanitize_html, assets, render_assets, warnings)
+        return (render.assemble_youtube_video(prepared),
+                render.assemble_youtube_video_source(prepared),
+                images, warnings)
+
+    def body_of(page: str) -> str:
+        return page.split("<body", 1)[1]
+
+    short = _youtube_short_fixture(fixtures_dir)
+    longform = _youtube_longform_fixture(fixtures_dir)
+
+    short_page, short_source, short_images, short_warnings = build(short)
+    short_body = body_of(short_page)
+    check("short kicker names the channel",
+          "YOUTUBE SHORT · DB Clips" in short_body
+          and 'class="youtube-kicker"' in short_body)
+    check("short facts show duration and date",
+          "45 sec · December 17, 2026" in short_body)
+    check("short has a watch pill and canonical URL",
+          ">Watch on YouTube</span>" in short_body
+          and 'href="https://www.youtube.com/watch?v=CikQoscoTsQ"'
+          in short_body)
+    check("short poster is the only image",
+          short_body.count("<img") == 1
+          and 'src="assets/thumb.jpg"' in short_body)
+    check("short body has no chapters or description",
+          "Chapters" not in short_body
+          and "youtube-description" not in short_body)
+    check("short source carries the watch link",
+          "https://www.youtube.com/watch?v=CikQoscoTsQ" in short_source)
+
+    long_page, long_source, long_images, long_warnings = build(longform)
+    long_body = body_of(long_page)
+    check("longform kicker links the channel",
+          'href="https://www.youtube.com/@engtalks"' in long_body
+          and "YOUTUBE · Engineering Talks" in long_body)
+    check("longform facts name duration, date, and chapters",
+          "2 h 27 min" in long_body and "July 1, 2026" in long_body
+          and "4 chapters" in long_body)
+    check("longform has watch and shared-at pills",
+          ">Watch on YouTube</span>" in long_body
+          and "Shared at 1:23" in long_body
+          and ("watch?v=zASe_52Wtfw&amp;t=83s" in long_body
+               or "watch?v=zASe_52Wtfw&t=83s" in long_page))
+    check("longform chapter times deep-link",
+          long_body.count('class="youtube-chapter-time"') == 4
+          and "watch?v=zASe_52Wtfw" in long_body
+          and ">Chapters</h2>" in long_body)
+    check("longform source indexes every timestamp link",
+          long_source.count("watch?v=zASe_52Wtfw") >= 6
+          and "<h2>Chapters</h2>" in long_source
+          and "<h2>Description</h2>" in long_source)
+    check("longform hero keeps 16:9 cover behavior",
+          "aspect-ratio: 16 / 9" in long_page
+          and "object-fit: cover" in long_page)
+    check("posters normalize through the episode cover path",
+          short_images["kept"] == 1 and long_images["kept"] == 1
+          and short_warnings == [] and long_warnings == [])
+
+    unchanged = copy.deepcopy(longform)
+    snapshot = copy.deepcopy(unchanged)
+    render.validate_youtube_video(unchanged)
+    check("validate_youtube_video leaves its input unchanged",
+          unchanged == snapshot)
+
+    def rejects(label: str, mutate) -> None:
+        article = copy.deepcopy(longform)
+        mutate(article)
+        try:
+            render.validate_youtube_video(article)
+            check(f"payload rejects {label}", False)
+        except render.PayloadError:
+            pass
+
+    rejects("a missing title", lambda a: a.update(title="  "))
+    rejects("a non-http source URL",
+            lambda a: a.update(source_url="youtube:zASe_52Wtfw"))
+    rejects("a missing youtube_video object",
+            lambda a: a.pop("youtube_video"))
+    rejects("an invalid video id",
+            lambda a: a["youtube_video"].update(video_id="short"))
+    rejects("an unknown format",
+            lambda a: a["youtube_video"].update(video_format="live"))
+    rejects("a boolean duration",
+            lambda a: a["youtube_video"].update(duration_seconds=True))
+    rejects("a poster outside assets/",
+            lambda a: a["youtube_video"].update(poster="../thumb.jpg"))
+    rejects("a chapter without a title",
+            lambda a: a["youtube_video"]["chapters"][0].update(title=" "))
+    rejects("a negative chapter start",
+            lambda a: a["youtube_video"]["chapters"][0].update(
+                start_secs=-1))
+
+    with tempfile.TemporaryDirectory(prefix="bob-youtube-req-") as root:
+        good = os.path.join(root, "article.json")
+        with open(good, "w", encoding="utf-8") as handle:
+            json.dump(longform, handle)
+        bad_payload = copy.deepcopy(longform)
+        bad_payload["youtube_video"]["chapters"] = "chapters"
+        bad = os.path.join(root, "bad.json")
+        with open(bad, "w", encoding="utf-8") as handle:
+            json.dump(bad_payload, handle)
+        base = {"protocol": 1, "op": "render", "workdir": root,
+                "out_pdf": os.path.join(root, "out.pdf")}
+        try:
+            _render_request(dict(base, article_json=bad))
+            check("render request rejects a malformed video payload",
+                  False)
+        except AdapterFail as exc:
+            check("render request rejects malformed video as invalid_request",
+                  exc.kind == "invalid_request")
+        try:
+            accepted = _render_request(dict(base, article_json=good))
+            check("render request accepts the longform fixture",
+                  accepted[0] == good and accepted[3] == base["out_pdf"])
+        except AdapterFail as exc:
+            check(f"render request accepts the longform fixture ({exc})",
+                  False)
+        try:
+            render.render(good, os.path.join(root, "out.pdf"), None)
+            check("video render without a sanitizer fails", False)
+        except render.PayloadError:
+            check("video render without a sanitizer is not a payload "
+                  "error", False)
+        except render.RenderError:
+            pass
+    return failures
+
+
 def _episode_browser_failures(fixtures_dir: str) -> list[str]:
     """Print the fixture dossier through the real ``render`` op."""
     import tempfile
@@ -3758,6 +3934,115 @@ def _episode_browser_failures(fixtures_dir: str) -> list[str]:
         check("table report present",
               (response.get("tables") or {}).get("version") == 1)
         check("no warnings", response.get("warnings") == [])
+    return failures
+
+
+def _youtube_browser_failures(fixtures_dir: str) -> list[str]:
+    """Print both video fixtures through the real ``render`` op.
+
+    Where ``mutool`` is installed, also assert the Short Poster is one
+    page and the Long-Form Dossier embeds clickable ``?t=`` URI
+    annotations; otherwise those two checks skip.
+    """
+    import shutil
+    import subprocess
+    import tempfile
+
+    failures: list[str] = []
+
+    def check(label: str, condition: bool) -> None:
+        if not condition:
+            failures.append(f"youtube render op: {label}")
+
+    def render_fixture(name: str) -> tuple[str, dict]:
+        with open(os.path.join(fixtures_dir, name),
+                  encoding="utf-8") as handle:
+            payload = json.load(handle)
+        root = tempfile.mkdtemp(prefix="bob-youtube-op-")
+        article_dir = os.path.join(root, "article")
+        workdir = os.path.join(root, "work")
+        os.makedirs(article_dir)
+        article_json = os.path.join(article_dir, "article.json")
+        with open(article_json, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+        _write_test_cover(os.path.join(article_dir, "assets", "thumb.jpg"))
+        out_pdf = os.path.join(root, "video.pdf")
+        response = op_render({
+            "protocol": 1, "op": "render", "article_json": article_json,
+            "workdir": workdir, "out_pdf": out_pdf,
+            "tables": {"layout": "auto", "prose_words": 12}})
+        return out_pdf, response
+
+    def pdf_page_count(pdf: str) -> int | None:
+        if shutil.which("mutool") is None:
+            return None
+        try:
+            out = subprocess.run(["mutool", "show", pdf, "grep", "/Type"],
+                                 capture_output=True, text=True,
+                                 timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        import re
+        return len(re.findall(r"/Type\s*/Page[^s]", out))
+
+    def pdf_uris(pdf: str) -> list[str] | None:
+        if shutil.which("mutool") is None:
+            return None
+        try:
+            out = subprocess.run(["mutool", "show", pdf, "grep", "URI"],
+                                 capture_output=True, text=True,
+                                 timeout=60).stdout
+        except (OSError, subprocess.SubprocessError):
+            return None
+        import re
+        return sorted(set(re.findall(r"URI\s*\(([^)]+)\)", out)))
+
+    try:
+        short_pdf, short_response = render_fixture("youtube_short.json")
+    except AdapterFail as exc:
+        check(f"short renders ({exc.kind}: {exc.message})", False)
+        return failures
+    check("short ok response", short_response.get("ok") is True)
+    with open(short_pdf, "rb") as handle:
+        short_bytes = handle.read()
+    check("short pdf is a PDF with bookmarks",
+          short_bytes.startswith(b"%PDF") and b"/Outlines" in short_bytes)
+    check("short poster is the only image",
+          short_response.get("images") == {"total": 1, "kept": 1,
+                                           "skipped_small": 0,
+                                           "failed": 0})
+    check("short has no warnings", short_response.get("warnings") == [])
+    short_pages = pdf_page_count(short_pdf)
+    if short_pages is not None:
+        check("short poster is one page", short_pages == 1)
+
+    try:
+        long_pdf, long_response = render_fixture("youtube_longform.json")
+    except AdapterFail as exc:
+        check(f"longform renders ({exc.kind}: {exc.message})", False)
+        return failures
+    check("longform ok response", long_response.get("ok") is True)
+    with open(long_pdf, "rb") as handle:
+        long_bytes = handle.read()
+    check("longform pdf is a PDF with bookmarks",
+          long_bytes.startswith(b"%PDF") and b"/Outlines" in long_bytes)
+    long_source = ""
+    try:
+        with open(long_response.get("source_html") or "",
+                  encoding="utf-8") as handle:
+            long_source = handle.read()
+    except OSError:
+        pass
+    check("longform source view carries chapters and description",
+          "<h2>Chapters</h2>" in long_source
+          and "<h2>Description</h2>" in long_source)
+    check("longform has no warnings", long_response.get("warnings") == [])
+    long_uris = pdf_uris(long_pdf)
+    if long_uris is not None:
+        moments = [uri for uri in long_uris
+                   if "youtube.com/watch" in uri and "t=" in uri]
+        check("longform embeds clickable ?t= annotations",
+              len(moments) >= 4)
     return failures
 
 
@@ -4465,6 +4750,10 @@ def self_test() -> int:
     for failure in _audiobook_render_failures(fixtures_dir):
         check(failure, False)
 
+    # -- YouTube Video Dossier: payload, assembly, and source view ----------
+    for failure in _youtube_render_failures(fixtures_dir):
+        check(failure, False)
+
     # -- Redirect/websocket guards and positional img parsing ---------------
     _set_resolve_override({"public.example": ["8.8.8.8"],
                            "private.example": ["10.0.0.5"]})
@@ -4895,6 +5184,8 @@ def self_test() -> int:
             check(diagram_failure, False)
         for episode_failure in _episode_browser_failures(fixtures_dir):
             check(episode_failure, False)
+        for youtube_failure in _youtube_browser_failures(fixtures_dir):
+            check(youtube_failure, False)
 
         hook = _fixture_hook_factory(fixtures_dir)
 

@@ -1523,6 +1523,12 @@ fn append_ref_sources_row(
         "missing Audible snapshot",
         "missing Audible snapshots",
     );
+    push_issue_part(
+        &mut parts,
+        health.missing_video_snapshot.len(),
+        "missing video snapshot",
+        "missing video snapshots",
+    );
     push_issue_part(&mut parts, health.orphans.len(), "orphan", "orphans");
     if health.ignored_catalogs > 0 {
         parts.push(if health.ignored_catalogs == 1 {
@@ -1547,6 +1553,7 @@ fn append_ref_sources_row(
         .chain(health.digest_mismatch.iter())
         .chain(health.missing_catalog.iter())
         .chain(health.missing_audible_snapshot.iter())
+        .chain(health.missing_video_snapshot.iter())
         .chain(health.orphans.iter())
     {
         if examples.len() >= 3 {
@@ -1565,6 +1572,10 @@ fn append_ref_sources_row(
                 ..
             }
             | super::source_store::SourceStoreIssue::MissingAudibleSnapshot {
+                note,
+                ..
+            }
+            | super::source_store::SourceStoreIssue::MissingVideoSnapshot {
                 note,
                 ..
             } => note.clone(),

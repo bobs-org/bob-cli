@@ -2996,6 +2996,7 @@ fn overwrite_markdown(
         super::source_store::StoreCatalogExtras {
             files: catalog_files(&local_links_pass),
             source_repo: local_links_pass.source_repo.clone(),
+            video_snapshot: None,
         },
     )?;
     if let Some(planned) = &request.planned_source_store {
@@ -3345,6 +3346,7 @@ fn overwrite_vault_note(
             .map(|pass| super::source_store::StoreCatalogExtras {
                 files: catalog_files(pass),
                 source_repo: pass.source_repo.clone(),
+                video_snapshot: None,
             })
             .unwrap_or_default(),
     )?;
@@ -5294,6 +5296,7 @@ fn stage_overwrite_source_store(
         catalog,
         verified: None,
         audible_snapshot,
+        video_snapshot: extras.video_snapshot.as_deref(),
         files: extras.files,
         source_repo: extras.source_repo,
     };
@@ -5782,6 +5785,7 @@ fn create_markdown_plan(
         super::source_store::StoreCatalogExtras {
             files: catalog_files(&local_links_pass),
             source_repo: local_links_pass.source_repo.clone(),
+            video_snapshot: None,
         },
     );
     super::return_links::emit_outcome(&render_reports.return_links, &styler);
@@ -12041,6 +12045,7 @@ See [extra](extra.md) and [weekly](weekly.md) and [hidden](.hidden.md).
                 catalog: &reports.code_catalog,
                 verified: None,
                 audible_snapshot: None,
+                video_snapshot: None,
                 files: super::catalog_files(&pass),
                 source_repo: pass.source_repo.clone(),
             },

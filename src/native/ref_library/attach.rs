@@ -690,7 +690,7 @@ pub(crate) fn record_source_catalog(
         "markdown" | "plain_note" | "attached" => {
             code_catalog::MARKDOWN_PANDOC_READER
         }
-        "web_article" | "web_collection" | "audiobook" => {
+        "web_article" | "web_collection" | "audiobook" | "youtube_video" => {
             code_catalog::WEB_PANDOC_READER
         }
         "note_snapshot" => {
@@ -1386,6 +1386,7 @@ fn attach_verified(
                 total: verified.total,
             }),
             audible_snapshot: None,
+            video_snapshot: None,
             files: None,
             source_repo: None,
         },
@@ -1466,6 +1467,7 @@ fn classify_store_destination(
             | "web_article"
             | "web_collection"
             | "audiobook"
+            | "youtube_video"
     ) {
         return StoreDestination::Refuse(
             "destination is not a render-time store".to_string(),

@@ -7,8 +7,9 @@ supplied by the adapter's ``launcher``.
 
 ``render(article_json_path, out_pdf, launcher)`` returns
 ``{"pdf_bytes", "images", "warnings", "source_html", "code_anchors"}``.
-A Bob-built ``article.json`` whose ``kind`` is ``podcast_episode`` or
-``audiobook`` prints as a dossier instead of an article; those branches need
+A Bob-built ``article.json`` whose ``kind`` is ``podcast_episode``,
+``audiobook``, or ``youtube_video`` prints as a dossier instead of an
+article; those branches need
 the adapter's ``sanitize`` callable for publisher HTML. A podcast transcript,
 when present, starts a new page after the notes.
 
@@ -2038,6 +2039,450 @@ def assemble_audiobook_source(article: dict) -> str:
     return _source_document(title, "\n".join(parts), episode_language(article))
 
 
+YOUTUBE_VIDEO_KIND = "youtube_video"
+_YOUTUBE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+_YOUTUBE_POSTER_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_YOUTUBE_FORMATS = frozenset({"short", "standard"})
+
+
+def is_youtube_video(article: dict) -> bool:
+    """Whether ``article`` is a Bob-built YouTube video payload."""
+    return article.get("kind") == YOUTUBE_VIDEO_KIND
+
+
+def validate_youtube_video(article: dict) -> None:
+    """Check the ``youtube_video`` payload contract; raise ``PayloadError``.
+
+    This is a pure check: it never mutates ``article``.
+    """
+    if article.get("kind") != YOUTUBE_VIDEO_KIND:
+        raise PayloadError("kind must be youtube_video")
+    title = article.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise PayloadError("title must be a non-empty string")
+    source_url = article.get("source_url")
+    if (not isinstance(source_url, str)
+            or not source_url.startswith(("https://", "http://"))):
+        raise PayloadError("source_url must be an http(s) URL")
+    if not isinstance(article.get("captured"), str):
+        raise PayloadError("captured must be a YYYY-MM-DD string")
+    for key in ("published", "language"):
+        _optional_str(article, key, "")
+    video = article.get("youtube_video")
+    if not isinstance(video, dict):
+        raise PayloadError("youtube_video must be an object")
+    video_id = video.get("video_id")
+    if not isinstance(video_id, str) or not _YOUTUBE_ID_RE.fullmatch(video_id):
+        raise PayloadError(
+            "youtube_video.video_id must be an 11-character video ID")
+    for key in ("channel", "channel_url", "channel_handle",
+                "description_html", "chapters_source", "metadata_tier"):
+        _optional_str(video, key, "youtube_video.")
+    channel_url = video.get("channel_url")
+    if channel_url is not None and (
+            not isinstance(channel_url, str)
+            or not channel_url.startswith(("https://", "http://"))):
+        raise PayloadError(
+            "youtube_video.channel_url must be an http(s) URL or null")
+    video_format = video.get("video_format")
+    if video_format not in _YOUTUBE_FORMATS:
+        raise PayloadError(
+            "youtube_video.video_format must be short or standard")
+    for key in ("duration_seconds", "shared_at_seconds"):
+        value = video.get(key)
+        if value is not None and not _is_count(value):
+            raise PayloadError(
+                f"youtube_video.{key} must be a non-negative integer or null")
+    poster = video.get("poster")
+    if poster is not None and (
+            not isinstance(poster, str) or not poster.startswith("assets/")
+            or not _YOUTUBE_POSTER_NAME_RE.match(poster[len("assets/"):])):
+        raise PayloadError(
+            "youtube_video.poster must be an assets/<file> path or null")
+    access_url = video.get("access_url")
+    if access_url is not None and (
+            not isinstance(access_url, str)
+            or not access_url.startswith(("https://", "http://"))):
+        raise PayloadError(
+            "youtube_video.access_url must be an http(s) URL or null")
+    chapters = video.get("chapters", [])
+    if not isinstance(chapters, list):
+        raise PayloadError("youtube_video.chapters must be an array")
+    for index, chapter in enumerate(chapters):
+        where = f"youtube_video.chapters[{index}]"
+        if not isinstance(chapter, dict):
+            raise PayloadError(f"{where} must be an object")
+        if not _is_count(chapter.get("start_secs")):
+            raise PayloadError(
+                f"{where}.start_secs must be a non-negative integer")
+        chapter_title = chapter.get("title")
+        if not isinstance(chapter_title, str) or not chapter_title.strip():
+            raise PayloadError(f"{where}.title must be a non-empty string")
+    provenance = video.get("provenance", [])
+    if not isinstance(provenance, list):
+        raise PayloadError("youtube_video.provenance must be an array")
+    for index, entry in enumerate(provenance):
+        if (not isinstance(entry, dict)
+                or not isinstance(entry.get("label"), str)
+                or not isinstance(entry.get("source"), str)):
+            raise PayloadError(
+                f"youtube_video.provenance[{index}] needs string label and source")
+
+
+def _youtube_watch_url(article: dict) -> str:
+    video = article.get("youtube_video") or {}
+    return (video.get("access_url")
+            or article.get("source_url") or "")
+
+
+def youtube_time_url(watch_url: str, secs: int) -> str:
+    """Deep link that starts playback at ``secs``."""
+    base = watch_url.split("#", 1)[0]
+    separator = "&" if "?" in base else "?"
+    return f"{base}{separator}t={int(secs)}s"
+
+
+def format_video_duration(duration_seconds: int | None) -> str | None:
+    """``45 sec``, ``15 min``, or ``2 h 27 min``; ``None`` when unknown."""
+    if duration_seconds is None:
+        return None
+    total = max(0, int(duration_seconds))
+    if total < 60:
+        return f"{total} sec"
+    minutes = total // 60
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours} h {minutes} min" if minutes else f"{hours} h"
+    return f"{minutes} min"
+
+
+def _youtube_meta(article: dict) -> str:
+    video = article.get("youtube_video") or {}
+    bits = []
+    duration = format_video_duration(video.get("duration_seconds"))
+    if duration:
+        bits.append(duration)
+    published = format_long_date(article.get("published"))
+    if published:
+        bits.append(published)
+    chapter_count = len(video.get("chapters") or [])
+    if chapter_count:
+        bits.append(
+            f"{chapter_count} chapter{'s' if chapter_count != 1 else ''}")
+    return " · ".join(bits)
+
+
+def _youtube_kicker(article: dict) -> str:
+    video = article.get("youtube_video") or {}
+    channel = (video.get("channel") or "").strip()
+    if video.get("video_format") == "short":
+        head = "YOUTUBE SHORT"
+    else:
+        head = "YOUTUBE"
+    if channel:
+        return f"{head} · {channel}"
+    return head
+
+
+def _youtube_shared_at(article: dict) -> int | None:
+    video = article.get("youtube_video") or {}
+    shared = video.get("shared_at_seconds")
+    duration = video.get("duration_seconds")
+    if shared is None or shared <= 0:
+        return None
+    if duration is not None and shared >= duration:
+        return None
+    return shared
+
+
+def clean_youtube_html(markup: str, sanitize, base_url: str) -> str:
+    """Sanitize the segmented video description for the offline dossier."""
+    cleaned = sanitize(markup or "")
+    cleaned = _IMG_TAG_RE.sub("", cleaned)
+    cleaned = _EMPTY_ANCHOR_RE.sub("", cleaned)
+    cleaned = resolve_relative_hrefs(cleaned, base_url)
+    cleaned = namespace_ids(cleaned, "yt-")
+    return shift_headings(cleaned, target_level=3)
+
+
+def prepare_youtube_video(article: dict, sanitize, assets_dir: str,
+                          render_assets_dir: str,
+                          warnings: list[str]) -> tuple[dict, dict]:
+    """Sanitize the description and normalize the poster frame."""
+    video = dict(article.get("youtube_video") or {})
+    video["description_html"] = clean_youtube_html(
+        video.get("description_html") or "", sanitize,
+        article.get("source_url") or "")
+    manifest = {"total": 0, "kept": 0, "skipped_small": 0, "failed": 0}
+    video["poster"] = _prepare_episode_cover(
+        video.get("poster"), assets_dir, render_assets_dir, warnings,
+        manifest)
+    return dict(article, youtube_video=video), manifest
+
+
+def _youtube_chapter_list(chapters: list[dict], watch_url: str,
+                          duration_seconds: int | None) -> str:
+    rows = ['<ol class="youtube-chapters">']
+    for chapter in chapters:
+        start = int(chapter.get("start_secs") or 0)
+        title = html.escape(str(chapter.get("title") or "").strip())
+        href = html.escape(youtube_time_url(watch_url, start), quote=True)
+        stamp = html.escape(format_timestamp(start))
+        duration = ""
+        if duration_seconds:
+            duration = " · " + html.escape(
+                format_chapter_duration(None))
+        rows.append(
+            f'<li class="youtube-chapter">'
+            f'<a class="youtube-chapter-time" href="{href}">{stamp}</a>'
+            f'<span class="youtube-chapter-title">{title}</span>'
+            f'{duration}</li>')
+    rows.append("</ol>")
+    return "".join(rows)
+
+
+def assemble_youtube_video(article: dict) -> str:
+    """Build a quiet Video Dossier page from a prepared video payload."""
+    video = article.get("youtube_video") or {}
+    title = article.get("title") or "Untitled"
+    source_url = article.get("source_url") or ""
+    watch_url = _youtube_watch_url(article)
+    captured = format_long_date(article.get("captured"))
+    channel_url = (video.get("channel_url") or "").strip()
+    kicker = _youtube_kicker(article)
+
+    heading: list[str] = []
+    if channel_url:
+        heading.append(
+            f'<p class="youtube-kicker"><a href="'
+            f'{html.escape(channel_url, quote=True)}">'
+            f'{html.escape(kicker)}</a></p>')
+    else:
+        heading.append(
+            f'<p class="youtube-kicker">{html.escape(kicker)}</p>')
+    heading.append(
+        f'<h1 class="masthead-title youtube-title">{html.escape(title)}</h1>')
+    facts = _youtube_meta(article)
+    if facts:
+        heading.append(
+            f'<p class="youtube-meta">{html.escape(facts)}</p>')
+    pills: list[str] = []
+    if watch_url:
+        pills.append(
+            f'<a class="episode-pill youtube-pill" href="'
+            f'{html.escape(watch_url, quote=True)}">'
+            f'{_PLAY_ICON}<span>Watch on YouTube</span></a>')
+        shared = _youtube_shared_at(article)
+        if shared is not None:
+            href = html.escape(
+                youtube_time_url(watch_url, shared), quote=True)
+            pills.append(
+                f'<a class="episode-pill episode-pill-shared youtube-pill-shared" '
+                f'href="{href}">'
+                f"{_CLOCK_ICON}<span>Shared at "
+                f"{html.escape(format_timestamp(shared))}</span></a>")
+    if pills:
+        heading.append(f'<p class="episode-pills">{"".join(pills)}</p>')
+
+    poster = video.get("poster")
+    is_short = video.get("video_format") == "short"
+    if is_short:
+        card_class = ("youtube-card youtube-short-card"
+                      if poster else "youtube-card youtube-short-card youtube-card-bare")
+        card = [f'<div class="{card_class}">']
+        if poster:
+            card.append(
+                '<div class="youtube-poster youtube-poster-short">'
+                f'<img src="{html.escape(poster, quote=True)}" '
+                'alt="Video poster frame"></div>')
+        else:
+            card.append(
+                '<div class="youtube-play-plate" aria-hidden="true">'
+                '<span>&#9654;</span></div>')
+        card.append(f'<div class="youtube-heading">{"".join(heading)}</div>')
+        card.append("</div>")
+        provenance = [f'<span><a href="{html.escape(source_url, quote=True)}">'
+                      f"{html.escape(source_url)}</a></span>"]
+        if captured:
+            provenance.append(f"<span>Captured {html.escape(captured)}</span>")
+        masthead = ('<header class="masthead youtube-masthead">'
+                    + "".join(card)
+                    + '<p class="masthead-provenance">'
+                    + " · ".join(provenance) + "</p></header>")
+        canonical = (
+            '<p class="youtube-canonical">'
+            f'<a href="{html.escape(source_url, quote=True)}">'
+            f'{html.escape(source_url)}</a></p>')
+        body = (f'<section class="youtube-canonical-wrap">{canonical}'
+                "</section>")
+        footer_title = css_escape_string(short_footer_title(title))
+        lang = episode_language(article)
+        return f"""<!DOCTYPE html>
+<html lang="{html.escape(lang, quote=True)}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{html.escape(CSP)}">
+<title>{html.escape(title)}</title>
+<link rel="stylesheet" href="/template/reader.css">
+<style>
+@page {{
+  size: auto;
+  @bottom-left {{
+    content: "{footer_title}";
+  }}
+}}
+@page :first {{
+  @bottom-left {{
+    content: none;
+  }}
+}}
+.youtube-short-card {{
+  page-break-inside: avoid;
+  break-inside: avoid;
+}}
+</style>
+</head>
+<body class="youtube-video youtube-short">
+{masthead}
+<div class="article-body youtube-body">
+{body}
+</div>
+</body>
+</html>
+"""
+    card_class = "youtube-card" if poster else "youtube-card youtube-card-bare"
+    card = [f'<div class="{card_class}">']
+    if poster:
+        duration = format_video_duration(video.get("duration_seconds"))
+        badge = (f'<span class="youtube-duration-badge">'
+                 f'{html.escape(duration)}</span>'
+                 if duration else "")
+        card.append(
+            '<div class="youtube-hero">'
+            f'<img src="{html.escape(poster, quote=True)}" '
+            'alt="Video poster frame">'
+            f"{badge}</div>")
+    card.append(f'<div class="youtube-heading">{"".join(heading)}</div>')
+    card.append("</div>")
+    provenance = [f'<span><a href="{html.escape(source_url, quote=True)}">'
+                  f"{html.escape(source_url)}</a></span>"]
+    if captured:
+        provenance.append(f"<span>Captured {html.escape(captured)}</span>")
+    masthead = ('<header class="masthead youtube-masthead">'
+                + "".join(card)
+                + '<p class="masthead-provenance">'
+                + " · ".join(provenance) + "</p></header>")
+
+    body: list[str] = []
+    chapters = video.get("chapters") or []
+    if chapters:
+        source = (video.get("chapters_source") or "").strip().lower()
+        label = "Auto-chapters" if source == "auto" else "Chapters"
+        body.append(f'<h2 class="youtube-section-label">{label}</h2>')
+        body.append(_youtube_chapter_list(
+            chapters, watch_url, video.get("duration_seconds")))
+    description = video.get("description_html") or ""
+    if description:
+        body.append('<section class="youtube-description">'
+                    '<h2 class="youtube-section-label">Description</h2>'
+                    f"{description}</section>")
+    footer: list[str] = []
+    for entry in video.get("provenance") or []:
+        if isinstance(entry, dict):
+            footer.append(f"{html.escape(entry.get('label', ''))}: "
+                          f"{html.escape(entry.get('source', ''))}")
+    if captured:
+        footer.append(f"Captured {html.escape(captured)}")
+    if footer:
+        body.append('<footer class="youtube-footer"><p>'
+                    + " · ".join(footer) + "</p></footer>")
+
+    footer_title = css_escape_string(short_footer_title(title))
+    lang = episode_language(article)
+    return f"""<!DOCTYPE html>
+<html lang="{html.escape(lang, quote=True)}">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{html.escape(CSP)}">
+<title>{html.escape(title)}</title>
+<link rel="stylesheet" href="/template/reader.css">
+<style>
+@page {{
+  @bottom-left {{
+    content: "{footer_title}";
+  }}
+}}
+@page :first {{
+  @bottom-left {{
+    content: none;
+  }}
+}}
+.youtube-hero img {{
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+}}
+</style>
+</head>
+<body class="youtube-video">
+{masthead}
+<div class="article-body youtube-body">
+{"".join(body)}
+</div>
+</body>
+</html>
+"""
+
+
+def assemble_youtube_video_source(article: dict) -> str:
+    """Build a plain semantic source view for the video dossier."""
+    video = article.get("youtube_video") or {}
+    title = article.get("title") or "Untitled"
+    source_url = article.get("source_url") or ""
+    watch_url = _youtube_watch_url(article)
+    parts = [f"<h1>{html.escape(title)}</h1>"]
+    channel = (video.get("channel") or "").strip()
+    if channel:
+        parts.append(f"<p>{html.escape(channel)}</p>")
+    meta = _youtube_meta(article)
+    if meta:
+        parts.append(f"<p>{html.escape(meta)}</p>")
+    if source_url:
+        parts.append(
+            f'<p><a href="{html.escape(source_url, quote=True)}">'
+            f"{html.escape(source_url)}</a></p>")
+    if watch_url and watch_url != source_url:
+        parts.append(
+            f'<p><a href="{html.escape(watch_url, quote=True)}">'
+            f"{html.escape(watch_url)}</a></p>")
+    chapters = video.get("chapters") or []
+    if chapters:
+        parts.append("<h2>Chapters</h2>")
+        rows = []
+        for chapter in chapters:
+            start = int(chapter.get("start_secs") or 0)
+            href = html.escape(
+                youtube_time_url(watch_url, start), quote=True)
+            rows.append(
+                f'<li><a href="{href}">'
+                f"{html.escape(format_timestamp(start))}</a> "
+                f"{html.escape(str(chapter.get('title') or '').strip())}</li>")
+        parts.append("<ol>" + "".join(rows) + "</ol>")
+    description = video.get("description_html") or ""
+    if description:
+        parts.append("<h2>Description</h2>")
+        parts.append(description)
+    provenance = []
+    for entry in video.get("provenance") or []:
+        if isinstance(entry, dict):
+            provenance.append(
+                f"{html.escape(entry.get('label', ''))}: "
+                f"{html.escape(entry.get('source', ''))}")
+    if provenance:
+        parts.append("<p>" + " · ".join(provenance) + "</p>")
+    return _source_document(title, "\n".join(parts), episode_language(article))
+
+
 # ---------------------------------------------------------------------------
 # Offline print.
 # ---------------------------------------------------------------------------
@@ -2403,7 +2848,8 @@ def render(article_json_path: str, out_pdf: str, launcher,
 
     episode = is_podcast_episode(article)
     audiobook = is_audiobook(article)
-    if episode or audiobook:
+    youtube_video = is_youtube_video(article)
+    if episode or audiobook or youtube_video:
         if sanitize is None:
             raise RenderError(
                 "dossiers need the adapter's HTML sanitizer")
@@ -2411,6 +2857,8 @@ def render(article_json_path: str, out_pdf: str, launcher,
         validate_episode(article)
     elif audiobook:
         validate_audiobook(article)
+    elif youtube_video:
+        validate_youtube_video(article)
     os.makedirs(render_assets_dir, exist_ok=True)
     warnings: list[str] = []
     if episode:
@@ -2423,6 +2871,11 @@ def render(article_json_path: str, out_pdf: str, launcher,
             article, sanitize, assets_dir, render_assets_dir, warnings)
         page = assemble_audiobook(article)
         source = assemble_audiobook_source(article)
+    elif youtube_video:
+        article, images = prepare_youtube_video(
+            article, sanitize, assets_dir, render_assets_dir, warnings)
+        page = assemble_youtube_video(article)
+        source = assemble_youtube_video_source(article)
     else:
         markup, images = normalize_images(article.get("html") or "",
                                          assets_dir, render_assets_dir,

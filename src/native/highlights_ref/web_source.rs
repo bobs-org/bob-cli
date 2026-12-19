@@ -555,6 +555,78 @@ pub(super) fn persist_article_store_quiet(
     .map(|outcome| outcome.pointer)
 }
 
+/// Persist the video dossier source and catalog under its own route tag
+/// so `bob ref doctor` can require the accompanying video.json.
+pub(super) fn persist_video_store(
+    config: &Config,
+    plan: &TargetPlan,
+    rendered_pdf: &Path,
+    installed_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    video_snapshot: &[u8],
+    stripped: &[super::link_gate::GateFinding],
+) -> Option<String> {
+    const YOUTUBE_VIDEO_ROUTE: &str = "youtube_video";
+    match prepare_web_store(
+        source_html,
+        code_anchors,
+        rendered_pdf,
+        YOUTUBE_VIDEO_ROUTE,
+    ) {
+        Ok(prepared) => {
+            for warning in &prepared.warnings {
+                eprintln!("warning: {warning}");
+            }
+            let catalog = catalog_without_stripped(&prepared.catalog, stripped);
+            let extras = super::source_store::StoreCatalogExtras {
+                video_snapshot: Some(video_snapshot.to_vec()),
+                ..Default::default()
+            };
+            match super::source_store::write_for_create(
+                config,
+                plan,
+                installed_pdf,
+                &prepared.source_bytes,
+                YOUTUBE_VIDEO_ROUTE,
+                origin,
+                None,
+                None,
+                None,
+                &catalog,
+                None,
+                extras,
+            ) {
+                Some(outcome) => {
+                    println!("source_markdown: {}", outcome.pointer);
+                    println!(
+                        "code: {}",
+                        super::source_store::code_summary(&catalog)
+                    );
+                    println!(
+                        "links: {}",
+                        super::source_store::link_summary(&catalog)
+                    );
+                    Some(outcome.pointer)
+                }
+                None => {
+                    println!("source_markdown: none (store unavailable)");
+                    None
+                }
+            }
+        }
+        Err(skip) => {
+            if !matches!(plan.workflow, TargetWorkflow::External) {
+                print_web_store_skip(&skip);
+            } else {
+                println!("source_markdown: none (output outside the library)");
+            }
+            None
+        }
+    }
+}
+
 /// [`persist_audiobook_store`] for URL ingest: the same convert, catalog,
 /// map, and write-once store (plus the trimmed Audible catalog/chapter
 /// snapshot), but it prints nothing. Ingest's contract forbids stdout
@@ -616,6 +688,71 @@ pub(super) fn persist_audiobook_store_quiet(
         &catalog,
         Some(audible_snapshot),
         super::source_store::StoreCatalogExtras::default(),
+        &report,
+    )
+    .map(|outcome| outcome.pointer)
+}
+
+/// [`persist_video_store`] for URL ingest: the same convert, catalog,
+/// map, and write-once store (plus `video.json`), but it prints nothing.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn persist_video_store_quiet(
+    config: &Config,
+    plan: &TargetPlan,
+    rendered_pdf: &Path,
+    installed_pdf: &Path,
+    source_html: Option<&str>,
+    code_anchors: Option<&str>,
+    origin: String,
+    video_snapshot: &[u8],
+    progress: Option<&dyn Fn(&str)>,
+    stripped: &[super::link_gate::GateFinding],
+) -> Option<String> {
+    const YOUTUBE_VIDEO_ROUTE: &str = "youtube_video";
+    let report = |line: &str| {
+        if let Some(progress) = progress {
+            progress(line);
+        }
+    };
+    if matches!(plan.workflow, TargetWorkflow::External) {
+        return None;
+    }
+    let prepared = match prepare_web_store(
+        source_html,
+        code_anchors,
+        rendered_pdf,
+        YOUTUBE_VIDEO_ROUTE,
+    ) {
+        Ok(prepared) => prepared,
+        Err(skip) => {
+            report(&format!(
+                "warning: {}; skipping source store (reference still filed)",
+                skip.detail
+            ));
+            return None;
+        }
+    };
+    for warning in &prepared.warnings {
+        report(&format!("warning: {warning}"));
+    }
+    let catalog = catalog_without_stripped(&prepared.catalog, stripped);
+    let extras = super::source_store::StoreCatalogExtras {
+        video_snapshot: Some(video_snapshot.to_vec()),
+        ..Default::default()
+    };
+    super::source_store::write_for_create_reporting(
+        config,
+        plan,
+        installed_pdf,
+        &prepared.source_bytes,
+        YOUTUBE_VIDEO_ROUTE,
+        origin,
+        None,
+        None,
+        None,
+        &catalog,
+        None,
+        extras,
         &report,
     )
     .map(|outcome| outcome.pointer)

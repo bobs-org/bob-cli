@@ -199,6 +199,8 @@ pub(crate) struct StoredCatalog {
 pub(crate) struct StoreCatalogExtras {
     pub files: Option<Vec<StoredFile>>,
     pub source_repo: Option<StoredSourceRepo>,
+    /// Write-once `video.json` for the `youtube_video` route.
+    pub video_snapshot: Option<Vec<u8>>,
 }
 
 /// Outcome of [`write_store`]: the vault-relative directory and pointer,
@@ -234,6 +236,9 @@ pub(crate) struct StoreWriteParams<'a> {
     /// Trimmed raw Audible catalog and chapter responses, when this is an
     /// audiobook route. The first snapshot at a content-addressed path wins.
     pub(crate) audible_snapshot: Option<&'a [u8]>,
+    /// Trimmed `video.json` facts, when this is a `youtube_video` route.
+    /// The first snapshot at a content-addressed path wins.
+    pub(crate) video_snapshot: Option<&'a [u8]>,
     /// Markdown-route local-link records. Snapshot/web leave both `None`.
     pub(crate) files: Option<Vec<StoredFile>>,
     pub(crate) source_repo: Option<StoredSourceRepo>,
@@ -352,6 +357,9 @@ pub(crate) fn write_store(
         if let Some(snapshot) = params.audible_snapshot {
             write_snapshot_once(&dir_abs.join("audible.json"), snapshot)?;
         }
+        if let Some(snapshot) = params.video_snapshot {
+            write_snapshot_once(&dir_abs.join("video.json"), snapshot)?;
+        }
         let warning = ignored_catalog_warning_if_ignored(bob_dir, &dir_rel);
         return Ok(StoreWriteOutcome {
             dir_rel,
@@ -392,6 +400,9 @@ pub(crate) fn write_store(
     if let Some(snapshot) = params.audible_snapshot {
         write_snapshot_once(&dir_abs.join("audible.json"), snapshot)?;
     }
+    if let Some(snapshot) = params.video_snapshot {
+        write_snapshot_once(&dir_abs.join("video.json"), snapshot)?;
+    }
     let warning = ignored_catalog_warning_if_ignored(bob_dir, &dir_rel);
     Ok(StoreWriteOutcome {
         dir_rel,
@@ -402,7 +413,7 @@ pub(crate) fn write_store(
     })
 }
 
-/// Install the first raw Audible snapshot at a source-store path. Existing
+/// Install the first raw source snapshot at a source-store path. Existing
 /// bytes are historical evidence and are never replaced.
 fn write_snapshot_once(path: &Path, bytes: &[u8]) -> Result<bool> {
     if path.exists() {
@@ -411,7 +422,7 @@ fn write_snapshot_once(path: &Path, bytes: &[u8]) -> Result<bool> {
     super::reference_mutation::atomic_write_bytes(path, bytes).map_err(
         |error| {
             CommandError::new(format!(
-                "write Audible source snapshot {}: {error}",
+                "write source snapshot {}: {error}",
                 path.display()
             ))
         },
@@ -520,6 +531,7 @@ pub(crate) struct PlannedSourceStore {
     pub(crate) source_rel: String,
     pub(crate) code_rel: String,
     pub(crate) audible_rel: Option<String>,
+    pub(crate) video_rel: Option<String>,
     pub(crate) carried_rel_paths: Vec<PathBuf>,
 }
 
@@ -538,6 +550,22 @@ impl PlannedSourceStore {
         source_bytes: &[u8],
         has_audible_snapshot: bool,
     ) -> Self {
+        Self::for_bytes_with_snapshots(
+            ref_type,
+            stem,
+            source_bytes,
+            has_audible_snapshot,
+            false,
+        )
+    }
+
+    pub(crate) fn for_bytes_with_snapshots(
+        ref_type: &str,
+        stem: &str,
+        source_bytes: &[u8],
+        has_audible_snapshot: bool,
+        has_video_snapshot: bool,
+    ) -> Self {
         let (dir_rel, pointer) = planned_pointer(ref_type, stem, source_bytes);
         let code_rel = dir_rel
             .join("code.json")
@@ -549,12 +577,19 @@ impl PlannedSourceStore {
                 .to_string_lossy()
                 .replace('\\', "/")
         });
+        let video_rel = has_video_snapshot.then(|| {
+            dir_rel
+                .join("video.json")
+                .to_string_lossy()
+                .replace('\\', "/")
+        });
         Self {
             dir_rel,
             source_rel: pointer.clone(),
             pointer,
             code_rel,
             audible_rel,
+            video_rel,
             carried_rel_paths: Vec::new(),
         }
     }
@@ -568,6 +603,7 @@ pub(crate) struct StagedStoreFiles {
     pub(crate) scratch_source: PathBuf,
     pub(crate) scratch_code: PathBuf,
     pub(crate) scratch_audible: Option<PathBuf>,
+    pub(crate) scratch_video: Option<PathBuf>,
     pub(crate) carried: Option<super::local_links::carry::CarryPlan>,
 }
 
@@ -577,11 +613,12 @@ pub(crate) fn stage_store_files(
     scratch: &Path,
     params: StoreWriteParams<'_>,
 ) -> Result<StagedStoreFiles> {
-    let planned = PlannedSourceStore::for_bytes_with_audible(
+    let planned = PlannedSourceStore::for_bytes_with_snapshots(
         params.ref_type,
         params.stem,
         params.source_bytes,
         params.audible_snapshot.is_some(),
+        params.video_snapshot.is_some(),
     );
     let digest = sha256_hex(params.source_bytes);
     let catalog = build_stored_catalog(&params, &digest)?;
@@ -599,6 +636,8 @@ pub(crate) fn stage_store_files(
     let scratch_audible = params
         .audible_snapshot
         .map(|_| scratch.join("audible.json"));
+    let scratch_video =
+        params.video_snapshot.map(|_| scratch.join("video.json"));
     super::reference_mutation::atomic_write_bytes(
         &scratch_source,
         params.source_bytes,
@@ -631,11 +670,24 @@ pub(crate) fn stage_store_files(
             },
         )?;
     }
+    if let (Some(snapshot), Some(path)) =
+        (params.video_snapshot, &scratch_video)
+    {
+        super::reference_mutation::atomic_write_bytes(path, snapshot).map_err(
+            |error| {
+                CommandError::new(format!(
+                    "stage video source snapshot {}: {error}",
+                    path.display()
+                ))
+            },
+        )?;
+    }
     Ok(StagedStoreFiles {
         planned,
         scratch_source,
         scratch_code,
         scratch_audible,
+        scratch_video,
         carried: None,
     })
 }
@@ -916,6 +968,7 @@ pub(crate) enum SourceStoreIssue {
     DigestMismatch { note: String, pointer: String },
     MissingCatalog { note: String, pointer: String },
     MissingAudibleSnapshot { note: String, pointer: String },
+    MissingVideoSnapshot { note: String, pointer: String },
     Orphan { store: String },
 }
 
@@ -930,6 +983,7 @@ pub(crate) struct SourceStoreHealth {
     pub(crate) digest_mismatch: Vec<SourceStoreIssue>,
     pub(crate) missing_catalog: Vec<SourceStoreIssue>,
     pub(crate) missing_audible_snapshot: Vec<SourceStoreIssue>,
+    pub(crate) missing_video_snapshot: Vec<SourceStoreIssue>,
     pub(crate) orphans: Vec<SourceStoreIssue>,
     pub(crate) ignored_catalogs: usize,
 }
@@ -1065,6 +1119,22 @@ fn consider_pointer(
     {
         health.missing_audible_snapshot.push(
             SourceStoreIssue::MissingAudibleSnapshot {
+                note: note.to_string(),
+                pointer: normalized.clone(),
+            },
+        );
+    }
+    if read
+        .catalog
+        .as_ref()
+        .is_some_and(|catalog| catalog.route == "youtube_video")
+        && !bob_dir
+            .join(&normalized)
+            .parent()
+            .is_some_and(|dir| dir.join("video.json").is_file())
+    {
+        health.missing_video_snapshot.push(
+            SourceStoreIssue::MissingVideoSnapshot {
                 note: note.to_string(),
                 pointer: normalized.clone(),
             },
@@ -1397,6 +1467,7 @@ pub(super) fn write_for_create_reporting(
         catalog,
         verified: None,
         audible_snapshot,
+        video_snapshot: extras.video_snapshot.as_deref(),
         files: extras.files,
         source_repo: extras.source_repo,
     };
@@ -1613,6 +1684,7 @@ mod tests {
             catalog: &catalog,
             verified: None,
             audible_snapshot: None,
+            video_snapshot: None,
             files: None,
             source_repo: None,
         };
@@ -1651,6 +1723,7 @@ mod tests {
                 catalog: &refusal_catalog,
                 verified: None,
                 audible_snapshot: None,
+                video_snapshot: None,
                 files: None,
                 source_repo: None,
             },
@@ -1687,6 +1760,7 @@ mod tests {
                 catalog: &catalog,
                 verified: None,
                 audible_snapshot: None,
+                video_snapshot: None,
                 files: None,
                 source_repo: None,
             };
@@ -1732,6 +1806,7 @@ mod tests {
                 catalog: &catalog,
                 verified: None,
                 audible_snapshot: None,
+                video_snapshot: None,
                 files,
                 source_repo: None,
             };
@@ -1789,6 +1864,7 @@ mod tests {
                 catalog: &catalog,
                 verified: None,
                 audible_snapshot: None,
+                video_snapshot: None,
                 files: Some(vec![
                     StoredFile {
                         target: "report.md".to_string(),
@@ -1845,6 +1921,70 @@ mod tests {
             &"00".repeat(32),
         )
         .is_empty());
+        let _ = fs::remove_dir_all(&bob_dir);
+    }
+
+    #[test]
+    fn video_snapshot_is_write_once_beside_the_source() {
+        let bob_dir = temp_bob_dir("video-snapshot");
+        let catalog = catalog_with_langs(&["rust"]);
+        let bytes =
+            b"# Goku\n\n[Watch](https://www.youtube.com/watch?v=CikQoscoTsQ)\n";
+        let snapshot =
+            br#"{"video_id":"CikQoscoTsQ","metadata_tier":"oembed"}"#;
+        let params = StoreWriteParams {
+            ref_type: "videos",
+            stem: "goku",
+            source_bytes: bytes,
+            route: "youtube_video",
+            origin: "https://www.youtube.com/watch?v=CikQoscoTsQ".to_string(),
+            source_note: None,
+            source_note_sha256: None,
+            source_note_options: None,
+            pdf_rel: "lib/videos/goku.pdf".to_string(),
+            pdf_sha256: "ab".repeat(32),
+            catalog: &catalog,
+            verified: None,
+            audible_snapshot: None,
+            video_snapshot: Some(snapshot),
+            files: None,
+            source_repo: None,
+        };
+        let first = write_store(&bob_dir, params).expect("write store");
+        let dir = bob_dir.join(first.dir_rel.clone());
+        assert_eq!(
+            fs::read(dir.join("video.json")).expect("video.json"),
+            snapshot
+        );
+        // Same bytes reuse keeps the first snapshot.
+        let again = write_store(
+            &bob_dir,
+            StoreWriteParams {
+                ref_type: "videos",
+                stem: "goku",
+                source_bytes: bytes,
+                route: "youtube_video",
+                origin: "https://www.youtube.com/watch?v=CikQoscoTsQ"
+                    .to_string(),
+                source_note: None,
+                source_note_sha256: None,
+                source_note_options: None,
+                pdf_rel: "lib/videos/goku.pdf".to_string(),
+                pdf_sha256: "ab".repeat(32),
+                catalog: &catalog,
+                verified: None,
+                audible_snapshot: None,
+                video_snapshot: Some(br#"{"video_id":"other"}"#),
+                files: None,
+                source_repo: None,
+            },
+        )
+        .expect("reuse");
+        assert!(again.reused);
+        assert_eq!(
+            fs::read(dir.join("video.json")).expect("video.json kept"),
+            snapshot
+        );
         let _ = fs::remove_dir_all(&bob_dir);
     }
 
