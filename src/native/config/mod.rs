@@ -421,14 +421,12 @@ impl HighlightsConfig {
     }
 
     /// `highlights.youtube.enrich` (default `auto`).
-    #[allow(dead_code)]
     pub(crate) fn youtube_enrich(&self) -> YoutubeEnrich {
         self.youtube_enrich
     }
 
     /// The environment variable overrides config at the point the metadata
     /// tier is selected.
-    #[allow(dead_code)]
     pub(crate) fn youtube_api_key(&self) -> Option<String> {
         std::env::var("BOB_YOUTUBE_API_KEY")
             .ok()

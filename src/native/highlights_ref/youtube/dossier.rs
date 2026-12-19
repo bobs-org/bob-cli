@@ -13,8 +13,15 @@ use super::super::clip_adapter::{
     AdapterFailure, ClipAdapterClient, RenderRequest, TablesSettings,
 };
 use super::super::fetch::fetch_url_capped;
-use super::metadata::{fetch_youtube, YoutubeError};
+use super::metadata::{fetch_youtube_with_oembed, OembedFloor, YoutubeError};
 use super::{VideoFormat, YoutubeChapter, YoutubeMetadata};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct VideoOverrides {
+    pub(crate) title: Option<String>,
+    pub(crate) author: Option<String>,
+    pub(crate) published: Option<String>,
+}
 
 const WORKDIR_NAME: &str = "youtube";
 const ASSETS_DIR: &str = "assets";
@@ -75,6 +82,7 @@ impl DossierError {
 }
 
 /// Fetch facts, poster, and segmented description into scratch.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(
     video_id: &str,
     shared_at_seconds: Option<u32>,
@@ -84,17 +92,46 @@ pub(crate) fn prepare(
     scratch: &Path,
     progress: Option<&dyn Fn(&str)>,
 ) -> Result<Dossier, DossierError> {
+    prepare_with_overrides_and_oembed(
+        video_id,
+        shared_at_seconds,
+        enrich_auto,
+        api_key,
+        &VideoOverrides::default(),
+        captured,
+        scratch,
+        progress,
+        None,
+    )
+}
+
+/// Fetch facts, poster, and segmented description into scratch, applying
+/// explicit CLI overrides (`-T`, `-A`, `-p`) and reusing a pre-fetched
+/// `oEmbed` floor when supplied.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn prepare_with_overrides_and_oembed(
+    video_id: &str,
+    shared_at_seconds: Option<u32>,
+    enrich_auto: bool,
+    api_key: Option<&str>,
+    overrides: &VideoOverrides,
+    captured: &str,
+    scratch: &Path,
+    progress: Option<&dyn Fn(&str)>,
+    prefetched_oembed: Option<&OembedFloor>,
+) -> Result<Dossier, DossierError> {
     let workdir = scratch.join(WORKDIR_NAME);
     fs::create_dir_all(&workdir).map_err(|error| DossierError::Io {
         message: format!("create {}: {error}", workdir.display()),
     })?;
-    let (mut metadata, mut warnings) = fetch_youtube(
+    let (mut metadata, mut warnings) = fetch_youtube_with_oembed(
         video_id,
         enrich_auto,
         api_key,
         shared_at_seconds,
         &workdir,
         progress,
+        prefetched_oembed,
     )
     .map_err(DossierError::Metadata)?;
     // Timestamp-line fallback when structured markers are absent.
@@ -107,6 +144,30 @@ pub(crate) fn prepare(
             metadata.chapters = fallback;
             metadata.chapters_source = "timestamp_lines".to_string();
         }
+    }
+    if let Some(title) = overrides
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+    {
+        metadata.title = title.to_string();
+    }
+    if let Some(author) = overrides
+        .author
+        .as_deref()
+        .map(str::trim)
+        .filter(|author| !author.is_empty())
+    {
+        metadata.channel = Some(author.to_string());
+    }
+    if let Some(published) = overrides
+        .published
+        .as_deref()
+        .map(str::trim)
+        .filter(|published| !published.is_empty())
+    {
+        metadata.published = Some(published.to_string());
     }
     let assets = workdir.join(ASSETS_DIR);
     let (poster, poster_warning) = fetch_poster(&metadata, &assets, progress);
@@ -284,6 +345,24 @@ impl Dossier {
         super::video_stem(&self.metadata.title)
     }
 
+    pub(crate) fn pdf_author(&self) -> Option<String> {
+        self.metadata.channel.clone()
+    }
+
+    pub(crate) fn duration_display(&self) -> Option<String> {
+        self.metadata
+            .duration_seconds
+            .map(super::format_duration_seconds)
+    }
+
+    pub(crate) fn chapter_count(&self) -> usize {
+        self.metadata.chapters.len()
+    }
+
+    pub(crate) fn has_poster(&self) -> bool {
+        self.poster.is_some()
+    }
+
     pub(crate) fn capture_summary(&self) -> String {
         match self.metadata.video_format {
             VideoFormat::Short => "video dossier · Short".to_string(),
@@ -371,7 +450,7 @@ impl Dossier {
         })
     }
 
-    pub(crate) fn render(
+    pub(in crate::native::highlights_ref) fn render(
         &self,
         tables: TablesSettings,
     ) -> Result<RenderedDossier, DossierError> {

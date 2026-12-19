@@ -9690,7 +9690,8 @@ A reference item (`kind: "ref"`) uses `placement: "queued"` or
 `"unchanged"`, leaves `task_line` empty, and carries the additive `ref`
 object: `url`, `cleaned_url`, `dedupe_key`, `display`, `route_hint`
 (`"article"`, `"pdf"`, `"arxiv"`, `"podcast"` for a Spotify episode or
-short link, or `"audiobook"` for an Audible book link), `library` (`verdict`
+short link, `"audiobook"` for an Audible book link, or `"video"` for a
+supported YouTube single-video link), `library` (`verdict`
 plus the known `path`, `title`, `reading_state`, or `message`), `job`
 (`id` and `state`, only on a real run that queued), and `fallback`
 (`relative_target` and the exact `task_line` the failed clip writes, only

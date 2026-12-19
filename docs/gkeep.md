@@ -247,12 +247,35 @@ and an already-known marked link shows
 `no new listen job was queued · to attach audio run: bob ref create <URL> -P <parent> -L`.
 `%l` on a Spotify episode files the dossier without narration and reports
 `Spotify episodes are already audio · %l ignored · to bind your own audio run: bob ref create <url> --audio FILE`.
+`%l` on an Audible book reports `Audible books are already audio · %l ignored · listen in the Audible app`,
+and `%l` on a YouTube video reports `YouTube videos play on YouTube · %l ignored`.
 A filed clip already has a ref note; a queued clip joins `bob ref list`
 after `bob ref scan`. Lists, notes
 with attachments, shared notes (even with `-S`), multi-link (beyond one
 trailing route) or link-plus-prose notes, corporate short links, IP
-literals, `highlights.url_routing.exclude_hosts` entries, and Spotify links
-that are not one episode (shows, music, audiobooks) stay tasks.
+literals, `highlights.url_routing.exclude_hosts` entries, Spotify links
+that are not one episode (shows, music, audiobooks), and non-video YouTube
+links (channels, playlists, clips, `music.youtube.com`) stay tasks.
+
+Plain-text, unshared Keep notes with no attachments or checklist items
+whose body holds a single admitted YouTube video link (`URL`, `URL %l`,
+`URL @route`, or `URL %l @route`) and whose single-line non-URL title
+has no matching `WebLink` preview classify offline as **titled video
+candidates** (zero network calls in `bob gkeep list` and `bob gkeep pull
+-d`, rendered as `Check video title → <parent> · otherwise task`). During
+`bob gkeep pull`, Bob runs one bounded `oEmbed` check even when the video
+ID is already in `ref/`: on title match, the `oEmbed` payload feeds
+ingest (or repeat-timestamp handling below) without double-fetching; on
+title mismatch (`title_mismatch`), Bob writes the normal Keep task with
+the user's title, URL, and `💡` backlink (never a `⚠️ Clip failed`
+fallback) and archives once verified; transient `oEmbed` errors hold the
+note in Keep (`failed_retryable`), while definitive errors (`401`/`403`/
+`404`) write the task with a `⚠️ Clip failed` retry child (`failed_permanent`).
+When a repeat Keep share of an already-filed YouTube video carries a
+positive `?t=` / `&start=` offset on a new fingerprint (`repeat_timestamp`),
+Bob leaves the filed reference note untouched and writes an ordinary Keep
+task linking `[[ref/videos/<stem>]]` and the timestamped URL (preserving
+the `💡` backlink).
 duplicate markers, attached `path@`, and leading routes stay
 ordinary notes. Non-reference percent markers retain clipboard semantics in
 capture; URL `%1` explicitly requests that path.
@@ -298,9 +321,12 @@ excludes URL-only notes. `list` marks notes a pull would clip with
 interactive pull will choose) plus `🎧 listen` when audio was requested;
 JSON `clip` carries the planned `parent` and `"listen": true` when marked.
 Pull JSON `clip` also carries the selected `parent`, `"listen": true`, and
-`"listen_hint"` for already-known marked links (or the Spotify `%l`-ignored
-line for an episode). A created clip adds `"route"` (`article`, `pdf`,
-`arxiv`, or `podcast`).
+`"listen_hint"` for already-known marked links (or the Spotify, Audible,
+or YouTube `%l`-ignored line). A created clip adds `"route"` (`article`,
+`pdf`, `arxiv`, `podcast`, `audiobook`, or `video`). Titled video
+candidates add `"titled_video_candidate": true`, mismatch outcomes use
+`"title_mismatch"`, and repeat timestamp tasks use `"repeat_timestamp"`
+with `"existing"`, `"timestamped_url"`, and `"shared_at_seconds"`.
 
 The Archive column assumes archiving is enabled; `-n, --no-archive` keeps
 every note in Keep, including successful reference imports. Successful

@@ -464,6 +464,7 @@ fn parse_data_api(body: &[u8]) -> Option<ApiFacts> {
 
 /// Climb the ladder for one video. Tier 1 fails closed; Tiers 2-4 fail
 /// open with one warning each. `api_key` is `None` when unconfigured.
+#[cfg_attr(not(test), allow(dead_code))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fetch_youtube(
     video_id: &str,
@@ -473,7 +474,33 @@ pub(crate) fn fetch_youtube(
     scratch: &Path,
     progress: Option<&dyn Fn(&str)>,
 ) -> Result<(YoutubeMetadata, Vec<String>), YoutubeError> {
-    let floor = fetch_oembed(video_id, scratch, progress)?;
+    fetch_youtube_with_oembed(
+        video_id,
+        enrich_auto,
+        api_key,
+        shared_at_seconds,
+        scratch,
+        progress,
+        None,
+    )
+}
+
+/// Climb the ladder for one video, reusing a pre-fetched `oEmbed` floor
+/// when provided (e.g. from Google Keep titled-video verification).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn fetch_youtube_with_oembed(
+    video_id: &str,
+    enrich_auto: bool,
+    api_key: Option<&str>,
+    shared_at_seconds: Option<u32>,
+    scratch: &Path,
+    progress: Option<&dyn Fn(&str)>,
+    prefetched_oembed: Option<&OembedFloor>,
+) -> Result<(YoutubeMetadata, Vec<String>), YoutubeError> {
+    let floor = match prefetched_oembed {
+        Some(floor) => floor.clone(),
+        None => fetch_oembed(video_id, scratch, progress)?,
+    };
     let mut warnings = Vec::new();
     let mut metadata = YoutubeMetadata {
         video_id: video_id.to_string(),
@@ -556,10 +583,10 @@ pub(crate) fn fetch_youtube(
                 if metadata.channel.is_none() {
                     metadata.channel = facts.channel_title;
                 }
-                if metadata.description.is_empty() {
-                    if let Some(description) = facts.description {
-                        metadata.description = description;
-                    }
+                if metadata.description.is_empty()
+                    && let Some(description) = facts.description
+                {
+                    metadata.description = description;
                 }
             }
             None => warnings.push(

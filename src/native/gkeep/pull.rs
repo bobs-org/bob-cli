@@ -30,12 +30,16 @@ use super::{
     ledger::{Journal, JournalEvent, JournalRecord, Ledger},
     model::{note_ref, ArchiveStatus, ArchiveTarget, KeepNote},
     plan::{NoteState, Plan, PlanAction, PlanOptions, PlannedNote},
-    render::{display_title, render_note, render_note_with_fallback},
+    render::{
+        display_title, render_note, render_note_with_fallback,
+        render_repeat_video_note,
+    },
     ui,
 };
 use super::{GkeepError, PullArgs};
 use crate::native::highlights_ref::ingest::{
-    ingest_url, CreatedIntake, IngestOutcome, IngestRequest,
+    ingest_url_with_youtube_oembed, youtube_metadata_ingest_error,
+    CreatedIntake, IngestOutcome, IngestRequest,
 };
 use crate::native::url_routing::{
     library_verdicts, LibraryVerdict, RefIntent, RouteHint, UrlRoutingPolicy,
@@ -79,6 +83,12 @@ enum ClipOutcome {
         message: String,
         fallback: String,
     },
+    TitleMismatch,
+    RepeatTimestamp {
+        note: String,
+        url: String,
+        seconds: u32,
+    },
     WouldClip {
         verdict: LibraryVerdict,
     },
@@ -92,6 +102,8 @@ impl ClipOutcome {
             Self::AlreadyQueued { .. } => "already_queued",
             Self::FailedRetryable { .. } => "failed_retryable",
             Self::FailedPermanent { .. } => "failed_permanent",
+            Self::TitleMismatch => "title_mismatch",
+            Self::RepeatTimestamp { .. } => "repeat_timestamp",
             Self::WouldClip { .. } => "would_clip",
         }
     }
@@ -1216,20 +1228,29 @@ struct WriteItem {
 }
 
 /// Whether this pull puts any task in the target note: a write its pictures
-/// don't hold back, or the fallback task of a permanent clip failure.
+/// don't hold back, a permanent clip-failure fallback, a titled-video
+/// mismatch task, or a repeat-timestamp link task.
 fn needs_target_note(
     plan: &Plan,
     clips: &ClipSet,
     pictures: &Pictures,
 ) -> bool {
-    plan.notes.iter().any(|planned| pictures.writes(planned))
-        || clips.reports.iter().any(|report| {
-            matches!(report.outcome, ClipOutcome::FailedPermanent { .. })
-        })
+    plan.notes.iter().any(|planned| {
+        pictures.writes(planned)
+            || (matches!(planned.action, PlanAction::CreateRef)
+                && clips.for_id(&planned.note.id).is_some_and(|report| {
+                    matches!(
+                        report.outcome,
+                        ClipOutcome::FailedPermanent { .. }
+                            | ClipOutcome::TitleMismatch
+                            | ClipOutcome::RepeatTimestamp { .. }
+                    )
+                }))
+    })
 }
 
-/// Build task writes: new/revised notes plus permanent clip-failure
-/// fallbacks, with the ⚠️ child after the note's ordinary children.
+/// Build task writes: new/revised notes, permanent clip-failure fallbacks,
+/// titled-video mismatch tasks, and repeat-timestamp tasks.
 fn build_writes(
     plan: &Plan,
     clips: &ClipSet,
@@ -1255,9 +1276,23 @@ fn render_write(
         render_note(note, indent, revision, &pictures.views(note))
     } else if matches!(planned.action, PlanAction::CreateRef)
         && let Some(report) = clips.for_id(&note.id)
-        && let ClipOutcome::FailedPermanent { fallback, .. } = &report.outcome
     {
-        render_note_with_fallback(note, indent, revision, fallback)
+        match &report.outcome {
+            ClipOutcome::FailedPermanent { fallback, .. } => {
+                render_note_with_fallback(note, indent, revision, fallback)
+            }
+            ClipOutcome::TitleMismatch => {
+                render_note(note, indent, revision, &pictures.views(note))
+            }
+            ClipOutcome::RepeatTimestamp {
+                note: ref_note,
+                url,
+                seconds,
+            } => render_repeat_video_note(
+                note, indent, revision, ref_note, url, *seconds,
+            ),
+            _ => return None,
+        }
     } else {
         return None;
     };
@@ -1494,18 +1529,106 @@ fn run_clip_pre_pass(
         };
         let progress: Option<&dyn Fn(&str)> =
             if silent { None } else { Some(&report_progress) };
+        // Clone for the error path: `request` borrows `parent`.
+        let parent_for_error = parent.clone();
+        let mut prefetched_oembed = None;
+        if planned.titled_video_candidate {
+            let video_id =
+                crate::native::highlights_ref::youtube::YouTubeLink::parse(
+                    &intent.original,
+                )
+                .or_else(|| {
+                    crate::native::highlights_ref::youtube::YouTubeLink::parse(
+                        &intent.cleaned,
+                    )
+                })
+                .and_then(|link| link.video().map(|video| video.id.clone()));
+            if let Some(video_id) = video_id {
+                let oembed_result = tempfile::tempdir()
+                    .map_err(|error| {
+                        crate::native::highlights_ref::youtube::metadata::YoutubeError::Fetch {
+                            video_id: video_id.clone(),
+                            message: format!("create oEmbed scratch: {error}"),
+                        }
+                    })
+                    .and_then(|scratch| {
+                        crate::native::highlights_ref::youtube::metadata::oembed_title(
+                            &video_id,
+                            scratch.path(),
+                        )
+                    });
+                match oembed_result {
+                    Ok(floor) => {
+                        let note_folded =
+                            crate::native::highlights_ref::youtube::fold_title(
+                                &planned.note.content.title,
+                            );
+                        let oembed_folded =
+                            crate::native::highlights_ref::youtube::fold_title(
+                                &floor.title,
+                            );
+                        if note_folded.is_empty()
+                            || note_folded != oembed_folded
+                        {
+                            clips.reports.push(ClipReport {
+                                id: planned.note.id.clone(),
+                                intent,
+                                parent,
+                                outcome: ClipOutcome::TitleMismatch,
+                            });
+                            continue;
+                        }
+                        prefetched_oembed = Some(floor);
+                    }
+                    Err(error) => {
+                        let mapped = youtube_metadata_ingest_error(error);
+                        let outcome = if mapped.retryable() {
+                            ClipOutcome::FailedRetryable {
+                                kind: mapped.kind.as_str().to_string(),
+                                message: first_line(&mapped.message),
+                            }
+                        } else {
+                            let fallback = mapped.fallback_note(
+                                &intent.cleaned,
+                                &parent_for_error,
+                                intent.listen,
+                            );
+                            ClipOutcome::FailedPermanent {
+                                kind: mapped.kind.as_str().to_string(),
+                                message: first_line(&mapped.message),
+                                fallback,
+                            }
+                        };
+                        clips.reports.push(ClipReport {
+                            id: planned.note.id.clone(),
+                            intent,
+                            parent,
+                            outcome,
+                        });
+                        continue;
+                    }
+                }
+            }
+        }
         let request = IngestRequest {
             bob_dir,
             url: &intent.cleaned,
             original: &intent.original,
             parent: parent.as_str(),
-            listen: intent.listen && intent.route_hint != RouteHint::Podcast,
+            listen: intent.listen
+                && !matches!(
+                    intent.route_hint,
+                    RouteHint::Podcast
+                        | RouteHint::Audiobook
+                        | RouteHint::Video
+                ),
             producer: "bob gkeep pull",
             progress,
         };
-        // Clone for the error path: `request` borrows `parent`.
-        let parent_for_error = parent.clone();
-        let outcome = match ingest_url(&request) {
+        let outcome = match ingest_url_with_youtube_oembed(
+            &request,
+            prefetched_oembed.as_ref(),
+        ) {
             Ok(ingest) => match ingest {
                 IngestOutcome::Created {
                     pdf, intake, route, ..
@@ -1524,7 +1647,25 @@ fn run_clip_pre_pass(
                     }
                 }
                 IngestOutcome::AlreadyInLibrary { note } => {
-                    ClipOutcome::AlreadyInLibrary { note }
+                    if intent.route_hint == RouteHint::Video
+                        && let Some(video) =
+                            crate::native::highlights_ref::youtube::YouTubeLink::parse(
+                                &intent.original,
+                            )
+                            .and_then(|link| link.video().cloned())
+                        && let Some(seconds) = video.shared_at_seconds
+                    {
+                        ClipOutcome::RepeatTimestamp {
+                            note,
+                            url: format!(
+                                "https://www.youtube.com/watch?v={}&t={seconds}s",
+                                video.id
+                            ),
+                            seconds,
+                        }
+                    } else {
+                        ClipOutcome::AlreadyInLibrary { note }
+                    }
                 }
                 IngestOutcome::AlreadyQueued { pdf } => {
                     ClipOutcome::AlreadyQueued { pdf }
@@ -1582,6 +1723,8 @@ fn run_clip_pre_pass(
             }
             ClipOutcome::FailedRetryable { .. }
             | ClipOutcome::FailedPermanent { .. }
+            | ClipOutcome::TitleMismatch
+            | ClipOutcome::RepeatTimestamp { .. }
             | ClipOutcome::WouldClip { .. } => {}
         }
         clips.reports.push(ClipReport {
@@ -2561,10 +2704,18 @@ fn finish_with_archive(
                 .iter()
                 .any(|item| item.planned.note.id.as_str() == id);
             if !verified_ok
-                && matches!(
+                && (matches!(
                     planned.action,
                     PlanAction::Write | PlanAction::WriteRevision
-                )
+                ) || (matches!(planned.action, PlanAction::CreateRef)
+                    && clips.for_id(id).is_some_and(|report| {
+                        matches!(
+                            report.outcome,
+                            ClipOutcome::FailedPermanent { .. }
+                                | ClipOutcome::TitleMismatch
+                                | ClipOutcome::RepeatTimestamp { .. }
+                        )
+                    })))
             {
                 eprintln!(
                     "bob gkeep pull: NOT written: verification failed for {id}"
@@ -2665,7 +2816,12 @@ fn count_failed(
         }
         if matches!(planned.action, PlanAction::CreateRef)
             && clips.for_id(&planned.note.id).is_some_and(|report| {
-                matches!(report.outcome, ClipOutcome::FailedPermanent { .. })
+                matches!(
+                    report.outcome,
+                    ClipOutcome::FailedPermanent { .. }
+                        | ClipOutcome::TitleMismatch
+                        | ClipOutcome::RepeatTimestamp { .. }
+                )
             })
             && !verified_ids.contains(planned.note.id.as_str())
         {
@@ -2973,6 +3129,11 @@ fn dry_ref_detail(
         return format!("would clip → reading queue{archive_suffix}");
     };
     let parent = report.parent.as_str();
+    if planned.titled_video_candidate {
+        return format!(
+            "Check video title → {parent} · otherwise task{archive_suffix}"
+        );
+    }
     let ClipOutcome::WouldClip { verdict } = &report.outcome else {
         return format!("would clip → {parent}");
     };
@@ -3249,10 +3410,16 @@ fn print_human_ref_row(
         report.intent.listen && report.intent.route_hint == RouteHint::Podcast;
     let audiobook_listen = report.intent.listen
         && report.intent.route_hint == RouteHint::Audiobook;
-    let already_audio_listen = podcast_listen || audiobook_listen;
+    let video_listen =
+        report.intent.listen && report.intent.route_hint == RouteHint::Video;
+    let already_audio_listen =
+        podcast_listen || audiobook_listen || video_listen;
     let no_listen_hint = if already_audio_listen {
         let hint = if audiobook_listen {
             crate::native::highlights_ref::audible::listen_ignored_hint()
+        } else if video_listen {
+            crate::native::highlights_ref::youtube::listen_ignored_hint()
+                .to_string()
         } else {
             crate::native::highlights_ref::spotify::SpotifyEpisode::listen_ignored_hint(
                 &report.intent.cleaned,
@@ -3350,6 +3517,38 @@ fn print_human_ref_row(
                 styler.green("✓"),
             );
         }
+        ClipOutcome::TitleMismatch => {
+            if !verified_ids.contains(planned.note.id.as_str()) {
+                println!(
+                    "  {} {display}  title mismatch · NOT written: verification failed",
+                    styler.red("✗"),
+                );
+                return;
+            }
+            let suffix = archive_suffix("archived");
+            println!(
+                "  {} {display}  title mismatch · written as a task{suffix}",
+                styler.green("✓"),
+            );
+        }
+        ClipOutcome::RepeatTimestamp { note, seconds, .. } => {
+            if !verified_ids.contains(planned.note.id.as_str()) {
+                println!(
+                    "  {} {display}{listen_suffix}  repeat timestamp · NOT written: verification failed",
+                    styler.red("✗"),
+                );
+                return;
+            }
+            let suffix = archive_suffix("archived");
+            let stamp =
+                crate::native::highlights_ref::youtube::format_timestamp(
+                    *seconds,
+                );
+            println!(
+                "  {} {display}{listen_suffix}  repeat timestamp ({stamp}) · task linked to {note}{no_listen_hint}{suffix}",
+                styler.green("✓"),
+            );
+        }
         ClipOutcome::WouldClip { .. } => {
             println!(
                 "  {} {display}{listen_suffix}  would clip → {parent}",
@@ -3411,6 +3610,10 @@ fn clip_json(report: &ClipReport) -> serde_json::Value {
             value["listen_hint"] = json!(
                 crate::native::highlights_ref::audible::listen_ignored_hint()
             );
+        } else if report.intent.route_hint == RouteHint::Video {
+            value["listen_hint"] = json!(
+                crate::native::highlights_ref::youtube::listen_ignored_hint()
+            );
         } else {
             // Unchanged marked outcomes carry the explicit no-new-listen
             // retry command, matching capture's `ref.listen_hint`.
@@ -3466,7 +3669,12 @@ fn clip_json(report: &ClipReport) -> serde_json::Value {
                 ),
             });
         }
-        ClipOutcome::WouldClip { .. } => {}
+        ClipOutcome::RepeatTimestamp { note, url, seconds } => {
+            value["existing"] = json!(note);
+            value["timestamped_url"] = json!(url);
+            value["shared_at_seconds"] = json!(seconds);
+        }
+        ClipOutcome::TitleMismatch | ClipOutcome::WouldClip { .. } => {}
     }
     value
 }
@@ -3533,7 +3741,11 @@ fn json_pull_report_with_error(
             if matches!(planned.action, PlanAction::CreateRef)
                 && let Some(report) = clips.for_id(&planned.note.id)
             {
-                note["clip"] = clip_json(report);
+                let mut clip = clip_json(report);
+                if planned.titled_video_candidate {
+                    clip["titled_video_candidate"] = json!(true);
+                }
+                note["clip"] = clip;
             }
             note
         })

@@ -249,6 +249,7 @@ fn identities_match(
                 !key.starts_with("arxiv:")
                     && !key.starts_with("doi:")
                     && !key.starts_with("audible:")
+                    && !key.starts_with("youtube:")
                     && !key.starts_with("raw:")
             })
             .cloned()

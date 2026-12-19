@@ -57,6 +57,99 @@ pub(super) fn render_note_with_fallback(
     render_note_in_day_zone(note, indent, revision, &[], Some(fallback))
 }
 
+/// Render a repeat Keep share of an already-filed YouTube video with a
+/// positive `?t=` / `&start=` offset as an ordinary task linking
+/// `[[ref/videos/<stem>]]` and the timestamped URL (preserving Keep's
+/// `💡` backlink), leaving the filed reference note untouched.
+pub(super) fn render_repeat_video_note(
+    note: &KeepNote,
+    indent: &str,
+    revision: bool,
+    ref_note_rel: &str,
+    timestamped_url: &str,
+    seconds: u32,
+) -> RenderedBlock {
+    match bob_env::configured_timezone() {
+        Some(tz) => render_repeat_video_note_in(
+            note,
+            indent,
+            revision,
+            ref_note_rel,
+            timestamped_url,
+            seconds,
+            &tz,
+        ),
+        None => render_repeat_video_note_in(
+            note,
+            indent,
+            revision,
+            ref_note_rel,
+            timestamped_url,
+            seconds,
+            &chrono::Local,
+        ),
+    }
+}
+
+fn render_repeat_video_note_in<Tz: chrono::TimeZone>(
+    note: &KeepNote,
+    indent: &str,
+    revision: bool,
+    ref_note_rel: &str,
+    timestamped_url: &str,
+    seconds: u32,
+    tz: &Tz,
+) -> RenderedBlock
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let wikilink_target =
+        ref_note_rel.strip_suffix(".md").unwrap_or(ref_note_rel);
+    let wikilink = format!("[[{wikilink_target}]]");
+    let stamp =
+        crate::native::highlights_ref::youtube::format_timestamp(seconds);
+    let moment_link = format!("[{stamp}]({timestamped_url})");
+    let note_title = normalize_body(&note.content.title);
+    let mut task_text = if !note_title.is_empty()
+        && !crate::native::highlights_ref::target::looks_like_url(&note_title)
+    {
+        format!(
+            "{} · {wikilink} · {moment_link}",
+            escape_task_text(&note_title)
+        )
+    } else {
+        format!("Watch {wikilink} ({moment_link})")
+    };
+    if revision {
+        task_text.push_str(" · revised");
+    }
+    if let Some(url) = note.url.as_deref().filter(|url| !url.trim().is_empty())
+    {
+        task_text.push_str(&format!(
+            " [💡]({} \"Open in Google Keep\")",
+            encode_source_url(url),
+        ));
+    }
+    let (created, birth) = created_in(note, tz);
+    let task_line =
+        capture::format_task_line(&task_text, &created, birth, None, None);
+
+    let mut lines = vec![task_line, format!("{indent}- {timestamped_url}")];
+    if !note.labels.is_empty() {
+        let labels = note
+            .labels
+            .iter()
+            .map(|label| escape_task_text(&normalize_body(label)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!("{indent}- 🏷 {labels}"));
+    }
+
+    RenderedBlock {
+        markdown: lines.join("\n"),
+    }
+}
+
 /// Date Keep notes in Bob's day: the config `timezone`, else the host zone.
 fn render_note_in_day_zone(
     note: &KeepNote,

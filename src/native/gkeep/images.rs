@@ -841,6 +841,7 @@ mod tests {
             skip_reason: None,
             ref_intent: None,
             ref_route: None,
+            titled_video_candidate: false,
         }
     }
 

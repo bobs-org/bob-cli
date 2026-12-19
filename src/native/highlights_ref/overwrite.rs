@@ -704,6 +704,9 @@ pub(super) fn prepare(
         if let Some(audible) = &store.audible_rel {
             touched.insert(PathBuf::from(audible));
         }
+        if let Some(video) = &store.video_rel {
+            touched.insert(PathBuf::from(video));
+        }
         for relative in &store.carried_rel_paths {
             if !relative.starts_with("_generated/ref-files")
                 || !super::local_links::carry::destination_is_contained(

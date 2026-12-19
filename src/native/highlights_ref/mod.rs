@@ -134,7 +134,7 @@ pub(crate) mod youtube;
 // Shared prose-table records and improved-grid pass for pandoc PDF renders.
 #[allow(dead_code)]
 pub(crate) mod table_layout;
-mod target;
+pub(crate) mod target;
 #[cfg(test)]
 mod tests;
 pub(crate) mod text;

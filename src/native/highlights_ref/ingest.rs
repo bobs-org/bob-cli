@@ -42,6 +42,7 @@ const INGEST_ARTICLE_REF_TYPE: &str = "blogs";
 const INGEST_PDF_REF_TYPE: &str = "papers";
 const INGEST_PODCAST_REF_TYPE: &str = "podcasts";
 const INGEST_AUDIOBOOK_REF_TYPE: &str = "books";
+const INGEST_VIDEO_REF_TYPE: &str = "videos";
 
 /// One URL ingest request.
 pub(crate) struct IngestRequest<'a> {
@@ -71,11 +72,12 @@ pub(crate) enum IngestRoute {
     Arxiv,
     Podcast,
     Audiobook,
+    Video,
 }
 
 impl IngestRoute {
-    /// The JSON spelling: `article`, `pdf`, `arxiv`, `podcast`, or
-    /// `audiobook`.
+    /// The JSON spelling: `article`, `pdf`, `arxiv`, `podcast`,
+    /// `audiobook`, or `video`.
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Article => "article",
@@ -83,6 +85,7 @@ impl IngestRoute {
             Self::Arxiv => "arxiv",
             Self::Podcast => "podcast",
             Self::Audiobook => "audiobook",
+            Self::Video => "video",
         }
     }
 }
@@ -642,6 +645,15 @@ fn lock_ingest_at(
 pub(crate) fn ingest_url(
     request: &IngestRequest,
 ) -> Result<IngestOutcome, IngestError> {
+    ingest_url_with_youtube_oembed(request, None)
+}
+
+/// [`ingest_url`] with an optional pre-fetched YouTube `oEmbed` payload
+/// so Google Keep titled-video verification never double-fetches tier 1.
+pub(crate) fn ingest_url_with_youtube_oembed(
+    request: &IngestRequest,
+    prefetched_oembed: Option<&super::youtube::metadata::OembedFloor>,
+) -> Result<IngestOutcome, IngestError> {
     let keep_reason = match super::intake::ingest_on_create() {
         Ok((true, _)) => None,
         Ok((false, why)) => Some(why),
@@ -655,11 +667,15 @@ pub(crate) fn ingest_url(
     .map_err(command_error)?;
     let episode = spotify_episode_for_ingest(request, spotify_url.as_deref());
     let audiobook = audible_book_for_ingest(request)?;
-    let dedupe_key = match (&episode, &arxiv, &audiobook) {
-        (Some(episode), _, _) => episode.dedupe_key(),
-        (None, _, Some(book)) => book.canonical_url().expect("book link"),
-        (None, Some(paper), _) => paper.dedupe_key(),
-        (None, None, None) => url.dedupe_key.clone(),
+    let video = youtube_video_for_ingest(request)?;
+    let dedupe_key = match (&episode, &arxiv, &audiobook, &video) {
+        (Some(episode), _, _, _) => episode.dedupe_key(),
+        (None, _, Some(book), _) => book.canonical_url().expect("book link"),
+        (None, _, _, Some(video)) => {
+            format!("https://www.youtube.com/watch?v={}", video.id)
+        }
+        (None, Some(paper), _, _) => paper.dedupe_key(),
+        (None, None, None, None) => url.dedupe_key.clone(),
     };
     // Pre-lock dedupe so already-known links never take the lock.
     // Existing references stay fast unchanged outcomes even when marked:
@@ -692,17 +708,21 @@ pub(crate) fn ingest_url(
     }
     // For a new marked import, resolve/validate the listen command
     // before fetch/render, while retaining the ingest lock and its
-    // under-lock dedupe recheck. Spotify episodes and Audible books skip
-    // this: `%l` is a hint, not narration.
-    let listen_command =
-        if request.listen && episode.is_none() && audiobook.is_none() {
-            Some(require_listen_command()?)
-        } else {
-            None
-        };
+    // under-lock dedupe recheck. Spotify episodes, Audible books, and
+    // YouTube videos skip this: `%l` is a hint, not narration.
+    let listen_command = if request.listen
+        && episode.is_none()
+        && audiobook.is_none()
+        && video.is_none()
+    {
+        Some(require_listen_command()?)
+    } else {
+        None
+    };
 
-    // Web articles, Spotify episodes, and Audible books save a source
-    // store; its verified pointer rides intake the way create's does.
+    // Web articles, Spotify episodes, Audible books, and YouTube videos
+    // save a source store; its verified pointer rides intake the way
+    // create's does.
     let (outcome, source_pointer) = if let Some(episode) = episode {
         ingest_podcast_route(
             &config,
@@ -722,6 +742,17 @@ pub(crate) fn ingest_url(
             superseded_legacy,
             request.parent,
             request.progress,
+        )?
+    } else if let Some(video) = video {
+        ingest_video_route(
+            &config,
+            video,
+            &url,
+            &recorded,
+            superseded_legacy,
+            request.parent,
+            request.progress,
+            prefetched_oembed,
         )?
     } else if let Some(paper) = arxiv {
         let outcome = ingest_arxiv_route(
@@ -873,6 +904,29 @@ fn audible_book_for_ingest(
     }
 }
 
+/// The YouTube video this ingest names, if it names one. Anything else
+/// on a YouTube host fails as a typed, permanent `unsupported_content`
+/// error carrying the refusal message and hint.
+fn youtube_video_for_ingest(
+    request: &IngestRequest,
+) -> Result<Option<super::youtube::YouTubeVideo>, IngestError> {
+    use super::youtube::YouTubeLink;
+    let Some(link) = YouTubeLink::parse(request.url) else {
+        return Ok(None);
+    };
+    if let Some(refusal) = link.refusal() {
+        return Err(IngestError {
+            kind: IngestErrorKind::UnsupportedContent,
+            message: refusal.message.clone(),
+            hint: Some(refusal.hint.to_string()),
+            retryable_override: Some(false),
+        });
+    }
+    let from_original = YouTubeLink::parse(request.original)
+        .and_then(|parsed| parsed.video().cloned());
+    Ok(from_original.or_else(|| link.video().cloned()))
+}
+
 /// Map a dossier failure to a typed ingest error without going through
 /// the substring classifier: HTTP statuses, transport, missing title,
 /// and adapter render/browser failures keep the kinds the plan names.
@@ -984,6 +1038,88 @@ fn audiobook_ingest_error(
                 }
             }
         },
+        DossierError::Render { message, hint } => {
+            let kind = if message.starts_with("browser:") {
+                IngestErrorKind::Browser
+            } else {
+                IngestErrorKind::Render
+            };
+            IngestError {
+                kind,
+                message,
+                hint,
+                retryable_override: None,
+            }
+        }
+        DossierError::Io { message } => IngestError {
+            kind: IngestErrorKind::Internal,
+            message,
+            hint: None,
+            retryable_override: None,
+        },
+    }
+}
+
+/// Map a YouTube metadata error to a typed ingest error without going
+/// through the substring classifier.
+pub(crate) fn youtube_metadata_ingest_error(
+    error: super::youtube::metadata::YoutubeError,
+) -> IngestError {
+    use super::youtube::metadata::YoutubeError;
+    match error {
+        YoutubeError::UnsupportedContent { .. } => {
+            let rendered = error.render();
+            let (message, hint) = match rendered.split_once("\nhint: ") {
+                Some((msg, hint)) => (msg.to_string(), Some(hint.to_string())),
+                None => (rendered, None),
+            };
+            IngestError {
+                kind: IngestErrorKind::UnsupportedContent,
+                message,
+                hint,
+                retryable_override: Some(false),
+            }
+        }
+        YoutubeError::HttpStatus { status, .. } => {
+            let rendered = error.render();
+            let (message, hint) = match rendered.split_once("\nhint: ") {
+                Some((msg, hint)) => (msg.to_string(), Some(hint.to_string())),
+                None => (rendered, None),
+            };
+            IngestError {
+                kind: IngestErrorKind::HttpStatus,
+                message,
+                hint,
+                retryable_override: Some(
+                    super::fetch::http_status_is_retryable(status),
+                ),
+            }
+        }
+        YoutubeError::Fetch { ref message, .. } => {
+            let kind = if message.starts_with("timed out") {
+                IngestErrorKind::Timeout
+            } else {
+                IngestErrorKind::Network
+            };
+            let rendered = error.render();
+            IngestError {
+                kind,
+                message: rendered,
+                hint: None,
+                retryable_override: None,
+            }
+        }
+    }
+}
+
+/// Map a YouTube dossier failure to a typed ingest error without going
+/// through the substring classifier.
+fn youtube_ingest_error(
+    error: super::youtube::dossier::DossierError,
+) -> IngestError {
+    use super::youtube::dossier::DossierError;
+    match error {
+        DossierError::Metadata(error) => youtube_metadata_ingest_error(error),
         DossierError::Render { message, hint } => {
             let kind = if message.starts_with("browser:") {
                 IngestErrorKind::Browser
@@ -1253,6 +1389,138 @@ fn ingest_audiobook_route(
             INGEST_AUDIOBOOK_REF_TYPE.to_string(),
             Some(dossier.title),
             IngestRoute::Audiobook,
+            superseded_legacy,
+        ),
+        source_pointer,
+    ))
+}
+
+/// File a YouTube video through the shared dossier builder.
+#[allow(clippy::too_many_arguments)]
+fn ingest_video_route(
+    config: &Config,
+    video: super::youtube::YouTubeVideo,
+    url: &WebUrl,
+    recorded: &[super::sources::RecordedSource],
+    superseded_legacy: Option<String>,
+    parent: &str,
+    progress: Option<&dyn Fn(&str)>,
+    prefetched_oembed: Option<&super::youtube::metadata::OembedFloor>,
+) -> Result<(IngestOutcome, Option<String>), IngestError> {
+    use super::youtube::dossier::{self, VideoOverrides};
+    let (table_layout, table_prose_words) =
+        super::create::table_layout_settings().map_err(command_error)?;
+    let tables = super::clip_adapter::TablesSettings {
+        layout: table_layout,
+        prose_words: table_prose_words,
+    };
+    let clock = capture_clock();
+    let scratch =
+        super::workdir::ScratchDir::create("ingest").map_err(command_error)?;
+    if let Some(report) = progress {
+        report("capturing video…");
+    }
+    if let Some(warning) = &video.warning
+        && let Some(report) = progress
+    {
+        report(&format!("warning: {warning}"));
+    }
+    let (enrich_auto, api_key) =
+        super::create::youtube_settings().map_err(command_error)?;
+    let dossier = dossier::prepare_with_overrides_and_oembed(
+        &video.id,
+        video.shared_at_seconds,
+        enrich_auto,
+        api_key.as_deref(),
+        &VideoOverrides::default(),
+        &clock.date,
+        scratch.path(),
+        progress,
+        prefetched_oembed,
+    )
+    .map_err(youtube_ingest_error)?;
+    for warning in &dossier.warnings {
+        if let Some(report) = progress {
+            report(&format!("warning: {warning}"));
+        }
+    }
+    let key = dossier.canonical_url();
+    let mut keys = vec![key.clone()];
+    if url.dedupe_key != key {
+        keys.push(url.dedupe_key.clone());
+    }
+    let identity = DefaultTargetIdentity::Url { keys, recorded };
+    let stem = dossier.stem();
+    let plan = plan_default_target(
+        config,
+        std::ffi::OsStr::new(&stem),
+        INGEST_VIDEO_REF_TYPE,
+        false,
+        &identity,
+    )
+    .map_err(command_error)?;
+    let final_stem = plan.stem.clone();
+    if let Some(outcome) =
+        outcome_for_refusing_hit(config, recorded, &key, Some(&plan.target))
+            .or_else(|| {
+                outcome_for_refusing_hit(
+                    config,
+                    recorded,
+                    &url.dedupe_key,
+                    Some(&plan.target),
+                )
+            })
+    {
+        return Ok((outcome, None));
+    }
+    let mut fields = super::create::youtube_route::marker_fields(&dossier);
+    fields.push((
+        super::FIELD_CAPTURED,
+        MarkerValue::String(clock.stamp.clone()),
+    ));
+    let marker = compose_marker(
+        INGEST_STATUS,
+        parent,
+        &dossier.metadata.title,
+        Some(&final_stem),
+        &fields,
+    )
+    .map_err(command_error)?;
+    let rendered = dossier.render(tables).map_err(youtube_ingest_error)?;
+    for warning in &rendered.warnings {
+        if let Some(report) = progress {
+            report(&format!("warning: {warning}"));
+        }
+    }
+    let stripped =
+        super::link_gate::gate_rendered_pdf(&rendered.pdf, &config.bob_dir)
+            .map_err(|error| command_error(CommandError::new(error)))?;
+    let info = PdfInfo {
+        title: Some(dossier.metadata.title.clone()),
+        author: dossier.pdf_author(),
+    };
+    stamp_and_install(&rendered.pdf, &plan.target, &marker, &info)
+        .map_err(command_error)?;
+    let snapshot = dossier.video_snapshot();
+    let source_pointer = super::web_source::persist_video_store_quiet(
+        config,
+        &plan,
+        &rendered.pdf,
+        &plan.target,
+        rendered.source_html.as_deref(),
+        rendered.code_anchors.as_deref(),
+        dossier.canonical_url(),
+        &snapshot,
+        progress,
+        &stripped,
+    );
+    let _ = scratch.path();
+    Ok((
+        clipped_created(
+            vault_relative_path_value(config, &plan.target),
+            INGEST_VIDEO_REF_TYPE.to_string(),
+            Some(dossier.metadata.title),
+            IngestRoute::Video,
             superseded_legacy,
         ),
         source_pointer,
@@ -2443,5 +2711,83 @@ mod tests {
             assert_eq!(mapped.kind, kind, "{error:?}");
             assert_eq!(mapped.retryable(), retryable, "{error:?}");
         }
+    }
+
+    #[test]
+    fn youtube_metadata_ingest_error_preserves_retryability() {
+        use super::super::youtube::metadata::YoutubeError;
+        let video_id = "CikQoscoTsQ".to_string();
+        let cases = [
+            (
+                YoutubeError::UnsupportedContent {
+                    video_id: video_id.clone(),
+                    detail: "HTTP 404".into(),
+                },
+                IngestErrorKind::UnsupportedContent,
+                false,
+            ),
+            (
+                YoutubeError::HttpStatus {
+                    video_id: video_id.clone(),
+                    status: 503,
+                },
+                IngestErrorKind::HttpStatus,
+                true,
+            ),
+            (
+                YoutubeError::HttpStatus {
+                    video_id: video_id.clone(),
+                    status: 404,
+                },
+                IngestErrorKind::HttpStatus,
+                false,
+            ),
+            (
+                YoutubeError::Fetch {
+                    video_id: video_id.clone(),
+                    message: "timed out fetching oEmbed".into(),
+                },
+                IngestErrorKind::Timeout,
+                true,
+            ),
+            (
+                YoutubeError::Fetch {
+                    video_id,
+                    message: "could not connect".into(),
+                },
+                IngestErrorKind::Network,
+                true,
+            ),
+        ];
+        for (error, kind, retryable) in cases {
+            let mapped = youtube_metadata_ingest_error(error.clone());
+            assert_eq!(mapped.kind, kind, "{error:?}");
+            assert_eq!(mapped.retryable(), retryable, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn youtube_ingest_error_maps_render_and_io() {
+        use super::super::youtube::dossier::DossierError;
+        let browser = youtube_ingest_error(DossierError::Render {
+            message: "browser: chrome crashed".into(),
+            hint: Some("retry".into()),
+        });
+        assert_eq!(browser.kind, IngestErrorKind::Browser);
+        assert!(browser.retryable());
+
+        let render = youtube_ingest_error(DossierError::Render {
+            message: "render: empty PDF".into(),
+            hint: None,
+        });
+        assert_eq!(render.kind, IngestErrorKind::Render);
+        assert!(!render.retryable());
+
+        let io = youtube_ingest_error(DossierError::Io {
+            message: "disk full".into(),
+        });
+        assert_eq!(io.kind, IngestErrorKind::Internal);
+        assert!(!io.retryable());
+        assert_eq!(IngestRoute::Video.as_str(), "video");
     }
 }

@@ -174,12 +174,13 @@ fn claim_off_cases_stay_tasks() {
 #[test]
 fn excluded_hosts_stay_tasks() {
     let defaults = UrlRoutingPolicy::default();
-    assert_task("https://youtube.com/watch?v=1", Some(&defaults));
-    assert_task("https://m.youtube.com/watch?v=1", Some(&defaults));
+    assert_task("https://github.com/bobs-org/bob-cli", Some(&defaults));
+    assert_task("https://gist.github.com/user/1", Some(&defaults));
     // The same host claims when nothing excludes it.
     let open = open_policy();
-    let parsed = execute_routing("https://youtube.com/watch?v=1", Some(&open))
-        .expect("open policy claims");
+    let parsed =
+        execute_routing("https://github.com/bobs-org/bob-cli", Some(&open))
+            .expect("open policy claims");
     assert!(matches!(parsed.kind, CaptureKind::Ref(_)));
 }
 

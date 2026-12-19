@@ -12,6 +12,10 @@ use super::audible_fake::{
 };
 use super::fake_clip::*;
 use super::spotify_fake::{FakeSpotify, CANONICAL, ID, STEM, TITLE};
+use super::youtube_fake::{
+    FakeYoutube, LONG_CANONICAL, LONG_ID, SHORT_CANONICAL, SHORT_CLEAN_TITLE,
+    SHORT_ID, SHORT_RAW_TITLE, SHORT_STEM,
+};
 use crate::support::*;
 use std::fs;
 
@@ -178,6 +182,46 @@ fn seed_pending_audible(
     });
     fs::write(&path, serde_json::to_vec_pretty(&job).expect("encode job"))
         .expect("seed pending Audible job");
+    path
+}
+
+fn seed_pending_youtube(
+    temp: &TempDir,
+    vault: &std::path::Path,
+    id: &str,
+    original_url: &str,
+    canonical_url: &str,
+    listen: bool,
+) -> std::path::PathBuf {
+    let pending = state_dir(temp).join("bob-cli/ref/jobs/pending");
+    fs::create_dir_all(&pending).expect("create pending dir");
+    let path = pending.join(format!("{id}.json"));
+    let display = canonical_url
+        .trim_start_matches("https://")
+        .trim_start_matches("http://");
+    let job = serde_json::json!({
+        "schema_version": 1,
+        "id": id,
+        "created_at": FIXED_CREATED_AT,
+        "source": "capture",
+        "bob_dir": vault,
+        "url": original_url,
+        "cleaned_url": canonical_url,
+        "dedupe_key": canonical_url,
+        "display": display,
+        "route_hint": "video",
+        "listen": listen,
+        "parent": "mac_inbox",
+        "attempts": 0,
+        "fallback": {
+            "relative_target": "mac_inbox.md",
+            "task_line": format!(
+                "- [ ] #task {original_url} [created::2026-10-07]"
+            ),
+        },
+    });
+    fs::write(&path, serde_json::to_vec_pretty(&job).expect("encode job"))
+        .expect("seed pending YouTube job");
     path
 }
 
@@ -1724,6 +1768,164 @@ fn ref_jobs_run_filed_family_never_mints_reread() {
         after, before,
         "no new __vN reading may appear without an explicit reread"
     );
+}
+
+#[test]
+fn ref_jobs_run_files_a_youtube_video_through_the_dossier_and_ignores_listen() {
+    let temp = TempDir::new("bob-cli-ref-jobs-youtube");
+    let vault = seed_jobs_git_vault(&temp);
+    let youtube = FakeYoutube::new(&temp);
+    let adapter = FakeClip::new(&temp, "fake");
+    let render = temp.path().join("render");
+    fs::create_dir_all(&render).expect("create render dir");
+    let source = render.join("source.html");
+    fs::write(
+        &source,
+        format!(
+            "<!doctype html><html><body><article><h1>{SHORT_CLEAN_TITLE}</h1>\
+             <p><a href=\"{SHORT_CANONICAL}\">Watch</a></p></article></body></html>"
+        ),
+    )
+    .expect("write youtube source view");
+    let response = serde_json::json!({
+        "protocol": 1,
+        "ok": true,
+        "op": "render",
+        "pdf_bytes": 2400,
+        "source_html": source.to_string_lossy(),
+        "images": {"total": 1, "kept": 1, "skipped_small": 0, "failed": 0},
+        "warnings": [],
+    });
+    adapter.respond_render(&serde_json::to_string(&response).expect("JSON"));
+
+    let share_url =
+        format!("https://youtube.com/shorts/{SHORT_ID}?si=keep&t=12");
+    seed_pending_youtube(
+        &temp,
+        &vault,
+        "20261007T143012-youtube",
+        &share_url,
+        SHORT_CANONICAL,
+        true,
+    );
+
+    let output = jobs_command(&temp, &vault, &["run"])
+        .env("BOB_WEB_CLIP_ADAPTER", &adapter.path)
+        .env("BOB_TEST_FIXTURE_PDF", adapter.root.join("fixture.pdf"))
+        .env("BOB_HIGHLIGHTS_CURL", &youtube.curl)
+        .env("FAKE_CURL_ROOT", &youtube.root)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .output()
+        .expect("run bob ref jobs run for YouTube");
+    assert_success(&output);
+
+    let note_path = vault.join(format!("ref/videos/{SHORT_STEM}.md"));
+    let note = fs::read_to_string(&note_path).expect("read filed youtube note");
+    assert!(
+        note.contains("ref_type: videos")
+            && note.contains(&format!("title: \"{SHORT_CLEAN_TITLE}\""))
+            && note.contains("video_format: short")
+            && note.contains("duration_seconds: 45")
+            && note.contains("shared_at_seconds: 12")
+            && !note.contains("#shorts")
+            && !note.contains("audio_path:"),
+        "youtube ref note:\n{note}"
+    );
+    assert!(
+        vault.join(format!("lib/videos/{SHORT_STEM}.pdf")).is_file(),
+        "youtube dossier PDF lands in lib/videos"
+    );
+
+    let payload = adapter.rendered_article();
+    assert_eq!(payload["kind"], "youtube_video", "{payload}");
+    assert_eq!(payload["source_url"], SHORT_CANONICAL, "{payload}");
+    assert_eq!(payload["youtube_video"]["video_id"], SHORT_ID, "{payload}");
+    assert_eq!(
+        payload["youtube_video"]["video_format"], "short",
+        "{payload}"
+    );
+
+    let video_json_path =
+        vault.join(format!(".bob/ref-sources/videos/{SHORT_STEM}/video.json"));
+    if video_json_path.exists() {
+        let video_json: serde_json::Value = serde_json::from_str(
+            &fs::read_to_string(&video_json_path).expect("read video.json"),
+        )
+        .expect("parse video.json");
+        assert_eq!(video_json["video_id"], SHORT_ID);
+        assert_eq!(video_json["original_title"], SHORT_RAW_TITLE);
+    }
+
+    let report = stdout(&output);
+    assert!(
+        !report.contains("companion audio"),
+        "ingest ignores %l on a YouTube video:\n{report}"
+    );
+    let done = done_contents(&temp);
+    assert!(
+        done.contains("\"intake\":\"ingested\"")
+            && done.contains(&format!("ref/videos/{SHORT_STEM}.md")),
+        "{done}"
+    );
+}
+
+#[test]
+fn ref_jobs_run_fails_private_youtube_video_permanently() {
+    let temp = TempDir::new("bob-cli-ref-jobs-youtube-private");
+    let vault = seed_jobs_git_vault(&temp);
+    let youtube = FakeYoutube::new(&temp);
+    youtube.serve_oembed(LONG_ID, 404, "");
+    youtube.serve_shorts(LONG_ID, 404, "");
+    youtube.serve_watch(LONG_ID, 404, "");
+    let adapter = FakeClip::new(&temp, "fake");
+    seed_pending_youtube(
+        &temp,
+        &vault,
+        "20261007T143012-ytfail",
+        LONG_CANONICAL,
+        LONG_CANONICAL,
+        false,
+    );
+
+    let output = jobs_command(&temp, &vault, &["run"])
+        .env("BOB_WEB_CLIP_ADAPTER", &adapter.path)
+        .env("BOB_TEST_FIXTURE_PDF", adapter.root.join("fixture.pdf"))
+        .env("BOB_HIGHLIGHTS_CURL", &youtube.curl)
+        .env("FAKE_CURL_ROOT", &youtube.root)
+        .env("BOB_HIGHLIGHTS_INGEST_ON_CREATE", "1")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            temp.path().join("bob_sync.lock"),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            temp.path().join("vault-sync.json"),
+        )
+        .output()
+        .expect("run bob ref jobs run for unavailable YouTube video");
+    assert_success(&output);
+    let report = stdout(&output);
+    assert!(
+        report.contains("ok 1 fell back")
+            && report.contains("unsupported_content"),
+        "{report}"
+    );
+    let inbox = fs::read_to_string(vault.join("mac_inbox.md"))
+        .expect("read fallback target");
+    assert!(
+        inbox.contains("⚠️ Clip failed (unsupported_content)")
+            && inbox.contains(LONG_CANONICAL),
+        "{inbox}"
+    );
+    assert!(!adapter.render_called());
 }
 
 /// Every file under `dir` whose name carries a `__v` reading suffix.

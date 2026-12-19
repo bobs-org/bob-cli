@@ -32,10 +32,14 @@ pub(crate) struct YouTubeVideo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct YouTubeRefusal {
-    #[allow(dead_code)]
     pub(crate) message: String,
-    #[allow(dead_code)]
     pub(crate) hint: &'static str,
+}
+
+impl YouTubeRefusal {
+    pub(crate) fn render(&self) -> String {
+        format!("{}\nhint: {}", self.message, self.hint)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,13 +201,55 @@ impl YouTubeLink {
             .map(|video| format!("{CANONICAL_ORIGIN}/watch?v={}", video.id))
     }
 
-    #[allow(dead_code)]
     pub(crate) fn refusal(&self) -> Option<&YouTubeRefusal> {
         match self {
             Self::Video(_) => None,
             Self::Unsupported { refusal, .. } => Some(refusal),
         }
     }
+}
+
+/// `--listen` refusal for any YouTube TARGET.
+pub(crate) fn listen_refusal() -> YouTubeRefusal {
+    YouTubeRefusal {
+        message: "--listen does not apply to YouTube videos: YouTube videos play on YouTube"
+            .to_string(),
+        hint: "drop -L; watch on YouTube",
+    }
+}
+
+/// Refusal for a YouTube link among several create TARGETs.
+pub(crate) fn collection_refusal(url: &str) -> YouTubeRefusal {
+    YouTubeRefusal {
+        message: format!("YouTube videos are captured one at a time: {url}"),
+        hint: "run bob ref create once per video",
+    }
+}
+
+/// Validate a single `bob ref create` TARGET when it names a YouTube host.
+/// Returns `Ok(None)` when `raw` is not a YouTube link.
+///
+/// `-L` and non-video YouTube paths refuse with exit 2 before any capture or
+/// network work. A supported video link keeps `raw` intact (including `?t=`)
+/// so `youtube_route` and duplicate moment hints retain the shared offset.
+pub(crate) fn prepare_create_target(
+    raw: &str,
+    listen: bool,
+) -> super::Result<Option<String>> {
+    let raw = raw.trim();
+    let Some(link) = YouTubeLink::parse(raw) else {
+        return Ok(None);
+    };
+    let usage = |refusal: &YouTubeRefusal| {
+        super::CommandError::new(refusal.render()).with_exit_code(2)
+    };
+    if listen {
+        return Err(usage(&listen_refusal()));
+    }
+    if let Some(refusal) = link.refusal() {
+        return Err(usage(refusal));
+    }
+    Ok(Some(raw.to_string()))
 }
 
 pub(crate) fn is_youtube_host(host: &str) -> bool {
@@ -342,10 +388,10 @@ fn parse_timestamp(raw: &str) -> Option<u32> {
     if raw.is_empty() {
         return None;
     }
-    if let Some(seconds) = raw.strip_suffix('s') {
-        if seconds.bytes().all(|byte| byte.is_ascii_digit()) {
-            return seconds.parse().ok();
-        }
+    if let Some(seconds) = raw.strip_suffix('s')
+        && seconds.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return seconds.parse().ok();
     }
     if raw.bytes().all(|byte| byte.is_ascii_digit()) {
         return raw.parse().ok();
@@ -387,7 +433,6 @@ fn parse_timestamp(raw: &str) -> Option<u32> {
 
 /// Normalize a YouTube/oEmbed title for display, removing trailing hashtag
 /// spam while preserving hashtags that are part of the title itself.
-#[allow(dead_code)]
 pub(crate) fn clean_video_title(raw: &str) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut words: Vec<&str> = collapsed
@@ -431,7 +476,6 @@ fn is_hashtag(word: &str) -> bool {
 }
 
 /// Remove YouTube's common title suffix before comparing Keep titles.
-#[allow(dead_code)]
 pub(crate) fn strip_youtube_title_suffix(raw: &str) -> &str {
     let trimmed = raw.trim();
     trimmed
@@ -446,7 +490,6 @@ pub(crate) fn strip_youtube_title_suffix(raw: &str) -> &str {
 }
 
 /// Case- and punctuation-insensitive title key for Keep/oEmbed matching.
-#[allow(dead_code)]
 pub(crate) fn fold_title(raw: &str) -> String {
     clean_video_title(strip_youtube_title_suffix(raw))
         .chars()
@@ -459,7 +502,6 @@ pub(crate) fn fold_title(raw: &str) -> String {
 }
 
 /// Stable lowercase file stem for a video title.
-#[allow(dead_code)]
 pub(crate) fn video_stem(raw: &str) -> String {
     let title = clean_video_title(raw);
     let mut stem = String::new();
@@ -489,7 +531,6 @@ pub(crate) fn video_stem(raw: &str) -> String {
 }
 
 /// Human duration used on video rows and copy-moment hints.
-#[allow(dead_code)]
 pub(crate) fn format_duration_seconds(seconds: u32) -> String {
     if seconds < 60 {
         format!("{seconds} sec")
@@ -518,7 +559,14 @@ pub(crate) fn format_timestamp(seconds: u32) -> String {
     }
 }
 
-#[allow(dead_code)]
+/// Ready-to-copy Markdown link for a shared YouTube video moment.
+pub(crate) fn moment_markdown_link(video_id: &str, seconds: u32) -> String {
+    format!(
+        "[{}]({CANONICAL_ORIGIN}/watch?v={video_id}&t={seconds}s)",
+        format_timestamp(seconds)
+    )
+}
+
 pub(crate) fn listen_ignored_hint() -> &'static str {
     "YouTube videos play on YouTube · %l ignored"
 }
@@ -609,7 +657,7 @@ pub(crate) mod test_support {
 
     use crate::native::env::TestEnvGuard;
 
-    /// One fake curl: oEmbed, shorts, watch, API, and poster surfaces
+    /// One fake curl: oEmbed, shorts, watch, and API surfaces
     /// answer 404 until served.
     pub(crate) struct FakeYoutube {
         pub(crate) root: tempfile::TempDir,
@@ -635,19 +683,6 @@ pub(crate) mod test_support {
                 root,
                 _guard: guard,
             }
-        }
-
-        fn serve(&self, surface: &str, status: u16, body: &[u8]) {
-            let root = self.root.path();
-            fs::write(
-                root.join(format!("{surface}.status")),
-                status.to_string(),
-            )
-            .expect("write fake status");
-            fs::write(root.join(format!("{surface}.type")), "text/html")
-                .expect("write fake type");
-            fs::write(root.join(format!("{surface}.body")), body)
-                .expect("write fake body");
         }
 
         /// Serve the oEmbed floor for one video ID (JSON body).
@@ -704,27 +739,6 @@ pub(crate) mod test_support {
                 status,
                 body.as_bytes(),
             );
-        }
-
-        /// Serve a poster URL with raw bytes.
-        pub(crate) fn serve_poster(
-            &self,
-            url: &str,
-            status: u16,
-            content_type: &str,
-            body: &[u8],
-        ) {
-            let root = self.root.path();
-            let surface = url_surface(url);
-            fs::write(
-                root.join(format!("{surface}.status")),
-                status.to_string(),
-            )
-            .expect("write fake status");
-            fs::write(root.join(format!("{surface}.type")), content_type)
-                .expect("write fake type");
-            fs::write(root.join(format!("{surface}.body")), body)
-                .expect("write fake body");
         }
 
         fn serve_url(&self, url: &str, status: u16, body: &[u8]) {

@@ -116,6 +116,10 @@ pub(super) struct PlannedNote {
     /// Trailing `@route` on a URL-only note, lowercased, when present.
     /// Routing never becomes part of the clip target.
     pub(super) ref_route: Option<String>,
+    /// True when the note is a plain-text unshared YouTube share with a
+    /// single-line non-URL title and no matching `WebLink`; pull runs
+    /// one bounded `oEmbed` title check before deciding ref vs. task.
+    pub(super) titled_video_candidate: bool,
 }
 
 /// The classified plan plus per-state counts.
@@ -237,6 +241,7 @@ fn classify_one_with_imports(
         skip_reason: None,
         ref_intent: None,
         ref_route: None,
+        titled_video_candidate: false,
     };
     let skip = |state: NoteState| {
         let mut skipped = planned.clone();
@@ -305,13 +310,20 @@ fn classify_one_with_imports(
         return planned;
     }
     if let Some(policy) = opts.routing.as_ref()
-        && let Some((intent, route)) = url_only_intent(note, policy)
+        && let Some(classified) = url_only_classification(note, policy)
     {
         planned.action = PlanAction::CreateRef;
-        planned.ref_intent = Some(intent);
-        planned.ref_route = route;
+        planned.ref_intent = Some(classified.intent);
+        planned.ref_route = classified.route;
+        planned.titled_video_candidate = classified.titled_video_candidate;
     }
     planned
+}
+
+struct UrlOnlyClassification {
+    intent: RefIntent,
+    route: Option<String>,
+    titled_video_candidate: bool,
 }
 
 /// The R5 URL-only rule: the note holds exactly one bare link (plus an
@@ -325,10 +337,18 @@ fn classify_one_with_imports(
 /// route and `%l` never become part of the clip target. `URL %l` requests
 /// companion audio; `URL %l @route` adds an explicit parent.
 /// `URL @route %l`, attached `path@`, and leading routes stay ordinary notes.
+#[cfg(test)]
 pub(super) fn url_only_intent(
     note: &KeepNote,
     policy: &UrlRoutingPolicy,
 ) -> Option<(RefIntent, Option<String>)> {
+    url_only_classification(note, policy).map(|c| (c.intent, c.route))
+}
+
+fn url_only_classification(
+    note: &KeepNote,
+    policy: &UrlRoutingPolicy,
+) -> Option<UrlOnlyClassification> {
     if note.kind != super::model::KeepNoteKind::Note {
         return None;
     }
@@ -345,10 +365,10 @@ pub(super) fn url_only_intent(
     let body = note.content.text.trim();
     // Body shapes: `URL`, `URL @route`, `URL %l`, and `URL %l @route`.
     if !body.is_empty() {
-        if let Some((intent, route)) =
+        if let Some(classified) =
             url_only_body_tokens(body, title, note, policy)
         {
-            return Some((intent, route));
+            return Some(classified);
         }
         // A non-empty body that is not a marked reference shape is not
         // R5, even when the title holds a URL.
@@ -370,75 +390,66 @@ fn url_only_body_tokens(
     title: &str,
     note: &KeepNote,
     policy: &UrlRoutingPolicy,
-) -> Option<(RefIntent, Option<String>)> {
+) -> Option<UrlOnlyClassification> {
     let tokens: Vec<&str> = field.split_whitespace().collect();
-    match tokens.as_slice() {
-        [url_token] => {
-            let intent = classify_token(url_token)?;
-            if !policy.admits(&intent, RoutingEntry::Gkeep) {
-                return None;
-            }
-            if !title.is_empty()
-                && strip_brackets(title) != strip_brackets(url_token)
-                && !link_title_matches(note, title, url_token)
-            {
-                return None;
-            }
-            Some((RefIntent::without_listen(intent), None))
-        }
-        // `URL %l`: listen with existing parent selection.
-        [url_token, marker] if *marker == "%l" => {
-            let intent = classify_token(url_token)?;
-            if !policy.admits(&intent, RoutingEntry::Gkeep) {
-                return None;
-            }
-            if !title.is_empty()
-                && strip_brackets(title) != strip_brackets(url_token)
-                && !link_title_matches(note, title, url_token)
-            {
-                return None;
-            }
-            Some((RefIntent::with_listen(intent), None))
-        }
+    let (url_token, listen, route) = match tokens.as_slice() {
+        [url_token] => (*url_token, false, None),
+        [url_token, marker] if *marker == "%l" => (*url_token, true, None),
         [url_token, route_token] => {
             // `%l` is handled above; a second token that is not a plain
             // route stays an ordinary note.
             if *route_token == "%l" {
                 return None;
             }
-            let route = parse_trailing_route(route_token)?;
-            let intent = classify_token(url_token)?;
-            if !policy.admits(&intent, RoutingEntry::Gkeep) {
-                return None;
-            }
-            if !title.is_empty()
-                && strip_brackets(title) != strip_brackets(url_token)
-                && !link_title_matches(note, title, url_token)
-            {
-                return None;
-            }
-            Some((RefIntent::without_listen(intent), Some(route)))
+            (*url_token, false, Some(parse_trailing_route(route_token)?))
         }
-        // `URL %l @route`: listen with trailing explicit parent.
         [url_token, marker, route_token] if *marker == "%l" => {
             if *route_token == "%l" {
                 return None;
             }
-            let route = parse_trailing_route(route_token)?;
-            let intent = classify_token(url_token)?;
-            if !policy.admits(&intent, RoutingEntry::Gkeep) {
-                return None;
-            }
-            if !title.is_empty()
-                && strip_brackets(title) != strip_brackets(url_token)
-                && !link_title_matches(note, title, url_token)
-            {
-                return None;
-            }
-            Some((RefIntent::with_listen(intent), Some(route)))
+            (*url_token, true, Some(parse_trailing_route(route_token)?))
         }
-        _ => None,
+        _ => return None,
+    };
+    let raw_intent = classify_token(url_token)?;
+    if !policy.admits(&raw_intent, RoutingEntry::Gkeep) {
+        return None;
     }
+    let intent = if listen {
+        RefIntent::with_listen(raw_intent)
+    } else {
+        RefIntent::without_listen(raw_intent)
+    };
+    if title.is_empty()
+        || strip_brackets(title) == strip_brackets(url_token)
+        || link_title_matches(note, title, url_token)
+    {
+        return Some(UrlOnlyClassification {
+            intent,
+            route,
+            titled_video_candidate: false,
+        });
+    }
+    if intent.route_hint == crate::native::url_routing::RouteHint::Video
+        && is_single_line_non_url_title(title)
+    {
+        return Some(UrlOnlyClassification {
+            intent,
+            route,
+            titled_video_candidate: true,
+        });
+    }
+    None
+}
+
+fn is_single_line_non_url_title(title: &str) -> bool {
+    !title.contains('\n')
+        && !title.contains('\r')
+        && !title.split_whitespace().any(|token| {
+            let stripped = strip_brackets(token);
+            crate::native::highlights_ref::target::looks_like_url(stripped)
+                || classify_token(stripped).is_some()
+        })
 }
 
 /// A plain trailing `@route` token, lowercased. Rejects `@@`, `+`/`:`/`#`
@@ -461,21 +472,39 @@ fn parse_trailing_route(token: &str) -> Option<String> {
 }
 
 /// Whether `title` equals the title of a `links` entry whose URL has
-/// `body`'s dedupe key. Both titles compare after casefolding and
-/// collapsing whitespace.
+/// `body`'s dedupe key. Both titles compare after casefolding,
+/// collapsing whitespace, and (for YouTube videos) stripping an optional
+/// trailing ` - YouTube` suffix.
 fn link_title_matches(note: &KeepNote, title: &str, body: &str) -> bool {
-    let want = fold_title(title);
+    let Some(body_intent) = classify_token(body) else {
+        return false;
+    };
+    let is_video =
+        body_intent.route_hint == crate::native::url_routing::RouteHint::Video;
+    let want = if is_video {
+        fold_title(
+            crate::native::highlights_ref::youtube::strip_youtube_title_suffix(
+                title,
+            ),
+        )
+    } else {
+        fold_title(title)
+    };
     if want.is_empty() {
         return false;
     }
-    let body_key = classify_token(body).map(|intent| intent.dedupe_key);
-    let Some(body_key) = body_key else {
-        return false;
-    };
     note.links.iter().any(|link| {
-        fold_title(&link.title) == want
-            && classify_token(&link.url)
-                .is_some_and(|intent| intent.dedupe_key == body_key)
+        let link_title = if is_video {
+            crate::native::highlights_ref::youtube::strip_youtube_title_suffix(
+                &link.title,
+            )
+        } else {
+            link.title.as_str()
+        };
+        (fold_title(&link.title) == want || fold_title(link_title) == want)
+            && classify_token(&link.url).is_some_and(|intent| {
+                intent.dedupe_key == body_intent.dedupe_key
+            })
     })
 }
 
@@ -1419,5 +1448,133 @@ mod tests {
         assert_eq!(error.exit_code(), 2);
         assert!(error.message().contains("ambiguous"));
         assert!(error.message().contains(&prefix));
+    }
+
+    #[test]
+    fn link_title_matches_strips_youtube_suffix_only() {
+        let (ledger, journal, _) = empty_plan();
+        let opts = routed_opts();
+        let url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+        let mut exact_yt = note("yt-exact", "2026-09-21T08:00:00Z");
+        exact_yt.content.title = "Rust Async Deep Dive".to_string();
+        exact_yt.content.text = url.to_string();
+        exact_yt.links.push(super::super::model::KeepLink {
+            url: url.to_string(),
+            title: "Rust Async Deep Dive - YouTube".to_string(),
+        });
+
+        let mut mismatch_yt = note("yt-mismatch", "2026-09-22T08:00:00Z");
+        mismatch_yt.content.title =
+            "Show grim reaper video to Kelly!".to_string();
+        mismatch_yt.content.text = url.to_string();
+        mismatch_yt.links.push(super::super::model::KeepLink {
+            url: url.to_string(),
+            title: "Original Title - YouTube".to_string(),
+        });
+
+        let mut article_yt_suffix =
+            note("art-yt-suffix", "2026-09-23T08:00:00Z");
+        article_yt_suffix.content.title = "Rust Async Deep Dive".to_string();
+        article_yt_suffix.content.text = "https://example.com/post".to_string();
+        article_yt_suffix.links.push(super::super::model::KeepLink {
+            url: "https://example.com/post".to_string(),
+            title: "Rust Async Deep Dive - YouTube".to_string(),
+        });
+
+        let plan = classify(
+            &[exact_yt, mismatch_yt, article_yt_suffix],
+            &ledger,
+            &journal,
+            &opts,
+        );
+        assert_eq!(plan.notes[0].action, PlanAction::CreateRef);
+        assert!(!plan.notes[0].titled_video_candidate);
+        assert_eq!(plan.notes[1].action, PlanAction::CreateRef);
+        assert!(plan.notes[1].titled_video_candidate);
+        assert_eq!(plan.notes[2].action, PlanAction::Write);
+        assert!(!plan.notes[2].titled_video_candidate);
+    }
+
+    #[test]
+    fn titled_youtube_candidate_detection_covers_guards_and_modifiers() {
+        let (ledger, journal, _) = empty_plan();
+        let opts = routed_opts();
+        let yt_url = "https://youtube.com/shorts/CikQoscoTsQ";
+
+        let mut candidate = note("yt-cand", "2026-09-21T08:00:00Z");
+        candidate.content.title = "Credits to Gasisa AI".to_string();
+        candidate.content.text = format!("{yt_url} %l @sase");
+
+        let mut untitled = note("yt-untitled", "2026-09-22T08:00:00Z");
+        untitled.content.title.clear();
+        untitled.content.text = yt_url.to_string();
+
+        let mut url_in_title = note("yt-url-title", "2026-09-23T08:00:00Z");
+        url_in_title.content.title = format!("See {yt_url}");
+        url_in_title.content.text = yt_url.to_string();
+
+        let mut multiline = note("yt-multi", "2026-09-24T08:00:00Z");
+        multiline.content.title = "Line one\nLine two".to_string();
+        multiline.content.text = yt_url.to_string();
+
+        let mut shared = note("yt-shared", "2026-09-25T08:00:00Z");
+        shared.content.title = "Shared video".to_string();
+        shared.content.text = yt_url.to_string();
+        shared.shared = true;
+
+        let mut attached = note("yt-attach", "2026-09-26T08:00:00Z");
+        attached.content.title = "Attached video".to_string();
+        attached.content.text = yt_url.to_string();
+        attached.attachments.push(super::super::model::Attachment {
+            kind: super::super::model::AttachmentKind::Image,
+            ..Default::default()
+        });
+
+        let mut article = note("art-titled", "2026-09-27T08:00:00Z");
+        article.content.title = "Titled article".to_string();
+        article.content.text = "https://example.com/post".to_string();
+
+        let plan = classify(
+            &[
+                candidate,
+                untitled,
+                url_in_title,
+                multiline,
+                shared,
+                attached,
+                article,
+            ],
+            &ledger,
+            &journal,
+            &opts,
+        );
+        assert_eq!(plan.notes[0].action, PlanAction::CreateRef);
+        assert!(plan.notes[0].titled_video_candidate);
+        assert_eq!(plan.notes[0].ref_route.as_deref(), Some("sase"));
+        assert!(plan.notes[0]
+            .ref_intent
+            .as_ref()
+            .is_some_and(|intent| intent.listen));
+
+        assert_eq!(plan.notes[1].action, PlanAction::CreateRef);
+        assert!(!plan.notes[1].titled_video_candidate);
+
+        assert_eq!(plan.notes[4].action, PlanAction::Skip);
+        assert_eq!(plan.notes[4].skip_reason.as_deref(), Some("shared"));
+        assert!(!plan.notes[4].titled_video_candidate);
+        assert!(url_only_intent(
+            &plan.notes[4].note,
+            opts.routing.as_ref().expect("policy"),
+        )
+        .is_none());
+
+        for idx in [2, 3, 5, 6] {
+            assert_eq!(
+                plan.notes[idx].action,
+                PlanAction::Write,
+                "idx {idx} should stay a task"
+            );
+            assert!(!plan.notes[idx].titled_video_candidate);
+        }
     }
 }

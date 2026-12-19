@@ -38,7 +38,8 @@ mod tests {
             normalize_exclude_host("HTTPS://WWW.Example.COM./"),
             Some("example.com".to_string()),
         );
-        assert!(DEFAULT_EXCLUDE_HOSTS.contains(&"youtube.com"));
+        assert!(!DEFAULT_EXCLUDE_HOSTS.contains(&"youtube.com"));
+        assert!(!DEFAULT_EXCLUDE_HOSTS.contains(&"youtu.be"));
         let policy = UrlRoutingPolicy::default();
         assert!(policy.admits(&intent, RoutingEntry::Capture));
         assert_eq!(Verdict::NotFound.as_str(), "not_found");

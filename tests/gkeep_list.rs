@@ -901,6 +901,66 @@ fn url_only_note_shows_parent_hint_for_resolved_and_asks_routes() {
 }
 
 #[test]
+fn titled_youtube_candidate_shows_check_hint_and_json_flag() {
+    let env = GkeepEnv::new("bob-cli-gkeep-list-yt-titled");
+    install_token_stub(&env);
+    let fake = FakeAdapter::new(&env, "adapter");
+    let n1 = note("Credits to Gasisa AI")
+        .id("keep-yt-cand")
+        .text("https://youtube.com/shorts/CikQoscoTsQ")
+        .build();
+    let n2 = note("Rust Async Deep Dive")
+        .id("keep-yt-linked")
+        .text("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
+        .link(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "Rust Async Deep Dive - YouTube",
+        )
+        .build();
+    let n3 = note("Shared video")
+        .id("keep-yt-shared")
+        .text("https://youtu.be/dQw4w9WgXcQ")
+        .shared()
+        .build();
+    fake.respond(
+        "snapshot",
+        &snapshot_ok("bryanbugyi34@gmail.com", vec![n1, n2, n3]),
+    );
+
+    let output = list_command(&env, &fake, &[]).output().expect("run");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains(
+            "Check video title → asks · gkeep_inbox · otherwise task"
+        ),
+        "titled video candidate hint:\n{text}"
+    );
+    assert!(
+        text.contains("🔗 ref → asks · gkeep_inbox"),
+        "matched YouTube WebLink ref hint:\n{text}"
+    );
+
+    let output = list_command(&env, &fake, &["-f", "json"])
+        .output()
+        .expect("run json");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let document: serde_json::Value =
+        serde_json::from_str(&stdout(&output)).expect("json parses");
+    let notes = document["keep"]["notes"].as_array().expect("notes array");
+    assert_eq!(
+        notes[0]["clip"]["titled_video_candidate"], true,
+        "{document}"
+    );
+    assert!(
+        notes[1]["clip"].get("titled_video_candidate").is_none()
+            || notes[1]["clip"]["titled_video_candidate"] == false,
+        "{document}"
+    );
+    assert!(notes[2]["clip"].is_null(), "{document}");
+}
+
+#[test]
 fn list_records_a_default_pull_observation() {
     let env = GkeepEnv::new("bob-cli-gkeep-list-status-cache");
     install_token_stub(&env);

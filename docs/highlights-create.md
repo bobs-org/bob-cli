@@ -1,16 +1,16 @@
 # `bob ref create` — vault notes, Markdown, PDF, and URL targets
 
 `bob ref create <TARGET>` turns a vault note, Markdown, a local PDF, a PDF URL,
-an arXiv paper URL, a Spotify podcast episode, or a web article URL into a
-Highlights-ready reference.
+an arXiv paper URL, a Spotify podcast episode, an Audible book, a YouTube
+video, or a web article URL into a Highlights-ready reference.
 By default, create files the PDF in `lib/`, writes the `ref/` note and reading
 task, commits those paths together, and pushes. If intake is kept or cannot
 run safely, create leaves the PDF in `xlib/` with a queue reason for
 `bob ref scan -i` or the host's local timer to drain later. For eligible vault notes,
 Bob first keeps a [snapshot](snapshots.md), then prints a **reading copy**
 (the PDF, reference note, and task). Other Markdown uses pandoc. Bob stamps
-a PDF as is, prints a Spotify episode as a dossier, and runs web article URLs
-through the web-article engine.
+a PDF as is, prints Spotify episodes, Audible books, and YouTube videos as
+dossiers, and runs web article URLs through the web-article engine.
 
 ```bash
 bob ref create [OPTIONS] <TARGET>...
@@ -33,6 +33,9 @@ bob ref create https://arxiv.org/abs/1706.03762 -d -P bob
 
 # Spotify podcast episode as an episode dossier, preview only (default ref type podcasts)
 bob ref create https://open.spotify.com/episode/4UgVFWty2I8hGAgSvT7pjC -d -P sase
+
+# YouTube video as a Short Poster or Long-Form Dossier, preview only (default ref type videos)
+bob ref create https://www.youtube.com/watch?v=CikQoscoTsQ -d -P bob
 
 # Web article through the web-article engine (default ref type blogs)
 bob ref create https://example.com/article/hello -P sase
@@ -500,6 +503,7 @@ full reference-import toolchain.
 | PDF URL or arXiv | `curl` for downloads |
 | Spotify episode | `curl` fetches metadata, cover, and optional publisher material; then `uv` runs the web-clip adapter with a supported browser (see Web article below) to print the episode PDF offline. No Spotify login is required |
 | Audible book | `curl` fetches the public catalog, chapter metadata, and cover; then `uv` runs the web-clip adapter's offline `render` operation. No browser, Audible login, or DRM audio is involved |
+| YouTube video | `curl` fetches oEmbed, `/shorts/<ID>`, `ytInitialData`, optional Data API v3 facts, and thumbnail poster; then `uv` runs the web-clip adapter's offline `render` operation. No `yt-dlp` or YouTube login is required |
 | Web article | `curl` for initial URL classification (skipped with `--html`), `uv` for the pinned Python adapter, and a browser: Google Chrome at `/opt/google/chrome/chrome`, `/usr/bin/google-chrome`, `/usr/bin/google-chrome-stable`, or the macOS Google Chrome app, then Playwright's bundled Chromium. Set `BOB_CHROME` for any other executable, including a system Chromium package. Headed retries use Xvfb on Linux and an off-screen window on macOS |
 | Markdown | `pandoc`, `xelatex`, the LaTeX packages below, and DejaVu Serif, DejaVu Sans, and DejaVu Sans Mono (`mainfont`, `sansfont`, and `monofont`) |
 | Markdown with Mermaid | `uv` and a discovered browser are optional; without them Mermaid blocks print as source with a visible note |
@@ -638,7 +642,7 @@ and whether the reading [credits an agent](#recapture) (`-g NAME`).
 | --- | --- |
 | Local PDF, PDF URL, arXiv paper, or Audible book | JSON with `ok`, `dry_run`, and `writes: "none"`. Book plans can include `outline` and `book_birth`. |
 | Markdown file or vault note | Without credit, a human-readable preview including the book plan for `-t books`. With credit, a short JSON object without the book plan. |
-| Web article, collection of articles, or Spotify episode | Without credit, a human-readable preview. With credit, the short JSON object. |
+| Web article, collection of articles, Spotify episode, or YouTube video | Without credit, a human-readable preview. With credit, the short JSON object. |
 
 The short object contains `ok`, `dry_run`, `writes: "none"`, `agent`, and
 `agent_url` (null without a URL). For a vault note eligible for
@@ -662,6 +666,7 @@ The preview can still read files and fetch URLs.
 | PDF URL | Downloads the PDF with `curl`, then prints the plan |
 | arXiv | Downloads the API metadata and the PDF, then prints the plan |
 | Spotify episode | Downloads the episode metadata and cover, then prints the plan. Nothing renders |
+| YouTube video | Runs the metadata ladder and poster fetch, then prints the plan. Nothing renders |
 | Web article | Launches the browser and loads the page. Image localization and the PDF write are skipped |
 | Web article with `--html` | Skips the `curl` classification fetch, launches the browser in html-file mode, and loads the page. Image localization and the PDF write are skipped |
 
@@ -679,6 +684,7 @@ state only.
 | arXiv (`arxiv.org` abs/html/pdf) | PDF fetched from `arxiv.org/pdf/<id>`, metadata from the API | `papers` | `-T`, arXiv API title, plausible Info `/Title`, `arXiv <id>` (no version) | `-N`, short-title stem, `arxiv_<id>` (no version) |
 | Spotify episode (`open.spotify.com/episode/…`, `spotify:episode:…`, short link) | Episode dossier printed from Spotify's public metadata | `podcasts` | `-T`, episode title | `-N`, title stem, `spotify_episode_<lowercased id>` |
 | Audible book (`audible.com/pd/…`, any marketplace) | Book Dossier printed from Audible's public catalog and first-party chapters | `books` | `-T`, Audible title | `-N`, title stem |
+| YouTube video (`youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/live/…`, `/embed/…`, `youtube-nocookie.com/embed/…`) | Short Poster or Long-Form Dossier printed from YouTube's bot-gate-resilient metadata ladder | `videos` | `-T`, clean de-hashtagged oEmbed title | `-N`, clean title stem |
 | Web article (HTML 2xx or 403/429/503) | Captured with the web-article engine | `blogs` | web-article rules (`-T` overrides the title) | web-article rules (`-N`) |
 | Several web articles (2–20 URLs) | Captured in order and composed into one PDF | `blogs` | Shared title prefix or humanized name (`-T` overrides) | Collection naming waterfall above |
 
@@ -1394,6 +1400,49 @@ call the third-party Audnexus service; or honor `-L`/`--listen` on an
 Audible link (that flag is refused). Listening remains reading: use the
 ordinary reading task and Pomodoro flow.
 
+## YouTube
+
+Supported single-video links (`youtube.com/watch?v=<ID>`, `youtu.be/<ID>`,
+`/shorts/<ID>`, `/live/<ID>`, `/embed/<ID>`, `/v/<ID>`, and
+`youtube-nocookie.com/embed/<ID>`) route to `videos` dossiers without
+`yt-dlp` or `ytInitialPlayerResponse`. Non-video YouTube links
+(channels, playlists, `/results`, `/feed/*`, `/paid_memberships`,
+`/clip/*`, `music.youtube.com/*`), `-L`/`--listen`, and multi-URL
+collections refuse with exit 2 before network work. Every spelling
+canonicalizes and dedupes as `https://www.youtube.com/watch?v=<ID>`
+(preserving `?t=` / `&start=` as `shared_at_seconds`), and `bob ref find`
+resolves `youtube:<ID>` case-preservingly.
+
+Metadata follows a 4-tier bot-gate-resilient ladder:
+
+1. **Tier 1 (`oEmbed`):** fails closed on missing title or HTTP `401`/
+   `403`/`404` (`unsupported_content`); timeouts and `408`/`429`/`5xx`
+   remain retryable.
+2. **Tier 2 (`/shorts/<ID>` + watch-page `ytInitialData`):** when
+   `highlights.youtube.enrich` is `auto` (default), non-redirecting
+   `/shorts/<ID>` distinguishes Shorts (`200`, `video_format: short`) from
+   standard videos (`303`, `video_format: standard`), and `ytInitialData`
+   extracts publish date, channel handle, description, and creator or
+   auto-chapters (failing open with one warning).
+3. **Tier 3 (optional YouTube Data API v3):** when `highlights.youtube.api_key`
+   or `BOB_YOUTUBE_API_KEY` is set and `enrich` is `auto`, upgrades
+   duration, publish date, channel title, and description; zero-config
+   capture works without any key.
+4. **Tier 4 (poster cascade):** `oar2.jpg` first for Shorts and
+   `maxresdefault.jpg` first for standard videos, falling back to
+   `sddefault.jpg`, `hqdefault.jpg`, oEmbed thumbnail, or a clean
+   typographic play plate.
+
+Short videos render as a 1-page Short Poster; standard videos render as a
+Long-Form Video Dossier with clickable chapter and description `?t=`
+deep links indexed into `code.json`. Trailing `#hashtag` spam is
+stripped from display titles and stems while `original_title` and full
+facts persist write-once in `.bob/ref-sources/videos/<stem>--<hash12>/video.json`.
+Notes stamp `duration_seconds`, `video_format`, and optional
+`shared_at_seconds` as derived frontmatter. On duplicate capture carrying a
+positive `?t=`, `bob ref create` prints a ready-to-copy `moment: [M:SS](…)`
+hint. Bare `-f` rereads as `<stem>__vN` and `-f overwrite` replaces in place.
+
 ## Book births
 
 A newly filed `books` reference normally births a settled
@@ -1416,7 +1465,7 @@ with `-H -`), and
 Markdown, vault-note, PDF/ArXiv URL, and Audible routes when the final
 effective ref type is `books` (`-t books` or the Audible default),
 including explicit type overrides; other types refuse, as do the article,
-podcast, collection, and meeting routes, exact `-o` output, and `--listen`
+podcast, video, collection, and meeting routes, exact `-o` output, and `--listen`
 attach to an already-captured reading. On `-f overwrite`, a classic book
 reading promotes to its chapter project using the replacement source's
 outline. `-c` supplies the replacement outline explicitly; `-W` keeps a
@@ -1592,18 +1641,19 @@ fails with `no free default filename for <stem>; pass -N/--name or -o/--output`.
 non-printing URL ingest shared by the capture background worker and
 `bob gkeep pull`. It composes the same building blocks as create
 (`resolve_url_syntactic`, `fetch_and_route`, `sources` dedupe,
-`pdf_target` planning/stamp/install, `ClipAdapterClient`, the podcast and
-audiobook dossier builders). It takes a vault root, a cleaned URL, the
-original captured URL (so a Spotify episode's `?t=` becomes the dossier's
+`pdf_target` planning/stamp/install, `ClipAdapterClient`, and the podcast,
+audiobook, and YouTube video dossier builders). It takes a vault root, a cleaned URL, the
+original captured URL (so a Spotify episode's or YouTube video's `?t=` becomes the dossier's
 Shared-at pill), and the resolved parent route, and returns `Created`,
 `AlreadyInLibrary`, or `AlreadyQueued`, or an `IngestError` with a
 snake-case `kind` and a `retryable()` flag. Fixed defaults: route-default
 ref type (`blogs` for articles, `papers` for PDFs and arXiv, `podcasts`
-for Spotify episodes, `books` for Audible books), status `ready`, no
-force, no title or name override. The created route is `article`, `pdf`,
-`arxiv`, `podcast`, or `audiobook`. Companion audio is narrated only when
-the link carries `%l` (see Listen); Spotify episodes and Audible books
-ignore `%l` so a job queued before the route still files.
+for Spotify episodes, `books` for Audible books, `videos` for YouTube
+videos), status `ready`, no force, no title or name override. The created
+route is `article`, `pdf`, `arxiv`, `podcast`, `audiobook`, or `video`.
+Companion audio is narrated only when the link carries `%l` (see Listen);
+Spotify episodes, Audible books, and YouTube videos ignore `%l` so a job
+queued before the route still files.
 It holds
 the machine-wide
 `${XDG_STATE_HOME:-~/.local/state}/bob-cli/ref/ingest.lock` (fs2
@@ -1626,7 +1676,10 @@ Audiobook ingest failures are typed the same way: transient catalog or
 product-page failures keep retryable `http_status`, `network`, or
 `timeout` kinds, while series, podcast, and no-title results are
 permanent `unsupported_content` errors carrying the create message and
-hint. The dossier's access pill reads Listen on Audible. Ingest writes nothing to stdout
+hint. The dossier's access pill reads Listen on Audible. A YouTube video files
+through the video dossier builder (`duration_seconds`, `video_format`,
+`shared_at_seconds`, and write-once `video.json`), reusing a pre-fetched
+`oEmbed` floor when supplied by Keep pull. Ingest writes nothing to stdout
 and prints nothing to stderr itself: it prints no `source_markdown:`,
 `code:`, or `links:` lines, and store warnings go through its progress
 callback.

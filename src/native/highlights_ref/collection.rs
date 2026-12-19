@@ -844,6 +844,14 @@ fn validate_targets(
             )
             .with_exit_code(2));
         }
+        // Like Spotify episodes and Audible books, YouTube videos are
+        // captured one at a time.
+        if super::youtube::YouTubeLink::parse(&raw).is_some() {
+            return Err(CommandError::new(
+                super::youtube::collection_refusal(raw.trim()).render(),
+            )
+            .with_exit_code(2));
+        }
         if !super::target::looks_like_url(&raw) {
             return Err(usage_error(
                 format!(

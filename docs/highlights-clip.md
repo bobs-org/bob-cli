@@ -272,6 +272,11 @@ source. Publisher HTML passes the capture sanitizer with images removed.
 `<html lang>` follows the episode language. The source view lists chapters as
 plain text, so `bob ref links` shows only the publisher's own links.
 
+A payload whose `kind` is `youtube_video` prints either a 1-page Short
+Poster (`video_format: short`) or a Long-Form Video Dossier with clickable
+chapter and description `?t=` deep links (`video_format: standard`),
+populating `code.json`'s `links` catalog.
+
 ## Verified (2026-10-01)
 
 Live gate for `https://openai.com/index/open-source-codex-orchestration-symphony/`,

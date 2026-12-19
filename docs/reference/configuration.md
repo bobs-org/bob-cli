@@ -218,13 +218,12 @@ planning. See [archive contract](../task-archive.md#command).
 | --- | --- | --- | --- |
 | `types` | Mapping from task type name to palette slot, `auto`, or empty | Unset (no configured types) | Declares the task type vocabulary and each type's color. `themes` remains a legacy alias with the same shape. |
 
-Quote numeric and boolean type names. Values are
-case-insensitive palette slots (`blue`, `orange`, `aqua`, `yellow`, `magenta`,
-`green`, `violet`, `red`), `auto`, or null. `auto` and null fall through to
-pin, exempt, area, then hash. Invalid values, duplicate normalized names,
-non-mappings, or both `types` and `themes` discard the vocabulary with warnings
-in `bob types list`, `bob plan`, and `bob capture`. Configured colors override
-pins; `bob types color` refuses them with `config_color`.
+Quote numeric and boolean type names. Values take palette slots (`blue`, `orange`,
+`aqua`, `yellow`, `magenta`, `green`, `violet`, `red`), `auto`, or null (case-insensitive);
+`auto` and null fall through to pin, exempt, area, then hash. Invalid values, duplicates,
+non-mappings, or setting both `types` and `themes` warn and discard the map in
+`bob types list`, `bob plan`, and `bob capture`. Configured colors override pins;
+`bob types color` refuses them (`config_color`).
 
 When types are configured, each `+` component of a new [Pomodoro name](capture-syntax.md#equals-named)
 must match one. Existing open names remain selectable.
@@ -254,14 +253,13 @@ Invalid `linked_from_*` values [warn](../task-relations.md#12-kill-switch-output
 and default to `true`. The source owns LINKS. Parking leaves the target
 Pending (In Progress) and unlinked today.
 
-Missing or `null` lists are empty. Non-lists warn and disable that list.
-Bob skips invalid entries, collapses duplicates, and warns before dropping
-keys shared across lists. `recurred from` and `recurred to` are reserved
-for history. `||` hides suggestions but preserves label effects.
+`null` or missing lists are empty; non-lists warn and disable that list.
+Invalid entries skip, duplicates collapse, shared keys warn and drop, `recurred from`/`recurred to`
+remain reserved, and `||` hides suggestions while keeping effects.
 
-Cancel and complete lists also accept `{label, dependents: free|move}`
-([§23](../task-relations.md#23-moving-dependents)). A bad mapping is skipped
-whole (link only). Merge always moves dependents; no `dependents` key.
+Cancel and complete also accept `{label, dependents: free|move}`
+([§23](../task-relations.md#23-moving-dependents)); invalid mappings skip whole.
+Merge moves dependents without `dependents`.
 
 ### `recur`
 
@@ -306,14 +304,16 @@ deprecated `stale_daily_budget` key still works; use
 | `highlights.audio_library` | Path | `$XDG_DATA_HOME/sase-listen/library`, else `~/.local/share/sase-listen/library` | SASE Listen library searched for companion audio. |
 | `highlights.listen_command` | String command template | Unset | Optional `bob ref create --listen` command. It must be a direct `sase listen render {target} ... -o {audio}` invocation; Bob does not run a shell. |
 | `highlights.ingest_on_create` | Boolean | `true` | Whether create-time intake files the PDF and reference note immediately when safe. `BOB_HIGHLIGHTS_INGEST_ON_CREATE` overrides it. |
-| `highlights.podcasts.enrich` | `auto` or `off` | `auto` | After Spotify metadata, add publisher notes, chapters, and transcripts. `off` skips iTunes and feed requests. See [Publisher feed](../highlights-create.md#publisher-feed). |
-| `highlights.audible.chapters` | `auto` or `off` | `auto` | After Audible catalog metadata, add first-party chapters; a failure files the dossier without chapters plus one warning. `off` skips the request. See [Metadata ladder](../highlights-create.md#metadata-ladder). |
-| `highlights.coordinate_pdf_writes` | Boolean | `false` | When on, wrap each PDF marker write in a bounded macOS `.forMerging` coordination and hold when Highlights is in use or uncertain. See [PDFs open in Highlights](../highlights-ref-sync.md#pdfs-open-in-highlights). |
-| `highlights.table_layout` | `auto`, `records`, or `grid` | `auto` | Global table default for `bob ref create` PDFs: prose tables print as single-column records, other tables stay grids. Per-table `bob-records`/`bob-grid` Divs and frontmatter `bob-tables` override it. See [Tables](../highlights-create.md#tables). |
-| `highlights.table_prose_words` | Integer 1–200 | `12` | Word threshold for the auto prose rule: a table is prose when some body-row cell in column 2 or later holds at least this many words. See [Tables](../highlights-create.md#tables). |
-| `highlights.url_routing.capture` | Boolean | `true` | Whether eligible bare links in capture queue a reference job. |
-| `highlights.url_routing.gkeep` | Boolean | `true` | Whether eligible URL-only Keep notes are clipped during pull. |
-| `highlights.url_routing.exclude_hosts` | Sequence of host strings | `[google.com, googleplex.com, youtube.com, youtu.be, github.com, x.com, twitter.com]` | Replaces the built-in exclusions; empty excludes none. Entries are normalized and match a host and its subdomains. |
+| `highlights.podcasts.enrich` | `auto` or `off` | `auto` | Add publisher notes, chapters, and transcripts (`off` skips feeds). See [Publisher feed](../highlights-create.md#publisher-feed). |
+| `highlights.youtube.enrich` | `auto` or `off` | `auto` | Run `/shorts/<ID>`, `ytInitialData`, and Data API enrichment (`off` keeps oEmbed). See [YouTube videos](../highlights-create.md#youtube). |
+| `highlights.youtube.api_key` | Non-empty string or unset | Unset | Optional YouTube Data API v3 key; `BOB_YOUTUBE_API_KEY` overrides it. Zero-config capture needs no key. |
+| `highlights.audible.chapters` | `auto` or `off` | `auto` | Fetch first-party chapters (`off` skips; failures warn only). See [Metadata ladder](../highlights-create.md#metadata-ladder). |
+| `highlights.coordinate_pdf_writes` | Boolean | `false` | Wrap PDF marker writes in macOS `.forMerging` checks; hold while Highlights holds the file. See [PDFs open in Highlights](../highlights-ref-sync.md#pdfs-open-in-highlights). |
+| `highlights.table_layout` | `auto`, `records`, or `grid` | `auto` | Default PDF table layout; `bob-records`/`bob-grid` Divs and `bob-tables` override it. See [Tables](../highlights-create.md#tables). |
+| `highlights.table_prose_words` | Integer 1–200 | `12` | Prose threshold: minimum words in a column-2+ body cell. See [Tables](../highlights-create.md#tables). |
+| `highlights.url_routing.capture` | Boolean | `true` | Queue jobs for eligible bare links in capture. |
+| `highlights.url_routing.gkeep` | Boolean | `true` | Clip eligible URL-only Keep notes on pull. |
+| `highlights.url_routing.exclude_hosts` | Sequence of host strings | `[google.com, googleplex.com, github.com, x.com, twitter.com]` | Replaces built-in exclusions (`[]` excludes none); matches host and subdomains. |
 | `highlights.annotation_task_relation` | String relation label | Unset (off) | When set, each task created from a Highlights `#task` annotation gains a 🪢 LINKS child pointing at its reference's reading task with this label. An invalid label fails scans that create annotation tasks. See [Relation to the reading task](../highlights-ref-sync.md#relation-to-the-reading-task). |
 
 The old `highlights.pre_scan_command` key is rejected; use
@@ -500,22 +500,23 @@ See [capture command reference](cli/capture.md) and
 | `BOB_HIGHLIGHTS_XLIB_DIR` | `xlib` beneath the vault | Intake directory for PDFs awaiting scan; relative paths resolve under the vault and a leading `~` expands. |
 | `BOB_HIGHLIGHTS_AUDIO_LIBRARY` | Configured `highlights.audio_library`, then XDG data path, then `~/.local/share/sase-listen/library` | Companion-audio search root; a leading `~` expands. |
 | `BOB_HIGHLIGHTS_AUDIO_LINK_TEMPLATE` | `highlights.audio_link_template`, then the default URI template | Overrides the PDF audio-button URI; empty disables the button. |
-| `BOB_HIGHLIGHTS_CURL` | `curl` resolved through `PATH` | Executable used for Highlights downloads (PDF, arXiv, Audible). |
-| `BOB_HIGHLIGHTS_DIAGRAMS` | Mermaid diagrams and local SVG images render when the adapter is available | Case-insensitive values `off`, `0`, `false`, or `no` skip vector rendering. SVG images still use the sibling or placeholder guard. |
-| `BOB_HIGHLIGHTS_INGEST_ON_CREATE` | `highlights.ingest_on_create`, default `true` | Case-insensitive `0/false/no/off` disables inline intake; `1/true/yes/on` enables it; blank inherits the config value. |
-| `BOB_HIGHLIGHTS_KEEP_WORKDIR` | Temporary work files are removed | Set to `1` to retain projected Markdown, TeX, logs, fonts, and staged assets for debugging. |
-| `BOB_HIGHLIGHTS_LISTEN_COMMAND` | `highlights.listen_command` | Command template for `bob ref create --listen`; it must be a direct SASE Listen render invocation. |
-| `BOB_HIGHLIGHTS_PRE_SCAN_HOOK` | `highlights.pre_scan_hook` | Shell command override run before `bob ref scan`; a present empty value disables the configured hook. |
-| `BOB_PANDOC_COMMAND` | `pandoc` resolved through `PATH` | Pandoc executable for Markdown reference rendering. |
-| `BOB_XELATEX_COMMAND` | `xelatex` resolved through `PATH` | XeLaTeX executable for PDF rendering. |
-| `BOB_WEB_CLIP_ADAPTER` | Bob's pinned adapter launched through `uv` | Replaces the whole web-article adapter invocation. |
-| `BOB_WEB_CLIP_TIMEOUT_SECS` | `300` seconds | Overall web-clip adapter timeout; diagram requests use their calculated budget, capped at this default. |
-| `BOB_WEB_CLIP_KEEP_WORKDIR` | Temporary work files are removed | Set to `1` to retain the web-clip scratch directory for debugging. |
-| `BOB_CHROME` | Discovered Google Chrome, then Playwright's bundled Chromium (newest installed revision first) | Browser executable for web article capture and Mermaid rendering. Bundled Chromium launches by its discovered path even when pinned Playwright's default revision is missing. |
-| `BOB_REF_JOBS_KICK` | Eligible capture attempts to start the background worker | Exact values `off`, `0`, or `false` suppress the detached worker kick; queued jobs remain available to `bob ref jobs run`. |
-| `BOB_REF_FRONTMOST_BUNDLE_ID` | Unset | Test override for the frontmost app bundle id used by the reading-activity probe. |
-| `BOB_REF_HID_IDLE_SECONDS` | Unset | Test override for HID idle time in seconds, used with `BOB_REF_READING_PROBE` or `BOB_REF_FRONTMOST_BUNDLE_ID`. |
-| `BOB_REF_INTAKE_LOCK_WAIT_SECONDS` | `60` seconds for maintenance lock and `30` seconds for scan lock | Bounds how long inline intake waits for vault maintenance locks. |
+| `BOB_HIGHLIGHTS_CURL` | `curl` resolved through `PATH` | Executable used for Highlights downloads (PDF, arXiv, Spotify, Audible, YouTube). |
+| `BOB_YOUTUBE_API_KEY` | `highlights.youtube.api_key` | Optional YouTube Data API v3 key; non-empty overrides config. Zero-config works without it. |
+| `BOB_HIGHLIGHTS_DIAGRAMS` | Render Mermaid diagrams and local SVGs when adapter is available | `off`, `0`, `false`, or `no` skips vector rendering; SVGs still check siblings/placeholders. |
+| `BOB_HIGHLIGHTS_INGEST_ON_CREATE` | `highlights.ingest_on_create`, default `true` | `0/false/no/off` disables inline intake; `1/true/yes/on` enables; blank inherits config. |
+| `BOB_HIGHLIGHTS_KEEP_WORKDIR` | Remove temporary work files | `1` keeps Markdown, TeX, logs, fonts, and staged assets. |
+| `BOB_HIGHLIGHTS_LISTEN_COMMAND` | `highlights.listen_command` | Direct SASE Listen render command template for `bob ref create --listen`. |
+| `BOB_HIGHLIGHTS_PRE_SCAN_HOOK` | `highlights.pre_scan_hook` | Hook command override before `bob ref scan`; empty disables configured hook. |
+| `BOB_PANDOC_COMMAND` | `pandoc` on `PATH` | Pandoc executable for reference rendering. |
+| `BOB_XELATEX_COMMAND` | `xelatex` on `PATH` | XeLaTeX executable for PDF rendering. |
+| `BOB_WEB_CLIP_ADAPTER` | Pinned adapter via `uv` | Replaces the web-article adapter invocation. |
+| `BOB_WEB_CLIP_TIMEOUT_SECS` | `300` seconds | Adapter timeout; diagram requests scale up to this cap. |
+| `BOB_WEB_CLIP_KEEP_WORKDIR` | Remove work files | `1` retains web-clip scratch directory. |
+| `BOB_CHROME` | Google Chrome, then Playwright Chromium (newest revision first) | Browser executable for capture and Mermaid rendering. |
+| `BOB_REF_JOBS_KICK` | Start background worker on eligible capture | `off`, `0`, or `false` skips worker kick; jobs stay queued for `bob ref jobs run`. |
+| `BOB_REF_FRONTMOST_BUNDLE_ID` | Unset | Test override for reading-probe frontmost app bundle id. |
+| `BOB_REF_HID_IDLE_SECONDS` | Unset | Test override for HID idle seconds (`BOB_REF_READING_PROBE` or `BOB_REF_FRONTMOST_BUNDLE_ID`). |
+| `BOB_REF_INTAKE_LOCK_WAIT_SECONDS` | `60`s maintenance / `30`s scan | Lock wait caps for inline intake. |
 | `BOB_REF_PDF_SCAN_BUDGET_SECONDS` | `30` | Internal override for the coordinated-write scan-wide cap. |
 | `BOB_REF_PDF_WRITE_BUDGET_SECONDS` | `10` | Internal override for the per-PDF coordinated-write budget. |
 | `BOB_REF_READING_PROBE` | Unset | Internal override: `reading` or `away` forces the Highlights reading-activity probe. |

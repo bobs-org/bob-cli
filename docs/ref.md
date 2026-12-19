@@ -47,7 +47,7 @@ frontmatter.
 | Move a reference to another reading parent | `bob ref reparent <REF> <PARENT>` | Move its selected live reading task, or transplant a closed archived one into the destination archive, and repair `parent:` plus the managed embed together; preview with `-d` |
 | Fix a reference's file name | `bob ref rename <REF> <NAME> -d`, then without `-d` | Move the note, PDF, and companions, update links, and make the reference id follow its stem while keeping the reading task |
 | File meeting notes | `bob ref meet -i notes.md <EVENT>` | List meetings or file notes as a `meetings` reference; see [Meeting notes](meeting-notes.md) |
-| Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; Audible book links become `books` dossiers; use `-k` to queue it in `xlib/` |
+| Import a URL, local PDF, or Markdown file now | `bob ref create <TARGET> -P <parent>` | File the PDF, note, and reading task inline; Audible book links become `books` dossiers and YouTube video links become `videos` dossiers; use `-k` to queue it in `xlib/` |
 | Queue a public link | `bob capture '<URL> @<route>'` | A new job requires a parent. The reading appears in `ref list` after the worker or a later scan files the note. |
 | Inspect or process background imports | `bob ref jobs`, `bob ref jobs run` | List jobs, or fetch pending links; see [ref jobs](ref-jobs.md) |
 | Drain queued PDFs | `bob ref scan -i` (`--intake-only`) | File only the PDFs and late audio queued in `xlib/` (pull, note, reading task, one commit each, push); exits 1 while anything stays queued |
@@ -339,11 +339,12 @@ Stable refusal codes include `unknown_reference`, `ambiguous_reference`,
 
 Stored values come from `source_url` then `url` (scalars or lists).
 HTTP(S) values key on the shared
-[URL dedupe key](highlights-clip.md#marker-fields-and-dedupe) (already arXiv-, Spotify-, and Audible-aware),
+[URL dedupe key](highlights-clip.md#marker-fields-and-dedupe) (already arXiv-, Spotify-, Audible-, and YouTube-aware),
 plus `arxiv:<id>` for arXiv URLs (including `10.48550/arXiv.<id>` DOIs),
-`doi:<doi>` for `doi.org` URLs, and `audible:<code>:<ASIN>` for Audible
-book URLs. Values that fail validation use
-opaque `raw:` keys and earn an `opaque_url` diagnostic.
+`doi:<doi>` for `doi.org` URLs, `audible:<code>:<ASIN>` for Audible
+book URLs, and `youtube:<ID>` for supported YouTube single-video URLs.
+Values that fail validation use opaque `raw:` keys and earn an
+`opaque_url` diagnostic.
 
 Path-escape normalization applies to both stored URLs and lookup queries:
 `%7e` matches `~`, while reserved escapes stay distinct from their literal
@@ -354,16 +355,17 @@ does not rewrite the note's stored URLs.
 
 Queries classify in order: URL, arXiv ID (bare or `arxiv:`-prefixed),
 DOI (bare or `doi:`-prefixed), Audible (`audible:<code>:<ASIN>` or
-`audible:<ASIN>`), path (contains `/` or ends in
+`audible:<ASIN>`), YouTube (`youtube:<ID>` with an 11-character case-preserved
+ID), path (contains `/` or ends in
 `.md`/`.pdf`), single token (note stem or frontmatter `id`), anything
 else (title). URL queries derive the same stored-side keys (the dedupe
 key plus `doi:`/`arxiv:` through the same DOI helpers, so a
 percent-encoded DOI URL matches too, plus `audible:<code>:<ASIN>` for
-Audible book URLs); bare and `doi:`-prefixed DOI
-queries derive the `doi:` key plus the `arxiv:` key for arXiv DOIs, so
-one paper's twin notes both match in primary-match order. A bare
-`audible:<ASIN>` query expands across every marketplace, so either the
-US or the UK edition matches. Title scoring
+Audible book URLs and `youtube:<ID>` for YouTube video URLs); bare and
+`doi:`-prefixed DOI queries derive the `doi:` key plus the `arxiv:` key
+for arXiv DOIs, so one paper's twin notes both match in primary-match
+order. A bare `audible:<ASIN>` query expands across every marketplace, so
+either the US or the UK edition matches. Title scoring
 is Dice over normalized token sets (0-100, normalized equality is 100
 with kind `title_exact`); URL misses fall back to scoring their slug
 words as `slug_title`. At most 5 candidates are kept.
@@ -1508,6 +1510,19 @@ it as a `books` dossier with narrator and runtime, and `%l` is ignored
 on queued and unchanged items with
 `Audible books are already audio · %l ignored · listen in the Audible app`.
 
+YouTube links are admitted only as one single video: `youtube.com/watch?v=<ID>`
+(`www.`, `m.`, or bare), `youtu.be/<ID>`, `/shorts/<ID>`, `/live/<ID>`,
+`/embed/<ID>`, `/v/<ID>`, and `youtube-nocookie.com/embed/<ID>`, each with
+an exact 11-character ID. Single-video links carry route hint `video`,
+canonicalize and dedupe as `https://www.youtube.com/watch?v=<ID>` (keeping
+any `?t=` / `&start=` offset separately as `shared_at_seconds`), and
+capture as `videos` dossiers (`duration_seconds`, `video_format`,
+`shared_at_seconds`). Channels, bare playlists, `/results`, `/feed/*`,
+`/paid_memberships`, `/clip/*`, and `music.youtube.com/*` stay ordinary
+tasks, and `%l` is ignored with `YouTube videos play on YouTube · %l ignored`.
+Explicitly excluding `youtu.be` or another YouTube host in `exclude_hosts`
+matches the input host as well as canonical `youtube.com`.
+
 Policy lives under `highlights.url_routing` in `~/.config/bob/config.yml`
 (`BOB_CONFIG_FILE` overrides the file; `XDG_CONFIG_HOME` overrides its base):
 
@@ -1517,7 +1532,7 @@ highlights:
     capture: true # routed bare-URL capture items queue a background reference job
     gkeep: true # URL-only Keep notes are clipped during bob gkeep pull
     exclude_hosts: # replaces the defaults; each entry matches the host and its subdomains
-      [google.com, googleplex.com, youtube.com, youtu.be, github.com, x.com, twitter.com]
+      [google.com, googleplex.com, github.com, x.com, twitter.com]
 ```
 
 Missing keys take the defaults shown. A configured `exclude_hosts`

@@ -100,8 +100,8 @@ directory):
 ```
 
 `route_hint` (`article`, `pdf`, `arxiv`, `podcast` for a Spotify episode
-or short link, or `audiobook` for an Audible book) is only a hint; the
-worker picks the real route when it clips. A Spotify episode uses the shared dossier builder (`route:
+or short link, `audiobook` for an Audible book, or `video` for a supported
+YouTube video) is only a hint; the worker picks the real route when it clips. A Spotify episode uses the shared dossier builder (`route:
 podcast`, default ref type `podcasts`) and keeps `?t=` from the original
 URL as the Shared-at pill. A Spotify short link is resolved before
 dedupe; one that names a show, music, or anything but an episode fails

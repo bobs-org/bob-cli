@@ -1997,6 +1997,492 @@ fn url_only_audible_share_note_files_a_books_reference() {
     assert_eq!(payload["audiobook"]["duration_minutes"], 373, "{payload}");
 }
 
+// ---------- YouTube (phase 3) Keep integration tests ----------
+
+const YT_SHORT_ID: &str = "CikQoscoTsQ";
+const YT_SHORT_CANONICAL: &str = "https://www.youtube.com/watch?v=CikQoscoTsQ";
+const YT_LONG_ID: &str = "dQw4w9WgXcQ";
+const YT_LONG_CANONICAL: &str = "https://www.youtube.com/watch?v=dQw4w9WgXcQ";
+
+struct FakeYoutubePull {
+    root: PathBuf,
+    curl: PathBuf,
+}
+
+impl FakeYoutubePull {
+    fn new(dir: &Path) -> Self {
+        let root = dir.join("yt-curl");
+        fs::create_dir_all(&root).expect("create yt-curl root");
+        let curl = root.join("fake-yt-curl.sh");
+        exec_stub::write_executable_stub(
+            &curl,
+            r#"#!/bin/sh
+ROOT="$FAKE_CURL_ROOT"
+dest=""
+url=""
+prev=""
+for arg in "$@"; do
+  if [ "$prev" = "-o" ]; then dest="$arg"; fi
+  prev="$arg"
+  url="$arg"
+done
+printf '%s\n' "$url" >> "$ROOT/requests.log"
+key="url-$(printf '%s' "$url" | tr -c 'A-Za-z0-9' '_')"
+status=404
+type="text/html"
+if [ -f "$ROOT/$key.status" ]; then status="$(cat "$ROOT/$key.status")"; fi
+if [ -f "$ROOT/$key.type" ]; then type="$(cat "$ROOT/$key.type")"; fi
+if [ -f "$ROOT/$key.body" ]; then cp "$ROOT/$key.body" "$dest"; else : > "$dest"; fi
+printf '%s\n%s\n\n' "$status" "$type"
+"#,
+        );
+        let fake = Self { root, curl };
+        fake.seed_short();
+        fake.seed_long();
+        fake
+    }
+
+    fn url_surface(url: &str) -> String {
+        let key: String = url
+            .bytes()
+            .map(|b| {
+                if b.is_ascii_alphanumeric() {
+                    b as char
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        format!("url-{key}")
+    }
+
+    fn serve(&self, url: &str, status: u16, content_type: &str, body: &[u8]) {
+        let surface = Self::url_surface(url);
+        fs::write(
+            self.root.join(format!("{surface}.status")),
+            status.to_string(),
+        )
+        .expect("write yt status");
+        fs::write(self.root.join(format!("{surface}.type")), content_type)
+            .expect("write yt type");
+        fs::write(self.root.join(format!("{surface}.body")), body)
+            .expect("write yt body");
+    }
+
+    fn serve_oembed(&self, video_id: &str, status: u16, body: &str) {
+        let url = format!(
+            "https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v={video_id}"
+        );
+        self.serve(&url, status, "application/json", body.as_bytes());
+    }
+
+    fn seed_short(&self) {
+        self.serve_oembed(
+            YT_SHORT_ID,
+            200,
+            &serde_json::json!({
+                "title": "Credits to Gasisa AI #shorts #ytshorts",
+                "author_name": "Gasisa AI",
+                "author_url": "https://www.youtube.com/@gasisa_ai",
+                "thumbnail_url": format!("https://i.ytimg.com/vi/{YT_SHORT_ID}/hqdefault.jpg"),
+            })
+            .to_string(),
+        );
+        self.serve(
+            &format!("https://www.youtube.com/shorts/{YT_SHORT_ID}"),
+            200,
+            "text/html",
+            br#"<html><script>"lengthSeconds":"45"</script></html>"#,
+        );
+        self.serve(
+            &format!("https://www.youtube.com/watch?v={YT_SHORT_ID}"),
+            200,
+            "text/html",
+            br#"<html><script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED"}};</script><script>var ytInitialData = {"metadata":{"dateText":{"simpleText":"Dec 17, 2026"}},"channel":{"canonicalBaseUrl":"/@gasisa_ai"},"attributedDescription":{"content":"Short clip"}};</script></html>"#,
+        );
+        let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F'];
+        jpeg.extend_from_slice(&[0; 24]);
+        self.serve(
+            &format!("https://i.ytimg.com/vi/{YT_SHORT_ID}/oar2.jpg"),
+            200,
+            "image/jpeg",
+            &jpeg,
+        );
+    }
+
+    fn seed_long(&self) {
+        self.serve_oembed(
+            YT_LONG_ID,
+            200,
+            &serde_json::json!({
+                "title": "Rust Async Deep Dive",
+                "author_name": "Rust Systems",
+                "author_url": "https://www.youtube.com/@rustsystems",
+                "thumbnail_url": format!("https://i.ytimg.com/vi/{YT_LONG_ID}/hqdefault.jpg"),
+            })
+            .to_string(),
+        );
+        self.serve(
+            &format!("https://www.youtube.com/shorts/{YT_LONG_ID}"),
+            303,
+            "text/html",
+            b"",
+        );
+        self.serve(
+            &format!("https://www.youtube.com/watch?v={YT_LONG_ID}"),
+            200,
+            "text/html",
+            b"<html><script>var ytInitialPlayerResponse = {\"playabilityStatus\":{\"status\":\"LOGIN_REQUIRED\"}};</script></html>",
+        );
+    }
+
+    fn requests(&self) -> Vec<String> {
+        fs::read_to_string(self.root.join("requests.log"))
+            .map(|text| text.lines().map(str::to_string).collect())
+            .unwrap_or_default()
+    }
+
+    fn env<'a>(&'a self) -> Vec<(&'a str, &'a str)> {
+        vec![
+            (
+                "BOB_HIGHLIGHTS_CURL",
+                self.curl.to_str().expect("yt curl path"),
+            ),
+            ("FAKE_CURL_ROOT", self.root.to_str().expect("yt curl root")),
+        ]
+    }
+}
+
+fn stage_youtube_adapter(
+    dir: &Path,
+    canonical_url: &str,
+    title: &str,
+) -> PathBuf {
+    let source_html = dir.join("yt-source.html");
+    fs::write(
+        &source_html,
+        format!(
+            "<!doctype html><html><body><article><h1>{title}</h1>\
+             <p><a href=\"{canonical_url}\">Watch</a></p></article></body></html>"
+        ),
+    )
+    .expect("write youtube source html");
+    let response = serde_json::json!({
+        "protocol": 1,
+        "ok": true,
+        "op": "render",
+        "pdf_bytes": 2400,
+        "source_html": source_html.to_string_lossy(),
+        "images": {"total": 1, "kept": 1, "skipped_small": 0, "failed": 0},
+        "warnings": [],
+    });
+    let (clip, clip_root) = write_clip_adapter(
+        dir,
+        &serde_json::to_string(&response).expect("encode adapter json"),
+    );
+    write_link_pdf(&clip_root.join("fixture.pdf"), canonical_url);
+    clip
+}
+
+#[test]
+fn titled_youtube_candidate_dry_run_is_offline_and_shows_check_hint() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-dry");
+    let (curl_sentinel, curl_hit) = write_sentinel(state.path(), "curl");
+    let (clip_sentinel, clip_hit) = write_sentinel(state.path(), "clip");
+    let n1 = note("Credits to Gasisa AI")
+        .id("note-yt-dry")
+        .text(&format!("https://youtube.com/shorts/{YT_SHORT_ID}"))
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+
+    let extra = [
+        (
+            "BOB_HIGHLIGHTS_CURL",
+            curl_sentinel.to_str().expect("sentinel"),
+        ),
+        (
+            "BOB_WEB_CLIP_ADAPTER",
+            clip_sentinel.to_str().expect("sentinel"),
+        ),
+    ];
+    let out = run_pull(&env, &fake, &state, &["-d"], &extra);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let body = stdout(&out);
+    assert!(
+        body.contains("Check video title → gkeep_inbox · otherwise task"),
+        "dry-run check hint:\n{body}"
+    );
+    assert!(!curl_hit.exists(), "dry run never hits curl");
+    assert!(!clip_hit.exists(), "dry run never hits adapter");
+
+    let json_out = run_pull(&env, &fake, &state, &["-d", "-f", "json"], &extra);
+    assert_eq!(json_out.status.code(), Some(0), "{}", stderr(&json_out));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&json_out)).expect("json parses");
+    assert_eq!(doc["notes"][0]["clip"]["outcome"], "would_clip", "{doc}");
+    assert_eq!(
+        doc["notes"][0]["clip"]["titled_video_candidate"], true,
+        "{doc}"
+    );
+    assert!(!curl_hit.exists(), "json dry run never hits curl");
+}
+
+#[test]
+fn titled_youtube_matching_note_files_video_once_and_ignores_listen() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-match");
+    env.init_synced_origin();
+    let yt = FakeYoutubePull::new(state.path());
+    let clip = stage_youtube_adapter(
+        state.path(),
+        YT_SHORT_CANONICAL,
+        "Credits to Gasisa AI",
+    );
+    let n1 = note("Credits to Gasisa AI")
+        .id("note-yt-match")
+        .text(&format!("https://youtube.com/shorts/{YT_SHORT_ID} %l"))
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-yt-match", "archived")]));
+
+    let mut extra = yt.env();
+    extra.push(("BOB_WEB_CLIP_ADAPTER", clip.to_str().expect("clip")));
+    let json_out = run_pull(&env, &fake, &state, &["-f", "json"], &extra);
+    assert_eq!(json_out.status.code(), Some(0), "{}", stderr(&json_out));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&json_out)).expect("json parses");
+    assert_eq!(doc["notes"][0]["clip"]["outcome"], "created", "{doc}");
+    assert_eq!(doc["notes"][0]["clip"]["intake"], "ingested", "{doc}");
+    assert_eq!(
+        doc["notes"][0]["clip"]["note"], "ref/videos/credits_to_gasisa_ai.md",
+        "{doc}"
+    );
+    assert_eq!(doc["notes"][0]["clip"]["listen"], true, "{doc}");
+    assert_eq!(
+        doc["notes"][0]["clip"]["listen_hint"],
+        "YouTube videos play on YouTube · %l ignored",
+        "{doc}"
+    );
+
+    let oembed_calls = yt
+        .requests()
+        .into_iter()
+        .filter(|url| url.contains("/oembed?"))
+        .count();
+    assert_eq!(
+        oembed_calls, 1,
+        "pre-pass oEmbed must be reused by ingest without double-fetching"
+    );
+
+    let note_text = fs::read_to_string(
+        env.vault().join("ref/videos/credits_to_gasisa_ai.md"),
+    )
+    .expect("read filed youtube note");
+    assert!(
+        note_text.contains("ref_type: videos")
+            && note_text.contains("title: \"Credits to Gasisa AI\"")
+            && note_text.contains("video_format: short")
+            && !note_text.contains("#shorts")
+            && !note_text.contains("audio_path:"),
+        "{note_text}"
+    );
+    assert!(
+        env.vault()
+            .join("lib/videos/credits_to_gasisa_ai.pdf")
+            .is_file(),
+        "video PDF lands in lib/videos"
+    );
+    assert!(
+        !read_target(env.vault()).contains("youtube.com"),
+        "matched video ref does not write a Keep task"
+    );
+}
+
+#[test]
+fn titled_youtube_mismatch_writes_ordinary_task_even_when_already_filed() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-mismatch");
+    fs::create_dir_all(env.vault().join("ref/videos")).expect("ref/videos");
+    let existing_path = env.vault().join("ref/videos/credits_to_gasisa_ai.md");
+    let existing_body = "---\nref_type: videos\ntitle: \"Credits to Gasisa AI\"\nsource_url: \"https://www.youtube.com/watch?v=CikQoscoTsQ\"\nsource_pdf: lib/videos/credits_to_gasisa_ai.pdf\n---\n\n- [ ] ^ref\n";
+    fs::write(&existing_path, existing_body).expect("seed existing video ref");
+
+    let yt = FakeYoutubePull::new(state.path());
+    let share_url = format!("https://youtube.com/shorts/{YT_SHORT_ID}");
+    let n1 = note("Show grim reaper video to Kelly!")
+        .id("note-yt-errand")
+        .text(&share_url)
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-yt-errand", "archived")]));
+
+    let out = run_pull(&env, &fake, &state, &["-f", "json"], &yt.env());
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("json parses");
+    assert_eq!(
+        doc["notes"][0]["clip"]["outcome"], "title_mismatch",
+        "{doc}"
+    );
+    assert_eq!(doc["summary"]["written"], 1, "{doc}");
+    assert_eq!(fake.op_count("archive"), 1);
+
+    let target = read_target(env.vault());
+    assert!(
+        target.contains("Show grim reaper video to Kelly!")
+            && target.contains(&share_url)
+            && !target.contains("⚠️"),
+        "title mismatch writes ordinary task without warning bullet:\n{target}"
+    );
+    assert_eq!(
+        fs::read_to_string(&existing_path).expect("read seeded ref"),
+        existing_body,
+        "already-filed ref note stays untouched"
+    );
+}
+
+#[test]
+fn titled_youtube_oembed_errors_and_no_ref_override_behave_safely() {
+    // 1. Transient oEmbed 503 holds the note for retry (unarchived, no task).
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-503");
+    let yt = FakeYoutubePull::new(state.path());
+    yt.serve_oembed(YT_SHORT_ID, 503, "");
+    let share_url = format!("https://youtube.com/shorts/{YT_SHORT_ID}");
+    let n1 = note("Credits to Gasisa AI")
+        .id("note-yt-503")
+        .text(&share_url)
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+
+    let out = run_pull(&env, &fake, &state, &["-f", "json"], &yt.env());
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("json parses");
+    assert_eq!(
+        doc["notes"][0]["clip"]["outcome"], "failed_retryable",
+        "{doc}"
+    );
+    assert_eq!(fake.op_count("archive"), 0);
+    assert!(!read_target(env.vault()).contains("youtube.com"));
+
+    // 2. Definitive oEmbed 404 falls back permanently with ⚠️ Clip failed.
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-404");
+    let yt = FakeYoutubePull::new(state.path());
+    yt.serve_oembed(YT_SHORT_ID, 404, "");
+    let n1 = note("Credits to Gasisa AI")
+        .id("note-yt-404")
+        .text(&share_url)
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-yt-404", "archived")]));
+
+    let out = run_pull(&env, &fake, &state, &["-f", "json"], &yt.env());
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("json parses");
+    assert_eq!(
+        doc["notes"][0]["clip"]["outcome"], "failed_permanent",
+        "{doc}"
+    );
+    let target = read_target(env.vault());
+    assert!(
+        target.contains("⚠️ Clip failed") && target.contains(&share_url),
+        "permanent fallback:\n{target}"
+    );
+
+    // 3. `-R` (`--no-ref`) skips oEmbed and writes the titled note as a task.
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-noref");
+    let (sentinel, curl_hit) = write_sentinel(state.path(), "curl");
+    let n1 = note("Credits to Gasisa AI")
+        .id("note-yt-noref")
+        .text(&share_url)
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond("archive", &archive_ok(vec![("note-yt-noref", "archived")]));
+    let out = run_pull(
+        &env,
+        &fake,
+        &state,
+        &["-R"],
+        &[("BOB_HIGHLIGHTS_CURL", sentinel.to_str().expect("sentinel"))],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!curl_hit.exists(), "-R must not call curl");
+    let target = read_target(env.vault());
+    assert!(
+        target.contains("Credits to Gasisa AI")
+            && target.contains(&share_url)
+            && !target.contains("⚠️"),
+        "-R task:\n{target}"
+    );
+}
+
+#[test]
+fn repeat_youtube_timestamp_share_files_task_without_modifying_ref_note() {
+    let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-yt-repeat-ts");
+    fs::create_dir_all(env.vault().join("ref/videos")).expect("ref/videos");
+    let existing_path = env.vault().join("ref/videos/rust_async_deep_dive.md");
+    let existing_body = "---\nref_type: videos\ntitle: \"Rust Async Deep Dive\"\nstatus: reading\nsource_url: \"https://www.youtube.com/watch?v=dQw4w9WgXcQ\"\nsource_pdf: lib/videos/rust_async_deep_dive.pdf\n---\n\n- [ ] ^ref\n";
+    fs::write(&existing_path, existing_body).expect("seed existing video ref");
+
+    let (sentinel, curl_hit) = write_sentinel(state.path(), "curl");
+    let n1 = note("")
+        .id("note-yt-repeat-ts")
+        .text(&format!("https://youtu.be/{YT_LONG_ID}?t=83 %l"))
+        .build();
+    fake.respond("snapshot", &snapshot_ok("bryanbugyi34@gmail.com", vec![n1]));
+    fake.respond(
+        "archive",
+        &archive_ok(vec![("note-yt-repeat-ts", "archived")]),
+    );
+
+    let out = run_pull(
+        &env,
+        &fake,
+        &state,
+        &["-f", "json"],
+        &[("BOB_HIGHLIGHTS_CURL", sentinel.to_str().expect("sentinel"))],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        !curl_hit.exists(),
+        "already-in-library repeat timestamp stays offline"
+    );
+    let doc: serde_json::Value =
+        serde_json::from_str(&stdout(&out)).expect("json parses");
+    assert_eq!(
+        doc["notes"][0]["clip"]["outcome"], "repeat_timestamp",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["notes"][0]["clip"]["existing"],
+        "ref/videos/rust_async_deep_dive.md",
+        "{doc}"
+    );
+    assert_eq!(
+        doc["notes"][0]["clip"]["timestamped_url"],
+        format!("{YT_LONG_CANONICAL}&t=83s"),
+        "{doc}"
+    );
+    assert_eq!(doc["notes"][0]["clip"]["shared_at_seconds"], 83, "{doc}");
+    assert_eq!(
+        doc["notes"][0]["clip"]["listen_hint"],
+        "YouTube videos play on YouTube · %l ignored",
+        "{doc}"
+    );
+
+    let target = read_target(env.vault());
+    assert!(
+        target.contains("[[ref/videos/rust_async_deep_dive]]")
+            && target.contains(&format!("{YT_LONG_CANONICAL}&t=83s"))
+            && target.contains("1:23"),
+        "repeat timestamp task:\n{target}"
+    );
+    assert_eq!(
+        fs::read_to_string(&existing_path).expect("read seeded ref"),
+        existing_body,
+        "repeat timestamp keeps the filed ref note untouched"
+    );
+}
+
 #[test]
 fn second_note_with_same_url_reports_already_queued() {
     let (env, fake, state, _token) = setup("bob-cli-gkeep-pull-ref-queued");

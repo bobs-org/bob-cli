@@ -37,7 +37,7 @@ pub(super) enum CreateSource {
 
 /// True when `raw` starts with `http://` or `https://`
 /// (case-insensitive).
-pub(super) fn looks_like_url(raw: &str) -> bool {
+pub(crate) fn looks_like_url(raw: &str) -> bool {
     let lower = raw.trim().to_lowercase();
     lower.starts_with("http://") || lower.starts_with("https://")
 }

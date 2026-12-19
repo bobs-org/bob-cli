@@ -444,9 +444,19 @@ impl KeepRow {
         let counts = note_counts(&note);
         let mut hints = Vec::new();
         if let Some(parent) = ref_parent {
-            match parent {
-                Some(route) => hints.push(format!("🔗 ref → {route}")),
-                None => hints.push("🔗 ref → asks · gkeep_inbox".to_string()),
+            if planned.titled_video_candidate {
+                let target =
+                    parent.unwrap_or_else(|| "asks · gkeep_inbox".to_string());
+                hints.push(format!(
+                    "Check video title → {target} · otherwise task"
+                ));
+            } else {
+                match parent {
+                    Some(route) => hints.push(format!("🔗 ref → {route}")),
+                    None => {
+                        hints.push("🔗 ref → asks · gkeep_inbox".to_string())
+                    }
+                }
             }
             if planned
                 .ref_intent
@@ -777,6 +787,9 @@ fn print_json(
                         });
                         if *listen {
                             clip["listen"] = json!(true);
+                        }
+                        if planned.titled_video_candidate {
+                            clip["titled_video_candidate"] = json!(true);
                         }
                         note["clip"] = clip;
                     }

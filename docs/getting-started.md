@@ -299,8 +299,7 @@ For companion audio, add `%l` to the routed URL (`URL %l @route`).
 Extra prose, child bullets, or other capture markers keep it a task.
 Hosts without a dot, such as `http://go/x` and `localhost`, IP
 literals, and the default excluded hosts (`google.com`, `googleplex.com`,
-`youtube.com`, `youtu.be`, `github.com`, `x.com`, `twitter.com`, and their
-subdomains) stay tasks. Use `--no-ref` for a task, or configure the
+`github.com`, `x.com`, `twitter.com`, and their subdomains) stay tasks. Use `--no-ref` for a task, or configure the
 [URL routing policy](ref.md#url-routing).
 
 Check the job status.
