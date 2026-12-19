@@ -635,3 +635,21 @@ fn offclock_types_invalid_shapes_invalidate_the_whole_key() {
         );
     }
 }
+
+#[test]
+fn project_facts_skip_fenced_tasks_and_anchors() {
+    let contents = concat!(
+        "---\ntype: project\n---\n",
+        "- [ ] #task #prj Actual ^prj\n",
+        "\t- ```sase\n\t  - ```\n\t  - [ ] #task Trap ^prj\n\t  ```\n",
+        "\t~~~text\n\t- [ ] #task Trap ^trap\n",
+        "- [ ] #task Sibling ^next\n",
+    );
+    let mut issues = Vec::new();
+    let project =
+        parse_project(Path::new("Alpha.md"), contents, &mut issues).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(project.prj_task.description, "Actual");
+    assert_eq!(project.open_task_count, 2);
+    assert_eq!(open_task_count(contents), 2);
+}

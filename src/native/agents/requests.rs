@@ -68,8 +68,8 @@ const UNTITLED: &str = "(untitled)";
 pub(crate) const MAX_REQUEST_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
-const FACTS_SCHEMA: u32 = 1;
-const FACTS_INPUT: &[u8] = b"agent-requests-v1";
+const FACTS_SCHEMA: u32 = 2;
+const FACTS_INPUT: &[u8] = b"agent-requests-v2";
 
 const IMAGE_EXTENSIONS: &[&str] = &[
     "apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "tif",
@@ -583,15 +583,22 @@ impl<'a> Vault<'a> {
 }
 
 fn note_facts(contents: &str, settings: &NoteTaskSettings) -> NoteFacts {
-    let tagged = contains_ascii_ci(contents, "#agent") && {
+    let scan = contains_ascii_ci(contents, "#agent")
+        .then(|| note_tasks::scan(contents, settings));
+    let tagged = scan.as_ref().is_some_and(|scan| {
         let lines = note_lines(contents);
-        note_tasks::scan(contents, settings)
-            .tasks()
-            .iter()
-            .any(|task| is_request(&lines, task))
-    };
+        scan.tasks().iter().any(|task| is_request(&lines, task))
+    });
     let ids = if contents.contains("id::") {
-        task_status_hooks::parse_tasks(contents, settings)
+        let tasks = match &scan {
+            Some(scan) => task_status_hooks::parse_tasks_indexed(
+                contents,
+                settings,
+                &scan.markdown,
+            ),
+            None => task_status_hooks::parse_tasks(contents, settings),
+        };
+        tasks
             .into_iter()
             .filter_map(|task| {
                 let open = !Lane::of(task.status, task.status_type).is_closed();
@@ -1648,16 +1655,17 @@ struct NoteView<'c> {
 
 impl<'c> NoteView<'c> {
     fn new(contents: &'c str, settings: &NoteTaskSettings) -> Self {
+        let lines = crate::native::capture::line_spans(contents);
+        let scan = note_tasks::scan(contents, settings);
+        let reqs = task_reqs::forest_for_note(&lines, &scan, settings);
+        let anatomy =
+            task_anatomy::anatomy_for_note(&lines, &scan, &reqs, settings);
         Self {
             contents,
-            lines: note_lines(contents),
-            scan: note_tasks::scan(contents, settings),
-            anatomy: task_anatomy::task_anatomy(
-                contents,
-                &settings.global_filter,
-                &settings.gmail_folder,
-            ),
-            reqs: task_reqs::note_req_forest(contents, settings),
+            lines: lines.iter().map(|line| line.text).collect(),
+            scan,
+            anatomy,
+            reqs,
         }
     }
 

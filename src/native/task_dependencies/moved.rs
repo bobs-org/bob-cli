@@ -324,7 +324,9 @@ pub(crate) fn moved_children_of(
         if leading_indentation_width(line) <= source_indent {
             break;
         }
-        if nearest_parent_list_item(lines, line_index) != Some(task_line) {
+        if nearest_parent_list_item(lines, fenced, line_index)
+            != Some(task_line)
+        {
             continue;
         }
         let parsed = parse_moved_line(line);

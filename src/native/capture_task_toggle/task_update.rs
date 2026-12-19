@@ -91,12 +91,14 @@ pub(crate) fn plan_task_next(
     let mut schedule_log = None;
     if let Some(old_date) = &removed_scheduled {
         let lines_after = line_spans(&content_after_status);
-        let task_end_line = child_block_end_line(&lines_after, task_line_index);
-        let task_end_offset = lines_after[task_end_line].end;
+        let index = crate::native::markdown::MarkdownIndex::parse(
+            &content_after_status,
+        );
         if let Some(marker_offset) = first_direct_schedule_log_start(
             &lines_after,
+            &index,
             task_line_index,
-            task_end_offset,
+            index.lines[task_line_index].block_end,
         ) {
             let marker_line_index =
                 line_index_at_offset(&lines_after, marker_offset);
@@ -195,12 +197,14 @@ pub(crate) fn plan_task_link(
     let mut schedule_log = None;
     if let Some(old_date) = &removed_scheduled {
         let lines_after = line_spans(&content_after_status);
-        let task_end_line = child_block_end_line(&lines_after, task_line_index);
-        let task_end_offset = lines_after[task_end_line].end;
+        let index = crate::native::markdown::MarkdownIndex::parse(
+            &content_after_status,
+        );
         if let Some(marker_offset) = first_direct_schedule_log_start(
             &lines_after,
+            &index,
             task_line_index,
-            task_end_offset,
+            index.lines[task_line_index].block_end,
         ) {
             let marker_line_index =
                 line_index_at_offset(&lines_after, marker_offset);

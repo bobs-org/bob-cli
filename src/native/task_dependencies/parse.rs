@@ -207,7 +207,9 @@ pub(crate) fn dependency_child_of(
         if leading_indentation_width(line) <= source_indent {
             break;
         }
-        if nearest_parent_list_item(lines, line_index) != Some(task_line) {
+        if nearest_parent_list_item(lines, fenced, line_index)
+            != Some(task_line)
+        {
             continue;
         }
         match parse_dependency_line(line) {

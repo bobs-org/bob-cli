@@ -167,6 +167,20 @@ fn recognizes_plugin_compatible_managed_log_markers() {
 
 #[test]
 fn finds_the_earliest_direct_child_managed_log() {
+    let example = concat!(
+        "- [ ] #task Parent\n",
+        "  ```sase\n",
+        "  - ```\n",
+        "  - 🗓️ **SCHEDULE LOG**\n",
+        "  ```\n",
+        "  - 🛠️ **WORK LOG**\n",
+    );
+    let lines = line_spans(example);
+    let index = crate::native::markdown::MarkdownIndex::parse(example);
+    assert_eq!(
+        first_direct_managed_log_start(&lines, &index, 0, example.len()),
+        example.find("  - 🛠️ **WORK LOG**"),
+    );
     let both_logs = concat!(
         "- [ ] #task Parent\n",
         "\t- keep me\n",
@@ -176,8 +190,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t\t- *2026-08-01* — scheduled\n",
     );
     let lines = line_spans(both_logs);
+    let index = crate::native::markdown::MarkdownIndex::parse(both_logs);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, both_logs.len()),
+        first_direct_managed_log_start(&lines, &index, 0, both_logs.len()),
         Some(both_logs.find("\t- 🛠️ **WORK LOG**").expect("work log")),
     );
 
@@ -188,8 +203,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t- 🛠️ **WORK LOG**\n",
     );
     let lines = line_spans(schedule_first);
+    let index = crate::native::markdown::MarkdownIndex::parse(schedule_first);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, schedule_first.len()),
+        first_direct_managed_log_start(&lines, &index, 0, schedule_first.len()),
         Some(lines[0].end),
     );
 
@@ -200,8 +216,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t- other\n",
     );
     let lines = line_spans(nested_only);
+    let index = crate::native::markdown::MarkdownIndex::parse(nested_only);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, nested_only.len()),
+        first_direct_managed_log_start(&lines, &index, 0, nested_only.len()),
         None
     );
 
@@ -212,8 +229,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t- 🗓️ **SCHEDULE LOG**\n",
     );
     let lines = line_spans(sibling_log);
+    let index = crate::native::markdown::MarkdownIndex::parse(sibling_log);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, lines[1].end),
+        first_direct_managed_log_start(&lines, &index, 0, lines[1].end),
         None
     );
 
@@ -223,8 +241,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t- **schedule log**\n",
     );
     let lines = line_spans(lookalike);
+    let index = crate::native::markdown::MarkdownIndex::parse(lookalike);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, lookalike.len()),
+        first_direct_managed_log_start(&lines, &index, 0, lookalike.len()),
         None
     );
 
@@ -235,8 +254,9 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t\t- *2026-10-16* — old reason · kept 2×\n",
     );
     let lines = line_spans(rotten_only);
+    let index = crate::native::markdown::MarkdownIndex::parse(rotten_only);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, rotten_only.len()),
+        first_direct_managed_log_start(&lines, &index, 0, rotten_only.len()),
         Some(
             rotten_only
                 .find("\t- 🥀 **ROTTEN LOG**")
@@ -252,8 +272,15 @@ fn finds_the_earliest_direct_child_managed_log() {
         "\t\t- *2026-10-20* — work\n",
     );
     let lines = line_spans(rotten_before_work);
+    let index =
+        crate::native::markdown::MarkdownIndex::parse(rotten_before_work);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, rotten_before_work.len()),
+        first_direct_managed_log_start(
+            &lines,
+            &index,
+            0,
+            rotten_before_work.len()
+        ),
         Some(
             rotten_before_work
                 .find("\t- 🥀 **ROTTEN LOG**")
@@ -272,8 +299,15 @@ fn finds_the_direct_child_schedule_log_only() {
         "\t\t- *2026-08-01* — scheduled\n",
     );
     let lines = line_spans(work_before_schedule);
+    let index =
+        crate::native::markdown::MarkdownIndex::parse(work_before_schedule);
     assert_eq!(
-        first_direct_schedule_log_start(&lines, 0, work_before_schedule.len()),
+        first_direct_schedule_log_start(
+            &lines,
+            &index,
+            0,
+            work_before_schedule.len()
+        ),
         Some(
             work_before_schedule
                 .find("\t- 🗓️ **SCHEDULE LOG**")
@@ -287,8 +321,9 @@ fn finds_the_direct_child_schedule_log_only() {
         "\t\t- _2026-08-01 09:00_ — bounced\n",
     );
     let lines = line_spans(reopen_only);
+    let index = crate::native::markdown::MarkdownIndex::parse(reopen_only);
     assert_eq!(
-        first_direct_schedule_log_start(&lines, 0, reopen_only.len()),
+        first_direct_schedule_log_start(&lines, &index, 0, reopen_only.len()),
         None
     );
 
@@ -298,8 +333,9 @@ fn finds_the_direct_child_schedule_log_only() {
         "\t\t- *2026-10-16* — old reason · kept 2×\n",
     );
     let lines = line_spans(rotten_only);
+    let index = crate::native::markdown::MarkdownIndex::parse(rotten_only);
     assert_eq!(
-        first_direct_schedule_log_start(&lines, 0, rotten_only.len()),
+        first_direct_schedule_log_start(&lines, &index, 0, rotten_only.len()),
         None
     );
 }
@@ -317,8 +353,9 @@ fn sub_bullet_insertion_keeps_dependency_lines_first() {
         "\t\t- *2026-08-01* — scheduled\n",
     );
     let lines = line_spans(with_log);
+    let index = crate::native::markdown::MarkdownIndex::parse(with_log);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, with_log.len()),
+        first_direct_managed_log_start(&lines, &index, 0, with_log.len()),
         Some(with_log.find("\t- 🗓️ **SCHEDULE LOG**").expect("log line")),
     );
 
@@ -327,8 +364,9 @@ fn sub_bullet_insertion_keeps_dependency_lines_first() {
         "\t- ⛓️ **DEPENDS ON:** [[#^dep]]\n",
     );
     let lines = line_spans(line_only);
+    let index = crate::native::markdown::MarkdownIndex::parse(line_only);
     assert_eq!(
-        first_direct_managed_log_start(&lines, 0, line_only.len()),
+        first_direct_managed_log_start(&lines, &index, 0, line_only.len()),
         None,
     );
 }

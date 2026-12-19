@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const PROJECT_NAMESPACE: &str = "project-facts";
 const PROJECT_SCHEMA: u32 = 1;
-const PROJECT_INPUT: &[u8] = b"project-facts-v1";
+const PROJECT_INPUT: &[u8] = b"project-facts-v2";
 
 /// File-local facts. Cross-note parent resolution and today's dash
 /// visibility are rebuilt after every load.

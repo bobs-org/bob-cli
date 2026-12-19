@@ -256,7 +256,9 @@ pub(crate) fn blocks_children_of(
         if leading_indentation_width(line) <= source_indent {
             break;
         }
-        if nearest_parent_list_item(lines, line_index) != Some(task_line) {
+        if nearest_parent_list_item(lines, fenced, line_index)
+            != Some(task_line)
+        {
             continue;
         }
         let parsed = parse_blocks_line(line);
@@ -359,12 +361,14 @@ pub(crate) fn direct_child_lines(
     let source_indent = leading_indentation_width(owner);
     (task_line + 1..lines.len())
         .take_while(|index| {
-            lines[*index].trim().is_empty()
+            fenced.contains(index)
+                || lines[*index].trim().is_empty()
                 || leading_indentation_width(lines[*index]) > source_indent
         })
         .filter(|index| {
             !fenced.contains(index)
-                && nearest_parent_list_item(lines, *index) == Some(task_line)
+                && nearest_parent_list_item(lines, fenced, *index)
+                    == Some(task_line)
         })
         .collect()
 }

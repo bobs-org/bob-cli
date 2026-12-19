@@ -14,7 +14,6 @@ use std::{
 
 use super::RenameSpec;
 use crate::native::{
-    capture::list_item_body,
     capture_drawers::drawer_key,
     markdown,
     task_dependencies::inline_code_spans,
@@ -78,11 +77,7 @@ pub(crate) fn repair_heading_links(
         .iter()
         .map(|segment| markdown::split_line_ending(segment).0)
         .collect();
-    let logical: Vec<&str> = texts
-        .iter()
-        .map(|text| list_item_body(text).unwrap_or(text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
+    let fenced = markdown::fenced_lines(&texts, 0..texts.len());
     let mut out = String::with_capacity(contents.len());
     for (index, segment) in segments.iter().enumerate() {
         let text = texts[index];

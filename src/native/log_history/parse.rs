@@ -67,41 +67,28 @@ pub(super) fn scan_note_counted(
     daily_date: Option<NaiveDate>,
 ) -> (NoteScan, usize) {
     let spans = capture::line_spans(contents);
-    let lines = spans.iter().map(|line| line.text).collect::<Vec<_>>();
-    let fenced = markdown::fenced_lines(&lines, 0..lines.len());
+    let index = markdown::MarkdownIndex::parse(contents);
     let mut scan = NoteScan::default();
     let mut parent_lookups = 0;
     if let Some(date) = daily_date {
         scan_gap_rows(&mut scan, contents, date);
     }
-    for marker_index in 0..spans.len() {
-        if fenced.contains(&marker_index) {
+    // Log history follows list items across intervening prose. Only a
+    // live list item can supersede a log marker or supply an entry.
+    let mut parents = Vec::new();
+    for (i, line) in spans.iter().enumerate() {
+        if !index.lines[i].live {
             continue;
         }
-        let Some(kind) = marker_kind(spans[marker_index].text) else {
+        let Some(body) = capture::list_item_body(line.text) else {
             continue;
         };
-        let marker_indent =
-            capture::leading_spaces_or_tabs_len(spans[marker_index].text);
-        for child_index in marker_index + 1..spans.len() {
-            let child = spans[child_index].text;
-            let Some(body) = capture::list_item_body(child) else {
-                continue;
-            };
-            // A list item no deeper than the marker is a nearer parent for
-            // every later line, so the marker has no more direct children.
-            if capture::leading_spaces_or_tabs_len(child) <= marker_indent {
-                break;
-            }
-            if fenced.contains(&child_index) {
-                continue;
-            }
+        let indent = capture::leading_spaces_or_tabs_len(line.text);
+        while parents.last().is_some_and(|&(col, _)| col >= indent) {
+            parents.pop();
+        }
+        if let Some(&(_, Some(kind))) = parents.last() {
             parent_lookups += 1;
-            if capture::nearest_shallower_list_item_parent(&spans, child_index)
-                != Some(marker_index)
-            {
-                continue;
-            }
             match parse_entry(kind, body) {
                 Ok(Some(entry)) => scan.uses.push(entry),
                 Ok(None) => {}
@@ -119,6 +106,7 @@ pub(super) fn scan_note_counted(
                 }
             }
         }
+        parents.push((indent, marker_kind(line.text)));
     }
     (scan, parent_lookups)
 }

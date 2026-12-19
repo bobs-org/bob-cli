@@ -28,7 +28,7 @@ const WARNING_LIMIT: usize = 8;
 /// stays in memory.
 pub(crate) const WIKILINK_NAMESPACE: &str = "wikilink-facts";
 const WIKILINK_SCHEMA: u32 = 1;
-const WIKILINK_INPUT: &[u8] = b"wikilink-facts-v1";
+const WIKILINK_INPUT: &[u8] = b"wikilink-facts-v2";
 
 #[cfg(test)]
 thread_local! {
@@ -1151,30 +1151,29 @@ fn parse_main(
 }
 
 fn code_ranges(raw: &str) -> Vec<(usize, usize)> {
+    if !raw.contains("```") && !raw.contains("~~~") {
+        return code_ranges_in(raw, None);
+    }
+    code_ranges_in(raw, Some(&markdown::MarkdownIndex::parse(raw)))
+}
+
+fn code_ranges_in(
+    raw: &str,
+    index: Option<&markdown::MarkdownIndex>,
+) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();
     let mut line_start = 0;
-    let mut fence = None;
-    for line in raw.split_inclusive('\n') {
+    for (i, line) in raw.split_inclusive('\n').enumerate() {
         let line_end = line_start + line.len();
-        let line_content = line.trim_end_matches(['\r', '\n']);
-        if let Some(open) = fence {
+        if index.is_some_and(|index| index.lines[i].fence.is_some()) {
             ranges.push((line_start, line_end));
-            if markdown::closes_fence(line_content, open) {
-                fence = None;
-            }
-        } else if let Some(open) = markdown::fence_marker(line_content) {
-            ranges.push((line_start, line_end));
-            fence = Some(open);
         } else {
-            ranges.extend(inline_code_ranges(line_content, line_start));
+            ranges.extend(inline_code_ranges(
+                markdown::split_line_ending(line).0,
+                line_start,
+            ));
         }
         line_start = line_end;
-    }
-    if raw.is_empty() {
-        return ranges;
-    }
-    if !raw.ends_with('\n') && line_start == 0 {
-        ranges.extend(inline_code_ranges(raw, 0));
     }
     ranges
 }
@@ -1306,8 +1305,9 @@ fn parse_wikilink_file(
     })?;
     let mut warnings = WarningCollector::default();
     let aliases = aliases_from_frontmatter(contents, relative, &mut warnings);
-    let (headings, blocks) = scan_note_body(contents);
-    let outbound_targets = outbound_link_targets(contents);
+    let index = markdown::MarkdownIndex::parse(contents);
+    let (headings, blocks) = scan_note_body(contents, &index);
+    let outbound_targets = outbound_link_targets(contents, &index);
     Ok(vec![WikilinkFileFact {
         aliases,
         alias_warnings: warnings.warnings,
@@ -1405,8 +1405,11 @@ impl NoteEntry {
     }
 }
 
-fn outbound_link_targets(contents: &str) -> Vec<String> {
-    let code = code_ranges(contents);
+fn outbound_link_targets(
+    contents: &str,
+    index: &markdown::MarkdownIndex,
+) -> Vec<String> {
+    let code = code_ranges_in(contents, Some(index));
     scan_links(contents, &code)
         .into_iter()
         .filter(|link| link.close.is_some())
@@ -1529,24 +1532,19 @@ fn closed_frontmatter(contents: &str) -> Option<&str> {
     None
 }
 
-fn scan_note_body(contents: &str) -> (Vec<HeadingEntry>, Vec<BlockEntry>) {
+fn scan_note_body(
+    contents: &str,
+    index: &markdown::MarkdownIndex,
+) -> (Vec<HeadingEntry>, Vec<BlockEntry>) {
     let mut headings = Vec::new();
     let mut blocks = Vec::new();
-    let mut fence = None;
-    let frontmatter_end = frontmatter_line_end(contents);
+    let lines = contents.lines().collect::<Vec<_>>();
+    let frontmatter_end = markdown::strictly_closed_frontmatter_end(&lines);
 
-    for (line_index, line) in contents.lines().enumerate() {
-        if frontmatter_end.is_some_and(|end| line_index <= end) {
-            continue;
-        }
-        if let Some(open) = fence {
-            if markdown::closes_fence(line, open) {
-                fence = None;
-            }
-            continue;
-        }
-        if let Some(open) = markdown::fence_marker(line) {
-            fence = Some(open);
+    for (line_index, &line) in lines.iter().enumerate() {
+        if frontmatter_end.is_some_and(|end| line_index <= end)
+            || index.lines[line_index].fence.is_some()
+        {
             continue;
         }
         if let Some((level, title)) = markdown::atx_heading(line)
@@ -1569,11 +1567,6 @@ fn scan_note_body(contents: &str) -> (Vec<HeadingEntry>, Vec<BlockEntry>) {
         }
     }
     (headings, blocks)
-}
-
-fn frontmatter_line_end(contents: &str) -> Option<usize> {
-    let lines = contents.lines().collect::<Vec<_>>();
-    markdown::strictly_closed_frontmatter_end(&lines)
 }
 
 fn block_preview(line: &str, block_start: usize) -> Option<String> {
@@ -1927,6 +1920,30 @@ mod tests {
                 (43, 45, SpanKind::WikilinkDelimiter),
                 (45, 48, SpanKind::WikilinkTarget),
             ]
+        );
+    }
+
+    #[test]
+    fn wikilink_facts_recover_ids_and_targets_after_an_unclosed_child() {
+        let contents = concat!(
+            "- [ ] #task Owner ^owner\n",
+            "  ```sase\n  - ```\n  - [[trap]] ^trap\n",
+            "- [ ] #task Sibling [[real]] ^next\n",
+        );
+        let facts = parse_wikilink_file(
+            Path::new("note.md"),
+            "note.md",
+            contents.as_bytes(),
+        )
+        .unwrap();
+        assert_eq!(facts[0].outbound_targets, ["real"]);
+        assert_eq!(
+            facts[0]
+                .blocks
+                .iter()
+                .map(|b| b.block_id.as_str())
+                .collect::<Vec<_>>(),
+            ["owner", "next"]
         );
     }
 

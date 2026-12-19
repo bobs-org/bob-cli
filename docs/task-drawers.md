@@ -125,8 +125,8 @@ list markers, `**`, and the `## ` prefix. LF and CRLF both use byte offsets.
 
 Each drawer object and each recent-spelling object has an additive `marker`:
 `bold` or `section`. The `title` remains verbatim. Existing fields and
-`schema_version: 1` stay unchanged. The drawer catalog is version 4 and keeps
-marker provenance separately for each spelling.
+`schema_version: 1` stay unchanged. The version 5 drawer catalog excludes
+fenced examples and keeps marker provenance separately for each spelling.
 
 ## Obsidian rendering
 

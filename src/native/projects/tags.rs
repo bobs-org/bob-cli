@@ -60,41 +60,6 @@ pub(crate) fn has_trailing_prj_anchor(line: &str) -> bool {
             .is_some_and(char::is_whitespace)
 }
 
-pub(super) fn markdown_fence_line(
-    line: &str,
-    fence: &mut Option<(char, usize)>,
-) -> bool {
-    let trimmed = line.trim_start_matches(' ');
-    let indentation = line.len() - trimmed.len();
-    if indentation > 3 {
-        return fence.is_some();
-    }
-
-    if let Some((marker, opening_length)) = *fence {
-        let marker_count =
-            trimmed.chars().take_while(|ch| ch == &marker).count();
-        if marker_count >= opening_length
-            && trimmed[marker_count..].trim().is_empty()
-        {
-            *fence = None;
-        }
-        return true;
-    }
-
-    let Some(marker) = trimmed.chars().next() else {
-        return false;
-    };
-    if !matches!(marker, '`' | '~') {
-        return false;
-    }
-    let marker_count = trimmed.chars().take_while(|ch| ch == &marker).count();
-    if marker_count < 3 {
-        return false;
-    }
-    *fence = Some((marker, marker_count));
-    true
-}
-
 pub(super) fn inline_field_value(text: &str, key: &str) -> Option<String> {
     inline_field_span(text, key).map(|field| {
         text[field.value_start..field.value_end].trim().to_string()

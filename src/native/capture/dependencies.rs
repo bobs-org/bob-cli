@@ -1091,17 +1091,19 @@ fn first_child_indent(note: &EditableNote, task_at: usize) -> String {
     let Some(first) = view.get(task_at) else {
         return "\t".to_string();
     };
+    let fenced = task_status_hooks::fenced_lines(&view, 0..view.len());
     let source_indent = task_status_hooks::leading_indentation_width(first);
     for line_index in task_at + 1..view.len() {
         let line = view[line_index];
-        if line.trim().is_empty() {
+        if line.trim().is_empty() || fenced.contains(&line_index) {
             continue;
         }
         if task_status_hooks::leading_indentation_width(line) <= source_indent {
             break;
         }
-        if task_status_hooks::nearest_parent_list_item(&view, line_index)
-            != Some(task_at)
+        if task_status_hooks::nearest_parent_list_item(
+            &view, &fenced, line_index,
+        ) != Some(task_at)
         {
             continue;
         }
@@ -1125,20 +1127,22 @@ fn cancel_log_aware_slot(note: &EditableNote, task_at: usize) -> usize {
     let Some(first) = view.get(task_at) else {
         return task_at + 1;
     };
+    let fenced = task_status_hooks::fenced_lines(&view, 0..view.len());
     let source_indent = task_status_hooks::leading_indentation_width(first);
     let mut cancel_log = false;
     let mut block_tail = task_at;
     for line_index in task_at + 1..view.len() {
         let line = view[line_index];
-        if line.trim().is_empty() {
+        if line.trim().is_empty() || fenced.contains(&line_index) {
             continue;
         }
         if task_status_hooks::leading_indentation_width(line) <= source_indent {
             break;
         }
         block_tail = line_index;
-        if task_status_hooks::nearest_parent_list_item(&view, line_index)
-            != Some(task_at)
+        if task_status_hooks::nearest_parent_list_item(
+            &view, &fenced, line_index,
+        ) != Some(task_at)
         {
             continue;
         }
@@ -2070,8 +2074,9 @@ pub(super) fn managed_children(
         if task_status_hooks::leading_indentation_width(line) <= source_indent {
             break;
         }
-        if task_status_hooks::nearest_parent_list_item(lines, line_index)
-            != Some(task_line)
+        if task_status_hooks::nearest_parent_list_item(
+            lines, fenced, line_index,
+        ) != Some(task_line)
         {
             continue;
         }

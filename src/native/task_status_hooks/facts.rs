@@ -32,7 +32,7 @@ use crate::native::{
 
 pub(super) const RECONCILE_NAMESPACE: &str = "reconcile-facts";
 const RECONCILE_SCHEMA: u32 = 1;
-const RECONCILE_INPUT_PREFIX: &[u8] = b"reconcile-facts-v1";
+const RECONCILE_INPUT_PREFIX: &[u8] = b"reconcile-facts-v2";
 
 /// File-local reconcile inputs: task lines plus the theme catalog inputs
 /// derived from the same bytes. Home `NoteFacts` stay live: production

@@ -358,6 +358,49 @@ fn note_line_rejects_an_external_symlink_before_reading_invalid_utf8() {
 }
 
 #[test]
+fn fenced_requests_and_prerequisites_stay_inert() {
+    let vault = Fixture::new();
+    let root = vault.dir.path().join("vault");
+    vault.write(
+        "work.md",
+        concat!(
+            "~~~text\n- [ ] #task Pretend #agent ^trap\n~~~\n",
+            "- [ ] #task Broken #agent ^broken\n",
+            "  ```sase\n  - ```\n  - [ ] #task Trap #agent [id:: fake__id] ^next\n",
+            "- [?] #task Next #agent_plan [dependsOn:: fake__id] ^next\n",
+            "\t- ```SASE\n",
+            "\t  - ```\n",
+            "\t  - [ ] #task Trap #agent ^next\n",
+            "\t  - [[mail/thread]]\n",
+            "\t  - [ ] Fake req\n",
+            "\t  - **Drawer**\n",
+            "\t  - ![[fake.png]]\n",
+            "\t  ```\n",
+            "\t- [ ] Real req\n",
+            "\t\t~~~text\n\t\t- [ ] Nested trap\n\t\t~~~\n",
+            "\t- **Notes**\n\t\t- Real note\n",
+        ),
+    );
+
+    let requests = vault.scan();
+    assert_eq!(titles(&requests), ["Broken", "Next"]);
+    let next = find(&requests, "Next");
+    assert_eq!(next.mode, Some("agent_plan"));
+    assert_eq!(next.blocked_reason, Some("unknown"));
+    assert!(!next.flags.gmail);
+    assert!(next.snapshot.images.is_empty());
+    assert_eq!(next.snapshot.reqs.len(), 1);
+    assert_eq!(next.snapshot.reqs[0].text, "Real req");
+    assert_eq!(next.snapshot.notes.len(), 1);
+    assert_eq!(next.snapshot.notes[0].text, "Real note");
+    assert_eq!(vault.one("work:next"), *next);
+    assert!(request_for_task(&root, "agents", "work:trap").is_err());
+    let _uncached =
+        TestEnvGuard::set(&[("BOB_NO_CACHE", Some(OsStr::new("1")))]);
+    assert_eq!(vault.scan(), requests);
+}
+
+#[test]
 fn blocked_reasons_follow_blocked_marks_precedence() {
     let vault = Fixture::new();
     vault.write(

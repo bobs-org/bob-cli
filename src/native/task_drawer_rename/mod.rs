@@ -375,14 +375,15 @@ fn drawer_owners(
     let mut owners = Vec::new();
     for task in scan.tasks() {
         // Only a task whose block holds a candidate line can own one.
-        let holds_candidate = candidates.iter().any(|&index| {
-            index > task.line_index && lines[index].end <= task.block_end
-        });
+        let holds_candidate = candidates
+            .iter()
+            .any(|&index| scan.markdown.is_child_of(index, task.line_index));
         if !holds_candidate {
             continue;
         }
-        let block = TaskBlock::read(
-            contents,
+        let block = TaskBlock::read_indexed(
+            &lines,
+            &scan.markdown,
             task,
             &settings.global_filter,
             &settings.gmail_folder,
@@ -897,11 +898,7 @@ fn excluded_lookalikes(
 ) -> Vec<Excluded> {
     let lines = line_spans(contents);
     let texts: Vec<&str> = lines.iter().map(|line| line.text).collect();
-    let logical: Vec<&str> = texts
-        .iter()
-        .map(|text| list_item_body(text).unwrap_or(text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
+    let fenced = markdown::fenced_lines(&texts, 0..texts.len());
     let frontmatter_end = markdown::strictly_closed_frontmatter_end(&texts);
     let mut excluded = Vec::new();
     for (index, text) in texts.iter().enumerate() {
@@ -946,10 +943,7 @@ pub(crate) fn template_lookalikes(
     spec: &RenameSpec,
 ) -> Vec<(usize, &'static str, String)> {
     let lines = line_spans(contents);
-    let logical: Vec<&str> = lines
-        .iter()
-        .map(|line| list_item_body(line.text).unwrap_or(line.text))
-        .collect();
+    let logical: Vec<&str> = lines.iter().map(|line| line.text).collect();
     let fenced = markdown::fenced_lines(&logical, 0..logical.len());
     lines
         .iter()

@@ -44,6 +44,7 @@ use super::{
         dominant_indent_unit, first_child_indentation, line_spans, LineSpan,
     },
     capture_drawers::{self, Drawer, DrawerResolveOutcome, DrawerResolved},
+    markdown::MarkdownIndex,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     task_children::{self, ManagedLogKind, TaskChildKind},
 };
@@ -205,13 +206,30 @@ impl TaskBlock {
         global_filter: &str,
         gmail_folder: &str,
     ) -> Self {
-        let lines = line_spans(contents);
-        let last_line = block_last_line(&lines, task);
-        let classified = task_children::classify_direct_children_by_filter(
-            contents,
+        Self::read_indexed(
+            &line_spans(contents),
+            &MarkdownIndex::parse(contents),
             task,
             global_filter,
             gmail_folder,
+        )
+    }
+
+    pub(crate) fn read_indexed(
+        lines: &[LineSpan<'_>],
+        index: &MarkdownIndex,
+        task: &NoteTask,
+        global_filter: &str,
+        gmail_folder: &str,
+    ) -> Self {
+        let last_line = block_last_line(lines, task);
+        let classified = task_children::classify_direct_children_with(
+            lines,
+            index,
+            task,
+            global_filter,
+            gmail_folder,
+            |_| Some(true),
         );
         let children = classified
             .iter()
@@ -267,9 +285,8 @@ pub(crate) fn block_last_line(
     task: &NoteTask,
 ) -> usize {
     lines
-        .iter()
-        .position(|line| line.end >= task.block_end)
-        .unwrap_or_else(|| lines.len().saturating_sub(1))
+        .partition_point(|line| line.end < task.block_end)
+        .min(lines.len().saturating_sub(1))
         .max(task.line_index)
 }
 

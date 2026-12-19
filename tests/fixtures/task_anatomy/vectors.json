@@ -261,8 +261,8 @@
       "source_lines": [
         "- [ ] #task Fences ^fences",
         "\t- ```markdown",
-        "\t- [ ] looks direct but fenced",
-        "\t- ```",
+        "\t  - [ ] looks direct but fenced",
+        "\t  ```",
         "\t- real note",
         "\t- > quoted as a list body",
         "\t- [ ] real req"

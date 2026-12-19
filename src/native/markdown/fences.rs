@@ -230,6 +230,8 @@ impl FenceRange {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct LineInfo {
+    /// Eligible for task / ID discovery (outside YAML, quotes and fences).
+    pub(crate) live: bool,
     pub(crate) parent: Option<usize>,
     pub(crate) fence: Option<usize>,
     /// End byte and nonblank descendant count for list items. A fence
@@ -247,11 +249,30 @@ pub(crate) struct MarkdownIndex {
 struct ListItem {
     line: usize,
     column: usize,
+    outline_column: usize,
     owner: Option<usize>,
     row: usize,
 }
 
 impl MarkdownIndex {
+    /// Structural view for readers that do not need task status or ownership.
+    pub(crate) fn parse(contents: &str) -> Self {
+        Self::scan(contents, |_, _| false)
+    }
+
+    pub(crate) fn fenced_lines(&self) -> BTreeSet<usize> {
+        self.fences
+            .iter()
+            .flat_map(|f| f.open_line..f.end_line)
+            .collect()
+    }
+
+    pub(crate) fn is_child_of(&self, line: usize, parent: usize) -> bool {
+        self.lines
+            .get(line)
+            .is_some_and(|info| info.live && info.parent == Some(parent))
+    }
+
     /// Visit live lines in source order. Only the caller recognizes tasks,
     /// so ownership always uses the same settings as task discovery.
     pub(crate) fn scan<'a>(
@@ -301,10 +322,21 @@ impl MarkdownIndex {
             }
 
             let prefix = Prefix::parse(line);
-            while stack
-                .last()
-                .is_some_and(|item| item.column >= prefix.indent_col)
-            {
+            let opener = prefix.opener(line);
+            // Bob outlines allow a tab and two spaces as sibling list
+            // indentation (drawer vector DV1). Fence containers always
+            // use physical tab stops, including a bullet opener.
+            let outline_column = line
+                .bytes()
+                .take_while(|b| matches!(b, b' ' | b'\t'))
+                .map(|b| if b == b'\t' { 2 } else { 1 })
+                .sum();
+            while stack.last().is_some_and(|item| {
+                item.column >= prefix.indent_col
+                    || (prefix.list
+                        && opener.is_none()
+                        && item.outline_column >= outline_column)
+            }) {
                 self.finish(stack.pop().unwrap(), block_end, row);
             }
             let parent = stack.last();
@@ -313,7 +345,7 @@ impl MarkdownIndex {
             }
 
             row += 1;
-            if let Some(marker) = prefix.opener(line) {
+            if let Some(marker) = opener {
                 let fence = FenceRange::read(
                     &lines[..range.end],
                     i,
@@ -336,11 +368,15 @@ impl MarkdownIndex {
             }
 
             let quoted = line[prefix.body_start..].starts_with('>');
+            if let Some(info) = self.lines.get_mut(i) {
+                info.live = !quoted;
+            }
             let task = !quoted && visit(i, line);
             if prefix.list || task {
                 stack.push(ListItem {
                     line: i,
                     column: prefix.indent_col,
+                    outline_column,
                     owner: if task {
                         Some(i)
                     } else {
@@ -366,22 +402,28 @@ impl MarkdownIndex {
     }
 }
 
+/// Range callers only need the fences. Skip per-line facts and avoid
+/// walking the rest of the note for a section-only scan.
+fn scan_fences(lines: &[&str], range: Range<usize>) -> MarkdownIndex {
+    let mut index = MarkdownIndex::default();
+    if !range.is_empty() {
+        index.scan_lines(lines, range, |_, _| false);
+    }
+    index
+}
+
 pub(crate) fn fenced_lines(
     lines: &[&str],
     range: Range<usize>,
 ) -> BTreeSet<usize> {
-    // Range callers only need the mask. Skip the per-line facts and
-    // avoid walking the rest of the note for a section-only scan.
-    if range.is_empty() {
-        return BTreeSet::new();
-    }
-    let mut index = MarkdownIndex::default();
-    index.scan_lines(lines, range, |_, _| false);
-    index
+    scan_fences(lines, range).fenced_lines()
+}
+
+pub(crate) fn has_unclosed_fence(lines: &[&str]) -> bool {
+    scan_fences(lines, 0..lines.len())
         .fences
-        .into_iter()
-        .flat_map(|f| f.open_line..f.end_line)
-        .collect()
+        .iter()
+        .any(|fence| fence.close_line.is_none())
 }
 
 #[cfg(test)]

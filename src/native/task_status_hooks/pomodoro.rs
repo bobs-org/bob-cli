@@ -144,7 +144,8 @@ pub(super) fn direct_child_indentation_at(
     let indentation_len = leading_indentation_len(line);
     if indentation_len == 0
         || after_list_marker(line, indentation_len).is_none()
-        || nearest_parent_list_item(lines, child_line) != Some(entry_line)
+        || nearest_parent_list_item(lines, fenced_lines, child_line)
+            != Some(entry_line)
     {
         return None;
     }

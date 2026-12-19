@@ -556,6 +556,38 @@ fn requests_lists_live_tagged_tasks_and_writes_nothing() {
 }
 
 #[test]
+fn requests_ignore_fenced_examples_and_find_the_following_task() {
+    let vault = requests_vault("fences");
+    let source = concat!(
+        "```text\n- [ ] #task Trap #agent ^trap\n```\n",
+        "- [ ] #task Broken #agent ^bad\n",
+        "\t```sase\n\t- ```\n\t- [ ] #task Trap #agent ^next\n",
+        "- [ ] #task Next #agent ^next\n",
+        "\t```sase\n\t- ```\n\t- [ ] Hidden\n\t- **Fake**\n\t- ![[fake.png]]\n\t```\n",
+        "\t- [ ] Real requirement\n",
+        "\t- **Notes**\n\t\t- Real note",
+    ).replace('\n', "\r\n");
+    write_note(vault.path(), "work.md", &source);
+    let output = agents(vault.path(), &["requests", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["count"], 2);
+    let rows = &value["requests"];
+    assert_eq!(rows[0]["locator"], "work.md#^bad");
+    assert_eq!(rows[1]["locator"], "work.md#^next");
+    let snapshot = &rows[1]["snapshot"];
+    assert_eq!(snapshot["reqs"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["reqs"][0]["text"], "Real requirement");
+    assert_eq!(snapshot["notes"].as_array().unwrap().len(), 1);
+    assert_eq!(snapshot["notes"][0]["text"], "Real note");
+    assert_eq!(snapshot["images"], serde_json::json!([]));
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).unwrap(),
+        source
+    );
+}
+
+#[test]
 fn requests_task_reports_one_task_tagged_or_not() {
     let vault = requests_vault("task");
     let output = agents(

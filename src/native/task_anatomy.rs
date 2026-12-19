@@ -4,24 +4,17 @@
 //! frontmatter) gets exactly one role. The classifier composes existing
 //! authorities: [`task_children`][crate::native::task_children] for direct
 //! children, the [`task_reqs`][crate::native::task_reqs] forest for
-//! requirements, [`recognize_drawer_header`][crate::native::capture_drawers::recognize_drawer_header]
-//! for drawers, and log-marker recognition for log headers and their
-//! subtrees. Unrecognized rows are notes.
+//! requirements, the indexed parent for drawer context, and log-marker
+//! recognition for log headers and their subtrees. Unrecognized rows are notes.
 //!
-//! This module is pure: no filesystem, no clock. Nothing consumes it in
-//! production yet. Shared TA vectors live in `tests/fixtures/task_anatomy/`.
+//! This module is pure: no filesystem, no clock. Shared TA vectors live in `tests/fixtures/task_anatomy/`.
 
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::{collections::BTreeSet, path::Path};
 
 use super::{
-    capture::{line_spans, list_item_body, nearest_shallower_list_item_parent},
-    markdown,
-    note_tasks::{self, NoteTask, NoteTaskSettings},
+    capture::{line_spans, list_item_body, LineSpan},
+    note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
     task_children::{
-        classify_direct_children_by_filter,
         classify_task_child_with_filter_and_gmail_folder, ManagedLinkKind,
         ManagedLogKind, TaskChildKind,
     },
@@ -132,76 +125,40 @@ pub(crate) fn task_anatomy(
 ) -> Vec<AnatomyRow> {
     let settings = settings_for(global_filter, gmail_folder);
     let lines = line_spans(contents);
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    let logical: Vec<&str> = lines
-        .iter()
-        .map(|line| list_item_body(line.text).unwrap_or(line.text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
-    let frontmatter_end = markdown::strictly_closed_frontmatter_end(&logical);
     let scan = note_tasks::scan(contents, &settings);
-    let tasks: BTreeMap<usize, &NoteTask> = scan
-        .tasks()
-        .iter()
-        .map(|task| (task.line_index, task))
-        .collect();
-    let req_lines: BTreeSet<usize> =
-        task_reqs::note_req_forest(contents, &settings)
-            .into_iter()
-            .map(|node| node.line_index)
-            .collect();
+    let reqs = task_reqs::forest_for_note(&lines, &scan, &settings);
+    anatomy_for_note(&lines, &scan, &reqs, &settings)
+}
 
-    let mut direct_by_owner: BTreeMap<usize, BTreeMap<usize, TaskChildKind>> =
-        BTreeMap::new();
-    for task in scan.tasks() {
-        let children = classify_direct_children_by_filter(
-            contents,
-            task,
-            global_filter,
-            gmail_folder,
-        );
-        direct_by_owner.insert(
-            task.line_index,
-            children
-                .into_iter()
-                .map(|child| (child.line_index, child.kind))
-                .collect(),
-        );
-    }
-
+/// Reuse the same physical lines, ownership and requirements for every row
+/// of a note, including nested tasks and their own direct children.
+pub(crate) fn anatomy_for_note(
+    lines: &[LineSpan<'_>],
+    scan: &NoteTaskScan,
+    reqs: &[task_reqs::ReqNode],
+    settings: &NoteTaskSettings,
+) -> Vec<AnatomyRow> {
+    let req_lines: BTreeSet<_> =
+        reqs.iter().map(|node| node.line_index).collect();
     let mut rows = Vec::new();
     for (line_index, line) in lines.iter().enumerate() {
-        if frontmatter_end.is_some_and(|end| line_index <= end)
-            || fenced.contains(&line_index)
-            || line.text.trim().is_empty()
-            || list_item_body(line.text).is_none()
-            || markdown::is_blockquote_line(line.text)
-            || list_item_body(line.text)
-                .is_some_and(markdown::is_blockquote_line)
-        {
+        let info = &scan.markdown.lines[line_index];
+        if !info.live || list_item_body(line.text).is_none() {
             continue;
         }
-        let Some(owner) = parent_owner(&tasks, &lines, line_index) else {
+        let Some((owner, depth)) = parent_owner(scan, line_index) else {
             continue;
         };
-        let Some(row) = classify_line(
+        let role = classify_line(
+            lines,
+            scan,
+            settings,
             line_index,
-            line.text,
             owner,
-            ClassifyCtx {
-                tasks: &tasks,
-                lines: &lines,
-                direct_by_owner: &direct_by_owner,
-                req_lines: &req_lines,
-                global_filter,
-                gmail_folder,
-            },
-        ) else {
-            continue;
-        };
-        rows.push(row);
+            depth,
+            req_lines.contains(&line_index),
+        );
+        rows.push(role);
     }
     rows
 }
@@ -218,48 +175,31 @@ fn settings_for(global_filter: &str, gmail_folder: &str) -> NoteTaskSettings {
 
 /// Nearest enclosing `#task` whose block contains `line_index`, excluding
 /// the line itself when it is a nested task.
-fn parent_owner<'a>(
-    tasks: &BTreeMap<usize, &'a NoteTask>,
-    lines: &[super::capture::LineSpan<'_>],
-    line_index: usize,
-) -> Option<&'a NoteTask> {
-    tasks
-        .values()
-        .copied()
-        .filter(|task| {
-            let end = block_last_line(lines, task);
-            task.line_index < line_index && line_index <= end
-        })
-        .max_by_key(|task| task.line_index)
-}
-
-fn block_last_line(
-    lines: &[super::capture::LineSpan<'_>],
-    task: &NoteTask,
-) -> usize {
-    lines
-        .iter()
-        .position(|line| line.end > task.block_end)
-        .map(|index| index.saturating_sub(1))
-        .unwrap_or_else(|| lines.len().saturating_sub(1))
-}
-
-struct ClassifyCtx<'a> {
-    tasks: &'a BTreeMap<usize, &'a NoteTask>,
-    lines: &'a [super::capture::LineSpan<'a>],
-    direct_by_owner: &'a BTreeMap<usize, BTreeMap<usize, TaskChildKind>>,
-    req_lines: &'a BTreeSet<usize>,
-    global_filter: &'a str,
-    gmail_folder: &'a str,
+fn parent_owner(
+    scan: &NoteTaskScan,
+    mut line: usize,
+) -> Option<(&NoteTask, usize)> {
+    let mut depth = 0;
+    while let Some(parent) = scan.markdown.lines[line].parent {
+        depth += 1;
+        if let Some(owner) = scan.task_at(parent) {
+            return Some((owner, depth));
+        }
+        line = parent;
+    }
+    None
 }
 
 fn classify_line(
+    lines: &[LineSpan<'_>],
+    scan: &NoteTaskScan,
+    settings: &NoteTaskSettings,
     line_index: usize,
-    text: &str,
     owner: &NoteTask,
-    ctx: ClassifyCtx<'_>,
-) -> Option<AnatomyRow> {
-    let depth = depth_from_owner(ctx.lines, line_index, owner.line_index);
+    depth: usize,
+    is_req: bool,
+) -> AnatomyRow {
+    let text = lines[line_index].text;
     let owner_state = OwnerState::of(owner);
     let make = |role: AnatomyRole,
                 kind: Option<&'static str>,
@@ -275,44 +215,46 @@ fn classify_line(
         }
     };
 
-    if ctx.tasks.contains_key(&line_index) {
-        return Some(make(AnatomyRole::Subtask, None, None));
+    if scan.task_at(line_index).is_some() {
+        return make(AnatomyRole::Subtask, None, None);
     }
 
-    if let Some(kind) = ctx
-        .direct_by_owner
-        .get(&owner.line_index)
-        .and_then(|map| map.get(&line_index))
-    {
-        return Some(row_from_direct_child(make, kind));
+    if depth == 1 {
+        let kind = classify_task_child_with_filter_and_gmail_folder(
+            text,
+            None,
+            &settings.global_filter,
+            &settings.gmail_folder,
+        );
+        return row_from_direct_child(make, &kind);
     }
 
-    if ctx.req_lines.contains(&line_index) {
-        return Some(make(AnatomyRole::Req, None, None));
+    if is_req {
+        return make(AnatomyRole::Req, None, None);
     }
 
     if let Some((header_line, log_kind)) = enclosing_log_header(
-        ctx.lines,
-        ctx.tasks,
+        lines,
+        scan,
         line_index,
         owner.line_index,
-        ctx.global_filter,
-        ctx.gmail_folder,
+        &settings.global_filter,
+        &settings.gmail_folder,
     ) {
         let kind = log_kind_name(log_kind);
         if header_line == line_index {
-            return Some(make(AnatomyRole::LogHeader, Some(kind), None));
+            return make(AnatomyRole::LogHeader, Some(kind), None);
         }
-        return Some(make(AnatomyRole::LogEntry, Some(kind), None));
+        return make(AnatomyRole::LogEntry, Some(kind), None);
     }
 
-    if task_reqs::checkbox_mark_without_filter(text, ctx.global_filter)
+    if task_reqs::checkbox_mark_without_filter(text, &settings.global_filter)
         .is_some()
     {
-        return Some(make(AnatomyRole::Checklist, None, None));
+        return make(AnatomyRole::Checklist, None, None);
     }
 
-    Some(make(AnatomyRole::Note, None, None))
+    make(AnatomyRole::Note, None, None)
 }
 
 fn row_from_direct_child(
@@ -344,7 +286,7 @@ fn row_from_direct_child(
 
 fn enclosing_log_header(
     lines: &[super::capture::LineSpan<'_>],
-    tasks: &BTreeMap<usize, &NoteTask>,
+    scan: &NoteTaskScan,
     line_index: usize,
     owner_line: usize,
     global_filter: &str,
@@ -355,15 +297,12 @@ fn enclosing_log_header(
         if index == owner_line {
             return None;
         }
-        if index != line_index && tasks.contains_key(&index) {
-            return None;
-        }
         if let Some(kind) =
             log_kind(lines[index].text, global_filter, gmail_folder)
         {
             return Some((index, kind));
         }
-        cursor = nearest_shallower_list_item_parent(lines, index);
+        cursor = scan.markdown.lines[index].parent;
     }
     None
 }
@@ -382,25 +321,6 @@ fn log_kind(
         TaskChildKind::ManagedLog(kind) => Some(kind),
         _ => None,
     }
-}
-
-fn depth_from_owner(
-    lines: &[super::capture::LineSpan<'_>],
-    mut line_index: usize,
-    owner_line: usize,
-) -> usize {
-    let mut depth = 0;
-    while line_index != owner_line {
-        depth += 1;
-        match nearest_shallower_list_item_parent(lines, line_index) {
-            Some(parent) => line_index = parent,
-            None => break,
-        }
-        if depth > 64 {
-            break;
-        }
-    }
-    depth.max(1)
 }
 
 fn link_kind_name(kind: ManagedLinkKind) -> &'static str {

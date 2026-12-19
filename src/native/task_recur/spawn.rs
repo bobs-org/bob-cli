@@ -280,18 +280,17 @@ pub(crate) fn plan_recurring_close(
             .map_err(rule_refusal)?;
     }
 
-    let block = TaskBlock::read(
-        input.contents,
+    let lines = line_spans(input.contents);
+    let block = TaskBlock::read_indexed(
+        &lines,
+        &scan.markdown,
         task,
         &input.settings.global_filter,
         &input.settings.gmail_folder,
     );
-    let anatomy = task_anatomy::task_anatomy(
-        input.contents,
-        &input.settings.global_filter,
-        &input.settings.gmail_folder,
-    );
-    let reqs = task_reqs::note_req_forest(input.contents, input.settings);
+    let reqs = task_reqs::forest_for_note(&lines, &scan, input.settings);
+    let anatomy =
+        task_anatomy::anatomy_for_note(&lines, &scan, &reqs, input.settings);
     let req_by_line = reqs
         .iter()
         .map(|node| (node.line_index, node))
@@ -306,7 +305,6 @@ pub(crate) fn plan_recurring_close(
     };
     let mut moved_children: BTreeMap<Zone, Vec<Vec<String>>> = BTreeMap::new();
     let mut remove_ranges = Vec::<(usize, usize)>::new();
-    let lines = line_spans(input.contents);
     let raw_lines = raw_lines(input.contents, &lines);
 
     for child in &block.children {

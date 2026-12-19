@@ -174,3 +174,52 @@ fn malformed_dependents_are_uncertain_not_edges() {
     assert!(outcome.uncertain_dependents.contains(&(0, messy)));
     assert!(edge_targets(&files, &outcome, "tasks.md", Some("messy")).is_none());
 }
+
+#[test]
+fn hook_tasks_and_links_use_the_same_physical_fences() {
+    use crate::native::{
+        collect_done::block_ids_in_markdown,
+        task_relations::parse::links_children_of,
+    };
+    let text = concat!(
+        "---\n- [ ] #task YAML ^trap\n---\n",
+        "```text\n- [ ] #task Example ^trap\n```\n",
+        "- [ ] #task Owner ^owner\n",
+        "  ```sase\n  - ```\n",
+        "  - ⛓️ **DEPENDS ON:** [[#^trap]]\n",
+        "  - 🪢 **LINKS:** [[#^trap]]\n",
+        "  - 🧱 **BLOCKS:** [[#^trap]]\n",
+        "  - [ ] #task Decoy [id:: fake] ^next\n",
+        "literal at column zero\n",
+        "  - last fake parent\n  ```\n",
+        "\t- ⛓️ **DEPENDS ON:** [[#^next]]\n",
+        "\t- 🪢 **LINKS:** [[#^next]]\n",
+        "\t- 🧱 **BLOCKS:** [[#^next]]\n",
+        "- [ ] #task Broken ^bad\n\t~~~sase\n\t- [ ] #task Fake ^next\n",
+        "- [x] #task Next ^next\n",
+    )
+    .replace('\n', "\r\n");
+    let tasks = parse_tasks(&text, &test_settings());
+    assert_eq!(
+        tasks.iter().map(|t| t.line_index).collect::<Vec<_>>(),
+        [6, 19, 22]
+    );
+    assert_eq!(text.as_bytes()[tasks[2].status_byte_offset], b'x');
+    assert_eq!(block_ids_in_markdown(&text), ["owner", "bad", "next"]);
+    let lines = logical_lines(&text);
+    let fenced = fenced_lines(&lines, 0..lines.len());
+    let dep = task_dependencies::parse::dependency_child_of(&lines, &fenced, 6)
+        .unwrap();
+    assert_eq!(dep.line_index, 16);
+    let links = links_children_of(&lines, &fenced, 6);
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].line_index, 17);
+    let blocks =
+        task_dependencies::blocks::blocks_children_of(&lines, &fenced, 6);
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0].line_index, 18);
+    assert_eq!(
+        task_dependencies::blocks::direct_child_lines(&lines, &fenced, 6),
+        [16, 17, 18]
+    );
+}

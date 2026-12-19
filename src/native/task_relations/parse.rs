@@ -258,7 +258,9 @@ fn relation_children<T>(
         if leading_indentation_width(line) <= source_indent {
             break;
         }
-        if nearest_parent_list_item(lines, line_index) != Some(task_line) {
+        if nearest_parent_list_item(lines, fenced, line_index)
+            != Some(task_line)
+        {
             continue;
         }
         if let Some(parsed) = parse(line) {

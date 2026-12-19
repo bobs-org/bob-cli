@@ -17,7 +17,7 @@ use crate::native::vault_cache;
 
 pub(crate) const REF_TASK_NAMESPACE: &str = "ref-task-facts";
 const REF_TASK_SCHEMA: u32 = 1;
-const REF_TASK_INPUT: &[u8] = b"ref-task-facts-v1";
+const REF_TASK_INPUT: &[u8] = b"ref-task-facts-v2";
 
 /// Unresolved `#ref` candidate extracted from one source note.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

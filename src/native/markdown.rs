@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 mod fences;
 pub(crate) use fences::{
     after_list_marker, closes_fence, fence_marker, fenced_lines,
-    leading_indentation_width, FenceRange, MarkdownFence, MarkdownIndex,
+    has_unclosed_fence, leading_indentation_width, FenceRange, MarkdownFence,
+    MarkdownIndex,
 };
 
 pub(crate) fn strictly_closed_frontmatter_end(lines: &[&str]) -> Option<usize> {

@@ -970,19 +970,11 @@ fn keep_notes_for_consumed_bullet(
 }
 
 fn bullet_has_child(lines: &[&str], bullet: &LinkBullet) -> bool {
-    let parent_indentation = leading_indentation_len(lines[bullet.line_index]);
-    (bullet.line_index + 1..bullet.end_line).any(|line_index| {
-        let line = lines[line_index];
-        if line.trim().is_empty() {
-            return false;
-        }
-        if leading_indentation_len(line) <= parent_indentation {
-            return false;
-        }
-        // Any nonblank direct child counts as an authored note, not just
-        // list items, so indented continuation paragraphs keep the bullet.
-        nearest_parent_list_item(lines, line_index) == Some(bullet.line_index)
-    })
+    // The first nonblank line of a bullet's subtree belongs to it,
+    // including a literal fence whose source must stay attached.
+    lines[bullet.line_index + 1..bullet.end_line]
+        .iter()
+        .any(|line| !line.trim().is_empty())
 }
 
 /// The edit that drops one link from a line that stays.

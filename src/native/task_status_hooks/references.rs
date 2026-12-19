@@ -583,14 +583,18 @@ pub(super) fn strongest_current_status(
         .max()
 }
 
+/// Compatibility for hook callers holding a line slice and its fence mask.
+/// A literal bullet cannot become the parent of a later live line.
 pub(crate) fn nearest_parent_list_item(
     lines: &[&str],
+    fenced: &BTreeSet<usize>,
     child_line: usize,
 ) -> Option<usize> {
     let child_indent = leading_indentation_width(lines.get(child_line)?);
     for line_index in (0..child_line).rev() {
         let line = lines[line_index];
-        if line.trim().is_empty()
+        if fenced.contains(&line_index)
+            || line.trim().is_empty()
             || leading_indentation_width(line) >= child_indent
         {
             continue;

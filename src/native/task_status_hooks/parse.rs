@@ -1,5 +1,6 @@
 //! Markdown walk and task-line parsing for status sync.
 use super::*;
+use crate::native::markdown::MarkdownIndex;
 
 pub(crate) fn markdown_files(vault: &Path) -> io::Result<Vec<PathBuf>> {
     let mut files = Vec::new();
@@ -64,11 +65,21 @@ pub(crate) fn parse_tasks(
     contents: &str,
     settings: &TasksSettings,
 ) -> Vec<TaskLine> {
+    parse_tasks_indexed(contents, settings, &MarkdownIndex::parse(contents))
+}
+
+pub(crate) fn parse_tasks_indexed(
+    contents: &str,
+    settings: &TasksSettings,
+    index: &MarkdownIndex,
+) -> Vec<TaskLine> {
     let mut tasks = Vec::new();
     let mut byte_start = 0;
     for (line_index, segment) in contents.split_inclusive('\n').enumerate() {
         let line = logical_line(segment);
-        if let Some(mut task) = parse_task_line(line, settings) {
+        if index.lines[line_index].live
+            && let Some(mut task) = parse_task_line(line, settings)
+        {
             task.line_index = line_index;
             task.status_byte_offset += byte_start;
             tasks.push(task);

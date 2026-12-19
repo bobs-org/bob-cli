@@ -8,7 +8,7 @@
 #[cfg(test)]
 use std::collections::HashMap;
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     path::{Component, Path, PathBuf},
 };
 
@@ -412,14 +412,14 @@ pub(crate) fn remove_legacy_subprojects_lines(text: &str) -> String {
     let frontmatter = parse_frontmatter(text);
     let body_start = frontmatter.map_or(0, |front| front.body_start_line);
     let lines = line_spans(text);
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(text);
     let mut prj_indexes = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         if line.line_number <= body_start {
             continue;
         }
         let line_text = trim_cr(&text[line.start..line.end]);
-        if markdown_fence_line(line_text, &mut fence) {
+        if markdown.lines[line.line_number - 1].fence.is_some() {
             continue;
         }
         if has_trailing_prj_anchor(line_text) {
@@ -429,7 +429,7 @@ pub(crate) fn remove_legacy_subprojects_lines(text: &str) -> String {
     if prj_indexes.len() != 1 {
         return text.to_string();
     }
-    let block = parse_prj_sub_block(text, &lines, prj_indexes[0]);
+    let block = parse_prj_sub_block(text, &lines, &markdown, prj_indexes[0]);
     let mut ranges = Vec::new();
     for marker in block
         .lines
@@ -600,14 +600,14 @@ fn single_prj_line(contents: &str) -> Option<(usize, String)> {
     let frontmatter = parse_frontmatter(contents);
     let body_start = frontmatter.map_or(0, |front| front.body_start_line);
     let lines = line_spans(contents);
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     let mut found = Vec::new();
     for line in &lines {
         if line.line_number <= body_start {
             continue;
         }
         let line_text = trim_cr(&contents[line.start..line.end]);
-        if markdown_fence_line(line_text, &mut fence) {
+        if markdown.lines[line.line_number - 1].fence.is_some() {
             continue;
         }
         if has_trailing_prj_anchor(line_text) {
@@ -633,14 +633,7 @@ fn raw_prj_line_waits_on(
     if index >= split.len() {
         return Vec::new();
     }
-    let mut fenced = BTreeSet::new();
-    let mut fence = None;
-    for (offset, line) in split.iter().enumerate() {
-        let trimmed = line.strip_suffix('\r').unwrap_or(line);
-        if markdown_fence_line(trimmed, &mut fence) || fence.is_some() {
-            fenced.insert(offset);
-        }
-    }
+    let fenced = crate::native::markdown::fenced_lines(&split, 0..split.len());
     let Some(child) = dependency_child_of(&split, &fenced, index) else {
         return Vec::new();
     };

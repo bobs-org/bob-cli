@@ -151,3 +151,89 @@ fn direct_children_exclude_grandchildren_and_fenced_examples() {
     assert_eq!(children[1].line_index, 3);
     assert_eq!(children[1].kind, TaskChildKind::NestedTask { open: false });
 }
+
+#[test]
+fn physical_fences_hide_rows_and_never_parent_a_later_sibling() {
+    use crate::native::{
+        capture_drawers,
+        note_tasks::BlockIdLookup,
+        task_anatomy::{task_anatomy, AnatomyRole},
+    };
+    let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
+    for language in ["text", "sase"] {
+        let example = format!(
+            "```{language}\n- ```\n- **Fake**\n- 🪢 **LINKS:** [[#^trap]]\n- [ ] Trap\n- [ ] #task Trap #agent ^next\n```\n"
+        );
+        let indented = |indent: &str| {
+            example
+                .split_inclusive('\n')
+                .map(|line| format!("{indent}{line}"))
+                .collect::<String>()
+        };
+        let source = [
+            &example,
+            "- [ ] #task Owner ^owner\n",
+            &indented("  "),
+            "\t- [ ] Actual req\n\t- **Notes**\n",
+            &indented("\t\t"),
+            "\t\t- Actual note\n",
+            "\t- 🪢 **LINKS:** [[#^next]]\n",
+            "- [ ] #task Next #agent ^next\n",
+        ]
+        .concat()
+        .replace('\n', "\r\n");
+        let scan = note_tasks::scan(&source, &settings);
+        let [owner, next] = scan.tasks() else {
+            panic!("{scan:#?}")
+        };
+        assert_eq!(scan.by_block_id("next"), BlockIdLookup::Found(next));
+        assert_eq!(
+            note_tasks::unique_capture_task_line(&source, &settings, "next"),
+            Some("- [ ] #task Next #agent ^next")
+        );
+        assert_eq!(
+            &source[owner.block_end..],
+            "- [ ] #task Next #agent ^next\r\n"
+        );
+        let children = classify_direct_children(&source, owner, &settings);
+        assert!(matches!(
+            &children[..],
+            [
+                ClassifiedTaskChild {
+                    kind: TaskChildKind::Requirement { .. },
+                    ..
+                },
+                ClassifiedTaskChild {
+                    kind: TaskChildKind::Drawer { .. },
+                    ..
+                },
+                ClassifiedTaskChild {
+                    kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
+                    ..
+                },
+            ]
+        ));
+        let drawers = capture_drawers::drawers(&source, owner);
+        assert_eq!(drawers.len(), 1);
+        assert_eq!(drawers[0].entry_count, 1);
+        assert_eq!(
+            capture_drawers::drawer_last_entry_text(&source, &drawers[0])
+                .as_deref(),
+            Some("Actual note")
+        );
+        let rows = task_anatomy(
+            &source,
+            &settings.global_filter,
+            &settings.gmail_folder,
+        );
+        assert_eq!(
+            rows.iter().map(|r| (r.role, r.depth)).collect::<Vec<_>>(),
+            [
+                (AnatomyRole::Req, 1),
+                (AnatomyRole::Drawer, 1),
+                (AnatomyRole::Note, 2),
+                (AnatomyRole::Link, 1)
+            ]
+        );
+    }
+}

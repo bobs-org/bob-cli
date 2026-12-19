@@ -13,13 +13,12 @@ use chrono::{NaiveDate, NaiveTime};
 
 use crate::native::{
     capture::{
-        line_spans, list_item_body, nearest_shallower_list_item_parent,
-        parse_managed_task_log_marker, ManagedTaskLogKind,
+        line_spans, list_item_body, parse_managed_task_log_marker,
+        ManagedTaskLogKind,
     },
-    markdown,
     note_tasks::{self, NoteTaskSettings},
     task_children::{
-        classify_direct_children_by_filter, ManagedLogKind, TaskChildKind,
+        classify_direct_children_with, ManagedLogKind, TaskChildKind,
     },
 };
 
@@ -103,12 +102,8 @@ fn note_entries(
     if markers.is_empty() {
         return logs;
     }
-    let logical: Vec<&str> = spans
-        .iter()
-        .map(|span| list_item_body(span.text).unwrap_or(span.text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
-    for task in note_tasks::scan(contents, settings).tasks() {
+    let scan = note_tasks::scan(contents, settings);
+    for task in scan.tasks() {
         // Only the classifier decides whose header a marker line is; this
         // just keeps it off the many tasks with no marker in their block.
         if !markers.iter().any(|marker| {
@@ -116,25 +111,23 @@ fn note_entries(
         }) {
             continue;
         }
-        let entries: Vec<RottenEntry> = classify_direct_children_by_filter(
-            contents,
+        let entries: Vec<RottenEntry> = classify_direct_children_with(
+            &spans,
+            &scan.markdown,
             task,
             &settings.global_filter,
             &settings.gmail_folder,
+            |_| Some(true),
         )
         .into_iter()
         .filter(|child| {
             child.kind == TaskChildKind::ManagedLog(ManagedLogKind::Rotten)
         })
         .flat_map(|header| {
-            let (spans, fenced) = (&spans, &fenced);
+            let (spans, index) = (&spans, &scan.markdown);
             (header.line_index + 1..spans.len())
                 .take_while(|row| spans[*row].end <= task.block_end)
-                .filter(move |row| {
-                    !fenced.contains(row)
-                        && nearest_shallower_list_item_parent(spans, *row)
-                            == Some(header.line_index)
-                })
+                .filter(move |row| index.is_child_of(*row, header.line_index))
                 .filter_map(|row| parse_entry(spans[row].text))
         })
         .collect();
@@ -240,8 +233,8 @@ mod tests {
             // Detail under an entry, and an undated row.
             "\t\t\t- *2026-11-28* — x\n\t\t- no stamp here\n",
             // An example in a code fence.
-            "\t- ```markdown\n\t- 🥀 **ROTTEN LOG**\n\t\t- *2026-11-28* — x\n\t- ```\n",
-            "\t\t- ```markdown\n\t\t- *2026-11-28* — x\n\t\t- ```\n",
+            "\t- ```markdown\n\t  - 🥀 **ROTTEN LOG**\n\t\t- *2026-11-28* — x\n\t  ```\n",
+            "\t\t- ```markdown\n\t\t  - *2026-11-28* — x\n\t\t  ```\n",
         ] {
             let contents = format!("{TWO_KEEPS}{rest}");
             assert_eq!(

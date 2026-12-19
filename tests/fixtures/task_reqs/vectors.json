@@ -265,8 +265,8 @@
       "source_lines": [
         "- [ ] #task Fences ^fences",
         "\t- ```markdown",
-        "\t- [ ] looks direct but fenced",
-        "\t- ```",
+        "\t  - [ ] looks direct but fenced",
+        "\t  ```",
         "\t- [ ] Real req",
         "> - [ ] quoted stays plain"
       ],
@@ -1235,6 +1235,169 @@
           {"line": 3, "key_text": "Preserves CRLF", "key": "Dupes.md#^dupe-owner/req/1.1~ec98ff88"},
           {"line": 4, "key_text": "Handles Windows files", "key": "Dupes.md#^dupe-owner/req/2~11514ecf"},
           {"line": 5, "key_text": "Handles Windows files", "key": "Dupes.md#^dupe-owner/req/3~11514ecf"}
+        ]
+      }
+    },
+    {
+      "id": "RQ29",
+      "title": "literal list markers inside top-level and direct fences leave real siblings visible",
+      "source_lines": [
+        "```sase",
+        "- [ ] #task trap #agent ^trap",
+        "```",
+        "- [ ] #task Owner #agent ^owner",
+        "\t```sase",
+        "\t- ```",
+        "\t- [ ] #task trap #agent ^owner",
+        "\t- [ ] fake req",
+        "\t- **Notes**",
+        "\t- 🪢 **LINKS:** [[#^trap]]",
+        "\t```",
+        "\t- [ ] Real req",
+        "- [ ] #task Sibling #agent ^next",
+        "  1) ~~~text",
+        "     - [ ] #task trap #agent ^next",
+        "     ~~~",
+        "  - [ ] Sibling req"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 12,
+            "depth": 1,
+            "parent": null,
+            "owner": 4,
+            "mark": "open",
+            "state": "pending",
+            "text": "Real req",
+            "anchor": null,
+            "path": "1",
+            "subtree_end": 12,
+            "notes": []
+          },
+          {
+            "line": 17,
+            "depth": 1,
+            "parent": null,
+            "owner": 13,
+            "mark": "open",
+            "state": "pending",
+            "text": "Sibling req",
+            "anchor": null,
+            "path": "1",
+            "subtree_end": 17,
+            "notes": []
+          }
+        ],
+        "probes": [
+          {"line": 2, "owner": null, "is_req": false},
+          {"line": 7, "owner": null, "is_req": false},
+          {"line": 8, "owner": null, "is_req": false},
+          {"line": 15, "owner": null, "is_req": false}
+        ]
+      }
+    },
+    {
+      "id": "RQ30",
+      "title": "nested fences travel with the req and cannot become parents or notes",
+      "source_lines": [
+        "- [ ] #task Owner ^owner",
+        "  - [ ] Real req",
+        "    - before",
+        "    ```text",
+        "    - ```",
+        "    - [ ] fake req",
+        "    ```",
+        "      - [ ] Child",
+        "        - after",
+        "        ~~~sase",
+        "        - [ ] #task trap #agent ^trap",
+        "        - **Drawer**",
+        "        ~~~",
+        "  - [ ] Last"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 2,
+            "depth": 1,
+            "parent": null,
+            "owner": 1,
+            "mark": "open",
+            "state": "pending",
+            "text": "Real req",
+            "anchor": null,
+            "path": "1",
+            "subtree_end": 13,
+            "notes": [[3, 3]]
+          },
+          {
+            "line": 8,
+            "depth": 2,
+            "parent": 2,
+            "owner": 1,
+            "mark": "open",
+            "state": "pending",
+            "text": "Child",
+            "anchor": null,
+            "path": "1.1",
+            "subtree_end": 13,
+            "notes": [[9, 9]]
+          },
+          {
+            "line": 14,
+            "depth": 1,
+            "parent": null,
+            "owner": 1,
+            "mark": "open",
+            "state": "pending",
+            "text": "Last",
+            "anchor": null,
+            "path": "2",
+            "subtree_end": 14,
+            "notes": []
+          }
+        ],
+        "probes": [
+          {"line": 6, "owner": null, "is_req": false},
+          {"line": 11, "owner": null, "is_req": false}
+        ]
+      }
+    },
+    {
+      "id": "RQ31",
+      "title": "unclosed direct block stops at the next owner with its own recipe",
+      "source_lines": [
+        "- [ ] #task Broken #agent ^bad",
+        "\t```sase",
+        "\t- ```",
+        "\t- [ ] #task trap #agent ^next",
+        "\t- [ ] fake req",
+        "- [ ] #task Next #agent ^next",
+        "\t```sase",
+        "\t+dev #plan",
+        "\t```",
+        "\t- [ ] Visible"
+      ],
+      "expect": {
+        "nodes": [
+          {
+            "line": 10,
+            "depth": 1,
+            "parent": null,
+            "owner": 6,
+            "mark": "open",
+            "state": "pending",
+            "text": "Visible",
+            "anchor": null,
+            "path": "1",
+            "subtree_end": 10,
+            "notes": []
+          }
+        ],
+        "probes": [
+          {"line": 4, "owner": null, "is_req": false},
+          {"line": 5, "owner": null, "is_req": false}
         ]
       }
     }

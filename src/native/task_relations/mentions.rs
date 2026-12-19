@@ -11,14 +11,14 @@ use std::{
 
 use super::super::{
     collect_done::block_ids_in_markdown,
+    markdown::MarkdownIndex,
     task_dependencies::{
         block_link_spans, blocks::has_task_tag, inline_code_spans,
         is_managed_dependency_line, parse::parse_dependency_line,
         DependencyLine,
     },
     task_status_hooks::{
-        after_list_marker, fenced_lines, leading_indentation_width,
-        logical_lines, nearest_parent_list_item, FileScan, TaskLine,
+        leading_indentation_width, logical_lines, FileScan, TaskLine,
     },
     vault_links::NoteIndex,
 };
@@ -161,8 +161,10 @@ fn scan_mentions_inner(
         }
         let lines = logical_lines(&file.contents);
         let refs: Vec<&str> = lines.to_vec();
-        let fenced = fenced_lines(&refs, 0..refs.len());
-        let unclosed_fence = has_unclosed_fence(&refs);
+        let index = MarkdownIndex::parse(&file.contents);
+        let fenced = index.fenced_lines();
+        let unclosed_fence =
+            index.fences.iter().any(|f| f.close_line.is_none());
         let empty_counts: BTreeMap<String, usize> = BTreeMap::new();
         let id_counts = id_counts_by_path
             .get(&file.relative_path)
@@ -175,7 +177,7 @@ fn scan_mentions_inner(
         // Once per file: comment spans and malformed owners.
         let comment_per_line = comment_spans_for_file(&refs, &fenced);
         bump(refs.len());
-        let malformed_owners = malformed_owners_for_file(&refs, &fenced);
+        let malformed_owners = malformed_owners_for_file(&refs, &index);
         bump(refs.len());
         // Filter to tasks that can own mentions; the set is already
         // restricted to written notes by the caller when applicable.
@@ -207,6 +209,7 @@ fn scan_mentions_inner(
             let source_indent = leading_indentation_width(source_line);
             for line_index in task.line_index..refs.len() {
                 if line_index != task.line_index
+                    && !fenced.contains(&line_index)
                     && !refs[line_index].trim().is_empty()
                     && leading_indentation_width(refs[line_index])
                         <= source_indent
@@ -219,8 +222,12 @@ fn scan_mentions_inner(
                 {
                     continue;
                 }
-                let (owner, under_edge) =
-                    owner_and_edge_ancestry(&refs, line_index, &tasks_by_line);
+                let (owner, under_edge) = owner_and_edge_ancestry(
+                    &refs,
+                    &index,
+                    line_index,
+                    &tasks_by_line,
+                );
                 if owner != Some(task.line_index) || under_edge {
                     continue;
                 }
@@ -347,50 +354,22 @@ fn comment_spans_for_file(
     per_line
 }
 
-/// Task lines owning a malformed Depends-On child, collected in one forward
-/// pass with an indentation stack.
-///
-/// Previously `malformed_dependency_child` scanned to the end of the file
-/// per task (`continue` on dedent instead of `break`), making the scan
-/// quadratic. This visits each line once.
+/// Task lines owning a malformed Depends-On child.
 fn malformed_owners_for_file(
     lines: &[&str],
-    fenced: &BTreeSet<usize>,
+    index: &MarkdownIndex,
 ) -> BTreeSet<usize> {
     let mut owners = BTreeSet::new();
-    // Indentation and list-item shape per line, computed once.
-    let mut indents: Vec<usize> = Vec::with_capacity(lines.len());
-    let mut is_item: Vec<bool> = Vec::with_capacity(lines.len());
-    for line in lines {
-        let indent = leading_indentation_width(line);
-        indents.push(indent);
-        let byte_indent = line
-            .bytes()
-            .take_while(|byte| matches!(byte, b' ' | b'\t'))
-            .count();
-        is_item.push(after_list_marker(line, byte_indent).is_some());
-    }
-    let mut stack: Vec<(usize, usize)> = Vec::new();
-    for index in 0..lines.len() {
-        let indent = indents[index];
-        while stack.last().is_some_and(|(_, top)| *top >= indent) {
-            stack.pop();
-        }
-        let parent = stack.last().map(|(line, _)| *line);
-        if !fenced.contains(&index)
-            && !lines[index].trim().is_empty()
+    for (i, info) in index.lines.iter().enumerate() {
+        if info.live
+            && let Some(parent) = info.parent
+            && has_task_tag(lines[parent])
             && matches!(
-                parse_dependency_line(lines[index]),
+                parse_dependency_line(lines[i]),
                 DependencyLine::Malformed
             )
-            && let Some(owner) = parent
-            && let Some(owner_line) = lines.get(owner)
-            && has_task_tag(owner_line)
         {
-            owners.insert(owner);
-        }
-        if is_item[index] {
-            stack.push((index, indent));
+            owners.insert(parent);
         }
     }
     owners
@@ -398,6 +377,7 @@ fn malformed_owners_for_file(
 
 fn owner_and_edge_ancestry(
     lines: &[&str],
+    markdown: &MarkdownIndex,
     line_index: usize,
     tasks_by_line: &BTreeMap<usize, &TaskLine>,
 ) -> (Option<usize>, bool) {
@@ -411,7 +391,7 @@ fn owner_and_edge_ancestry(
             owner = Some(index);
             break;
         }
-        current = nearest_parent_list_item(lines, index);
+        current = markdown.lines[index].parent;
     }
     (owner, under_edge)
 }
@@ -559,20 +539,7 @@ fn is_blockquote_line(line: &str) -> bool {
     }
 }
 
-pub(crate) fn has_unclosed_fence(lines: &[&str]) -> bool {
-    let mut open = None;
-    for line in lines {
-        if let Some(marker) = open {
-            if crate::native::markdown::closes_fence(line, marker) {
-                open = None;
-            }
-        } else if let Some(marker) = crate::native::markdown::fence_marker(line)
-        {
-            open = Some(marker);
-        }
-    }
-    open.is_some()
-}
+pub(crate) use crate::native::markdown::has_unclosed_fence;
 
 #[cfg(test)]
 mod tests {

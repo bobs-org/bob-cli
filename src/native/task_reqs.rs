@@ -24,19 +24,18 @@
 //! layout module, writers, capture grammar, and close-card selection on top
 //! of it. The shared RQ vectors live in `tests/fixtures/task_reqs/`.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use super::{
     capture::{
-        line_spans, list_item_body, nearest_shallower_list_item_parent,
-        parse_managed_task_log_marker,
+        line_spans, list_item_body, parse_managed_task_log_marker, LineSpan,
     },
-    capture_drawers, collect_done, markdown,
+    capture_drawers, collect_done,
     note_stamp::strip_note_stamp,
-    note_tasks::{self, NoteTask, NoteTaskSettings},
+    note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
     req_instants, task_dependencies,
     task_fields::format_local_minute,
     task_relations,
@@ -76,10 +75,10 @@ pub(crate) fn req_anchor_owner(
     anchor: &str,
     settings: &NoteTaskSettings,
 ) -> Option<String> {
-    let node = note_req_forest(contents, settings)
+    let scan = note_tasks::scan(contents, settings);
+    let node = forest_for_note(&line_spans(contents), &scan, settings)
         .into_iter()
         .find(|node| node.anchor.as_deref() == Some(anchor))?;
-    let scan = note_tasks::scan(contents, settings);
     scan.task_at(node.owner_line)
         .map(|task| task.description.clone())
 }
@@ -504,113 +503,62 @@ pub(crate) fn req_forest(
     task: &NoteTask,
     settings: &NoteTaskSettings,
 ) -> Vec<ReqNode> {
-    forest_for_note(contents, settings)
+    note_req_forest(contents, settings)
         .into_iter()
         .filter(|node| node.owner_line == task.line_index)
         .collect()
 }
 
-/// Build the req forest for every task in the note.
-fn forest_for_note(
-    contents: &str,
+/// Build all owners together. A list item's parent always precedes it in
+/// the physical index, so neither nesting nor fenced examples require a
+/// backward search. Only tasks and requirement heads can start a branch.
+pub(crate) fn forest_for_note(
+    lines: &[LineSpan<'_>],
+    scan: &NoteTaskScan,
     settings: &NoteTaskSettings,
 ) -> Vec<ReqNode> {
-    let lines = line_spans(contents);
-    if lines.is_empty() {
-        return Vec::new();
-    }
-    // The list-body fence scan that `classify_direct_children` uses: a fence
-    // nested in a list item starts after the list marker, so feed the item
-    // body to the fence scanner.
-    let logical: Vec<&str> = lines
-        .iter()
-        .map(|line| list_item_body(line.text).unwrap_or(line.text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
-    let frontmatter_end = markdown::strictly_closed_frontmatter_end(&logical);
-
-    let scan = note_tasks::scan(contents, settings);
-    let tasks: BTreeMap<usize, &NoteTask> = scan
-        .tasks()
-        .iter()
-        .map(|task| (task.line_index, task))
-        .collect();
-
-    // Owner line for every line inside a task block, following structural
-    // parents up to the nearest enclosing task.
     let mut nodes: Vec<ReqNode> = Vec::new();
-    let mut node_by_line: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut heads: Vec<Option<usize>> = vec![None; lines.len()];
+    let mut siblings = vec![0; lines.len()];
+    // A managed container still travels with its requirement, but its
+    // descendants do not contribute authored notes.
+    let mut attached: Vec<Option<(usize, bool)>> = vec![None; lines.len()];
 
-    // Owner extents, innermost first, so nested subtasks win their own reqs.
-    let mut owners: Vec<&NoteTask> = tasks.values().copied().collect();
-    owners.sort_by_key(|task| {
-        (std::cmp::Reverse(task.line_index), task.block_end)
-    });
+    for (i, line) in lines.iter().enumerate() {
+        let info = &scan.markdown.lines[i];
+        let Some(parent_line) = info.parent else {
+            continue;
+        };
+        if scan.task_at(i).is_some() {
+            continue;
+        }
 
-    for owner in owners {
-        let status = OwnerStatus::of(owner);
-        let end = owner_block_end(&tasks, &lines, owner.line_index);
-        for (line_index, line) in lines
-            .iter()
-            .enumerate()
-            .take(end + 1)
-            .skip(owner.line_index + 1)
-        {
-            if frontmatter_end.is_some_and(|end| line_index <= end)
-                || fenced.contains(&line_index)
-                || line.text.trim().is_empty()
-                || list_item_body(line.text).is_none()
-            {
-                continue;
-            }
-            // A nested task starts its own ownership boundary.
-            if tasks.contains_key(&line_index) {
-                continue;
-            }
-            let Some((mark, rest)) =
+        let parent_node = heads[parent_line].map(|idx| &nodes[idx]);
+        let owner_line =
+            parent_node.map_or(parent_line, |node| node.owner_line);
+        if info.live
+            && let Some((mark, rest)) =
                 req_head_mark(line.text, &settings.global_filter)
-            else {
-                continue;
-            };
-            if is_structural_container(line.text, &settings.gmail_folder) {
-                continue;
-            }
-            let parent_line =
-                nearest_shallower_list_item_parent(&lines, line_index);
-            let Some(parent_line) = parent_line else {
-                continue;
-            };
-            if fenced.contains(&parent_line)
-                || is_structural_container(
-                    lines[parent_line].text,
-                    &settings.gmail_folder,
-                )
-            {
-                continue;
-            }
-            let (depth, parent) = if parent_line == owner.line_index {
-                (1, None)
-            } else if let Some(parent_node) = node_by_line.get(&parent_line) {
-                let parent_node = &nodes[*parent_node];
-                if parent_node.owner_line != owner.line_index {
-                    continue;
-                }
-                (parent_node.depth + 1, Some(parent_line))
-            } else {
-                // Under a note, a drawer entry, a managed line, or any other
-                // non-req bullet: an ordinary checklist, never a req.
-                continue;
-            };
+            && let Some(owner) = scan.task_at(owner_line)
+            && !is_structural_container(line.text, &settings.gmail_folder)
+        {
+            let parent = parent_node.map(|node| node.line_index);
+            let state = apply_ancestor_rule(
+                base_state(mark, OwnerStatus::of(owner)),
+                parent_node.map(|node| node.state),
+                parent,
+            );
+            siblings[parent_line] += 1;
+            let mut path = parent_node
+                .map(|node| node.path.clone())
+                .unwrap_or_default();
+            path.push(siblings[parent_line]);
+            let depth = path.len();
             let (text, anchor) = clean_req_text(&rest);
-            let created_at =
-                req_instants::req_birth_in_text(&rest).ok().flatten();
-            let base = base_state(mark, status);
-            let parent_state =
-                parent.map(|line| nodes[node_by_line[&line]].state);
-            let state = apply_ancestor_rule(base, parent_state, parent);
-            node_by_line.insert(line_index, nodes.len());
+            heads[i] = Some(nodes.len());
+            attached[i] = Some((nodes.len(), true));
             nodes.push(ReqNode {
-                line_index,
+                line_index: i,
                 depth,
                 parent,
                 owner_line: owner.line_index,
@@ -618,250 +566,55 @@ fn forest_for_note(
                 state,
                 text,
                 anchor,
-                subtree_end: line_index,
+                subtree_end: i,
                 note_ranges: Vec::new(),
-                path: Vec::new(),
+                path,
                 depth_exceeded: depth > MAX_REQ_DEPTH,
-                created_at,
+                created_at: req_instants::req_birth_in_text(&rest)
+                    .ok()
+                    .flatten(),
             });
+            continue;
+        }
+
+        let Some((idx, authored)) = attached[parent_line] else {
+            continue;
+        };
+        let node = &mut nodes[idx];
+        // Only the opener has a parent. Include its entire source range
+        // even when there is no following note or classified row.
+        if let Some(fence) = info.fence {
+            node.subtree_end = scan.markdown.fences[fence].end_line - 1;
+            continue;
+        }
+        node.subtree_end = i;
+        let authored = authored
+            && !is_structural_container(line.text, &settings.gmail_folder);
+        attached[i] = Some((idx, authored));
+        if info.live
+            && authored
+            && list_item_body(line.text).is_some()
+            && req_head_mark(line.text, &settings.global_filter).is_none()
+        {
+            if let Some((_, last)) = node.note_ranges.last_mut()
+                && *last + 1 == i
+            {
+                *last = i;
+            } else {
+                node.note_ranges.push((i, i));
+            }
         }
     }
 
-    // Sibling ordinals among reqs sharing one owner and structural parent.
-    let mut sibling_ordinal: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-    let mut parent_key: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-    let mut order: Vec<usize> = (0..nodes.len()).collect();
-    order.sort_by_key(|index| {
-        (nodes[*index].owner_line, nodes[*index].line_index)
-    });
-    for index in order {
-        let owner = nodes[index].owner_line;
-        let head = nodes[index].line_index;
-        let key = (owner, nodes[index].parent.unwrap_or(usize::MAX));
-        let ordinal = sibling_ordinal.entry(key).or_insert(0);
-        *ordinal += 1;
-        let mut path = parent_key.get(&key).cloned().unwrap_or_default();
-        path.push(*ordinal);
-        parent_key.insert((owner, head), path.clone());
-        nodes[index].path = path;
-    }
-
-    // Subtree ends and direct note ranges. A line belongs to the nearest req
-    // whose ancestor chain reaches it without crossing another req or a
-    // nested task; descendant req subtrees are excluded from note ranges.
-    let mut chains: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for node in &nodes {
-        let mut chain = vec![node.line_index];
-        let mut cursor = node.parent;
-        while let Some(line) = cursor {
-            chain.push(line);
-            cursor = nodes
-                .get(node_by_line[&line])
-                .and_then(|parent| parent.parent);
+    // Propagate full child extents without adding their notes to the parent.
+    for idx in (0..nodes.len()).rev() {
+        if let Some(parent) = nodes[idx].parent.and_then(|line| heads[line]) {
+            nodes[parent].subtree_end =
+                nodes[parent].subtree_end.max(nodes[idx].subtree_end);
         }
-        chains.insert(node.line_index, chain);
     }
-    // First pass: subtree ends, so the note pass can exclude descendant
-    // req subtrees regardless of document order.
-    let mut all_notes: Vec<Vec<usize>> = Vec::with_capacity(nodes.len());
-    for index in 0..nodes.len() {
-        let line_index = nodes[index].line_index;
-        let owner_line = nodes[index].owner_line;
-        let mut end = line_index;
-        let mut note_lines: Vec<usize> = Vec::new();
-        let owner_end = owner_block_end(&tasks, &lines, owner_line);
-        let head_indent = indent_len(lines[line_index].text);
-        let mut cursor = line_index + 1;
-        while cursor <= owner_end {
-            let text = lines[cursor].text;
-            let is_list = list_item_body(text).is_some();
-            if is_list && indent_len(text) <= head_indent {
-                break;
-            }
-            if tasks.contains_key(&cursor) {
-                cursor = skip_task_block(&tasks, &lines, cursor);
-                continue;
-            }
-            if fenced.contains(&cursor) {
-                cursor += 1;
-                continue;
-            }
-            if chain_reaches(&lines, &tasks, &fenced, cursor, line_index) {
-                end = cursor;
-                // Managed lines, drawers, and their nested content travel
-                // with the req but are never its notes.
-                if !node_by_line.contains_key(&cursor)
-                    && is_list
-                    && !is_structural_container(text, &settings.gmail_folder)
-                    && !chain_crosses_container(
-                        &lines,
-                        &fenced,
-                        cursor,
-                        line_index,
-                        &settings.gmail_folder,
-                    )
-                    && req_head_mark(text, &settings.global_filter).is_none()
-                {
-                    note_lines.push(cursor);
-                }
-            }
-            cursor += 1;
-        }
-        nodes[index].subtree_end = end;
-        all_notes.push(note_lines);
-    }
-
-    // Second pass: direct note ranges.
-    for index in 0..nodes.len() {
-        let line_index = nodes[index].line_index;
-        let owner_line = nodes[index].owner_line;
-        let note_lines = std::mem::take(&mut all_notes[index]);
-        // Keep only direct notes: drop lines inside a descendant req's
-        // subtree.
-        let child_subtrees: Vec<(usize, usize)> = nodes
-            .iter()
-            .filter(|other| {
-                other.owner_line == owner_line
-                    && other.line_index != line_index
-                    && chains
-                        .get(&other.line_index)
-                        .is_some_and(|chain| chain.contains(&line_index))
-            })
-            .map(|other| (other.line_index, other.subtree_end))
-            .collect();
-        let direct: Vec<usize> = note_lines
-            .into_iter()
-            .filter(|line| {
-                !child_subtrees
-                    .iter()
-                    .any(|(start, end)| *line >= *start && *line <= *end)
-            })
-            .collect();
-        nodes[index].note_ranges = contiguous_ranges(&direct);
-    }
-
     nodes.sort_by_key(|node| (node.owner_line, node.line_index));
     nodes
-}
-
-/// Last line index inside `task`'s block (`block_end` is a byte offset).
-fn block_last_line(
-    lines: &[super::capture::LineSpan<'_>],
-    task: &NoteTask,
-) -> usize {
-    lines
-        .iter()
-        .position(|line| line.end > task.block_end)
-        .map(|index| index.saturating_sub(1))
-        .unwrap_or_else(|| lines.len().saturating_sub(1))
-}
-
-fn owner_block_end(
-    tasks: &BTreeMap<usize, &NoteTask>,
-    lines: &[super::capture::LineSpan<'_>],
-    owner_line: usize,
-) -> usize {
-    tasks
-        .get(&owner_line)
-        .map(|task| block_last_line(lines, task))
-        .unwrap_or_else(|| lines.len().saturating_sub(1))
-}
-
-fn skip_task_block(
-    tasks: &BTreeMap<usize, &NoteTask>,
-    lines: &[super::capture::LineSpan<'_>],
-    line_index: usize,
-) -> usize {
-    tasks
-        .get(&line_index)
-        .map(|task| block_last_line(lines, task) + 1)
-        .unwrap_or(line_index + 1)
-}
-
-fn indent_len(text: &str) -> usize {
-    text.bytes()
-        .take_while(|byte| *byte == b' ' || *byte == b'\t')
-        .count()
-}
-
-/// True when `line_index`'s structural chain reaches `target` without
-/// crossing a task boundary or a fence.
-fn chain_reaches(
-    lines: &[super::capture::LineSpan<'_>],
-    tasks: &BTreeMap<usize, &NoteTask>,
-    fenced: &BTreeSet<usize>,
-    mut line_index: usize,
-    target: usize,
-) -> bool {
-    loop {
-        if line_index == target {
-            return true;
-        }
-        if tasks.contains_key(&line_index) || fenced.contains(&line_index) {
-            return false;
-        }
-        match nearest_shallower_list_item_parent(lines, line_index) {
-            Some(parent) => line_index = parent,
-            None => return false,
-        }
-    }
-}
-
-/// True when the structural chain from `line_index` up to (excluding)
-/// `target` crosses a drawer title or managed line.
-fn chain_crosses_container(
-    lines: &[super::capture::LineSpan<'_>],
-    fenced: &BTreeSet<usize>,
-    mut line_index: usize,
-    target: usize,
-    gmail_folder: &str,
-) -> bool {
-    loop {
-        if line_index == target {
-            return false;
-        }
-        if fenced.contains(&line_index) {
-            return false;
-        }
-        match nearest_shallower_list_item_parent(lines, line_index) {
-            Some(parent) => {
-                if parent != target
-                    && is_structural_container(lines[parent].text, gmail_folder)
-                {
-                    return true;
-                }
-                line_index = parent;
-            }
-            None => return false,
-        }
-    }
-}
-
-fn contiguous_ranges(sorted: &[usize]) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
-    let mut start: Option<usize> = None;
-    let mut prev = 0;
-    for line in sorted {
-        match start {
-            None => {
-                start = Some(*line);
-                prev = *line;
-            }
-            Some(first) => {
-                if *line == prev + 1 {
-                    prev = *line;
-                } else {
-                    ranges.push((first, prev));
-                    start = Some(*line);
-                    prev = *line;
-                }
-            }
-        }
-    }
-    if let Some(first) = start {
-        ranges.push((first, prev));
-    }
-    ranges
 }
 
 /// The owning task line for `line_index`: the line itself when it is a task,
@@ -872,14 +625,10 @@ pub(crate) fn owner_of_line(
     settings: &NoteTaskSettings,
 ) -> Option<usize> {
     let scan = note_tasks::scan(contents, settings);
-    if scan
-        .tasks()
-        .iter()
-        .any(|task| task.line_index == line_index)
-    {
+    if scan.task_at(line_index).is_some() {
         return Some(line_index);
     }
-    forest_for_note(contents, settings)
+    forest_for_note(&line_spans(contents), &scan, settings)
         .into_iter()
         .find(|node| node.line_index == line_index)
         .map(|node| node.owner_line)
@@ -891,7 +640,7 @@ pub(crate) fn is_req_line(
     line_index: usize,
     settings: &NoteTaskSettings,
 ) -> bool {
-    forest_for_note(contents, settings)
+    note_req_forest(contents, settings)
         .iter()
         .any(|node| node.line_index == line_index)
 }
@@ -903,7 +652,8 @@ pub(crate) fn note_req_forest(
     contents: &str,
     settings: &NoteTaskSettings,
 ) -> Vec<ReqNode> {
-    forest_for_note(contents, settings)
+    let scan = note_tasks::scan(contents, settings);
+    forest_for_note(&line_spans(contents), &scan, settings)
 }
 
 /// The text glyph drawn in place of a req's checkbox, by state.

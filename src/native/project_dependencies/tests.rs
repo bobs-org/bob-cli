@@ -177,7 +177,12 @@ fn project_reasons_apply_to_nested_and_ref_residents_but_not_fenced_lines() {
     assert!(context.is_resident(&file.tasks[1]));
     assert!(context.is_resident(&file.tasks[2]));
     assert!(!context.is_resident(&file.tasks[0]));
-    assert!(!context.is_resident(&file.tasks[3]));
+    assert_eq!(file.tasks.len(), 3);
+    // The parser omits the example entirely. Even a supplied task at
+    // that physical line must fail the residence check.
+    let mut example = file.tasks[2].clone();
+    example.line_index += 2;
+    assert!(!context.is_resident(&example));
 }
 
 #[test]

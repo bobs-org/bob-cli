@@ -140,7 +140,7 @@ impl ReconcileWorker<'_> {
                 break;
             }
             block_tail = line_index;
-            if nearest_parent_list_item(&refs, line_index)
+            if nearest_parent_list_item(&refs, &snap.fenced, line_index)
                 != Some(view.task.line_index)
             {
                 continue;

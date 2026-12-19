@@ -130,13 +130,13 @@ pub(super) fn parse_project_core(
     let mut task_lines = Vec::new();
     let mut prj_candidates = Vec::new();
     let lines = line_spans(contents);
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     for (line_index, line_span) in lines.iter().enumerate() {
         if line_span.line_number <= frontmatter.body_start_line {
             continue;
         }
         let line = trim_cr(&contents[line_span.start..line_span.end]);
-        if markdown_fence_line(line, &mut fence) {
+        if markdown.lines[line_index].fence.is_some() {
             continue;
         }
         let has_prj_anchor = has_trailing_prj_anchor(line);
@@ -202,7 +202,12 @@ pub(super) fn parse_project_core(
     }
 
     let sub_block = if prj_candidates.len() == 1 {
-        parse_prj_sub_block(contents, &lines, prj_candidates[0].line_index)
+        parse_prj_sub_block(
+            contents,
+            &lines,
+            &markdown,
+            prj_candidates[0].line_index,
+        )
     } else {
         PrjSubBlock::default()
     };
@@ -244,13 +249,13 @@ pub(crate) fn open_task_count(contents: &str) -> usize {
     let body_start_line = parse_frontmatter(contents)
         .map(|frontmatter| frontmatter.body_start_line)
         .unwrap_or(0);
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     line_spans(contents)
         .iter()
         .filter(|span| span.line_number > body_start_line)
         .filter(|span| {
             let line = trim_cr(&contents[span.start..span.end]);
-            !markdown_fence_line(line, &mut fence)
+            markdown.lines[span.line_number - 1].fence.is_none()
                 && parse_task_line(line).is_some_and(|task| {
                     is_counted_open_task(task.text, task.status)
                 })
@@ -1160,6 +1165,7 @@ pub(crate) fn wikilink_spans_in_line(line: &str) -> Vec<WikilinkSpan> {
 pub(super) fn parse_prj_sub_block(
     contents: &str,
     lines: &[LineSpan],
+    markdown: &crate::native::markdown::MarkdownIndex,
     prj_line_index: usize,
 ) -> PrjSubBlock {
     let prj_line = lines[prj_line_index];
@@ -1171,6 +1177,15 @@ pub(super) fn parse_prj_sub_block(
     };
 
     for line in lines.iter().skip(prj_line_index + 1) {
+        if let Some(f) = markdown.lines[line.line_number - 1].fence {
+            if markdown.lines[markdown.fences[f].open_line]
+                .parent
+                .is_none()
+            {
+                break;
+            }
+            continue;
+        }
         let line_text = trim_cr(&contents[line.start..line.end]);
         if line_text.trim().is_empty() {
             break;

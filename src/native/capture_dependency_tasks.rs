@@ -35,7 +35,7 @@ use super::{
 
 pub(crate) const DEPENDENCY_TASK_NAMESPACE: &str = "dependency-task-facts";
 const DEPENDENCY_TASK_SCHEMA: u32 = 2;
-const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v1";
+const DEPENDENCY_TASK_INPUT: &[u8] = b"dependency-task-facts-v2";
 
 #[cfg(test)]
 thread_local! {
@@ -328,7 +328,7 @@ fn parse_dependency_task_file(
     let used: HashSet<&str> =
         used_block_ids.iter().map(String::as_str).collect();
     let lines = contents.lines().collect::<Vec<_>>();
-    let fenced = super::markdown::fenced_lines(&lines, 0..lines.len());
+    let fenced = scan.markdown.fenced_lines();
     let tasks = scan
         .tasks()
         .iter()
@@ -1090,7 +1090,7 @@ fn depends_on_prerequisites(
         return present;
     };
     let lines: Vec<&str> = contents.lines().collect();
-    let fenced = super::markdown::fenced_lines(&lines, 0..lines.len());
+    let fenced = scan.markdown.fenced_lines();
     let Some(child) = task_dependencies::parse::dependency_child_of(
         &lines,
         &fenced,

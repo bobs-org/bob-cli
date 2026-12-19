@@ -1,11 +1,9 @@
 //! Shared classification for direct task children.
 
-use std::collections::BTreeMap;
-
 use super::{
     capture::{
-        line_spans, list_item_body, nearest_shallower_list_item_parent,
-        parse_managed_task_log_marker, ManagedTaskLogKind,
+        line_spans, list_item_body, parse_managed_task_log_marker, LineSpan,
+        ManagedTaskLogKind,
     },
     markdown,
     note_tasks::{self, NoteTask, NoteTaskSettings},
@@ -212,18 +210,14 @@ pub(crate) fn classify_direct_children(
     parent: &NoteTask,
     settings: &NoteTaskSettings,
 ) -> Vec<ClassifiedTaskChild> {
-    let tasks_by_line: BTreeMap<usize, bool> =
-        note_tasks::scan(contents, settings)
-            .tasks()
-            .iter()
-            .map(|task| (task.line_index, task.status_type.is_open()))
-            .collect();
+    let scan = note_tasks::scan(contents, settings);
     classify_direct_children_with(
-        contents,
+        &line_spans(contents),
+        &scan.markdown,
         parent,
         &settings.global_filter,
         &settings.gmail_folder,
-        |line_index| tasks_by_line.get(&line_index).copied(),
+        |index| scan.task_at(index).map(|t| t.status_type.is_open()),
     )
 }
 
@@ -239,7 +233,8 @@ pub(crate) fn classify_direct_children_by_filter(
     gmail_folder: &str,
 ) -> Vec<ClassifiedTaskChild> {
     classify_direct_children_with(
-        contents,
+        &line_spans(contents),
+        &markdown::MarkdownIndex::parse(contents),
         parent,
         global_filter,
         gmail_folder,
@@ -247,58 +242,31 @@ pub(crate) fn classify_direct_children_by_filter(
     )
 }
 
-fn classify_direct_children_with(
-    contents: &str,
+pub(crate) fn classify_direct_children_with(
+    lines: &[LineSpan<'_>],
+    index: &markdown::MarkdownIndex,
     parent: &NoteTask,
     global_filter: &str,
     gmail_folder: &str,
     nested_task_open: impl Fn(usize) -> Option<bool>,
 ) -> Vec<ClassifiedTaskChild> {
-    let lines = line_spans(contents);
-    if parent.line_index >= lines.len() {
-        return Vec::new();
-    }
-    // A fenced block nested inside a list item starts after the list marker
-    // (`- ```lang`), so feed the item body to the fence scanner. This keeps
-    // list-shaped examples inside such fences out of the parent’s children.
-    let logical: Vec<&str> = lines
-        .iter()
-        .map(|line| list_item_body(line.text).unwrap_or(line.text))
-        .collect();
-    let fenced = markdown::fenced_lines(&logical, 0..logical.len());
-
     lines
         .iter()
         .enumerate()
         .skip(parent.line_index + 1)
         .take_while(|(_, line)| line.end <= parent.block_end)
         .filter_map(|(line_index, line)| {
-            if fenced.contains(&line_index)
-                || line.text.trim().is_empty()
+            if !index.is_child_of(line_index, parent.line_index)
                 || list_item_body(line.text).is_none()
-                || nearest_shallower_list_item_parent(&lines, line_index)
-                    != Some(parent.line_index)
             {
                 return None;
             }
-            let classified = classify_task_child_with_filter_and_gmail_folder(
+            let kind = classify_task_child_with_filter_and_gmail_folder(
                 line.text,
                 nested_task_open(line_index),
                 global_filter,
                 gmail_folder,
             );
-            let kind = if let Some(header) =
-                super::capture_drawers::recognize_drawer_header(
-                    contents, parent, line_index,
-                ) {
-                TaskChildKind::Drawer {
-                    title: header.title,
-                }
-            } else if matches!(classified, TaskChildKind::Drawer { .. }) {
-                TaskChildKind::Authored
-            } else {
-                classified
-            };
             Some(ClassifiedTaskChild { line_index, kind })
         })
         .collect()

@@ -2,7 +2,7 @@
 
 `vectors.json` is the single source of truth for the recursive requirement
 recognizer in bob-cli (`src/native/task_reqs.rs`, contract
-`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ28`, covering:
+`docs/task-requirements.md` §1–§2). Its cases are `RQ1`–`RQ31`, covering:
 
 - every positive and negative position (notes, drawers, managed lines, logs,
   notebook-adjacent rows, fences inside list items, quotes, pasted checklists);
@@ -23,6 +23,9 @@ recognizer in bob-cli (`src/native/task_reqs.rs`, contract
 - semantic row keys (`RQ26`–`RQ28`): a req converted from a stamped note, a
   plain and an anchored req, and duplicate titles (one behind a note stamp)
   each key by one semantic text, so close card and carry agree.
+- Fenced examples (`RQ29`–`RQ31`) cannot contribute tasks, parents, notes,
+  or requirements. Nested fences stay in their requirement's source range.
+  An unclosed child stops before the next task at the owner's indentation.
 
 Bob-cli owns this file; the Obsidian twins copy it byte for byte. A behavior
 change edits the contract and this fixture together.

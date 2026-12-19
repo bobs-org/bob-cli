@@ -22,7 +22,7 @@ use super::{
 
 const NAMESPACE: &str = "log-recall-facts";
 const SCHEMA: u32 = 1;
-const INPUT: &[u8] = b"log-recall-facts-v1";
+const INPUT: &[u8] = b"log-recall-facts-v2";
 
 /// Whether a load may update Bob's cache files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

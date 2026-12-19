@@ -82,7 +82,7 @@ pub(super) fn task_schedule_edits(
     let frontmatter = parse_frontmatter(contents)
         .ok_or_else(|| "failed to locate project frontmatter".to_string())?;
     let lines = line_spans(contents);
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     let mut edits = Vec::new();
 
     for line in &lines {
@@ -90,7 +90,7 @@ pub(super) fn task_schedule_edits(
             continue;
         }
         let line_text = trim_cr(&contents[line.start..line.end]);
-        if markdown_fence_line(line_text, &mut fence) {
+        if markdown.lines[line.line_number - 1].fence.is_some() {
             continue;
         }
         let Some(task) = parse_task_line(line_text) else {
@@ -352,13 +352,13 @@ pub(super) fn prj_line_edit(
 ) -> Result<TextEdit, String> {
     let frontmatter = parse_frontmatter(contents)
         .ok_or_else(|| "failed to locate project frontmatter".to_string())?;
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     for line in line_spans(contents) {
         if line.line_number <= frontmatter.body_start_line {
             continue;
         }
         let line_text = &contents[line.start..line.end];
-        if markdown_fence_line(trim_cr(line_text), &mut fence) {
+        if markdown.lines[line.line_number - 1].fence.is_some() {
             continue;
         }
         if !has_trailing_prj_anchor(line_text) {

@@ -561,10 +561,10 @@ fn block_has_open_task(
 }
 pub(crate) fn block_ids_in_markdown(contents: &str) -> Vec<String> {
     let mut block_ids = Vec::new();
-    for line in contents.split_inclusive('\n') {
-        let (content, _) = split_line_ending(line);
-        block_ids.extend(block_ids_in_text(content));
-    }
+    crate::native::markdown::MarkdownIndex::scan(contents, |_, line| {
+        block_ids.extend(block_ids_in_text(line));
+        false
+    });
     block_ids
 }
 pub(super) fn block_ids_in_text(text: &str) -> Vec<String> {

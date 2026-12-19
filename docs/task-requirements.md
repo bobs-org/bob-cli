@@ -28,6 +28,12 @@ A **requirement** ("req") is a Markdown list item that meets all of these:
 4. It is outside code fences (including fences nested in list items) and
    outside quote lines.
 
+A fenced example stays in its parent's source range. Its bullets and
+checkboxes never become notes, requirements, or parents of later rows. For
+a list-item fence, align the closing marker with the opening backticks or
+tildes. A bullet followed by backticks inside the example is literal text.
+An unclosed child fence ends before the next task at the owner's indentation.
+
 Following structural parents up the chain reaches exactly one real task, the
 req's **owner**. Depth is 1 for a direct child of the owner, and each req
 ancestor adds 1. Depth is computed, never stored, so re-indenting a branch
@@ -828,7 +834,8 @@ and `vault-migration` phases.)
   and depth, every mark under open/done/cancelled owners, excluded
   descendants, the depth bound, anchors, whole-token `#task` matching, row
   keys (including semantic keys for stamped, anchored, and duplicate-titled
-  reqs, `RQ26`–`RQ28`), subtree ends, and note ranges.
+  reqs, `RQ26`–`RQ28`), subtree ends, note ranges, and fenced examples
+  (`RQ29`–`RQ31`).
 - **RL** (`tests/fixtures/task_reqs/layout.json`): insertion slots,
   violations, tidy before/after, and note homes (§3.1–§3.2): Cancel Log,
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a

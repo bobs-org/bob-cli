@@ -31,7 +31,7 @@ use super::{
     count_label, sort_spellings, LabelRecord, LabelSpelling, MAX_LABEL_WARNINGS,
 };
 
-pub(crate) const CACHE_VERSION: u32 = 2;
+pub(crate) const CACHE_VERSION: u32 = 3;
 const SNAPSHOT_TTL_SECS: u64 = 60;
 /// Atomic-write `.tmp` files older than this are swept with the catalog.
 const STALE_TMP_SECS: u64 = 10 * 60;

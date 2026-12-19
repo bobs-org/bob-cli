@@ -1,6 +1,6 @@
 //! Sub-bullet/note placement and managed-log parsing.
 use super::*;
-use crate::native::task_reqs;
+use crate::native::{markdown::MarkdownIndex, task_reqs};
 
 pub(super) fn plan_pomodoro_note_capture(
     planner: &mut CaptureBatchPlanner,
@@ -655,11 +655,13 @@ pub(crate) enum ManagedTaskLogKind {
 
 pub(crate) fn first_direct_managed_log_start(
     lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
     parent_line_index: usize,
     block_end: usize,
 ) -> Option<usize> {
     first_direct_managed_log_start_matching(
         lines,
+        index,
         parent_line_index,
         block_end,
         None,
@@ -670,11 +672,13 @@ pub(crate) fn first_direct_managed_log_start(
 /// a Work, Rotten, or Reopen log never receives a schedule entry.
 pub(crate) fn first_direct_schedule_log_start(
     lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
     parent_line_index: usize,
     block_end: usize,
 ) -> Option<usize> {
     first_direct_managed_log_start_matching(
         lines,
+        index,
         parent_line_index,
         block_end,
         Some(ManagedTaskLogKind::Schedule),
@@ -683,28 +687,19 @@ pub(crate) fn first_direct_schedule_log_start(
 
 fn first_direct_managed_log_start_matching(
     lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
     parent_line_index: usize,
     block_end: usize,
     kind: Option<ManagedTaskLogKind>,
 ) -> Option<usize> {
-    let mut line_start = lines[parent_line_index].end;
-    for (offset, line) in lines[parent_line_index + 1..].iter().enumerate() {
-        if line.end > block_end {
-            break;
-        }
-        let line_index = parent_line_index + 1 + offset;
-        let matches_kind = parse_managed_task_log_marker(line.text)
-            .is_some_and(|found| kind.is_none_or(|want| found == want));
-        if !line.text.trim().is_empty()
-            && matches_kind
-            && nearest_shallower_list_item_parent(lines, line_index)
-                == Some(parent_line_index)
-        {
-            return Some(line_start);
-        }
-        line_start = line.end;
-    }
-    None
+    (parent_line_index + 1..lines.len())
+        .take_while(|&i| lines[i].end <= block_end)
+        .find(|&i| {
+            index.is_child_of(i, parent_line_index)
+                && parse_managed_task_log_marker(lines[i].text)
+                    .is_some_and(|found| kind.is_none_or(|want| found == want))
+        })
+        .map(|i| lines[i - 1].end)
 }
 
 pub(crate) fn nearest_shallower_list_item_parent(

@@ -45,7 +45,7 @@ impl TaskIndex {
             vault,
             &markdown_paths,
             "tasks",
-            1,
+            2,
             &input_fingerprint,
             |path, relative, bytes| {
                 let contents = std::str::from_utf8(bytes).map_err(|error| {
@@ -215,7 +215,7 @@ fn parse_file(
     let mut stack = Vec::<usize>::new();
     let mut current_heading = None;
     let mut previous_plain_line = None::<String>;
-    let mut fence = None;
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     let frontmatter_line_count = frontmatter_block(contents)
         .map(|block| block.lines().count() + 2)
         .unwrap_or(0);
@@ -226,6 +226,15 @@ fn parse_file(
         if line_number < frontmatter_line_count {
             continue;
         }
+        if let Some(fence) = markdown.lines[line_number].fence {
+            if markdown.fences[fence].open_line == line_number {
+                if markdown.lines[line_number].parent.is_none() {
+                    stack.clear();
+                }
+                previous_plain_line = None;
+            }
+            continue;
+        }
         if in_comment {
             if trimmed.contains("-->") {
                 in_comment = false;
@@ -234,15 +243,6 @@ fn parse_file(
         }
         if trimmed.starts_with("<!--") {
             in_comment = !trimmed.contains("-->");
-            continue;
-        }
-
-        if update_fence(line, &mut fence) {
-            stack.clear();
-            previous_plain_line = None;
-            continue;
-        }
-        if fence.is_some() {
             continue;
         }
 
@@ -442,29 +442,6 @@ fn is_setext_underline(line: &str) -> bool {
         return false;
     };
     line.chars().all(|value| value == marker)
-}
-
-fn update_fence(line: &str, fence: &mut Option<(char, usize)>) -> bool {
-    let trimmed = line.trim_start();
-    let marker = trimmed.chars().next();
-    let Some(marker @ ('`' | '~')) = marker else {
-        return false;
-    };
-    let count = trimmed.chars().take_while(|value| *value == marker).count();
-    if count < 3 {
-        return false;
-    }
-
-    match *fence {
-        Some((open_marker, open_count))
-            if marker == open_marker && count >= open_count =>
-        {
-            *fence = None;
-        }
-        None => *fence = Some((marker, count)),
-        Some(_) => {}
-    }
-    true
 }
 
 #[cfg(test)]
@@ -753,6 +730,25 @@ mod tests {
         assert_eq!(indented.len(), 1);
         let dots = parsed("---\n- [ ] before dots\n...\n- [ ] after dots\n");
         assert_eq!(dots.len(), 2);
+    }
+
+    #[test]
+    fn task_facts_skip_list_fences_and_recover_after_an_unclosed_child() {
+        let tasks = parsed(concat!(
+            "- [ ] Parent\n",
+            "\t- ```sase\n\t  - ```\n\t  - [ ] Fake\n\t  <!--\n\t  ```\n",
+            "\t- [ ] Child\n",
+            "\t\t~~~text\n\t\t- [ ] Fake\n",
+            "- [ ] Sibling\n",
+        ));
+        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks[1].description, "Child");
+        assert_eq!(
+            tasks[1].parent_task_line_number,
+            Some(tasks[0].line_number)
+        );
+        assert_eq!(tasks[2].description, "Sibling");
+        assert!(tasks[2].is_root);
     }
 
     #[test]

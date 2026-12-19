@@ -384,7 +384,7 @@ pub(crate) fn merge_dependency_edges(
         &project_tree,
     )
 }
-pub(crate) use parse::parse_tasks;
+pub(crate) use parse::{parse_tasks, parse_tasks_indexed};
 #[cfg(test)]
 pub(crate) fn reconcile_for_scanner_isolation(contents: &str) -> String {
     let settings = tests::test_settings();

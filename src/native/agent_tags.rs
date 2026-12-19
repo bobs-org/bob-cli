@@ -139,30 +139,24 @@ impl FamilyTagCounts {
     /// fenced code blocks.
     pub(crate) fn of_text(text: &str) -> Self {
         let mut counts = Self::default();
-        let mut lines = text.lines().peekable();
-        if lines.peek().is_some_and(|line| line.trim_end() == "---") {
-            lines.next();
-            for line in lines.by_ref() {
-                if matches!(line.trim_end(), "---" | "...") {
-                    break;
-                }
-            }
-        }
-        let mut fence: Option<&str> = None;
-        for line in lines {
-            let trimmed = line.trim_start();
-            if let Some(open) = fence {
-                if trimmed.starts_with(open) {
-                    fence = None;
-                }
-                continue;
-            }
-            if trimmed.starts_with("```") {
-                fence = Some("```");
-                continue;
-            }
-            if trimmed.starts_with("~~~") {
-                fence = Some("~~~");
+        // This guard also protects quoted tags, and accepts the YAML
+        // document terminator "..." as well as "---".
+        let lines: Vec<_> = text.lines().collect();
+        let start =
+            if lines.first().is_some_and(|line| line.trim_end() == "---") {
+                lines
+                    .iter()
+                    .enumerate()
+                    .skip(1)
+                    .find(|(_, line)| matches!(line.trim_end(), "---" | "..."))
+                    .map_or(lines.len(), |(i, _)| i + 1)
+            } else {
+                0
+            };
+        let fenced =
+            crate::native::markdown::fenced_lines(&lines, start..lines.len());
+        for (i, &line) in lines.iter().enumerate().skip(start) {
+            if fenced.contains(&i) {
                 continue;
             }
             let tags = line_tags(line);
@@ -365,6 +359,26 @@ mod tests {
         assert_eq!(counts.lines, [2, 1, 0]);
         assert_eq!(counts.task_lines, [1, 1, 0]);
         assert_eq!(counts.open_task_lines, [1, 1, 0]);
+    }
+
+    #[test]
+    fn physical_closers_and_container_exits_preserve_only_live_tags() {
+        let text = concat!(
+            "---\ntitle: #agent\n...\n",
+            "- [ ] #task Parent\n",
+            "  2) ````sase\n",
+            "     ```\n     ````suffix\n     - ````\n",
+            "     - [ ] #task Decoy #agent\n",
+            "     ````\n",
+            "  - [ ] Real #agent_plan\n",
+            "  ~~~sase\n  - [ ] #task Decoy #agent\n",
+            "- [ ] #task Sibling #agent_research\n",
+            "> - [x] #task Quoted #agent\n",
+        );
+        let counts = FamilyTagCounts::of_text(text);
+        assert_eq!(counts.lines, [1, 1, 1]);
+        assert_eq!(counts.task_lines, [1, 1, 1]);
+        assert_eq!(counts.open_task_lines, [0, 1, 1]);
     }
 
     #[test]

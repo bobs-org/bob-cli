@@ -36,7 +36,7 @@ use super::{
         },
     },
     env as bob_env,
-    markdown::fenced_lines,
+    markdown::{fenced_lines, MarkdownIndex},
     note_tasks::{self, BlockIdLookup, NoteTask, RefLookup, TaskRef},
     style::Styler,
     task_block_layout,
@@ -214,7 +214,7 @@ pub(crate) fn reserved_selector_error(
 // Cached drawer catalog (relation_labels/scan.rs precedent).
 // ---------------------------------------------------------------------------
 
-pub(crate) const DRAWER_CATALOG_VERSION: u32 = 4;
+pub(crate) const DRAWER_CATALOG_VERSION: u32 = 5;
 const DRAWER_SNAPSHOT_TTL_SECS: u64 = 60;
 const DRAWER_STALE_TMP_SECS: u64 = 10 * 60;
 const DRAWER_RECENT_DAYS: u64 = 90;
@@ -757,10 +757,9 @@ fn scan_drawer_note(
     // fall back to a minimal scan that still finds #task markers.
     let scan_settings = note_tasks::read_settings(Path::new("/nonexistent"));
     let scan = note_tasks::scan(text, &scan_settings);
-    // Also try with real settings when the note is inside a vault with
-    // custom filters: prefer tasks found either way.
+    let lines = line_spans(text);
     for task in scan.tasks() {
-        for drawer in drawers(text, task) {
+        for drawer in drawers_in(&lines, &scan.markdown, task) {
             push_entry(
                 drawer.key.clone(),
                 drawer.title.clone(),
@@ -1520,22 +1519,40 @@ pub(crate) fn drawer_spelling_for_slug(
 
 /// Enumerate qualifying drawer bullets that are direct children of `task`.
 pub(crate) fn drawers(contents: &str, task: &NoteTask) -> Vec<Drawer> {
-    let lines = line_spans(contents);
-    let children =
-        direct_child_list_indexes(&lines, task.line_index, task.block_end);
+    drawers_in(&line_spans(contents), &MarkdownIndex::parse(contents), task)
+}
+
+pub(crate) fn drawers_in(
+    lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
+    task: &NoteTask,
+) -> Vec<Drawer> {
+    let children = direct_child_list_indexes(
+        lines,
+        index,
+        task.line_index,
+        task.block_end,
+    );
     let mut drawers = Vec::new();
-    for (index, &line_index) in children.iter().enumerate() {
-        let Some(header) = recognize_drawer_header(contents, task, line_index)
-        else {
+    for (position, &line_index) in children.iter().enumerate() {
+        let Some(header) = direct_drawer_header(lines, line_index) else {
             continue;
         };
         let line = lines[line_index];
-        let block_end = children
-            .get(index + 1)
-            .map(|&next| line_start(&lines, next))
-            .unwrap_or(task.block_end);
+        let next = children.get(position + 1).copied().unwrap_or(lines.len());
+        // A fence at drawer depth is a sibling even though it contributes
+        // no drawer or entry row.
+        let block_end = (line_index + 1..next)
+            .take_while(|&i| lines[i].end <= task.block_end)
+            .find(|&i| {
+                let info = &index.lines[i];
+                info.parent == Some(task.line_index) && info.fence.is_some()
+            })
+            .or_else(|| children.get(position + 1).copied())
+            .map_or(task.block_end, |i| line_start(lines, i));
         let entry_count =
-            direct_child_list_indexes(&lines, line_index, block_end).len();
+            direct_child_list_indexes(lines, index, line_index, block_end)
+                .len();
         drawers.push(Drawer {
             key: drawer_key(&header.title),
             slug: capture_language::selector_slug(&header.title),
@@ -1646,6 +1663,7 @@ pub(crate) fn drawer_insertion(
     .unwrap_or_else(|| format!("{}\t", drawer.indentation));
     let offset = first_direct_managed_log_start(
         &lines,
+        &MarkdownIndex::parse(contents),
         drawer.line_index(),
         drawer.block_end,
     )
@@ -1664,17 +1682,19 @@ pub(crate) fn drawer_last_entry_text(
     drawer: &Drawer,
 ) -> Option<String> {
     let lines = line_spans(contents);
-    let insertion = drawer_insertion(contents, drawer);
-    direct_child_list_indexes(&lines, drawer.line_index(), drawer.block_end)
-        .into_iter()
-        .filter(|&index| line_start(&lines, index) < insertion.offset)
-        .filter(|&index| {
-            parse_managed_task_log_marker(lines[index].text).is_none()
-        })
-        .next_back()
-        .and_then(|index| list_item_body(lines[index].text))
-        .map(capture_language::normalize_task_text)
-        .filter(|text| !text.is_empty())
+    let index = MarkdownIndex::parse(contents);
+    direct_child_list_indexes(
+        &lines,
+        &index,
+        drawer.line_index(),
+        drawer.block_end,
+    )
+    .into_iter()
+    .take_while(|&i| parse_managed_task_log_marker(lines[i].text).is_none())
+    .last()
+    .and_then(|index| list_item_body(lines[index].text))
+    .map(capture_language::normalize_task_text)
+    .filter(|text| !text.is_empty())
 }
 
 /// Body-level drawer grammar. This is deliberately independent of note
@@ -1796,19 +1816,20 @@ pub(crate) fn recognize_drawer_header(
     line_index: usize,
 ) -> Option<DrawerHeader> {
     let lines = line_spans(contents);
-    let line = *lines.get(line_index)?;
-    let direct_children =
-        direct_child_list_indexes(&lines, task.line_index, task.block_end);
-    if !direct_children.contains(&line_index) {
+    if lines.get(line_index)?.end > task.block_end
+        || !MarkdownIndex::parse(contents)
+            .is_child_of(line_index, task.line_index)
+    {
         return None;
     }
-    let logical: Vec<&str> = lines
-        .iter()
-        .map(|line| list_item_body(line.text).unwrap_or(line.text))
-        .collect();
-    if fenced_lines(&logical, 0..logical.len()).contains(&line_index) {
-        return None;
-    }
+    direct_drawer_header(&lines, line_index)
+}
+
+fn direct_drawer_header(
+    lines: &[LineSpan<'_>],
+    line_index: usize,
+) -> Option<DrawerHeader> {
+    let line = lines[line_index];
     let body = list_item_body(line.text)?;
     if crate::native::markdown::is_blockquote_line(body)
         || is_managed_drawer_line(line.text)
@@ -1820,7 +1841,7 @@ pub(crate) fn recognize_drawer_header(
     if is_reserved_drawer_key(&key) || is_structural_h2_key(&key) {
         return None;
     }
-    let line_offset = line_start(&lines, line_index);
+    let line_offset = line_start(lines, line_index);
     let body_offset = body.as_ptr() as usize - line.text.as_ptr() as usize;
     let title_offset = title.as_ptr() as usize - body.as_ptr() as usize;
     let title_offset = body_offset + title_offset;
@@ -1905,57 +1926,17 @@ fn has_task_checkbox(body: &str) -> bool {
 
 fn direct_child_list_indexes(
     lines: &[LineSpan<'_>],
+    index: &MarkdownIndex,
     parent_index: usize,
     block_end: usize,
 ) -> Vec<usize> {
-    let parent_indent = drawer_indent_columns(lines[parent_index].text);
-    let mut indexes = Vec::new();
-    for (offset, line) in lines[parent_index + 1..].iter().enumerate() {
-        if line.end > block_end {
-            break;
-        }
-        let line_index = parent_index + 1 + offset;
-        if drawer_indent_columns(line.text) <= parent_indent
-            || list_item_body(line.text).is_none()
-            || drawer_nearest_shallower_list_parent(lines, line_index)
-                != Some(parent_index)
-        {
-            continue;
-        }
-        indexes.push(line_index);
-    }
-    indexes
-}
-
-/// Bob task lists use one tab or two spaces for one nesting unit. Normalize
-/// tabs to two columns for drawer ancestry so mixed-indentation siblings keep
-/// the same direct-child relationship.
-fn drawer_indent_columns(line: &str) -> usize {
-    let mut columns = 0;
-    for character in line.chars() {
-        match character {
-            ' ' => columns += 1,
-            '\t' => columns += 2,
-            _ => break,
-        }
-    }
-    columns
-}
-
-fn drawer_nearest_shallower_list_parent(
-    lines: &[LineSpan<'_>],
-    child_index: usize,
-) -> Option<usize> {
-    if child_index == 0 {
-        return None;
-    }
-    let child_indent = drawer_indent_columns(lines[child_index].text);
-    (0..child_index).rev().find(|&index| {
-        let text = lines[index].text;
-        !text.trim().is_empty()
-            && drawer_indent_columns(text) < child_indent
-            && list_item_body(text).is_some()
-    })
+    (parent_index + 1..lines.len())
+        .take_while(|&i| lines[i].end <= block_end)
+        .filter(|&i| {
+            index.is_child_of(i, parent_index)
+                && list_item_body(lines[i].text).is_some()
+        })
+        .collect()
 }
 
 fn line_start(lines: &[LineSpan<'_>], index: usize) -> usize {
@@ -2245,7 +2226,7 @@ fn list_capture_drawers(
     let found = if is_prj_parent(&contents, parent) {
         project_h2_drawers(&contents)
     } else {
-        drawers(&contents, parent)
+        drawers_in(&line_spans(&contents), &scan.markdown, parent)
     };
     let drawers = found
         .iter()
@@ -2775,26 +2756,26 @@ mod tests {
     }
 
     #[test]
-    fn catalog_v4_rebuilds_v3_and_ignores_plain_uppercase_bullets() {
-        assert_eq!(DRAWER_CATALOG_VERSION, 4);
-        let temp = TempDir::new("bob-cli-drawer-catalog-v4");
+    fn catalog_v5_rebuilds_v4_and_ignores_plain_uppercase_bullets() {
+        assert_eq!(DRAWER_CATALOG_VERSION, 5);
+        let temp = TempDir::new("bob-cli-drawer-catalog-v5");
         fs::write(
             temp.path().join("one.md"),
             "- [ ] #task Parent\n  - **Future Work**\n    - note\n  - FUTURE WORK\n    - note\n",
         )
         .expect("write note");
-        let v4_path = drawer_cache_path(temp.path());
-        let v3_name = v4_path
+        let v5_path = drawer_cache_path(temp.path());
+        let v4_name = v5_path
             .file_name()
             .and_then(|name| name.to_str())
             .expect("cache filename")
-            .replacen("catalog-v4-", "catalog-v3-", 1);
-        let v3_path = v4_path.with_file_name(v3_name);
-        fs::create_dir_all(v3_path.parent().unwrap()).expect("cache dir");
+            .replacen("catalog-v5-", "catalog-v4-", 1);
+        let v4_path = v5_path.with_file_name(v4_name);
+        fs::create_dir_all(v4_path.parent().unwrap()).expect("cache dir");
         fs::write(
-            &v3_path,
+            &v4_path,
             serde_json::to_string(&DrawerScanCache {
-                version: 3,
+                version: 4,
                 vault: drawer_vault_key(temp.path()),
                 last_scan_unix: drawer_now_unix(),
                 files: BTreeMap::new(),
@@ -2803,7 +2784,7 @@ mod tests {
             })
             .unwrap(),
         )
-        .expect("write stale v2 cache");
+        .expect("write stale v4 cache");
 
         let records = load_drawer_catalog(temp.path()).expect("rebuild cache");
         let record = &records["FUTURE WORK"];
@@ -2811,10 +2792,10 @@ mod tests {
         assert_eq!(record.spelling_markers["Future Work"]["bold"], 1);
         assert!(!record.spellings.contains_key("FUTURE WORK"));
         let cached: DrawerScanCache = serde_json::from_str(
-            &fs::read_to_string(v4_path).expect("v4 cache exists"),
+            &fs::read_to_string(v5_path).expect("v5 cache exists"),
         )
-        .expect("v4 cache JSON");
-        assert_eq!(cached.version, 4);
+        .expect("v5 cache JSON");
+        assert_eq!(cached.version, 5);
 
         let mut explicit_only = BTreeMap::new();
         explicit_only.insert(

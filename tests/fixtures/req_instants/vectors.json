@@ -830,8 +830,8 @@
         "- [ ] #task Ship the exporter [created_at:: 2026-12-15T12:12] [created::2026-12-15] ^export",
         "\t- [ ] Explain `[created_at:: 2026-12-15T12:24]` literally",
         "\t- ```markdown",
-        "\t- [ ] Fenced example [created_at:: 2026-12-15T12:24]",
-        "\t- ```",
+        "\t  - [ ] Fenced example [created_at:: 2026-12-15T12:24]",
+        "\t  ```",
         "\t- [ ] Real req [created_at:: 2026-12-15T12:24]",
         "> - [ ] Quoted [created_at:: 2026-12-15T12:24]"
       ],
