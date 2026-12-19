@@ -34,8 +34,9 @@ use crate::native::{
 };
 
 use super::model::{
-    AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentSize, AgentState,
-    AgentVisibility, FactValue, HostOutcome, DISPATCH_KEYS, FRONTMATTER_KEYS,
+    parse_gate_id, AgentFacts, AgentMode, AgentOrigin, AgentOutcome, AgentSize,
+    AgentState, AgentVisibility, FactValue, HostOutcome, DISPATCH_KEYS,
+    FRONTMATTER_KEYS, GATE_ID_NEEDS_YOU,
 };
 
 pub(crate) const REGION_BEGIN: &str = "<!-- bob:agent:begin v1 -->";
@@ -219,6 +220,7 @@ pub(crate) fn new_note(input: &NewAgentNote<'_>, clock: &Clock) -> AgentNote {
             change_request: None,
             progress: None,
             report_artifact: None,
+            gate_id: None,
         },
         evidence: Evidence::Unreported,
         change_request: None,
@@ -413,6 +415,7 @@ fn facts_from(
         change_request: text("change_request"),
         progress: text("progress"),
         report_artifact: text("report_artifact"),
+        gate_id: text("gate_id"),
     })
 }
 
@@ -567,6 +570,8 @@ pub(crate) struct UpdateRequest {
     pub(crate) progress: Option<String>,
     /// Empty clears the sparse `report_artifact` key.
     pub(crate) report_artifact: Option<String>,
+    /// Empty clears the sparse `gate_id` key.
+    pub(crate) gate_id: Option<String>,
 }
 
 /// Run facts an update corrects toward what the host saw. Strings are raw;
@@ -605,6 +610,9 @@ pub(crate) enum UpdateError {
         from: AgentState,
         to: AgentState,
     },
+    /// A dispatch fact this writer may not write, such as a non-empty
+    /// `gate_id` on a note that is not `needs_you`.
+    InvalidValue(&'static str),
 }
 
 impl From<NoteDamage> for UpdateError {
@@ -682,13 +690,28 @@ pub(crate) fn apply_update(
         }
     } else {
         let next = request.state.filter(|next| *next != state_before);
-        if let Some(next) = next {
-            if state_before.is_terminal() && !next.is_terminal() {
-                return Err(UpdateError::Regression {
-                    from: state_before,
-                    to: next,
-                });
+        if let Some(next) = next
+            && state_before.is_terminal()
+            && !next.is_terminal()
+        {
+            return Err(UpdateError::Regression {
+                from: state_before,
+                to: next,
+            });
+        }
+        let effective_state = next.unwrap_or(state_before);
+        let gate_id = match request.gate_id.as_deref() {
+            Some(raw) => {
+                Some(parse_gate_id(raw).map_err(UpdateError::InvalidValue)?)
             }
+            None => None,
+        };
+        if matches!(&gate_id, Some(Some(_)))
+            && effective_state != AgentState::NeedsYou
+        {
+            return Err(UpdateError::InvalidValue(GATE_ID_NEEDS_YOU));
+        }
+        if let Some(next) = next {
             note.facts.state = next;
             note.facts.state_since = Some(clock.instant.clone());
         }
@@ -732,6 +755,13 @@ pub(crate) fn apply_update(
         }
         if let Some(report_artifact) = &request.report_artifact {
             note.facts.report_artifact = inert_optional(Some(report_artifact));
+        }
+        match gate_id {
+            Some(value) => note.facts.gate_id = value,
+            None if effective_state != AgentState::NeedsYou => {
+                note.facts.gate_id = None;
+            }
+            None => {}
         }
         let reason_set =
             note.facts.reason.is_some() && note.facts.reason != reason_before;

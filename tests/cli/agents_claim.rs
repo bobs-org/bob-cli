@@ -572,4 +572,95 @@ fn dispatch_values_are_validated() {
     );
     assert_success(&ok);
     assert_ne!(read(vault.path(), NOTE), before);
+
+    let before = read(vault.path(), NOTE);
+    for args in [
+        vec!["-O", "dispatch", "-g", "https://example.com/gate"],
+        vec!["-O", "dispatch", "-g", "agents/2026/sase-k3.md"],
+        vec!["-O", "dispatch", "-s", "held", "-g", "ntf-1"],
+    ] {
+        let output = writer(vault.path(), &strs(&update(&args)));
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            format_output(&output)
+        );
+        assert_eq!(json(&output)["error"]["code"], "invalid_value", "{args:?}");
+    }
+    assert_eq!(read(vault.path(), NOTE), before);
+}
+
+#[test]
+fn dispatch_gate_id_round_trips_and_clears_when_leaving_needs_you() {
+    let vault = claimed_vault("gate-id");
+    let missing_origin = writer(vault.path(), &strs(&update(&["-g", "ntf-1"])));
+    assert_eq!(
+        missing_origin.status.code(),
+        Some(2),
+        "{}",
+        format_output(&missing_origin)
+    );
+    assert!(
+        stderr(&missing_origin).contains("--origin"),
+        "{}",
+        format_output(&missing_origin)
+    );
+
+    let needs_you = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            REQUEST,
+            "-s",
+            "needs_you",
+            "-R",
+            "launch",
+            "-g",
+            "ntf.A0_-1",
+        ])),
+    );
+    assert_success(&needs_you);
+    let payload = json(&needs_you);
+    assert_eq!(payload["state"], "needs_you");
+    assert_eq!(payload["agent_note"]["gate_id"], "ntf.A0_-1");
+    assert_eq!(payload["events_added"], 1);
+    let note = read(vault.path(), NOTE);
+    assert!(note.contains("gate_id: ntf.A0_-1\n"), "{note}");
+
+    let shown = writer(vault.path(), &["show", "-a", "sase-k3", "-f", "json"]);
+    assert_success(&shown);
+    assert_eq!(json(&shown)["agent_note"]["gate_id"], "ntf.A0_-1");
+    let listed = writer(vault.path(), &["list", "-f", "json"]);
+    assert_success(&listed);
+    assert_eq!(json(&listed)["agents"][0]["gate_id"], "ntf.A0_-1");
+
+    let replay = writer(
+        vault.path(),
+        &strs(&update(&[
+            "-O",
+            "dispatch",
+            "-q",
+            REQUEST,
+            "-s",
+            "needs_you",
+            "-R",
+            "launch",
+            "-g",
+            "ntf.A0_-1",
+        ])),
+    );
+    assert_success(&replay);
+    assert_eq!(json(&replay)["changed"], false);
+
+    let running = writer(
+        vault.path(),
+        &strs(&update(&["-O", "dispatch", "-q", REQUEST, "-s", "running"])),
+    );
+    assert_success(&running);
+    assert_eq!(json(&running)["agent_note"]["gate_id"], Value::Null);
+    let after = read(vault.path(), NOTE);
+    assert!(!after.contains("ntf.A0_-1"), "{after}");
 }

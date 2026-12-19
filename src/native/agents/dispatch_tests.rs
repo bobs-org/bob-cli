@@ -495,6 +495,7 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "next:",
         "progress:",
         "report_artifact:",
+        "gate_id:",
         "change_request:",
     ] {
         assert!(!review.contains(key), "{key} in {review}");
@@ -629,6 +630,182 @@ fn sparse_progress_and_report_artifact_are_inert() {
         assert!(value.contains(r"\[\[private\]\]"), "{value}");
         assert!(value.contains(r"\#task"), "{value}");
         assert!(value.contains("&lt;\\%"), "{value}");
+    }
+}
+
+#[test]
+fn gate_id_stays_sparse_needs_you_only_and_round_trips_through_show_and_list() {
+    use super::model::{GATE_ID_INVALID, GATE_ID_MAX_CHARS, GATE_ID_NEEDS_YOU};
+
+    let located = Located {
+        stem: "sase-k3".to_owned(),
+        relative: "agents/2026/sase-k3.md".to_owned(),
+        absolute: std::path::PathBuf::new(),
+    };
+    let claimed = claimed();
+    assert_eq!(facts(&claimed).gate_id, None);
+    let claimed_note = parse_note(&claimed).expect("parse").note;
+    for view in [
+        note_json(&located, &claimed_note),
+        list_row_json(&located, &claimed_note),
+    ] {
+        assert_eq!(view["gate_id"], serde_json::Value::Null);
+    }
+
+    let needs_you = apply(
+        &claimed,
+        &UpdateRequest {
+            state: Some(AgentState::NeedsYou),
+            reason: Some("launch".to_owned()),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    let gate_id = format!("ntf.{}", "A0_-".repeat((GATE_ID_MAX_CHARS - 4) / 4));
+    assert_eq!(gate_id.chars().count(), GATE_ID_MAX_CHARS);
+    let set = apply_update(
+        &needs_you,
+        &UpdateRequest {
+            gate_id: Some(gate_id.clone()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:02"),
+    )
+    .expect("set gate_id");
+    assert!(set.changed);
+    assert_eq!(set.events_added, 0);
+    assert_eq!(set.note.facts.gate_id.as_deref(), Some(gate_id.as_str()));
+    assert!(
+        set.text.contains("gate_id:"),
+        "sparse gate_id missing:\n{}",
+        set.text
+    );
+    for view in [
+        note_json(&located, &set.note),
+        list_row_json(&located, &set.note),
+    ] {
+        assert_eq!(view["gate_id"], gate_id);
+    }
+
+    let replay = apply_update(
+        &set.text,
+        &UpdateRequest {
+            gate_id: Some(gate_id.clone()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 23:59"),
+    )
+    .expect("replay");
+    assert!(!replay.changed);
+
+    let stale = apply_update(
+        &set.text,
+        &UpdateRequest {
+            request: Some(OTHER_REQUEST.to_owned()),
+            gate_id: Some("stale-gate".to_owned()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:03"),
+    )
+    .expect("older generation is recorded");
+    assert!(stale.stale_run);
+    assert_eq!(stale.note.facts.gate_id.as_deref(), Some(gate_id.as_str()));
+
+    let cleared = apply_update(
+        &set.text,
+        &UpdateRequest {
+            gate_id: Some(String::new()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:04"),
+    )
+    .expect("explicit clear");
+    assert!(cleared.changed);
+    assert_eq!(cleared.events_added, 0);
+    assert_eq!(cleared.note.facts.gate_id, None);
+    for view in [
+        note_json(&located, &cleared.note),
+        list_row_json(&located, &cleared.note),
+    ] {
+        assert_eq!(view["gate_id"], serde_json::Value::Null);
+    }
+
+    let running = apply(
+        &set.text,
+        &UpdateRequest {
+            state: Some(AgentState::Running),
+            ..dispatch()
+        },
+        "2026-12-15 10:05",
+    );
+    assert_eq!(facts(&running).gate_id, None);
+    assert_eq!(
+        running.matches("— running\n").count(),
+        1,
+        "gate_id auto-clear must not add timeline noise:\n{running}"
+    );
+
+    let refused_claimed = apply_update(
+        &claimed,
+        &UpdateRequest {
+            gate_id: Some("ntf-1".to_owned()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:06"),
+    )
+    .expect_err("claimed refuses");
+    assert_eq!(
+        refused_claimed,
+        UpdateError::InvalidValue(GATE_ID_NEEDS_YOU)
+    );
+
+    let refused_running = apply_update(
+        &running,
+        &UpdateRequest {
+            gate_id: Some("ntf-1".to_owned()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:06"),
+    )
+    .expect_err("running refuses");
+    assert_eq!(
+        refused_running,
+        UpdateError::InvalidValue(GATE_ID_NEEDS_YOU)
+    );
+
+    let refused_leave = apply_update(
+        &set.text,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            gate_id: Some("ntf-1".to_owned()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:06"),
+    )
+    .expect_err("leaving needs_you with a new id refuses");
+    assert_eq!(refused_leave, UpdateError::InvalidValue(GATE_ID_NEEDS_YOU));
+
+    for invalid in [
+        "https://example.com/gate",
+        "/tmp/gate",
+        "ntf/id",
+        "ntf id",
+        &"a".repeat(GATE_ID_MAX_CHARS + 1),
+    ] {
+        let err = apply_update(
+            &needs_you,
+            &UpdateRequest {
+                gate_id: Some(invalid.to_owned()),
+                ..dispatch()
+            },
+            &clock("2026-12-15 10:07"),
+        )
+        .expect_err("invalid gate_id");
+        assert_eq!(
+            err,
+            UpdateError::InvalidValue(GATE_ID_INVALID),
+            "{invalid}"
+        );
     }
 }
 

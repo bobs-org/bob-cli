@@ -180,7 +180,7 @@ accept `-f json` and return `ok` and `schema_version: 1`.
 | --- | --- |
 | `bob agents requests` | Open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
 | `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
-| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress` and `report_artifact`. |
+| `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, and `gate_id`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, and `events_added`. |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, `redo` adds `change_request`. |

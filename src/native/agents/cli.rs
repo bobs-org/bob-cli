@@ -21,8 +21,8 @@ use serde_json::{json, Map, Value};
 
 use super::{
     model::{
-        AgentOrigin, AgentOutcome, AgentSize, AgentState, AgentVisibility,
-        HostOutcome, SCHEMA_VERSION,
+        parse_gate_id, AgentOrigin, AgentOutcome, AgentSize, AgentState,
+        AgentVisibility, HostOutcome, SCHEMA_VERSION,
     },
     note::{
         apply_update, parse_note, AgentNote, ChangeRequest, Evidence,
@@ -141,8 +141,8 @@ pub(crate) fn update_command() -> ClapCommand {
              dispatch states claimed, queued, held, needs_you, and \
              dropped, a --reason, --observed-at, the host-attested \
              --host-outcome, --host-commits, and --host-artifacts, and \
-             the sparse --size, --visibility, --next, --progress, and \
-             --report-artifact keys. See docs/agents.md.",
+             the sparse --size, --visibility, --next, --progress, \
+             --report-artifact, and --gate-id keys. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -194,6 +194,15 @@ pub(crate) fn update_command() -> ClapCommand {
                 .help("Evidence JSON from @FILE, FILE, or - (stdin)"),
         )
         .arg(format_arg())
+        .arg(
+            dispatch_arg("gate-id")
+                .short('g')
+                .value_name("ID")
+                .help(
+                    "Pending SASE gate notification ID (1–128 safe \
+                     characters); empty clears it",
+                ),
+        )
         .arg(help_arg())
         .arg(
             Arg::new("host")
@@ -632,6 +641,7 @@ pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
         "change_request": change_request_json(note),
         "progress": facts.progress,
         "report_artifact": facts.report_artifact,
+        "gate_id": facts.gate_id,
     })
 }
 
@@ -782,6 +792,7 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "change_request": change_request_json(note),
         "progress": facts.progress,
         "report_artifact": facts.report_artifact,
+        "gate_id": facts.gate_id,
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
         "no_evidence": no_evidence,
@@ -841,6 +852,7 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
         ("next", facts.next.clone()),
         ("progress", facts.progress.clone()),
         ("report_artifact", facts.report_artifact.clone()),
+        ("gate_id", facts.gate_id.clone()),
         (
             "changes",
             note.change_request
@@ -1064,6 +1076,19 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
             ),
         ));
     }
+    let gate_id = match text("gate-id") {
+        None => None,
+        Some(raw) => match parse_gate_id(&raw) {
+            Ok(None) => Some(String::new()),
+            Ok(Some(id)) => Some(id),
+            Err(message) => {
+                return Err(AgentsError::refused(
+                    "invalid_value",
+                    message.to_owned(),
+                ));
+            }
+        },
+    };
     Ok(UpdateRequest {
         run,
         dispatch: matches.contains_id("origin"),
@@ -1083,6 +1108,7 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
         next: text("next"),
         progress,
         report_artifact,
+        gate_id,
         facts: RunFacts {
             host: text("host"),
             model: text("model"),
@@ -1227,6 +1253,9 @@ fn update_error(located: &Located, error: UpdateError) -> AgentsError {
                 to.as_str()
             ),
         ),
+        UpdateError::InvalidValue(message) => {
+            AgentsError::refused("invalid_value", message.to_owned())
+        }
     }
 }
 
@@ -1347,5 +1376,70 @@ mod dispatch_sparse_field_tests {
             request("progress", &"r".repeat(161)).unwrap_err().code,
             "invalid_value"
         );
+    }
+
+    fn gate_id_request(
+        id: &str,
+    ) -> Result<super::UpdateRequest, super::AgentsError> {
+        let matches = update_command()
+            .try_get_matches_from([
+                "bob agents update",
+                "--agent",
+                "sase-k3",
+                "--run",
+                "run-1",
+                "--origin",
+                "dispatch",
+                "--gate-id",
+                id,
+            ])
+            .expect("valid update args");
+        update_request(&matches)
+    }
+
+    #[test]
+    fn gate_id_requires_dispatch_origin() {
+        let error = update_command()
+            .try_get_matches_from([
+                "bob agents update",
+                "--agent",
+                "sase-k3",
+                "--run",
+                "run-1",
+                "--gate-id",
+                "ntf-1",
+            ])
+            .expect_err("requires origin");
+        let rendered = error.to_string();
+        assert!(
+            rendered.contains("--origin") || rendered.contains("origin"),
+            "{rendered}"
+        );
+    }
+
+    #[test]
+    fn gate_id_enforces_the_opaque_id_charset_and_length() {
+        use super::super::model::{GATE_ID_INVALID, GATE_ID_MAX_CHARS};
+
+        let id = format!("ntf:{}", "a".repeat(GATE_ID_MAX_CHARS - 4));
+        assert_eq!(id.chars().count(), GATE_ID_MAX_CHARS);
+        assert_eq!(
+            gate_id_request(&id).unwrap().gate_id.as_deref(),
+            Some(id.as_str())
+        );
+        assert_eq!(gate_id_request("").unwrap().gate_id.as_deref(), Some(""));
+        assert_eq!(gate_id_request("  ").unwrap().gate_id.as_deref(), Some(""));
+        for invalid in [
+            "https://example.com/gate",
+            "agents/2026/sase-k3.md",
+            "ntf id",
+            "ntf/id",
+            "ntf id\n",
+            &"a".repeat(GATE_ID_MAX_CHARS + 1),
+        ] {
+            let error = gate_id_request(invalid).unwrap_err();
+            assert_eq!(error.code, "invalid_value", "{invalid}");
+            assert_eq!(error.message, GATE_ID_INVALID, "{invalid}");
+        }
     }
 }

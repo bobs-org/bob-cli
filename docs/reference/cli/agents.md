@@ -557,7 +557,7 @@ See docs/agents.md.
 Record an agent run's state, return, and events
 
 ```text title="bob agents update --help"
-Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, and --report-artifact keys. See docs/agents.md.
+Record one agent run's progress in its agent note. Only the Bob-owned frontmatter and the managed region change; the user-owned ## Notes section and the task line are never touched. Agent-authored text (summary, verify, evidence, events) is rendered inert. The update is idempotent: replaying it changes nothing. A --run that differs from the note's run is an older generation: its event is appended to the timeline and the state is never regressed; a note with a request orders generations by --request instead of the run key. Within one run, a terminal state never returns to running. --host, --model, --project, --launched-at, and --ended-at correct the run facts toward what the host saw. --origin dispatch (pinned to agents.writer) also writes the dispatch states claimed, queued, held, needs_you, and dropped, a --reason, --observed-at, the host-attested --host-outcome, --host-commits, and --host-artifacts, and the sparse --size, --visibility, --next, --progress, --report-artifact, and --gate-id keys. See docs/agents.md.
 
 Usage: bob agents update [OPTIONS] --agent <STEM> --run <KEY>
 
@@ -582,6 +582,9 @@ Options:
 
           [default: text]
           [possible values: text, json]
+
+  -g, --gate-id <ID>
+          Pending SASE gate notification ID (1–128 safe characters); empty clears it
 
   -h, --help
           Show help

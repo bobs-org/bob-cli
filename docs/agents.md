@@ -125,6 +125,7 @@ missing or unreadable dispatch key is unknown, never damage.
 | `change_request` | UUID of the pending [redo](#redo) change request |
 | `progress` | One-line dispatch progress (at most 40 characters, inert) |
 | `report_artifact` | Host-attested artifact (at most 160 characters, inert) |
+| `gate_id` | Opaque SASE pending-gate notification ID (1–128 of `A–Za-z0-9._:-`) |
 
 The host-attested keys record what the host's own records say. `outcome`,
 `summary`, `verify`, and `evidence` stay the agent's claims.
@@ -254,6 +255,7 @@ under the vault lock, with an atomic write, and never commits:
 | `-n STEM`, `--next` | `next`, the stem of the generation that superseded this note; empty clears it |
 | `-P TEXT`, `--progress` | `progress`, one-line dispatch progress (at most 40 characters, inert); empty clears it |
 | `-T REF`, `--report-artifact` | `report_artifact`, host-attested artifact (at most 160 characters, inert); empty clears it |
+| `-g ID`, `--gate-id` | `gate_id`, opaque pending-gate ID (1–128 of `A–Za-z0-9._:-`); empty clears it; non-empty only when the note's state after the update is `needs_you`; leaving `needs_you` clears it; no timeline entry |
 
 Without `-O dispatch` those options are usage errors (exit 2). Choosing
 `review` or `review_thin` stays the caller's call. `-o/--outcome`,
@@ -628,8 +630,8 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `terminal`, `task`, `project`, `host`, `mode`, `origin`, `outcome`,
 `evidence`, and the sparse dispatch keys (`request`, `bead`, `reason`,
 `observed_at`, `host_outcome`, `host_commits`, `host_artifacts`, `size`,
-`visibility`, `next`, `change_request`, `progress`, `report_artifact`), null
-when unset.
+`visibility`, `next`, `change_request`, `progress`, `report_artifact`,
+`gate_id`), null when unset.
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,

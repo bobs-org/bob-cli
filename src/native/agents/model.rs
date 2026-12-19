@@ -51,6 +51,7 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "change_request",
     "progress",
     "report_artifact",
+    "gate_id",
 ];
 
 /// The sparse dispatch keys: written only once they hold a value, and
@@ -69,7 +70,37 @@ pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "change_request",
     "progress",
     "report_artifact",
+    "gate_id",
 ];
+
+/// Longest sparse `gate_id`, in characters.
+pub(crate) const GATE_ID_MAX_CHARS: usize = 128;
+
+/// Why a non-empty `gate_id` was refused.
+pub(crate) const GATE_ID_INVALID: &str =
+    "--gate-id must be 1–128 characters of A–Z, a–z, 0–9, '.', '_', ':', or '-'";
+
+/// Why a non-empty `gate_id` was refused on a non-`needs_you` note.
+pub(crate) const GATE_ID_NEEDS_YOU: &str =
+    "--gate-id is only valid when the note's state is needs_you";
+
+/// Parse a `--gate-id` value: empty after trim clears (`None`); a
+/// non-empty value must be 1..=128 characters of `[A-Za-z0-9._:-]`.
+pub(crate) fn parse_gate_id(raw: &str) -> Result<Option<String>, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let ok = trimmed.chars().count() <= GATE_ID_MAX_CHARS
+        && trimmed.chars().all(|ch| {
+            ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | ':' | '-')
+        });
+    if ok {
+        Ok(Some(trimmed.to_owned()))
+    } else {
+        Err(GATE_ID_INVALID)
+    }
+}
 
 /// Lifecycle state of one agent run.
 ///
@@ -410,6 +441,8 @@ pub(crate) struct AgentFacts {
     pub(crate) progress: Option<String>,
     /// Inert one-line host-attested artifact (e.g. `file:explicit:<id>`).
     pub(crate) report_artifact: Option<String>,
+    /// Opaque SASE pending-gate notification ID; sparse, `needs_you` only.
+    pub(crate) gate_id: Option<String>,
 }
 
 /// One frontmatter value as Bob writes it.
@@ -463,6 +496,7 @@ impl AgentFacts {
             "change_request" => text(&self.change_request),
             "progress" => text(&self.progress),
             "report_artifact" => text(&self.report_artifact),
+            "gate_id" => text(&self.gate_id),
             _ => return None,
         })
     }
