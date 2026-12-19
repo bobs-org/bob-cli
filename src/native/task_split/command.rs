@@ -205,7 +205,26 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             &split_settings,
             &task_settings,
         ) {
-            Ok(plan) => report.plan = Some(plan),
+            Ok(plan) => match build_write_plan(&report.vault, &scan, &plan) {
+                Ok(write_plan) => {
+                    if let Err(error) = crate::native::task_status_hooks_write::refuse_agent_requests(&write_plan) {
+                        report.error = Some((
+                            "plan".into(),
+                            error.reason.as_str().into(),
+                            error.message,
+                        ));
+                    } else {
+                        report.plan = Some(plan);
+                    }
+                }
+                Err(error) => {
+                    report.error = Some((
+                        "plan".into(),
+                        "write_plan_failed".into(),
+                        error,
+                    ));
+                }
+            },
             Err(error) => {
                 report.error =
                     Some(("plan".into(), error.code.into(), error.message))
@@ -487,7 +506,13 @@ fn execute_live(
                 report.recovery = error
                     .recovery_directory
                     .map(|path| path.display().to_string());
-                if applied.is_empty() {
+                if error.reason == ReasonCode::AgentRequestRefused {
+                    report.error = Some((
+                        "apply".into(),
+                        error.reason.as_str().into(),
+                        error.message,
+                    ));
+                } else if applied.is_empty() {
                     report.error = Some((
                         "apply".into(),
                         "guarded_write_failed".into(),

@@ -106,6 +106,20 @@ pub(crate) fn plan_anchor(
             (id, after)
         }
     };
+    if after != resolved.contents
+        && let Err(message) =
+            crate::native::agent_tags::check_sase_block_preservation_with_anchor(
+                &resolved.contents,
+                &after,
+                Some(index),
+                settings,
+            )
+    {
+        return Err(AgentsError::refused(
+            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+        ));
+    }
     let rescanned = note_tasks::scan(&after, settings);
     let task = rescanned.task_at(index).unwrap_or(&resolved.task);
     let residence = slash_path(&resolved.relative);

@@ -192,10 +192,18 @@ pub(crate) fn embedded_children(
     task: &NoteTask,
 ) -> Vec<BlockLinkTarget> {
     let spans = line_spans(contents);
+    let markdown = crate::native::markdown::MarkdownIndex::parse(contents);
     let mut children = Vec::new();
     for (index, span) in spans.iter().enumerate().skip(task.line_index + 1) {
         if span.end > task.block_end {
             break;
+        }
+        if markdown
+            .lines
+            .get(index)
+            .is_some_and(|info| info.fence.is_some())
+        {
+            continue;
         }
         // Closing a dependent never closes its prerequisites, and a
         // relation is not an embedded-tree edge

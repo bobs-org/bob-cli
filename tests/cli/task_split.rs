@@ -63,3 +63,32 @@ fn split_births_every_new_task_at_the_run_minute() {
         "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n  - [[#^ping-alice-about|Ping Alice about the cutover window]]\n  - [[#^write-rollback|Write the rollback runbook]]\n- [ ] #task Ping Alice about the cutover window [created_at:: 2026-12-14T19:15] [created:: 2026-12-14] ^ping-alice-about\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n- [ ] #task Write the rollback runbook [created_at:: 2026-12-14T19:15] [created:: 2026-12-14] ^write-rollback\n  - 🪢 **LINKED FROM:** [[#^upgrade]] (💬 mentions)\n  - include pg_dump timing\n",
     );
 }
+
+#[test]
+fn split_preview_and_commit_agree_on_agent_request_refusal() {
+    let temp = TempDir::new("bob-task-split-agent-refusal");
+    let vault = temp.path().join("vault");
+    let before = concat!(
+        "- [ ] #task Upgrade Postgres to 17 [created:: 2026-10-20] ^upgrade\n",
+        "  - Ask an agent to run benchmarks #agent\n",
+    );
+    write_file(&vault.join("db.md"), before);
+    let config = temp.path().join("config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+
+    for args in [
+        &["-d", "-o", "-f", "json", "db:upgrade", "-n", "1"][..],
+        &["-o", "-f", "json", "db:upgrade", "-n", "1"][..],
+    ] {
+        let output = split_command(&temp, &vault, args)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_TEST_AGENT_NAME", "worker.7")
+            .output()
+            .expect("run bob task split");
+        assert!(!output.status.success(), "{}", format_output(&output));
+        let json: serde_json::Value =
+            serde_json::from_str(stdout(&output).trim()).expect("split JSON");
+        assert_eq!(json["error"]["code"], "agent_request_refused", "{json}");
+        assert_eq!(fs::read_to_string(vault.join("db.md")).unwrap(), before);
+    }
+}

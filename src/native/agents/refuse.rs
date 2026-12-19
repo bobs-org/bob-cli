@@ -159,6 +159,18 @@ pub(crate) fn plan_refuse(
     )
     .unwrap_or_else(|| contents.clone());
     let changed = after != *contents;
+    if changed
+        && let Err(message) =
+            crate::native::agent_tags::check_sase_block_preservation(
+                [(contents.as_str(), after.as_str())],
+                settings,
+            )
+    {
+        return Err(AgentsError::refused(
+            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+        ));
+    }
     let action = match (changed, wanted.is_some(), rows.is_empty()) {
         (false, _, _) => RefuseAction::Unchanged,
         (true, true, true) => RefuseAction::Added,

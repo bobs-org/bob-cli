@@ -322,7 +322,7 @@ pub(crate) fn run<C>(
             })?;
         }
     }
-    refuse_agent_requests(&ready.files)?;
+    refuse_agent_requests(vault, &ready.files)?;
     let touched_relative: BTreeSet<PathBuf> = ready
         .files
         .iter()
@@ -586,13 +586,17 @@ const CRASH_INJECTED_CODE: &str = "crash_injected";
 /// Build the crash intent for one transaction: every path with its action
 /// and live before/after bytes, plus the recorded base HEAD.
 /// Agents cannot request agents: refuse, before any snapshot, intent, or
-/// write, a rewrite whose Markdown files add an `#agent` family tag while
-/// `agent.name_env` names an agent. A trash entry writes nothing, so it
-/// counts as removing its file; a rename that only moves a tagged task adds
-/// nothing.
-fn refuse_agent_requests(files: &[FileRewrite]) -> Result<(), TxnFailure> {
+/// write, a rewrite whose Markdown files add an `#agent` family tag or
+/// alter a task-owned `sase` block while `agent.name_env` names an agent.
+/// A trash entry writes nothing, so it counts as removing its file; a
+/// rename that only moves a tagged task or block adds nothing.
+fn refuse_agent_requests(
+    vault: &Path,
+    files: &[FileRewrite],
+) -> Result<(), TxnFailure> {
     use crate::native::agent_tags;
-    agent_tags::refuse_added_for_agent(
+    let settings = crate::native::task_status_hooks::read_tasks_settings(vault);
+    agent_tags::refuse_added_for_agent_with_settings(
         files
             .iter()
             .filter(|file| agent_tags::is_markdown_path(Path::new(&file.path)))
@@ -605,6 +609,7 @@ fn refuse_agent_requests(files: &[FileRewrite]) -> Result<(), TxnFailure> {
                 };
                 (before, after)
             }),
+        &settings,
     )
     .map_err(|message| {
         TxnFailure::new(
@@ -1588,6 +1593,124 @@ mod tests {
             }]))
         })
         .expect("tag removal commits");
+    }
+
+    #[test]
+    fn agent_rewrites_protect_task_sase_blocks_across_create_rewrite_and_trash()
+    {
+        let (_temp, vault, _guard) = scratch_vault("txn-sase-blocks");
+        let config = _temp.path().join("agent-config.yml");
+        fs::write(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n")
+            .expect("write config");
+        let child_env = ob::ChildEnv::new();
+        let make_plan = |files: Vec<FileRewrite>| ReadyPlan {
+            files,
+            subject: "test: sase-blocks".to_string(),
+            post_write: Box::new(|| Ok(Vec::new())),
+            verify: Box::new(|| Ok(())),
+            on_committed: Box::new(|| {}),
+            context: (),
+        };
+        let recipe =
+            "- [ ] #task Deploy ^dep\n\t```sase\n\techo recipe_secret\n\t```\n";
+        let edited =
+            "- [ ] #task Deploy ^dep\n\t```sase\n\techo edited_secret\n\t```\n";
+
+        {
+            let _agent = TestEnvGuard::set(&[
+                ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+                ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+            ]);
+            // Agent creation with a `sase` block refuses before touching disk or git.
+            let err =
+                run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                    Ok(make_plan(vec![FileRewrite {
+                        path: "created.md".to_string(),
+                        before_contents: None,
+                        after_contents: recipe.to_string(),
+                        trash: false,
+                    }]))
+                })
+                .expect_err("agent create sase block refuses");
+            assert_eq!(err.code, "agent_request_refused", "{err:?}");
+            assert!(err.message.contains("`sase` block"), "{err:?}");
+            assert!(!err.message.contains("recipe_secret"), "{err:?}");
+            assert!(!vault.join("created.md").exists());
+            assert_eq!(commit_count(&vault), 1);
+        }
+
+        // Human seeds the recipe note.
+        {
+            let _human = TestEnvGuard::set(&[
+                ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+                ("BOB_TEST_AGENT_NAME", None),
+            ]);
+            run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                Ok(make_plan(one_file_plan("hello\n", recipe)))
+            })
+            .expect("human creates recipe");
+        }
+        assert_eq!(commit_count(&vault), 2);
+
+        let _agent = TestEnvGuard::set(&[
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+            ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+        ]);
+        // Editing the recipe in place refuses with zero commits/disk writes.
+        let err =
+            run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                Ok(make_plan(one_file_plan(recipe, edited)))
+            })
+            .expect_err("agent edit sase block refuses");
+        assert_eq!(err.code, "agent_request_refused", "{err:?}");
+        assert!(
+            err.message.contains("modify a task `sase` block"),
+            "{err:?}"
+        );
+        assert!(!err.message.contains("edited_secret"), "{err:?}");
+        assert_eq!(fs::read_to_string(vault.join("note.md")).unwrap(), recipe);
+        assert_eq!(commit_count(&vault), 2);
+
+        // Uncompensated trash of the recipe refuses.
+        let err =
+            run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+                Ok(make_plan(vec![FileRewrite {
+                    path: "note.md".to_string(),
+                    before_contents: Some(recipe.to_string()),
+                    after_contents: String::new(),
+                    trash: true,
+                }]))
+            })
+            .expect_err("agent trash recipe refuses");
+        assert_eq!(err.code, "agent_request_refused", "{err:?}");
+        assert!(
+            err.message.contains("remove a task `sase` block"),
+            "{err:?}"
+        );
+        assert!(vault.join("note.md").exists());
+        assert_eq!(commit_count(&vault), 2);
+
+        // Exact cross-file move (create + trash) commits cleanly under agent signature.
+        run(&vault, &child_env, COMMAND, SUBJECT, true, false, || {
+            Ok(make_plan(vec![
+                FileRewrite {
+                    path: "moved.md".to_string(),
+                    before_contents: None,
+                    after_contents: recipe.to_string(),
+                    trash: false,
+                },
+                FileRewrite {
+                    path: "note.md".to_string(),
+                    before_contents: Some(recipe.to_string()),
+                    after_contents: String::new(),
+                    trash: true,
+                },
+            ]))
+        })
+        .expect("agent move commits");
+        assert_eq!(fs::read_to_string(vault.join("moved.md")).unwrap(), recipe);
+        assert!(!vault.join("note.md").exists());
+        assert_eq!(commit_count(&vault), 3);
     }
 
     #[test]

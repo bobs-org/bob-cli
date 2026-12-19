@@ -957,14 +957,17 @@ fn rollback_appends(appends: &[AppliedAppend]) -> Vec<String> {
 
 /// Agents cannot request agents: refuse, before the first write, a plan
 /// whose Markdown files, appends, and removals together add an `#agent`
-/// family tag while `agent.name_env` names an agent. Summing the whole plan
-/// lets a host-catalog move carry a tagged task between notes.
+/// family tag or alter a task-owned `sase` block while `agent.name_env`
+/// names an agent. Summing the whole plan lets a host-catalog move carry a
+/// tagged task between notes.
 fn refuse_agent_requests(
+    vault: &Path,
     files: &[StagedTextFile],
     appends: &[PlannedAppend],
     removals: &[PlannedRemoval],
 ) -> Result<(), TxnFailure> {
     use crate::native::agent_tags;
+    let settings = crate::native::task_status_hooks::read_tasks_settings(vault);
     let text = |bytes: Option<&[u8]>| {
         bytes
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
@@ -988,7 +991,7 @@ fn refuse_agent_requests(
             writes.push((text(Some(&removal.original)), String::new()));
         }
     }
-    agent_tags::refuse_added_for_agent(
+    agent_tags::refuse_added_for_agent_with_settings(
         files
             .iter()
             .filter(|staged| agent_tags::is_markdown_path(&staged.target))
@@ -1003,6 +1006,7 @@ fn refuse_agent_requests(
                     .iter()
                     .map(|(before, after)| (before.as_str(), after.as_str())),
             ),
+        &settings,
     )
     .map_err(|message| {
         TxnFailure::new(
@@ -1035,7 +1039,7 @@ pub(crate) fn apply_and_commit<T>(
     {
         return Ok((None, context));
     }
-    refuse_agent_requests(&files, &appends, &removals)?;
+    refuse_agent_requests(vault, &files, &appends, &removals)?;
     let mut relatives: Vec<PathBuf> = files
         .iter()
         .map(|staged| relative_of(vault, &staged.target))

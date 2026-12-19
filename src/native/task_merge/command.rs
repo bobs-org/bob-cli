@@ -488,6 +488,20 @@ fn plan_once(
         ("plan".to_string(), error.code.to_string(), error.message)
     })?;
     if selection == request.selection {
+        let write_plan =
+            build_write_plan(vault, &scan, &probe).map_err(|error| {
+                ("plan".to_string(), "write_plan_failed".to_string(), error)
+            })?;
+        crate::native::task_status_hooks_write::refuse_agent_requests(
+            &write_plan,
+        )
+        .map_err(|error| {
+            (
+                "plan".to_string(),
+                error.reason.as_str().to_string(),
+                error.message,
+            )
+        })?;
         let choice = pull_choice_for_report(pull_in);
         return Ok((probe, choice));
     }
@@ -498,6 +512,18 @@ fn plan_once(
     let plan = plan_task_merge(&scan.snapshot, &final_request, &context)
         .map_err(|error| {
             ("plan".to_string(), error.code.to_string(), error.message)
+        })?;
+    let write_plan =
+        build_write_plan(vault, &scan, &plan).map_err(|error| {
+            ("plan".to_string(), "write_plan_failed".to_string(), error)
+        })?;
+    crate::native::task_status_hooks_write::refuse_agent_requests(&write_plan)
+        .map_err(|error| {
+            (
+                "plan".to_string(),
+                error.reason.as_str().to_string(),
+                error.message,
+            )
         })?;
     let choice = pull_choice_for_report(pull_in);
     Ok((plan, choice))
@@ -692,7 +718,13 @@ fn execute_live(
                 report.recovery = error
                     .recovery_directory
                     .map(|path| path.display().to_string());
-                if applied.is_empty() {
+                if error.reason == ReasonCode::AgentRequestRefused {
+                    report.error = Some((
+                        "apply".into(),
+                        error.reason.as_str().into(),
+                        error.message,
+                    ));
+                } else if applied.is_empty() {
                     report.error = Some((
                         "apply".into(),
                         "guarded_write_failed".into(),

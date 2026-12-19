@@ -454,6 +454,21 @@ pub(crate) fn plan_bind(
         None
     };
 
+    if after != resolved.contents
+        && let Err(message) =
+            crate::native::agent_tags::check_sase_block_preservation_with_anchor(
+                &resolved.contents,
+                &after,
+                (already_linked && block_id_minted)
+                    .then_some(resolved.task.line_index),
+                settings,
+            )
+    {
+        return Err(AgentsError::refused(
+            crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+            message,
+        ));
+    }
     let rescanned = note_tasks::scan(&after, settings);
     let digest = rescanned.task_at(resolved.task.line_index).map_or_else(
         || digest_before.clone(),

@@ -155,7 +155,7 @@ fn link_target(inner: &str) -> &str {
 }
 
 /// `line` with every inline code span blanked (same byte length).
-fn mask_code_spans(line: &str) -> String {
+pub(crate) fn mask_code_spans(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut in_code = false;
     for ch in line.chars() {

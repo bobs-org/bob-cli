@@ -521,12 +521,22 @@ fn capture(
         None
     };
     // Agents cannot request agents: refuse a write set that adds an
-    // `#agent` family tag while `agent.name_env` names an agent. Dry runs
-    // refuse too, so a preview never shows a write the commit would refuse.
-    crate::native::agent_tags::refuse_added_for_agent(
-        batch.text_files.iter().map(|file| {
-            (file.original_target.as_str(), file.updated_target.as_str())
-        }),
+    // `#agent` family tag or edits a task-owned `sase` block while
+    // `agent.name_env` names an agent. Dry runs refuse too, so a preview
+    // never shows a write the commit would refuse.
+    let task_settings =
+        crate::native::task_status_hooks::read_tasks_settings(&request.bob_dir);
+    crate::native::agent_tags::refuse_added_for_agent_with_settings(
+        batch
+            .text_files
+            .iter()
+            .filter(|file| {
+                crate::native::agent_tags::is_markdown_path(&file.target)
+            })
+            .map(|file| {
+                (file.original_target.as_str(), file.updated_target.as_str())
+            }),
+        &task_settings,
     )
     .map_err(|message| {
         CaptureError::usage_code(

@@ -206,3 +206,39 @@ fn refuse_agent_actor_passes_for_a_human() {
     )]);
     refuse_agent_actor().expect("human");
 }
+
+#[test]
+fn accept_preserves_task_sase_blocks_and_ignores_embeds_inside_fences() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "work.md",
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n",
+            "- [/] #task Fix images from Google Keep! [[agents/2026/bob-cli-k3|🤖 bob-cli-k3]] ^gkeep-images\n",
+            "  ```sase\n",
+            "  - ![[work#^neighbor]]\n",
+            "echo unindented recipe line\n",
+            "  ```\n",
+            "- [ ] #task Untouched neighbor ^neighbor\n",
+        ),
+    );
+    let outcome =
+        accept(&fixture.vault(), "bob-cli-k3", None, &fixture.clock())
+            .expect("accept");
+    assert!(outcome.changed);
+    let work = fixture.read("work.md");
+    assert!(
+        work.contains("- [x] #task Fix images from Google Keep!"),
+        "{work}"
+    );
+    assert!(
+        work.contains("- [ ] #task Untouched neighbor ^neighbor"),
+        "{work}"
+    );
+    assert!(
+        work.contains(
+            "  ```sase\n  - ![[work#^neighbor]]\necho unindented recipe line\n  ```"
+        ),
+        "{work}"
+    );
+}

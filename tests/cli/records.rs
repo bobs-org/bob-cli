@@ -5068,6 +5068,96 @@ fn records_refuse_agent_notes_that_add_request_tags() {
 }
 
 #[test]
+fn records_refuse_agent_notes_that_add_task_sase_blocks() {
+    let fixture = agent_fixture();
+    write_ninja_update(&fixture.vault);
+    let record_path = fixture.vault.join("eat/ninja_sushi.md");
+    let existing = format!(
+        "{}\n## Tasks\n- [ ] #task Existing recipe ^existing\n  ```sase\n  echo keep_me\n  ```\n",
+        fs::read_to_string(&record_path).expect("read record")
+    );
+    fs::write(&record_path, &existing).expect("seed existing recipe");
+
+    let sase_note = "Follow-up:\n- [ ] #task Run check\n  ```sase\n  echo top_secret\n  ```";
+    for dry_run in [true, false] {
+        let mut command = agent_command(&fixture);
+        command.args(["update", "restaurant", "ninja_sushi", "-n", sase_note]);
+        if dry_run {
+            command.arg("-d");
+        }
+        let refused = command
+            .args(["-f", "json"])
+            .env("BOB_TEST_AGENT_NAME", "research.91.grk")
+            .output()
+            .expect("agent update with task sase block");
+        assert!(!refused.status.success(), "{}", format_output(&refused));
+        let out = format_output(&refused);
+        assert!(
+            out.contains("agents cannot add a task `sase` block"),
+            "{out}"
+        );
+        assert!(!out.contains("echo top_secret"), "secret leaked: {out}");
+    }
+    assert_eq!(
+        fs::read_to_string(&record_path).expect("read record"),
+        existing
+    );
+
+    let mut new_args = agent_new_args().to_vec();
+    new_args[10] = sase_note;
+    let refused = agent_command(&fixture)
+        .args(&new_args)
+        .args(["-d", "-f", "json"])
+        .env("BOB_TEST_AGENT_NAME", "research.91.grk")
+        .output()
+        .expect("agent new with task sase block");
+    assert!(!refused.status.success(), "{}", format_output(&refused));
+    let out = format_output(&refused);
+    assert!(
+        out.contains("agents cannot add a task `sase` block"),
+        "{out}"
+    );
+    assert!(!out.contains("echo top_secret"), "secret leaked: {out}");
+
+    // Agents may still add plain notes beside an untouched task `sase` block.
+    let allowed = agent_command(&fixture)
+        .args([
+            "update",
+            "restaurant",
+            "ninja_sushi",
+            "-n",
+            "Plain dining note",
+            "-f",
+            "json",
+        ])
+        .env("BOB_TEST_AGENT_NAME", "research.91.grk")
+        .output()
+        .expect("agent update plain note");
+    assert_success(&allowed);
+    let after_plain = fs::read_to_string(&record_path).expect("read record");
+    assert!(after_plain.contains("Plain dining note"), "{after_plain}");
+    assert!(after_plain.contains("echo keep_me"), "{after_plain}");
+
+    // Bryan writes the same task + `sase` block unsigned.
+    let human = agent_command(&fixture)
+        .args([
+            "update",
+            "restaurant",
+            "ninja_sushi",
+            "-n",
+            sase_note,
+            "-f",
+            "json",
+        ])
+        .env_remove("BOB_TEST_AGENT_NAME")
+        .output()
+        .expect("human update with task sase block");
+    assert_success(&human);
+    let after_human = fs::read_to_string(&record_path).expect("read record");
+    assert!(after_human.contains("echo top_secret"), "{after_human}");
+}
+
+#[test]
 fn records_new_invalid_agent_name_warns_and_writes_unattributed() {
     let fixture = agent_fixture();
     let dry_run = agent_command(&fixture)

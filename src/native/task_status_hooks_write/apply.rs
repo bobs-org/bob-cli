@@ -50,33 +50,38 @@ fn utf8_or_empty(bytes: Option<&[u8]>) -> &str {
 }
 
 /// Agents cannot request agents: refuse, before any lock wait or staging,
-/// a plan whose Markdown writes add an `#agent` family tag while
-/// `agent.name_env` names an agent. Moves and removals add nothing;
-/// reopening a closed tagged task does. Dry-run previews call this too, so a
-/// preview never shows a write the live run would refuse.
+/// a plan whose Markdown writes add an `#agent` family tag or alter a
+/// task-owned `sase` block while `agent.name_env` names an agent. Moves and
+/// removals of family tags add nothing; reopening a closed tagged task
+/// does. Dry-run previews call this too, so a preview never shows a write
+/// the live run would refuse.
 pub(crate) fn refuse_agent_requests(
     plan: &WritePlan,
 ) -> Result<(), ApplyError> {
     let markdown = |output: &&PlannedWrite| {
-        output
-            .path
-            .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
+        crate::native::agent_tags::is_markdown_path(&output.path)
     };
-
-    crate::native::agent_tags::refuse_added_for_agent(
-        plan.outputs.iter().filter(markdown).map(|output| {
-            let before = match &output.original {
-                InputState::Present { bytes, .. } => Some(bytes.as_slice()),
-                InputState::Missing => None,
-            };
-            (
-                utf8_or_empty(before),
-                utf8_or_empty(output.proposed_bytes.as_deref()),
-            )
-        }),
-    )
-    .map_err(|message| ApplyError {
+    let writes = plan.outputs.iter().filter(markdown).map(|output| {
+        let before = match &output.original {
+            InputState::Present { bytes, .. } => Some(bytes.as_slice()),
+            InputState::Missing => None,
+        };
+        (
+            utf8_or_empty(before),
+            utf8_or_empty(output.proposed_bytes.as_deref()),
+        )
+    });
+    let result = if plan.vault_path.as_os_str().is_empty() {
+        crate::native::agent_tags::refuse_added_for_agent(writes)
+    } else {
+        let settings = crate::native::task_status_hooks::read_tasks_settings(
+            &plan.vault_path,
+        );
+        crate::native::agent_tags::refuse_added_for_agent_with_settings(
+            writes, &settings,
+        )
+    };
+    result.map_err(|message| ApplyError {
         reason: ReasonCode::AgentRequestRefused,
         message,
         applied_files: Vec::new(),

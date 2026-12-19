@@ -380,3 +380,33 @@ fn install_refuses_a_note_that_changed_after_planning() {
     assert_eq!((error.code, error.exit_code), ("stale_note", 1));
     assert_eq!(vault.read("work.md"), WORK.replace("Other", "Other!"));
 }
+
+#[test]
+fn refuse_preserves_task_sase_blocks_when_setting_and_clearing_row() {
+    let vault = Fixture::new();
+    let initial = concat!(
+        "---\ntype: \"[[area]]\"\n---\n",
+        "- [ ] #task Deploy #agent ^dep\n",
+        "  ```sase\n",
+        "  - ⚠️ AGENT: decoy inside fence\n",
+        "echo unindented body\n",
+        "  ```\n",
+    );
+    vault.write("work.md", initial);
+    vault.refuse(&set("work:dep", "not open", "add to dispatch_ok"));
+    let after_set = vault.read("work.md");
+    assert_eq!(
+        after_set,
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n",
+            "- [ ] #task Deploy #agent ^dep\n",
+            "  - ⚠️ AGENT: not open · add to dispatch_ok\n",
+            "  ```sase\n",
+            "  - ⚠️ AGENT: decoy inside fence\n",
+            "echo unindented body\n",
+            "  ```\n",
+        )
+    );
+    vault.refuse(&clear("work:dep"));
+    assert_eq!(vault.read("work.md"), initial);
+}

@@ -176,6 +176,14 @@ fn plan_and_apply(report: &mut Report, hooks: &mut Hooks) -> Settled {
         report.plan = Some(collection);
 
         if report.dry_run {
+            if let Err(error) =
+                crate::native::task_status_hooks_write::refuse_agent_requests(
+                    &write_plan,
+                )
+            {
+                report.fail(error.reason.as_str(), error.message);
+                return Settled::Recorded;
+            }
             report.preview();
             return Settled::Recorded;
         }
@@ -227,6 +235,14 @@ fn plan_and_apply(report: &mut Report, hooks: &mut Hooks) -> Settled {
                         format!(
                             "the vault kept changing for {}s; no vault changes were made ({})",
                             hooks.budget.as_secs(),
+                            error.message
+                        ),
+                    )
+                } else if error.reason == ReasonCode::AgentRequestRefused {
+                    (
+                        error.reason.as_str(),
+                        format!(
+                            "no vault changes were made: {}",
                             error.message
                         ),
                     )

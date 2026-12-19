@@ -405,3 +405,36 @@ fn supersedes_swaps_the_one_agent_link_and_sets_next_on_the_prior() {
     assert_eq!(vault.read(NOTE), prior);
     assert_eq!(vault.notes(), vec!["sase-k3.md", "sase-k4.md"]);
 }
+
+#[test]
+fn claim_and_supersede_preserve_task_sase_blocks() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n",
+            "- [ ] #task Fix images from Google Keep! #agent ^gkeep-images\n",
+            "  ```sase\n",
+            "  #plan --dry\n",
+            "echo unindented recipe line\n",
+            "  ```\n",
+        ),
+    );
+    let plan = vault.bind(&claim(REQUEST, BEAD));
+    assert!(plan.report.changed);
+    let mut next = claim_generation(NEXT, OTHER_REQUEST, NEXT);
+    next.supersedes = Some(BEAD.to_owned());
+    let superseded = vault.bind(&next);
+    assert!(superseded.report.changed);
+    let work = vault.read("work.md");
+    assert!(
+        work.contains(
+            "  ```sase\n  #plan --dry\necho unindented recipe line\n  ```"
+        ),
+        "{work}"
+    );
+    assert!(
+        work.contains("[[agents/2026/sase-k4|🤖 sase-k4]]"),
+        "{work}"
+    );
+}

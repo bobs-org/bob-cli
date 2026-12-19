@@ -459,3 +459,81 @@ fn agents_may_still_capture_beside_existing_requests() {
     assert!(work.contains("A note from the agent"), "{work}");
     assert_eq!(work.matches("#agent").count(), 1, "{work}");
 }
+
+#[test]
+fn agents_cannot_add_or_edit_task_sase_blocks_through_capture() {
+    let fixture = fixture("bob-cli-agent-sase-blocks", AGENT_CONFIG);
+    let initial_work = concat!(
+        "# Tasks\n",
+        "- [ ] #task Existing recipe ^existing\n",
+        "  - details\n",
+        "  ```sase\n",
+        "  echo original\n",
+        "  ```\n",
+    );
+    write_file(&fixture.vault.join("work.md"), initial_work);
+
+    for (draft, expected_fragment, secret) in [
+        (
+            "Ship release\n- ```sase\n- echo ship_secret\n- ```",
+            "agents cannot add a task `sase` block",
+            "echo ship_secret",
+        ),
+        (
+            "@cash Bench two\n- ```sase\n- echo bench_secret\n- ```",
+            "agents cannot add a task `sase` block",
+            "echo bench_secret",
+        ),
+        (
+            "@work\n- first task\n- nested helper\n  - ```sase\n  - echo nested_secret\n  - ```",
+            "agents cannot add a task `sase` block",
+            "echo nested_secret",
+        ),
+    ] {
+        for dry_run in [true, false] {
+            let output = capture(&fixture, draft, dry_run, Some("worker.7"));
+            let error = refused(&output);
+            assert_eq!(error["code"], "agent_request_refused", "{draft}: {error}");
+            let message = error["error"].as_str().unwrap_or_default();
+            assert!(message.contains(expected_fragment), "{draft}: {error}");
+            assert!(!message.contains(secret), "secret leaked: {error}");
+        }
+    }
+
+    // No partial writes on refusal.
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("work.md")).unwrap(),
+        initial_work
+    );
+    assert_eq!(
+        fs::read_to_string(fixture.vault.join("cash.md")).unwrap(),
+        "# Tasks\n- [ ] #task Bench ^bench\n"
+    );
+    assert!(!fixture.vault.join("inbox.md").exists());
+
+    // Agents may still capture plain notes and non-sase fences beside existing recipes.
+    let allowed = capture(
+        &fixture,
+        "@work+existing Progress update\n- ```bash\n- echo safe\n- ```",
+        false,
+        Some("worker.7"),
+    );
+    assert_success(&allowed);
+    let work = fs::read_to_string(fixture.vault.join("work.md")).unwrap();
+    assert!(work.contains("echo original"), "{work}");
+    assert!(work.contains("Progress update"), "{work}");
+
+    // Bryan can capture a new task owning a `sase` block without restriction.
+    let human = capture(
+        &fixture,
+        "Ship release\n- ```sase\n- echo ship_secret\n- ```",
+        false,
+        None,
+    );
+    assert_success(&human);
+    let json: Value =
+        serde_json::from_str(stdout(&human).trim()).expect("JSON");
+    let target = json["relative_target"].as_str().expect("target");
+    let written = fs::read_to_string(fixture.vault.join(target)).unwrap();
+    assert!(written.contains("echo ship_secret"), "{written}");
+}

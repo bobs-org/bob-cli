@@ -1901,3 +1901,96 @@ fn agent_plans_that_add_request_tags_refuse_before_any_write() {
     apply_ok(&plan, &session);
     assert_eq!(fs::read_to_string(&first).unwrap(), promoted);
 }
+
+#[test]
+fn agent_plans_that_tamper_with_sase_blocks_refuse_before_any_write() {
+    let (temp, vault, first, second) = fixture();
+    let config = temp.path().join("config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    let before_first = concat!(
+        "- [ ] #task Fix ^fix\n",
+        "  ```sase\n",
+        "  echo recipe_secret\n",
+        "  ```\n",
+    );
+    let before_second = "- [ ] #task Plain ^plain\n";
+    write_file(&first, before_first);
+    write_file(&second, before_second);
+
+    let _agent = crate::native::env::TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_TEST_AGENT_NAME", Some(OsStr::new("worker.7"))),
+    ]);
+
+    let tampered_first = concat!(
+        "- [ ] #task Fix ^fix\n",
+        "  ```sase\n",
+        "  echo tampered_secret\n",
+        "  ```\n",
+    );
+    let mutated_second = "- [x] #task Plain ^plain\n";
+    let scan = vec![first.clone(), second.clone()];
+    let bad_plan = plan_for(
+        &vault,
+        vec![
+            (first.as_path(), tampered_first, true),
+            (second.as_path(), mutated_second, false),
+        ],
+        Vec::new(),
+        scan.clone(),
+    );
+
+    for (run_id, is_reconcile) in
+        [("agent-sase-apply", false), ("agent-sase-reconcile", true)]
+    {
+        let session = make_session(&temp, scan.clone(), run_id);
+        let error = if is_reconcile {
+            apply_reconcile_plan(&bad_plan, &session)
+        } else {
+            apply_plan(&bad_plan, &session)
+        }
+        .expect_err("agent sase tamper refuses");
+        assert_eq!(error.reason, ReasonCode::AgentRequestRefused);
+        assert!(error.applied_files.is_empty());
+        assert!(
+            !error.message.contains("tampered_secret"),
+            "{}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("recipe_secret"),
+            "{}",
+            error.message
+        );
+        assert_eq!(fs::read_to_string(&first).unwrap(), before_first);
+        assert_eq!(fs::read_to_string(&second).unwrap(), before_second);
+        assert!(!temp.path().join("state/bob-cli/task-status-hooks").exists());
+    }
+
+    // Exact whole-task move across files stays allowed under an agent signer.
+    let moved_second = format!("{before_second}{before_first}");
+    let move_plan = plan_for(
+        &vault,
+        vec![
+            (first.as_path(), "", true),
+            (second.as_path(), &moved_second, true),
+        ],
+        Vec::new(),
+        scan.clone(),
+    );
+    apply_ok(&move_plan, &make_session(&temp, scan.clone(), "agent-move"));
+    assert_eq!(fs::read_to_string(&first).unwrap(), "");
+    assert_eq!(fs::read_to_string(&second).unwrap(), moved_second);
+
+    // Human edit modifies the recipe cleanly.
+    let _human =
+        crate::native::env::TestEnvGuard::set(&[("BOB_TEST_AGENT_NAME", None)]);
+    let human_plan = plan_for(
+        &vault,
+        vec![(second.as_path(), tampered_first, true)],
+        Vec::new(),
+        scan.clone(),
+    );
+    apply_ok(&human_plan, &make_session(&temp, scan, "human-sase"));
+    assert_eq!(fs::read_to_string(&second).unwrap(), tampered_first);
+}

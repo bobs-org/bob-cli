@@ -327,3 +327,33 @@ fn closed_tasks_and_bad_values_refuse_with_exit_two() {
     assert_eq!((error.code, error.exit_code), ("invalid_value", 2));
     assert!(error.message.contains("--revision"), "{}", error.message);
 }
+
+#[test]
+fn anchor_preserves_task_sase_blocks_including_unindented_fences() {
+    let vault = Fixture::new();
+    let note = concat!(
+        "---\ntype: \"[[area]]\"\n---\n",
+        "- [ ] #task Deploy #agent\n",
+        "  ```sase\n",
+        "echo first_secret\n",
+        "  ```\n",
+        "- [ ] #task Deploy #agent\n",
+        "  ```sase\n",
+        "echo second_secret\n",
+        "  ```\n",
+    );
+    vault.write("work.md", note);
+    let record = vault.scan()[1].clone();
+    let plan = vault.anchor(&from_record(&record));
+    assert!(plan.report.changed);
+    assert!(plan.report.block_id_minted);
+    let updated = vault.read("work.md");
+    assert!(
+        updated.contains("  ```sase\necho first_secret\n  ```"),
+        "{updated}"
+    );
+    assert!(
+        updated.contains("  ```sase\necho second_secret\n  ```"),
+        "{updated}"
+    );
+}

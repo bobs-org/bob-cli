@@ -1225,3 +1225,140 @@ fn restore_reopen_of_a_tagged_task_refuses_for_an_agent() {
         "{work}"
     );
 }
+
+#[test]
+fn move_and_restore_preserve_sase_blocks_for_agents() {
+    let temp = TempDir::new("bob-task-move-sase-blocks");
+    let vault = temp.path().join("vault");
+    let work_before = concat!(
+        "---\ntype: [[area]]\ndone_tasks: \"[[done/work_done]]\"\n---\n",
+        "## Tasks\n",
+        "- [ ] #task Relocate recipe ^relocate\n",
+        "  ```sase\n",
+        "  echo relocate\n",
+        "  ```\n",
+    );
+    let dest_before = "---\ntype: [[area]]\n---\n## Tasks\n";
+    let archive_before = concat!(
+        "---\nparent: \"[[work]]\"\ntype: \"[[done]]\"\n---\n\n",
+        "- [x] #task Archived recipe [completion:: 2026-12-14] ^archived\n",
+        "  ```sase\n",
+        "  echo archived\n",
+        "  ```\n",
+    );
+    write_file(&vault.join("work.md"), work_before);
+    write_file(&vault.join("dest.md"), dest_before);
+    write_file(&vault.join("done/work_done.md"), archive_before);
+    write_blocked_tasks_settings(&vault);
+    let config = temp.path().join("config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+
+    let run = |args: &[&str], agent: Option<&str>| {
+        let home = temp.path().join("home");
+        fs::create_dir_all(&home).expect("create isolated home");
+        let mut command = bob_command();
+        command
+            .args(args)
+            .env("BOB_DIR", &vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("HOSTNAME", "apollo")
+            .env("HOME", home)
+            .env(
+                "BOB_VAULT_SYNC_LOCK_FILE",
+                temp.path().join("bob_sync.lock"),
+            )
+            .env(
+                "BOB_VAULT_SYNC_STATE_FILE",
+                temp.path().join("vault-sync.json"),
+            )
+            .env("XDG_STATE_HOME", temp.path().join("state"))
+            .env("BOB_NOW", "2026-12-15 08:00:00")
+            .env("NO_COLOR", "1");
+        match agent {
+            Some(name) => command.env("BOB_TEST_AGENT_NAME", name),
+            None => command.env_remove("BOB_TEST_AGENT_NAME"),
+        };
+        command.output().expect("run bob task command")
+    };
+
+    // Exact whole-task move between notes succeeds under an agent signature
+    // in both dry-run and live execution, preserving the `sase` block verbatim.
+    let dry_move = run(
+        &[
+            "task", "move", "-d", "-o", "-f", "json", "work.md", "dest.md",
+            "-b", "relocate",
+        ],
+        Some("worker.7"),
+    );
+    assert_success(&dry_move);
+    assert_eq!(
+        fs::read_to_string(vault.join("work.md")).unwrap(),
+        work_before
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("dest.md")).unwrap(),
+        dest_before
+    );
+
+    let live_move = run(
+        &[
+            "task", "move", "-o", "-f", "json", "work.md", "dest.md", "-b",
+            "relocate",
+        ],
+        Some("worker.7"),
+    );
+    assert_success(&live_move);
+    let dest_after = fs::read_to_string(vault.join("dest.md")).unwrap();
+    assert!(
+        dest_after.contains(
+            "- [ ] #task Relocate recipe ^relocate\n  ```sase\n  echo relocate\n  ```"
+        ),
+        "{dest_after}"
+    );
+    assert!(!fs::read_to_string(vault.join("work.md"))
+        .unwrap()
+        .contains("^relocate"));
+
+    // Restoring an archived task with its `sase` block intact also succeeds
+    // in both dry-run and live execution (and preserves exact block bytes).
+    let dry_restore = run(
+        &[
+            "task",
+            "restore",
+            "-n",
+            "-r",
+            "-f",
+            "json",
+            "done/work_done",
+            "-b",
+            "archived",
+        ],
+        Some("worker.7"),
+    );
+    assert_success(&dry_restore);
+    assert_eq!(
+        fs::read_to_string(vault.join("done/work_done.md")).unwrap(),
+        archive_before
+    );
+    let live_restore = run(
+        &[
+            "task",
+            "restore",
+            "-r",
+            "-f",
+            "json",
+            "done/work_done",
+            "-b",
+            "archived",
+        ],
+        Some("worker.7"),
+    );
+    assert_success(&live_restore);
+    let work_after = fs::read_to_string(vault.join("work.md")).unwrap();
+    assert!(
+        work_after.contains(
+            "- [ ] #task Archived recipe ^archived\n  ```sase\n  echo archived\n  ```"
+        ),
+        "{work_after}"
+    );
+}

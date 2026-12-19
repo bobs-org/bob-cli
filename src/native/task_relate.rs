@@ -137,7 +137,18 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
 
     if report.dry_run {
         match prepare(&report, pull_in.as_deref(), true) {
-            Ok(prepared) => report.prepared = Some(prepared),
+            Ok(prepared) => {
+                if let Err(error) = crate::native::task_status_hooks_write::refuse_agent_requests(&prepared.write_plan) {
+                    report.error = Some(ReportError {
+                        stage: "plan".into(),
+                        code: error.reason.as_str().into(),
+                        message: error.message,
+                        details: None,
+                    });
+                } else {
+                    report.prepared = Some(prepared);
+                }
+            }
             Err(error) => report.error = Some(plan_error(error)),
         }
         print_report(&report);
@@ -350,6 +361,8 @@ fn plan_and_apply(
                     stage: "apply".into(),
                     code: if partial_apply {
                         "partial_write"
+                    } else if error.reason == ReasonCode::AgentRequestRefused {
+                        error.reason.as_str()
                     } else {
                         "guarded_write_failed"
                     }

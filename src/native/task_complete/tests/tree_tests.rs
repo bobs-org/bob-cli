@@ -400,3 +400,44 @@ fn explicit_done_descendant_is_not_descended() {
     assert!(updated.contains("- [X] #task Done middle ^done"));
     assert!(updated.contains("- [ ] #task Open child ^child"));
 }
+
+#[test]
+fn embedded_links_inside_fenced_sase_blocks_are_ignored_and_bytes_preserved() {
+    let mut vault = MemoryVault::new();
+    vault.insert(
+        "sase.md",
+        concat!(
+            "- [/] #task Root ^root\n",
+            "  - ![[sase#^real]]\n",
+            "  ```sase\n",
+            "echo ![[sase#^ignored]]\n",
+            "  - ![[sase#^ignored]]\n",
+            "  ```\n",
+            "- [/] #task Real subtask ^real\n",
+            "- [ ] #task Ignored recipe link ^ignored\n",
+        ),
+    );
+    let root = vault.absolute("sase.md");
+    let outcome = complete_task_tree(
+        &vault,
+        &root,
+        "root",
+        DATE,
+        None,
+        RootPolicy::Explicit,
+    )
+    .expect("tree closes");
+    assert_eq!(outcome.closed_subtasks.len(), 1);
+    assert_eq!(outcome.closed_subtasks[0].block_id, "real");
+    let updated = outcome.changed_files.get(&root).expect("sase.md changed");
+    assert!(
+        updated.contains("- [ ] #task Ignored recipe link ^ignored"),
+        "{updated}"
+    );
+    assert!(
+        updated.contains(
+            "  ```sase\necho ![[sase#^ignored]]\n  - ![[sase#^ignored]]\n  ```"
+        ),
+        "{updated}"
+    );
+}

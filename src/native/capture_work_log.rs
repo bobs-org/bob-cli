@@ -4,9 +4,9 @@ use chrono::NaiveDateTime;
 
 use super::capture::{
     dominant_indent_unit, leading_spaces_or_tabs_len, line_spans,
-    list_marker_len, nearest_shallower_list_item_parent,
-    parse_managed_task_log_marker, ManagedTaskLogKind,
+    list_marker_len, parse_managed_task_log_marker, ManagedTaskLogKind,
 };
+use super::markdown::MarkdownIndex;
 
 const WORK_LOG_EMOJI: &str = "🛠️";
 const INDENT_UNIT: &str = "\t";
@@ -53,7 +53,8 @@ pub(crate) fn write_work_log_group(
     let lines = spans.iter().map(|line| line.text).collect::<Vec<_>>();
     let task_text = *lines.get(task_line)?;
     let task_indent = indentation(task_text);
-    let task_end = child_block_end(&lines, task_line);
+    let markdown = MarkdownIndex::parse(contents);
+    let task_end = child_block_end(&lines, &markdown, task_line);
     // One nesting step in this note's own style: two spaces or a tab, and a
     // tab only when the note has no indented line to infer from.
     let unit = dominant_indent_unit(&spans).unwrap_or(INDENT_UNIT);
@@ -67,11 +68,11 @@ pub(crate) fn write_work_log_group(
                 None,
             )
         } else if let Some(marker_index) =
-            find_work_marker(&spans, task_line, task_end)
+            find_work_marker(&spans, &markdown, task_line, task_end)
         {
             let marker_indent = indentation(lines[marker_index]);
             let first_entry =
-                first_direct_child(&spans, marker_index, task_end);
+                first_direct_child(&spans, &markdown, marker_index, task_end);
             let (entry_indent, entry_marker) = first_entry
                 .map(|index| {
                     (indentation(lines[index]), item_marker(lines[index]))
@@ -81,7 +82,8 @@ pub(crate) fn write_work_log_group(
                 });
             (marker_index + 1, entry_indent, entry_marker, None)
         } else {
-            let first_child = first_direct_child(&spans, task_line, task_end);
+            let first_child =
+                first_direct_child(&spans, &markdown, task_line, task_end);
             let (parent_indent, parent_marker) = first_child
                 .map(|index| {
                     (indentation(lines[index]), item_marker(lines[index]))
@@ -89,8 +91,16 @@ pub(crate) fn write_work_log_group(
                 .unwrap_or_else(|| {
                     (format!("{task_indent}{unit}"), "-".to_string())
                 });
+            // Keep an unclosed trailing fence intact by inserting the new
+            // log group immediately before its opening marker.
+            let insert_at = markdown
+                .lines
+                .get(task_end)
+                .and_then(|info| info.fence)
+                .filter(|&fi| markdown.fences[fi].close_line.is_none())
+                .map_or(task_end + 1, |fi| markdown.fences[fi].open_line);
             (
-                task_end + 1,
+                insert_at,
                 format!("{parent_indent}{unit}"),
                 "-".to_string(),
                 Some(format!(
@@ -186,44 +196,104 @@ fn append_descendants(
 
 fn find_work_marker(
     spans: &[super::capture::LineSpan<'_>],
+    markdown: &MarkdownIndex,
     task_line: usize,
     task_end: usize,
 ) -> Option<usize> {
     (task_line + 1..=task_end).find(|&index| {
-        parse_managed_task_log_marker(spans[index].text)
-            == Some(ManagedTaskLogKind::Work)
-            && nearest_shallower_list_item_parent(spans, index)
-                == Some(task_line)
+        markdown
+            .lines
+            .get(index)
+            .is_none_or(|info| info.fence.is_none())
+            && parse_managed_task_log_marker(spans[index].text)
+                == Some(ManagedTaskLogKind::Work)
+            && nearest_shallower_list_item_outside_fences(
+                spans, markdown, index,
+            ) == Some(task_line)
     })
 }
 
 fn first_direct_child(
     spans: &[super::capture::LineSpan<'_>],
+    markdown: &MarkdownIndex,
     parent: usize,
     block_end: usize,
 ) -> Option<usize> {
     (parent + 1..=block_end).find(|&index| {
-        !spans[index].text.trim().is_empty()
+        markdown
+            .lines
+            .get(index)
+            .is_none_or(|info| info.fence.is_none())
+            && !spans[index].text.trim().is_empty()
             && list_marker_len(
                 &spans[index].text
                     [leading_spaces_or_tabs_len(spans[index].text)..],
             )
             .is_some()
-            && nearest_shallower_list_item_parent(spans, index) == Some(parent)
+            && nearest_shallower_list_item_outside_fences(
+                spans, markdown, index,
+            ) == Some(parent)
     })
 }
 
-fn child_block_end(lines: &[&str], parent: usize) -> usize {
+fn nearest_shallower_list_item_outside_fences(
+    lines: &[super::capture::LineSpan<'_>],
+    markdown: &MarkdownIndex,
+    child_index: usize,
+) -> Option<usize> {
+    if child_index == 0 {
+        return None;
+    }
+    let child_indent = leading_spaces_or_tabs_len(lines[child_index].text);
+    for index in (0..child_index).rev() {
+        if markdown
+            .lines
+            .get(index)
+            .is_some_and(|info| info.fence.is_some())
+        {
+            continue;
+        }
+        let text = lines[index].text;
+        if text.trim().is_empty()
+            || leading_spaces_or_tabs_len(text) >= child_indent
+        {
+            continue;
+        }
+        if list_marker_len(&text[leading_spaces_or_tabs_len(text)..]).is_some()
+        {
+            return Some(index);
+        }
+    }
+    None
+}
+
+fn child_block_end(
+    lines: &[&str],
+    markdown: &MarkdownIndex,
+    parent: usize,
+) -> usize {
     let parent_indent = leading_spaces_or_tabs_len(lines[parent]);
     let mut end = parent;
     for index in parent + 1..lines.len() {
+        if markdown
+            .lines
+            .get(index)
+            .is_some_and(|info| info.fence.is_some())
+        {
+            end = index;
+            continue;
+        }
         let line = lines[index];
         if line.trim().is_empty() {
-            let next_child = lines[index + 1..]
-                .iter()
-                .find(|line| !line.trim().is_empty())
-                .is_some_and(|line| {
-                    leading_spaces_or_tabs_len(line) > parent_indent
+            let next_child = (index + 1..lines.len())
+                .find(|&next| !lines[next].trim().is_empty())
+                .is_some_and(|next| {
+                    markdown
+                        .lines
+                        .get(next)
+                        .is_some_and(|info| info.fence.is_some())
+                        || leading_spaces_or_tabs_len(lines[next])
+                            > parent_indent
                 });
             if next_child {
                 end = index;
@@ -521,5 +591,38 @@ mod tests {
         )
         .expect("log write");
         assert!(!result.contents.ends_with('\n'));
+    }
+
+    #[test]
+    fn work_log_ignores_fake_markers_and_skips_fenced_blocks() {
+        let source = concat!(
+            "- [/] #task Deploy ^dep\n",
+            "  ```sase\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-09-01 00:00* — decoy inside recipe\n",
+            "echo unindented body inside indented fence\n",
+            "  ```\n",
+        );
+        let result = write_work_log_group(
+            source,
+            0,
+            &[node("Real update")],
+            "2026-09-28 09:37",
+            None,
+        )
+        .expect("log write");
+        assert_eq!(
+            result.contents,
+            concat!(
+                "- [/] #task Deploy ^dep\n",
+                "  ```sase\n",
+                "  - 🛠️ **WORK LOG**\n",
+                "    - *2026-09-01 00:00* — decoy inside recipe\n",
+                "echo unindented body inside indented fence\n",
+                "  ```\n",
+                "  - 🛠️ **WORK LOG**\n",
+                "    - *2026-09-28 09:37* — Real update\n",
+            )
+        );
     }
 }

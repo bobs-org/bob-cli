@@ -754,7 +754,10 @@ fn execute_new(matches: &ArgMatches) -> i32 {
         agent.as_ref(),
     );
     if let Err(message) = refuse_agent_requests(
-        &[("", markdown.as_str())],
+        &vault,
+        ("", markdown.as_str()),
+        album.as_ref(),
+        &plan.path,
         agent.as_ref(),
         &agent_warnings,
     ) {
@@ -1047,7 +1050,10 @@ fn execute_update(matches: &ArgMatches) -> i32 {
         agent.as_ref(),
     );
     if let Err(message) = refuse_agent_requests(
-        &[(original.as_str(), markdown.as_str())],
+        &vault,
+        (original.as_str(), markdown.as_str()),
+        album.as_ref(),
+        &plan.path,
         agent.as_ref(),
         &agent_warnings,
     ) {
@@ -4165,13 +4171,34 @@ pub(super) enum OutputFormat {
 }
 
 /// Agents cannot request agents: refuse a record write that adds an
-/// `#agent` family tag while this command's signer names an agent.
+/// `#agent` family tag or alters a task-owned `sase` block while this
+/// command's signer names an agent.
 fn refuse_agent_requests(
-    writes: &[(&str, &str)],
+    vault: &Path,
+    record_write: (&str, &str),
+    album: Option<&PlannedAlbumWrite>,
+    record_path: &Path,
     agent: Option<&AgentSignature>,
     warnings: &[AgentWarning],
 ) -> Result<(), String> {
-    crate::native::agent_tags::refuse_added_when(writes.iter().copied(), || {
-        crate::native::agent_signature::agent_present(agent, warnings)
-    })
+    let staged_album =
+        staged_album_files(vault, album, |path| path == record_path);
+    let settings = crate::native::task_status_hooks::read_tasks_settings(vault);
+    crate::native::agent_tags::refuse_added_when_with_settings(
+        std::iter::once(record_write).chain(
+            staged_album
+                .iter()
+                .filter(|staged| {
+                    crate::native::agent_tags::is_markdown_path(&staged.target)
+                })
+                .map(|staged| {
+                    (
+                        staged.original_target.as_str(),
+                        staged.updated_target.as_str(),
+                    )
+                }),
+        ),
+        &settings,
+        || crate::native::agent_signature::agent_present(agent, warnings),
+    )
 }

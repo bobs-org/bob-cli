@@ -532,3 +532,39 @@ fn a_childless_task_work_log_follows_the_note_indent_unit() {
         assert_eq!(vault.read(note), before, "{locator} replay bytes");
     }
 }
+
+#[test]
+fn bind_preserves_task_sase_blocks_when_consuming_agent_tag_and_minting_id() {
+    let vault = Fixture::new();
+    let note = concat!(
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n\n",
+        "- [ ] #task Deploy release #agent\n",
+        "  ```sase\n",
+        "  - 🛠️ **WORK LOG**\n",
+        "    - *2026-12-01 00:00* — decoy inside fence\n",
+        "echo unindented body\n",
+        "  ```\n",
+    );
+    vault.write("work.md", note);
+    let request = super::requests::scan_requests(&vault.root(), "agents")
+        .expect("scan request")
+        .requests
+        .into_iter()
+        .next()
+        .expect("one request");
+    let plan = vault.bind(&input(&request.locator, "bob-cli-k3", "r1"));
+    assert!(plan.report.changed);
+    let updated = vault.read("work.md");
+    assert!(
+        updated.contains(concat!(
+            "  ```sase\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-12-01 00:00* — decoy inside fence\n",
+            "echo unindented body\n",
+            "  ```\n",
+            "  - 🛠️ **WORK LOG**\n",
+            "    - *2026-12-14 18:33* — 🤖 bob-cli-k3 picked up on athena\n",
+        )),
+        "{updated}"
+    );
+}

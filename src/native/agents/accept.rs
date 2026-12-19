@@ -245,6 +245,30 @@ fn settle_bound_task(
             "accept invariant failed: the bound task did not close".to_owned(),
         ));
     }
+    if !outcome.changed_files.is_empty() {
+        let mut befores = Vec::with_capacity(outcome.changed_files.len());
+        for path in outcome.changed_files.keys() {
+            let before = close_vault
+                .read_latest(path)
+                .map_err(|error| AgentsError::io("io_error", error))?
+                .unwrap_or_default();
+            befores.push(before);
+        }
+        let pairs = befores
+            .iter()
+            .zip(outcome.changed_files.values())
+            .map(|(before, after)| (before.as_str(), after.as_str()));
+        if let Err(message) =
+            crate::native::agent_tags::check_sase_block_preservation(
+                pairs, &settings,
+            )
+        {
+            return Err(AgentsError::refused(
+                crate::native::agent_tags::AGENT_REQUEST_REFUSED,
+                message,
+            ));
+        }
+    }
     let mut changed = false;
     for (path, text) in &outcome.changed_files {
         atomic_write(path, text).map_err(|error| {
