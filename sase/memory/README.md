@@ -116,8 +116,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 
 - Kind: memory web descriptor
 - Description: No description set.
-- Lines: 53
-- Approx. tokens: 932
+- Lines: 54
+- Approx. tokens: 938
 
 ### `sase/memory/task_types.md`
 
@@ -160,8 +160,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
   types and tiers, the status lifecycle agents must never hand-edit, task-bead triage,
   phase-bead description prefixes, and non-cascading close, resolution, and note
   semantics.
-- Lines: 152
-- Approx. tokens: 2073
+- Lines: 157
+- Approx. tokens: 2136
 
 ### `sase/memory/sase_sizes.md`
 
@@ -169,8 +169,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Parent: `sase/memory/sase_beads.md`
 - Description: SASE size scale guidance for epic phases, task beads, and tale plans,
   including plan-first behavior, task defaults, and model routing.
-- Lines: 40
-- Approx. tokens: 473
+- Lines: 49
+- Approx. tokens: 642
 
 ## Statistics
 
@@ -178,8 +178,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Core notes: 2
 - Reference notes: 5
 - Web descriptor notes: 3
-- Total lines: 1164
-- Total approx. tokens: 17877
+- Total lines: 1179
+- Total approx. tokens: 18115
 
 ## Commands
 
