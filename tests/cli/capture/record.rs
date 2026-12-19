@@ -2631,7 +2631,10 @@ fn album_capture_reports_conditional_rule_metadata_and_requires_target() {
         .output()
         .expect("dry-run incomplete capture");
     assert_eq!(dry.status.code(), Some(2), "{}", format_output(&dry));
-    assert_eq!(json_output(&dry)["error"]["code"], "record_missing_field");
+    assert_eq!(
+        json_output(&dry)["missing"],
+        serde_json::json!(["category", "location"])
+    );
     assert!(!vault.join("eat/ramen_nagi.md").exists());
 }
 
