@@ -126,7 +126,7 @@ pub(crate) fn attach_flag_tasks(vault: &Path, rows: &mut [BankRow]) {
         resolved_tasks.insert((target.clone(), id.clone()), task);
     }
     for row in rows.iter_mut() {
-        let bare = row.flagged;
+        let bare = row.bare_flagged;
         let mut tasks = Vec::new();
         for link in &row.links {
             if let Some(flag) = parse_flag_link(link)
@@ -228,5 +228,52 @@ mod tests {
             false,
             &[flag_task("done"), flag_task("open")]
         ));
+    }
+
+    #[test]
+    fn attach_flag_tasks_is_idempotent() {
+        let vault = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let p = vault.path().join(rel);
+            if let Some(parent) = p.parent() {
+                std::fs::create_dir_all(parent).unwrap();
+            }
+            std::fs::write(p, text).unwrap();
+        };
+        write("bank.md", "---\nparent: \"[[cash]]\"\n---\n");
+        write(
+            "kelly.md",
+            "---\n---\n- [ ] #task Open inquiry ^flag-aaaaaaaa\n- [x] #task Done inquiry ^flag-bbbbbbbb\n- [-] #task Cancelled inquiry ^flag-cccccccc\n",
+        );
+        write(
+            "done/kelly_done.md",
+            "---\n---\n- [x] #task Archived done ^flag-dddddddd\n",
+        );
+        write(
+            "bank/2026-11.md",
+            "# 🏦 November 2026\n\n## Thu Nov 12\n\
+            - [ ] $4.00 Open [[kelly#^flag-aaaaaaaa|⚑]] ^bank-11111111\n\
+            - [x] $5.00 Done [[kelly#^flag-bbbbbbbb|⚑]] ^bank-22222222\n\
+            - [ ] $6.00 Cancelled [[kelly#^flag-cccccccc|⚑]] ^bank-33333333\n\
+            - [ ] $7.00 Missing [[kelly#^flag-missing|⚑]] ^bank-44444444\n\
+            - [ ] $8.00 Archived [[done/kelly_done#^flag-dddddddd|⚑]] ^bank-55555555\n\
+            - [ ] $9.00 Bare ⚑ ^bank-66666666\n",
+        );
+
+        let scan = super::super::scan::scan_bank(vault.path());
+        let mut rows = super::super::model::collect_rows(&scan, None, None);
+        attach_flag_tasks(vault.path(), &mut rows);
+        let first_pass = rows.clone();
+        attach_flag_tasks(vault.path(), &mut rows);
+        assert_eq!(rows, first_pass);
+
+        let by_payee =
+            |name: &str| rows.iter().find(|r| r.payee == name).unwrap();
+        assert!(by_payee("Open").flagged);
+        assert!(!by_payee("Done").flagged);
+        assert!(!by_payee("Cancelled").flagged);
+        assert!(by_payee("Missing").flagged);
+        assert!(!by_payee("Archived").flagged);
+        assert!(by_payee("Bare").flagged);
     }
 }

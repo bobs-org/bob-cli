@@ -2585,3 +2585,252 @@ fn delete_unlink_failure_reports_and_retry_finishes_cleanup() {
         assert!(qfx.exists(), "locked download is kept");
     }
 }
+
+#[test]
+fn flagged_task_surfaces_as_new_in_freshness_list() {
+    let vault = syncable(HUB);
+    write_blocked_tasks_settings(&vault.path);
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $4.79 Amazon Reta ^bank-a1b2c3d4\n",
+    );
+    commit_all(&vault.path, "bank row");
+
+    let flagged = run(&vault, &["flag", "a1b2c3d4", "-f", "json"]);
+    assert_success(&flagged);
+    let flag_payload = json(&flagged);
+    let task_id = flag_payload["task"]["id"].as_str().expect("task id");
+    let task_title =
+        flag_payload["task"]["title"].as_str().expect("task title");
+
+    let fresh_out = bob_command()
+        .args(["freshness", "list", "-f", "json"])
+        .env("BOB_DIR", &vault.path)
+        .env("BOB_NOW", "2026-11-12")
+        .output()
+        .expect("run bob freshness list -f json");
+    assert_success(&fresh_out);
+    let fresh_json = json(&fresh_out);
+    let queue = fresh_json["queue"].as_array().expect("queue");
+    let entry = queue
+        .iter()
+        .find(|item| item["block_id"].as_str() == Some(task_id))
+        .unwrap_or_else(|| {
+            panic!("flag task {task_id} missing from {queue:?}")
+        });
+    assert_eq!(entry["tier"], "new");
+    assert_eq!(entry["path"], "cash.md");
+    assert!(
+        entry["text"]
+            .as_str()
+            .is_some_and(|t| t.contains(task_title)),
+        "{entry:?}"
+    );
+}
+
+#[test]
+fn typed_idless_flagged_row_keeps_flag_link_through_import_match() {
+    let vault = syncable(HUB);
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\ntype: \"[[bank_month]]\"\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $13.71 IO STORE\n",
+    );
+    commit_all(&vault.path, "typed bank row");
+
+    let flagged = run(&vault, &["flag", "bank/2026-11.md:9", "-f", "json"]);
+    assert_success(&flagged);
+    let task_id = json(&flagged)["task"]["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned();
+    let expected_link = format!("[[cash#^{task_id}|⚑]]");
+    let after_flag = month_note(&vault);
+    assert!(after_flag.contains(&expected_link), "{after_flag}");
+    assert!(!after_flag.contains("^bank-"), "{after_flag}");
+
+    let qfx = write_qfx(
+        &vault,
+        "match.qfx",
+        &one_transaction_qfx("fit-typed-match", "IO STORE"),
+    );
+    let imported = run(
+        &vault,
+        &["import", "-a", "checking", "-f", "json", path_str(&qfx)],
+    );
+    assert_success(&imported);
+    let import_json = json(&imported);
+    assert_eq!(import_json["files"][0]["matched"], 1, "{import_json}");
+    assert_eq!(import_json["files"][0]["new"], 0, "{import_json}");
+
+    let after_import = month_note(&vault);
+    assert!(after_import.contains(&expected_link), "{after_import}");
+    assert!(after_import.contains("^bank-"), "{after_import}");
+}
+
+#[test]
+fn flag_route_refuses_notebook_prose_and_albums_with_exit_2() {
+    let vault = syncable(HUB);
+    write_file(
+        &vault.path.join("nb.md"),
+        "---\nparent: \"[[cash]]\"\ntype: \"[[notebook]]\"\n---\n",
+    );
+    write_file(
+        &vault.path.join("art.md"),
+        "---\ntype: \"[[prose]]\"\n---\n",
+    );
+    write_file(
+        &vault.path.join("subs.md"),
+        "---\nparent: \"[[cash]]\"\ntype: \"[[album]]\"\n---\n",
+    );
+    write_file(
+        &vault.path.join("root_album.md"),
+        "---\nparent: \"[[root]]\"\ntype: \"[[album]]\"\narea: \"[[cash]]\"\n---\n",
+    );
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $4.79 Amazon Reta ^bank-a1b2c3d4\n",
+    );
+    commit_all(&vault.path, "notes and bank row");
+
+    for (route, expected_code) in [
+        ("nb", "notebook_holds_no_tasks"),
+        ("art", "prose_holds_no_tasks"),
+        ("subs", "album_holds_no_tasks"),
+        ("root_album", "album_holds_no_tasks"),
+    ] {
+        let out = run(&vault, &["flag", "a1b2c3d4", "-r", route, "-f", "json"]);
+        assert_eq!(out.status.code(), Some(2), "{}", format_output(&out));
+        let payload = json(&out);
+        assert_eq!(payload["ok"], false, "{payload}");
+        assert_eq!(payload["error"]["code"], expected_code, "{payload}");
+    }
+}
+
+#[test]
+fn flag_dry_run_emits_unified_diffs_and_writes_zero_bytes() {
+    let vault = syncable(HUB);
+    let bank_before = "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $4.79 Amazon Reta ^bank-a1b2c3d4\n";
+    let cash_before = fs::read_to_string(vault.path.join("cash.md")).unwrap();
+    write_file(&vault.path.join("bank/2026-11.md"), bank_before);
+    commit_all(&vault.path, "dry run fixture");
+
+    let human = run(&vault, &["flag", "a1b2c3d4", "-d"]);
+    assert_success(&human);
+    let human_out = stdout(&human);
+    assert!(human_out.contains("--- a/bank/2026-11.md"), "{human_out}");
+    assert!(human_out.contains("+++ b/bank/2026-11.md"), "{human_out}");
+    assert!(human_out.contains("--- a/cash.md"), "{human_out}");
+    assert!(human_out.contains("+++ b/cash.md"), "{human_out}");
+    assert!(human_out.contains("@@ "), "{human_out}");
+
+    let json_out = run(&vault, &["flag", "a1b2c3d4", "-d", "-f", "json"]);
+    assert_success(&json_out);
+    let payload = json(&json_out);
+    assert_eq!(payload["dry_run"], true);
+    let changes = payload["changes"].as_array().expect("changes");
+    assert_eq!(changes.len(), 2);
+    assert!(changes
+        .iter()
+        .all(|c| c["diff"].as_str().is_some_and(|d| d.contains("@@ "))));
+
+    assert_eq!(month_note(&vault), bank_before);
+    assert_eq!(
+        fs::read_to_string(vault.path.join("cash.md")).unwrap(),
+        cash_before
+    );
+}
+
+#[test]
+fn task_archive_rewrites_flag_link_and_clears_active_flagged() {
+    let vault = syncable(HUB);
+    write_blocked_tasks_settings(&vault.path);
+    write_file(
+        &vault.path.join("kelly.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[area]]\"\n---\n\n# Kelly\n\n\
+        - [x] #task Done inquiry [completion:: 2026-11-01] ^flag-deadbeef\n\
+        - [-] #task Cancelled inquiry [cancelled:: 2026-11-01] ^flag-feedbeef\n",
+    );
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n\
+        - [x] $4.79 Store [[kelly#^flag-deadbeef|⚑]] ^bank-11111111\n\
+        - [x] $8.00 Cafe [[kelly#^flag-feedbeef|⚑]] ^bank-22222222\n",
+    );
+    commit_all(&vault.path, "kelly closed flag tasks");
+
+    let archive = bob_command()
+        .args(["task", "archive", "--threshold=1", "-f", "json"])
+        .env("BOB_DIR", &vault.path)
+        .env("BOB_NOW", "2026-11-12")
+        .env(
+            "BOB_VAULT_SYNC_LOCK_FILE",
+            vault_sync_lock_file(&vault._temp),
+        )
+        .env(
+            "BOB_VAULT_SYNC_STATE_FILE",
+            vault_sync_state_file(&vault._temp),
+        )
+        .env("XDG_CACHE_HOME", vault._temp.path().join("cache"))
+        .output()
+        .expect("run bob task archive");
+    assert_success(&archive);
+
+    let bank_after = month_note(&vault);
+    assert!(
+        bank_after.contains("[[done/kelly_done#^flag-deadbeef|⚑]]"),
+        "{bank_after}"
+    );
+    assert!(
+        bank_after.contains("[[done/kelly_done#^flag-feedbeef|⚑]]"),
+        "{bank_after}"
+    );
+    assert!(!bank_after.contains("[[kelly#^flag-"), "{bank_after}");
+
+    let report = run(&vault, &["report", "-m", "2026-11", "-f", "json"]);
+    assert_success(&report);
+    let report_json = json(&report);
+    assert_eq!(report_json["flagged"], 0, "{report_json}");
+    let day = report_json["days"]
+        .as_array()
+        .expect("days")
+        .iter()
+        .find(|d| d["date"] == "2026-11-12")
+        .expect("2026-11-12 day");
+    let rows = day["rows"].as_array().expect("rows");
+    assert_eq!(rows[0]["flagged"], false);
+    assert_eq!(rows[0]["flag_tasks"][0]["path"], "done/kelly_done.md");
+    assert_eq!(rows[0]["flag_tasks"][0]["status"], "done");
+    assert_eq!(rows[1]["flagged"], false);
+    assert_eq!(rows[1]["flag_tasks"][0]["path"], "done/kelly_done.md");
+    assert_eq!(rows[1]["flag_tasks"][0]["status"], "cancelled");
+}
+
+#[test]
+fn bank_list_flagged_omits_tick_footer_when_waiting_is_zero() {
+    let vault = syncable(HUB);
+    write_file(
+        &vault.path.join("cash.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[area]]\"\n---\n\n# Cash\n\n- [ ] #task Open inquiry ^flag-a1b2c3d4\n",
+    );
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [x] $4.79 Store [[cash#^flag-a1b2c3d4|⚑]] ^bank-11111111\n",
+    );
+    commit_all(&vault.path, "acked flagged row");
+
+    let list_zero = run(&vault, &["list", "-F"]);
+    assert_success(&list_zero);
+    let text_zero = stdout(&list_zero);
+    assert!(text_zero.contains("1 flagged"), "{text_zero}");
+    assert!(text_zero.contains("Store"), "{text_zero}");
+    assert!(!text_zero.contains("Tick them in"), "{text_zero}");
+
+    write_file(
+        &vault.path.join("bank/2026-11.md"),
+        "---\nmonth: 2026-11\n---\n\n# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $4.79 Store [[cash#^flag-a1b2c3d4|⚑]] ^bank-11111111\n",
+    );
+    let list_waiting = run(&vault, &["list", "-F"]);
+    assert_success(&list_waiting);
+    let text_waiting = stdout(&list_waiting);
+    assert!(text_waiting.contains("Tick them in"), "{text_waiting}");
+}

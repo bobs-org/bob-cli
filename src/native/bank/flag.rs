@@ -640,6 +640,13 @@ fn resolve_home(
     }
     let resolved =
         parent_notes::resolve_parent(vault, &normalized).map_err(|error| {
+            if let parent_notes::ParentError::NotParent { ref label } = error
+                && let Ok(contents) = fs::read_to_string(vault.join(label))
+                && let Some(specific) =
+                    non_task_home_frontmatter_error(label, &contents)
+            {
+                return specific;
+            }
             FlagError::new(parent_error_code(&error), error.message())
         })?;
     if resolved.route.eq_ignore_ascii_case("bank")
@@ -659,27 +666,36 @@ fn resolve_home(
         };
         FlagError::new(code, format!("read {path}: {error}"))
     })?;
-    if let Some(frontmatter) = projects::parse_frontmatter(&contents) {
-        if projects::frontmatter_is_prose(&frontmatter) {
-            return Err(FlagError::new(
-                "prose_holds_no_tasks",
-                format!("{path} is a prose note and cannot hold tasks"),
-            ));
-        }
-        if projects::frontmatter_is_notebook(&frontmatter) {
-            return Err(FlagError::new(
-                "notebook_holds_no_tasks",
-                format!("{path} is a notebook and cannot hold tasks"),
-            ));
-        }
-        if projects::frontmatter_is_album(&frontmatter) {
-            return Err(FlagError::new(
-                "album_holds_no_tasks",
-                format!("{path} is an album and cannot hold tasks"),
-            ));
-        }
+    if let Some(specific) = non_task_home_frontmatter_error(&path, &contents) {
+        return Err(specific);
     }
     Ok((path, resolved.route))
+}
+
+fn non_task_home_frontmatter_error(
+    path: &str,
+    contents: &str,
+) -> Option<FlagError> {
+    let frontmatter = projects::parse_frontmatter(contents)?;
+    if projects::frontmatter_is_prose(&frontmatter) {
+        return Some(FlagError::new(
+            "prose_holds_no_tasks",
+            format!("{path} is a prose note and cannot hold tasks"),
+        ));
+    }
+    if projects::frontmatter_is_notebook(&frontmatter) {
+        return Some(FlagError::new(
+            "notebook_holds_no_tasks",
+            format!("{path} is a notebook and cannot hold tasks"),
+        ));
+    }
+    if projects::frontmatter_is_album(&frontmatter) {
+        return Some(FlagError::new(
+            "album_holds_no_tasks",
+            format!("{path} is an album and cannot hold tasks"),
+        ));
+    }
+    None
 }
 
 fn parent_error_code(error: &parent_notes::ParentError) -> &'static str {
@@ -963,6 +979,14 @@ fn append_to_task(
         current_task.block_end,
     );
     let block = &updated[start..end];
+    let context = block
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.contains("**Flagged rows**"))
+        .find_map(|line| {
+            line.strip_prefix("  - ")
+                .and_then(|value| sanitize_prose(value).ok())
+        });
     let drawer_offset = block.find("  - **Flagged rows**");
     let row_additions = rows
         .iter()
@@ -1044,20 +1068,6 @@ fn append_to_task(
             .then(a.row.line.cmp(&b.row.line))
     });
     if !prior.is_empty() {
-        let (block_start, block_end) = task_byte_span(
-            &inserted,
-            current_task.line_index,
-            current_task.block_end,
-        );
-        let block = &inserted[block_start..block_end.min(inserted.len())];
-        let context = block
-            .lines()
-            .skip(1)
-            .take_while(|line| !line.contains("**Flagged rows**"))
-            .find_map(|line| {
-                line.strip_prefix("  - ")
-                    .and_then(|value| sanitize_prose(value).ok())
-            });
         let generated_before = generated_title(&prior, context.as_deref());
         if current_task.description == generated_before {
             prior.extend(rows.iter().cloned());
@@ -1069,20 +1079,30 @@ fn append_to_task(
                     .then(a.row.line.cmp(&b.row.line))
             });
             title = generated_title(&prior, context.as_deref().or(note));
-            let root_end = inserted[block_start..]
+            let raw_root_end = inserted[start..]
                 .find('\n')
-                .map(|offset| block_start + offset)
+                .map(|offset| start + offset)
                 .unwrap_or(inserted.len());
-            let root = inserted[block_start..root_end].to_owned();
+            let root = inserted[start..raw_root_end]
+                .trim_end_matches('\r')
+                .to_owned();
+            let replace_end = start + root.len();
             let marker = root.find("#task ").ok_or_else(|| {
                 FlagError::new(
                     "roundtrip_failed",
                     "target task line lost #task marker",
                 )
             })? + "#task ".len();
-            let suffix = root[marker..]
-                .find(" [created_at::")
-                .map(|offset| marker + offset)
+            let suffix = task_fields::all_inline_fields(&root)
+                .into_iter()
+                .filter(|field| field.start >= marker)
+                .map(|field| {
+                    marker
+                        + root[marker..field.start]
+                            .trim_end_matches([' ', '\t'])
+                            .len()
+                })
+                .min()
                 .unwrap_or_else(|| {
                     root[marker..]
                         .find(" ^")
@@ -1091,7 +1111,7 @@ fn append_to_task(
                 });
             let mut changed_root = root;
             changed_root.replace_range(marker..suffix, &title);
-            inserted.replace_range(block_start..root_end, &changed_root);
+            inserted.replace_range(start..replace_end, &changed_root);
         }
     }
     validate_task_roundtrip(&inserted, task_id, settings, rows)?;
@@ -1745,5 +1765,192 @@ mod tests {
             FlagError::new("route_missing", "missing route").exit_code(),
             2
         );
+    }
+
+    #[test]
+    fn append_with_note_and_multibyte_utf8_updates_generated_title_without_panic(
+    ) {
+        let vault = vault();
+        write(
+            vault.path(),
+            "cash.md",
+            "---\ntype: [[area]]\n---\n## Tasks\n- [ ] #task Amazon Reta · Nov 12 · $1.00 [created_at:: 2026-11-12T09:00] [created::2026-11-12] ^flag-aabbccdd\n  - **Flagged rows**\n    - [[bank/2026-11#^bank-11111111|Thu Nov 12 · $1.00 · Amazon Reta]] — posted · charge\n",
+        );
+        write(
+            vault.path(),
+            "bank/2026-11.md",
+            "# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $1.00 Amazon Reta [[cash#^flag-aabbccdd|⚑]] — posted · charge ^bank-11111111\n- [ ] $2.00 Amazon Reta — second · charge ^bank-22222222\n",
+        );
+        let scan = scan::scan_bank(vault.path());
+        let mut opts = options(&["22222222"]);
+        opts.append = Some("cash#^flag-aabbccdd".to_owned());
+        opts.note = Some("double billed".to_owned());
+        let planned = plan(vault.path(), &scan, &opts, None)
+            .expect("append with note and utf8");
+        let task = planned
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(task.after.contains(
+            "#task Amazon Reta + Amazon Reta · Nov 12–Nov 12 · 2 bank rows · $3.00 out · double billed [created_at:: 2026-11-12T09:00] [created::2026-11-12] ^flag-aabbccdd"
+        ));
+        let note_pos =
+            task.after.find("  - double billed\n").expect("Zone-4 note");
+        let drawer_pos = task
+            .after
+            .find("  - **Flagged rows**\n")
+            .expect("Zone-5 drawer");
+        assert!(note_pos < drawer_pos, "Zone-4 note sits above drawer");
+
+        // Task whose first inline field is [created::...] (without [created_at::]) preserves it cleanly.
+        write(
+            vault.path(),
+            "cash.md",
+            "---\ntype: [[area]]\n---\n## Tasks\n- [ ] #task Amazon Reta · Nov 12 · $1.00 [created::2026-11-12] ^flag-aabbccdd\n  - **Flagged rows**\n    - [[bank/2026-11#^bank-11111111|Thu Nov 12 · $1.00 · Amazon Reta]] — posted · charge\n",
+        );
+        let scan = scan::scan_bank(vault.path());
+        let planned = plan(vault.path(), &scan, &opts, None)
+            .expect("append with [created::] only");
+        let task = planned
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(task.after.contains(
+            "#task Amazon Reta + Amazon Reta · Nov 12–Nov 12 · 2 bank rows · $3.00 out · double billed [created::2026-11-12] ^flag-aabbccdd"
+        ));
+    }
+
+    #[test]
+    fn append_on_hand_edited_title_leaves_title_untouched() {
+        let vault = vault();
+        write(
+            vault.path(),
+            "cash.md",
+            "---\ntype: [[area]]\n---\n## Tasks\n- [ ] #task Investigate vendor dispute [created_at:: 2026-11-12T09:00] [created::2026-11-12] ^flag-aabbccdd\n  - **Flagged rows**\n    - [[bank/2026-11#^bank-11111111|Thu Nov 12 · $1.00 · Store]]\n",
+        );
+        write(
+            vault.path(),
+            "bank/2026-11.md",
+            "# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $1.00 Store [[cash#^flag-aabbccdd|⚑]] ^bank-11111111\n- [ ] $2.00 Store ^bank-22222222\n",
+        );
+        let scan = scan::scan_bank(vault.path());
+        let mut opts = options(&["22222222"]);
+        opts.append = Some("cash#^flag-aabbccdd".to_owned());
+        opts.note = Some("follow up".to_owned());
+        let planned = plan(vault.path(), &scan, &opts, None).expect("append");
+        let task = planned
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(task.after.contains(
+            "- [ ] #task Investigate vendor dispute [created_at:: 2026-11-12T09:00] [created::2026-11-12] ^flag-aabbccdd"
+        ));
+        assert!(task.after.contains("  - follow up\n  - **Flagged rows**"));
+    }
+
+    #[test]
+    fn append_preserves_sticky_next_and_in_progress_lanes_and_freshness() {
+        let vault = vault();
+        write(
+            vault.path(),
+            "cash.md",
+            "---\ntype: [[area]]\n---\n## Tasks\n- [*] #task Next inquiry [fresh:: 2026-11-01] [keeps:: 2] ^flag-1111aaaa\n  - **Flagged rows**\n    - [[bank/2026-11#^bank-11111111|Thu Nov 12 · $1.00 · Store]]\n- [/] #task In progress inquiry [fresh:: 2026-11-01] [keeps:: 3] ^flag-2222bbbb\n  - **Flagged rows**\n    - [[bank/2026-11#^bank-22222222|Thu Nov 12 · $2.00 · Cafe]]\n",
+        );
+        write(
+            vault.path(),
+            "bank/2026-11.md",
+            "# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $1.00 Store [[cash#^flag-1111aaaa|⚑]] ^bank-11111111\n- [ ] $2.00 Cafe [[cash#^flag-2222bbbb|⚑]] ^bank-22222222\n- [ ] $3.00 Bakery ^bank-33333333\n- [ ] $4.00 Diner ^bank-44444444\n",
+        );
+        let scan = scan::scan_bank(vault.path());
+
+        let mut next_opts = options(&["33333333"]);
+        next_opts.append = Some("cash#^flag-1111aaaa".to_owned());
+        let next_plan = plan(vault.path(), &scan, &next_opts, None).unwrap();
+        let next_task = next_plan
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(next_task.after.contains(
+            "- [*] #task Next inquiry [fresh:: 2026-11-01] [keeps:: 2] ^flag-1111aaaa"
+        ));
+
+        let mut wip_opts = options(&["44444444"]);
+        wip_opts.append = Some("cash#^flag-2222bbbb".to_owned());
+        let wip_plan = plan(vault.path(), &scan, &wip_opts, None).unwrap();
+        let wip_task = wip_plan
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(wip_task.after.contains(
+            "- [/] #task In progress inquiry [fresh:: 2026-11-01] [keeps:: 3] ^flag-2222bbbb"
+        ));
+    }
+
+    #[test]
+    fn bare_flag_and_bang_bang_upgrade_in_place_preserving_tokens() {
+        let vault = vault();
+        write(
+            vault.path(),
+            "bank/2026-11.md",
+            "# 🏦 November 2026\n\n## Thu Nov 12\n- [ ] $4.79 Store [cat:: dining] [[other#^x1|ref]] ⚑ — memo ^bank-11111111\n- [ ] $8.00 Cafe !! [acct:: card] — split ^bank-22222222\n",
+        );
+        let scan = scan::scan_bank(vault.path());
+        let planned = plan(
+            vault.path(),
+            &scan,
+            &options(&["11111111", "22222222"]),
+            None,
+        )
+        .expect("upgrade bare flags");
+        let bank = planned
+            .files
+            .iter()
+            .find(|file| file.path == "bank/2026-11.md")
+            .unwrap();
+        let id = &planned.task_id;
+        assert!(bank.after.contains(&format!(
+            "- [ ] $4.79 Store [cat:: dining] [[other#^x1|ref]] [[cash#^{id}|⚑]] — memo ^bank-11111111"
+        )));
+        assert!(bank.after.contains(&format!(
+            "- [ ] $8.00 Cafe [[cash#^{id}|⚑]] [acct:: card] — split ^bank-22222222"
+        )));
+        assert!(!bank.after.contains("!!"));
+        assert!(!bank.after.contains(" ⚑ "));
+    }
+
+    #[test]
+    fn resolve_home_refuses_notebook_prose_album_and_root_album() {
+        let vault = vault();
+        write(
+            vault.path(),
+            "nb.md",
+            "---\nparent: \"[[cash]]\"\ntype: \"[[notebook]]\"\n---\n",
+        );
+        write(vault.path(), "art.md", "---\ntype: \"[[prose]]\"\n---\n");
+        write(
+            vault.path(),
+            "subs.md",
+            "---\nparent: \"[[cash]]\"\ntype: \"[[album]]\"\n---\n",
+        );
+        write(
+            vault.path(),
+            "root_album.md",
+            "---\nparent: \"[[root]]\"\ntype: \"[[album]]\"\narea: \"[[cash]]\"\n---\n",
+        );
+        for (route, expected_code) in [
+            ("nb", "notebook_holds_no_tasks"),
+            ("art", "prose_holds_no_tasks"),
+            ("subs", "album_holds_no_tasks"),
+            ("root_album", "album_holds_no_tasks"),
+        ] {
+            let err = resolve_home(vault.path(), route).unwrap_err();
+            assert_eq!(err.code, expected_code, "route {route}");
+            assert_eq!(err.exit_code(), 2, "route {route}");
+        }
     }
 }

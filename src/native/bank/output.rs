@@ -155,7 +155,9 @@ pub(crate) fn print_list(report: &super::list::ListReport, today: NaiveDate) {
         }
         println!();
     }
-    if let Some(first) = report.days.first() {
+    if report.waiting > 0
+        && let Some(first) = report.days.first()
+    {
         let oldest = report
             .days
             .iter()
