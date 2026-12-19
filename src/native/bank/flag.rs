@@ -810,7 +810,7 @@ fn row_display(row: &BankRow) -> String {
         .take(36)
         .collect::<String>();
     format!(
-        "{} {} · {} · {} · {}",
+        "{} {} {} · {} · {}",
         grammar::weekday_abbr(row.date),
         grammar::month_abbr(row.date.month()),
         row.date.day(),
@@ -1563,7 +1563,12 @@ mod tests {
             .iter()
             .find(|file| file.path == "bank/2026-11.md")
             .unwrap();
-        assert!(bank.after.contains("[[bank/2026-11#Thu Nov 12|Thu Nov 12 · +$12.50 · Interest income]] — awaiting import"));
+        let task = plan
+            .files
+            .iter()
+            .find(|file| file.path == "cash.md")
+            .unwrap();
+        assert!(task.after.contains("[[bank/2026-11#Thu Nov 12|Thu Nov 12 · +$12.50 · Interest income]] — awaiting import"));
         assert!(!bank.after.contains("^bank-"));
     }
 

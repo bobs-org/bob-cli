@@ -3258,6 +3258,7 @@ mod tests {
             NativeCommand::BankCheck,
             NativeCommand::BankConfig,
             NativeCommand::BankEnsure,
+            NativeCommand::BankFlag,
             NativeCommand::BankImport,
             NativeCommand::BankList,
             NativeCommand::BankReport,

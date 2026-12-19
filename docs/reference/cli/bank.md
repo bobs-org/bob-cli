@@ -20,6 +20,7 @@ Commands:
   check          Check bank notes against the contract
   config         Show or update the bank configuration
   ensure         Ensure the month note and day heading exist
+  flag           Flag bank rows for follow-up
   import         Import posted bank transactions
   list           List waiting bank rows (default)
   report         Report bank totals for a day, week, month, quarter, year, or all time
@@ -189,6 +190,60 @@ Examples:
 See docs/bank.md for the bank contract.
 ```
 
+## bob bank flag
+
+Flag bank rows for follow-up
+
+```text title="bob bank flag --help"
+Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.
+
+Usage: bob bank flag [OPTIONS] [ID|PATH:LINE]...
+
+Arguments:
+  [ID|PATH:LINE]...
+          Bank row IDs or bank/YYYY-MM.md:LINE selectors for typed rows
+
+Options:
+  -a, --append <TASK>
+          Append rows to an open task: HOME#^TASK-ID
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -d, --dry-run
+          Preview diffs without writing
+
+  -f, --format <FORMAT>
+          Output format: human or json
+
+          [default: human]
+          [possible values: human, json]
+
+  -h, --help
+          Show help
+
+  -i, --input <FILE>
+          Versioned JSON request; - reads stdin
+
+  -n, --note <NOTE>
+          Add one line of context to the task
+
+  -r, --route <HOME>
+          Task home; defaults to bank.md parent
+
+  -t, --title <TITLE>
+          Explicit single-line task title
+
+Examples:
+  bob bank flag 8f3a2c1d
+  bob bank flag bank/2026-11.md:24 -r kelly
+  bob bank flag 8f3a2c1d 0ca11fee -n "Ask merchant about both charges" -d
+  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4
+  cat request.json | bob bank flag -i - -f json
+
+See docs/bank.md for bank-row selectors and docs/tasks.md for task homes.
+```
+
 ## bob bank import
 
 Import posted bank transactions
@@ -242,7 +297,7 @@ See docs/bank.md for import matching and recovery behavior.
 List waiting bank rows (default)
 
 ```text title="bob bank list --help"
-The waiting queue across every month, grouped by day, oldest first. Bare `bob bank` runs this command. `-a` shows all rows; `-m` limits the output to one month. This command is read-only. With no bank.md and no bank/ folder, prints a teaching empty state and exits 0.
+The waiting queue across every month, grouped by day, oldest first. Bare `bob bank` runs this command. `-a` shows all rows; `-F` shows actively flagged rows oldest first; `-m` limits the output to one month. This command is read-only. With no bank.md and no bank/ folder, prints a teaching empty state and exits 0.
 
 Usage: bob bank list [OPTIONS]
 
@@ -252,6 +307,9 @@ Options:
 
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -F, --flagged
+          Show actively flagged rows, oldest first
 
   -f, --format <FORMAT>
           Output format: human or json
@@ -269,6 +327,7 @@ Examples:
   bob bank
   bob bank list
   bob bank list -a
+  bob bank list -F
   bob bank list -m 2026-11 -f json
 
 See docs/bank.md for the bank contract.
@@ -365,3 +424,4 @@ See docs/bank.md for the subscriptions contract.
 ## Related
 
 - [Bank](../../bank.md)
+- [tasks](../../tasks.md)

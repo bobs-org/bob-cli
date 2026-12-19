@@ -1715,6 +1715,24 @@ pub(crate) const ENTRIES: &[Row] = &[
         )
     },
     Row {
+        extra_args: &[StaticArg {
+            name: "TASK",
+            slot: "task",
+            required: false,
+            repeat: false,
+        }],
+        invalidates: &["bank"],
+        ..writes(
+            "bank-flag",
+            &["bank", "flag"],
+            "Flag bank rows for follow-up",
+            &["bank", "flag", "follow-up", "inquiry", "transactions"],
+            Policy::PreviewFirst,
+            Some(DRY_RUN),
+            60,
+        )
+    },
+    Row {
         invalidates: &["bank"],
         ..writes(
             "bank-import",
