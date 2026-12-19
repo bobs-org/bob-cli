@@ -39,6 +39,8 @@ pub(crate) const ALBUM_SCHEMA_CAPABILITIES_V1: &[&str] = &[
     "album_track_numbers_v1",
     "record_batch_v1",
     "album_choice_rules_v1",
+    "album_area_field_v1",
+    "root_albums_v1",
 ];
 
 pub(crate) use cli::{
@@ -163,6 +165,35 @@ pub(crate) enum OutlineStatus {
     Held { problems: Vec<OutlineProblem> },
 }
 
+/// Semantic authored `walk_by` selection used by fingerprinting and update
+/// planning, distinguishing `walk_by: false` (`Disabled`) from omitted/invalid
+/// (`Absent`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum WalkBySelection {
+    #[default]
+    Absent,
+    Disabled,
+    Field(String),
+}
+
+impl WalkBySelection {
+    pub(crate) fn field_name(&self) -> Option<&str> {
+        match self {
+            Self::Field(name) => Some(name.as_str()),
+            Self::Absent | Self::Disabled => None,
+        }
+    }
+}
+
+/// Authored state of the top-level `walk_by:` key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WalkByAuthored {
+    Absent,
+    Disabled,
+    Field(String),
+    Invalid,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AlbumDeclaration {
     pub(crate) path: String,
@@ -178,12 +209,14 @@ pub(crate) struct AlbumDeclaration {
     pub(crate) parent: Option<String>,
     pub(crate) created: Option<String>,
     pub(crate) index_by: Option<String>,
-    /// Effective walk grouping field: a declared non-list choices key, or
-    /// `None` when the key is absent or invalid.
+    /// Authored valid walk grouping field: a declared single-value choices or
+    /// area key, or `None` when the key is absent, `false`, or invalid.
     pub(crate) walk_by: Option<String>,
-    /// Whether a top-level `walk_by` key is present, including invalid
-    /// authored values whose effective selection is `None`.
+    /// Whether a top-level `walk_by` key is present, including `false` and
+    /// invalid authored values whose authored field is `None`.
     pub(crate) walk_by_authored: bool,
+    /// Detailed authored state of the top-level `walk_by` key.
+    pub(crate) walk_by_state: WalkByAuthored,
     /// Effective `[!records]` heading field: a declared non-list choices
     /// key, or `None` when the key is absent or invalid. Only the index
     /// headings read it; the tally, `groups`, and the catalog chip stay on
@@ -241,6 +274,51 @@ impl AlbumDeclaration {
             Some(OutlineStatus::Held { .. })
         )
     }
+
+    /// Semantic authored `walk_by` selection for fingerprinting and update planning.
+    pub(crate) fn walk_by_selection(&self) -> WalkBySelection {
+        match &self.walk_by_state {
+            WalkByAuthored::Field(name) => WalkBySelection::Field(name.clone()),
+            WalkByAuthored::Disabled => WalkBySelection::Disabled,
+            WalkByAuthored::Absent | WalkByAuthored::Invalid => {
+                WalkBySelection::Absent
+            }
+        }
+    }
+
+    /// Whether the album declaration has root-album identity shape (`parent`
+    /// targeting `root.md` with a required scalar `area` field).
+    pub(crate) fn is_root_album_candidate(&self) -> bool {
+        self.parent.as_deref().is_some_and(
+            crate::native::records::area::parent_raw_targets_vault_root,
+        ) && self
+            .record_type
+            .as_ref()
+            .is_some_and(crate::native::records::area::has_identity_area)
+    }
+
+    /// Resolve effective walk field and origin (`authored`, `root_default`,
+    /// `disabled`, or `none`) given whether the album is a confirmed root album.
+    pub(crate) fn resolve_effective_walk(
+        &self,
+        is_root_album: bool,
+    ) -> (Option<&str>, &'static str) {
+        match &self.walk_by_state {
+            WalkByAuthored::Field(field) => (Some(field.as_str()), "authored"),
+            WalkByAuthored::Disabled => (None, "disabled"),
+            WalkByAuthored::Absent if is_root_album => {
+                (Some("area"), "root_default")
+            }
+            WalkByAuthored::Absent | WalkByAuthored::Invalid => (None, "none"),
+        }
+    }
+
+    /// Effective walk grouping field from this declaration alone (applying
+    /// the automatic `area` default for root-album declarations).
+    pub(crate) fn effective_walk_field(&self) -> Option<&str> {
+        self.resolve_effective_walk(self.is_root_album_candidate())
+            .0
+    }
 }
 
 /// Parse one type-recognized album note. `relative_path` is the vault-relative
@@ -279,9 +357,8 @@ pub(crate) fn parse_album_declaration(
     let emoji = top_level_string(&frontmatter, AlbumFrontmatterKey::Emoji);
     let created = top_level_string(&frontmatter, AlbumFrontmatterKey::Created);
     let index_by = top_level_string(&frontmatter, AlbumFrontmatterKey::IndexBy);
-    let (walk_by_key, walk_by_line) =
-        frontmatter_selector(&frontmatter, AlbumFrontmatterKey::WalkBy);
-    let walk_by_authored = !matches!(walk_by_key, FrontmatterSelector::Absent);
+    let (walk_by_key, walk_by_line) = frontmatter_walk_by(&frontmatter);
+    let walk_by_authored = !matches!(walk_by_key, RawWalkBy::Absent);
     let walk_by_raw = walk_by_key.valid_name();
     let (index_group_key, index_group_line) =
         frontmatter_selector(&frontmatter, AlbumFrontmatterKey::IndexGroupBy);
@@ -403,14 +480,19 @@ pub(crate) fn parse_album_declaration(
             "index_by must be a non-empty field name".to_owned(),
         ));
     }
-    if matches!(walk_by_key, FrontmatterSelector::Invalid) {
+    if let RawWalkBy::Invalid { is_true_bool } = walk_by_key {
+        let message = if is_true_bool {
+            "walk_by must be a non-empty field name or false"
+        } else {
+            "walk_by must be a non-empty field name"
+        };
         findings.push(finding(
             "album_walk_by_invalid",
             AlbumIssueSeverity::Warning,
             &path,
             walk_by_line.or_else(|| line_by_path.get("walk_by").copied()),
             Some("walk_by".to_owned()),
-            "walk_by must be a non-empty field name".to_owned(),
+            message.to_owned(),
         ));
     }
     if matches!(index_group_key, FrontmatterSelector::Invalid) {
@@ -496,11 +578,21 @@ pub(crate) fn parse_album_declaration(
             key: "walk_by",
             unknown: "album_walk_field_unknown",
             not_choices: "album_walk_by_not_choices",
+            allow_area: true,
         },
         &path,
         &line_by_path,
         &mut findings,
     );
+    let walk_by_state = match (&walk_by_key, &walk_by) {
+        (RawWalkBy::Absent, _) => WalkByAuthored::Absent,
+        (RawWalkBy::Disabled, _) => WalkByAuthored::Disabled,
+        (RawWalkBy::Invalid { .. }, _) => WalkByAuthored::Invalid,
+        (RawWalkBy::Field(_), Some(valid)) => {
+            WalkByAuthored::Field(valid.clone())
+        }
+        (RawWalkBy::Field(_), None) => WalkByAuthored::Invalid,
+    };
     let index_group_by = effective_selector(
         index_group_raw.as_deref(),
         parsed_schema.record_type.as_ref(),
@@ -508,6 +600,7 @@ pub(crate) fn parse_album_declaration(
             key: "index_group_by",
             unknown: "album_index_group_field_unknown",
             not_choices: "album_index_group_by_not_choices",
+            allow_area: false,
         },
         &path,
         &line_by_path,
@@ -549,6 +642,7 @@ pub(crate) fn parse_album_declaration(
         index_by,
         walk_by,
         walk_by_authored,
+        walk_by_state,
         index_group_by,
         index_facets,
         tracks,
@@ -1181,29 +1275,40 @@ impl FrontmatterSelector {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RawWalkBy {
+    Absent,
+    Disabled,
+    Field(String),
+    Invalid { is_true_bool: bool },
+}
+
+impl RawWalkBy {
+    fn valid_name(&self) -> Option<String> {
+        match self {
+            Self::Field(name) => Some(name.clone()),
+            Self::Absent | Self::Disabled | Self::Invalid { .. } => None,
+        }
+    }
+}
+
 /// Finding codes one selector key reports, named after its own key.
 struct SelectorCodes {
     key: &'static str,
     unknown: &'static str,
     not_choices: &'static str,
+    allow_area: bool,
 }
 
-/// Decode the top-level `key` entry from its own span: the first column-0
-/// `key:` line plus any indented or blank continuation lines up to the
-/// next column-0 non-blank line, parsed as a one-key mapping. Quoted,
-/// escaped, and commented spellings share one effective selection. Keep
-/// this repair local to the selector keys (`walk_by`, `index_group_by`).
-fn frontmatter_selector(
+fn decode_top_level_yaml_entry(
     frontmatter: &Frontmatter<'_>,
     key: AlbumFrontmatterKey,
-) -> (FrontmatterSelector, Option<usize>) {
+) -> Option<(Option<Value>, usize)> {
     let key = key.as_str();
-    let Some(start) = frontmatter.lines.iter().position(|line| {
+    let start = frontmatter.lines.iter().position(|line| {
         line.strip_prefix(key)
             .is_some_and(|rest| rest.starts_with(':'))
-    }) else {
-        return (FrontmatterSelector::Absent, None);
-    };
+    })?;
     let mut end = start + 1;
     while end < frontmatter.lines.len() {
         let line = frontmatter.lines[end];
@@ -1217,6 +1322,50 @@ fn frontmatter_selector(
         Ok(Value::Mapping(mapping)) => mapping_get(&mapping, key).cloned(),
         _ => None,
     };
+    Some((value, start + 2))
+}
+
+fn frontmatter_walk_by(
+    frontmatter: &Frontmatter<'_>,
+) -> (RawWalkBy, Option<usize>) {
+    let Some((value, line)) =
+        decode_top_level_yaml_entry(frontmatter, AlbumFrontmatterKey::WalkBy)
+    else {
+        return (RawWalkBy::Absent, None);
+    };
+    let state = match value {
+        Some(Value::Bool(false)) => RawWalkBy::Disabled,
+        Some(Value::Bool(true)) => RawWalkBy::Invalid { is_true_bool: true },
+        Some(Value::String(text)) => {
+            let trimmed = text.trim();
+            if trimmed.is_empty() || trimmed.contains(['\n', '\r']) {
+                RawWalkBy::Invalid {
+                    is_true_bool: false,
+                }
+            } else {
+                RawWalkBy::Field(trimmed.to_owned())
+            }
+        }
+        _ => RawWalkBy::Invalid {
+            is_true_bool: false,
+        },
+    };
+    (state, Some(line))
+}
+
+/// Decode the top-level `key` entry from its own span: the first column-0
+/// `key:` line plus any indented or blank continuation lines up to the
+/// next column-0 non-blank line, parsed as a one-key mapping. Quoted,
+/// escaped, and commented spellings share one effective selection. Keep
+/// this repair local to the selector keys (`walk_by`, `index_group_by`).
+fn frontmatter_selector(
+    frontmatter: &Frontmatter<'_>,
+    key: AlbumFrontmatterKey,
+) -> (FrontmatterSelector, Option<usize>) {
+    let Some((value, line)) = decode_top_level_yaml_entry(frontmatter, key)
+    else {
+        return (FrontmatterSelector::Absent, None);
+    };
     let state = match value {
         Some(Value::String(text)) => {
             let trimmed = text.trim();
@@ -1228,13 +1377,13 @@ fn frontmatter_selector(
         }
         _ => FrontmatterSelector::Invalid,
     };
-    (state, Some(start + 2))
+    (state, Some(line))
 }
 
 /// The effective selection for one selector key: a declared single-value
-/// choices field, else `None` plus a warning. Without a parsed schema there
-/// is nothing to check against, so the selection is `None` without a
-/// finding, exactly as `walk_by` always behaved.
+/// choices (or area when `allow_area` is set) field, else `None` plus a
+/// warning. Without a parsed schema there is nothing to check against, so the
+/// selection is `None` without a finding, exactly as `walk_by` always behaved.
 fn effective_selector(
     raw: Option<&str>,
     record_type: Option<&RecordType>,
@@ -1260,17 +1409,31 @@ fn effective_selector(
         }
         Some(field) => match &field.kind {
             FieldKind::Choices(_) if !field.list => Some(name.to_owned()),
+            FieldKind::Area if codes.allow_area && !field.list => {
+                Some(name.to_owned())
+            }
             _ => {
+                let message = if codes.allow_area
+                    && crate::native::records::area::has_any_area_field(
+                        record_type,
+                    ) {
+                    format!(
+                        "{} must name a single-value choices or area field",
+                        codes.key
+                    )
+                } else {
+                    format!(
+                        "{} must name a single-value choices field",
+                        codes.key
+                    )
+                };
                 findings.push(finding(
                     codes.not_choices,
                     AlbumIssueSeverity::Warning,
                     path,
                     line,
                     Some(codes.key.to_owned()),
-                    format!(
-                        "{} must name a single-value choices field",
-                        codes.key
-                    ),
+                    message,
                 ));
                 None
             }
@@ -2299,14 +2462,14 @@ mod tests {
         let base = schema_fingerprint(
             record_type,
             plural,
-            absent.walk_by.as_deref(),
+            &absent.walk_by_selection(),
             &TrackSelection::Default,
             None,
         );
         let authored = schema_fingerprint(
             record_type,
             plural,
-            absent.walk_by.as_deref(),
+            &explicit.walk_by_selection(),
             &explicit.tracks,
             None,
         );
@@ -2381,7 +2544,13 @@ mod tests {
         let record_type = baseline.record_type.as_ref().unwrap();
         let plural = baseline.plural.as_deref();
         let fingerprint = |tracks: &TrackSelection| {
-            schema_fingerprint(record_type, plural, None, tracks, None)
+            schema_fingerprint(
+                record_type,
+                plural,
+                &super::WalkBySelection::Absent,
+                tracks,
+                None,
+            )
         };
 
         let off = tracks_album("tracks: false\n");
@@ -2747,5 +2916,137 @@ mod tests {
             .collect();
         assert_eq!(req_warnings.len(), 1);
         assert_eq!(req_warnings[0].severity, AlbumIssueSeverity::Warning);
+    }
+
+    #[test]
+    fn walk_by_false_is_disabled_root_defaults_to_area_and_validates_walk_by_true(
+    ) {
+        use super::WalkBySelection;
+        use crate::native::albums::report::schema_fingerprint;
+
+        let disabled = parse_album_declaration(
+            Path::new("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[root]]\"\n",
+                "walk_by: false\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    area: {required: true, values: area}\n",
+                "    status: {values: {open: Open}}\n",
+                "---\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(disabled.walk_by, None);
+        assert!(disabled.walk_by_authored);
+        assert_eq!(disabled.walk_by_selection(), WalkBySelection::Disabled);
+        assert!(
+            !disabled
+                .findings
+                .iter()
+                .any(|f| f.code.starts_with("album_walk")),
+            "{:?}",
+            disabled.findings
+        );
+        assert_eq!(disabled.resolve_effective_walk(true), (None, "disabled"));
+
+        let root_absent = parse_album_declaration(
+            Path::new("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[root]]\"\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    area: {required: true, values: area}\n",
+                "    status: {values: {open: Open}}\n",
+                "---\n",
+            ),
+        )
+        .unwrap();
+        assert!(root_absent.is_root_album_candidate());
+        assert_eq!(root_absent.walk_by_selection(), WalkBySelection::Absent);
+        assert_eq!(
+            root_absent.resolve_effective_walk(true),
+            (Some("area"), "root_default")
+        );
+        assert_eq!(root_absent.resolve_effective_walk(false), (None, "none"));
+
+        let record_type = root_absent.record_type.as_ref().unwrap();
+        let plural = root_absent.plural.as_deref();
+        assert_ne!(
+            schema_fingerprint(
+                record_type,
+                plural,
+                &WalkBySelection::Disabled,
+                &root_absent.tracks,
+                None
+            ),
+            schema_fingerprint(
+                record_type,
+                plural,
+                &WalkBySelection::Absent,
+                &root_absent.tracks,
+                None
+            )
+        );
+
+        let root_authored = parse_album_declaration(
+            Path::new("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[root]]\"\n",
+                "walk_by: area\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    area: {required: true, values: area}\n",
+                "---\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(root_authored.walk_by.as_deref(), Some("area"));
+        assert_eq!(
+            root_authored.resolve_effective_walk(true),
+            (Some("area"), "authored")
+        );
+        assert!(
+            root_authored
+                .findings
+                .iter()
+                .all(|f| !f.code.starts_with("album_walk")),
+            "{:?}",
+            root_authored.findings
+        );
+
+        let walk_by_true = parse_album_declaration(
+            Path::new("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "walk_by: true\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    status: {values: {open: Open}}\n",
+                "---\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(walk_by_true.walk_by_selection(), WalkBySelection::Absent);
+        assert!(walk_by_true.walk_by_authored);
+        assert!(
+            walk_by_true
+                .findings
+                .iter()
+                .any(|f| f.code == "album_walk_by_invalid"),
+            "{:?}",
+            walk_by_true.findings
+        );
     }
 }

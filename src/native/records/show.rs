@@ -392,12 +392,14 @@ fn record_walk_value(
         };
         texts.insert(slash, text);
     }
+    let walk_areas = album_walk::load_area_lookup_for_walk(vault, &declaration);
     let plan = album_walk::plan_album_walk(
         &declaration,
         folder,
         &[],
         |path| texts.get(path).cloned(),
         album_walk::WalkScope::All,
+        walk_areas.as_ref().map(|lookup| lookup.as_context()),
     );
     if matches!(
         plan.state,
@@ -743,13 +745,15 @@ fn album_schema_fingerprint(
         .iter()
         .find(|entry| entry.declaration.path == *path);
     let plural = entry.and_then(|entry| entry.declaration.plural.as_deref());
-    let walk_by = entry.and_then(|entry| entry.declaration.walk_by.as_deref());
+    let walk_by = entry
+        .map(|entry| entry.declaration.walk_by_selection())
+        .unwrap_or_default();
     let tracks = entry.map(|entry| &entry.declaration.tracks);
     let default_tracks = TrackSelection::Default;
     schema_fingerprint(
         record_type,
         plural,
-        walk_by,
+        &walk_by,
         tracks.unwrap_or(&default_tracks),
         entry.and_then(|entry| entry.declaration.prose.as_ref()),
     )

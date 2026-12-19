@@ -39,8 +39,17 @@ case "$host" in
 esac
 : "${version:=$FAKE_VERSION}"
 printf 'VERSION=%s\\n' "$version"
+script=$(cat)
 # Report every requested plugin marker as present; stdin is the remote script.
-grep -o 'PLUGIN_OK=[A-Za-z0-9._-]*' | sort -u || true
+printf '%s\\n' "$script" | grep -o 'PLUGIN_OK=[A-Za-z0-9._-]*' | sort -u || true
+for row in $(printf '%s\\n' "$script" | grep -o 'PROBE_OK=[A-Za-z0-9._-]*' | sort -u || true); do
+    probe=${row#PROBE_OK=}
+    if [ "$probe" = "${FAKE_PROBE_FAIL:-}" ]; then
+        printf 'PROBE_FAILED=%s\\n' "$probe"
+    else
+        printf '%s\\n' "$row"
+    fi
+done
 """
 
 
@@ -232,6 +241,50 @@ class HostCurrencyTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0)
         self.assertIn("names its commit", proc.stdout)
         self.assertIn("without a stamp", proc.stdout)
+        self.assertIn("choice-field-rules", proc.stdout)
+        self.assertIn("root-albums", proc.stdout)
+
+    def test_choice_field_rules_and_root_albums_probes(self) -> None:
+        proc = self.currency(
+            "--probe", "choice-field-rules",
+            "--probe", "root-albums",
+            version="bob 0.8.0",
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("choice-field-rules", proc.stdout)
+        self.assertIn("root-albums", proc.stdout)
+
+        # Reject unknown probes cleanly with exit 2.
+        unknown = self.currency("--probe", "no-such-probe", version="bob 0.8.0")
+        self.assertEqual(unknown.returncode, 2)
+        self.assertIn("choice-field-rules", unknown.stderr)
+        self.assertIn("root-albums", unknown.stderr)
+
+        # Failed probe exits 1 even when release version is stamped.
+        env = {
+            "PATH": os.pathsep.join([str(self.bindir), os.environ.get("PATH", "")]),
+            "HOME": os.environ["TEST_HOME"],
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_TERMINAL_PROMPT": "0",
+            "FAKE_VERSION": "bob 0.8.0",
+            "FAKE_PROBE_FAIL": "root-albums",
+        }
+        failed = subprocess.run(
+            [
+                str(SCRIPT),
+                "--probe", "choice-field-rules",
+                "--probe", "root-albums",
+                "--plugin", "some-id=some-marker",
+            ],
+            cwd=self.repo,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("failed", failed.stdout)
 
 
 if __name__ == "__main__":

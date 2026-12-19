@@ -415,8 +415,15 @@ fn short_op(op: &Op, result: Option<&OpResult>) -> String {
     match op {
         Op::AlbumSet { .. } => "album.set".to_owned(),
         Op::WalkBySet { field } => match field {
-            Some(value) => format!("walk_by.set {value}"),
-            None => "walk_by.set unset".to_owned(),
+            crate::native::albums::WalkBySelection::Field(value) => {
+                format!("walk_by.set {value}")
+            }
+            crate::native::albums::WalkBySelection::Disabled => {
+                "walk_by.set false".to_owned()
+            }
+            crate::native::albums::WalkBySelection::Absent => {
+                "walk_by.set unset".to_owned()
+            }
         },
         Op::ProseSet { note, .. } => match note {
             Some(link) => format!("prose.set {}", link.trim()),
@@ -512,7 +519,7 @@ fn verify_installed(
     let fingerprint = schema_fingerprint(
         record_type,
         entry.declaration.plural.as_deref(),
-        entry.declaration.walk_by.as_deref(),
+        &entry.declaration.walk_by_selection(),
         &entry.declaration.tracks,
         entry.declaration.prose.as_ref(),
     );
@@ -550,12 +557,27 @@ fn verify_installed(
     // pre-existing stale lines for a later walk-aware operation.
     if expect_walk_current {
         use crate::native::albums::walk::{self, WalkScope};
+        let walk_graph = walk::walk_field(&entry.declaration)
+            .filter(|field| {
+                matches!(
+                    field.kind,
+                    crate::native::records::schema::FieldKind::Area
+                )
+            })
+            .map(|_| crate::native::areas::graph::build_area_graph(&snapshot));
+        let walk_areas = walk_graph.as_ref().map(|graph| {
+            crate::native::records::area::AreaContext {
+                snapshot: &snapshot,
+                graph,
+            }
+        });
         let walk = walk::plan_album_walk(
             &entry.declaration,
             folder,
             &[],
             |relative| fs::read_to_string(vault.join(relative)).ok(),
             WalkScope::All,
+            walk_areas,
         );
         if !walk.edits.is_empty() {
             return Err(format!(
@@ -830,8 +852,15 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
     let name = op.name();
     match op {
         Op::WalkBySet { field } => match field {
-            Some(value) => json!({"op": name, "field": value}),
-            None => json!({"op": name, "field": Value::Null}),
+            crate::native::albums::WalkBySelection::Field(value) => {
+                json!({"op": name, "field": value})
+            }
+            crate::native::albums::WalkBySelection::Disabled => {
+                json!({"op": name, "field": false})
+            }
+            crate::native::albums::WalkBySelection::Absent => {
+                json!({"op": name, "field": Value::Null})
+            }
         },
         Op::ProseSet {
             note,

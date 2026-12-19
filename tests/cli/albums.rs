@@ -301,6 +301,8 @@ fn albums_list_and_check_json_shape() {
             "album_track_numbers_v1",
             "record_batch_v1",
             "album_choice_rules_v1",
+            "album_area_field_v1",
+            "root_albums_v1",
             "prose_albums_v1",
             "prose_align_v1"
         ])
@@ -1521,6 +1523,8 @@ fn walk_by_groups_the_report_independently_of_the_index() {
             "album_track_numbers_v1",
             "record_batch_v1",
             "album_choice_rules_v1",
+            "album_area_field_v1",
+            "root_albums_v1",
             "prose_albums_v1",
             "prose_align_v1"
         ])
@@ -1882,5 +1886,237 @@ fn albums_check_reports_rule_errors_and_require_already_required_warning() {
                 && issue["code"] == "album_rule_value_invalid"
         }),
         "expected album_rule_value_invalid in {broken_issues:?}"
+    );
+}
+
+#[test]
+fn root_albums_group_under_root_filter_by_area_and_report_slices() {
+    let (_temp, vault) = vault_fixture("root-albums-report-and-area-filter");
+    // Vault root stays untouched even when other areas exist.
+    write_note(&vault, "root.md", "# Root\n");
+    write_note(
+        &vault,
+        "body.md",
+        "---\ntype: \"[[area]]\"\n---\n\n# Body\n",
+    );
+    write_note(
+        &vault,
+        "health.md",
+        "---\ntype: \"[[area]]\"\nparent: \"[[body]]\"\n---\n\n# Health\n",
+    );
+    write_note(
+        &vault,
+        "mind.md",
+        "---\ntype: \"[[area]]\"\n---\n\n# Mind\n",
+    );
+    write_note(
+        &vault,
+        "solo.md",
+        "---\ntype: \"[[area]]\"\n---\n\n# Solo\n",
+    );
+
+    // Owned album under body.md to contrast -r vs -a.
+    write_note(
+        &vault,
+        "workouts.md",
+        &album(
+            "body",
+            "Workouts",
+            "Training log.",
+            "workout",
+            "",
+            "    kind:\n      values:\n        lift: Lift\n",
+        ),
+    );
+    fs::create_dir_all(vault.join("workouts")).expect("workouts folder");
+
+    // Root album with automatic area walk (walk_by omitted -> root_default).
+    write_note(
+        &vault,
+        "journal.md",
+        &album(
+            "root",
+            "Journal",
+            "Cross-area journal.",
+            "entry",
+            "",
+            "    area:\n      required: true\n      values: area\n    status:\n      values:\n        open: Open\n        done: Done\n",
+        ),
+    );
+    fs::create_dir_all(vault.join("journal")).expect("journal folder");
+    write_note(
+        &vault,
+        "journal/h1.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: H1 Alpha\narea: \"[[health]]\"\nstatus: done\ncreated: 2026-04-02\n---\n",
+    );
+    write_note(
+        &vault,
+        "journal/b1.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: B1 Beta\narea: \"[[body]]\"\nstatus: open\ncreated: 2026-04-03\n---\n",
+    );
+    write_note(
+        &vault,
+        "journal/b2.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: B2 Gamma\narea: \"[[body]]\"\nstatus: open\ncreated: 2026-04-01\n---\n",
+    );
+    write_note(
+        &vault,
+        "journal/loose.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: Unlinked Note\nstatus: open\ncreated: 2026-04-04\n---\n",
+    );
+
+    let list_json_out = albums_command(&vault)
+        .args(["list", "-f", "json"])
+        .output()
+        .expect("list json");
+    assert_eq!(
+        list_json_out.status.code(),
+        Some(0),
+        "{}",
+        format_output(&list_json_out)
+    );
+    let payload = json(&list_json_out);
+    let journal = album_by_stem(&payload, "journal");
+    assert_eq!(journal["root_album"], true, "{journal}");
+    assert_eq!(journal["walk_by"], Value::Null, "{journal}");
+    assert_eq!(journal["walk_by_effective"], "area", "{journal}");
+    assert_eq!(journal["walk_by_origin"], "root_default", "{journal}");
+    assert_eq!(journal["records"], 4, "{journal}");
+    assert_eq!(journal["needs_area"], 1, "{journal}");
+    let slices = journal["slices"].as_array().expect("slices");
+    // Empty Mind and Solo areas omitted; outline pre-order gives Body then Health.
+    assert_eq!(slices.len(), 2, "{slices:?}");
+    assert_eq!(slices[0]["area_stem"], "body", "{slices:?}");
+    assert_eq!(slices[0]["area_title"], "Body", "{slices:?}");
+    assert_eq!(slices[0]["count"], 2, "{slices:?}");
+    assert_eq!(slices[0]["last_record"], "2026-04-03", "{slices:?}");
+    assert_eq!(
+        slices[0]["first_record_path"], "journal/b1.md",
+        "{slices:?}"
+    );
+    assert_eq!(slices[0]["lead"]["value"], "open", "{slices:?}");
+    assert_eq!(slices[0]["lead"]["count"], 2, "{slices:?}");
+
+    assert_eq!(slices[1]["area_stem"], "health", "{slices:?}");
+    assert_eq!(slices[1]["count"], 1, "{slices:?}");
+    assert_eq!(
+        slices[1]["first_record_path"], "journal/h1.md",
+        "{slices:?}"
+    );
+    assert_eq!(slices[1]["lead"]["value"], "done", "{slices:?}");
+    assert_eq!(slices[1]["lead"]["count"], 1, "{slices:?}");
+
+    let slice_sum: u64 = slices
+        .iter()
+        .map(|s| s["count"].as_u64().unwrap())
+        .sum::<u64>();
+    assert_eq!(
+        slice_sum + journal["needs_area"].as_u64().unwrap(),
+        journal["records"].as_u64().unwrap()
+    );
+
+    // Human `list` groups journal under `Root`, never `invalid / unowned`.
+    let human_out = albums_command(&vault).arg("list").output().expect("list");
+    assert_eq!(
+        human_out.status.code(),
+        Some(0),
+        "{}",
+        format_output(&human_out)
+    );
+    let human_text = stdout(&human_out);
+    assert!(human_text.contains("\nRoot\n"), "{human_text}");
+    assert!(
+        !human_text.contains("invalid / unowned"),
+        "valid root album should not trigger invalid / unowned:\n{human_text}"
+    );
+
+    // `-r body` stays structural: excludes root album `journal`, keeps `workouts`.
+    let by_root = albums_command(&vault)
+        .args(["list", "-r", "body", "-f", "json"])
+        .output()
+        .expect("list -r body");
+    assert_eq!(
+        by_root.status.code(),
+        Some(0),
+        "{}",
+        format_output(&by_root)
+    );
+    let by_root_stems: Vec<_> = json(&by_root)["albums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["stem"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(by_root_stems, vec!["workouts"]);
+
+    // `-a body` includes directly-owned `workouts` AND root album `journal` (which has a Body slice).
+    let by_area_body = albums_command(&vault)
+        .args(["list", "-a", "body"])
+        .output()
+        .expect("list -a body");
+    assert_eq!(
+        by_area_body.status.code(),
+        Some(0),
+        "{}",
+        format_output(&by_area_body)
+    );
+    let body_text = stdout(&by_area_body);
+    assert!(body_text.contains("🌳 ROOT"), "{body_text}");
+    assert!(body_text.contains("2 in Body / 4"), "{body_text}");
+    assert!(body_text.contains("workouts"), "{body_text}");
+
+    // `-a health` matches the sub-area slice directly without inheriting into body.
+    let by_area_health = albums_command(&vault)
+        .args(["list", "-a", "health", "-f", "json"])
+        .output()
+        .expect("list -a health");
+    assert_eq!(
+        by_area_health.status.code(),
+        Some(0),
+        "{}",
+        format_output(&by_area_health)
+    );
+    let health_stems: Vec<_> = json(&by_area_health)["albums"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["stem"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(health_stems, vec!["journal"]);
+
+    // `-a mind` (no owned albums, non-empty slice only if records existed — here 0 records -> 0 albums).
+    let by_area_mind = albums_command(&vault)
+        .args(["list", "-a", "mind", "-f", "json"])
+        .output()
+        .expect("list -a mind");
+    assert_eq!(by_area_mind.status.code(), Some(0));
+    assert_eq!(json(&by_area_mind)["albums"].as_array().unwrap().len(), 0);
+
+    // Area with 0 owned albums but non-empty root slice (`health`!): human `-a health` prints only `🌳 ROOT` row.
+    let health_human = albums_command(&vault)
+        .args(["list", "-a", "health"])
+        .output()
+        .expect("list -a health human");
+    assert_eq!(health_human.status.code(), Some(0));
+    let health_human_text = stdout(&health_human);
+    assert!(health_human_text.contains("🌳 ROOT"), "{health_human_text}");
+    assert!(
+        health_human_text.contains("1 in Health / 4"),
+        "{health_human_text}"
+    );
+    assert!(
+        !health_human_text.contains("workouts"),
+        "{health_human_text}"
+    );
+
+    let check_out = albums_command(&vault)
+        .args(["check", "-f", "json"])
+        .output()
+        .expect("check");
+    assert_eq!(
+        check_out.status.code(),
+        Some(0),
+        "{}",
+        format_output(&check_out)
     );
 }

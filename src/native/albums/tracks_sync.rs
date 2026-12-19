@@ -22,7 +22,7 @@ use super::{
 use crate::native::{
     host_catalog::txn::PlannedRemoval,
     host_catalog::{FileEdit, ReadDependencies},
-    records::schema::FieldKind,
+    records::{area::AreaContext, schema::FieldKind},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,6 +270,7 @@ pub(crate) fn plan_tracks(
     vault_root: &Path,
     held: bool,
     story: Option<&Story>,
+    areas: Option<AreaContext<'_>>,
 ) -> TrackPlan {
     let selection = selection_name(&declaration.tracks);
     let mut result = TrackPlan {
@@ -314,7 +315,7 @@ pub(crate) fn plan_tracks(
         .copied()
         .collect();
     let order = story.map_or_else(
-        || super::walk::album_walk_order(declaration, records),
+        || super::walk::album_walk_order(declaration, records, areas),
         Story::paths,
     );
     let memberships = project_track_membership(
@@ -814,8 +815,15 @@ mod tests {
         )
         .expect("write");
 
-        let plan =
-            plan_tracks(&decl, &[], &HashMap::new(), vault_root, false, None);
+        let plan = plan_tracks(
+            &decl,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         // Held field reports tracks: 0, held: true, no items.
         let bad = plan
             .report
@@ -898,8 +906,15 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let vault_root = temp.path();
         let decl = nested_declaration();
-        let plan =
-            plan_tracks(&decl, &[], &HashMap::new(), vault_root, false, None);
+        let plan = plan_tracks(
+            &decl,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         // Nested paths encode ancestry.
         let mut paths: Vec<String> = plan
             .report
@@ -958,8 +973,15 @@ mod tests {
             std::fs::write(&absolute, &edit.edit.after).expect("write");
         }
         assert!(plan.removals.is_empty());
-        let again =
-            plan_tracks(&decl, &[], &HashMap::new(), vault_root, false, None);
+        let again = plan_tracks(
+            &decl,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         assert!(again.edits.is_empty(), "{:?}", again.edits);
         assert!(again.removals.is_empty());
         assert!(again
@@ -985,8 +1007,15 @@ mod tests {
             "    section: {values: {what: What, macros: Macros}}\n",
             "---\n",
         ));
-        let flat_plan =
-            plan_tracks(&flat, &[], &HashMap::new(), vault_root, false, None);
+        let flat_plan = plan_tracks(
+            &flat,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         for edit in &flat_plan.edits {
             let absolute = vault_root.join(&edit.edit.path);
             std::fs::create_dir_all(absolute.parent().expect("parent"))
@@ -1008,8 +1037,15 @@ mod tests {
             "        macros: {label: Macros, parent: what}\n",
             "---\n",
         ));
-        let moved =
-            plan_tracks(&nested, &[], &HashMap::new(), vault_root, false, None);
+        let moved = plan_tracks(
+            &nested,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         assert!(
             moved.edits.iter().any(|edit| slash(&edit.edit.path)
                 == "eat/tracks/section/what/macros.md"),
@@ -1054,8 +1090,15 @@ mod tests {
             "    section: {values: {what: What, macros: Macros}}\n",
             "---\n",
         ));
-        let flat_plan =
-            plan_tracks(&flat, &[], &HashMap::new(), vault_root, false, None);
+        let flat_plan = plan_tracks(
+            &flat,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         for edit in &flat_plan.edits {
             let absolute = vault_root.join(&edit.edit.path);
             std::fs::create_dir_all(absolute.parent().expect("parent"))
@@ -1082,8 +1125,15 @@ mod tests {
             "        macros: {label: Macros, parent: what}\n",
             "---\n",
         ));
-        let moved =
-            plan_tracks(&nested, &[], &HashMap::new(), vault_root, false, None);
+        let moved = plan_tracks(
+            &nested,
+            &[],
+            &HashMap::new(),
+            vault_root,
+            false,
+            None,
+            None,
+        );
         // The new nested page is still created.
         assert!(moved.edits.iter().any(|edit| slash(&edit.edit.path)
             == "eat/tracks/section/what/macros.md"));

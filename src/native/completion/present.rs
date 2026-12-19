@@ -555,6 +555,7 @@ impl<'a> Walk<'a> {
             | Kind::VaultNote
             | Kind::NotebookRoot
             | Kind::AlbumRoot
+            | Kind::AreaNote
             | Kind::AlbumParent
             | Kind::ReparentParent
             | Kind::ReferenceNote

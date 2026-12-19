@@ -709,7 +709,7 @@ mod tests {
             schema_fingerprint(
                 declaration.record_type.as_ref().unwrap(),
                 declaration.plural.as_deref(),
-                declaration.walk_by.as_deref(),
+                &declaration.walk_by_selection(),
                 &declaration.tracks,
                 declaration.prose.as_ref(),
             )

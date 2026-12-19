@@ -10,8 +10,8 @@ use std::{
 
 use super::{
     grouping::{
-        bucket_choice_members_in_outline_order, needs_group_label, title_order,
-        GroupingRecord,
+        bucket_area_members, bucket_choice_members_in_outline_order,
+        needs_group_label, title_order, GroupingRecord,
     },
     index::ALIAS_DROP,
     write::{folder_complete, overlay_folder_members},
@@ -23,7 +23,10 @@ use crate::native::{
     markdown::{closes_fence, fence_marker, split_line_ending, MarkdownFence},
     notebooks::catalog::inert_text,
     records::{
-        choice_outline::ChoiceOutline, schema::RecordField, FolderIndex,
+        area::{AreaContext, AreaLookup},
+        choice_outline::ChoiceOutline,
+        schema::{FieldKind, RecordField},
+        FolderIndex,
     },
 };
 
@@ -182,16 +185,22 @@ pub(crate) enum WalkScope {
 pub(crate) fn walk_field(
     declaration: &AlbumDeclaration,
 ) -> Option<&RecordField> {
-    let key = declaration.walk_by.as_deref()?;
+    let key = declaration.effective_walk_field()?;
     let field = declaration.record_type.as_ref()?.field(key)?;
     match &field.kind {
-        crate::native::records::schema::FieldKind::Choices(_)
-            if !field.list =>
-        {
-            Some(field)
-        }
+        FieldKind::Choices(_) | FieldKind::Area if !field.list => Some(field),
         _ => None,
     }
+}
+
+/// Load the area forest only when the album's effective walk field is a
+/// scalar `FieldKind::Area`, keeping ordinary walks off the snapshot path.
+pub(crate) fn load_area_lookup_for_walk(
+    vault: &Path,
+    declaration: &AlbumDeclaration,
+) -> Option<AreaLookup> {
+    let field = walk_field(declaration)?;
+    matches!(field.kind, FieldKind::Area).then(|| AreaLookup::load(vault))
 }
 
 /// One walk projection for slots, groups, report, and show.
@@ -200,15 +209,26 @@ pub(crate) fn project_walk(
     records: &[GroupingRecord],
     field: Option<&RecordField>,
 ) -> WalkProjection {
-    project_walk_with_outline(records, field, None)
+    project_walk_with_context(records, field, None, None)
 }
 
 /// One walk projection with a valid nested outline when the selected field
 /// has one. Held and flat fields pass `None` and keep declared order.
+#[cfg(test)]
 pub(crate) fn project_walk_with_outline(
     records: &[GroupingRecord],
     field: Option<&RecordField>,
     outline: Option<&ChoiceOutline>,
+) -> WalkProjection {
+    project_walk_with_context(records, field, outline, None)
+}
+
+/// One walk projection with optional choice outline and area forest context.
+pub(crate) fn project_walk_with_context(
+    records: &[GroupingRecord],
+    field: Option<&RecordField>,
+    outline: Option<&ChoiceOutline>,
+    areas: Option<AreaContext<'_>>,
 ) -> WalkProjection {
     let Some(field) = field else {
         return WalkProjection {
@@ -217,8 +237,13 @@ pub(crate) fn project_walk_with_outline(
         };
     };
 
-    let (occupied, needs) =
-        bucket_choice_members_in_outline_order(field, records, outline);
+    let (occupied, needs) = match &field.kind {
+        FieldKind::Area => bucket_area_members(field, records, areas),
+        FieldKind::Choices(_) => {
+            bucket_choice_members_in_outline_order(field, records, outline)
+        }
+        _ => (Vec::new(), records.iter().collect()),
+    };
     let mut ordered_groups: Vec<(Option<String>, String, Vec<GroupingRecord>)> =
         occupied
             .into_iter()
@@ -319,21 +344,22 @@ pub(crate) fn project_walk_with_outline(
 pub(crate) fn album_walk_projection(
     declaration: &AlbumDeclaration,
     records: &[GroupingRecord],
+    areas: Option<AreaContext<'_>>,
 ) -> WalkProjection {
     let field = walk_field(declaration);
     let outline = declaration
-        .walk_by
-        .as_deref()
+        .effective_walk_field()
         .and_then(|key| declaration.effective_outline(key));
-    project_walk_with_outline(records, field, outline)
+    project_walk_with_context(records, field, outline, areas)
 }
 
 /// Source paths in the canonical album walk order.
 pub(crate) fn album_walk_order(
     declaration: &AlbumDeclaration,
     records: &[GroupingRecord],
+    areas: Option<AreaContext<'_>>,
 ) -> Vec<String> {
-    album_walk_projection(declaration, records)
+    album_walk_projection(declaration, records, areas)
         .slots
         .into_iter()
         .map(|slot| slot.member.path)
@@ -492,6 +518,7 @@ pub(crate) fn plan_album_walk<F>(
     overlays: &[(PathBuf, String)],
     mut text_of: F,
     scope: WalkScope,
+    areas: Option<AreaContext<'_>>,
 ) -> AlbumWalkPlan
 where
     F: FnMut(&str) -> Option<String>,
@@ -525,10 +552,10 @@ where
         members.iter().map(GroupingRecord::from_indexed).collect();
     let field = walk_field(declaration);
     let outline = declaration
-        .walk_by
-        .as_deref()
+        .effective_walk_field()
         .and_then(|key| declaration.effective_outline(key));
-    let projection = album_walk_projection(declaration, &grouping_records);
+    let projection =
+        album_walk_projection(declaration, &grouping_records, areas);
     let slots = projection.slots;
     let groups = projection.groups;
     let order: Vec<String> =
@@ -553,7 +580,7 @@ where
                 .iter()
                 .map(GroupingRecord::from_indexed)
                 .collect();
-            project_walk_with_outline(&old_records, field, outline)
+            project_walk_with_context(&old_records, field, outline, areas)
                 .slots
                 .into_iter()
                 .map(|slot| {
@@ -1715,9 +1742,142 @@ mod tests {
             WalkScope::Radius {
                 created: created_paths,
             },
+            None,
         );
         assert_eq!(plan.total, 105);
         assert_eq!(plan.edits.len(), 3);
         assert!(plan.edits.iter().any(|edit| edit.path == path));
+    }
+
+    #[test]
+    fn project_walk_with_context_orders_area_walk_in_outline_preorder_and_omits_empty_areas(
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path();
+        std::fs::write(
+            vault.join("root.md"),
+            "---\ntype: [[area]]\n---\n\n# Root\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("body.md"),
+            "---\ntype: [[area]]\n---\n\n# Body\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("health.md"),
+            "---\ntype: [[area]]\nparent: \"[[body]]\"\n---\n\n# Health\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("empty.md"),
+            "---\ntype: [[area]]\n---\n\n# Empty\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("plain.md"),
+            "---\ntype: [[note]]\n---\n\n# Plain\n",
+        )
+        .unwrap();
+
+        let lookup = crate::native::records::area::AreaLookup::load(vault);
+        let field = RecordField {
+            key: "area".to_owned(),
+            label: "Area".to_owned(),
+            kind: FieldKind::Area,
+            required: false,
+            list: false,
+            default: None,
+            suggest: false,
+            min: None,
+            max: None,
+            description: None,
+            numbered: None,
+            always_sets: Vec::new(),
+        };
+        let records = vec![
+            GroupingRecord {
+                path: "journal/h1.md".to_owned(),
+                stem: "h1".to_owned(),
+                title: "Health One".to_owned(),
+                created: None,
+                fields: vec![(
+                    "area".to_owned(),
+                    IndexedFieldValue::Scalar("[[health]]".to_owned()),
+                )],
+            },
+            GroupingRecord {
+                path: "journal/b2.md".to_owned(),
+                stem: "b2".to_owned(),
+                title: "Beta".to_owned(),
+                created: None,
+                fields: vec![(
+                    "area".to_owned(),
+                    IndexedFieldValue::Scalar("[[body]]".to_owned()),
+                )],
+            },
+            GroupingRecord {
+                path: "journal/b1.md".to_owned(),
+                stem: "b1".to_owned(),
+                title: "Alpha".to_owned(),
+                created: None,
+                fields: vec![(
+                    "area".to_owned(),
+                    IndexedFieldValue::Scalar("[[body]]".to_owned()),
+                )],
+            },
+            GroupingRecord {
+                path: "journal/plain_ref.md".to_owned(),
+                stem: "plain_ref".to_owned(),
+                title: "Plain Ref".to_owned(),
+                created: None,
+                fields: vec![(
+                    "area".to_owned(),
+                    IndexedFieldValue::Scalar("[[plain]]".to_owned()),
+                )],
+            },
+            GroupingRecord {
+                path: "journal/missing.md".to_owned(),
+                stem: "missing".to_owned(),
+                title: "Missing Area".to_owned(),
+                created: None,
+                fields: Vec::new(),
+            },
+        ];
+
+        let projection = project_walk_with_context(
+            &records,
+            Some(&field),
+            None,
+            Some(lookup.as_context()),
+        );
+        let group_summary: Vec<_> = projection
+            .groups
+            .iter()
+            .map(|g| (g.value.as_deref(), g.label.as_str(), g.count))
+            .collect();
+        assert_eq!(
+            group_summary,
+            vec![
+                (Some("[[body]]"), "Body", 2),
+                (Some("[[health]]"), "Health", 1),
+                (None, "⚠️ Needs area", 2),
+            ]
+        );
+        let slot_paths: Vec<_> = projection
+            .slots
+            .iter()
+            .map(|s| s.member.path.as_str())
+            .collect();
+        assert_eq!(
+            slot_paths,
+            vec![
+                "journal/b1.md",
+                "journal/b2.md",
+                "journal/h1.md",
+                "journal/missing.md",
+                "journal/plain_ref.md",
+            ]
+        );
     }
 }

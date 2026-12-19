@@ -56,6 +56,7 @@ pub(crate) fn vault_lines(
         Kind::SnapshotVersion => Some(snapshot_versions(&context.bob_dir)),
         Kind::NotebookRoot => Some(notebook_roots(&context.bob_dir)),
         Kind::AlbumRoot => Some(album_roots(&context.bob_dir)),
+        Kind::AreaNote => Some(area_notes(&context.bob_dir)),
         Kind::AlbumParent => Some(album_parents(&context.bob_dir)),
         Kind::ReparentParent => Some(reparent_parents(&context.bob_dir)),
         Kind::ReferenceNote => Some(reference_notes(context)),
@@ -907,6 +908,61 @@ fn album_roots(bob_dir: &Path) -> Vec<String> {
             )
         })
         .collect()
+}
+
+/// Live non-inbox area notes for `bob albums list -a`. Read-only scan;
+/// top-level life areas first, then non-inbox nested sub-areas.
+fn area_notes(bob_dir: &Path) -> Vec<String> {
+    let lookup = crate::native::records::area::AreaLookup::load(bob_dir);
+    let mut lines = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in crate::native::records::area::completion_candidates(
+        &lookup.snapshot,
+        &lookup.graph,
+    ) {
+        seen.insert(row.path.clone());
+        let value = row
+            .insert
+            .strip_prefix("[[")
+            .and_then(|rest| rest.strip_suffix("]]"))
+            .unwrap_or(&row.stem);
+        let description =
+            match (row.detail.as_deref(), row.description.as_deref()) {
+                (Some(detail), Some(summary)) => {
+                    format!("{detail} — {summary}")
+                }
+                (Some(detail), None) => detail.to_owned(),
+                (None, Some(summary)) => summary.to_owned(),
+                (None, None) => row.display.clone(),
+            };
+        if let Some(line) = protocol::candidate_line(
+            OsStr::new(value),
+            &description,
+            "areas",
+            false,
+        ) {
+            lines.push(line);
+        }
+    }
+    for node in crate::native::records::area::area_outline_preorder(
+        &lookup.snapshot,
+        &lookup.graph,
+    ) {
+        if seen.contains(&node.path) {
+            continue;
+        }
+        let description =
+            node.summary.as_deref().unwrap_or(node.title.as_str());
+        if let Some(line) = protocol::candidate_line(
+            OsStr::new(&node.link),
+            description,
+            "areas",
+            false,
+        ) {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// Computed notebook roots for `bob notebooks list -r`. Read-only scan;

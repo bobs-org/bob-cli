@@ -71,6 +71,8 @@ pub(crate) enum Kind {
     NotebookRoot,
     /// A computed album root for `bob albums list -r`.
     AlbumRoot,
+    /// A live non-inbox area note for `bob albums list -a`.
+    AreaNote,
     /// An area, project, or the vault root that can own a new album.
     AlbumParent,
     /// A parent allowed by the reference reparent command.
@@ -103,8 +105,18 @@ const TABLE: &[Entry] = &[
     },
     Entry {
         path: &["albums"],
+        arg: "area",
+        kind: Kind::AreaNote,
+    },
+    Entry {
+        path: &["albums"],
         arg: "root",
         kind: Kind::AlbumRoot,
+    },
+    Entry {
+        path: &["albums", "list"],
+        arg: "area",
+        kind: Kind::AreaNote,
     },
     Entry {
         path: &["albums", "list"],

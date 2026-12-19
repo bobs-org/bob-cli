@@ -1701,3 +1701,108 @@ fn numbered_on_text_field_holds_album_with_diagnostic() {
         "{issues:?}"
     );
 }
+
+#[test]
+fn root_album_sync_writes_preorder_walk_lines_and_keeps_root_and_area_catalogs_clean(
+) {
+    let temp = TempDir::new("album-sync-root-album");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    fs::create_dir_all(vault.join("journal")).expect("journal dir");
+    fs::create_dir_all(vault.join("workouts")).expect("workouts dir");
+    // Root tagged [[area]] intentionally verifies root.md never receives ## Albums.
+    write(&vault, "root.md", "---\ntype: [[area]]\n---\n\n# Root\n");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(
+        &vault,
+        "health.md",
+        "---\ntype: [[area]]\nparent: \"[[body]]\"\n---\n\n# Health\n",
+    );
+    write(
+        &vault,
+        "workouts.md",
+        "---\ntype: [[album]]\nparent: \"[[body]]\"\nsummary: Workouts.\nrecord:\n  noun: workout\n  label: Workout\n  fields:\n    kind:\n      values:\n        lift: Lift\n---\n\n# Workouts\n",
+    );
+    write(
+        &vault,
+        "journal.md",
+        concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[root]]\"\n",
+            "summary: Cross-area journal.\n",
+            "record:\n",
+            "  noun: entry\n",
+            "  label: Entry\n",
+            "  fields:\n",
+            "    area:\n",
+            "      required: true\n",
+            "      values: area\n",
+            "    status:\n",
+            "      values:\n",
+            "        open: Open\n",
+            "        done: Done\n",
+            "---\n\n",
+            "# Journal\n",
+        ),
+    );
+    write(
+        &vault,
+        "journal/h1.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: H1 Alpha\narea: \"[[health]]\"\nstatus: done\ncreated: 2026-04-02\n---\n",
+    );
+    write(
+        &vault,
+        "journal/b1.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: B1 Beta\narea: \"[[body]]\"\nstatus: open\ncreated: 2026-04-03\n---\n",
+    );
+    write(
+        &vault,
+        "journal/b2.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: B2 Gamma\narea: \"[[body]]\"\nstatus: open\ncreated: 2026-04-01\n---\n",
+    );
+    write(
+        &vault,
+        "journal/loose.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: Unlinked Note\nstatus: open\ncreated: 2026-04-04\n---\n",
+    );
+    commit_all(&vault, "root album sync fixture");
+
+    let sync_out = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(
+        sync_out.status.code(),
+        Some(0),
+        "{}",
+        format_output(&sync_out)
+    );
+
+    let journal_md = fs::read_to_string(vault.join("journal.md")).unwrap();
+    assert!(journal_md.contains("[!records]"), "{journal_md}");
+
+    let b1_md = fs::read_to_string(vault.join("journal/b1.md")).unwrap();
+    let b2_md = fs::read_to_string(vault.join("journal/b2.md")).unwrap();
+    let h1_md = fs::read_to_string(vault.join("journal/h1.md")).unwrap();
+    let loose_md = fs::read_to_string(vault.join("journal/loose.md")).unwrap();
+    assert!(b1_md.contains("[[journal|↑ Journal]]"), "{b1_md}");
+    assert!(b1_md.contains("[[journal/b2|B2 Gamma ›]]"), "{b1_md}");
+    assert!(b2_md.contains("[[journal/b1|‹ B1 Beta]]"), "{b2_md}");
+    assert!(b2_md.contains("[[journal/h1|H1 Alpha ›]]"), "{b2_md}");
+    assert!(h1_md.contains("[[journal/b2|‹ B2 Gamma]]"), "{h1_md}");
+    assert!(
+        h1_md.contains("[[journal/loose|Unlinked Note ›]]"),
+        "{h1_md}"
+    );
+    assert!(loose_md.contains("[[journal/h1|‹ H1 Alpha]]"), "{loose_md}");
+
+    let root_md = fs::read_to_string(vault.join("root.md")).unwrap();
+    assert!(
+        !root_md.contains("## Albums"),
+        "root.md must never receive a ## Albums catalog:\n{root_md}"
+    );
+    let body_md = fs::read_to_string(vault.join("body.md")).unwrap();
+    assert!(body_md.contains("## Albums"), "{body_md}");
+    assert!(body_md.contains("[[workouts|Workouts]]"), "{body_md}");
+    assert!(
+        !body_md.contains("[[journal"),
+        "area note must never receive root-album rows:\n{body_md}"
+    );
+}

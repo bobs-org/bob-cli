@@ -22,7 +22,8 @@ use super::{
 use crate::native::{
     host_catalog::FileEdit,
     records::{
-        schema::RecordDiagnosticCode, staged_record, FolderIndex, IndexedRecord,
+        area::AreaContext, schema::RecordDiagnosticCode, staged_record,
+        FolderIndex, IndexedRecord,
     },
 };
 
@@ -47,6 +48,7 @@ pub(crate) fn plan_album_walk_radius<F>(
     overlays: &[(PathBuf, String)],
     created: std::collections::HashSet<String>,
     text_of: F,
+    areas: Option<AreaContext<'_>>,
 ) -> AlbumWalkPlan
 where
     F: FnMut(&str) -> Option<String>,
@@ -57,6 +59,7 @@ where
         overlays,
         text_of,
         WalkScope::Radius { created },
+        areas,
     )
 }
 

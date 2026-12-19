@@ -2548,3 +2548,224 @@ fn prose_set_previews_its_scaffold_then_commits_and_undoes_exactly() {
     // Bob never writes the bound note.
     assert_eq!(fs::read(vault.join("post.md")).unwrap(), post);
 }
+
+#[test]
+fn walk_by_set_false_overrides_root_default_and_roundtrips_with_undo() {
+    let temp = TempDir::new("album-update-root-walk-by-false");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    write(&vault, "root.md", "# Root\n");
+    write(&vault, "body.md", "---\ntype: [[area]]\n---\n\n# Body\n");
+    write(&vault, "mind.md", "---\ntype: [[area]]\n---\n\n# Mind\n");
+    write(
+        &vault,
+        "journal.md",
+        concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[root]]\"\n",
+            "summary: Cross-area journal.\n",
+            "record:\n",
+            "  noun: entry\n",
+            "  label: Entry\n",
+            "  fields:\n",
+            "    area: {required: true, values: area}\n",
+            "    note: {}\n",
+            "---\n\n",
+            "# Journal\n",
+        ),
+    );
+    fs::create_dir_all(vault.join("journal")).expect("journal dir");
+    write(
+        &vault,
+        "journal/alpha.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: Alpha\narea: \"[[mind]]\"\n---\n",
+    );
+    write(
+        &vault,
+        "journal/beta.md",
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: Beta\narea: \"[[body]]\"\n---\n",
+    );
+    commit_all(&vault, "root album walk_by fixture");
+
+    let initial = list_json(&vault, &temp);
+    let initial_album = &initial["albums"][0];
+    assert_eq!(initial_album["root_album"], true, "{initial_album}");
+    assert_eq!(initial_album["walk_by"], Value::Null, "{initial_album}");
+    assert_eq!(
+        initial_album["walk_by_effective"], "area",
+        "{initial_album}"
+    );
+    assert_eq!(
+        initial_album["walk_by_origin"], "root_default",
+        "{initial_album}"
+    );
+    let absent_fp = initial_album["schema_fingerprint"]
+        .as_str()
+        .expect("fingerprint")
+        .to_owned();
+
+    // Sync once so effective root default walk lines exist.
+    let synced = run(&vault, &temp, &["sync", "-f", "json"]);
+    assert_eq!(synced.status.code(), Some(0), "{}", format_output(&synced));
+    let beta_before =
+        fs::read_to_string(vault.join("journal/beta.md")).unwrap();
+    let alpha_before =
+        fs::read_to_string(vault.join("journal/alpha.md")).unwrap();
+    assert!(
+        beta_before.contains("[[journal/alpha|Alpha ›]]"),
+        "Body should precede Mind in effective area walk:\n{beta_before}"
+    );
+    assert!(
+        alpha_before.contains("[[journal/beta|‹ Beta]]"),
+        "Alpha should follow Beta in effective area walk:\n{alpha_before}"
+    );
+
+    // Opt out with walk_by: false.
+    let disable_body =
+        envelope(&absent_fp, r#"{"op":"walk_by.set","field":false}"#);
+    let disabled = run_stdin(
+        &vault,
+        &temp,
+        &["update", "journal", "-f", "json"],
+        &disable_body,
+    );
+    assert_eq!(
+        disabled.status.code(),
+        Some(0),
+        "{}",
+        format_output(&disabled)
+    );
+    let disabled_json = json(&disabled);
+    let disabled_fp = disabled_json["after_fingerprint"]
+        .as_str()
+        .expect("after fingerprint")
+        .to_owned();
+    assert_ne!(
+        disabled_fp, absent_fp,
+        "walk_by: false must have a distinct fingerprint from Absent"
+    );
+    let after_false = fs::read_to_string(vault.join("journal.md")).unwrap();
+    assert!(after_false.contains("walk_by: false"), "{after_false}");
+    let alpha_disabled =
+        fs::read_to_string(vault.join("journal/alpha.md")).unwrap();
+    let beta_disabled =
+        fs::read_to_string(vault.join("journal/beta.md")).unwrap();
+    assert!(
+        alpha_disabled.contains("[[journal/beta|Beta ›]]"),
+        "expected flat Alpha -> Beta order after walk_by: false:\n{alpha_disabled}"
+    );
+    assert!(
+        beta_disabled.contains("[[journal/alpha|‹ Alpha]]"),
+        "expected flat Alpha -> Beta order after walk_by: false:\n{beta_disabled}"
+    );
+    let listed_disabled = &list_json(&vault, &temp)["albums"][0];
+    assert_eq!(listed_disabled["walk_by"], Value::Null, "{listed_disabled}");
+    assert_eq!(
+        listed_disabled["walk_by_effective"],
+        Value::Null,
+        "{listed_disabled}"
+    );
+    assert_eq!(
+        listed_disabled["walk_by_origin"], "disabled",
+        "{listed_disabled}"
+    );
+
+    // Explicitly setting walk_by: null removes walk_by: false and restores root default area walk.
+    let unset_body =
+        envelope(&disabled_fp, r#"{"op":"walk_by.set","field":null}"#);
+    let unset = run_stdin(
+        &vault,
+        &temp,
+        &["update", "journal", "-f", "json"],
+        &unset_body,
+    );
+    assert_eq!(unset.status.code(), Some(0), "{}", format_output(&unset));
+    let unset_json = json(&unset);
+    let after_unset_fp = unset_json["after_fingerprint"]
+        .as_str()
+        .expect("after unset fp")
+        .to_owned();
+    assert_eq!(after_unset_fp, absent_fp);
+    let after_unset = fs::read_to_string(vault.join("journal.md")).unwrap();
+    assert!(!after_unset.contains("walk_by:"), "{after_unset}");
+    let beta_unset = fs::read_to_string(vault.join("journal/beta.md")).unwrap();
+    assert!(
+        beta_unset.contains("[[journal/alpha|Alpha ›]]"),
+        "expected root default Body -> Mind walk restored:\n{beta_unset}"
+    );
+
+    // Undo the null clear via inverse_ops back to walk_by: false.
+    let undo_unset = serde_json::json!({
+        "schema_version": 1,
+        "expect": after_unset_fp,
+        "ops": unset_json["inverse_ops"],
+    });
+    let restored = run_stdin(
+        &vault,
+        &temp,
+        &["update", "journal", "-f", "json"],
+        &undo_unset.to_string(),
+    );
+    assert_eq!(
+        restored.status.code(),
+        Some(0),
+        "{}",
+        format_output(&restored)
+    );
+    assert_eq!(
+        json(&restored)["after_fingerprint"],
+        disabled_fp,
+        "undo should restore exact Disabled fingerprint"
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("journal.md")).unwrap(),
+        after_false,
+        "inverse undo should restore exact walk_by: false bytes"
+    );
+
+    // Explicitly set walk_by: area, then undo back to walk_by: false.
+    let set_area_body =
+        envelope(&disabled_fp, r#"{"op":"walk_by.set","field":"area"}"#);
+    let set_area = run_stdin(
+        &vault,
+        &temp,
+        &["update", "journal", "-f", "json"],
+        &set_area_body,
+    );
+    assert_eq!(
+        set_area.status.code(),
+        Some(0),
+        "{}",
+        format_output(&set_area)
+    );
+    let set_area_json = json(&set_area);
+    let after_area = fs::read_to_string(vault.join("journal.md")).unwrap();
+    assert!(after_area.contains("walk_by: area"), "{after_area}");
+    let listed_area = &list_json(&vault, &temp)["albums"][0];
+    assert_eq!(listed_area["walk_by"], "area", "{listed_area}");
+    assert_eq!(listed_area["walk_by_effective"], "area", "{listed_area}");
+    assert_eq!(listed_area["walk_by_origin"], "authored", "{listed_area}");
+
+    let undo_area = serde_json::json!({
+        "schema_version": 1,
+        "expect": set_area_json["after_fingerprint"],
+        "ops": set_area_json["inverse_ops"],
+    });
+    let undone_area = run_stdin(
+        &vault,
+        &temp,
+        &["update", "journal", "-f", "json"],
+        &undo_area.to_string(),
+    );
+    assert_eq!(
+        undone_area.status.code(),
+        Some(0),
+        "{}",
+        format_output(&undone_area)
+    );
+    assert_eq!(
+        fs::read_to_string(vault.join("journal.md")).unwrap(),
+        after_false,
+        "inverse undo from walk_by: area should restore exact walk_by: false bytes"
+    );
+}

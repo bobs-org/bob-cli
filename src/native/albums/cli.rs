@@ -94,12 +94,13 @@ pub(crate) fn build_cli_list() -> ClapCommand {
     ClapCommand::new("bob albums list")
         .about("List albums grouped by root (default)")
         .long_about(
-            "Albums grouped by root, with titles, record counts, group counts, freshness, and issue markers. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.",
+            "Albums grouped by root (and a Root group for vault-root albums), with titles, record counts, group counts, freshness, and issue markers. Pass `-a/--area` to show owned albums plus root-album slices for one area. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.",
         )
         .after_help(
-            "Examples:\n  bob albums\n  bob albums list\n  bob albums list -r body -f json\n\nSee docs/records.md for the album contract.",
+            "Examples:\n  bob albums\n  bob albums list\n  bob albums list -a dev\n  bob albums list -r body -f json\n\nSee docs/records.md for the album contract.",
         )
         .disable_help_flag(true)
+        .arg(area_arg())
         .arg(bob_dir_arg())
         .arg(format_arg())
         .arg(help_arg())
@@ -239,6 +240,14 @@ pub(crate) fn build_cli_update() -> ClapCommand {
         )
 }
 
+fn area_arg() -> Arg {
+    Arg::new("area")
+        .long("area")
+        .short('a')
+        .value_name("AREA")
+        .help("Filter to owned albums and root-album slices for one area")
+}
+
 fn bob_dir_arg() -> Arg {
     Arg::new("bob-dir")
         .long("bob-dir")
@@ -300,6 +309,10 @@ fn root_filter(matches: &ArgMatches) -> Option<String> {
         .map(|value| normalize_root(value))
 }
 
+fn area_filter(matches: &ArgMatches) -> Option<String> {
+    matches.get_one::<String>("area").cloned()
+}
+
 fn normalize_root(value: &str) -> String {
     let trimmed = value.trim();
     let without_md = trimmed
@@ -309,10 +322,13 @@ fn normalize_root(value: &str) -> String {
     without_md.to_string()
 }
 
-fn load_report(bob_dir: &std::path::Path) -> report::AlbumReport {
+fn load_report_with_snapshot(
+    bob_dir: &std::path::Path,
+) -> (report::AlbumReport, VaultSnapshot) {
     let snapshot = VaultSnapshot::load(bob_dir);
     let registry = AlbumRegistry::from_snapshot(bob_dir, &snapshot);
-    report::build_report(&registry, &snapshot)
+    let report = report::build_report(&registry, &snapshot);
+    (report, snapshot)
 }
 
 fn print_io_errors(errors: &[String]) {
@@ -324,7 +340,7 @@ fn print_io_errors(errors: &[String]) {
 fn execute_list(matches: &ArgMatches) -> i32 {
     let bob_dir = vault_from(matches);
     let json = format_is_json(matches);
-    let mut report = load_report(&bob_dir);
+    let (mut report, snapshot) = load_report_with_snapshot(&bob_dir);
     print_io_errors(&report.io_errors);
     if !report.io_errors.is_empty() && !json {
         return 1;
@@ -332,6 +348,8 @@ fn execute_list(matches: &ArgMatches) -> i32 {
     if let Some(root) = root_filter(matches) {
         report.filter_root(&root);
     }
+    let matched_area = area_filter(matches)
+        .and_then(|area| report.filter_area(&area, &snapshot));
     if !report.io_errors.is_empty() {
         println!("{}", report.to_json());
         return 1;
@@ -340,7 +358,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
         println!("{}", report.to_json());
         0
     } else {
-        output::print_list(&report, &bob_dir);
+        output::print_list(&report, &bob_dir, matched_area.as_deref());
         0
     }
 }
@@ -348,7 +366,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
 fn execute_check(matches: &ArgMatches) -> i32 {
     let bob_dir = vault_from(matches);
     let json = format_is_json(matches);
-    let report = load_report(&bob_dir);
+    let (report, _) = load_report_with_snapshot(&bob_dir);
     print_io_errors(&report.io_errors);
     if !report.io_errors.is_empty() && !json {
         return 1;

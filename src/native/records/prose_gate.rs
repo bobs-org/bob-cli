@@ -148,7 +148,7 @@ impl<'a> ProseGate<'a> {
             schema_fingerprint(
                 record_type,
                 declaration.plural.as_deref(),
-                declaration.walk_by.as_deref(),
+                &declaration.walk_by_selection(),
                 &declaration.tracks,
                 declaration.prose.as_ref(),
             )

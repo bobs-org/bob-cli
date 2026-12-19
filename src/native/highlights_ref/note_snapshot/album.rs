@@ -718,6 +718,7 @@ fn build_edition(
             crate::native::albums::walk::album_walk_order(
                 declaration,
                 &grouping_records,
+                None,
             )
         },
         Story::paths,

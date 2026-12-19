@@ -277,6 +277,11 @@ pub(crate) fn plan_indexes(
     }
 
     let mut catalog = RecordCatalog::new(vault);
+    let area_graph = report::registry_needs_area_graph(registry)
+        .then(|| crate::native::areas::graph::build_area_graph(snapshot));
+    let areas = area_graph.as_ref().map(|graph| {
+        crate::native::records::area::AreaContext { snapshot, graph }
+    });
     let mut dependencies = ReadDependencies::default();
     let mut albums = Vec::with_capacity(registry.albums.len());
     let mut edits = Vec::new();
@@ -318,8 +323,9 @@ pub(crate) fn plan_indexes(
                 );
             }
         }
-        let projection =
-            report::project_album_from_folder(album, folder, vault);
+        let projection = report::project_album_from_folder_with_areas(
+            album, folder, vault, areas,
+        );
         io_errors.extend(projection.io_errors);
         dependencies.extend(projection.track_plan.dependencies.clone());
         track_edits.extend(projection.track_plan.edits.clone());
@@ -630,12 +636,18 @@ fn verify_current_hosts(
                 ));
             };
             let folder = catalog.folder(&album.declaration.stem);
+            let walk_areas =
+                crate::native::albums::walk::load_area_lookup_for_walk(
+                    vault,
+                    &album.declaration,
+                );
             let plan = plan_album_walk(
                 &album.declaration,
                 folder,
                 &[],
                 |relative| std::fs::read_to_string(vault.join(relative)).ok(),
                 WalkScope::All,
+                walk_areas.as_ref().map(|lookup| lookup.as_context()),
             );
             let stale = plan.edits.iter().any(|edit| {
                 edit.path.to_string_lossy().replace('\\', "/") == key

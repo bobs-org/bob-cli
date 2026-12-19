@@ -32,7 +32,7 @@ use super::{
 use crate::native::agent_signature::{AgentSignature, AgentWarning};
 use crate::native::{
     albums::{
-        grouping::{group_value, GroupingRecord},
+        grouping::{group_value, record_area_path, GroupingRecord},
         index::IndexState,
         parse_album_declaration,
         prose_binding::{ProseBlock, ORDER_FIELD},
@@ -3300,13 +3300,21 @@ pub(super) fn plan_album_write_for_record(
             });
         return Err(reason);
     }
+    let walk_areas = album_walk::load_area_lookup_for_walk(vault, &declaration);
+    let walk_area_context =
+        walk_areas.as_ref().map(|lookup| lookup.as_context());
     let created: HashSet<String> = created_path
         .map(|path| path.to_string_lossy().replace('\\', "/"))
         .into_iter()
         .collect();
     let update_moves_group = created_path.is_none()
         && !preimages.is_empty()
-        && walk_membership_changed(&declaration, folder, overlays);
+        && walk_membership_changed(
+            &declaration,
+            folder,
+            overlays,
+            walk_area_context,
+        );
     let walk = (created_path.is_some() || update_moves_group).then(|| {
         album_write::plan_album_walk_radius(
             &declaration,
@@ -3314,6 +3322,7 @@ pub(super) fn plan_album_write_for_record(
             overlays,
             created.clone(),
             |relative| fs::read_to_string(vault.join(relative)).ok(),
+            walk_area_context,
         )
     });
     let (walk_edits, walk_files, walk_warnings) = match walk {
@@ -3361,7 +3370,7 @@ pub(super) fn plan_album_write_for_record(
             after: edit.after,
         }),
         state: planned.state,
-        walk_enabled: declaration.walk_by.is_some(),
+        walk_enabled: album_walk::walk_field(&declaration).is_some(),
         walk_edits,
         walk_files,
         walk_warnings,
@@ -3390,6 +3399,7 @@ fn walk_membership_changed(
     declaration: &AlbumDeclaration,
     folder: &super::catalog::FolderIndex,
     overlays: &[(PathBuf, String)],
+    areas: Option<super::area::AreaContext<'_>>,
 ) -> bool {
     let Some(field) = album_walk::walk_field(declaration) else {
         return false;
@@ -3404,8 +3414,19 @@ fn walk_membership_changed(
             .iter()
             .find(|note| &note.relative_path == target);
         indexed.zip(staged).is_some_and(|(before, after)| {
-            group_value(field, &GroupingRecord::from_indexed(before))
-                != group_value(field, &GroupingRecord::from_indexed(after))
+            let before_rec = GroupingRecord::from_indexed(before);
+            let after_rec = GroupingRecord::from_indexed(after);
+            match &field.kind {
+                FieldKind::Area => areas.is_some_and(|areas| {
+                    record_area_path(field, &before_rec, areas)
+                        != record_area_path(field, &after_rec, areas)
+                }),
+                FieldKind::Choices(_) => {
+                    group_value(field, &before_rec)
+                        != group_value(field, &after_rec)
+                }
+                _ => false,
+            }
         })
     })
 }
@@ -3934,12 +3955,14 @@ fn push_walk_findings(
         };
         texts.insert(slash, text);
     }
+    let walk_areas = album_walk::load_area_lookup_for_walk(vault, declaration);
     let plan = album_walk::plan_album_walk(
         declaration,
         folder,
         &[],
         |path| texts.get(path).cloned(),
         album_walk::WalkScope::All,
+        walk_areas.as_ref().map(|lookup| lookup.as_context()),
     );
     if matches!(
         plan.state,

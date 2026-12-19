@@ -2581,7 +2581,7 @@ pub(crate) mod tests {
             }
         }
         let fields = effective_track_fields(&declaration);
-        let walk_paths = album_walk_order(&declaration, &grouping);
+        let walk_paths = album_walk_order(&declaration, &grouping, None);
         let memberships = project_track_membership(
             &declaration,
             &fields,

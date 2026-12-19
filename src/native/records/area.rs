@@ -11,9 +11,17 @@ use crate::native::{
         RecordScalar, RecordType, RecordValue,
     },
     task_complete::successors::is_inbox_note,
-    vault_links::LinkResolution,
+    vault_links::{LinkResolution, NoteIndex},
     vault_root,
 };
+
+/// Borrowed `(VaultSnapshot, AreaGraph)` pair for grouping and reporting
+/// `FieldKind::Area` fields without reloading or cloning the snapshot.
+#[derive(Clone, Copy)]
+pub(crate) struct AreaContext<'a> {
+    pub(crate) snapshot: &'a VaultSnapshot,
+    pub(crate) graph: &'a AreaGraph,
+}
 
 /// Snapshot plus the area forest, loaded only when a schema has an Area
 /// field so ordinary capture stays off this path.
@@ -28,6 +36,13 @@ impl AreaLookup {
         let snapshot = VaultSnapshot::load_read_only(vault);
         let graph = build_area_graph(&snapshot);
         Self { snapshot, graph }
+    }
+
+    pub(crate) fn as_context(&self) -> AreaContext<'_> {
+        AreaContext {
+            snapshot: &self.snapshot,
+            graph: &self.graph,
+        }
     }
 
     pub(crate) fn needed_for(record_type: &RecordType) -> bool {
@@ -122,6 +137,67 @@ pub(crate) fn validate_record_value(
 
 pub(crate) fn is_live_area_link(snapshot: &VaultSnapshot, link: &str) -> bool {
     resolve_live_area(snapshot, link).is_ok()
+}
+
+pub(crate) fn resolve_live_area_path(
+    snapshot: &VaultSnapshot,
+    link: &str,
+) -> Option<PathBuf> {
+    resolve_live_area(snapshot, link).ok()
+}
+
+/// Canonical `AreaGraph` outline pre-order of live non-inbox areas: rooted
+/// areas in forest DFS pre-order, followed by any unrooted non-inbox live
+/// areas in deterministic stem/path order.
+pub(crate) fn area_outline_preorder<'a>(
+    snapshot: &VaultSnapshot,
+    graph: &'a AreaGraph,
+) -> Vec<&'a AreaNode> {
+    let index = snapshot.index();
+    let mut ordered = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    fn visit<'a>(
+        snapshot: &VaultSnapshot,
+        index: &NoteIndex,
+        graph: &'a AreaGraph,
+        path: &Path,
+        ordered: &mut Vec<&'a AreaNode>,
+        seen: &mut std::collections::HashSet<PathBuf>,
+    ) {
+        if !seen.insert(path.to_path_buf()) {
+            return;
+        }
+        let Some(node) = graph.areas.get(path) else {
+            return;
+        };
+        let contents = snapshot.contents(path).unwrap_or("");
+        if !is_inbox_note(path, contents, index) {
+            ordered.push(node);
+        }
+        for child in &node.children {
+            visit(snapshot, index, graph, child, ordered, seen);
+        }
+    }
+    for path in &graph.root_children {
+        visit(snapshot, &index, graph, path, &mut ordered, &mut seen);
+    }
+    let mut unrooted: Vec<&AreaNode> = graph
+        .areas
+        .iter()
+        .filter(|(path, _)| !seen.contains(*path))
+        .filter_map(|(path, node)| {
+            let contents = snapshot.contents(path).unwrap_or("");
+            (!is_inbox_note(path, contents, &index)).then_some(node)
+        })
+        .collect();
+    unrooted.sort_by(|left, right| {
+        left.stem
+            .to_lowercase()
+            .cmp(&right.stem.to_lowercase())
+            .then_with(|| left.path.cmp(&right.path))
+    });
+    ordered.extend(unrooted);
+    ordered
 }
 
 fn validate_area_link(

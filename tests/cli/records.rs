@@ -3826,6 +3826,8 @@ fn update_envelope_capability_in_album_reports() {
                 "album_track_numbers_v1",
                 "record_batch_v1",
                 "album_choice_rules_v1",
+                "album_area_field_v1",
+                "root_albums_v1",
                 "prose_albums_v1",
                 "prose_align_v1"
             ]),
@@ -5386,5 +5388,111 @@ fn records_rules_new_show_and_check_end_to_end() {
                 && f["field"] == "url"
         }),
         "{findings:?}"
+    );
+}
+
+#[test]
+fn root_album_defaults_walk_by_area_on_record_show_and_update() {
+    let temp = TempDir::new("bob-cli-root-album-records");
+    let vault = temp.path().join("vault");
+    let config = temp.path().join("config.yml");
+    fs::create_dir_all(vault.join("journal")).expect("create journal folder");
+    write_file(&config, "other: true\n");
+    write_file(&vault.join("root.md"), "# Root\n");
+    write_file(
+        &vault.join("body.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Body\n",
+    );
+    write_file(
+        &vault.join("health.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[body]]\"\n---\n\n# Health\n",
+    );
+    write_file(
+        &vault.join("journal.md"),
+        concat!(
+            "---\n",
+            "type: \"[[album]]\"\n",
+            "parent: \"[[root]]\"\n",
+            "summary: Cross-area journal.\n",
+            "record:\n",
+            "  noun: entry\n",
+            "  label: Entry\n",
+            "  fields:\n",
+            "    area: {required: true, values: area}\n",
+            "    status: {values: {open: Open, done: Done}}\n",
+            "---\n\n",
+            "# Journal\n",
+        ),
+    );
+    write_file(
+        &vault.join("mind.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Mind\n",
+    );
+    write_file(
+        &vault.join("journal/a_health.md"),
+        "---\nparent: \"[[journal]]\"\ntype: \"[[record]]\"\ntitle: A Health\narea: \"[[health]]\"\nstatus: open\n---\n\n# A Health\n",
+    );
+    let fixture = RecordsFixture {
+        _temp: temp,
+        vault,
+        config,
+    };
+
+    // Creating a new record writes an area-grouped walk line (Body before Health).
+    let created = records_command(&fixture)
+        .args([
+            "new",
+            "entry",
+            "Z Body",
+            "-s",
+            "area=body",
+            "-s",
+            "status=open",
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("create z_body entry");
+    assert_success(&created);
+
+    let z_body_md = fs::read_to_string(fixture.vault.join("journal/z_body.md"))
+        .expect("read z_body");
+    assert!(
+        z_body_md.contains("[[journal/a_health|A Health ›]]"),
+        "expected Body (Z Body) before Health (A Health) in outline pre-order:\n{z_body_md}"
+    );
+
+    let shown = records_command(&fixture)
+        .args(["show", "entry", "z_body", "-f", "json"])
+        .output()
+        .expect("show entry");
+    assert_success(&shown);
+    let shown_json = json(&shown);
+    assert_eq!(shown_json["record"]["walk"]["position"], 1, "{shown_json}");
+    assert_eq!(
+        shown_json["record"]["walk"]["group"]["field"], "area",
+        "{shown_json}"
+    );
+    assert_eq!(
+        shown_json["record"]["walk"]["group"]["value"], "[[body]]",
+        "{shown_json}"
+    );
+    assert_eq!(
+        shown_json["record"]["walk"]["group"]["label"], "Body",
+        "{shown_json}"
+    );
+
+    // Updating the record's area field to Mind moves it after A Health in outline pre-order.
+    let updated = records_command(&fixture)
+        .args(["update", "entry", "z_body", "-s", "area=mind", "-f", "json"])
+        .output()
+        .expect("update entry area to mind");
+    assert_success(&updated);
+    let z_body_after =
+        fs::read_to_string(fixture.vault.join("journal/z_body.md"))
+            .expect("read z_body after update");
+    assert!(
+        z_body_after.contains("[[journal/a_health|‹ A Health]]"),
+        "expected Mind (Z Body) after Health (A Health) in outline pre-order:\n{z_body_after}"
     );
 }

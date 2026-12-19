@@ -23,7 +23,7 @@ use crate::native::records::schema::album_schema_fingerprint;
 use crate::native::{
     albums::{
         output::split_icon, tracks::track_key_is_effectively_safe,
-        write::folder_complete, TrackSelection,
+        write::folder_complete, TrackSelection, WalkBySelection,
     },
     records::{
         catalog::FolderIndex,
@@ -116,9 +116,9 @@ pub(crate) struct IndexRefs {
     /// absent or invalid.
     pub(crate) index_group_by: Option<String>,
     pub(crate) index_facets: Vec<String>,
-    pub(crate) walk_by: Option<String>,
-    /// Whether a top-level `walk_by` key is present, including invalid
-    /// authored values whose effective selection is `None`.
+    pub(crate) walk_by: WalkBySelection,
+    /// Whether a top-level `walk_by` key is present, including `false` and
+    /// invalid authored values whose authored selection is `Absent`.
     pub(crate) walk_by_authored: bool,
     /// The `prose:` binding, held or not.
     pub(crate) prose: ProseState,
@@ -178,8 +178,8 @@ pub(crate) struct OpOutcome {
     pub(crate) inverse_ops: Vec<Op>,
     pub(crate) group_before: Option<String>,
     pub(crate) group_after: Option<String>,
-    pub(crate) walk_before: Option<String>,
-    pub(crate) walk_after: Option<String>,
+    pub(crate) walk_before: WalkBySelection,
+    pub(crate) walk_after: WalkBySelection,
     /// Authored presence after the batch, distinct from the effective
     /// selection so an explicit unset can remove an invalid key.
     pub(crate) walk_authored_after: bool,
@@ -283,10 +283,11 @@ pub(crate) fn apply_ops(
     // The final selection must still be valid against the final schema:
     // a batch that ends with an invalid selection refuses even when an
     // intermediate step was valid.
-    if let Some(selected) = walk_current.as_deref() {
+    if let WalkBySelection::Field(selected) = &walk_current {
         validate_walk_selection(
             &raw,
             selected,
+            inputs.index_refs.root_album,
             envelope_ops.len().saturating_sub(1),
         )?;
     }
@@ -356,7 +357,7 @@ pub(crate) fn apply_one(
     index: usize,
     raw: &mut Mapping,
     inputs: &ApplyInputs<'_>,
-    walk_current: &mut Option<String>,
+    walk_current: &mut WalkBySelection,
     walk_authored: &mut bool,
     prose: &mut ProseState,
 ) -> Result<OpResult, OpError> {
@@ -368,6 +369,7 @@ pub(crate) fn apply_one(
             field.clone(),
             index,
             raw,
+            inputs.index_refs.root_album,
             walk_current,
             walk_authored,
         ),
@@ -376,7 +378,7 @@ pub(crate) fn apply_one(
             index,
             raw,
             inputs,
-            walk_current.as_deref(),
+            walk_current.field_name(),
             prose,
         ),
         Op::FieldAdd {
@@ -666,20 +668,28 @@ fn describe_album_set(
 }
 
 fn apply_walk_by_set(
-    field: Option<String>,
+    field: WalkBySelection,
     index: usize,
     raw: &Mapping,
-    walk_current: &mut Option<String>,
+    root_album: bool,
+    walk_current: &mut WalkBySelection,
     walk_authored: &mut bool,
 ) -> Result<OpResult, OpError> {
-    match field.as_deref() {
-        None => {
+    match field {
+        WalkBySelection::Absent => {
             let prior = walk_current.clone();
-            *walk_current = None;
+            *walk_current = WalkBySelection::Absent;
             *walk_authored = false;
-            let summary = match prior.as_deref() {
-                Some(previous) => format!("unset walk_by (was {previous:?})"),
-                None => "unset walk_by (already unset)".to_owned(),
+            let summary = match &prior {
+                WalkBySelection::Field(previous) => {
+                    format!("unset walk_by (was {previous:?})")
+                }
+                WalkBySelection::Disabled => {
+                    "unset walk_by (was false)".to_owned()
+                }
+                WalkBySelection::Absent => {
+                    "unset walk_by (already unset)".to_owned()
+                }
             };
             let inverse = vec![Op::WalkBySet { field: prior }];
             Ok(OpResult {
@@ -694,7 +704,25 @@ fn apply_walk_by_set(
                 inverse,
             })
         }
-        Some(candidate) => {
+        WalkBySelection::Disabled => {
+            let prior = walk_current.clone();
+            *walk_current = WalkBySelection::Disabled;
+            *walk_authored = true;
+            let summary = "set walk_by to false".to_owned();
+            let inverse = vec![Op::WalkBySet { field: prior }];
+            Ok(OpResult {
+                op_index: index,
+                op_name: "walk_by.set",
+                summary,
+                derived_key: None,
+                filled: None,
+                count: None,
+                newly_invalid: 0,
+                scaffolded: Vec::new(),
+                inverse,
+            })
+        }
+        WalkBySelection::Field(candidate) => {
             if candidate.trim().is_empty() {
                 return Err(OpError::invalid(
                     "album_walk_by_invalid",
@@ -702,11 +730,11 @@ fn apply_walk_by_set(
                     "walk_by must be a non-empty field name",
                 ));
             }
-            validate_walk_selection(raw, candidate, index)?;
+            validate_walk_selection(raw, &candidate, root_album, index)?;
             let prior = walk_current.clone();
-            *walk_current = Some(candidate.to_owned());
-            *walk_authored = true;
             let summary = format!("set walk_by to {candidate:?}");
+            *walk_current = WalkBySelection::Field(candidate);
+            *walk_authored = true;
             let inverse = vec![Op::WalkBySet { field: prior }];
             Ok(OpResult {
                 op_index: index,
@@ -726,6 +754,7 @@ fn apply_walk_by_set(
 fn validate_walk_selection(
     raw: &Mapping,
     candidate: &str,
+    root_album: bool,
     index: usize,
 ) -> Result<(), OpError> {
     let Some(field_map) = field_mapping(raw, candidate) else {
@@ -740,11 +769,17 @@ fn validate_walk_selection(
     };
     let kind = field_kind_name(&field_map);
     let list = mapping_bool(&field_map, "list").unwrap_or(false);
-    if kind != "choices" || list {
+    let eligible = matches!(kind, "choices" | "area") && !list;
+    if !eligible {
+        let message = if root_album {
+            "walk_by must name a single-value choices or area field"
+        } else {
+            "walk_by must name a single-value choices field"
+        };
         let mut error = OpError::invalid(
             "album_walk_by_not_choices",
             index,
-            "walk_by must name a single-value choices field".to_owned(),
+            message.to_owned(),
         );
         error.key_path = Some("walk_by".to_owned());
         error.field = Some(candidate.to_owned());
@@ -1621,7 +1656,7 @@ fn apply_field_remove(
     index: usize,
     raw: &mut Mapping,
     inputs: &ApplyInputs<'_>,
-    walk_current: &Option<String>,
+    walk_current: &WalkBySelection,
 ) -> Result<OpResult, OpError> {
     let field_map = field_mapping(raw, field).ok_or_else(|| {
         let mut error = OpError::invalid(
@@ -1681,7 +1716,7 @@ fn apply_field_remove(
         error.field = Some(field.to_owned());
         return Err(error);
     }
-    if walk_current.as_deref() == Some(field) {
+    if walk_current.field_name() == Some(field) {
         let mut error = OpError::refusal(
             "walk_reference",
             index,
@@ -4671,7 +4706,7 @@ fields:
         index_by: None,
         index_group_by: None,
         index_facets: Vec::new(),
-        walk_by: None,
+        walk_by: WalkBySelection::Absent,
         walk_by_authored: false,
         prose: ProseState {
             block: None,
@@ -5415,7 +5450,7 @@ fields:
             index_by: Some("status".to_owned()),
             index_group_by: None,
             index_facets: vec!["location".to_owned()],
-            walk_by: None,
+            walk_by: WalkBySelection::Absent,
             walk_by_authored: false,
             prose: ProseState::default(),
             root_album: false,
@@ -5473,7 +5508,7 @@ fields:
             index_by: Some("extra".to_owned()),
             index_group_by: None,
             index_facets: Vec::new(),
-            walk_by: None,
+            walk_by: WalkBySelection::Absent,
             walk_by_authored: false,
             prose: ProseState::default(),
             root_album: false,
@@ -7275,6 +7310,7 @@ fields:
             &member_texts,
             vault,
             false,
+            None,
             None,
         );
         assert!(plan.io_errors.is_empty(), "{:?}", plan.io_errors);

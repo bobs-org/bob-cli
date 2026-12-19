@@ -9,7 +9,7 @@ use chrono::NaiveDate;
 
 use super::{
     catalog::{AlbumCatalogRecord, CatalogState},
-    report::{AlbumIssue, AlbumReport, AlbumReportEntry},
+    report::{AlbumAreaSlice, AlbumIssue, AlbumReport, AlbumReportEntry},
     AlbumIssueSeverity,
 };
 use crate::native::{
@@ -18,33 +18,61 @@ use crate::native::{
     style::{pad_right, Styler},
 };
 
-pub(crate) fn print_list(report: &AlbumReport, bob_dir: &Path) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ListGroupKey {
+    AreaRoot(String),
+    RootAlbums,
+    InvalidOrUnowned,
+}
+
+impl Ord for ListGroupKey {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        match (self, other) {
+            (Self::AreaRoot(a), Self::AreaRoot(b)) => a
+                .to_lowercase()
+                .cmp(&b.to_lowercase())
+                .then_with(|| a.cmp(b)),
+            (Self::AreaRoot(_), _) => std::cmp::Ordering::Less,
+            (_, Self::AreaRoot(_)) => std::cmp::Ordering::Greater,
+            (Self::RootAlbums, Self::RootAlbums) => std::cmp::Ordering::Equal,
+            (Self::RootAlbums, Self::InvalidOrUnowned) => {
+                std::cmp::Ordering::Less
+            }
+            (Self::InvalidOrUnowned, Self::RootAlbums) => {
+                std::cmp::Ordering::Greater
+            }
+            (Self::InvalidOrUnowned, Self::InvalidOrUnowned) => {
+                std::cmp::Ordering::Equal
+            }
+        }
+    }
+}
+
+impl PartialOrd for ListGroupKey {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub(crate) fn print_list(
+    report: &AlbumReport,
+    bob_dir: &Path,
+    area_path: Option<&str>,
+) {
     let styler = Styler::detect();
     if report.albums.is_empty() {
         println!("No albums.");
     } else {
-        let mut groups: BTreeMap<Option<String>, Vec<&AlbumReportEntry>> =
+        let mut groups: BTreeMap<ListGroupKey, Vec<&AlbumReportEntry>> =
             BTreeMap::new();
         for entry in &report.albums {
             groups.entry(list_group_key(entry)).or_default().push(entry);
         }
-        let mut ordered_keys: Vec<Option<String>> =
-            groups.keys().cloned().collect();
-        ordered_keys.sort_by(|left, right| match (left, right) {
-            (Some(a), Some(b)) => a
-                .to_lowercase()
-                .cmp(&b.to_lowercase())
-                .then_with(|| a.cmp(b)),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => std::cmp::Ordering::Equal,
-        });
 
         let source = DiskHomeSource::new(bob_dir);
         let mut resolver = HomeResolver::new(source);
 
-        for key in ordered_keys {
-            let mut entries = groups.get(&key).cloned().unwrap_or_default();
+        for (key, mut entries) in groups {
             entries.sort_by(|left, right| {
                 left.title
                     .to_lowercase()
@@ -52,14 +80,25 @@ pub(crate) fn print_list(report: &AlbumReport, bob_dir: &Path) {
                     .then_with(|| left.path.cmp(&right.path))
             });
             let header = match &key {
-                Some(root) => match hue_for_root(&mut resolver, root) {
-                    Some(code) => styler.xterm256(code, root),
-                    None => styler.bold(root),
-                },
-                None => styler.bold("invalid / unowned"),
+                ListGroupKey::AreaRoot(root) => {
+                    match hue_for_root(&mut resolver, root) {
+                        Some(code) => styler.xterm256(code, root),
+                        None => styler.bold(root),
+                    }
+                }
+                ListGroupKey::RootAlbums => styler.bold("Root"),
+                ListGroupKey::InvalidOrUnowned => {
+                    styler.bold("invalid / unowned")
+                }
             };
             println!("{header}");
-            print_rows(&entries, &styler);
+            if matches!(key, ListGroupKey::RootAlbums)
+                && let Some(area_path) = area_path
+            {
+                print_slice_rows(&entries, area_path, &styler);
+            } else {
+                print_rows(&entries, &styler);
+            }
             println!();
         }
     }
@@ -99,15 +138,19 @@ fn print_catalog_statuses(catalogs: &[AlbumCatalogRecord], styler: &Styler) {
     }
 }
 
-fn list_group_key(entry: &AlbumReportEntry) -> Option<String> {
+fn list_group_key(entry: &AlbumReportEntry) -> ListGroupKey {
     if entry
         .issues
         .iter()
         .any(|issue| issue.severity == AlbumIssueSeverity::Error)
     {
-        None
+        ListGroupKey::InvalidOrUnowned
+    } else if entry.root_album {
+        ListGroupKey::RootAlbums
+    } else if let Some(root) = &entry.root {
+        ListGroupKey::AreaRoot(root.clone())
     } else {
-        entry.root.clone()
+        ListGroupKey::InvalidOrUnowned
     }
 }
 
@@ -138,6 +181,69 @@ fn print_rows(entries: &[&AlbumReportEntry], styler: &Styler) {
     }
 }
 
+fn print_slice_rows(
+    entries: &[&AlbumReportEntry],
+    area_path: &str,
+    styler: &Styler,
+) {
+    let title_width = entries
+        .iter()
+        .map(|entry| display_title_width(entry))
+        .max()
+        .unwrap_or(0);
+    let stem_width = entries
+        .iter()
+        .map(|entry| entry.stem.chars().count() + 1)
+        .max()
+        .unwrap_or(0);
+    for entry in entries {
+        let Some(slice) = entry
+            .slices
+            .iter()
+            .find(|slice| slice.area_path == area_path)
+        else {
+            continue;
+        };
+        let emoji = entry.emoji.as_deref().unwrap_or(" ");
+        let title = pad_right(
+            &styler.bold(&entry.title),
+            title_width + ansi_pad(styler, &entry.title),
+        );
+        let stem = pad_right(&format!("{}/", entry.stem), stem_width);
+        let counts = slice_counts_text(entry, slice);
+        let age = age_text(slice.last_record.as_deref())
+            .map(|age| format!("  {age}"))
+            .unwrap_or_default();
+        let issues = issue_marker(entry);
+        println!("  {emoji} {title}  {stem}  🌳 ROOT  {counts}{age}{issues}");
+    }
+}
+
+fn slice_counts_text(
+    entry: &AlbumReportEntry,
+    slice: &AlbumAreaSlice,
+) -> String {
+    let mut parts = vec![format!(
+        "{} in {} / {}",
+        slice.count, slice.area_title, entry.records
+    )];
+    if let Some(lead) = &slice.lead {
+        parts.push(lead_count_text(&lead.label, lead.count));
+    }
+    parts.join(" · ")
+}
+
+fn lead_count_text(label: &str, count: usize) -> String {
+    let (icon, rest) = split_icon(label);
+    match icon {
+        Some(icon) if !rest.is_empty() => {
+            format!("{icon} {count} {}", lowercase_rest(rest))
+        }
+        Some(icon) => format!("{icon} {count}"),
+        None => format!("{count} {label}"),
+    }
+}
+
 fn display_title_width(entry: &AlbumReportEntry) -> usize {
     entry.title.chars().count()
 }
@@ -157,6 +263,9 @@ fn counts_text(entry: &AlbumReportEntry) -> String {
     }
     if entry.needs_status > 0 {
         parts.push(format!("⚠️ {}", entry.needs_status));
+    }
+    if entry.root_album && entry.needs_area > 0 {
+        parts.push(format!("⚠️ {} area", entry.needs_area));
     }
     parts.join(" · ")
 }

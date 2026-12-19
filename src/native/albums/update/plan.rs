@@ -30,9 +30,14 @@ use crate::native::{
         write::{folder_complete, plan_album_write},
         AlbumFinding, AlbumIssueSeverity,
     },
+    areas::graph::build_area_graph,
     host_catalog::{FileEdit, ReadDependencies},
     notebooks::snapshot::VaultSnapshot,
-    records::catalog::{frontmatter_from_markdown, FolderIndex, RecordCatalog},
+    records::{
+        area::AreaContext,
+        catalog::{frontmatter_from_markdown, FolderIndex, RecordCatalog},
+        schema::FieldKind,
+    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +189,7 @@ pub(crate) fn plan_update(
     let before_fingerprint = schema_fingerprint(
         before_type,
         entry.declaration.plural.as_deref(),
-        entry.declaration.walk_by.as_deref(),
+        &entry.declaration.walk_by_selection(),
         &entry.declaration.tracks,
         entry.declaration.prose.as_ref(),
     );
@@ -206,7 +211,7 @@ pub(crate) fn plan_update(
         index_by: entry.declaration.index_by.clone(),
         index_group_by: entry.declaration.index_group_by.clone(),
         index_facets: entry.declaration.index_facets.clone(),
-        walk_by: entry.declaration.walk_by.clone(),
+        walk_by: entry.declaration.walk_by_selection(),
         walk_by_authored: entry.declaration.walk_by_authored,
         prose: ProseState::new(
             entry.declaration.prose.as_ref(),
@@ -341,7 +346,7 @@ pub(crate) fn plan_update(
     let after_fingerprint = schema_fingerprint(
         after_type,
         proposed.declaration.plural.as_deref(),
-        proposed.declaration.walk_by.as_deref(),
+        &proposed.declaration.walk_by_selection(),
         &proposed.declaration.tracks,
         proposed.declaration.prose.as_ref(),
     );
@@ -380,15 +385,24 @@ pub(crate) fn plan_update(
     let needs_replan = walk_needs_replan(
         &entry.declaration,
         &proposed.declaration,
-        &op_outcome,
+        entry.parent_kind == Some("root"),
+        proposed.parent_kind == Some("root"),
     );
     let walk_edits = if needs_replan {
+        let walk_graph = walk::walk_field(&proposed.declaration)
+            .filter(|field| matches!(field.kind, FieldKind::Area))
+            .map(|_| build_area_graph(&overlay));
+        let walk_areas = walk_graph.as_ref().map(|graph| AreaContext {
+            snapshot: &overlay,
+            graph,
+        });
         let walk_plan = walk::plan_album_walk(
             &proposed.declaration,
             folder,
             &[],
             |relative| fs::read_to_string(vault.join(relative)).ok(),
             WalkScope::All,
+            walk_areas,
         );
         walk_plan.edits
     } else {
@@ -502,15 +516,18 @@ fn refused_note(
 fn walk_needs_replan(
     before_decl: &crate::native::albums::AlbumDeclaration,
     proposed_decl: &crate::native::albums::AlbumDeclaration,
-    outcome: &OpOutcome,
+    before_root: bool,
+    proposed_root: bool,
 ) -> bool {
-    if outcome.walk_before != outcome.walk_after {
+    let before_effective = before_decl.resolve_effective_walk(before_root).0;
+    let after_effective = proposed_decl.resolve_effective_walk(proposed_root).0;
+    if before_effective != after_effective {
         return true;
     }
     if before_decl.title != proposed_decl.title {
         return true;
     }
-    let Some(selected) = outcome.walk_after.as_deref() else {
+    let Some(selected) = after_effective else {
         return false;
     };
     walk_field_preorder(before_decl, selected)
@@ -756,7 +773,7 @@ mod tests {
         let expect = schema_fingerprint(
             record_type,
             registry.albums[0].declaration.plural.as_deref(),
-            registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.walk_by_selection(),
             &registry.albums[0].declaration.tracks,
             None,
         );
@@ -817,7 +834,7 @@ mod tests {
         let expect = schema_fingerprint(
             record_type,
             registry.albums[0].declaration.plural.as_deref(),
-            registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.walk_by_selection(),
             &registry.albums[0].declaration.tracks,
             None,
         );
@@ -857,7 +874,7 @@ mod tests {
         let expect = schema_fingerprint(
             record_type,
             registry.albums[0].declaration.plural.as_deref(),
-            registry.albums[0].declaration.walk_by.as_deref(),
+            &registry.albums[0].declaration.walk_by_selection(),
             &registry.albums[0].declaration.tracks,
             None,
         );
@@ -890,7 +907,7 @@ mod tests {
         let expect = schema_fingerprint(
             record_type,
             None,
-            None,
+            &crate::native::albums::WalkBySelection::Absent,
             &crate::native::albums::TrackSelection::Default,
             None,
         );

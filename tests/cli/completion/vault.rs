@@ -1354,3 +1354,44 @@ fn record_providers_use_the_explicit_vaults_album_registry() {
     drop(lock);
     assert_eq!(tree_hashes(&explicit_vault), before);
 }
+
+#[test]
+fn albums_list_area_flag_completes_non_root_area_notes() {
+    let fixture = fixture();
+    write_file(
+        &fixture.vault.join("root.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Root\n",
+    );
+    write_file(
+        &fixture.vault.join("body.md"),
+        "---\ntype: \"[[area]]\"\n---\n\n# Body\n",
+    );
+    write_file(
+        &fixture.vault.join("sub/health.md"),
+        "---\ntype: \"[[area]]\"\nparent: \"[[body]]\"\n---\n\n# Health\n",
+    );
+    write_file(
+        &fixture.vault.join("notes.md"),
+        "---\ntype: \"[[note]]\"\n---\n\n# Notes\n",
+    );
+
+    let out = complete(&fixture, &["bob", "albums", "list", "-a", ""]);
+    assert_success(&out);
+    let suggested = values(&out);
+    assert!(
+        suggested.iter().any(|v| v == "body"),
+        "expected area body in {suggested:?}"
+    );
+    assert!(
+        suggested.iter().any(|v| v == "health" || v == "sub/health"),
+        "expected child area health in {suggested:?}"
+    );
+    assert!(
+        !suggested.iter().any(|v| v == "root"),
+        "root must not appear as an area filter candidate: {suggested:?}"
+    );
+    assert!(
+        !suggested.iter().any(|v| v == "notes"),
+        "non-area notes must not appear: {suggested:?}"
+    );
+}

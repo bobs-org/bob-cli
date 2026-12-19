@@ -140,11 +140,14 @@ See docs/records.md for the album creation contract.
 List albums grouped by root (default)
 
 ```text title="bob albums list --help"
-Albums grouped by root, with titles, record counts, group counts, freshness, and issue markers. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.
+Albums grouped by root (and a Root group for vault-root albums), with titles, record counts, group counts, freshness, and issue markers. Pass `-a/--area` to show owned albums plus root-album slices for one area. The report also includes health for each generated `## Albums` owner catalog, including stale catalogs whose last album was removed. Run `bob albums sync` to repair catalog findings. This command is read-only. Bare `bob albums` runs this command.
 
 Usage: bob albums list [OPTIONS]
 
 Options:
+  -a, --area <AREA>
+          Filter to owned albums and root-album slices for one area
+
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
 
@@ -163,6 +166,7 @@ Options:
 Examples:
   bob albums
   bob albums list
+  bob albums list -a dev
   bob albums list -r body -f json
 
 See docs/records.md for the album contract.

@@ -359,12 +359,17 @@ pub(super) fn stage_record_walks(
         if text_unavailable {
             continue;
         }
+        let walk_areas = crate::native::albums::walk::load_area_lookup_for_walk(
+            &request.bob_dir,
+            &declaration,
+        );
         let walk = album_write::plan_album_walk_radius(
             &declaration,
             &folder,
             &overlays,
             created.clone(),
             |relative| text_by_path.get(relative).cloned(),
+            walk_areas.as_ref().map(|lookup| lookup.as_context()),
         );
 
         for damaged in &walk.warnings {

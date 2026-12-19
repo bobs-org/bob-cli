@@ -808,7 +808,7 @@ Words of mine.
             let expect = schema_fingerprint(
                 album.record_type.as_ref().expect("schema"),
                 album.plural.as_deref(),
-                album.walk_by.as_deref(),
+                &album.walk_by_selection(),
                 &album.tracks,
                 album.prose.as_ref(),
             );

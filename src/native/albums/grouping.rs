@@ -14,6 +14,7 @@ use crate::native::{
     capture_block_ids::wikilink_phrase,
     highlights_ref::humanize_stem,
     records::{
+        area::{area_outline_preorder, resolve_live_area_path, AreaContext},
         catalog::IndexedRecord,
         choice_outline::ChoiceOutline,
         schema::{
@@ -478,6 +479,79 @@ pub(crate) fn bucket_choice_members_in_outline_order<'a>(
         .filter_map(|node| by_value.remove(&node.key))
         .collect();
     (ordered, needs)
+}
+
+/// Resolve a record's scalar `FieldKind::Area` value to its canonical live
+/// non-inbox area path. Missing, blank, list-shaped, inbox, non-area, and
+/// unresolved values return `None`.
+pub(crate) fn record_area_path(
+    field: &RecordField,
+    record: &GroupingRecord,
+    areas: AreaContext<'_>,
+) -> Option<std::path::PathBuf> {
+    if field.list || !matches!(field.kind, FieldKind::Area) {
+        return None;
+    }
+    let value = record
+        .fields
+        .iter()
+        .find(|(key, _)| key == &field.key)
+        .map(|(_, value)| value)?;
+    let IndexedFieldValue::Scalar(raw) = value else {
+        return None;
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    resolve_live_area_path(areas.snapshot, trimmed)
+}
+
+/// Bucket records by a scalar `FieldKind::Area` field in canonical `AreaGraph`
+/// outline pre-order. Empty areas are omitted; unresolved, missing, inbox,
+/// and non-area values collect in `needs`.
+pub(crate) fn bucket_area_members<'a>(
+    field: &RecordField,
+    records: &'a [GroupingRecord],
+    areas: Option<AreaContext<'_>>,
+) -> (Vec<ChoiceBucket<'a>>, Vec<&'a GroupingRecord>) {
+    let Some(areas) = areas else {
+        return (Vec::new(), records.iter().collect());
+    };
+    if field.list || !matches!(field.kind, FieldKind::Area) {
+        return (Vec::new(), records.iter().collect());
+    }
+    let mut by_area: std::collections::HashMap<
+        std::path::PathBuf,
+        Vec<&'a GroupingRecord>,
+    > = std::collections::HashMap::new();
+    let mut needs = Vec::new();
+    for record in records {
+        match record_area_path(field, record, areas) {
+            Some(area_path) => {
+                by_area.entry(area_path).or_default().push(record);
+            }
+            None => needs.push(record),
+        }
+    }
+    let mut occupied = Vec::new();
+    for node in area_outline_preorder(areas.snapshot, areas.graph) {
+        if let Some(members) = by_area.remove(&node.path) {
+            occupied.push(ChoiceBucket {
+                value: format!("[[{}]]", node.link),
+                label: node.title.clone(),
+                members,
+            });
+        }
+    }
+    if !by_area.is_empty() {
+        let mut leftovers = by_area.into_iter().collect::<Vec<_>>();
+        leftovers.sort_by(|left, right| left.0.cmp(&right.0));
+        for (_, members) in leftovers {
+            needs.extend(members);
+        }
+    }
+    (occupied, needs)
 }
 
 fn facets(

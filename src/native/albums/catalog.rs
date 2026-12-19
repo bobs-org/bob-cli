@@ -233,7 +233,11 @@ pub(crate) fn catalog_read_dependencies(
         }
     }
     for (path, file) in &snapshot.files {
-        if !matches!(file.lite.kind, LiteKind::Area | LiteKind::Project { .. })
+        if crate::native::vault_root::is_vault_root_path(&display_slash(path))
+            || !matches!(
+                file.lite.kind,
+                LiteKind::Area | LiteKind::Project { .. }
+            )
         {
             continue;
         }
@@ -341,7 +345,11 @@ fn build_graph(
     let mut graph = CatalogGraph::default();
 
     for (path, file) in &snapshot.files {
-        if !matches!(file.lite.kind, LiteKind::Area | LiteKind::Project { .. })
+        if crate::native::vault_root::is_vault_root_path(&display_slash(path))
+            || !matches!(
+                file.lite.kind,
+                LiteKind::Area | LiteKind::Project { .. }
+            )
         {
             continue;
         }
@@ -363,6 +371,12 @@ fn build_graph(
     }
 
     for entry in &registry.albums {
+        // Root albums live directly under `root.md`, which never stores a
+        // `## Albums` catalog, and root-album slices are never written into
+        // area notes' stored callouts.
+        if entry.parent_kind == Some("root") {
+            continue;
+        }
         // Ownership is structural and independent of schema usability. A
         // schema-invalid album with a resolved owner still gets a catalog row.
         let Some(owner) = entry.parent_path.as_ref() else {
@@ -791,5 +805,82 @@ mod tests {
         assert!(!required_host_catalog_is_current(Some(host)));
         assert!(host_catalog_is_current(None));
         assert!(!required_host_catalog_is_current(None));
+    }
+
+    #[test]
+    fn root_notes_skip_albums_catalog_and_areas_skip_root_albums() {
+        let temp = tempfile::tempdir().unwrap();
+        let vault = temp.path();
+        std::fs::write(
+            vault.join("root.md"),
+            "---\ntype: [[area]]\n---\n\n# Root\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("body.md"),
+            "---\ntype: [[area]]\n---\n\n# Body\n",
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("journal.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[root]]\"\n",
+                "summary: Cross-area journal.\n",
+                "record:\n",
+                "  noun: entry\n",
+                "  fields:\n",
+                "    area: {required: true, values: area}\n",
+                "---\n\n",
+                "# Journal\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            vault.join("workouts.md"),
+            concat!(
+                "---\n",
+                "type: [[album]]\n",
+                "parent: \"[[body]]\"\n",
+                "summary: Workouts.\n",
+                "record:\n",
+                "  noun: workout\n",
+                "  fields:\n",
+                "    kind: {values: {lift: Lift}}\n",
+                "---\n\n",
+                "# Workouts\n",
+            ),
+        )
+        .unwrap();
+
+        let snapshot = VaultSnapshot::load_read_only(vault);
+        let registry = AlbumRegistry::from_snapshot(vault, &snapshot);
+        let plan = plan_catalogs(&snapshot, &registry);
+        assert!(
+            plan.host(Path::new("root.md")).is_none(),
+            "root.md must never get a catalog plan"
+        );
+        assert!(
+            plan.hosts_for_album(Path::new("journal.md")).is_empty(),
+            "root album must not belong to any host catalog"
+        );
+        let body_host = plan.host(Path::new("body.md")).expect("body host");
+        assert_eq!(body_host.record.albums, 1);
+        assert_eq!(
+            plan.hosts_for_album(Path::new("workouts.md")),
+            vec![PathBuf::from("body.md")]
+        );
+        let body_edit = body_host.edit.as_ref().expect("body catalog edit");
+        assert!(
+            body_edit.after.contains("[[workouts|Workouts]]"),
+            "{}",
+            body_edit.after
+        );
+        assert!(
+            !body_edit.after.contains("[[journal"),
+            "{}",
+            body_edit.after
+        );
     }
 }

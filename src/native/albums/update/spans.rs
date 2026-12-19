@@ -19,8 +19,9 @@ use super::{
     protocol::{Op, Restoration, RestoreSpan, TOP_LEVEL_KEYS},
 };
 use crate::native::{
-    albums::prose_binding::{
-        scalar_text, section_heading, DEFAULT_SECTION_FIELD,
+    albums::{
+        prose_binding::{scalar_text, section_heading, DEFAULT_SECTION_FIELD},
+        WalkBySelection,
     },
     projects::wikilink_path_target,
     yaml_spans::{
@@ -167,7 +168,7 @@ pub(crate) fn apply_schema_ops(
         if matches!(op, Op::WalkBySet { .. }) {
             current_text = patch_walk_by(
                 &current_text,
-                next_walk.as_deref(),
+                &next_walk,
                 op,
                 restorations[index].as_ref(),
             )?;
@@ -570,7 +571,7 @@ fn validate_flow_map_keys(
 /// close. Restoration may only name `walk_by`.
 fn patch_walk_by(
     markdown: &str,
-    desired: Option<&str>,
+    desired: &WalkBySelection,
     op: &Op,
     restoration: Option<&Restoration>,
 ) -> Result<String, SpanError> {
@@ -629,8 +630,8 @@ fn patch_walk_by(
     let entries = block_entries(&doc.lines, 1, doc.close, 0)?;
     let existing = entries.iter().find(|entry| entry.key == "walk_by");
     match (existing, desired) {
-        (None, None) => Ok(markdown.to_owned()),
-        (Some(entry), None) => {
+        (None, WalkBySelection::Absent) => Ok(markdown.to_owned()),
+        (Some(entry), WalkBySelection::Absent) => {
             // Remove the whole entry span; unrelated lines stay byte-identical.
             let mut lines = doc.lines.clone();
             lines.drain(entry.start..=entry.end);
@@ -651,7 +652,19 @@ fn patch_walk_by(
             doc.lines = lines;
             Ok(join_lines(&doc.lines))
         }
-        (None, Some(value)) => {
+        (None, WalkBySelection::Disabled) => {
+            let rendered = render_entry(
+                "walk_by",
+                &YamlValue::Bool(false),
+                0,
+                &doc.newline,
+            );
+            let close = doc.close;
+            let mut lines = doc.lines.clone();
+            lines.splice(close..close, rendered);
+            Ok(join_lines(&lines))
+        }
+        (None, WalkBySelection::Field(value)) => {
             let rendered = render_entry(
                 "walk_by",
                 &YamlValue::String(value.to_owned()),
@@ -659,19 +672,38 @@ fn patch_walk_by(
                 &doc.newline,
             );
             let close = doc.close;
-            let rendered_len = rendered.len();
             let mut lines = doc.lines.clone();
             lines.splice(close..close, rendered);
-            let _ = rendered_len;
             Ok(join_lines(&lines))
         }
-        (Some(entry), Some(value)) => {
+        (Some(entry), WalkBySelection::Disabled) => {
+            let _ = line_value(&doc.lines, entry)?.0;
+            if parse_top_level_walk_by(&doc.lines, entry)
+                == Some(WalkBySelection::Disabled)
+                && overrides.is_empty()
+            {
+                return Ok(markdown.to_owned());
+            }
+            let patched = replace_entry_value(
+                &doc.lines,
+                entry,
+                &YamlValue::Bool(false),
+                &doc.newline,
+            );
+            let mut lines = doc.lines.clone();
+            lines.splice(entry.start..=entry.end, patched);
+            Ok(join_lines(&lines))
+        }
+        (Some(entry), WalkBySelection::Field(value)) => {
             let current_inline = line_value(&doc.lines, entry)?.0;
             // Compare decoded scalar text to avoid rewriting identical values
             // with different quoting; the caller treats semantic no-ops
             // before reaching here, but per-op idempotence still holds.
-            let current_value = parse_top_level_scalar(&doc.lines, entry);
-            if current_value.as_deref() == Some(value) && overrides.is_empty() {
+            if parse_top_level_walk_by(&doc.lines, entry)
+                .as_ref()
+                .is_some_and(|parsed| parsed == desired)
+                && overrides.is_empty()
+            {
                 // Preserve original quoting/comments when the value is
                 // already correct.
                 return Ok(markdown.to_owned());
@@ -691,14 +723,18 @@ fn patch_walk_by(
     }
 }
 
-fn parse_top_level_scalar(lines: &[Line], entry: &Entry) -> Option<String> {
+fn parse_top_level_walk_by(
+    lines: &[Line],
+    entry: &Entry,
+) -> Option<WalkBySelection> {
     let (inline, _) = line_value(lines, entry).ok()?;
     if inline.is_empty() {
         return None;
     }
     match serde_yaml::from_str::<YamlValue>(&inline) {
-        Ok(YamlValue::String(text)) => Some(text),
-        Ok(YamlValue::Null) => None,
+        Ok(YamlValue::String(text)) => Some(WalkBySelection::Field(text)),
+        Ok(YamlValue::Bool(false)) => Some(WalkBySelection::Disabled),
+        Ok(YamlValue::Null) => Some(WalkBySelection::Absent),
         _ => None,
     }
 }
@@ -800,14 +836,15 @@ fn apply_top_level_prior(
 fn emitted_walk_selection(
     markdown: &str,
     stem: &str,
-) -> Result<Option<String>, SpanError> {
+) -> Result<WalkBySelection, SpanError> {
     let stripped = markdown.trim_start_matches('\u{feff}');
     let relative = format!("{stem}.md");
     Ok(crate::native::albums::parse_album_declaration(
         Path::new(&relative),
         stripped,
     )
-    .and_then(|declaration| declaration.walk_by))
+    .map(|declaration| declaration.walk_by_selection())
+    .unwrap_or(WalkBySelection::Absent))
 }
 
 /// Line index at which to insert a restored absent top-level entry.
@@ -2078,18 +2115,21 @@ mod tests {
             Path::new("eat.md"),
             markdown.trim_start_matches('\u{feff}'),
         )
-        .map(|declaration| IndexRefs {
-            index_by: declaration.index_by,
-            index_group_by: declaration.index_group_by,
-            index_facets: declaration.index_facets,
-            walk_by: declaration.walk_by,
-            walk_by_authored: declaration.walk_by_authored,
-            // No vault here, so a well-formed block counts as bound.
-            prose: ProseState::new(
-                declaration.prose.as_ref(),
-                declaration.prose.as_ref().is_some_and(|block| block.valid),
-            ),
-            root_album: false,
+        .map(|declaration| {
+            let walk_by = declaration.walk_by_selection();
+            IndexRefs {
+                index_by: declaration.index_by,
+                index_group_by: declaration.index_group_by,
+                index_facets: declaration.index_facets,
+                walk_by,
+                walk_by_authored: declaration.walk_by_authored,
+                // No vault here, so a well-formed block counts as bound.
+                prose: ProseState::new(
+                    declaration.prose.as_ref(),
+                    declaration.prose.as_ref().is_some_and(|block| block.valid),
+                ),
+                root_album: false,
+            }
         })
         .unwrap_or_default()
     }
@@ -2456,7 +2496,7 @@ mod tests {
         let (edit, raw, ty) = apply(
             &original,
             &[Op::WalkBySet {
-                field: Some("status".to_owned()),
+                field: WalkBySelection::Field("status".to_owned()),
             }],
         );
         assert!(!edit.changed, "quoted equivalent is a semantic no-op");
@@ -2467,8 +2507,12 @@ mod tests {
     #[test]
     fn explicit_unset_removes_an_invalid_authored_key() {
         let original = album_with_walk("walk_by: missing\n");
-        let (edit, raw, ty) =
-            apply(&original, &[Op::WalkBySet { field: None }]);
+        let (edit, raw, ty) = apply(
+            &original,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Absent,
+            }],
+        );
         assert!(edit.changed);
         assert!(
             !edit.contents.contains("walk_by"),
@@ -2489,8 +2533,12 @@ mod tests {
     #[test]
     fn unset_inverse_restores_walk_by_between_neighbors() {
         let original = album_with_walk("walk_by: status\n");
-        let (edit, raw, ty) =
-            apply(&original, &[Op::WalkBySet { field: None }]);
+        let (edit, raw, ty) = apply(
+            &original,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Absent,
+            }],
+        );
         assert!(!edit.contents.contains("walk_by"), "{}", edit.contents);
         inverse_roundtrip(&original, &edit, &raw, &ty);
         assert!(
@@ -2505,13 +2553,17 @@ mod tests {
         let (set, raw, ty) = apply(
             &original,
             &[Op::WalkBySet {
-                field: Some("status".to_owned()),
+                field: WalkBySelection::Field("status".to_owned()),
             }],
         );
         assert!(set.contents.contains("walk_by: status"));
         inverse_roundtrip(&original, &set, &raw, &ty);
-        let (unset, _, _) =
-            apply(&set.contents, &[Op::WalkBySet { field: None }]);
+        let (unset, _, _) = apply(
+            &set.contents,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Absent,
+            }],
+        );
         assert_eq!(unset.contents, original);
     }
 
@@ -2530,7 +2582,7 @@ mod tests {
         let error = apply_restored(
             &original,
             &[Op::WalkBySet {
-                field: Some("status".to_owned()),
+                field: WalkBySelection::Field("status".to_owned()),
             }],
             &restorations,
         )
@@ -2552,7 +2604,9 @@ mod tests {
         })];
         let error = apply_restored(
             &original,
-            &[Op::WalkBySet { field: None }],
+            &[Op::WalkBySet {
+                field: WalkBySelection::Absent,
+            }],
             &restorations,
         )
         .expect_err("stale expected on no-op must refuse");
@@ -2574,7 +2628,7 @@ mod tests {
         let error = apply_restored(
             &original,
             &[Op::WalkBySet {
-                field: Some("status".to_owned()),
+                field: WalkBySelection::Field("status".to_owned()),
             }],
             &restorations,
         )
@@ -2597,7 +2651,12 @@ mod tests {
             "        to_try: To try\r\n",
             "---\r\n",
         );
-        let (edit, raw, ty) = apply(original, &[Op::WalkBySet { field: None }]);
+        let (edit, raw, ty) = apply(
+            original,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Absent,
+            }],
+        );
         assert!(!edit.contents.contains("walk_by"), "{}", edit.contents);
         inverse_roundtrip(original, &edit, &raw, &ty);
     }
@@ -2817,5 +2876,63 @@ mod tests {
             edit.contents
         );
         inverse_roundtrip(original, &edit, &raw, &ty);
+    }
+
+    #[test]
+    fn walk_by_set_disabled_roundtrips_with_inverse_restore_span() {
+        use crate::native::albums::WalkBySelection;
+
+        let absent = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[root]]\"\n",
+            "summary: Cross-area journal.\n",
+            "record:\n",
+            "  noun: entry\n",
+            "  label: Entry\n",
+            "  fields:\n",
+            "    area: {required: true, values: area}\n",
+            "---\n",
+        );
+        let (disabled, raw_absent, ty_absent) = apply(
+            absent,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Disabled,
+            }],
+        );
+        assert!(
+            disabled.contents.contains("walk_by: false\n"),
+            "{}",
+            disabled.contents
+        );
+        inverse_roundtrip(absent, &disabled, &raw_absent, &ty_absent);
+
+        let authored = concat!(
+            "---\n",
+            "type: [[album]]\n",
+            "parent: \"[[root]]\"\n",
+            "walk_by: \"area\" # keep comment\n",
+            "summary: Cross-area journal.\n",
+            "record:\n",
+            "  noun: entry\n",
+            "  label: Entry\n",
+            "  fields:\n",
+            "    area: {required: true, values: area}\n",
+            "---\n",
+        );
+        let (overridden, raw_authored, ty_authored) = apply(
+            authored,
+            &[Op::WalkBySet {
+                field: WalkBySelection::Disabled,
+            }],
+        );
+        assert!(
+            overridden
+                .contents
+                .contains("walk_by: false # keep comment\n"),
+            "{}",
+            overridden.contents
+        );
+        inverse_roundtrip(authored, &overridden, &raw_authored, &ty_authored);
     }
 }

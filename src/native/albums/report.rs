@@ -1,13 +1,16 @@
 //! Schema-version-1 album list/check report.
 
-use std::collections::{BTreeSet, HashMap};
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
 use super::{
     catalog::{self, AlbumCatalogRecord},
-    grouping::{group_album_records, GroupingRecord, RecordGroup},
+    grouping::{
+        group_album_records, record_area_path, title_order, GroupingRecord,
+        RecordGroup,
+    },
     index::{self, IndexState},
     prose_binding::ProseBlock,
     prose_report::{self, ProseProjection},
@@ -17,19 +20,28 @@ use super::{
     walk::{self, AlbumWalkState, WalkGroup, WalkLineState, WalkScope},
     write::folder_complete,
     AlbumDeclaration, AlbumFinding, AlbumIssueSeverity, TrackSelection,
+    WalkBySelection,
 };
 use crate::native::records::{
+    area::{
+        area_outline_preorder, has_any_area_field, has_identity_area,
+        resolve_live_area_path, AreaContext, AreaLookup,
+    },
     fingerprint::{
         empty_record_fingerprint, parse_frontmatter_mapping, record_fingerprint,
     },
     schema::{
-        album_label, album_schema_fingerprint, album_singular,
+        album_label, album_schema_fingerprint, album_singular, FieldKind,
         RecordDiagnosticCode, RecordField, RecordType,
     },
     FolderIndex, RecordCatalog,
 };
 use crate::native::{
-    host_catalog::FileEdit, notebooks::snapshot::VaultSnapshot,
+    areas::graph::build_area_graph,
+    host_catalog::FileEdit,
+    notebooks::snapshot::{display_slash, VaultSnapshot},
+    pomodoro_homes::{HomeResolver, IndexedHomeSource},
+    projects::wikilink_path_target,
 };
 use sha2::{Digest, Sha256};
 
@@ -102,6 +114,50 @@ impl AlbumField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumSliceLead {
+    pub(crate) value: String,
+    pub(crate) label: String,
+    pub(crate) count: usize,
+    pub(crate) peek: Vec<String>,
+}
+
+impl AlbumSliceLead {
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "value": self.value,
+            "label": self.label,
+            "count": self.count,
+            "peek": self.peek,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AlbumAreaSlice {
+    pub(crate) area_path: String,
+    pub(crate) area_stem: String,
+    pub(crate) area_title: String,
+    pub(crate) count: usize,
+    pub(crate) last_record: Option<String>,
+    pub(crate) lead: Option<AlbumSliceLead>,
+    pub(crate) first_record_path: String,
+}
+
+impl AlbumAreaSlice {
+    pub(crate) fn to_json(&self) -> Value {
+        json!({
+            "area_path": self.area_path,
+            "area_stem": self.area_stem,
+            "area_title": self.area_title,
+            "count": self.count,
+            "last_record": self.last_record,
+            "lead": self.lead.as_ref().map(AlbumSliceLead::to_json),
+            "first_record_path": self.first_record_path,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AlbumReportEntry {
     pub(crate) stem: String,
     pub(crate) path: String,
@@ -117,6 +173,7 @@ pub(crate) struct AlbumReportEntry {
     pub(crate) schema_fingerprint: Option<String>,
     pub(crate) parent: Option<String>,
     pub(crate) parent_kind: Option<&'static str>,
+    pub(crate) root_album: bool,
     pub(crate) owner: Option<String>,
     pub(crate) root: Option<String>,
     pub(crate) breadcrumb: Vec<String>,
@@ -124,12 +181,16 @@ pub(crate) struct AlbumReportEntry {
     pub(crate) group_field: Option<String>,
     pub(crate) index_by: Option<String>,
     pub(crate) walk_by: Option<String>,
+    pub(crate) walk_by_effective: Option<String>,
+    pub(crate) walk_by_origin: &'static str,
     /// Effective `[!records]` heading field, or `None` when unset or invalid.
     pub(crate) index_group_by: Option<String>,
     pub(crate) index_facets: Vec<String>,
     pub(crate) records: usize,
     pub(crate) groups: Vec<RecordGroup>,
     pub(crate) needs_status: usize,
+    pub(crate) needs_area: usize,
+    pub(crate) slices: Vec<AlbumAreaSlice>,
     pub(crate) last_record: Option<String>,
     pub(crate) index: IndexState,
     pub(crate) walk: AlbumWalkReport,
@@ -203,6 +264,7 @@ impl AlbumReportEntry {
             "schema_fingerprint": self.schema_fingerprint,
             "parent": self.parent,
             "parent_kind": self.parent_kind,
+            "root_album": self.root_album,
             "owner": self.owner,
             "root": self.root,
             "breadcrumb": self.breadcrumb,
@@ -210,6 +272,8 @@ impl AlbumReportEntry {
             "group_field": self.group_field,
             "index_by": self.index_by,
             "walk_by": self.walk_by,
+            "walk_by_effective": self.walk_by_effective,
+            "walk_by_origin": self.walk_by_origin,
             "index_group_by": self.index_group_by,
             "index_facets": self.index_facets,
             "records": self.records,
@@ -220,6 +284,8 @@ impl AlbumReportEntry {
                 "peek": group.peek,
             })).collect::<Vec<_>>(),
             "needs_status": self.needs_status,
+            "needs_area": self.needs_area,
+            "slices": self.slices.iter().map(AlbumAreaSlice::to_json).collect::<Vec<_>>(),
             "last_record": self.last_record,
             "index": { "state": self.index.as_str() },
             "walk": self.walk.to_json(),
@@ -275,6 +341,61 @@ impl AlbumReport {
         self.catalogs
             .retain(|catalog| catalog.root.as_deref() == Some(root));
         self.recount();
+    }
+
+    /// Filter to owned albums structurally under `area_query` plus root
+    /// albums carrying a direct slice for that area. Returns the matched
+    /// vault-relative area path when `area_query` resolves to a live non-inbox
+    /// area.
+    pub(crate) fn filter_area(
+        &mut self,
+        area_query: &str,
+        snapshot: &VaultSnapshot,
+    ) -> Option<String> {
+        let target = resolve_area_filter_target(area_query, snapshot);
+        let Some(target_path) = target else {
+            self.albums.clear();
+            self.catalogs.clear();
+            self.recount();
+            return None;
+        };
+        let target_slash = display_slash(&target_path);
+        let index = snapshot.index();
+        let buffers = snapshot
+            .files
+            .iter()
+            .map(|(path, file)| (display_slash(path), file.header.clone()))
+            .collect::<Vec<_>>();
+        let source = IndexedHomeSource::from_buffers(&index, &buffers);
+        let mut resolver = HomeResolver::new(source);
+        self.albums.retain(|entry| {
+            if entry.root_album {
+                entry
+                    .slices
+                    .iter()
+                    .any(|slice| slice.area_path == target_slash)
+            } else {
+                let home = resolver.resolve_note(Path::new(&entry.path));
+                home.key != "@unfiled"
+                    && home
+                        .residence_chain
+                        .iter()
+                        .any(|path| path == &target_slash)
+            }
+        });
+        self.catalogs.retain(|catalog| {
+            if catalog.path == target_slash {
+                return true;
+            }
+            let home = resolver.resolve_note(Path::new(&catalog.path));
+            home.key != "@unfiled"
+                && home
+                    .residence_chain
+                    .iter()
+                    .any(|path| path == &target_slash)
+        });
+        self.recount();
+        Some(target_slash)
     }
 
     fn recount(&mut self) {
@@ -342,11 +463,22 @@ pub(crate) fn build_report(
 ) -> AlbumReport {
     let mut catalog = RecordCatalog::new(&registry.vault_root);
     let mut folder_io = Vec::new();
+    let area_graph =
+        registry_needs_area_graph(registry).then(|| build_area_graph(snapshot));
+    let areas = area_graph
+        .as_ref()
+        .map(|graph| AreaContext { snapshot, graph });
     let mut albums = registry
         .albums
         .iter()
         .map(|entry| {
-            let projection = project_album(entry, &mut catalog);
+            let folder = catalog.folder(&entry.declaration.stem).clone();
+            let projection = project_album_from_folder_with_areas(
+                entry,
+                &folder,
+                &registry.vault_root,
+                areas,
+            );
             folder_io.extend(projection.io_errors);
             projection.entry
         })
@@ -374,6 +506,17 @@ pub(crate) fn build_report(
     report
 }
 
+pub(crate) fn registry_needs_area_graph(registry: &AlbumRegistry) -> bool {
+    registry.albums.iter().any(|entry| {
+        entry.parent_kind == Some("root")
+            || entry
+                .declaration
+                .record_type
+                .as_ref()
+                .is_some_and(has_any_area_field)
+    })
+}
+
 pub(crate) fn project_album(
     entry: &AlbumEntry,
     catalog: &mut RecordCatalog,
@@ -381,13 +524,34 @@ pub(crate) fn project_album(
     let vault_root = catalog.vault_root().to_path_buf();
     let folder = catalog.folder(&entry.declaration.stem);
     let folder_owned = folder.clone();
-    project_album_from_folder(entry, &folder_owned, &vault_root)
+    let needs_areas = entry.parent_kind == Some("root")
+        || entry
+            .declaration
+            .record_type
+            .as_ref()
+            .is_some_and(has_any_area_field);
+    let lookup = needs_areas.then(|| AreaLookup::load(&vault_root));
+    project_album_from_folder_with_areas(
+        entry,
+        &folder_owned,
+        &vault_root,
+        lookup.as_ref().map(|lookup| lookup.as_context()),
+    )
 }
 
 pub(crate) fn project_album_from_folder(
     entry: &AlbumEntry,
     folder: &FolderIndex,
     vault_root: &Path,
+) -> AlbumProjection {
+    project_album_from_folder_with_areas(entry, folder, vault_root, None)
+}
+
+pub(crate) fn project_album_from_folder_with_areas(
+    entry: &AlbumEntry,
+    folder: &FolderIndex,
+    vault_root: &Path,
+    areas: Option<AreaContext<'_>>,
 ) -> AlbumProjection {
     let declaration = &entry.declaration;
     let record_type = declaration.record_type.as_ref().or_else(|| {
@@ -515,6 +679,7 @@ pub(crate) fn project_album_from_folder(
         &[],
         |relative| member_texts.get(&relative.replace('\\', "/")).cloned(),
         WalkScope::All,
+        areas,
     );
     let track_plan = tracks_sync::plan_tracks(
         declaration,
@@ -523,6 +688,7 @@ pub(crate) fn project_album_from_folder(
         vault_root,
         album_invalid || !complete,
         story.as_ref(),
+        areas,
     );
     io_errors.extend(track_plan.io_errors.iter().cloned());
     let prose = prose_report::project_prose(entry, &members, vault_root);
@@ -617,7 +783,7 @@ pub(crate) fn project_album_from_folder(
         schema_fingerprint(
             record_type,
             declaration.plural.as_deref(),
-            declaration.walk_by.as_deref(),
+            &declaration.walk_by_selection(),
             &declaration.tracks,
             declaration.prose.as_ref(),
         )
@@ -644,6 +810,20 @@ pub(crate) fn project_album_from_folder(
         .plural
         .as_ref()
         .map(|_| resolved_singular(declaration));
+    let root_album = entry.parent_kind == Some("root");
+    let has_area_identity =
+        root_album && record_type.is_some_and(has_identity_area);
+    let (walk_by_effective, walk_by_origin) =
+        declaration.resolve_effective_walk(has_area_identity);
+    let (slices, needs_area) = compute_area_slices(
+        entry,
+        declaration,
+        schema_fields,
+        &members,
+        story.as_ref(),
+        &walk_plan,
+        areas,
+    );
     AlbumProjection {
         entry: AlbumReportEntry {
             stem: declaration.stem.clone(),
@@ -660,6 +840,7 @@ pub(crate) fn project_album_from_folder(
             schema_fingerprint,
             parent: stem_of_parent(entry.parent_path.as_deref()),
             parent_kind: entry.parent_kind,
+            root_album,
             owner: entry.owner.clone(),
             root: entry.root.clone(),
             breadcrumb: entry.breadcrumb.clone(),
@@ -667,11 +848,15 @@ pub(crate) fn project_album_from_folder(
             group_field: grouping.group_field,
             index_by: declaration.index_by.clone(),
             walk_by: declaration.walk_by.clone(),
+            walk_by_effective: walk_by_effective.map(str::to_owned),
+            walk_by_origin,
             index_group_by: declaration.index_group_by.clone(),
             index_facets: grouping.index_facets,
             records: members.len(),
             groups: grouping.groups,
             needs_status: grouping.needs_status,
+            needs_area,
+            slices,
             last_record: grouping.last_record,
             index: plan.state,
             walk: walk_report,
@@ -688,20 +873,147 @@ pub(crate) fn project_album_from_folder(
     }
 }
 
+fn resolve_area_filter_target(
+    query: &str,
+    snapshot: &VaultSnapshot,
+) -> Option<PathBuf> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|rest| rest.strip_suffix('\''))
+        })
+        .unwrap_or(trimmed)
+        .trim();
+    let target = wikilink_path_target(unquoted).unwrap_or_else(|| {
+        unquoted
+            .strip_suffix(".md")
+            .or_else(|| unquoted.strip_suffix(".MD"))
+            .unwrap_or(unquoted)
+            .to_owned()
+    });
+    if target.is_empty() {
+        return None;
+    }
+    let link = format!("[[{target}]]");
+    resolve_live_area_path(snapshot, &link)
+}
+
+fn compute_area_slices(
+    entry: &AlbumEntry,
+    declaration: &AlbumDeclaration,
+    schema_fields: &[RecordField],
+    members: &[GroupingRecord],
+    story: Option<&Story>,
+    walk_plan: &walk::AlbumWalkPlan,
+    areas: Option<AreaContext<'_>>,
+) -> (Vec<AlbumAreaSlice>, usize) {
+    if entry.parent_kind != Some("root") {
+        return (Vec::new(), 0);
+    }
+    let Some(area_field) = schema_fields.iter().find(|field| {
+        field.key == "area"
+            && matches!(field.kind, FieldKind::Area)
+            && !field.list
+    }) else {
+        return (Vec::new(), members.len());
+    };
+    let Some(areas) = areas else {
+        return (Vec::new(), members.len());
+    };
+    let mut by_area: HashMap<PathBuf, Vec<&GroupingRecord>> = HashMap::new();
+    let mut needs_area = 0usize;
+    for member in members {
+        match record_area_path(area_field, member, areas) {
+            Some(area_path) => {
+                by_area.entry(area_path).or_default().push(member);
+            }
+            None => {
+                needs_area += 1;
+            }
+        }
+    }
+    let walk_order: Vec<String> = if !walk_plan.records.is_empty() {
+        walk_plan
+            .records
+            .iter()
+            .map(|record| record.slot.member.path.clone())
+            .collect()
+    } else {
+        walk::album_walk_order(declaration, members, Some(areas))
+    };
+    let mut slices = Vec::new();
+    for node in area_outline_preorder(areas.snapshot, areas.graph) {
+        let Some(slice_members) = by_area.remove(&node.path) else {
+            continue;
+        };
+        let slice_paths: HashSet<&str> = slice_members
+            .iter()
+            .map(|member| member.path.as_str())
+            .collect();
+        let first_record_path = walk_order
+            .iter()
+            .find(|path| slice_paths.contains(path.as_str()))
+            .cloned()
+            .unwrap_or_else(|| {
+                let mut sorted = slice_members.clone();
+                sorted.sort_by(|l, r| title_order(l, r));
+                sorted[0].path.clone()
+            });
+        let last_record = slice_members
+            .iter()
+            .filter_map(|member| member.created)
+            .max()
+            .map(|date| date.format("%Y-%m-%d").to_string());
+        let slice_owned: Vec<GroupingRecord> =
+            slice_members.iter().copied().cloned().collect();
+        let slice_grouping = group_album_records(
+            declaration,
+            schema_fields,
+            &slice_owned,
+            story,
+        );
+        let lead = slice_grouping.groups.first().map(|group| AlbumSliceLead {
+            value: group.value.clone(),
+            label: group.label.clone(),
+            count: group.count,
+            peek: group.peek.clone(),
+        });
+        slices.push(AlbumAreaSlice {
+            area_path: display_slash(&node.path),
+            area_stem: node.stem.clone(),
+            area_title: node.title.clone(),
+            count: slice_members.len(),
+            last_record,
+            lead,
+            first_record_path,
+        });
+    }
+    needs_area += by_area.values().map(Vec::len).sum::<usize>();
+    (slices, needs_area)
+}
+
 /// Shared report and writer fingerprint calculation. A missing plural uses
 /// the same empty-string argument as the schema's semantic hash. The
-/// effective `walk_by` selection binds into the fingerprint: `None` keeps
-/// the hash byte-identical to the schema-only hash, while `Some(field)`
-/// derives an opaque hash from that base plus the field key with an
-/// unambiguous, domain-separated encoding. The `tracks:` selection binds
-/// the same way: an unset or default selection keeps the walk hash
-/// byte-identical (YAML formatting and source lines never affect it), while
-/// an explicit list, `false`, or invalid value derives an opaque hash. So
-/// does the `prose:` block: an album without one keeps its hash exactly.
+/// authored `walk_by` selection binds into the fingerprint: `Absent` keeps
+/// the hash byte-identical to the schema-only hash, `Disabled` (`walk_by:
+/// false`) binds distinctly from `Absent`, and `Field(field)` derives an
+/// opaque hash from that base plus the field key with an unambiguous,
+/// domain-separated encoding. The `tracks:` selection binds the same way: an
+/// unset or default selection keeps the walk hash byte-identical (YAML
+/// formatting and source lines never affect it), while an explicit list,
+/// `false`, or invalid value derives an opaque hash. So does the `prose:`
+/// block: an album without one keeps its hash exactly.
 pub(crate) fn schema_fingerprint(
     record_type: &RecordType,
     plural: Option<&str>,
-    walk_by: Option<&str>,
+    walk_by: &WalkBySelection,
     tracks: &TrackSelection,
     prose: Option<&ProseBlock>,
 ) -> String {
@@ -712,8 +1024,17 @@ pub(crate) fn schema_fingerprint(
         record_type,
     );
     let walked = match walk_by {
-        None => base,
-        Some(selected) => {
+        WalkBySelection::Absent => base,
+        WalkBySelection::Disabled => {
+            let bytes = serde_json::to_vec(&serde_json::json!([
+                "bob-album-walk-by-v1",
+                base,
+                false,
+            ]))
+            .expect("walk fingerprint model is serializable");
+            format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+        }
+        WalkBySelection::Field(selected) => {
             let bytes = serde_json::to_vec(&serde_json::json!([
                 "bob-album-walk-by-v1",
                 base,

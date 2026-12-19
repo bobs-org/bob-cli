@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value as JsonValue;
 
+use crate::native::albums::WalkBySelection;
+
 /// Operation names accepted by the album update envelope.
 pub(crate) const ALBUM_UPDATE_OP_NAMES: &[&str] = &[
     "album.set",
@@ -135,8 +137,9 @@ pub(super) const TOP_LEVEL_KEYS: &[&str] = &["walk_by", "prose"];
 /// The v1 operations. Positions are zero-based; `None` means append
 /// for adds. `restore_key` / `restore_value` / `restore_values` are Undo-only
 /// restoration metadata: they create absent keys, never rename existing keys.
-/// `walk_by.set` carries `field: string|null`; `None` unsets the top-level
-/// `walk_by` key, and `prose.set` unbinds the same way with a null `note`.
+/// `walk_by.set` carries `field: string|false|null`; `Absent` (`null`) unsets
+/// the top-level `walk_by` key, `Disabled` (`false`) sets `walk_by: false`,
+/// and `prose.set` unbinds the same way with a null `note`.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Op {
     AlbumSet {
@@ -144,7 +147,7 @@ pub(crate) enum Op {
         unset: Vec<String>,
     },
     WalkBySet {
-        field: Option<String>,
+        field: WalkBySelection,
     },
     ProseSet {
         /// The note's link, or `None` to unbind.
@@ -806,18 +809,23 @@ fn parse_walk_by_set(
         ProtocolError::op(
             "envelope_missing_key",
             index,
-            "walk_by.set requires field (a field name or null to unset)",
+            "walk_by.set requires field (a field name, false, or null to unset)",
         )
     })?;
     match raw {
-        JsonValue::Null => Ok(Op::WalkBySet { field: None }),
+        JsonValue::Null => Ok(Op::WalkBySet {
+            field: WalkBySelection::Absent,
+        }),
+        JsonValue::Bool(false) => Ok(Op::WalkBySet {
+            field: WalkBySelection::Disabled,
+        }),
         JsonValue::String(text) => Ok(Op::WalkBySet {
-            field: Some(text.clone()),
+            field: WalkBySelection::Field(text.clone()),
         }),
         _ => Err(ProtocolError::op(
             "envelope_wrong_type",
             index,
-            "field must be a string or null",
+            "field must be a string, false, or null",
         )),
     }
 }
