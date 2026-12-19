@@ -16,10 +16,10 @@ use super::{
     },
     model::SCHEMA_VERSION,
     requests::{
-        request_for_note_line, request_for_task, scan_requests, ChainEntry,
-        Request, RequestError, RequestScan,
+        request_for_note_line, request_for_task, request_image_for_task,
+        scan_requests, ChainEntry, Request, RequestError, RequestScan,
     },
-    store::AgentsError,
+    store::{require_dispatch_writer, AgentsError},
 };
 use crate::native::{
     req_instants::req_birth_suffix,
@@ -44,15 +44,18 @@ pub(crate) fn requests_command() -> ClapCommand {
              Blocked tasks are listed with their reason but are not \
              eligible; Done and Cancelled tasks are never listed. --task \
              reports exactly one task, tagged or not; --note with --line \
-             reports the task on one note line, tagged or not. The command \
-             is read-only and knows nothing about SASE: routing a request \
-             to a project is the bridge's job. See docs/agents.md.",
+             reports the task on one note line, tagged or not. On a targeted \
+             JSON request, --image-index with --expect reads one bounded, \
+             task-owned image only on the configured dispatch writer. The \
+             command is read-only and knows nothing about SASE: routing a \
+             request to a project is the bridge's job. See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob agents requests\n  \
              bob agents requests -f json\n  \
              bob agents requests -t bob:gkeep-images -f json\n  \
+             bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f\n  \
              bob agents requests -t 'work.md@1a2b3c4d'\n  \
              bob agents requests -n work.md -l 12 -f json\n\n\
              Locators (-t):\n  \
@@ -64,12 +67,30 @@ pub(crate) fn requests_command() -> ClapCommand {
              1  vault I/O failure\n  \
              2  usage or configuration error, or a bad, missing, or \
              ambiguous --task or --note/--line locator\n\n\
+             3  --expect does not match the current task block digest\n\n\
              See docs/agents.md."
         ))
         .disable_help_flag(true)
         .arg(bob_dir_arg())
+        .arg(
+            Arg::new("expect")
+                .long("expect")
+                .short('e')
+                .value_name("DIGEST")
+                .requires("image-index")
+                .help("Require this current task block digest for an image read"),
+        )
         .arg(format_arg())
         .arg(help_arg())
+        .arg(
+            Arg::new("image-index")
+                .long("image-index")
+                .short('i')
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .requires_all(["task", "expect"])
+                .help("Read one 1-based image from this targeted task (JSON only)"),
+        )
         .arg(
             Arg::new("line")
                 .long("line")
@@ -124,6 +145,56 @@ fn execute(matches: &ArgMatches) -> i32 {
             return report_error(COMMAND_REQUESTS, format, None, &error)
         }
     };
+    if let Some(index) = matches.get_one::<usize>("image-index") {
+        if format != OutputFormat::Json {
+            return report_error(
+                COMMAND_REQUESTS,
+                format,
+                None,
+                &AgentsError::refused(
+                    "image_json_required",
+                    "--image-index requires --format json".to_owned(),
+                ),
+            );
+        }
+        if let Err(error) = require_dispatch_writer() {
+            return report_error(COMMAND_REQUESTS, format, None, &error);
+        }
+        let locator = matches
+            .get_one::<String>("task")
+            .expect("clap requires --task with --image-index");
+        let expect = matches
+            .get_one::<String>("expect")
+            .expect("clap requires --expect with --image-index");
+        let (request, warnings, image) = match request_image_for_task(
+            &vault.root,
+            &vault.folder,
+            locator,
+            expect,
+            *index,
+        ) {
+            Ok(result) => result,
+            Err(error) => {
+                return report_error(
+                    COMMAND_REQUESTS,
+                    format,
+                    None,
+                    &agents_error(error),
+                );
+            }
+        };
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "schema_version": SCHEMA_VERSION,
+                "request": request,
+                "image": image,
+                "warnings": warnings,
+            })
+        );
+        return 0;
+    }
     if let Some(locator) = matches.get_one::<String>("task") {
         let (request, warnings) =
             match request_for_task(&vault.root, &vault.folder, locator) {

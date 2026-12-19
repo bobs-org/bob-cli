@@ -460,13 +460,16 @@ See docs/agents.md.
 List live tasks tagged #agent, #agent_plan, or #agent_research
 
 ```text title="bob agents requests --help"
-List every live task whose own line carries a reserved request tag (#agent, #agent_plan, #agent_research) as one record: a stable locator, a digest of the task block, the lane, the request mode, the residence note and its parent chain, a quoted snapshot (title, requirements, notes, images), flags (gmail, recurring, prj_line), and the agent links already on the line. Ready, Next, and In Progress tasks are eligible; Blocked tasks are listed with their reason but are not eligible; Done and Cancelled tasks are never listed. --task reports exactly one task, tagged or not; --note with --line reports the task on one note line, tagged or not. The command is read-only and knows nothing about SASE: routing a request to a project is the bridge's job. See docs/agents.md.
+List every live task whose own line carries a reserved request tag (#agent, #agent_plan, #agent_research) as one record: a stable locator, a digest of the task block, the lane, the request mode, the residence note and its parent chain, a quoted snapshot (title, requirements, notes, images), flags (gmail, recurring, prj_line), and the agent links already on the line. Ready, Next, and In Progress tasks are eligible; Blocked tasks are listed with their reason but are not eligible; Done and Cancelled tasks are never listed. --task reports exactly one task, tagged or not; --note with --line reports the task on one note line, tagged or not. On a targeted JSON request, --image-index with --expect reads one bounded, task-owned image only on the configured dispatch writer. The command is read-only and knows nothing about SASE: routing a request to a project is the bridge's job. See docs/agents.md.
 
 Usage: bob agents requests [OPTIONS]
 
 Options:
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -e, --expect <DIGEST>
+          Require this current task block digest for an image read
 
   -f, --format <FORMAT>
           Output format: text or json
@@ -476,6 +479,9 @@ Options:
 
   -h, --help
           Show help
+
+  -i, --image-index <N>
+          Read one 1-based image from this targeted task (JSON only)
 
   -l, --line <N>
           1-based line of the task in --note
@@ -490,6 +496,7 @@ Examples:
   bob agents requests
   bob agents requests -f json
   bob agents requests -t bob:gkeep-images -f json
+  bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f
   bob agents requests -t 'work.md@1a2b3c4d'
   bob agents requests -n work.md -l 12 -f json
 
@@ -506,6 +513,8 @@ Exit codes:
   0  listed (possibly empty), or the task was found
   1  vault I/O failure
   2  usage or configuration error, or a bad, missing, or ambiguous --task or --note/--line locator
+
+3  --expect does not match the current task block digest
 
 See docs/agents.md.
 ```

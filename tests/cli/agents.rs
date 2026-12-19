@@ -65,6 +65,27 @@ fn agents(vault: &Path, args: &[&str]) -> std::process::Output {
     command.output().expect("run bob agents")
 }
 
+fn agents_with_config(
+    vault: &Path,
+    args: &[&str],
+    config: &str,
+) -> std::process::Output {
+    let config_path = vault.join("bob-config.yml");
+    fs::write(&config_path, config).expect("write Bob config");
+    let mut command = bob_command();
+    command
+        .arg("agents")
+        .args(args)
+        .env("BOB_DIR", vault)
+        .env("BOB_CONFIG_FILE", config_path)
+        .env("HOSTNAME", "bob-image-test")
+        .env("BOB_NOW", "2026-12-14 19:05")
+        .env("TZ", "UTC")
+        .env("NO_COLOR", "1")
+        .env("BOB_VAULT_SYNC_LOCK_FILE", vault.join("vault.lock"));
+    command.output().expect("run bob agents with config")
+}
+
 fn json(output: &std::process::Output) -> Value {
     serde_json::from_str(&stdout(output)).unwrap_or_else(|error| {
         panic!("invalid JSON ({error}):\n{}", format_output(output))
@@ -568,6 +589,109 @@ fn requests_task_reports_one_task_tagged_or_not() {
 }
 
 #[test]
+fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
+    let vault = requests_vault("image-export");
+    write_note(
+        vault.path(),
+        "work.md",
+        "- [/] #task Fix ![[img/task.png|400]] #agent ^gkeep-images\n  - note ![[img/task.png]]\n- [ ] #task Sibling ![[img/sibling.png]] ^sibling\n",
+    );
+    write_note(vault.path(), "img/task.png", "synthetic task image");
+    write_note(vault.path(), "img/sibling.png", "synthetic sibling image");
+    let listing = agents_with_config(
+        vault.path(),
+        &["requests", "-t", "work:gkeep-images", "-f", "json"],
+        "agents: {}\n",
+    );
+    assert_success(&listing);
+    let request = json(&listing)["request"].clone();
+    let digest = request["digest"].as_str().expect("request digest");
+    assert_eq!(
+        request["snapshot"]["images"],
+        serde_json::json!(["img/task.png"])
+    );
+
+    let wrong_format = agents_with_config(
+        vault.path(),
+        &[
+            "requests",
+            "-t",
+            "work:gkeep-images",
+            "-i",
+            "1",
+            "-e",
+            digest,
+        ],
+        "agents: {}\n",
+    );
+    assert_eq!(wrong_format.status.code(), Some(2));
+    assert!(
+        stderr(&wrong_format).contains("--image-index requires --format json")
+    );
+
+    let no_writer = agents_with_config(
+        vault.path(),
+        &[
+            "requests",
+            "-t",
+            "work:gkeep-images",
+            "-f",
+            "json",
+            "-i",
+            "1",
+            "-e",
+            digest,
+        ],
+        "agents:\n  folder: agents\n",
+    );
+    assert_eq!(no_writer.status.code(), Some(2));
+    assert_eq!(json(&no_writer)["error"]["code"], "not_writer");
+
+    let exported = agents_with_config(
+        vault.path(),
+        &[
+            "requests",
+            "-t",
+            "work:gkeep-images",
+            "-f",
+            "json",
+            "-i",
+            "1",
+            "-e",
+            digest,
+        ],
+        "agents:\n  folder: agents\n  writer: bob-image-test\n",
+    );
+    assert_success(&exported);
+    let value = json(&exported);
+    assert_eq!(value["request"]["digest"], digest);
+    assert_eq!(value["image"]["index"], 1);
+    assert_eq!(value["image"]["note"], "work.md");
+    assert_eq!(value["image"]["size"], "synthetic task image".len());
+    assert_eq!(value["image"]["positions"].as_array().unwrap().len(), 2);
+    assert!(value["image"]["base64"].as_str().is_some());
+    assert!(value["request"]["snapshot"]["images"].is_array());
+
+    let stale = agents_with_config(
+        vault.path(),
+        &[
+            "requests",
+            "-t",
+            "work:gkeep-images",
+            "-f",
+            "json",
+            "-i",
+            "1",
+            "-e",
+            "000000000000",
+        ],
+        "agents:\n  writer: bob-image-test\n",
+    );
+    assert_eq!(stale.status.code(), Some(3));
+    assert_eq!(json(&stale)["error"]["code"], "digest_mismatch");
+}
+
+#[test]
 fn requests_detail_labels_a_req_birth_minute_from_today() {
     let vault = TempDir::new("bob-cli-agents-requests-req-birth");
     write_note(
@@ -622,10 +746,21 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
         .collect();
     assert_eq!(
         flags,
-        ["bob-dir", "format", "help", "line", "note", "task"],
+        [
+            "bob-dir",
+            "expect",
+            "format",
+            "help",
+            "image-index",
+            "line",
+            "note",
+            "task"
+        ],
         "{help}"
     );
     assert!(help.contains("#agent_research"), "{help}");
+    assert!(help.contains("-i, --image-index"), "{help}");
+    assert!(help.contains("-e, --expect"), "{help}");
 }
 
 // ---------------------------------------------------------------- bind

@@ -16,11 +16,13 @@
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -61,6 +63,9 @@ const MAX_CHAIN_DEPTH: usize = 16;
 
 /// Title reported when stripping tags and links leaves nothing.
 const UNTITLED: &str = "(untitled)";
+
+/// Maximum bytes returned by one opt-in task image read.
+pub(crate) const MAX_REQUEST_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
 const FACTS_SCHEMA: u32 = 1;
@@ -224,6 +229,35 @@ impl RequestError {
             exit_code: 1,
         }
     }
+
+    fn image_refused(code: &'static str, message: impl Into<String>) -> Self {
+        Self::refused(code, message)
+    }
+}
+
+/// One source position for an image embedded in the task's owned content.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct ImagePosition {
+    /// `title`, `note`, `requirement`, or `checklist`.
+    pub(crate) owner_kind: &'static str,
+    /// One-based position within the corresponding owner kind (title is 1).
+    pub(crate) owner_position: usize,
+    /// One-based image embed position on that owned line.
+    pub(crate) embed_position: usize,
+    /// One-based source line in [`RequestImage::note`].
+    pub(crate) line: usize,
+}
+
+/// Bounded image bytes for one task-owned image.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct RequestImage {
+    pub(crate) index: usize,
+    /// The Bob note containing the task and all source positions.
+    pub(crate) note: String,
+    pub(crate) positions: Vec<ImagePosition>,
+    pub(crate) size: u64,
+    pub(crate) sha256: String,
+    pub(crate) base64: String,
 }
 
 // ------------------------------------------------------------------- lanes
@@ -662,6 +696,442 @@ pub(crate) fn request_for_task(
     }
     let record = vault.record(&relative, &note, task);
     Ok((record, vault.warnings))
+}
+
+/// Read one image from a task's current, guarded snapshot.
+pub(crate) fn request_image_for_task(
+    root: &Path,
+    agents_folder: &str,
+    locator: &str,
+    expect: &str,
+    index: usize,
+) -> Result<(Request, Vec<String>, RequestImage), RequestError> {
+    if expect.len() != DIGEST_LEN
+        || !expect.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(RequestError::image_refused(
+            "invalid_digest",
+            format!("--expect must be a {DIGEST_LEN}-hex task block digest"),
+        ));
+    }
+    let (request, warnings) = request_for_task(root, agents_folder, locator)?;
+    let current = expect.to_ascii_lowercase();
+    if request.digest != current {
+        return Err(stale_image_request(&request, &current));
+    }
+    if index == 0 || index > request.snapshot.images.len() {
+        return Err(RequestError::image_refused(
+            "image_index_invalid",
+            format!(
+                "--image-index {index} is outside this task's 1..={} image range",
+                request.snapshot.images.len()
+            ),
+        ));
+    }
+
+    let resolved =
+        resolve_task(root, &note_tasks::read_settings(root), locator)?;
+    if block_digest(&resolved.contents, &resolved.task) != current {
+        return Err(stale_image_request(&request, &current));
+    }
+    let mut candidates =
+        task_image_candidates(root, agents_folder, &request, &resolved);
+    let selected_path = &request.snapshot.images[index - 1];
+    let candidate = candidates
+        .iter_mut()
+        .find(|candidate| candidate.snapshot_path == *selected_path)
+        .ok_or_else(|| {
+            RequestError::image_refused(
+                "image_not_found",
+                format!("task image {index} is no longer available"),
+            )
+        })?;
+
+    let mut canonical = None;
+    for raw_target in &candidate.raw_targets {
+        let target = image_target(raw_target);
+        let path = resolve_export_image(root, &target)?;
+        if canonical.as_ref().is_some_and(|found| found != &path) {
+            return Err(RequestError::image_refused(
+                "image_changed",
+                format!("task image {index} resolved to different files"),
+            ));
+        }
+        canonical = Some(path);
+    }
+    let path = canonical.ok_or_else(|| {
+        RequestError::image_refused(
+            "image_not_found",
+            format!("task image {index} has no local embed"),
+        )
+    })?;
+    let (bytes, metadata) = read_bounded_image(&path, index)?;
+
+    // Re-resolve after the read so an edited task cannot pair new bytes with
+    // the digest that authorized the old snapshot.
+    let (after, _) = request_for_task(root, agents_folder, locator)?;
+    if after.digest != current {
+        return Err(stale_image_request(&after, &current));
+    }
+    let mut still_same = true;
+    for raw_target in &candidate.raw_targets {
+        let path_after = resolve_export_image(root, &image_target(raw_target))?;
+        let metadata_after = fs::metadata(&path_after).map_err(|error| {
+            RequestError::io(format!("stat task image {index}: {error}"))
+        })?;
+        still_same &=
+            path_after == path && same_file_version(&metadata, &metadata_after);
+    }
+    if !still_same {
+        return Err(RequestError::image_refused(
+            "image_changed",
+            format!("task image {index} changed while it was read"),
+        ));
+    }
+
+    let size = bytes.len() as u64;
+    let sha256 = hex::encode(Sha256::digest(&bytes));
+    let payload = RequestImage {
+        index,
+        note: request.residence.clone(),
+        positions: candidate.positions.clone(),
+        size,
+        sha256,
+        base64: STANDARD.encode(bytes),
+    };
+    Ok((request, warnings, payload))
+}
+
+fn stale_image_request(request: &Request, expect: &str) -> RequestError {
+    RequestError {
+        code: "digest_mismatch",
+        message: format!(
+            "the task at {} changed since it was read (expected digest {expect}, now {}); read it again with `bob agents requests`",
+            request.locator, request.digest
+        ),
+        exit_code: EXIT_STALE_INTENT,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct TaskImageCandidate {
+    snapshot_path: String,
+    raw_targets: Vec<String>,
+    positions: Vec<ImagePosition>,
+}
+
+fn task_image_candidates(
+    root: &Path,
+    agents_folder: &str,
+    request: &Request,
+    resolved: &ResolvedTask,
+) -> Vec<TaskImageCandidate> {
+    let settings = note_tasks::read_settings(root);
+    let note = NoteView::new(&resolved.contents, &settings);
+    let owned: Vec<&AnatomyRow> = note
+        .anatomy
+        .iter()
+        .filter(|row| row.owner_line == resolved.task.line_index)
+        .collect();
+    let mut vault = Vault::new(root, &settings, agents_folder, &[]);
+    let mut candidates: Vec<TaskImageCandidate> = Vec::new();
+    let mut add_line = |line: &str,
+                        kind: &'static str,
+                        position: usize,
+                        source_line: usize| {
+        for (embed_position, embed) in
+            image_embeds(line).into_iter().enumerate()
+        {
+            let snapshot_path = vault.resolve_image(&embed.target);
+            let candidate = if let Some(candidate) = candidates
+                .iter_mut()
+                .find(|candidate| candidate.snapshot_path == snapshot_path)
+            {
+                candidate
+            } else {
+                candidates.push(TaskImageCandidate {
+                    snapshot_path,
+                    raw_targets: Vec::new(),
+                    positions: Vec::new(),
+                });
+                candidates.last_mut().expect("just inserted candidate")
+            };
+            candidate.raw_targets.push(embed.raw_target);
+            candidate.positions.push(ImagePosition {
+                owner_kind: kind,
+                owner_position: position,
+                embed_position: embed_position + 1,
+                line: source_line,
+            });
+        }
+    };
+    add_line(
+        note.line(resolved.task.line_index),
+        "title",
+        1,
+        resolved.task.line_index + 1,
+    );
+
+    let mut note_position = 0;
+    let mut req_position = 0;
+    let mut checklist_position = 0;
+    for row in owned.iter().filter(|row| {
+        matches!(
+            row.role,
+            AnatomyRole::Note | AnatomyRole::Req | AnatomyRole::Checklist
+        )
+    }) {
+        let line = note.line(row.line_index);
+        let (kind, position) = match row.role {
+            AnatomyRole::Note if list_item_body(line).is_some() => {
+                note_position += 1;
+                ("note", note_position)
+            }
+            AnatomyRole::Req => {
+                req_position += 1;
+                ("requirement", req_position)
+            }
+            AnatomyRole::Checklist => {
+                checklist_position += 1;
+                ("checklist", checklist_position)
+            }
+            _ => continue,
+        };
+        add_line(line, kind, position, row.line_index + 1);
+    }
+
+    // Keep the collector tied to the established public snapshot ordering.
+    candidates.retain(|candidate| {
+        request.snapshot.images.contains(&candidate.snapshot_path)
+    });
+    candidates
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ImageTarget {
+    /// The target used by the existing byte-free snapshot projection.
+    target: String,
+    /// The source spelling, before percent decoding or path cleanup.
+    raw_target: String,
+    /// The decoded path that would be opened for an authorized image read.
+    decoded_target: String,
+}
+
+fn image_target(raw_target: &str) -> ImageTarget {
+    ImageTarget {
+        target: raw_target.to_owned(),
+        raw_target: raw_target.to_owned(),
+        decoded_target: percent_decode(raw_target),
+    }
+}
+
+fn resolve_export_image(
+    root: &Path,
+    target: &ImageTarget,
+) -> Result<PathBuf, RequestError> {
+    validate_image_target(&target.raw_target)?;
+    validate_image_target(&target.decoded_target)?;
+    if target.decoded_target.contains("://")
+        || target.decoded_target.starts_with("data:")
+    {
+        return Err(RequestError::image_refused(
+            "image_not_local",
+            "remote and data image targets cannot be read by this command",
+        ));
+    }
+    let relative = safe_relative_image_target(&target.decoded_target)?;
+    let contains_directory = relative.contains('/');
+    let direct = root.join(&relative);
+    let selected = if contains_directory || direct.is_file() {
+        direct
+    } else {
+        let basename = Path::new(&relative)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_lowercase();
+        let paths = vault_cache::inventory(
+            root,
+            |name| {
+                !name.to_string_lossy().starts_with('.')
+                    && !crate::native::is_always_excluded_note_directory_name(
+                        name,
+                    )
+            },
+            |path| is_image_path(&path.to_string_lossy()),
+        )
+        .map_err(|error| {
+            RequestError::io(format!("scan image files: {error:?}"))
+        })?;
+        let matching: Vec<_> = paths
+            .into_iter()
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.to_lowercase() == basename)
+            })
+            .collect();
+        match matching.as_slice() {
+            [path] => path.clone(),
+            [] => {
+                return Err(RequestError::image_refused(
+                    "image_not_found",
+                    "the task image does not resolve to a vault file",
+                ));
+            }
+            _ => {
+                return Err(RequestError::image_refused(
+                    "image_ambiguous",
+                    "the task image basename matches more than one vault file",
+                ));
+            }
+        }
+    };
+    let root_canonical = root.canonicalize().map_err(|error| {
+        RequestError::io(format!("resolve vault root: {error}"))
+    })?;
+    let canonical = selected.canonicalize().map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            RequestError::image_refused(
+                "image_not_found",
+                "the task image is missing",
+            )
+        } else {
+            RequestError::io(format!("resolve task image: {error}"))
+        }
+    })?;
+    if !canonical.starts_with(&root_canonical) {
+        return Err(RequestError::image_refused(
+            "image_path_invalid",
+            "the task image resolves outside the Bob vault",
+        ));
+    }
+    let canonical_relative = canonical
+        .strip_prefix(&root_canonical)
+        .unwrap_or(&canonical);
+    if canonical_relative.components().any(|component| {
+        let name = component.as_os_str().to_string_lossy();
+        name.starts_with('.')
+            || crate::native::is_always_excluded_note_directory_name(
+                component.as_os_str(),
+            )
+    }) {
+        return Err(RequestError::image_refused(
+            "image_path_invalid",
+            "the task image resolves inside a hidden or excluded vault path",
+        ));
+    }
+    let metadata = fs::metadata(&canonical).map_err(|error| {
+        RequestError::io(format!("stat task image: {error}"))
+    })?;
+    if !metadata.is_file() {
+        return Err(RequestError::image_refused(
+            "image_not_regular",
+            "the task image target is not a regular file",
+        ));
+    }
+    Ok(canonical)
+}
+
+fn validate_image_target(raw: &str) -> Result<(), RequestError> {
+    let invalid = || {
+        RequestError::image_refused(
+            "image_path_invalid",
+            "the task image target has an absolute, hidden, or traversing path",
+        )
+    };
+    if raw.is_empty()
+        || raw.contains('\0')
+        || raw.starts_with('/')
+        || raw.starts_with('\\')
+    {
+        return Err(invalid());
+    }
+    let bytes = raw.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        return Err(invalid());
+    }
+    let normalized = raw.replace('\\', "/");
+    let mut segments = normalized.split('/').peekable();
+    while matches!(segments.peek(), Some(&".")) {
+        segments.next();
+    }
+    for segment in segments {
+        if segment.is_empty()
+            || segment == "."
+            || segment == ".."
+            || segment.starts_with('.')
+        {
+            return Err(invalid());
+        }
+    }
+    Ok(())
+}
+
+fn safe_relative_image_target(raw: &str) -> Result<String, RequestError> {
+    let mut path = raw.replace('\\', "/");
+    while let Some(stripped) = path.strip_prefix("./") {
+        path = stripped.to_owned();
+    }
+    validate_image_target(&path)?;
+    Ok(path)
+}
+
+fn read_bounded_image(
+    path: &Path,
+    index: usize,
+) -> Result<(Vec<u8>, fs::Metadata), RequestError> {
+    let mut file = fs::File::open(path).map_err(|error| {
+        RequestError::io(format!("open task image {index}: {error}"))
+    })?;
+    let before = file.metadata().map_err(|error| {
+        RequestError::io(format!("stat task image {index}: {error}"))
+    })?;
+    if !before.is_file() {
+        return Err(RequestError::image_refused(
+            "image_not_regular",
+            format!("task image {index} is not a regular file"),
+        ));
+    }
+    if before.len() > MAX_REQUEST_IMAGE_BYTES {
+        return Err(RequestError::image_refused(
+            "image_too_large",
+            format!("task image {index} exceeds the {MAX_REQUEST_IMAGE_BYTES}-byte limit"),
+        ));
+    }
+    let mut bytes = Vec::with_capacity(before.len() as usize);
+    file.by_ref()
+        .take(MAX_REQUEST_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| {
+            RequestError::io(format!("read task image {index}: {error}"))
+        })?;
+    let after = file.metadata().map_err(|error| {
+        RequestError::io(format!("stat task image {index}: {error}"))
+    })?;
+    if bytes.len() as u64 > MAX_REQUEST_IMAGE_BYTES
+        || !same_file_version(&before, &after)
+    {
+        return Err(RequestError::image_refused(
+            "image_changed",
+            format!("task image {index} changed while it was read"),
+        ));
+    }
+    Ok((bytes, after))
+}
+
+fn same_file_version(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+    let same_version = left.len() == right.len()
+        && left.modified().ok() == right.modified().ok();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        same_version && left.dev() == right.dev() && left.ino() == right.ino()
+    }
+    #[cfg(not(unix))]
+    {
+        same_version
+    }
 }
 
 /// Normalize a `--note` path to a clean vault-relative Markdown path.
@@ -1658,25 +2128,42 @@ fn is_image_path(target: &str) -> bool {
         })
 }
 
-/// Image embed targets on one line: `![[img.png|400]]` and local
-/// `![alt](img.png)`; remote URLs are skipped.
-fn image_targets(line: &str) -> Vec<String> {
-    let mut targets: Vec<String> = line_links(line)
+/// Image embeds on one line: `![[img.png|400]]` and local
+/// `![alt](img.png)`. Keep the authored spelling for the guarded export path
+/// checks, while preserving the old byte-free snapshot target projection.
+fn image_embeds(line: &str) -> Vec<ImageTarget> {
+    let mut targets: Vec<ImageTarget> = line_links(line)
         .into_iter()
         .filter(|link| link.embed && is_image_path(&link.target))
-        .map(|link| link.target)
+        .map(|link| ImageTarget {
+            decoded_target: percent_decode(&link.target),
+            raw_target: link.target.clone(),
+            target: link.target,
+        })
         .collect();
     let masked = mask_code_spans(line);
     for capture in MARKDOWN_IMAGE_RE.captures_iter(&masked) {
         let Some(range) = capture.get(1).map(|found| found.range()) else {
             continue;
         };
-        let target = percent_decode(&line[range]);
+        let raw_target = line[range].to_owned();
+        let target = percent_decode(&raw_target);
         if !target.contains("://") && is_image_path(&target) {
-            targets.push(target);
+            targets.push(ImageTarget {
+                target: target.clone(),
+                raw_target,
+                decoded_target: target,
+            });
         }
     }
     targets
+}
+
+fn image_targets(line: &str) -> Vec<String> {
+    image_embeds(line)
+        .into_iter()
+        .map(|embed| embed.target)
+        .collect()
 }
 
 fn percent_decode(text: &str) -> String {

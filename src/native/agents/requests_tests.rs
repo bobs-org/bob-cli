@@ -7,8 +7,8 @@ use std::{ffi::OsStr, fs};
 use serde_json::json;
 
 use super::requests::{
-    request_for_note_line, request_for_task, scan_requests, snapshot_title,
-    Request,
+    request_for_note_line, request_for_task, request_image_for_task,
+    scan_requests, snapshot_title, Request, MAX_REQUEST_IMAGE_BYTES,
 };
 use crate::native::env::TestEnvGuard;
 
@@ -493,6 +493,199 @@ fn snapshot_holds_title_reqs_stamped_notes_and_images() {
         request.agent_links[0].alias.as_deref(),
         Some("🤖 bob-cli-k3")
     );
+}
+
+#[test]
+fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task ![[img/a.png|400]] #agent ^image\n",
+            "  - A note ![inline](img/a.png \"400\")\n",
+            "    - Nested note ![[img/a.png|wide]]\n",
+            "  - [ ] Requirement ![[img/b.png|240]]\n",
+            "- [ ] #task Sibling ![[img/c.png]] ^sibling\n",
+        ),
+    );
+    for (path, bytes) in [
+        ("img/a.png", b"first image".as_slice()),
+        ("img/b.png", b"second image".as_slice()),
+        ("img/c.png", b"sibling image".as_slice()),
+    ] {
+        let target = vault.dir.path().join("vault").join(path);
+        fs::create_dir_all(target.parent().expect("image parent"))
+            .expect("image directory");
+        fs::write(target, bytes).expect("image bytes");
+    }
+    let request = vault.one("work:image");
+    assert_eq!(request.snapshot.images, ["img/a.png", "img/b.png"]);
+
+    let (_, _, image) = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "work:image",
+        &request.digest,
+        1,
+    )
+    .expect("first owned image");
+    assert_eq!(image.index, 1);
+    assert_eq!(image.note, "work.md");
+    assert_eq!(image.size, b"first image".len() as u64);
+    assert_eq!(image.base64, "Zmlyc3QgaW1hZ2U=");
+    assert_eq!(
+        image.positions,
+        [
+            super::requests::ImagePosition {
+                owner_kind: "title",
+                owner_position: 1,
+                embed_position: 1,
+                line: 1,
+            },
+            super::requests::ImagePosition {
+                owner_kind: "note",
+                owner_position: 1,
+                embed_position: 1,
+                line: 2,
+            },
+            super::requests::ImagePosition {
+                owner_kind: "note",
+                owner_position: 2,
+                embed_position: 1,
+                line: 3,
+            }
+        ]
+    );
+
+    let (_, _, requirement_image) = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "work:image",
+        &request.digest,
+        2,
+    )
+    .expect("requirement image");
+    assert_eq!(requirement_image.positions[0].owner_kind, "requirement");
+    assert_eq!(requirement_image.positions[0].owner_position, 1);
+    assert_eq!(requirement_image.positions[0].line, 4);
+
+    let too_large = vault.dir.path().join("vault/img/large.png");
+    fs::write(&too_large, vec![0; MAX_REQUEST_IMAGE_BYTES as usize + 1])
+        .expect("large synthetic image");
+    vault.write(
+        "large.md",
+        "- [ ] #task Large ![[img/large.png]] #agent ^large\n",
+    );
+    let large = vault.one("large:large");
+    let error = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "large:large",
+        &large.digest,
+        1,
+    )
+    .expect_err("large output is refused before buffering");
+    assert_eq!(error.code, "image_too_large");
+}
+
+#[test]
+fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Unsafe ![[../outside.png]] ![[/absolute.png]] ![[.hidden.png]] #agent ^unsafe\n",
+    );
+    let request = vault.one("work:unsafe");
+    for (index, code) in [
+        (1, "image_path_invalid"),
+        (2, "image_path_invalid"),
+        (3, "image_path_invalid"),
+    ] {
+        let error = request_image_for_task(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:unsafe",
+            &request.digest,
+            index,
+        )
+        .expect_err("unsafe image target is refused");
+        assert_eq!(error.code, code, "image {index}: {error:?}");
+    }
+    let bad_index = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "work:unsafe",
+        &request.digest,
+        0,
+    )
+    .expect_err("indexes are one based");
+    assert_eq!(bad_index.code, "image_index_invalid");
+    let malformed_digest = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "work:unsafe",
+        "short",
+        1,
+    )
+    .expect_err("digest format is checked");
+    assert_eq!(malformed_digest.code, "invalid_digest");
+
+    vault.write(
+        "work.md",
+        "- [ ] #task Edited after read ![[../outside.png]] #agent ^unsafe\n",
+    );
+    let stale = request_image_for_task(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "work:unsafe",
+        &request.digest,
+        1,
+    )
+    .expect_err("stale task snapshot is refused");
+    assert_eq!(stale.code, "digest_mismatch");
+    assert_eq!(stale.exit_code, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn image_export_rejects_symlink_escape_ambiguous_basename_and_missing_file() {
+    use std::os::unix::fs::symlink;
+
+    let vault = Fixture::new();
+    let outside = vault.dir.path().join("outside.png");
+    fs::write(&outside, b"outside bytes").expect("outside image");
+    symlink(&outside, vault.dir.path().join("vault/escape.png"))
+        .expect("outside image symlink");
+    for (dir, path) in [("a", "same.png"), ("b", "same.png")] {
+        let target = vault.dir.path().join("vault").join(dir).join(path);
+        fs::create_dir_all(target.parent().expect("image parent"))
+            .expect("image directory");
+        fs::write(target, dir.as_bytes()).expect("image bytes");
+    }
+    fs::create_dir_all(vault.dir.path().join("vault/folder/image.png"))
+        .expect("non-file image target directory");
+    vault.write(
+        "work.md",
+        "- [ ] #task Paths ![[escape.png]] ![[same.png]] ![[missing.png]] ![[folder/image.png]] ![[%2e%2e/outside.png]] #agent ^paths\n",
+    );
+    let request = vault.one("work:paths");
+    for (index, code) in [
+        (1, "image_path_invalid"),
+        (2, "image_ambiguous"),
+        (3, "image_not_found"),
+        (4, "image_not_regular"),
+        (5, "image_path_invalid"),
+    ] {
+        let error = request_image_for_task(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:paths",
+            &request.digest,
+            index,
+        )
+        .expect_err("unsafe or missing path is refused");
+        assert_eq!(error.code, code, "image {index}: {error:?}");
+    }
 }
 
 #[test]

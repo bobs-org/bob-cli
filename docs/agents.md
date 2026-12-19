@@ -497,6 +497,33 @@ A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
 and logs.
 
+### Guarded task image reads
+
+The ordinary request record is byte-free. A bridge can opt into one image
+from a targeted JSON request by passing its current `digest` back with the
+1-based image index:
+
+```bash
+bob agents requests -t 'work.md#^gkeep-images' -f json -i 1 -e 1a2b3c4d5e6f
+```
+
+This read requires `-t`, `-f json`, `-i/--image-index N`, and
+`-e/--expect DIGEST`; it refuses unless `agents.writer` names the current
+host. It reads only images found on the task line or its owned note,
+requirement, and checklist rows. Each call returns at most one image, capped
+at 16 MiB. The response keeps the ordinary `request` intact and adds a
+separate `image` object with `index`, the owning Bob `note`, `positions[]`
+(`owner_kind`, `owner_position`, `embed_position`, and source `line`),
+`size`, `sha256`, and standard `base64` bytes. Repeated embeds share one
+image index and retain all their positions. No path is accepted from the
+caller.
+
+The read rechecks the task digest, validates the original and decoded target,
+and refuses absolute, traversing, hidden, excluded, remote, ambiguous,
+missing, non-file, or out-of-vault targets. A stale digest exits 3. A file
+that exceeds the byte cap or changes during the read is refused without
+returning partial bytes.
+
 `intent_digest` is what the task asks for. Anchoring a block ID, binding an
 agent link, and writing, replacing, or clearing a managed
 `- ⚠️ AGENT: <reason> · <fix>` refusal row never change it, so the dispatch
@@ -615,6 +642,7 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
 | `bob agents requests -t` / `-n -l` | `request`, `warnings[]` |
+| `bob agents requests -t -f json -i -e` | `request`, `image`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
 
@@ -681,7 +709,8 @@ Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"
 | `mail_close_confirmation_required` | 2 | `accept` named a Gmail-bound task |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
-| `digest_mismatch` | 3 | `bind -e` no longer matches the task block, or `anchor -e`/`-n` no longer matches the task's intent digest or occurrence |
+| `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or `requests -i -e` no longer matches the task block |
+| `invalid_digest`, `image_*` | 2 | The guarded image read has an invalid index or digest, or its target is unsafe, nonlocal, missing, ambiguous, non-regular, or too large |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
 | `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
