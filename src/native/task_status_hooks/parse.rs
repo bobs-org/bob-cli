@@ -271,27 +271,6 @@ pub(super) fn parse_task_date(value: &str) -> Option<NaiveDate> {
         .flatten()
 }
 
-pub(crate) fn after_list_marker(line: &str, index: usize) -> Option<usize> {
-    let bytes = line.as_bytes();
-    if matches!(bytes.get(index), Some(b'-' | b'*' | b'+')) {
-        return bytes
-            .get(index + 1)
-            .is_some_and(u8::is_ascii_whitespace)
-            .then_some(index + 1);
-    }
-    let digits = bytes[index..]
-        .iter()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
-    if digits == 0 || !matches!(bytes.get(index + digits), Some(b'.' | b')')) {
-        return None;
-    }
-    bytes
-        .get(index + digits + 1)
-        .is_some_and(u8::is_ascii_whitespace)
-        .then_some(index + digits + 1)
-}
-
 pub(crate) fn trailing_block_id(body: &str) -> Option<String> {
     let token = body.split_whitespace().next_back()?;
     let block_id = token.strip_prefix('^')?;

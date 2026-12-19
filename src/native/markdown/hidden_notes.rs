@@ -2,7 +2,7 @@
 
 use super::{
     closes_fence, fence_marker, split_line_ending,
-    strictly_closed_frontmatter_end, MarkdownFence,
+    strictly_closed_frontmatter_end,
 };
 use crate::native::records::notes_section::strip_empty_notes_sections;
 
@@ -82,12 +82,14 @@ pub(crate) fn strip_hidden_notes(raw: &str) -> HiddenNotes {
     let mut visible_lines = logical_lines.clone();
     let mut fenced = vec![false; raw_lines.len()];
     let mut comments = InlineState::default();
-    let mut open_fence: Option<MarkdownFence> = None;
+    let mut open_fence = None;
     for index in body_start..raw_lines.len() {
         let line = &logical_lines[index];
-        if let Some(open) = open_fence {
+        if let Some((open, relative)) = open_fence {
             fenced[index] = true;
-            if fence_closes_in_line(line, open) {
+            if closes_fence(line, open)
+                || matches!((relative, list_item(line)), (Some(marker), Some(item)) if closes_fence(item.text, marker))
+            {
                 open_fence = None;
             }
             continue;
@@ -95,9 +97,14 @@ pub(crate) fn strip_hidden_notes(raw: &str) -> HiddenNotes {
 
         let masked = mask_inline_line(line, &mut comments);
         visible_lines[index] = masked;
-        if let Some(open) = fence_opens_in_line(&visible_lines[index]) {
+        if let Some(open) = fence_marker(&visible_lines[index]) {
             fenced[index] = true;
-            open_fence = Some(open);
+            // The record-note projection also accepts examples written
+            // as a sequence of bullets, each with a list-relative marker.
+            // Keep this convention local to the #hide vectors.
+            let relative =
+                list_item(line).and_then(|item| fence_marker(item.text));
+            open_fence = Some((open, relative));
         }
     }
 
@@ -283,16 +290,6 @@ fn list_item(line: &str) -> Option<ListItem<'_>> {
         indentation,
         text: &line[marker_end + 1..],
     })
-}
-
-fn fence_opens_in_line(line: &str) -> Option<MarkdownFence> {
-    fence_marker(line)
-        .or_else(|| list_item(line).and_then(|item| fence_marker(item.text)))
-}
-
-fn fence_closes_in_line(line: &str, open: MarkdownFence) -> bool {
-    closes_fence(line, open)
-        || list_item(line).is_some_and(|item| closes_fence(item.text, open))
 }
 
 fn mask_inline_line(line: &str, state: &mut InlineState) -> String {

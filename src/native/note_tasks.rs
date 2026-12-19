@@ -1,3 +1,5 @@
+pub(crate) mod sase_blocks;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
@@ -108,6 +110,8 @@ pub(crate) struct BlockIdOccurrence {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NoteTaskScan {
     tasks: Vec<NoteTask>,
+    pub(crate) markdown: markdown::MarkdownIndex,
+    sase: BTreeMap<usize, sase_blocks::OwnerBlocks>,
     block_ids: BTreeMap<String, Vec<BlockIdOccurrence>>,
 }
 
@@ -137,7 +141,10 @@ impl NoteTaskScan {
     }
 
     pub(crate) fn task_at(&self, line_index: usize) -> Option<&NoteTask> {
-        self.tasks.iter().find(|task| task.line_index == line_index)
+        self.tasks
+            .binary_search_by_key(&line_index, |task| task.line_index)
+            .ok()
+            .map(|i| &self.tasks[i])
     }
 
     #[cfg(test)]
@@ -281,72 +288,70 @@ pub(crate) fn scan(
     contents: &str,
     settings: &NoteTaskSettings,
 ) -> NoteTaskScan {
-    let lines = note_lines(contents);
-    let logical_lines = lines.iter().map(|line| line.text).collect::<Vec<_>>();
-    let frontmatter_end =
-        markdown::strictly_closed_frontmatter_end(&logical_lines);
-    let scan_start = frontmatter_end.map_or(0, |end| end + 1);
-    let fenced =
-        markdown::fenced_lines(&logical_lines, scan_start..lines.len());
     let mut tasks = Vec::new();
     let mut block_ids = BTreeMap::<String, Vec<BlockIdOccurrence>>::new();
     let mut section = None;
 
-    for (line_index, line) in lines.iter().enumerate() {
-        if frontmatter_end.is_some_and(|end| line_index <= end)
-            || fenced.contains(&line_index)
-        {
-            continue;
-        }
+    let markdown =
+        markdown::MarkdownIndex::scan(contents, |line_index, line| {
+            if let Some((_, title)) = markdown::atx_heading(line) {
+                section = Some(title.to_string());
+            }
 
-        if let Some((_, title)) = markdown::atx_heading(line.text) {
-            section = Some(title.to_string());
-        }
-
-        let parsed = parse_task_line(line.text, settings);
-        let block_id = collect_done::trailing_block_id_in_line(line.text);
-        let task_index = parsed.map(|parsed| {
-            let (child_count, block_end) =
-                task_block_extent(&lines, line_index, parsed.indentation.len());
-            let task_index = tasks.len();
-            let task_kind =
-                is_ref_task_kind(parsed.body, &settings.global_filter)
-                    .then_some("ref");
-            tasks.push(NoteTask {
-                line_index,
-                indentation: parsed.indentation.to_string(),
-                status_symbol: parsed.status_symbol,
-                status_name: status_name(settings, parsed.status_symbol),
-                status_type: settings
-                    .status_types
-                    .get(&parsed.status_symbol)
-                    .copied()
-                    .unwrap_or(TaskStatusType::Todo),
-                description: clean_description(
-                    parsed.body,
-                    &settings.global_filter,
-                    block_id.as_deref(),
-                ),
-                block_id: block_id.clone(),
-                section: section.clone(),
-                child_count,
-                block_end,
-                digest: line_digest(line.text),
-                task_kind,
+            let parsed = parse_task_line(line, settings);
+            let block_id = collect_done::trailing_block_id_in_line(line);
+            let task_index = parsed.map(|parsed| {
+                let task_index = tasks.len();
+                let task_kind =
+                    is_ref_task_kind(parsed.body, &settings.global_filter)
+                        .then_some("ref");
+                tasks.push(NoteTask {
+                    line_index,
+                    indentation: parsed.indentation.to_string(),
+                    status_symbol: parsed.status_symbol,
+                    status_name: status_name(settings, parsed.status_symbol),
+                    status_type: settings
+                        .status_types
+                        .get(&parsed.status_symbol)
+                        .copied()
+                        .unwrap_or(TaskStatusType::Todo),
+                    description: clean_description(
+                        parsed.body,
+                        &settings.global_filter,
+                        block_id.as_deref(),
+                    ),
+                    block_id: block_id.clone(),
+                    section: section.clone(),
+                    // The index finishes the extent on container exit.
+                    child_count: 0,
+                    block_end: 0,
+                    digest: line_digest(line),
+                    task_kind,
+                });
+                task_index
             });
-            task_index
+
+            if let Some(id) = block_id {
+                block_ids.entry(id).or_default().push(BlockIdOccurrence {
+                    line_index,
+                    excerpt: line.trim().to_string(),
+                    task_index,
+                });
+            }
+            task_index.is_some()
         });
-
-        if let Some(id) = block_id {
-            block_ids.entry(id).or_default().push(BlockIdOccurrence {
-                line_index,
-                excerpt: line.text.trim().to_string(),
-                task_index,
-            });
-        }
+    for task in &mut tasks {
+        let info = &markdown.lines[task.line_index];
+        task.child_count = info.child_count;
+        task.block_end = info.block_end;
     }
-
-    NoteTaskScan { tasks, block_ids }
+    let sase = sase_blocks::by_owner(contents, &markdown);
+    NoteTaskScan {
+        tasks,
+        block_ids,
+        markdown,
+        sase,
+    }
 }
 
 /// Find the source line for a uniquely identified capture task without
@@ -357,28 +362,19 @@ pub(crate) fn unique_capture_task_line<'a>(
     settings: &NoteTaskSettings,
     block_id: &str,
 ) -> Option<&'a str> {
-    let lines = contents.lines().collect::<Vec<_>>();
-    let frontmatter_end = markdown::strictly_closed_frontmatter_end(&lines);
-    let scan_start = frontmatter_end.map_or(0, |end| end + 1);
-    let fenced = markdown::fenced_lines(&lines, scan_start..lines.len());
     let mut occurrences = 0;
     let mut task_line = None;
-
-    for (line_index, line) in lines.iter().enumerate() {
-        if frontmatter_end.is_some_and(|end| line_index <= end)
-            || fenced.contains(&line_index)
-            || collect_done::trailing_block_id_in_line(line).as_deref()
-                != Some(block_id)
+    markdown::MarkdownIndex::scan(contents, |_, line| {
+        if collect_done::trailing_block_id_in_line(line).as_deref()
+            == Some(block_id)
         {
-            continue;
+            occurrences += 1;
+            if parse_task_line(line, settings).is_some() {
+                task_line = Some(line);
+            }
         }
-
-        occurrences += 1;
-        if parse_task_line(line, settings).is_some() {
-            task_line = Some(*line);
-        }
-    }
-
+        false
+    });
     (occurrences == 1).then_some(task_line?)
 }
 
@@ -508,63 +504,6 @@ pub(crate) fn stable_task_key(
 pub(crate) fn line_digest(line: &str) -> String {
     let digest = Sha256::digest(line.trim_end().as_bytes());
     hex::encode(digest)[..8].to_string()
-}
-
-#[derive(Debug, Clone, Copy)]
-struct NoteLine<'a> {
-    text: &'a str,
-    end: usize,
-}
-
-fn note_lines(contents: &str) -> Vec<NoteLine<'_>> {
-    let mut end = 0;
-    contents
-        .split_inclusive('\n')
-        .map(|segment| {
-            end += segment.len();
-            let text = segment.strip_suffix('\n').unwrap_or(segment);
-            let text = text.strip_suffix('\r').unwrap_or(text);
-            NoteLine { text, end }
-        })
-        .collect()
-}
-
-fn task_block_extent(
-    lines: &[NoteLine<'_>],
-    task_index: usize,
-    task_indentation: usize,
-) -> (usize, usize) {
-    let mut index = task_index + 1;
-    let mut last_consumed = task_index;
-    let mut child_count = 0;
-    while index < lines.len() {
-        if lines[index].text.trim().is_empty() {
-            let next_nonblank = lines[index + 1..]
-                .iter()
-                .position(|line| !line.text.trim().is_empty())
-                .map(|offset| index + 1 + offset);
-            if next_nonblank.is_some_and(|next| {
-                indentation_len(lines[next].text) > task_indentation
-            }) {
-                last_consumed = index;
-                index += 1;
-                continue;
-            }
-            break;
-        }
-        if indentation_len(lines[index].text) <= task_indentation {
-            break;
-        }
-        last_consumed = index;
-        child_count += 1;
-        index += 1;
-    }
-    (child_count, lines[last_consumed].end)
-}
-
-fn indentation_len(line: &str) -> usize {
-    line.find(|character: char| !character.is_whitespace())
-        .unwrap_or(line.len())
 }
 
 pub(crate) fn bounded_levenshtein(

@@ -583,18 +583,6 @@ pub(super) fn strongest_current_status(
         .max()
 }
 
-pub(crate) fn leading_indentation_width(line: &str) -> usize {
-    line.bytes()
-        .take_while(|byte| matches!(byte, b' ' | b'\t'))
-        .fold(0, |width, byte| {
-            if byte == b'\t' {
-                width + (4 - width % 4)
-            } else {
-                width + 1
-            }
-        })
-}
-
 pub(crate) fn nearest_parent_list_item(
     lines: &[&str],
     child_line: usize,

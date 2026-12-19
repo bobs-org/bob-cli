@@ -300,6 +300,9 @@ use retry::*;
 use structure::*;
 use sync::*;
 
+pub(crate) use super::markdown::{
+    after_list_marker, leading_indentation_width,
+};
 pub(crate) use super::task_dependencies;
 pub(crate) use blocks::title_for_mint;
 pub(crate) use compose::{
@@ -308,16 +311,12 @@ pub(crate) use compose::{
 };
 pub(crate) use model::{TaskStatusDefinition, TaskStatusType, TasksSettings};
 pub(crate) use output::SyncError;
-pub(crate) use parse::{
-    after_list_marker, markdown_files, task_metadata, trailing_block_id,
-};
+pub(crate) use parse::{markdown_files, task_metadata, trailing_block_id};
 pub(crate) use pomodoro::logical_lines;
 pub(crate) use reconcile::{
     is_cancel_log_line, rebuild_child_line, set_task_fields,
 };
-pub(crate) use references::{
-    leading_indentation_width, nearest_parent_list_item,
-};
+pub(crate) use references::nearest_parent_list_item;
 #[cfg(test)]
 pub(crate) use settings::test_settings_read_count;
 pub(crate) use settings::{
