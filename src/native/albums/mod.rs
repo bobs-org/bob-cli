@@ -1808,7 +1808,7 @@ mod tests {
     #[test]
     fn all_existing_field_kinds_defaults_bounds_and_lists_are_reused() {
         let declaration = parse(
-            "---\ntype: [[album]]\nrecord:\n  noun: sample\n  fields:\n    name: {required: true, default: Example}\n    status: {values: {ready: Ready, later: Later}}\n    visited: {values: date, default: today}\n    related: {values: link, list: true}\n    url: {values: url}\n    score: {values: number, min: 0, max: 5, default: 3}\n---\n",
+            "---\ntype: [[album]]\nrecord:\n  noun: sample\n  fields:\n    name: {required: true, default: Example}\n    status: {values: {ready: Ready, later: Later}}\n    visited: {values: date, default: today}\n    related: {values: link, list: true}\n    url: {values: url}\n    score: {values: number, min: 0, max: 5, default: 3}\n    region: {values: area}\n---\n",
         );
         let record_type = declaration.record_type.as_ref().unwrap();
         assert!(matches!(
@@ -1834,6 +1834,10 @@ mod tests {
         assert!(matches!(
             &record_type.field("score").unwrap().kind,
             super::super::records::schema::FieldKind::Number
+        ));
+        assert!(matches!(
+            &record_type.field("region").unwrap().kind,
+            super::super::records::schema::FieldKind::Area
         ));
         assert!(record_type.field("related").unwrap().list);
         assert!(record_type.field("score").unwrap().default.is_some());

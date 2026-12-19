@@ -1959,3 +1959,86 @@ fn record_ref_scales_linearly_and_bounds_payload() {
         "files {small_files} -> {large_files}"
     );
 }
+
+#[test]
+fn area_value_menu_lists_top_level_then_nested_with_breadcrumb() {
+    let temp = TempDir::new("bob-cli-complete-record-area");
+    write_file(
+        &temp.path().join("root.md"),
+        "---\ntitle: Root\n---\n# Root\n",
+    );
+    write_file(
+        &temp.path().join("love.md"),
+        "---\ntype: [[area]]\nparent: \"[[root]]\"\nsummary: Life outside work.\n---\n# Love\n",
+    );
+    write_file(
+        &temp.path().join("fun.md"),
+        "---\ntype: [[area]]\nparent: \"[[love]]\"\nsummary: Play.\naliases: [Play]\n---\n# Fun\n",
+    );
+    write_file(
+        &temp.path().join("inbox.md"),
+        "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n# Inbox\n",
+    );
+    write_file(
+        &temp.path().join("podcasts.md"),
+        r#"---
+parent: "[[root]]"
+type: [[album]]
+summary: Shows.
+record:
+  noun: podcast
+  label: Podcast
+  fields:
+    area:
+      label: Area
+      required: true
+      description: The life area this record belongs to.
+      values: area
+---
+# Podcasts
+"#,
+    );
+    write_file(
+        &temp.path().join("podcasts/one.md"),
+        "---\nparent: \"[[podcasts]]\"\ntype: \"[[record]]\"\ntitle: One\narea: \"[[love]]\"\n---\n# One\n",
+    );
+    let config = temp.path().join("config.yml");
+    write_file(&config, "\n");
+    let _guard = TestEnvGuard::set(&[
+        ("BOB_CONFIG_FILE", Some(config.as_os_str())),
+        ("BOB_NOW", Some(OsStr::new(NOW))),
+    ]);
+    let raw = "Show @podcasts/\n- area:: ";
+    let value = build_result(temp.path(), raw, raw.len(), false, false)
+        .expect("complete");
+    assert_eq!(value.context, Some(CompletionContext::RecordValue));
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert!(values.contains(&"[[love]]"), "top-level area: {values:?}");
+    assert!(values.contains(&"[[fun]]"), "nested area: {values:?}");
+    assert!(
+        !values.iter().any(|value| value.contains("inbox")),
+        "inbox excluded: {values:?}"
+    );
+    let love = rows.iter().position(|row| row.value == "[[love]]").unwrap();
+    let fun = rows.iter().position(|row| row.value == "[[fun]]").unwrap();
+    assert!(love < fun, "top-level before nested: {values:?}");
+    let fun = find_value(rows, "[[fun]]");
+    assert_eq!(fun.display, "Fun");
+    assert_eq!(fun.kind, "area");
+    assert_eq!(fun.detail.as_deref(), Some("Love › Fun"));
+    assert_eq!(fun.description.as_deref(), Some("Play."));
+    assert_eq!(fun.count, None);
+    let love = find_value(rows, "[[love]]");
+    assert_eq!(love.count, Some(1));
+    assert_eq!(love.description.as_deref(), Some("Life outside work."));
+    assert!(love.hue.is_some(), "area rows carry hue: {love:?}");
+
+    let raw = "Show @podcasts/\n- area:: play";
+    let cursor = raw.len();
+    let value =
+        build_result(temp.path(), raw, cursor, false, false).expect("complete");
+    let rows = value_rows(&value);
+    let values: Vec<&str> = rows.iter().map(|row| row.value.as_str()).collect();
+    assert_eq!(values, ["[[fun]]"], "alias match: {values:?}");
+}

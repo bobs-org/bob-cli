@@ -13,7 +13,7 @@ use super::{
     catalog::{staged_record, FolderIndex, IndexedRecord, RecordCatalog},
     context::{RecordContext, ResolvedRecordKind},
     fingerprint::{empty_record_fingerprint, record_fingerprint},
-    plan::{plan_update, PlanUpdateRequest, RecordUpdatePlan},
+    plan::{PlanUpdateRequest, RecordUpdatePlan},
     render::RecordUpdateError,
     schema::{FieldInputState, RecordFieldInput},
 };
@@ -183,8 +183,9 @@ fn members(notes: &[IndexedRecord]) -> Vec<GroupingRecord> {
 pub(crate) fn plan_record_update(
     gate: Option<&ProseGate<'_>>,
     request: &PlanUpdateRequest<'_>,
+    vault: Option<&Path>,
 ) -> Result<RecordUpdatePlan, RecordUpdateError> {
-    let mut plan = plan_update(*request)?;
+    let mut plan = super::plan::plan_update_with_vault(*request, vault)?;
     let (Some(gate), Some(markdown)) = (gate, plan.markdown.as_deref()) else {
         return Ok(plan);
     };
@@ -206,10 +207,13 @@ pub(crate) fn plan_record_update(
             state: FieldInputState::SuppliedEmpty,
             source_range: None,
         });
-        plan = plan_update(PlanUpdateRequest {
-            fields: &fields,
-            ..*request
-        })?;
+        plan = super::plan::plan_update_with_vault(
+            PlanUpdateRequest {
+                fields: &fields,
+                ..*request
+            },
+            vault,
+        )?;
     }
     plan.left_siblings = true;
     Ok(plan)

@@ -176,13 +176,23 @@ fn album_stems(bob_dir: &Path) -> Vec<String> {
 }
 
 /// Areas and projects that can own a new album, as extensionless
-/// vault-relative paths. Read-only scan; never broadens the task-route
-/// provider.
+/// vault-relative paths. `root` is always offered for a root album even
+/// when `root.md` is missing; create still refuses a missing vault root.
+/// Read-only scan; never broadens the task-route provider.
 fn album_parents(bob_dir: &Path) -> Vec<String> {
     let snapshot =
         crate::native::notebooks::snapshot::VaultSnapshot::load_read_only(
             bob_dir,
         );
+    let mut lines = Vec::new();
+    if let Some(line) = protocol::candidate_line(
+        OsStr::new("root"),
+        "vault root (root album)",
+        "album parents",
+        false,
+    ) {
+        lines.push(line);
+    }
     let mut areas = Vec::new();
     let mut projects = Vec::new();
     for (path, file) in &snapshot.files {
@@ -192,6 +202,9 @@ fn album_parents(bob_dir: &Path) -> Vec<String> {
             .or_else(|| slashed.strip_suffix(".MD"))
             .unwrap_or(&slashed)
             .to_owned();
+        if relative == "root" {
+            continue;
+        }
         match file.lite.kind {
             crate::native::notebooks::snapshot::LiteKind::Area => areas.push((
                 relative,
@@ -210,18 +223,17 @@ fn album_parents(bob_dir: &Path) -> Vec<String> {
     }
     areas.sort();
     projects.sort();
-    areas
-        .into_iter()
-        .chain(projects)
-        .filter_map(|(relative, description, group)| {
+    lines.extend(areas.into_iter().chain(projects).filter_map(
+        |(relative, description, group)| {
             protocol::candidate_line(
                 OsStr::new(&relative),
                 &description,
                 &group,
                 false,
             )
-        })
-        .collect()
+        },
+    ));
+    lines
 }
 
 fn record_types(context: &Context) -> Vec<String> {
@@ -343,6 +355,28 @@ fn record_sets(context: &Context) -> Vec<String> {
                     if let Some(line) = protocol::candidate_line(
                         OsStr::new(&format!("{}={value}", field.key)),
                         value,
+                        "record values",
+                        true,
+                    ) {
+                        lines.push(line);
+                    }
+                }
+            }
+            crate::native::records::FieldKind::Area => {
+                let lookup = crate::native::records::area::AreaLookup::load(
+                    &context.bob_dir,
+                );
+                for row in crate::native::records::area::completion_candidates(
+                    &lookup.snapshot,
+                    &lookup.graph,
+                ) {
+                    let description = row
+                        .description
+                        .as_deref()
+                        .unwrap_or(row.display.as_str());
+                    if let Some(line) = protocol::candidate_line(
+                        OsStr::new(&format!("{}={}", field.key, row.insert)),
+                        description,
                         "record values",
                         true,
                     ) {

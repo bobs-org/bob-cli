@@ -33,14 +33,17 @@ use crate::native::{
         snapshot::{LiteKind, VaultSnapshot},
     },
     records::{
+        area::identity_area_field,
         init::base_markdown,
         schema::{
-            album_label, album_noun_reserved, valid_identifier, FieldKind,
-            RecordDate, RecordField, RecordScalar, RecordType, RecordValue,
+            album_label, album_noun_reserved, effective_description,
+            valid_identifier, FieldKind, RecordDate, RecordField, RecordScalar,
+            RecordType, RecordValue,
         },
         yaml_string_scalar,
     },
     vault_links::LinkResolution,
+    vault_root,
 };
 
 /// Summaries over this length warn; they never refuse.
@@ -57,6 +60,7 @@ pub(crate) struct NewAlbumInput<'a> {
     pub(crate) created: &'a str,
     pub(crate) noun: &'a str,
     pub(crate) label: &'a str,
+    pub(crate) fields: &'a [RecordField],
 }
 
 /// The contract file: canonical key order `parent`, `type`, `title`,
@@ -82,7 +86,7 @@ pub(crate) fn render_new_album(input: &NewAlbumInput<'_>) -> String {
         input.label,
         None,
         false,
-        &[],
+        input.fields,
         &[],
     ));
     out.push_str("---\n");
@@ -117,6 +121,14 @@ pub(crate) fn render_album_record_schema(
                 "      label: {}\n",
                 yaml_string_scalar(&field.label)
             ));
+            if let Some(description) =
+                effective_description(field.description.as_deref())
+            {
+                out.push_str(&format!(
+                    "      description: {}\n",
+                    yaml_string_scalar(description)
+                ));
+            }
             if field.required {
                 out.push_str("      required: true\n");
             }
@@ -528,64 +540,88 @@ pub(crate) fn plan_create(
         }
     }
 
-    // PARENT names an area or project of any status, path-aware.
+    // PARENT names an area, a project of any status, or the vault root.
     let wanted = normalize_parent(&request.parent);
     let index = snapshot.index();
-    let parent_path = match index.resolve_detailed(None, &wanted) {
-        LinkResolution::Found(path) => path,
-        LinkResolution::Ambiguous => {
-            return Err(CreateRefusal::new(
-                "album_parent_ambiguous",
-                format!("parent `{wanted}` matches more than one note"),
-                Some(
-                    "pass a path-qualified parent such as `areas/dev`"
-                        .to_string(),
-                ),
-            ));
-        }
-        LinkResolution::Missing => {
+    let parent_is_vault_root = vault_root::is_vault_root_link_target(&wanted);
+    let parent_path = if parent_is_vault_root {
+        let root_path = PathBuf::from(vault_root::VAULT_ROOT_PATH);
+        if !snapshot.files.contains_key(&root_path) {
             return Err(CreateRefusal::new(
                 "album_parent_missing",
                 format!("parent `{wanted}` is not a note in the vault"),
-                Some("name an area or a project".to_string()),
+                Some("create root.md first".to_string()),
             ));
         }
+        root_path
+    } else {
+        match index.resolve_detailed(None, &wanted) {
+            LinkResolution::Found(path) => path,
+            LinkResolution::Ambiguous => {
+                return Err(CreateRefusal::new(
+                    "album_parent_ambiguous",
+                    format!("parent `{wanted}` matches more than one note"),
+                    Some(
+                        "pass a path-qualified parent such as `areas/dev`"
+                            .to_string(),
+                    ),
+                ));
+            }
+            LinkResolution::Missing => {
+                return Err(CreateRefusal::new(
+                    "album_parent_missing",
+                    format!("parent `{wanted}` is not a note in the vault"),
+                    Some(
+                        "name an area, a project, or the vault root"
+                            .to_string(),
+                    ),
+                ));
+            }
+        }
     };
-    let parent_kind = snapshot
-        .files
-        .get(&parent_path)
-        .map(|file| file.lite.kind)
-        .ok_or_else(|| {
-            CreateRefusal::new(
-                "album_parent_missing",
-                format!("parent `{wanted}` could not be read"),
-                None,
-            )
-        })?;
-    match parent_kind {
-        LiteKind::Area | LiteKind::Project { .. } => {}
-        _ => {
-            return Err(CreateRefusal::new(
-                "album_parent_unsupported",
-                format!(
-                    "{} is not an area or a project",
-                    parent_path.display()
-                ),
-                Some(
-                    "albums hang directly under an area or a project"
-                        .to_string(),
-                ),
-            ));
+    if !parent_is_vault_root {
+        let parent_kind = snapshot
+            .files
+            .get(&parent_path)
+            .map(|file| file.lite.kind)
+            .ok_or_else(|| {
+                CreateRefusal::new(
+                    "album_parent_missing",
+                    format!("parent `{wanted}` could not be read"),
+                    None,
+                )
+            })?;
+        match parent_kind {
+            LiteKind::Area | LiteKind::Project { .. } => {}
+            _ => {
+                return Err(CreateRefusal::new(
+                    "album_parent_unsupported",
+                    format!(
+                        "{} is not an area, a project, or the vault root",
+                        parent_path.display()
+                    ),
+                    Some(
+                        "albums hang directly under an area, a project, or root.md"
+                            .to_string(),
+                    ),
+                ));
+            }
         }
     }
 
     let title = inputs.title.clone().unwrap_or_else(|| default_title(&stem));
     let created = format_created_timestamp(request.now, request.timezone);
-    let parent_link = link_destination(&index, &parent_path);
+    let parent_link = if parent_is_vault_root {
+        vault_root::VAULT_ROOT_STEM.to_owned()
+    } else {
+        link_destination(&index, &parent_path)
+    };
     let label = inputs
         .label
         .clone()
         .unwrap_or_else(|| album_label(&inputs.noun));
+    let root_field = parent_is_vault_root.then(identity_area_field);
+    let fields = root_field.as_ref().map(std::slice::from_ref).unwrap_or(&[]);
     let head = render_new_album(&NewAlbumInput {
         parent_link: &parent_link,
         summary: &inputs.summary,
@@ -594,6 +630,7 @@ pub(crate) fn plan_create(
         created: &created,
         noun: &inputs.noun,
         label: &label,
+        fields,
     });
 
     // The declaration proves the rendered bytes before anything else reads
@@ -693,7 +730,8 @@ pub(crate) fn plan_create(
             Some("run `bob albums check` and repair the parent chain first".to_string()),
         ));
     }
-    if entry.owner.is_none() || entry.root.is_none() {
+    if !parent_is_vault_root && (entry.owner.is_none() || entry.root.is_none())
+    {
         return Err(CreateRefusal::new(
             "album_parent_invalid",
             format!(
@@ -716,7 +754,7 @@ pub(crate) fn plan_create(
 
     let catalog_plan = catalog::plan_catalogs(&overlay, &overlay_registry);
     let affected = catalog_plan.hosts_for_album(&md_path);
-    if affected.is_empty() {
+    if !parent_is_vault_root && affected.is_empty() {
         return Err(CreateRefusal::new(
             "album_parent_invalid",
             format!(
@@ -950,6 +988,7 @@ mod tests {
             created: "2026-11-09T09:14:00+0000",
             noun: "restaurant",
             label: "Restaurant",
+            fields: &[],
         });
         assert_eq!(
             text,
@@ -1070,6 +1109,36 @@ mod tests {
             .deps
             .iter()
             .any(|(path, _)| path == Path::new("eat.md")));
+    }
+
+    #[test]
+    fn plans_a_root_album_with_area_field_and_no_catalog_rows() {
+        let (_temp, vault) = plan_fixture();
+        std::fs::write(
+            vault.join("root.md"),
+            "---\ntitle: Root\n---\n\n# Root\n",
+        )
+        .expect("root");
+        let plan = plan_over(&vault, |request| {
+            request.parent = "root".to_owned();
+            request.stem = "podcasts".to_owned();
+            request.noun = "podcast".to_owned();
+            request.summary = "Shows.".to_owned();
+        })
+        .expect("plan");
+        assert_eq!(plan.path, PathBuf::from("podcasts.md"));
+        assert_eq!(plan.parent_stem, "root");
+        assert!(plan.contents.contains("parent: \"[[root]]\""));
+        assert!(plan.contents.contains("values: area"));
+        assert!(plan
+            .contents
+            .contains("description: The life area this record belongs to."));
+        assert!(plan.contents.contains("required: true"));
+        assert!(plan.catalogs.is_empty());
+        assert!(!plan
+            .edits
+            .iter()
+            .any(|edit| edit.path == Path::new("root.md")));
     }
 
     #[test]

@@ -3,6 +3,7 @@
 //! Shared Record Note schema, catalog, planner, renderer, and public CLI.
 #![allow(dead_code)]
 
+pub(crate) mod area;
 pub(crate) mod catalog;
 pub(crate) mod check;
 pub(crate) mod choice_outline;
@@ -38,12 +39,13 @@ pub(crate) use fingerprint::{
 #[allow(unused_imports)]
 pub(crate) use plan::{
     display_scalar, display_value, plan_create, plan_create_with_identity,
-    plan_fields, plan_update, resolve_update_target, yaml_to_inputs,
-    PlanUpdateRequest, PlannedRecordProperty, PlannedUpdateProperty,
-    RecordCreatePlan, RecordCreateRequest, RecordFieldPlan, RecordPlanError,
-    RecordPlanErrorCode, RecordPropertySource, RecordPropertyState,
-    RecordStemSource, RecordUpdatePlan, RecordUpdateTargetError,
-    RecordUpdateTargetErrorCode, ResolvedUpdateTarget,
+    plan_fields, plan_fields_with_vault, plan_update, plan_update_with_vault,
+    resolve_update_target, yaml_to_inputs, PlanUpdateRequest,
+    PlannedRecordProperty, PlannedUpdateProperty, RecordCreatePlan,
+    RecordCreateRequest, RecordFieldPlan, RecordPlanError, RecordPlanErrorCode,
+    RecordPropertySource, RecordPropertyState, RecordStemSource,
+    RecordUpdatePlan, RecordUpdateTargetError, RecordUpdateTargetErrorCode,
+    ResolvedUpdateTarget,
 };
 #[allow(unused_imports)]
 pub(crate) use render::{

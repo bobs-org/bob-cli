@@ -17,13 +17,14 @@ use chrono_tz::Tz;
 use crate::native::task_log_stamp::task_log_stamp;
 
 use super::{
+    area::AreaLookup,
     catalog::{FolderIndex, RecordCatalog, StemLookup},
     render::{
         apply_record_update, render_record_with_identity, RecordNoteInput,
         RecordRenderIdentity, RecordRenderRequest, RecordUpdateRequest,
     },
     schema::{
-        validate_field_input, FieldInputState, RecordDiagnostic,
+        validate_field_input, FieldInputState, FieldKind, RecordDiagnostic,
         RecordDiagnosticCode, RecordField, RecordFieldInput, RecordScalar,
         RecordType, RecordValue, RecordsConfig, ValidatedFieldInput,
     },
@@ -282,7 +283,12 @@ pub(crate) fn plan_create_with_identity(
     }
 
     let today = request.now.date();
-    let field_plan = plan_fields(record_type, request.fields, today);
+    let field_plan = plan_fields_with_vault(
+        record_type,
+        request.fields,
+        today,
+        Some(request.vault_root),
+    );
     let RecordFieldPlan {
         properties,
         missing,
@@ -341,6 +347,19 @@ pub(crate) fn plan_fields(
     inputs: &[RecordFieldInput],
     today: chrono::NaiveDate,
 ) -> RecordFieldPlan {
+    plan_fields_with_vault(record_type, inputs, today, None)
+}
+
+/// Validate inputs like [`plan_fields`], loading live areas from `vault`
+/// when the schema has an Area field.
+pub(crate) fn plan_fields_with_vault(
+    record_type: &RecordType,
+    inputs: &[RecordFieldInput],
+    today: chrono::NaiveDate,
+    vault: Option<&Path>,
+) -> RecordFieldPlan {
+    let areas =
+        vault.and_then(|path| AreaLookup::load_if_needed(path, record_type));
     let mut invalid = Vec::new();
     let mut rule_inputs = std::collections::HashMap::new();
 
@@ -357,10 +376,24 @@ pub(crate) fn plan_fields(
                 }
                 Ok(ValidatedFieldInput::Value(validated)) => {
                     match resolve_value_dates(&validated, today) {
-                        Ok(resolved) => super::rules::RuleFieldInput::Valid {
-                            value: resolved,
-                            ranges,
-                        },
+                        Ok(resolved) => {
+                            if let Some(mut diagnostic) = area_value_error(
+                                field,
+                                &resolved,
+                                areas.as_ref(),
+                            ) {
+                                diagnostic.record_type =
+                                    Some(record_type.id.clone());
+                                diagnostic.source_ranges = ranges;
+                                invalid.push(diagnostic);
+                                super::rules::RuleFieldInput::Invalid
+                            } else {
+                                super::rules::RuleFieldInput::Valid {
+                                    value: resolved,
+                                    ranges,
+                                }
+                            }
+                        }
                         Err(message) => {
                             let mut diagnostic = RecordDiagnostic::value(
                                 field,
@@ -504,6 +537,17 @@ pub(crate) fn plan_fields(
         invalid,
         values,
     }
+}
+
+fn area_value_error(
+    field: &RecordField,
+    value: &RecordValue,
+    areas: Option<&AreaLookup>,
+) -> Option<RecordDiagnostic> {
+    if !matches!(field.kind, FieldKind::Area) {
+        return None;
+    }
+    areas?.validate_record_value(field, value).err()
 }
 
 pub(super) fn combine_field_inputs(
@@ -1087,7 +1131,18 @@ pub(crate) struct RecordUpdatePlan {
 pub(crate) fn plan_update(
     request: PlanUpdateRequest<'_>,
 ) -> Result<RecordUpdatePlan, super::render::RecordUpdateError> {
+    plan_update_with_vault(request, None)
+}
+
+/// Plan an existing-record update, loading live areas from `vault` when
+/// the schema has an Area field.
+pub(crate) fn plan_update_with_vault(
+    request: PlanUpdateRequest<'_>,
+    vault: Option<&Path>,
+) -> Result<RecordUpdatePlan, super::render::RecordUpdateError> {
     let record_type = &request.target.record_type;
+    let areas =
+        vault.and_then(|path| AreaLookup::load_if_needed(path, record_type));
     let snapshot = parse_update_snapshot(request.original);
     let title = snapshot
         .title
@@ -1128,7 +1183,20 @@ pub(crate) fn plan_update(
                     Ok(ValidatedFieldInput::Value(validated)) => {
                         match resolve_value_dates(&validated, today) {
                             Ok(resolved) => {
-                                effective.insert(field.key.clone(), resolved);
+                                if let Some(mut diagnostic) = area_value_error(
+                                    field,
+                                    &resolved,
+                                    areas.as_ref(),
+                                ) {
+                                    diagnostic.record_type =
+                                        Some(record_type.id.clone());
+                                    diagnostic.source_ranges = ranges.clone();
+                                    invalid.push(diagnostic);
+                                    invalid_keys.push(field.key.clone());
+                                } else {
+                                    effective
+                                        .insert(field.key.clone(), resolved);
+                                }
                             }
                             Err(message) => {
                                 let mut diagnostic = RecordDiagnostic::value(
@@ -1238,6 +1306,17 @@ pub(crate) fn plan_update(
         today,
     );
     for (key, value) in &rule_eval.cascaded {
+        if let Some(field) = record_type.field(key)
+            && let Some(mut diagnostic) =
+                area_value_error(field, value, areas.as_ref())
+        {
+            diagnostic.record_type = Some(record_type.id.clone());
+            invalid.push(diagnostic);
+            if !invalid_keys.iter().any(|item| item == key) {
+                invalid_keys.push(key.clone());
+            }
+            continue;
+        }
         effective.insert(key.clone(), value.clone());
     }
     for key in &rule_eval.missing_targets {

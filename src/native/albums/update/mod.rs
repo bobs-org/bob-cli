@@ -66,7 +66,7 @@
 //!   derived_keys, consequence, inverse_ops, group_before/after,
 //!   walk_before/after, tracks }`
 //! - `ops::IndexRefs { index_by, index_group_by, index_facets, walk_by,
-//!   walk_by_authored, prose }` and `ops::OtherAlbumField { path, key, storage,
+//!   walk_by_authored, prose, root_album }` and `ops::OtherAlbumField { path, key, storage,
 //!   list }` for the planner's registry overlay checks.
 
 pub(crate) mod ops;

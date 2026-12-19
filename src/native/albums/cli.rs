@@ -141,17 +141,17 @@ pub(crate) fn build_cli_create() -> ClapCommand {
     ClapCommand::new("bob albums create")
         .about("Create an album with its Base and catalog rows")
         .long_about(
-            "Create STEM.md at the vault root as an album owned by PARENT (an area or project of any status), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.",
+            "Create STEM.md at the vault root as an album owned by PARENT (an area, a project of any status, or the vault root), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. A vault-root parent scaffolds a required area field and writes no catalog rows on root.md. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.",
         )
         .after_help(
-            "Examples:\n  bob albums create body eat -n restaurant -s 'Places to eat around here.'\n  bob albums create fun movies -n movie -s 'Films.' -t Movies -e '🎬'\n  bob albums create body eat -n restaurant -s 'Places.' -d\n  bob albums create body eat -n restaurant -s 'Places.' -o\n\nSee docs/records.md for the album creation contract.",
+            "Examples:\n  bob albums create body eat -n restaurant -s 'Places to eat around here.'\n  bob albums create fun movies -n movie -s 'Films.' -t Movies -e '🎬'\n  bob albums create root podcasts -n podcast -s 'Shows.'\n  bob albums create body eat -n restaurant -s 'Places.' -d\n  bob albums create body eat -n restaurant -s 'Places.' -o\n\nSee docs/records.md for the album creation contract.",
         )
         .disable_help_flag(true)
         .arg(
             Arg::new("parent")
                 .value_name("PARENT")
                 .required(true)
-                .help("Parent area or project (stem or path)"),
+                .help("Parent area, project, or vault root (stem or path)"),
         )
         .arg(
             Arg::new("stem")

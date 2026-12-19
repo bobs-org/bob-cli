@@ -53,8 +53,15 @@ use crate::native::{
     },
     pomodoro_homes::{HomeResolver, IndexedHomeSource},
     projects::wikilink_path_target,
-    records::schema::{PropertyStorageKind, RecordType},
+    records::{
+        area::{
+            has_any_area_field, has_identity_area,
+            parent_raw_targets_vault_root, validate_record_value,
+        },
+        schema::{FieldKind, PropertyStorageKind, RecordType},
+    },
     vault_links::{LinkResolution, NoteIndex},
+    vault_root,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -204,7 +211,11 @@ impl AlbumRegistry {
                     parent_path = None;
                     parent_kind = None;
                 }
-                if let Some(parent) = parent_path.as_ref() {
+                if parent_kind == Some("root") {
+                    owner = Some(vault_root::VAULT_ROOT_STEM.to_owned());
+                    root = None;
+                    breadcrumb = vec![declaration.title.clone()];
+                } else if let Some(parent) = parent_path.as_ref() {
                     owner = parent
                         .file_stem()
                         .and_then(|stem| stem.to_str())
@@ -222,6 +233,7 @@ impl AlbumRegistry {
                     }
                 }
             }
+            add_root_area_identity_findings(&mut findings, &declaration);
             albums.push(AlbumEntry {
                 declaration,
                 parent_path,
@@ -237,6 +249,7 @@ impl AlbumRegistry {
         }
 
         add_child_reparent_findings(&mut albums, files, &index);
+        add_area_rule_findings(&mut albums, snapshot);
         let claims = build_claims(&albums);
         add_claim_conflicts(&mut albums, &claims);
         add_property_conflicts(&mut albums);
@@ -394,7 +407,7 @@ pub(crate) fn resolve_route_head(
                 &declaration.path,
                 None,
                 Some("parent".to_owned()),
-                "album needs exactly one parent link to an area or project",
+                "album needs exactly one parent link to an area, a project, or the vault root",
             ),
             Some(raw) if multi_parent(raw) => push_finding(
                 &mut findings,
@@ -403,7 +416,7 @@ pub(crate) fn resolve_route_head(
                 &declaration.path,
                 None,
                 Some("parent".to_owned()),
-                "album names multiple parents; keep exactly one area or project link",
+                "album names multiple parents; keep exactly one area, project, or vault-root link",
             ),
             Some(raw) if wikilink_path_target(raw).is_none() => push_finding(
                 &mut findings,
@@ -412,7 +425,7 @@ pub(crate) fn resolve_route_head(
                 &declaration.path,
                 None,
                 Some("parent".to_owned()),
-                "album parent must be one wikilink to an area or project",
+                "album parent must be one wikilink to an area, a project, or the vault root",
             ),
             Some(raw) if is_unquoted_parent(raw) => push_finding(
                 &mut findings,
@@ -425,6 +438,7 @@ pub(crate) fn resolve_route_head(
             ),
             Some(_) => {}
         }
+        add_root_area_identity_findings(&mut findings, &declaration);
         let valid = declaration.record_type.is_some() && !has_errors(&findings);
         if valid {
             let record_type = declaration.record_type.expect("checked above");
@@ -573,7 +587,7 @@ fn analyze_direct_parent(
             &declaration.path,
             lite.parent_line,
             Some("parent".to_owned()),
-            "album names multiple parents; keep exactly one area or project link",
+            "album names multiple parents; keep exactly one area, project, or vault-root link",
         );
         return (None, None);
     }
@@ -585,7 +599,7 @@ fn analyze_direct_parent(
             &declaration.path,
             lite.parent_line,
             Some("parent".to_owned()),
-            "album needs exactly one parent link to an area or project",
+            "album needs exactly one parent link to an area, a project, or the vault root",
         );
         return (None, None);
     };
@@ -597,7 +611,7 @@ fn analyze_direct_parent(
             &declaration.path,
             lite.parent_line,
             Some("parent".to_owned()),
-            "album names multiple parents; keep exactly one area or project link",
+            "album names multiple parents; keep exactly one area, project, or vault-root link",
         );
         return (None, None);
     }
@@ -609,11 +623,50 @@ fn analyze_direct_parent(
             &declaration.path,
             lite.parent_line,
             Some("parent".to_owned()),
-            "album parent does not resolve to a note; use one area or project link",
+            "album parent does not resolve to a note; use one area, project, or vault-root link",
         );
         return (None, None);
     };
     let path = Path::new(&declaration.path);
+    if vault_root::is_vault_root_link_target(&target) {
+        let root_path = PathBuf::from(vault_root::VAULT_ROOT_PATH);
+        if root_path == path {
+            push_finding(
+                findings,
+                "album_cycle",
+                AlbumIssueSeverity::Error,
+                &declaration.path,
+                lite.parent_line,
+                Some("parent".to_owned()),
+                "album cannot be its own parent",
+            );
+            return (None, None);
+        }
+        if files.contains_key(&root_path) {
+            if is_unquoted_parent(raw) {
+                push_finding(
+                    findings,
+                    "album_parent_unquoted",
+                    AlbumIssueSeverity::Warning,
+                    &declaration.path,
+                    lite.parent_line,
+                    Some("parent".to_owned()),
+                    "quote the parent as `\"[[stem]]\"`; bare `[[stem]]` parses as a nested list",
+                );
+            }
+            return (Some(root_path), Some("root"));
+        }
+        push_finding(
+            findings,
+            "album_parent_missing",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            lite.parent_line,
+            Some("parent".to_owned()),
+            "album parent note is missing; use a link to the vault root",
+        );
+        return (None, None);
+    }
     let resolution = index.resolve_detailed(Some(path), &target);
     let target_path = match resolution {
         LinkResolution::Found(target_path) => target_path,
@@ -637,7 +690,7 @@ fn analyze_direct_parent(
                 &declaration.path,
                 lite.parent_line,
                 Some("parent".to_owned()),
-                "album parent note is missing; use a link to an area or project",
+                "album parent note is missing; use a link to an area, a project, or the vault root",
             );
             return (None, None);
         }
@@ -670,7 +723,7 @@ fn analyze_direct_parent(
             &declaration.path,
             lite.parent_line,
             Some("parent".to_owned()),
-            "album parent must be an area or project note",
+            "album parent must be an area, a project, or the vault root",
         );
         return (None, None);
     };
@@ -851,6 +904,89 @@ fn add_claim_conflicts(
                         .join(", ")
                 ),
             );
+        }
+    }
+}
+
+fn add_root_area_identity_findings(
+    findings: &mut Vec<AlbumFinding>,
+    declaration: &AlbumDeclaration,
+) {
+    let parent_is_root = declaration
+        .parent
+        .as_deref()
+        .is_some_and(parent_raw_targets_vault_root);
+    let has_identity = declaration
+        .record_type
+        .as_ref()
+        .is_some_and(has_identity_area);
+    let has_any_area = declaration
+        .record_type
+        .as_ref()
+        .is_some_and(has_any_area_field);
+    if parent_is_root && !has_identity {
+        push_finding(
+            findings,
+            "album_root_needs_area",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            declaration.record_line,
+            Some("record.fields.area".to_owned()),
+            "root albums need a required scalar area field (`values: area`)",
+        );
+    }
+    if !parent_is_root && has_any_area {
+        push_finding(
+            findings,
+            "album_area_needs_root",
+            AlbumIssueSeverity::Error,
+            &declaration.path,
+            declaration.record_line,
+            Some("record.fields".to_owned()),
+            "area fields are only allowed on albums whose parent is the vault root",
+        );
+    }
+}
+
+fn add_area_rule_findings(albums: &mut [AlbumEntry], snapshot: &VaultSnapshot) {
+    for album in albums {
+        let Some(record_type) = album.declaration.record_type.as_ref() else {
+            continue;
+        };
+        if !has_any_area_field(record_type) {
+            continue;
+        }
+        for field in &record_type.fields {
+            let FieldKind::Choices(choices) = &field.kind else {
+                continue;
+            };
+            for choice in choices {
+                for (target_key, value) in &choice.rules.set {
+                    let Some(target) = record_type.field(target_key) else {
+                        continue;
+                    };
+                    if !matches!(target.kind, FieldKind::Area) {
+                        continue;
+                    }
+                    if validate_record_value(snapshot, target, value).is_err() {
+                        push_finding(
+                            &mut album.findings,
+                            "album_rule_area_missing",
+                            AlbumIssueSeverity::Error,
+                            &album.declaration.path,
+                            album.declaration.record_line,
+                            Some(format!(
+                                "record.fields.{}.{target_key}",
+                                field.key
+                            )),
+                            format!(
+                                "choice {:?} sets {target_key:?} to a value that is not a live area",
+                                choice.value
+                            ),
+                        );
+                    }
+                }
+            }
         }
     }
 }
@@ -1616,5 +1752,120 @@ mod tests {
             .find(|entry| entry.declaration.stem == "eat")
             .expect("eat album");
         assert_eq!(eat.declaration.noun_claim, None);
+    }
+
+    #[test]
+    fn root_album_identity_is_biconditional_and_ignores_nested_root_md() {
+        let temp = fixture();
+        let vault = temp.path().join("vault");
+        write(&vault.join("root.md"), "---\ntitle: Root\n---\n# Root\n");
+        write(
+            &vault.join("sub/root.md"),
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n# Nested root\n",
+        );
+        write(&vault.join("love.md"), area());
+        write(
+            &vault.join("podcasts.md"),
+            "---\ntype: [[album]]\nparent: \"[[root]]\"\nsummary: Shows.\nrecord:\n  noun: podcast\n  fields:\n    area:\n      label: Area\n      required: true\n      values: area\n---\n# Podcasts\n",
+        );
+        write(
+            &vault.join("bare.md"),
+            "---\ntype: [[album]]\nparent: \"[[root]]\"\nsummary: Bare.\nrecord:\n  noun: bare\n---\n# Bare\n",
+        );
+        write(
+            &vault.join("nested.md"),
+            "---\ntype: [[album]]\nparent: \"[[sub/root]]\"\nsummary: Nested parent.\nrecord:\n  noun: nested\n  fields:\n    area:\n      required: true\n      values: area\n---\n# Nested\n",
+        );
+
+        let registry = AlbumRegistry::discover(&vault);
+        let podcasts = registry
+            .albums
+            .iter()
+            .find(|entry| entry.declaration.stem == "podcasts")
+            .expect("podcasts");
+        assert_eq!(podcasts.parent_kind, Some("root"));
+        assert_eq!(podcasts.owner.as_deref(), Some("root"));
+        assert_eq!(podcasts.root, None);
+        assert_eq!(podcasts.parent_path.as_deref(), Some(Path::new("root.md")));
+        assert!(!podcasts
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_root_needs_area"
+                || finding.code == "album_area_needs_root"));
+
+        let bare = registry
+            .albums
+            .iter()
+            .find(|entry| entry.declaration.stem == "bare")
+            .expect("bare");
+        assert!(bare
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_root_needs_area"));
+
+        let nested = registry
+            .albums
+            .iter()
+            .find(|entry| entry.declaration.stem == "nested")
+            .expect("nested");
+        assert_ne!(nested.parent_kind, Some("root"));
+        assert!(nested
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_area_needs_root"));
+
+        match resolve_route_head(&vault, "bare", None).expect("head") {
+            RouteResolution::AlbumInvalid { findings, .. } => {
+                assert!(findings
+                    .iter()
+                    .any(|finding| finding.code == "album_root_needs_area"));
+            }
+            other => panic!("expected invalid bare album, got {other:?}"),
+        }
+        match resolve_route_head(&vault, "nested", None).expect("head") {
+            RouteResolution::AlbumInvalid { findings, .. } => {
+                assert!(findings
+                    .iter()
+                    .any(|finding| finding.code == "album_area_needs_root"));
+            }
+            other => panic!("expected invalid nested album, got {other:?}"),
+        }
+        match resolve_route_head(&vault, "podcasts", None).expect("head") {
+            RouteResolution::AlbumValid { .. } => {}
+            other => panic!("expected valid podcasts head, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_vault_root_still_emits_album_root_needs_area() {
+        let temp = fixture();
+        let vault = temp.path().join("vault");
+        write(
+            &vault.join("sub/root.md"),
+            "---\ntype: [[area]]\n---\n# Nested root\n",
+        );
+        write(
+            &vault.join("shows.md"),
+            "---\ntype: [[album]]\nparent: \"[[root]]\"\nsummary: Shows.\nrecord:\n  noun: show\n---\n# Shows\n",
+        );
+        let registry = AlbumRegistry::discover(&vault);
+        let shows = registry
+            .albums
+            .iter()
+            .find(|entry| entry.declaration.stem == "shows")
+            .expect("shows");
+        assert_eq!(shows.parent_kind, None);
+        assert!(shows
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_parent_missing"));
+        assert!(shows
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_root_needs_area"));
+        assert!(!shows
+            .findings
+            .iter()
+            .any(|finding| finding.code == "album_area_needs_root"));
     }
 }

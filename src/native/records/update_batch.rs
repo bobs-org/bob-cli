@@ -641,6 +641,7 @@ impl Batch<'_> {
                 now: self.now,
                 agent: None,
             },
+            Some(self.catalog.vault_root()),
         )
     }
 

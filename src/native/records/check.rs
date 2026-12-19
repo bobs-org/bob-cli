@@ -127,6 +127,25 @@ impl TypeReport {
         membership: Option<AlbumMembership<'_>>,
         contents: Option<&str>,
     ) {
+        self.check_note_with_areas(
+            record_type,
+            note,
+            today,
+            membership,
+            contents,
+            None,
+        );
+    }
+
+    pub(crate) fn check_note_with_areas(
+        &mut self,
+        record_type: &RecordType,
+        note: &IndexedRecord,
+        today: NaiveDate,
+        membership: Option<AlbumMembership<'_>>,
+        contents: Option<&str>,
+        areas: Option<&super::area::AreaLookup>,
+    ) {
         let file = note.relative_path.display().to_string();
         for diagnostic in &note.diagnostics {
             self.push_diagnostic(Some(&file), diagnostic, "error");
@@ -166,7 +185,30 @@ impl TypeReport {
                         ),
                     Ok(ValidatedFieldInput::Empty) => {}
                     Ok(ValidatedFieldInput::Value(value)) => {
-                        stored_values.insert(field.key.clone(), value);
+                        if let Some(areas) = areas
+                            && matches!(
+                                field.kind,
+                                super::schema::FieldKind::Area
+                            )
+                        {
+                            match areas.validate_record_value(field, &value) {
+                                Ok(()) => {
+                                    stored_values
+                                        .insert(field.key.clone(), value);
+                                }
+                                Err(diagnostic) => {
+                                    syntax_invalid_fields
+                                        .insert(field.key.clone());
+                                    self.push_diagnostic(
+                                        Some(&file),
+                                        &diagnostic,
+                                        "error",
+                                    );
+                                }
+                            }
+                        } else {
+                            stored_values.insert(field.key.clone(), value);
+                        }
                     }
                     Err(diagnostic) => {
                         syntax_invalid_fields.insert(field.key.clone());

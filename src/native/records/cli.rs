@@ -984,6 +984,7 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             now,
             agent: agent.as_ref(),
         },
+        Some(&vault),
     ) {
         Ok(plan) => plan,
         Err(error) => {
@@ -1424,6 +1425,7 @@ fn execute_update_envelope(
             now,
             agent: None,
         },
+        Some(vault),
     ) {
         Ok(plan) => plan,
         Err(error) => {
@@ -3814,15 +3816,18 @@ fn check_collection(
                 resolver,
             });
             let notes = folder.notes().to_vec();
+            let areas =
+                super::area::AreaLookup::load_if_needed(vault, record_type);
             for note in &notes {
                 let contents =
                     fs::read_to_string(vault.join(&note.relative_path)).ok();
-                report.check_note(
+                report.check_note_with_areas(
                     record_type,
                     note,
                     today,
                     membership,
                     contents.as_deref(),
+                    areas.as_ref(),
                 );
             }
             report.check_suggested_values(record_type, folder);
@@ -4092,6 +4097,7 @@ fn field_label(kind: &FieldKind) -> &'static str {
         FieldKind::Link => "↗",
         FieldKind::Url => "↗",
         FieldKind::Number => "#",
+        FieldKind::Area => "◎",
     }
 }
 

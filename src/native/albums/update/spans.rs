@@ -2089,6 +2089,7 @@ mod tests {
                 declaration.prose.as_ref(),
                 declaration.prose.as_ref().is_some_and(|block| block.valid),
             ),
+            root_album: false,
         })
         .unwrap_or_default()
     }

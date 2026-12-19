@@ -270,6 +270,60 @@ fn create_writes_album_base_and_catalog_in_one_commit() {
 }
 
 #[test]
+fn create_root_album_scaffolds_area_field_and_skips_catalog() {
+    let temp = TempDir::new("album-create-root");
+    let vault = clean_vault(&temp);
+    write(&vault, "root.md", "---\ntitle: Root\n---\n\n# Root\n");
+    commit_all(&vault, "add vault root");
+    let base = head(&vault);
+
+    let output = run(
+        &vault,
+        &temp,
+        &[
+            "create", "root", "podcasts", "-n", "podcast", "-s", "Shows.",
+            "-f", "json",
+        ],
+    );
+    assert_success(&output);
+    let payload = json(&output);
+    assert_eq!(payload["ok"], true, "{payload}");
+    assert_eq!(payload["command"], "create");
+    assert_eq!(payload["album"]["path"], "podcasts.md");
+    assert_eq!(payload["album"]["stem"], "podcasts");
+    assert_eq!(payload["album"]["parent"], "root");
+    assert_eq!(payload["album"]["noun"], "podcast");
+    assert_eq!(
+        payload["changed"],
+        serde_json::json!(["podcasts.md", "podcasts.base"])
+    );
+    assert_eq!(payload["catalogs"], serde_json::json!([]));
+    let album = read(&vault, "podcasts.md");
+    assert!(album.contains("parent: \"[[root]]\""), "{album}");
+    assert!(album.contains("values: area"), "{album}");
+    assert!(
+        album.contains("description: The life area this record belongs to."),
+        "{album}"
+    );
+    assert!(album.contains("required: true"), "{album}");
+    assert!(
+        !vault.join("podcasts").exists(),
+        "create must not invent the empty record folder"
+    );
+    let root = read(&vault, "root.md");
+    assert!(!root.contains("[[podcasts"), "{root}");
+    let log = stdout(&git_in(
+        &vault,
+        ["show", "--name-only", "--format=", "HEAD"],
+    ));
+    assert_eq!(
+        log.lines().collect::<Vec<_>>(),
+        ["podcasts.base", "podcasts.md"]
+    );
+    assert_ne!(head(&vault), base, "create commits once");
+}
+
+#[test]
 fn create_optional_fields_quote_warn_and_shape_the_base() {
     let temp = TempDir::new("album-create-optional");
     let vault = clean_vault(&temp);
@@ -1311,8 +1365,14 @@ fn completion_offers_create_and_album_parents() {
         .collect();
     assert!(names.contains(&"body"), "parents: {names:?}\n{text}");
     assert!(names.contains(&"sub"), "parents: {names:?}\n{text}");
+    assert!(names.contains(&"root"), "parents: {names:?}\n{text}");
+    assert_eq!(
+        names.iter().filter(|name| **name == "root").count(),
+        1,
+        "root once: {names:?}\n{text}"
+    );
     assert!(
         !names.contains(&"plain"),
-        "only areas and projects: {names:?}\n{text}"
+        "only areas, projects, and vault root: {names:?}\n{text}"
     );
 }

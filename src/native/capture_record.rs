@@ -630,10 +630,11 @@ pub(crate) fn resolve_record_intents_with_catalog(
                         });
                     }
                     Err(error) => {
-                        let field_plan = records::plan_fields(
+                        let field_plan = records::plan_fields_with_vault(
                             record_type,
                             &field_inputs,
                             today,
+                            Some(vault_root),
                         );
                         let (stem, stem_source, path) =
                             resolved_destination(intent, record_type);
@@ -743,14 +744,17 @@ pub(crate) fn resolve_record_intents_with_catalog(
                         Ok(notes) => (notes, None),
                         Err(issue) => (record_note_inputs(intent), Some(issue)),
                     };
-                match records::plan_update(records::PlanUpdateRequest {
-                    target: &resolved.target,
-                    original: &resolved.original,
-                    fields: &field_inputs,
-                    notes: &notes,
-                    now,
-                    agent: agent.as_ref(),
-                }) {
+                match records::plan_update_with_vault(
+                    records::PlanUpdateRequest {
+                        target: &resolved.target,
+                        original: &resolved.original,
+                        fields: &field_inputs,
+                        notes: &notes,
+                        now,
+                        agent: agent.as_ref(),
+                    },
+                    Some(vault_root),
+                ) {
                     Ok(plan) => {
                         if let Some(markdown) = plan.markdown.as_ref() {
                             overlay.insert(

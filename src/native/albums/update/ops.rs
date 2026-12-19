@@ -122,6 +122,8 @@ pub(crate) struct IndexRefs {
     pub(crate) walk_by_authored: bool,
     /// The `prose:` binding, held or not.
     pub(crate) prose: ProseState,
+    /// Album parent is the vault root (`parent_kind == "root"`).
+    pub(crate) root_album: bool,
 }
 
 /// Another album's storage shape for cross-album clash checks.
@@ -856,6 +858,20 @@ fn apply_field_add(
         }
     };
 
+    if kind == "area" && !inputs.index_refs.root_album {
+        let mut error = OpError::refusal(
+            "album_area_needs_root",
+            index,
+            "area fields are only allowed on albums whose parent is the vault root",
+            "hang the album from root.md, or use a different field kind",
+        );
+        error.field = Some(derived);
+        return Err(error);
+    }
+    if inputs.index_refs.root_album && derived == "area" && list {
+        return Err(root_album_area_locked_error(index));
+    }
+
     // Field identity is settled first so collisions, reserved names, and
     // invalid derived keys keep their own codes. Omitted description then
     // refuses before choice drafts, so a field and its members are checked
@@ -1019,7 +1035,7 @@ fn apply_field_add(
     }
     match kind {
         "text" => {}
-        "date" | "link" | "url" | "number" => {
+        "date" | "link" | "url" | "number" | "area" => {
             field_map.insert(
                 YamlValue::String("values".to_owned()),
                 YamlValue::String(kind.to_owned()),
@@ -1248,6 +1264,16 @@ fn apply_field_set(
         error.field = Some(field.to_owned());
         error
     })?;
+
+    if inputs.index_refs.root_album && field == "area" {
+        let making_optional = match set.get("required") {
+            Some(value) => value.as_bool() == Some(false),
+            None => unset.iter().any(|key| key == "required"),
+        };
+        if making_optional {
+            return Err(root_album_area_locked_error(index));
+        }
+    }
 
     // Snapshot prior presence/values for the semantic inverse.
     let prior_label = mapping_string(&field_map, "label");
@@ -1606,6 +1632,9 @@ fn apply_field_remove(
         error.field = Some(field.to_owned());
         error
     })?;
+    if inputs.index_refs.root_album && field == "area" {
+        return Err(root_album_area_locked_error(index));
+    }
     if let Some(index_by) = inputs.index_refs.index_by.as_deref()
         && index_by == field
     {
@@ -2854,6 +2883,7 @@ pub(super) fn field_kind_name(field_map: &Mapping) -> &'static str {
             "link" => "link",
             "url" => "url",
             "number" => "number",
+            "area" => "area",
             _ => "text",
         },
         Some(YamlValue::Mapping(_)) => "choices",
@@ -3267,6 +3297,17 @@ pub(super) fn remove_choice(field_map: &mut Mapping, value: &str) {
         YamlValue::String("values".to_owned()),
         YamlValue::Mapping(next),
     );
+}
+
+fn root_album_area_locked_error(index: usize) -> OpError {
+    let mut error = OpError::refusal(
+        "root_album_area_locked",
+        index,
+        "the area field on a root album cannot be removed, made optional, or turned into a list",
+        "root albums keep a required scalar area field",
+    );
+    error.field = Some("area".to_owned());
+    error
 }
 
 fn list_change_error(
@@ -4637,6 +4678,7 @@ fields:
             bound: false,
             authored: false,
         },
+        root_album: false,
     };
 
     fn empty_folder() -> (TempVault, RecordCatalog) {
@@ -5376,6 +5418,7 @@ fields:
             walk_by: None,
             walk_by_authored: false,
             prose: ProseState::default(),
+            root_album: false,
         };
         let inputs = ApplyInputs {
             before_raw: &raw,
@@ -5433,6 +5476,7 @@ fields:
             walk_by: None,
             walk_by_authored: false,
             prose: ProseState::default(),
+            root_album: false,
         };
         let unused_inputs = ApplyInputs {
             before_raw: &unused_raw,
@@ -7826,5 +7870,91 @@ fields:
         // The unsafe key mints no page, and the flat field mints no
         // consequence either.
         assert!(outcome.tracks.is_empty(), "{:?}", outcome.tracks);
+    }
+
+    #[test]
+    fn root_album_locks_area_and_refuses_area_on_non_root() {
+        let raw = record_raw(
+            r#"
+noun: podcast
+fields:
+  area:
+    label: Area
+    required: true
+    description: The life area this record belongs to.
+    values: area
+"#,
+        );
+        let (before_type, before_plural) = parse_type(&raw, "podcasts");
+        let (_vault, mut catalog) = empty_folder();
+        let folder = catalog.folder("podcasts").clone();
+        let root_refs = IndexRefs {
+            root_album: true,
+            ..EMPTY_REFS.clone()
+        };
+        let inputs = ApplyInputs {
+            before_raw: &raw,
+            before_type: &before_type,
+            before_plural: before_plural.as_deref(),
+            stem: "podcasts",
+            folder: &folder,
+            index_refs: &root_refs,
+            other_fields: &[],
+            today: NaiveDate::from_ymd_opt(2026, 11, 8).expect("today"),
+            tracks: &DEFAULT_TRACKS,
+        };
+        let error = apply_ops(
+            &[Op::FieldRemove {
+                field: "area".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect_err("remove locked");
+        assert_eq!(error.code, "root_album_area_locked");
+
+        let error = apply_ops(
+            &[Op::FieldSet {
+                field: "area".to_owned(),
+                set: HashMap::from([(
+                    "required".to_owned(),
+                    JsonValue::Bool(false),
+                )]),
+                unset: Vec::new(),
+            }],
+            &inputs,
+        )
+        .expect_err("optional locked");
+        assert_eq!(error.code, "root_album_area_locked");
+
+        let error = apply_ops(
+            &[Op::FieldSet {
+                field: "area".to_owned(),
+                set: HashMap::new(),
+                unset: vec!["required".to_owned()],
+            }],
+            &inputs,
+        )
+        .expect_err("unset required locked");
+        assert_eq!(error.code, "root_album_area_locked");
+
+        let non_root =
+            inputs_for(&raw, &before_type, before_plural.as_deref(), &folder);
+        let error = apply_ops(
+            &[Op::FieldAdd {
+                label: "Region".to_owned(),
+                kind: "area".to_owned(),
+                list: false,
+                suggest: false,
+                description: Some(Some("Where this lives.".to_owned())),
+                position: None,
+                choices: Vec::new(),
+                always_sets: None,
+                restore_key: None,
+                restore_values: None,
+            }],
+            &non_root,
+        )
+        .expect_err("area on non-root");
+        assert_eq!(error.code, "album_area_needs_root");
     }
 }

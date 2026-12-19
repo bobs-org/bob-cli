@@ -31,6 +31,24 @@ pub(crate) fn is_vault_root_route(route: &str) -> bool {
     route.eq_ignore_ascii_case(VAULT_ROOT_STEM)
 }
 
+/// Wikilink or CLI parent target that names the vault root (`root` or
+/// `root.md`) with no folder. Nested `sub/root` never matches, so unique
+/// basename fallback cannot steal a tag page or nested namesake.
+pub(crate) fn is_vault_root_link_target(target: &str) -> bool {
+    let mut normalized = target.replace('\\', "/");
+    while let Some(stripped) = normalized.strip_prefix("./") {
+        normalized = stripped.to_owned();
+    }
+    if normalized.contains('/') {
+        return false;
+    }
+    normalized
+        .strip_suffix(".md")
+        .or_else(|| normalized.strip_suffix(".MD"))
+        .unwrap_or(&normalized)
+        .eq_ignore_ascii_case(VAULT_ROOT_STEM)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +71,16 @@ mod tests {
         assert!(is_vault_root_route("Root"));
         assert!(!is_vault_root_route("bank"));
         assert!(!is_vault_root_route("org"));
+    }
+
+    #[test]
+    fn vault_root_link_target_is_exact_stem() {
+        assert!(is_vault_root_link_target("root"));
+        assert!(is_vault_root_link_target("ROOT"));
+        assert!(is_vault_root_link_target("root.md"));
+        assert!(is_vault_root_link_target("./root.md"));
+        assert!(!is_vault_root_link_target("sub/root"));
+        assert!(!is_vault_root_link_target("sub/root.md"));
+        assert!(!is_vault_root_link_target("org"));
     }
 }

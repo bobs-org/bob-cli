@@ -916,7 +916,7 @@ fn parse_field_add(
     let kind = optional_string(mapping, "kind", index)?
         .unwrap_or_else(|| "text".to_owned());
     const KINDS: &[&str] =
-        &["text", "choices", "date", "link", "url", "number"];
+        &["text", "choices", "date", "link", "url", "number", "area"];
     if !KINDS.contains(&kind.as_str()) {
         return Err(ProtocolError::op(
             "envelope_wrong_type",

@@ -27,6 +27,7 @@ use crate::native::capture_record::{
     record_policy_for_draft, resolve_record_intents_with_catalog,
     RecordParseEntry,
 };
+use crate::native::pomodoro_homes::Hue;
 use crate::native::records::schema::effective_description;
 use crate::native::records::{
     self, ChoiceOutline, FieldInputState, FieldKind, FolderIndex,
@@ -1247,6 +1248,7 @@ impl<'a> Session<'a> {
                     detail: None,
                     description: None,
                     depth: None,
+                    hue: None,
                     rule_effects: Vec::new(),
                 })
                 .collect(),
@@ -1268,6 +1270,7 @@ impl<'a> Session<'a> {
                     detail: None,
                     description: None,
                     depth: None,
+                    hue: None,
                     rule_effects: Vec::new(),
                 })
                 .collect(),
@@ -1278,6 +1281,12 @@ impl<'a> Session<'a> {
                 &probe.query,
                 self.today,
             )?,
+            FieldKind::Area => area_suggestions(
+                self.request.bob_dir,
+                field,
+                folder,
+                &probe.query,
+            ),
             FieldKind::Text | FieldKind::Url | FieldKind::Number => Vec::new(),
         };
         if matches!(
@@ -1294,6 +1303,7 @@ impl<'a> Session<'a> {
                 detail: None,
                 description: None,
                 depth: None,
+                hue: None,
                 rule_effects: Vec::new(),
             });
         }
@@ -1329,6 +1339,7 @@ impl<'a> Session<'a> {
                 detail: suggestion.detail,
                 description: suggestion.description,
                 depth: suggestion.depth,
+                hue: suggestion.hue,
                 rule_effects: suggestion.rule_effects,
                 cursor_after,
                 continuation,
@@ -1438,6 +1449,7 @@ struct SuggestedValue {
     detail: Option<String>,
     description: Option<String>,
     depth: Option<usize>,
+    hue: Option<Hue>,
     rule_effects: Vec<RecordRuleEffect>,
 }
 
@@ -1473,6 +1485,7 @@ fn choice_suggestions(
                 )
                 .map(str::to_owned),
                 depth: None,
+                hue: None,
                 rule_effects: choice_rule_effects(record_type, choice, today),
             })
             .collect()
@@ -1513,6 +1526,7 @@ fn choice_suggestions(
                             .map(str::to_owned)
                     }),
                 depth: (node.depth > 0).then_some(node.depth),
+                hue: None,
                 rule_effects: choices
                     .iter()
                     .find(|choice| choice.value == node.key)
@@ -2336,6 +2350,7 @@ fn link_suggestions(
             detail: None,
             description: None,
             depth: None,
+            hue: None,
             rule_effects: Vec::new(),
         });
     }
@@ -2357,10 +2372,54 @@ fn link_suggestions(
             detail: None,
             description: None,
             depth: None,
+            hue: None,
             rule_effects: Vec::new(),
         });
     }
     Ok(rows)
+}
+
+fn area_suggestions(
+    bob_dir: &Path,
+    field: &RecordField,
+    folder: &FolderIndex,
+    query: &str,
+) -> Vec<SuggestedValue> {
+    let lookup = crate::native::records::area::AreaLookup::load(bob_dir);
+    let candidates = crate::native::records::area::completion_candidates(
+        &lookup.snapshot,
+        &lookup.graph,
+    )
+    .into_iter()
+    .filter(|row| crate::native::records::area::query_matches_area(query, row))
+    .collect::<Vec<_>>();
+    let inserts: Vec<String> =
+        candidates.iter().map(|row| row.insert.clone()).collect();
+    let (_, counts) = folder.field_usage(&field.key, &inserts);
+    let index = lookup.snapshot.index();
+    let source =
+        crate::native::pomodoro_homes::IndexedHomeSource::from_snapshot(
+            &index,
+            &lookup.snapshot,
+        );
+    let mut resolver = crate::native::pomodoro_homes::HomeResolver::new(source);
+    candidates
+        .into_iter()
+        .zip(counts)
+        .map(|(row, count)| {
+            let home = resolver.resolve_note(&row.path);
+            SuggestedValue {
+                insert: row.insert,
+                display: row.display,
+                count: (count > 0).then_some(count),
+                detail: row.detail,
+                description: row.description,
+                depth: row.depth,
+                hue: home.hue,
+                rule_effects: Vec::new(),
+            }
+        })
+        .collect()
 }
 
 fn near_diagnostics(

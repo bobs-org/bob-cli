@@ -331,6 +331,9 @@ pub(super) struct RecordValueCandidate {
     /// Nested choice depth; roots and flat fields omit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) depth: Option<usize>,
+    /// Area-home hue for `values: area` rows; omitted on other kinds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) hue: Option<Hue>,
     /// Preview of the rules activated by this choice, for newer clients.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) rule_effects: Vec<RecordRuleEffect>,

@@ -71,7 +71,7 @@ pub(crate) enum Kind {
     NotebookRoot,
     /// A computed album root for `bob albums list -r`.
     AlbumRoot,
-    /// An area or project that can own a new album.
+    /// An area, project, or the vault root that can own a new album.
     AlbumParent,
     /// A parent allowed by the reference reparent command.
     ReparentParent,

@@ -212,6 +212,7 @@ pub(crate) fn plan_update(
             entry.declaration.prose.as_ref(),
             entry.prose.as_ref().is_some_and(|binding| binding.ready),
         ),
+        root_album: entry.parent_kind == Some("root"),
     };
     let other_fields =
         registry

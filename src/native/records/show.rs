@@ -18,9 +18,10 @@ use super::{
         record_fingerprint, strip_bom, yaml_to_canonical_json,
     },
     plan::{
-        display_value, plan_update, resolve_update_target, yaml_to_inputs,
-        PlanUpdateRequest, RecordPropertyState, RecordUpdateTargetError,
-        RecordUpdateTargetErrorCode, ResolvedUpdateTarget,
+        display_value, plan_update_with_vault, resolve_update_target,
+        yaml_to_inputs, PlanUpdateRequest, RecordPropertyState,
+        RecordUpdateTargetError, RecordUpdateTargetErrorCode,
+        ResolvedUpdateTarget,
     },
     schema::{
         record_value_json, validate_field_input, FieldInputState, FieldKind,
@@ -221,14 +222,17 @@ fn build_payload(
     let record_type = kind.record_type();
     let now = bob_env::current_datetime();
     let today = now.date();
-    let plan = plan_update(PlanUpdateRequest {
-        target,
-        original: contents,
-        fields: &[],
-        notes: &[],
-        now,
-        agent: None,
-    })
+    let plan = plan_update_with_vault(
+        PlanUpdateRequest {
+            target,
+            original: contents,
+            fields: &[],
+            notes: &[],
+            now,
+            agent: None,
+        },
+        Some(vault),
+    )
     .ok();
     let mapping = parse_frontmatter_mapping(contents);
     let key_lines = top_level_key_lines(contents);
@@ -671,12 +675,14 @@ fn record_findings(
     report.findings.clear();
     report.errors = 0;
     report.warnings = 0;
-    report.check_note(
+    let areas = super::area::AreaLookup::load_if_needed(vault, record_type);
+    report.check_note_with_areas(
         record_type,
         &note,
         bob_env::current_datetime().date(),
         Some(membership),
         Some(contents),
+        areas.as_ref(),
     );
     let path = target.path.to_string_lossy().replace('\\', "/");
     report

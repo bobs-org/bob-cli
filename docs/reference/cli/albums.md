@@ -80,13 +80,13 @@ See docs/records.md for the album contract.
 Create an album with its Base and catalog rows
 
 ```text title="bob albums create --help"
-Create STEM.md at the vault root as an album owned by PARENT (an area or project of any status), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.
+Create STEM.md at the vault root as an album owned by PARENT (an area, a project of any status, or the vault root), with its starter STEM.base and every affected owner catalog row, in one guarded write and one scoped `albums: create <stem>.md` commit. A vault-root parent scaffolds a required area field and writes no catalog rows on root.md. STEM is lower-cased to a vault-root capture route. `-n` is required and follows the record noun rule; `-s` is required and a summary over 140 characters only warns. The title defaults to the humanized stem and the label to the noun-derived label. Validation or refusal exits 2.
 
 Usage: bob albums create [OPTIONS] --noun <NOUN> --summary <SUMMARY> <PARENT> <STEM>
 
 Arguments:
   <PARENT>
-          Parent area or project (stem or path)
+          Parent area, project, or vault root (stem or path)
 
   <STEM>
           Album stem; names <stem>.md, <stem>.base, and <stem>/
@@ -128,6 +128,7 @@ Options:
 Examples:
   bob albums create body eat -n restaurant -s 'Places to eat around here.'
   bob albums create fun movies -n movie -s 'Films.' -t Movies -e '🎬'
+  bob albums create root podcasts -n podcast -s 'Shows.'
   bob albums create body eat -n restaurant -s 'Places.' -d
   bob albums create body eat -n restaurant -s 'Places.' -o
 

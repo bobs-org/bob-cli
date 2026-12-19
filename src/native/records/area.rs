@@ -1,0 +1,470 @@
+//! Live area-field validation and completion over a vault snapshot.
+
+use std::path::{Path, PathBuf};
+
+use crate::native::{
+    areas::{graph::build_area_graph, AreaGraph, AreaNode},
+    notebooks::snapshot::{LiteKind, VaultSnapshot},
+    projects::wikilink_path_target,
+    records::schema::{
+        FieldKind, RecordDiagnostic, RecordDiagnosticCode, RecordField,
+        RecordScalar, RecordType, RecordValue,
+    },
+    task_complete::successors::is_inbox_note,
+    vault_links::LinkResolution,
+    vault_root,
+};
+
+/// Snapshot plus the area forest, loaded only when a schema has an Area
+/// field so ordinary capture stays off this path.
+#[derive(Clone)]
+pub(crate) struct AreaLookup {
+    pub(crate) snapshot: VaultSnapshot,
+    pub(crate) graph: AreaGraph,
+}
+
+impl AreaLookup {
+    pub(crate) fn load(vault: &Path) -> Self {
+        let snapshot = VaultSnapshot::load_read_only(vault);
+        let graph = build_area_graph(&snapshot);
+        Self { snapshot, graph }
+    }
+
+    pub(crate) fn needed_for(record_type: &RecordType) -> bool {
+        record_type
+            .fields
+            .iter()
+            .any(|field| matches!(field.kind, FieldKind::Area))
+    }
+
+    pub(crate) fn load_if_needed(
+        vault: &Path,
+        record_type: &RecordType,
+    ) -> Option<Self> {
+        Self::needed_for(record_type).then(|| Self::load(vault))
+    }
+
+    pub(crate) fn validate_record_value(
+        &self,
+        field: &RecordField,
+        value: &RecordValue,
+    ) -> Result<(), RecordDiagnostic> {
+        validate_record_value(&self.snapshot, field, value)
+    }
+
+    pub(crate) fn is_live_area_link(&self, link: &str) -> bool {
+        is_live_area_link(&self.snapshot, link)
+    }
+}
+
+pub(crate) fn field_is_identity_area(field: &RecordField) -> bool {
+    field.key == "area"
+        && matches!(field.kind, FieldKind::Area)
+        && field.required
+        && !field.list
+        && field.default.is_none()
+}
+
+pub(crate) fn has_identity_area(record_type: &RecordType) -> bool {
+    record_type.fields.iter().any(field_is_identity_area)
+}
+
+pub(crate) fn has_any_area_field(record_type: &RecordType) -> bool {
+    record_type
+        .fields
+        .iter()
+        .any(|field| matches!(field.kind, FieldKind::Area))
+}
+
+pub(crate) fn parent_raw_targets_vault_root(raw: &str) -> bool {
+    wikilink_path_target(raw)
+        .is_some_and(|target| vault_root::is_vault_root_link_target(&target))
+}
+
+/// Required scalar `area` field scaffolded onto a root album.
+pub(crate) fn identity_area_field() -> RecordField {
+    RecordField {
+        key: "area".to_owned(),
+        label: "Area".to_owned(),
+        kind: FieldKind::Area,
+        required: true,
+        list: false,
+        default: None,
+        suggest: false,
+        min: None,
+        max: None,
+        description: Some("The life area this record belongs to.".to_owned()),
+        numbered: None,
+        always_sets: Vec::new(),
+    }
+}
+
+pub(crate) fn validate_record_value(
+    snapshot: &VaultSnapshot,
+    field: &RecordField,
+    value: &RecordValue,
+) -> Result<(), RecordDiagnostic> {
+    match value {
+        RecordValue::Scalar(RecordScalar::Link(link)) => {
+            validate_area_link(snapshot, field, link)
+        }
+        RecordValue::List(items) => {
+            for item in items {
+                if let RecordScalar::Link(link) = item {
+                    validate_area_link(snapshot, field, link)?;
+                }
+            }
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn is_live_area_link(snapshot: &VaultSnapshot, link: &str) -> bool {
+    resolve_live_area(snapshot, link).is_ok()
+}
+
+fn validate_area_link(
+    snapshot: &VaultSnapshot,
+    field: &RecordField,
+    link: &str,
+) -> Result<(), RecordDiagnostic> {
+    match resolve_live_area(snapshot, link) {
+        Ok(_) => Ok(()),
+        Err(AreaResolveError::Inbox { stem }) => Err(RecordDiagnostic::value(
+            field,
+            RecordDiagnosticCode::AreaInboxForbidden,
+            format!("{stem} is an inbox note — pick an area"),
+        )),
+        Err(AreaResolveError::NotArea { stem, kind }) => {
+            Err(RecordDiagnostic::value(
+                field,
+                RecordDiagnosticCode::AreaInvalid,
+                format!("{stem} is a {kind} — pick an area"),
+            ))
+        }
+        Err(AreaResolveError::Missing { stem }) => {
+            Err(RecordDiagnostic::value(
+                field,
+                RecordDiagnosticCode::AreaMissing,
+                format!("{stem} is not a live area"),
+            ))
+        }
+    }
+}
+
+enum AreaResolveError {
+    Missing { stem: String },
+    Inbox { stem: String },
+    NotArea { stem: String, kind: &'static str },
+}
+
+fn link_target(link: &str) -> String {
+    wikilink_path_target(link)
+        .or_else(|| {
+            let trimmed = link.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+        .unwrap_or_default()
+}
+
+fn stem_of(target: &str) -> String {
+    Path::new(target)
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or(target)
+        .to_owned()
+}
+
+fn resolve_live_area(
+    snapshot: &VaultSnapshot,
+    link: &str,
+) -> Result<PathBuf, AreaResolveError> {
+    let target = link_target(link);
+    let stem = stem_of(&target);
+    if target.is_empty() {
+        return Err(AreaResolveError::Missing { stem });
+    }
+    let index = snapshot.index();
+    let path = match index.resolve_detailed(None, &target) {
+        LinkResolution::Found(path) => path,
+        LinkResolution::Missing | LinkResolution::Ambiguous => {
+            return Err(AreaResolveError::Missing { stem });
+        }
+    };
+    let Some(file) = snapshot.files.get(&path) else {
+        return Err(AreaResolveError::Missing { stem });
+    };
+    let contents = snapshot.contents(&path).unwrap_or("");
+    if is_inbox_note(&path, contents, &index) {
+        return Err(AreaResolveError::Inbox {
+            stem: file.lite.stem.clone(),
+        });
+    }
+    if vault_root::is_vault_root_path(&path.to_string_lossy()) {
+        return Err(AreaResolveError::NotArea {
+            stem: file.lite.stem.clone(),
+            kind: "vault root",
+        });
+    }
+    if file.lite.kind != LiteKind::Area {
+        return Err(AreaResolveError::NotArea {
+            stem: file.lite.stem.clone(),
+            kind: lite_kind_label(file.lite.kind),
+        });
+    }
+    Ok(path)
+}
+
+fn lite_kind_label(kind: LiteKind) -> &'static str {
+    match kind {
+        LiteKind::Area => "area",
+        LiteKind::Project { .. } => "project",
+        LiteKind::Notebook => "notebook",
+        LiteKind::Prose => "prose note",
+        LiteKind::Album => "album",
+        LiteKind::Ref => "ref",
+        LiteKind::RecordInstance => "record",
+        LiteKind::Other | LiteKind::Untyped => "note",
+    }
+}
+
+/// One completion row for a live non-inbox area.
+pub(crate) struct AreaCandidate {
+    pub(crate) insert: String,
+    pub(crate) display: String,
+    pub(crate) detail: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) depth: Option<usize>,
+    pub(crate) stem: String,
+    pub(crate) title: String,
+    pub(crate) breadcrumb: String,
+    pub(crate) alias: Option<String>,
+    pub(crate) path: PathBuf,
+}
+
+/// Top-level life areas in forest order, then nested sub-areas in outline
+/// pre-order. Inbox notes never appear.
+pub(crate) fn completion_candidates(
+    snapshot: &VaultSnapshot,
+    graph: &AreaGraph,
+) -> Vec<AreaCandidate> {
+    let mut top = Vec::new();
+    let mut nested = Vec::new();
+    for path in &graph.root_children {
+        if let Some(row) = candidate_for(snapshot, graph, path) {
+            top.push(row);
+        }
+        walk_nested(snapshot, graph, path, &mut nested);
+    }
+    top.extend(nested);
+    top
+}
+
+fn walk_nested(
+    snapshot: &VaultSnapshot,
+    graph: &AreaGraph,
+    path: &Path,
+    nested: &mut Vec<AreaCandidate>,
+) {
+    let Some(node) = graph.areas.get(path) else {
+        return;
+    };
+    for child in &node.children {
+        if let Some(row) = candidate_for(snapshot, graph, child) {
+            nested.push(row);
+        }
+        walk_nested(snapshot, graph, child, nested);
+    }
+}
+
+fn candidate_for(
+    snapshot: &VaultSnapshot,
+    graph: &AreaGraph,
+    path: &Path,
+) -> Option<AreaCandidate> {
+    let node = graph.areas.get(path)?;
+    let contents = snapshot.contents(path).unwrap_or("");
+    let index = snapshot.index();
+    if is_inbox_note(path, contents, &index) {
+        return None;
+    }
+    let breadcrumb = area_breadcrumb(graph, node);
+    let depth = node.depth.unwrap_or(1);
+    let alias = snapshot
+        .files
+        .get(path)
+        .and_then(|file| file.lite.aliases_first.clone());
+    Some(AreaCandidate {
+        insert: format!("[[{}]]", node.link),
+        display: node.title.clone(),
+        detail: (depth > 1).then_some(breadcrumb.clone()),
+        description: node.summary.clone(),
+        depth: (depth > 1).then_some(depth),
+        stem: node.stem.clone(),
+        title: node.title.clone(),
+        breadcrumb,
+        alias,
+        path: path.to_path_buf(),
+    })
+}
+
+fn area_breadcrumb(graph: &AreaGraph, node: &AreaNode) -> String {
+    let mut titles = Vec::new();
+    let mut current = Some(node.path.clone());
+    for _ in 0..16 {
+        let Some(path) = current else {
+            break;
+        };
+        if vault_root::is_vault_root_path(&path.to_string_lossy()) {
+            break;
+        }
+        let Some(item) = graph.areas.get(&path) else {
+            break;
+        };
+        titles.push(item.title.clone());
+        current = item.parent.clone();
+    }
+    titles.reverse();
+    titles.join(" › ")
+}
+
+pub(crate) fn query_matches_area(query: &str, row: &AreaCandidate) -> bool {
+    if query.is_empty() {
+        return true;
+    }
+    let needle = query.to_lowercase();
+    let hit = |text: &str| text.to_lowercase().contains(&needle);
+    hit(&row.stem)
+        || hit(&row.title)
+        || hit(&row.breadcrumb)
+        || row.alias.as_deref().is_some_and(hit)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::records::schema::{RecordField, RecordScalar};
+
+    fn write(root: &Path, relative: &str, contents: &str) {
+        let path = root.join(relative);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("parent");
+        }
+        std::fs::write(path, contents).expect("write");
+    }
+
+    fn field() -> RecordField {
+        RecordField {
+            key: "area".to_owned(),
+            label: "Area".to_owned(),
+            kind: FieldKind::Area,
+            required: true,
+            list: false,
+            default: None,
+            suggest: false,
+            min: None,
+            max: None,
+            description: None,
+            numbered: None,
+            always_sets: Vec::new(),
+        }
+    }
+
+    fn vault_with_areas() -> (tempfile::TempDir, PathBuf) {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let vault = temp.path().join("vault");
+        write(&vault, "root.md", "---\ntitle: Root\n---\n# Root\n");
+        write(
+            &vault,
+            "love.md",
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\nsummary: Life outside work.\n---\n# Love\n",
+        );
+        write(
+            &vault,
+            "fun.md",
+            "---\ntype: [[area]]\nparent: \"[[love]]\"\nsummary: Play.\naliases: [Play]\n---\n# Fun\n",
+        );
+        write(
+            &vault,
+            "inbox.md",
+            "---\ntype: [[area]]\nparent: \"[[root]]\"\n---\n# Inbox\n",
+        );
+        write(
+            &vault,
+            "proj.md",
+            "---\ntype: [[project]]\nparent: \"[[love]]\"\n---\n# Project\n",
+        );
+        (temp, vault)
+    }
+
+    #[test]
+    fn live_area_accepts_nested_area_and_refuses_inbox_project_and_missing() {
+        let (_temp, vault) = vault_with_areas();
+        let lookup = AreaLookup::load(&vault);
+        let area = field();
+        lookup
+            .validate_record_value(
+                &area,
+                &RecordValue::Scalar(RecordScalar::Link("[[fun]]".into())),
+            )
+            .expect("nested area");
+        lookup
+            .validate_record_value(
+                &area,
+                &RecordValue::Scalar(RecordScalar::Link("[[love]]".into())),
+            )
+            .expect("top-level area");
+
+        let inbox = lookup
+            .validate_record_value(
+                &area,
+                &RecordValue::Scalar(RecordScalar::Link("[[inbox]]".into())),
+            )
+            .expect_err("inbox");
+        assert_eq!(inbox.code, RecordDiagnosticCode::AreaInboxForbidden);
+        assert_eq!(inbox.diagnostic_code(), "record_area_inbox_forbidden");
+
+        let project = lookup
+            .validate_record_value(
+                &area,
+                &RecordValue::Scalar(RecordScalar::Link("[[proj]]".into())),
+            )
+            .expect_err("project");
+        assert_eq!(project.code, RecordDiagnosticCode::AreaInvalid);
+        assert!(
+            project.message.contains("is a project — pick an area"),
+            "{}",
+            project.message
+        );
+
+        let missing = lookup
+            .validate_record_value(
+                &area,
+                &RecordValue::Scalar(RecordScalar::Link(
+                    "[[no-such-area]]".into(),
+                )),
+            )
+            .expect_err("missing");
+        assert_eq!(missing.code, RecordDiagnosticCode::AreaMissing);
+    }
+
+    #[test]
+    fn completion_lists_top_level_then_nested_with_breadcrumb() {
+        let (_temp, vault) = vault_with_areas();
+        let lookup = AreaLookup::load(&vault);
+        let rows = completion_candidates(&lookup.snapshot, &lookup.graph);
+        let stems: Vec<&str> =
+            rows.iter().map(|row| row.stem.as_str()).collect();
+        assert!(stems.contains(&"love"), "top-level present: {stems:?}");
+        assert!(stems.contains(&"fun"), "nested present: {stems:?}");
+        assert!(!stems.contains(&"inbox"), "inbox excluded: {stems:?}");
+        let love = rows.iter().position(|row| row.stem == "love").unwrap();
+        let fun = rows.iter().position(|row| row.stem == "fun").unwrap();
+        assert!(love < fun, "top-level before nested: {stems:?}");
+        let fun = rows.iter().find(|row| row.stem == "fun").unwrap();
+        assert_eq!(fun.detail.as_deref(), Some("Love › Fun"));
+        assert!(query_matches_area("play", fun));
+        assert!(query_matches_area("Love", fun));
+    }
+}

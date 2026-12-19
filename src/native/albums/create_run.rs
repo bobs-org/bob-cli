@@ -271,9 +271,10 @@ pub(crate) fn verify_installed_create(
             slash(&plan.path)
         ));
     }
+    let parent_is_vault_root = entry.parent_kind == Some("root");
     if entry.parent_path.is_none()
         || entry.owner.is_none()
-        || entry.root.is_none()
+        || (!parent_is_vault_root && entry.root.is_none())
     {
         return Err(format!(
             "{} has no owner chain after the write",

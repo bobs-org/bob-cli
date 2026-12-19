@@ -84,6 +84,9 @@ pub(crate) enum RecordDiagnosticCode {
     InvalidNumber,
     NumberOutOfRange,
     InvalidList,
+    AreaInboxForbidden,
+    AreaInvalid,
+    AreaMissing,
     MissingTitle,
     NoteRead,
     RuleSourceInvalid,
@@ -209,6 +212,11 @@ impl RecordDiagnostic {
     pub(crate) fn diagnostic_code(&self) -> &'static str {
         match self.code {
             RecordDiagnosticCode::UnknownField => "record_unknown_field",
+            RecordDiagnosticCode::AreaInboxForbidden => {
+                "record_area_inbox_forbidden"
+            }
+            RecordDiagnosticCode::AreaInvalid => "record_area_invalid",
+            RecordDiagnosticCode::AreaMissing => "record_area_missing",
             RecordDiagnosticCode::MissingTitle => "record_title",
             RecordDiagnosticCode::RuleMismatch => "record_rule_mismatch",
             RecordDiagnosticCode::RuleFieldRequired => {
@@ -664,6 +672,7 @@ fn field_kind_semantic_json(kind: &FieldKind) -> JsonValue {
         FieldKind::Link => json!(["link"]),
         FieldKind::Url => json!(["url"]),
         FieldKind::Number => json!(["number"]),
+        FieldKind::Area => json!(["area"]),
     }
 }
 
@@ -779,14 +788,17 @@ pub(crate) enum FieldKind {
     Link,
     Url,
     Number,
+    Area,
 }
 
 impl FieldKind {
     pub(crate) fn storage_kind(&self) -> PropertyStorageKind {
         match self {
-            Self::Text | Self::Choices(_) | Self::Link | Self::Url => {
-                PropertyStorageKind::String
-            }
+            Self::Text
+            | Self::Choices(_)
+            | Self::Link
+            | Self::Url
+            | Self::Area => PropertyStorageKind::String,
             Self::Date => PropertyStorageKind::Date,
             Self::Number => PropertyStorageKind::Number,
         }
@@ -800,6 +812,7 @@ impl FieldKind {
             Self::Link => "link",
             Self::Url => "url",
             Self::Number => "number",
+            Self::Area => "area",
         }
     }
 
@@ -1662,6 +1675,12 @@ fn parse_field_raw(
                 "status fields cannot have a default",
             ));
         }
+        if matches!(field.kind, FieldKind::Area) {
+            return Err(source.at("default").diagnostic(
+                RecordDiagnosticCode::InvalidDefault,
+                "area fields cannot have a default",
+            ));
+        }
         field.default =
             Some(parse_default(default_value, &field, &source.at("default"))?);
     }
@@ -1686,10 +1705,11 @@ fn parse_field_kind_with_rules(
             "link" => FieldKind::Link,
             "url" => FieldKind::Url,
             "number" => FieldKind::Number,
+            "area" => FieldKind::Area,
             _ => {
                 return Err(source.diagnostic(
                     RecordDiagnosticCode::InvalidFieldKind,
-                    format!("values must be date, link, url, number, or a non-empty choice mapping; got {kind:?}"),
+                    format!("values must be date, link, url, number, area, or a non-empty choice mapping; got {kind:?}"),
                 ));
             }
         };
@@ -2334,7 +2354,10 @@ fn parse_rule_set_scalar(
             text.clone()
         }
         (
-            FieldKind::Choices(_) | FieldKind::Link | FieldKind::Url,
+            FieldKind::Choices(_)
+            | FieldKind::Link
+            | FieldKind::Url
+            | FieldKind::Area,
             Value::String(text),
         ) => {
             if text.trim().is_empty() {
@@ -2566,17 +2589,15 @@ fn validate_scalar(
                     message,
                 )
             }),
-        FieldKind::Link => {
-            normalize_link(raw)
-                .map(RecordScalar::Link)
-                .map_err(|message| {
-                    RecordDiagnostic::value(
-                        field,
-                        RecordDiagnosticCode::InvalidLink,
-                        message,
-                    )
-                })
-        }
+        FieldKind::Link | FieldKind::Area => normalize_link(raw)
+            .map(RecordScalar::Link)
+            .map_err(|message| {
+                RecordDiagnostic::value(
+                    field,
+                    RecordDiagnosticCode::InvalidLink,
+                    message,
+                )
+            }),
         FieldKind::Url => {
             parse_url(raw).map(RecordScalar::Url).map_err(|message| {
                 RecordDiagnostic::value(
@@ -3760,6 +3781,39 @@ records:
                 RecordDiagnosticCode::InvalidNumber
             );
         }
+
+        let area = field("area", FieldKind::Area, false, None, None);
+        assert_eq!(
+            validate_field_values(&area, &["love".into()], TODAY).unwrap(),
+            RecordValue::Scalar(RecordScalar::Link("[[love]]".into()))
+        );
+        assert_eq!(
+            validate_field_values(&area, &["[[fun]]".into()], TODAY).unwrap(),
+            RecordValue::Scalar(RecordScalar::Link("[[fun]]".into()))
+        );
+    }
+
+    #[test]
+    fn area_kind_parses_and_rejects_defaults() {
+        let config = parse(&one_field("{values: area, required: true}"))
+            .expect("area field parses");
+        let parsed = &config.types[0].fields[0];
+        assert_eq!(parsed.kind, FieldKind::Area);
+        assert_eq!(parsed.kind.kind_name(), "area");
+        assert!(parsed.required);
+        assert!(!parsed.list);
+        assert!(parsed.default.is_none());
+
+        let error = parse(&one_field(
+            "{values: area, required: true, default: \"[[body]]\"}",
+        ))
+        .expect_err("area default refuses");
+        assert_eq!(error.code, RecordDiagnosticCode::InvalidDefault);
+        assert!(
+            error.message.contains("area fields cannot have a default"),
+            "{}",
+            error.message
+        );
     }
 
     #[test]
