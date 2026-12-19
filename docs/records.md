@@ -59,10 +59,12 @@ record:
 ---
 ```
 
-- **Parent:** exactly one quoted `"[[stem]]"` that resolves to an area or
-  project. The chain must reach a Root Parent and must not cycle. Folder and
-  parent on the record schema are derived (`dir` = stem, `parent` =
-  `"[[stem]]"`); they are not album schema keys.
+- **Parent:** exactly one quoted `"[[stem]]"` that resolves to an area, a
+  project, or the vault root (`root.md`). The chain must reach a Root Parent
+  or the vault root and must not cycle. Folder and parent on the record
+  schema are derived (`dir` = stem, `parent` = `"[[stem]]"`); they are not
+  album schema keys. An album whose parent is `root.md` is a [root
+  album](#root-albums).
 - **Stem / noun:** the stem is a lower-case capture route and cannot be
   `done`, `ref`, a dot folder, or `.bob`. `record.noun` is required
   `[a-z][a-z0-9_]*`. Reserved nouns include today's record ids plus `album`
@@ -151,7 +153,10 @@ record:
   `catalogs[].state` as `current`, `missing`, `stale`, or `damaged`. Missing
   and stale warn `album_catalog_stale` with `bob albums sync`; damage errors
   `album_catalog_damaged` and leave the authored region intact. Record
-  capture and `records new|update` never rewrite owner notes.
+  capture and `records new|update` never rewrite owner notes. `root.md`
+  never gets a stored `## Albums` callout. A [root album](#root-albums)
+  never writes record-dependent rows into area notes; Area Cards paint those
+  slices at render time from `slices[]`.
 - **`last_record`:** the latest valid `created` date (`YYYY-MM-DD`) among
   folder members, or null. A missing folder is an empty album. Immediate
   Markdown members still count when the schema is broken.
@@ -162,7 +167,7 @@ The Obsidian presentation of these cards is [Album cards](reference/plugins/albu
 defaults to the read-only `list`.
 
 ```text
-bob albums [list] [-b DIR] [-f human|json] [-r ROOT]
+bob albums [list] [-a AREA] [-b DIR] [-f human|json] [-r ROOT]
 bob albums check [-b DIR] [-f human|json]
 bob albums sync [-b DIR] [-d] [-f human|json]
 bob albums tidy [STEM] [-a] [-b DIR] [-f human|json]
@@ -172,7 +177,9 @@ bob albums update STEM [-b DIR] [-d] [-f human|json] [-i FILE]
 
 - Every long option has a short alias; options stay alphabetical.
 - Root filtering uses the computed root identity (trim, optional `.md`),
-  never ownership or directory location, and recomputes `counts`.
+  never ownership or directory location, and recomputes `counts`. `-r /
+  --root` stays structural. `-a / --area` shows that area's owned albums
+  plus [root-album slices](#root-albums) for the same area.
 - Findings do not make `list` nonzero. `check` exits 1 on any error, 0 for
   warning-only or clean reports, and 2 on usage errors.
 - Real I/O failures are reported on stderr and exit 1; they never look like
@@ -569,29 +576,45 @@ the final `vault-sync`; a failure never stops that final publish.
 
 Human `list` groups albums by root with root hues, record and group counts,
 freshness (`today` / `Nd` / `Nw`, using `BOB_NOW` when set), and `!N` / `~N`
-issue markers. Invalid or unowned albums get a visible group. Human `check`
+issue markers. Vault-root albums print under a **Root** group rather than
+under `"invalid / unowned"`. With `-a/--area`, that Root group shows each
+matching slice as `🌳 ROOT` plus `N in <Area> / M`. Invalid or unowned
+albums get a visible group. Human `check`
 groups findings by album path and ends with an album, record, error, and
 warning summary.
 
 List and check share one JSON envelope (`schema_version: 1`). Albums are
 ordered by path. `parent` is the parent stem. `ok` is false when error
 findings exist or runtime I/O failed. Each album carries `noun`, `label`,
-`plural`, the additive display `singular`, `walk_by` and `index_group_by` (each
-the effective field key or `null`), and the `walk` object (`state`, `total`,
+`plural`, the additive display `singular`, `root_album` (true when
+`parent_kind` is `"root"`), authored `walk_by` (the YAML field name, `null`
+when absent or `walk_by: false`), `walk_by_effective` (the field the walk
+actually uses, or `null`), `walk_by_origin` (`"authored"`, `"root_default"`,
+`"disabled"`, or `"none"`), `index_group_by` (the effective heading field or
+`null`), `needs_area`, `slices[]`, and the `walk` object (`state`, `total`,
 `counts: {current, missing, stale, damaged}`, `order: [stem…]`, `groups`,
 and empty order/groups when held). Group entries contain the stored choice
 `value` (null for the trailing needs group), display `label`, `count`, and the
-first record as `head: {stem, path, title}`. Flat walks have no groups. The
+first record as `head: {stem, path, title}`. Flat walks have no groups.
+`slices[]` is empty on a non-root album. On a root album each occupied area
+is `{area_path, area_stem, area_title, count, last_record, lead, first_record_path}`
+with `count > 0`, `lead` scoped to that slice (`{value, label, count, peek}`),
+and `first_record_path` in effective walk order. Direct area only: no ancestor
+roll-up, and `sum(slice.count) + needs_area == records`. The
 top level also carries `capabilities: ["record_values_v1", "record_walk_v1",
   "record_walk_groups_v1", "album_tracks_v1", "album_subtracks_v1",
   "album_choice_descriptions_v1", "album_field_descriptions_v1",
-  "album_track_numbers_v1", "record_batch_v1", "prose_albums_v1",
+  "album_track_numbers_v1", "record_batch_v1", "album_choice_rules_v1",
+  "album_area_field_v1", "root_albums_v1", "prose_albums_v1",
   "prose_align_v1"]`. Clients use
   `record_walk_groups_v1` for grouped-walk controls,
   `album_choice_descriptions_v1` to author choice descriptions,
   `album_field_descriptions_v1` for field descriptions plus missing-field
   warnings, `album_track_numbers_v1` for numbered track sections,
-  `record_batch_v1` to update [several records at once](#updating-several-records-at-once), and
+  `record_batch_v1` to update [several records at once](#updating-several-records-at-once),
+  `album_choice_rules_v1` for [choice-field rules](#choice-field-rules),
+  `album_area_field_v1` for `values: area`,
+  `root_albums_v1` for [root albums](#root-albums) and `slices[]`,
   `prose_albums_v1` for the [`prose` object](#the-prose-object), and
   `prose_align_v1` for [`bob prose align`](#aligning-sections-with-headings);
   readers decode a `description` when present. See
@@ -606,9 +629,11 @@ and omit `description` when the choice is undescribed. `dated_notes`, `legacy`, 
 otherwise `legacy` preserves order and the fingerprint is `sha256:` plus 64
 lowercase hexadecimal digits. The fingerprint hashes the parsed schema's
 semantic content: noun, label, resolved plural, dated-note flag, ordered legacy
-patterns, ordered fields and choices with every attribute, the effective
-`walk_by` key, and the `prose:` block. YAML formatting and source lines do not
-affect it. An unset `walk_by` or `prose` retains the original fingerprint. `bob records show -f json` uses
+patterns, ordered fields and choices with every attribute (including `rules`
+and `always_sets` when present), the authored `walk_by` selection, and the
+`prose:` block. YAML formatting and source lines do not affect it. An unset
+`walk_by` or `prose` retains the original fingerprint. `walk_by: false`
+(`Disabled`) binds distinctly from an absent key. `bob records show -f json` uses
 the same field shape, with `line: null` when an album schema is unavailable.
 
 ### Creating an album
@@ -617,7 +642,8 @@ the same field shape, with `line: null` when an album schema is unavailable.
 at the vault root with its starter `<stem>.base` and every affected owner
 catalog row, in one guarded write and one scoped `albums: create <stem>.md`
 commit. `PARENT` names an area or project of any status (stem or
-path-qualified when ambiguous); `STEM` is lower-cased to a vault-root
+path-qualified when ambiguous), or `root` for a [root album](#root-albums);
+`STEM` is lower-cased to a vault-root
 capture route and names `<stem>.md`, `<stem>.base`, and the future
 `<stem>/` record folder. `-n` follows the record noun rule (`album` and
 `record` join the reserved built-in note types); `-s` is required and one
@@ -627,6 +653,7 @@ lines.
 
 ```sh
 bob albums create body eat -n restaurant -s 'Places to eat around here.'
+bob albums create root podcasts -n podcast -s 'Shows.'
 ```
 
 The new note carries canonical frontmatter (`parent`, `type`, `title`,
@@ -643,6 +670,10 @@ failure warns without rolling back. Human success ends with a paste-ready nested
 notebook-style envelope with the created `album` identity, `changed`,
 `changes`, `catalogs`, and `findings`. The created album is ready for record
 creation; its index and affected owner catalogs are already synchronized.
+`bob albums create root <stem>` resolves `root` strictly to `root.md`,
+scaffolds a required scalar `area: { values: area }` field whose description
+is `The life area this record belongs to.`, writes `parent: "[[root]]"`, and
+writes no catalog rows on `root.md`.
 
 Destination checks for `<stem>.md` and `<stem>.base` ignore case and include
 directories and dangling symlinks.
@@ -660,6 +691,36 @@ report `record_outside_album`, and `record_parent_mismatch`,
 human success output names the album and owner. A partial vault scan keeps
 readable partial results but fails inventory checks; a healthy selected album
 is never blocked solely on unrelated failures.
+
+### Root albums
+
+A **root album** hangs from the vault root: `parent: "[[root]]"` resolves
+strictly to exact `root.md` (never nested `*/root.md`). That parent is
+allowed if and only if the schema declares a scalar `required: true`,
+`list: false`, no-`default:` field keyed `area` with `values: area`. Missing
+the identity field is `album_root_needs_area`. Declaring `values: area` on a
+non-root album is `album_area_needs_root`. The `area` field is locked while
+the parent is `root.md`: `field.remove`, making it optional, or `list: true`
+refuses `root_album_area_locked`.
+
+`area` values are canonical quoted wikilinks (`"[[dev]]"`). They must
+resolve to a live Area note that is not an inbox (`inbox`, `mac_inbox`,
+`gkeep_inbox`, and other `*_inbox` notes). Inbox targets refuse
+`record_area_inbox_forbidden`; a project or other non-area refuses with
+`<stem> is a <kind> — pick an area`. `default:` on an area field is invalid.
+
+`root.md` stores no `## Albums` callout and no separate Albums cabinet. The
+Root Card's derived Branches cabinet lists the album automatically. Area
+notes keep only structurally owned albums in stored `[!albums]` callouts.
+`bob albums list -f json` emits per-area `slices[]`; Area Cards paint
+`🌳 ROOT` slice rows at render time whenever `slice.count > 0`, including
+areas with zero owned albums, without writing to those notes. See
+[Areas](areas.md#root-album-slices).
+
+An omitted `walk_by` on a root album walks by `area` (`walk_by_origin:
+"root_default"`) without writing `walk_by: area` to YAML. `walk_by: false`
+opts out to flat title order (`walk_by_origin: "disabled"`). `tracks:` stays
+Choices-only: root albums do not mint `<album>/tracks/area/<area>.md` pages.
 
 ### Updating an album schema
 
@@ -699,10 +760,14 @@ a valid no-op.
 }
 ```
 
-To group record walks by a single-value choices field, use
+To group record walks by a single-value choices field, or by a scalar
+`area` field on a [root album](#root-albums), use
 `{ "op": "walk_by.set", "field": "section" }`. Unset the selection with
-`{ "op": "walk_by.set", "field": null }`. The field must already be declared
-and eligible. Changing the selection or the selected field's outline
+`{ "op": "walk_by.set", "field": null }` (absent: ordinary albums walk
+flat; root albums regain the automatic `area` walk). Disable grouping with
+`{ "op": "walk_by.set", "field": false }` (`walk_by: false` in YAML).
+`walk_by: true` is invalid (`album_walk_by_invalid`). The field must already
+be declared and eligible. Changing the selection or the selected field's outline
 pre-order replans only walk lines that differ; an outline-neutral declared
 move (a tidy) replans nothing. The preview lists these file changes and
 the returned inverse restores the previous choice and top-level YAML span.
@@ -732,14 +797,14 @@ convention, preserving unchanged combined labels.
 | Operation | Inputs and behavior |
 | --------- | ------------------- |
 | `album.set` | `set` object with label, plural, dated_notes; optional `unset` array restoring the parser's absent/default state. Noun and legacy are not editable here. |
-| `walk_by.set` | Required `field`: a declared single-value choices field, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
+| `walk_by.set` | Required `field`: a declared single-value choices field, a scalar `area` field on a root album, `false` to disable grouping, or `null` to unset. Changes walk grouping and replans differing walk lines in the same transaction; the inverse restores the prior selection and authored top-level YAML span. |
 | `prose.set` | Required `note`: a quoted link to one prose note, or `null` to unbind. Optional `section_field` (a field key) and `sections` (choice to `preamble` or heading words): omitted keeps the current value, and `null` goes back to the default. Neither is allowed with `note: null`. [Binding](#binding-an-album) also adds missing beat fields and choices in the same write; the inverse removes the ones still unused. |
-| `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
-| `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, and numbered, with optional `unset` property-name array (including `description` and `numbered`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
+| `field.add` | label; optional kind (default text), list, suggest, and position; required field `description` (one sentence or explicit `null`). A missing `description` key refuses with `field_description_required`: one sentence saying what belongs in a `{noun}`'s `{label}` and how to decide it, or `null` to add it undescribed. Kind `area` is valid only on a root album (`album_area_needs_root` otherwise). Choices-kind additions supply a nonempty ordered `choices` array of label/emoji objects with a required `description` (string or explicit `null`); each may name `parent` and optional `rules`. Optional `always_sets` names target fields that every choice must `set`. A missing choice description refuses with `choice_description_required`. Field description is checked before the field's choices. A new field is optional; a later `field.set` may make it required. |
+| `field.set` | field key plus `set` for label, required, suggest, default, min, max, description, numbered, and `always_sets`, with optional `unset` property-name array (including `description`, `numbered`, and `always_sets`). Description strings are trimmed, must be nonblank and one line, and may exceed 140 characters with a report warning. `numbered` is a bool and is valid only on Choices fields. `always_sets: null` or an empty list clears the key. Key, kind, list, and choices are not mutable through this op. `field.add` does not take `numbered`. Turning an outlined field into a list refuses `choice_parent_list_field`. Other list-shape changes refuse `list_change_prohibited`. |
 | `field.move` | field key and position. |
 | `field.remove` | field key; allowed only when the complete scan proves filled = 0 and no retained explicit index reference names it. Its inverse `field.add` restores the field description directly, using `description: null` when the field was undescribed. |
-| `choice.add` | field key, label, optional emoji, required description (string or explicit `null`), optional `parent` choice key, and position. The field must already be choices-kind. A missing `description` key refuses with `choice_description_required`: one sentence saying what makes the choice and how it differs from its neighbours, or `null` to add it undescribed. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. |
-| `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, and/or parent. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key. An entry compacts to a string only when `label` is its sole remaining key. Setting `parent` keeps the entry's declared slot, so pair it with `choice.move` calls that keep declared order in outline pre-order (children directly under their parents). |
+| `choice.add` | field key, label, optional emoji, required description (string or explicit `null`), optional `parent` choice key, optional `rules`, and position. The field must already be choices-kind. A missing `description` key refuses with `choice_description_required`: one sentence saying what makes the choice and how it differs from its neighbours, or `null` to add it undescribed. A described or parented add writes a block mapping with `label` and each supplied `parent` or `description`. `rules: null` / unset clears rules. |
+| `choice.set` | field key, stored choice value, and `set` containing label, emoji, description, parent, and/or `rules`. Omitted components retain their prior value; empty emoji removes the icon; `description: null` removes the description line; `parent: null` clears the parent while keeping every other mapping key; `rules: null` clears rules. An entry compacts to a string only when `label` is its sole remaining key. Setting `parent` keeps the entry's declared slot, so pair it with `choice.move` calls that keep declared order in outline pre-order (children directly under their parents). |
 | `choice.move` | field key, stored choice value, and position. Positions index the field's declared YAML list, not the painted outline. Mapping-form entries move as whole YAML values. |
 | `choice.remove` | field key and stored choice value; allowed only with count = 0, no children, and a valid remaining schema. A choice with children refuses `choice_has_children` even at zero records; the message names the children. The inverse of a parented leaf restores `parent` at the prior slot. |
 
@@ -872,13 +937,16 @@ line. It links the record to the previous and next records in its album, so
 
 An album may declare `walk_by: section` at the frontmatter top level, beside
 `index_by` and `index_facets`. The value must name a declared `Choices` field
-with `list: false`. Invalid or ineligible values produce a finding and use
-flat title order. A field with a valid outline uses pre-order for both the
-walk and any `[!records]` grouping that names it. The generated index keeps
-its independent group field and ordering unless `index_group_by` names its
-heading field. For an outline album, pair `walk_by: section` with
-`index_group_by: section` so index records follow the same outline pre-order
-as `]n`.
+with `list: false`, or a scalar `area` field on a [root album](#root-albums).
+`walk_by: false` disables grouping (flat title order). An omitted `walk_by`
+on a root album walks by `area` without writing that key. Invalid or
+ineligible values produce a finding and use flat title order. A field with a
+valid outline uses pre-order for both the walk and any `[!records]` grouping
+that names it. The generated index keeps its independent group field and
+ordering unless `index_group_by` names its heading field. For an outline
+album, pair `walk_by: section` with `index_group_by: section` so index
+records follow the same outline pre-order as `]n`. `index_group_by` still
+requires a single-value `Choices` field.
 
 ```markdown
 ---
@@ -903,17 +971,20 @@ documents `[n` / `]n` and the missing-record guard.
 - **Order and membership.** Members are the immediate Markdown children of
   the album folder, including readable members whose YAML is invalid. Nested
   files, non-Markdown files, `.base` files, and the album note are excluded.
-  Without `walk_by`, order is the album-wide `title_order` the `[!records]`
-  index uses (lowercase title, then vault-relative slash path, Unicode scalar
-  order). With `walk_by: <field>`, records are grouped by that field's declared
-  choice order when flat, or outline pre-order when it has a valid nested
-  outline, then ordered by the same title/path rule within each choice.
-  Empty choice groups are skipped. Missing, blank, malformed, list-shaped, or
-  undeclared values form one trailing `⚠️ Needs <field>` group (`⚠️ Needs a
-  status` for `status`). An invalid or ineligible declaration reports a
-  finding and falls back to flat title order; an invalid outline holds only
-  that field's tracks and keeps its walk in today's flat declared order. These
-  fallbacks do not damage walk lines.
+  Without `walk_by` (and without the root-album `area` default), order is the
+  album-wide `title_order` the `[!records]` index uses (lowercase title, then
+  vault-relative slash path, Unicode scalar order). With `walk_by: <field>`,
+  records are grouped by that field's declared choice order when flat, or
+  outline pre-order when it has a valid nested outline, then ordered by the
+  same title/path rule within each choice. A scalar `area` walk groups by
+  canonical AreaGraph outline pre-order, omitting empty areas, placing
+  unresolved or missing links last under `⚠️ Needs area`, and sorting by
+  title then path inside each area. Empty choice groups are skipped. Missing,
+  blank, malformed, list-shaped, or undeclared values form one trailing
+  `⚠️ Needs <field>` group (`⚠️ Needs a status` for `status`). An invalid or
+  ineligible declaration reports a finding and falls back to flat title
+  order; an invalid outline holds only that field's tracks and keeps its walk
+  in today's flat declared order. These fallbacks do not damage walk lines.
   Walk grouping is independent of the generated index's grouping and order,
   except that `index_group_by` naming the same field gives the index that
   group and member order. A [prose album](#prose-albums) keeps this walk:
@@ -958,7 +1029,8 @@ documents `[n` / `]n` and the missing-record guard.
   record in one scoped commit, from nightly or the plugin watcher. After
   that the steady state is quiet: a second sync is a byte-identical no-op.
 
-`bob albums list|check` report each album's `walk_by`, `walk` object (`state`,
+`bob albums list|check` report each album's authored `walk_by`,
+`walk_by_effective`, `walk_by_origin`, `walk` object (`state`,
 `total`, `counts`, `order`, `groups`) and the `record_walk_groups_v1`
 capability, with warnings
 `album_walk_stale` (missing or stale lines, hint `bob albums sync`) and
@@ -1336,14 +1408,15 @@ Fields accept these options:
 | Option | Meaning |
 | --- | --- |
 | `required` | The field must have a value. A valid default satisfies this requirement. |
-| `values` | Omit for text; use a nonempty mapping for exact choices; or set to `date`, `link`, `url`, or `number`. |
+| `values` | Omit for text; use a nonempty mapping for exact choices; or set to `date`, `link`, `url`, `number`, or `area`. |
 | `list` | Accept repeated and comma-separated values in order, and write a YAML block list. Defaults for list fields are sequences. |
-| `default` | A typed value applied only when the field is absent. An explicit empty field does not receive a default. `status` cannot have a default. |
+| `default` | A typed value applied only when the field is absent. An explicit empty field does not receive a default. `status` and `area` cannot have a default. |
 | `suggest` | Allow existing values in the same folder to be offered as suggestions. |
 | `label` | Display label; defaults from the field name. |
 | `min`, `max` | Inclusive numeric bounds for `number` fields. |
 | `description` | One sentence saying what belongs in the field and how to decide it. `field.add` requires it (a sentence, or explicit `null`); missing descriptions on existing fields warn. Choices also carry their own member descriptions beside `label` and `parent`. |
 | `numbered` | Choices-only. When `true`, that field's generated track outline headings (subtrack sections and member records) carry page-local numbers (`1.`, `3.4`). An absent key means off; explicit `false` is distinct from absent. Allowed on list and single-value Choices fields. Authored on any other field the album schema is invalid. Upgrade every host before writing `numbered:` into a vault album — an older bob rejects the unknown key and holds the album. |
+| `always_sets` | Choices-only, single-value. A list of target field keys that every choice of this field must `rules.set`. Empty or absent is omitted from JSON. |
 
 Property names shared by record types must use the same storage shape: text,
 choices, links, and URLs use string properties; dates and numbers have their own
@@ -1382,7 +1455,8 @@ to fit; each choice's own description states its membership test and boundary.
 For text, say what to write and the spelling that keeps suggestions grouped.
 For date, say which day to use and what happens on a repeat. For number, say
 what it counts and its unit. For URL, say which page to use and what falls
-back. For link, say which note it points to. Never restate a choice label or
+back. For link, say which note it points to. For area, say which life area
+the record belongs to. Never restate a choice label or
 emoji; describe the category rather than its outline position so the copy
 survives reparenting.
 
@@ -1403,6 +1477,91 @@ holds the album. Field descriptions already use the field-level key; older
 bob may read it but does not advertise the field-description capability or
 warn about missing field descriptions.
 
+### Choice-field rules
+
+A single-value `Choices` entry may declare `rules: { set, require }` beside
+`label`, `parent`, and `description`. A single-value `Choices` field may
+declare `always_sets: [<field>, ...]`. Rules never inherit across subtrack
+`parent` edges. `list: true` fields cannot carry rules.
+
+```yaml
+status:
+  required: true
+  always_sets: [category]
+  values:
+    liked:
+      label: 💚 Liked
+      description: Tried and worth visiting again.
+      rules:
+        set:
+          category: Ramen
+        require: [location]
+```
+
+`set` is a mapping of target field to a literal that the target's validator
+accepts (`0` and `false` count as non-empty; relative dates `today` /
+`yesterday` refuse). `require` is a list of distinct target field keys.
+Either `set` or `require` (or both) must be nonempty. A target must exist in
+`record.fields`, differ from the source field, and not appear in both `set`
+and `require` on one choice.
+
+Static findings hold the album cleanly without affecting siblings:
+
+| Code | When |
+| --- | --- |
+| `album_rule_source_invalid` | `rules` or `always_sets` on a non-`Choices` or `list: true` field. |
+| `album_rule_invalid` | Empty or malformed `rules:` (needs a nonempty `set` and/or nonempty distinct `require`). |
+| `album_rule_target_unknown` | A `set` or `require` target is not a declared field. |
+| `album_rule_self_target` | A rule names its own source field. |
+| `album_rule_redundant` | The same target appears in both `set` and `require` on one choice. |
+| `album_rule_require_already_required` | `require` names a field that is already `required: true` (warning in `albums check`; refusal in `albums update`). |
+| `album_rule_writer_conflict` | Two source fields `set` the same target. Multiple `require` rules may converge. |
+| `album_rule_cycle` | The `set` graph contains a cycle. |
+| `album_rule_value_invalid` | A `set` literal fails the target field's validator, including relative dates. |
+| `album_rule_area_missing` | A `set` literal for an `area` target does not resolve to a live non-inbox area. |
+| `album_rule_incomplete` | A field declares `always_sets: [target]` and some choice omits `rules.set.<target>`. |
+
+Runtime evaluation is bullet-order independent:
+
+- **Create / capture.** Ordinary `default:` applies only to omitted inputs;
+  an active `set` beats the target's `default:`. Omitted `set` targets fill
+  before missing-field computation. An explicit target equal to the
+  normalized `set` value is accepted. A contradicting explicit value or an
+  explicit empty refuses `record_rule_mismatch`. An active `require` marks
+  an empty target required and missing. Capture JSON keeps
+  `state` in `"set" | "default" | "missing" | "invalid" | "none"` and adds
+  `source: "rule"` plus additive `rule_by: {field, field_label, choice,
+  choice_label}` (omitted when none).
+- **Completion.** `capture-complete -n` / `-F` evaluates the hypothetical
+  draft after each choice candidate before computing `continuation`.
+  Unresolved controlling choice fields sort ahead of the targets they
+  `set` or `always_sets`. Choice candidates carry additive `rule_effects`
+  (`effect: "set" | "require"`, `field`, `field_label`, optional `value` /
+  `display`).
+- **Update.** Changing a controlling choice with the target omitted
+  auto-cascades the target in the same write and records the prior value in
+  `inverse_ops`. Editing or clearing a locked `set` target while its source
+  choice stays active refuses `record_rule_locked`. Clearing an optional
+  source choice leaves the persisted target untouched.
+- **Check.** `bob records check` evaluates stored YAML without simulating a
+  fill, reporting `record_rule_mismatch` and `record_rule_field_required`.
+  Unrelated note-only edits pass without rewriting fields.
+
+`bob albums update` accepts `rules` on `choice.add` / `choice.set` (`null`
+clears) and `always_sets` on `field.add` / `field.set` (`null` or empty
+clears). It refuses `field.remove` of a referenced target
+(`field_referenced_by_rule`), `choice.remove` of a choice that still carries
+rules another op does not clear (`choice_referenced_by_rule`), numeric
+`min`/`max` changes that invalidate a `set` literal, and `list: true` on a
+rule source, unless the same envelope updates or clears the referencing
+rule. Dry-run preview includes `newly_invalid`, the count of existing
+records that would fail `records check` under the proposed rules, without
+mutating record files.
+
+Upgrade every host before writing `rules:` or `always_sets:` into a vault
+album. An older bob rejects those unknown choice and field keys and holds
+the album.
+
 ## Field kinds
 
 | Kind | Accepted values | Written representation |
@@ -1413,6 +1572,7 @@ warn about missing field descriptions.
 | Link | A complete `[[wikilink]]` or a bare note name | Quoted wikilink |
 | URL | An HTTP or HTTPS URL with a host | URL scalar |
 | Number | Finite integer or decimal within configured bounds | Numeric scalar |
+| Area (`values: area`) | A live non-inbox Area note | Quoted wikilink (`"[[dev]]"`) |
 
 Text is literal, including numeric-looking strings, `false`, `%`, `#`, `@`, and
 block-anchor wikilinks. Scalar fields accept one value. List fields accept
@@ -1596,7 +1756,10 @@ Ramen Nagi @eat/
 
 That writes `eat/ramen_nagi.md` with the same Markdown `bob records new`
 would plan. First-level `key:: value` bullets set fields; other first-level
-bullets become notes. Notes carry the same italic write-minute stamp as
+bullets become notes. An omitted field filled by a choice
+[rule](#choice-field-rules) is stored as YAML with capture JSON
+`source: "rule"` and `rule_by`. A choice that `require`s an empty target
+keeps that target in `missing` with effective `required: true`. Notes carry the same italic write-minute stamp as
 `bob records new` — one clock read per gesture, so every record a batch
 creates or updates shares the minute. `@eat/^ramen-nagi` sets an explicit stem.
 `@eat/ramen_nagi` without a caret updates the existing record: parent text
@@ -1971,9 +2134,11 @@ stale before the write can come back current.
 
 `bob records show TYPE` prints that kind's schema, choice labels, defaults,
 and the top five suggested values. A described field prints its sentence,
-dimmed, under its header; a field with any described choice lists its choices
-one per line as `key · label — description`, indented by outline depth. With
-an optional `STEM` it resolves one
+dimmed, under its header; a field with `always_sets` adds `always sets:
+<targets>` on its header. A field with any described choice or
+[rule](#choice-field-rules) lists its choices one per line as
+`key · label — description` plus a dim rule gloss, indented by outline
+depth. With an optional `STEM` it resolves one
 existing note the same way `bob records update` does and prints a read-only
 card of that record.
 
@@ -1991,7 +2156,8 @@ suggestions; `top_values` stays capped at five) plus a `record` object:
   index's own group field
 - `properties[]`: schema fields in declaration order with `state`, typed
   `value`, `display`, `raw`, and the 1-based YAML `line` (or `null` when the
-  key is absent)
+  key is absent). Rule-filled fields add `source: "rule"` and
+  `rule_by: {field, field_label, choice, choice_label}`
 - `identity[]`: `parent`, `type`, `title`, and `created` when present
 - `other[]`: remaining keys, each with a `legacy` flag from the album's
   `legacy` patterns
@@ -2038,6 +2204,7 @@ setup path.
 
 - [Capture](capture.md#record-notes)
 - [Capture syntax](reference/capture-syntax.md#record-notes)
+- [Areas](areas.md#root-album-slices)
 - [Highlights create: album editions](highlights-create.md#album-editions)
 - [JSON outputs](reference/json-capture.md#album-reports)
 - [JSON outputs](reference/json-capture.md#record-reports)

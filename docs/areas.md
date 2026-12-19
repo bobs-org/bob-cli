@@ -139,6 +139,22 @@ removable content), `current`, or `damaged`.
 **Section protection.** `## Areas` is never a section-bullet target or
 completion row: `@love#areas` refuses with `areas_section_generated`.
 
+## Root album slices
+
+A [root album](records.md#root-albums) (`parent: "[[root]]"`) is not a
+structurally owned child of any area note. `bob albums sync` never writes
+record-dependent rows into an area's stored `[!albums]` callout for those
+records, and `root.md` never gets a stored `## Albums` catalog.
+
+`bob albums list -f json` emits per-area `slices[]` on each root album
+(direct area only, `count > 0`). Area Cards paint `🌳 ROOT` slice rows at
+render time whenever `slice.count > 0`, including areas with zero owned
+albums. Cold reports omit slice rows rather than painting zeros. Clicking
+the album title opens the album; clicking the local count or lead chip opens
+`slice.first_record_path`. See
+[Area and Project Cards](reference/plugins/area-and-project-cards.md) and
+[Root Card](reference/plugins/root-card.md).
+
 ## Commands
 
 `bob areas` lives in the Vault section of `bob --help`, alphabetically

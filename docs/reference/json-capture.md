@@ -91,7 +91,10 @@ bob capture -f json --dry-run -- "$(printf '%s\n' 'Ramen Nagi @eat/' '- status::
 ```
 
 Record items add `record_note`; incomplete drafts include `draft`, `missing[]`,
-and `invalid[]`. `+stem` refs add `record.links` (parse) and
+and `invalid[]`. Field rows add `source` (`"typed"`, `"default"`, or `"rule"`)
+and, when a [choice-field rule](../records.md#choice-field-rules) filled the
+value, additive `rule_by: {field, field_label, choice, choice_label}`.
+`+stem` refs add `record.links` (parse) and
 `record_note.links` / `note_files[].links` (capture), each paired with Bob’s
 `links_copy` text when nonempty. Record-ref rows use string `group` plus `group_key`; exact stems at the token end select no row. Targets add identity. Album-index changes add `album_files[]`
 (`path`, `state`, `before`, `after`). Creates add `walk_files[]` with changed
@@ -120,6 +123,9 @@ bob capture-complete -n -c 16 -f json -- 'Ramen Nagi @eat/'
 
 Nested choices follow parent-before-children order; child candidates add `depth`
 and ancestor `detail`. Flat/list fields and invalid outlines keep declaration order.
+Choice candidates with [rules](../records.md#choice-field-rules) add
+`rule_effects` (`effect`, `field`, `field_label`, optional `value`/`display`).
+`values: area` candidates add `hue` and breadcrumb `detail`.
 `record_field` adds optional `RecordFieldCandidate.description`. In
 `record_value`, `description` describes the choice; `record.field_description`,
 the field.
@@ -217,7 +223,7 @@ sets `one_off: true`.
 
 | Command | Flag | Shape | Version | Contract |
 | --- | --- | --- | --- | --- |
-| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/[`prose_albums_v1`](../records.md#the-prose-object)/[`prose_align_v1`](../records.md#aligning-sections-with-headings) | `schema_version: 1` | [Albums](../records.md#albums) |
+| `bob albums list` | `-f json` | Albums, groups, walks, issues, catalogs, track reports, `root_album`, `walk_by_effective`/`walk_by_origin`, `slices[]`, `album_tracks_v1`/`album_subtracks_v1`/`album_choice_descriptions_v1`/`album_field_descriptions_v1`/`album_track_numbers_v1`/`record_batch_v1`/`album_choice_rules_v1`/`album_area_field_v1`/`root_albums_v1`/[`prose_albums_v1`](../records.md#the-prose-object)/[`prose_align_v1`](../records.md#aligning-sections-with-headings) | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums check` | `-f json` | Same as list | `schema_version: 1` | [Albums](../records.md#albums) |
 | `bob albums sync` | `-f json` | Index, walk, catalog, track changes, transaction results | `schema_version: 1` | [Albums](../records.md#syncing-records-indexes) |
 | `bob albums tidy` | `-f json` | Tidied albums, counts, kept H1s, transaction results | `schema_version: 1` | [Tidying album titles](../records.md#tidying-album-titles) |

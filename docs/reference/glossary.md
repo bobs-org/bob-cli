@@ -23,18 +23,21 @@ write the vault; syncing explicitly invokes Bob's writer. See
 
 A root-level Bob vault Markdown note with frontmatter `type: "[[album]]"` that owns
 one record-note schema and its record folder. The note stem is the folder name and the
-capture route. Its `parent` names an area or project, and its `summary` describes the
-collection. The nested `record:` mapping defines the record noun, label, date policy,
-and ordered fields. A choice may include a short plain-text description beside its
-label and parent; every field carries a one-sentence description of what belongs in it
-and how to decide it, required when bob adds a field and warned when missing. Missing
-descriptions on existing choices and fields warn without damaging the album, while new
-choices and fields require an explicit description or null. See
+capture route. Its `parent` names an area, a project, or the vault root (`root.md` — a
+[Root Album](#root-album)), and its `summary` describes the collection. The nested `record:`
+mapping defines the record noun, label, date policy, and ordered fields. A choice may
+include a short plain-text description beside its label and parent; every field carries
+a one-sentence description of what belongs in it and how to decide it, required when
+bob adds a field and warned when missing. Missing descriptions on existing choices and
+fields warn without damaging the album, while new choices and fields require an
+explicit description or null. See
 [Album Choices Carry Descriptions](../develop/decisions.md#album-choices-carry-descriptions) and
-[Album Fields Carry Descriptions](../develop/decisions.md#album-fields-carry-descriptions). `bob albums sync` maintains the
+[Album Fields Carry Descriptions](../develop/decisions.md#album-fields-carry-descriptions). A single-value choice may declare
+`rules` (`set` and/or `require`) and a Choices field may declare `always_sets`; see
+[Album Choice Field Rules](../develop/decisions.md#album-choice-field-rules). `bob albums sync` maintains the
 generated index and the owner's machine-owned `## Albums` catalog. Albums are not
 notebooks, task types, task homes, or root parents: parent and type walks pass through
-them to the area or project above.
+them to the area or project above, or to the vault root for a [Root Album](#root-album).
 Record notes are created and updated with `bob records new|update` or capture. See
 `docs/records.md`.
 
@@ -1610,6 +1613,25 @@ notes the task links to the PDF: `[ ]` means `ready`, `[*]` means `next`, `[/]` 
 reconciles this with note and PDF status. New lines include `#ref`; legacy lines
 without that tag remain recognized. Follow-up tasks track separate work. See
 `docs/highlights-ref-sync.md`.
+
+### Root Album {#root-album}
+
+*Aliases: root album.*
+
+An [Album Note](#album-note) whose `parent` is the exact vault root (`root.md`, `parent: "[[root]]"`),
+used for collections whose records span multiple life areas (such as `podcasts` and
+`question`). An album may parent `[[root]]` if and only if its schema declares a
+required, scalar `area` field of kind `values: area`, so every [Record Note](#record-note) links
+to one existing non-inbox [Area Note](#area-note).
+
+The Root Card lists a root album in its derived Branches [Cabinet](#cabinet), never in a stored
+`root.md` catalog. Each [Area Card](#area-card) whose area has at least one matching record
+paints a slice row in its Albums cabinet at render time — marked with a `ROOT` badge
+and showing the area's count alongside the album total — without writing rows into
+area notes. When `walk_by` is omitted, `[n` / `]n` group records by `area` in
+area-tree order (`walk_by: false` opts out to title order). A root album is neither a
+task home nor a [Root Parent](#root-parent). See [Root Albums Hang From The Vault Root](../develop/decisions.md#root-albums-hang-from-vault-root)
+and `docs/records.md`.
 
 ### Root Card {#root-card}
 

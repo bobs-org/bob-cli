@@ -68,6 +68,8 @@ workflow guide.
     - [Offer a new project's tasks](#offer-a-new-projects-tasks)
   - [Record notes](#record-notes)
     - [Guided fields](#guided-fields)
+    - [Choice-field rules](#choice-field-rules)
+    - [Area fields](#area-fields)
   - [Notebook notes](#notebook-notes)
   - [Sub-bullets under existing tasks](#sub-bullets-under-existing-tasks)
     - [Task-note stamps](#task-note-stamps)
@@ -8448,11 +8450,47 @@ Value menus follow the field kind: choices in schema order after query
 filter; suggested open text as collapsed folder values (Westfield and
 `[[nj_towns#^town|westfield]]` share one row that inserts the most-used
 original); dates as `today` then `yesterday`; links as used folder links
-then existing notes; URL, number, and nonsuggested text keep the field
+then existing notes; `values: area` as live non-inbox Area notes; URL, number, and nonsuggested text keep the field
 context even with zero suggestions. Typed values remain allowed. A
 near-spelling such as `Cheeseteaks` next to a more frequent `Cheesesteaks`
 adds a nonblocking `record_value_near` warning in parse and complete, with
 no rewrite.
+
+#### Choice-field rules {#choice-field-rules}
+
+Album schemas may attach `rules: { set, require }` to a single-value choice
+and `always_sets` to a single-value Choices field. See
+[Choice-field rules](records.md#choice-field-rules).
+
+On create and capture, an omitted `set` target is filled and stored as YAML.
+`capture-parse` and `bob capture` JSON keep each field's `state` in
+`"set" | "default" | "missing" | "invalid" | "none"` and add `source: "rule"`
+plus additive `rule_by: {field, field_label, choice, choice_label}` when a
+rule filled it. An explicit value that matches the normalized `set` is
+accepted; a contradicting or explicit empty value refuses
+`record_rule_mismatch`. A choice that `require`s an empty target keeps that
+target in `missing` with effective `required: true`, so `-n` prompts for it
+instead of treating the draft as complete.
+
+`capture-complete -n` / `-F` evaluates the hypothetical draft after each
+choice candidate before computing `continuation.remaining_missing`.
+Unresolved controlling choice fields sort ahead of the targets they `set`
+or `always_sets`. Choice candidates carry additive `rule_effects`
+(`effect: "set" | "require"`, `field`, `field_label`, optional `value` /
+`display`) so clients can preview `→ <value>` and `✦ <field>`. Updating a
+record through `@album/stem` uses the same cascade, lock, and require
+rules as `bob records update`.
+
+#### Area fields {#area-fields}
+
+A root album's required `area` field (`values: area`) completes against live
+non-inbox Area notes. Candidates list top-level life areas in `root.md`
+forest order first, then nested sub-areas in AreaGraph outline pre-order.
+Each row inserts a canonical `[[stem]]` wikilink and may carry `detail`
+(breadcrumb such as `Love › Fun`), `description` (the area's summary),
+`depth`, `hue`, and an album usage `count`. Query matches stem, title,
+alias, or breadcrumb. Inbox notes never appear. See
+[Root albums](records.md#root-albums).
 
 The `@eat#` section menu on an empty query starts with highlighted
 `🍽️ New restaurant · eat/` (`kind: "record_create"`). Accepting it replaces
