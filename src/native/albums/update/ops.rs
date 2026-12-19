@@ -1775,7 +1775,6 @@ fn apply_field_remove(
         always_sets,
         position: Some(position),
         choices: choice_drafts,
-        always_sets: None,
         restore_key: Some(field.to_owned()),
         restore_values,
     }];
