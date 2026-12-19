@@ -4,11 +4,13 @@
 //! sparse dispatch keys an epic 1 note never gains by accident.
 
 use super::{
+    cli::{list_row_json, note_json},
     model::{AgentMode, AgentOrigin, AgentState, HostOutcome},
     note::{
         apply_update, new_note, parse_note, render_note, Clock, NewAgentNote,
         RunFacts, UpdateError, UpdateRequest,
     },
+    store::Located,
 };
 
 const REQUEST: &str = "6f1c2d3e-4b5a-4c6d-8e9f-0a1b2c3d4e5f";
@@ -491,6 +493,8 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "size:",
         "visibility:",
         "next:",
+        "progress:",
+        "report_artifact:",
         "change_request:",
     ] {
         assert!(!review.contains(key), "{key} in {review}");
@@ -514,6 +518,118 @@ fn dispatch_keys_stay_sparse_on_epic_one_notes() {
         "{attested}"
     );
     assert_eq!(facts(&attested).host_commits, Some(3));
+}
+
+#[test]
+fn progress_and_report_artifact_stay_sparse_and_round_trip_through_show_and_list(
+) {
+    let located = Located {
+        stem: "sase-k3".to_owned(),
+        relative: "agents/2026/sase-k3.md".to_owned(),
+        absolute: std::path::PathBuf::new(),
+    };
+    let initial = parse_note(&claimed()).expect("parse").note;
+    assert_eq!(initial.facts.progress, None);
+    assert_eq!(initial.facts.report_artifact, None);
+    for view in [
+        note_json(&located, &initial),
+        list_row_json(&located, &initial),
+    ] {
+        assert_eq!(view["progress"], serde_json::Value::Null);
+        assert_eq!(view["report_artifact"], serde_json::Value::Null);
+    }
+
+    let progress = "Epic · 2/5".to_owned();
+    let report_artifact = format!("file:explicit:{}", "x".repeat(146));
+    assert_eq!(progress.chars().count(), 10);
+    assert_eq!(report_artifact.chars().count(), 160);
+    let updated = apply(
+        &claimed(),
+        &UpdateRequest {
+            progress: Some(progress.clone()),
+            report_artifact: Some(report_artifact.clone()),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    let note = parse_note(&updated).expect("parse").note;
+    assert_eq!(note.facts.progress.as_deref(), Some(progress.as_str()));
+    assert_eq!(
+        note.facts.report_artifact.as_deref(),
+        Some(report_artifact.as_str())
+    );
+    assert!(updated.contains("progress: Epic · 2/5\n"));
+    assert!(updated.contains(&format!("report_artifact: {report_artifact}\n")));
+    for view in [note_json(&located, &note), list_row_json(&located, &note)] {
+        assert_eq!(view["progress"], progress);
+        assert_eq!(view["report_artifact"], report_artifact);
+    }
+
+    // Repeated current-generation writes are idempotent. An older request may
+    // append its event, but cannot replace either sparse fact.
+    let stale = apply_update(
+        &updated,
+        &UpdateRequest {
+            request: Some(OTHER_REQUEST.to_owned()),
+            progress: Some("stale progress".to_owned()),
+            report_artifact: Some("stale artifact".to_owned()),
+            ..dispatch()
+        },
+        &clock("2026-12-15 10:02"),
+    )
+    .expect("older generation is recorded");
+    assert!(stale.stale_run);
+    assert_eq!(
+        stale.note.facts.progress.as_deref(),
+        Some(progress.as_str())
+    );
+    assert_eq!(
+        stale.note.facts.report_artifact.as_deref(),
+        Some(report_artifact.as_str())
+    );
+
+    let cleared = apply(
+        &updated,
+        &UpdateRequest {
+            progress: Some(String::new()),
+            report_artifact: Some(String::new()),
+            ..dispatch()
+        },
+        "2026-12-15 10:03",
+    );
+    let note = parse_note(&cleared).expect("parse").note;
+    assert_eq!(note.facts.progress, None);
+    assert_eq!(note.facts.report_artifact, None);
+    for view in [note_json(&located, &note), list_row_json(&located, &note)] {
+        assert_eq!(view["progress"], serde_json::Value::Null);
+        assert_eq!(view["report_artifact"], serde_json::Value::Null);
+    }
+}
+
+#[test]
+fn sparse_progress_and_report_artifact_are_inert() {
+    let text = apply(
+        &claimed(),
+        &UpdateRequest {
+            progress: Some("Epic [[private]] #task <% x %>".to_owned()),
+            report_artifact: Some(
+                "file:explicit:id [[private]] #task <% x %>".to_owned(),
+            ),
+            ..dispatch()
+        },
+        "2026-12-15 10:01",
+    );
+    for value in [
+        facts(&text).progress.expect("progress"),
+        facts(&text).report_artifact.expect("artifact"),
+    ] {
+        assert!(!value.contains("[[private]]"), "{value}");
+        assert!(!value.contains("<%"), "{value}");
+        assert!(!value.contains('\n'), "{value}");
+        assert!(value.contains(r"\[\[private\]\]"), "{value}");
+        assert!(value.contains(r"\#task"), "{value}");
+        assert!(value.contains("&lt;\\%"), "{value}");
+    }
 }
 
 #[test]

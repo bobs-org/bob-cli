@@ -602,7 +602,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
     0
 }
 
-fn list_row_json(located: &Located, note: &AgentNote) -> Value {
+pub(super) fn list_row_json(located: &Located, note: &AgentNote) -> Value {
     let facts = &note.facts;
     json!({
         "stem": located.stem,
@@ -1292,5 +1292,60 @@ fn short_instant(instant: &str) -> String {
     match (instant.get(..10), instant.get(11..16)) {
         (Some(date), Some(time)) => format!("{date} {time}"),
         _ => instant.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod dispatch_sparse_field_tests {
+    use super::{update_command, update_request};
+
+    fn request(
+        progress: &str,
+        report_artifact: &str,
+    ) -> Result<super::UpdateRequest, super::AgentsError> {
+        let matches = update_command()
+            .try_get_matches_from([
+                "bob agents update",
+                "--agent",
+                "sase-k3",
+                "--run",
+                "run-1",
+                "--origin",
+                "dispatch",
+                "--progress",
+                progress,
+                "--report-artifact",
+                report_artifact,
+            ])
+            .expect("valid update args");
+        update_request(&matches)
+    }
+
+    #[test]
+    fn sparse_dispatch_fields_enforce_their_character_limits() {
+        assert_eq!(
+            request(&"p".repeat(40), &"r".repeat(160))
+                .unwrap()
+                .progress
+                .unwrap()
+                .len(),
+            40
+        );
+        assert_eq!(
+            request(&"p".repeat(40), &"r".repeat(160))
+                .unwrap()
+                .report_artifact
+                .unwrap()
+                .len(),
+            160
+        );
+        assert_eq!(
+            request(&"p".repeat(41), "ref").unwrap_err().code,
+            "invalid_value"
+        );
+        assert_eq!(
+            request("progress", &"r".repeat(161)).unwrap_err().code,
+            "invalid_value"
+        );
     }
 }

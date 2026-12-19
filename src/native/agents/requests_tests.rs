@@ -7,7 +7,8 @@ use std::{ffi::OsStr, fs};
 use serde_json::json;
 
 use super::requests::{
-    request_for_task, scan_requests, snapshot_title, Request,
+    request_for_note_line, request_for_task, scan_requests, snapshot_title,
+    Request,
 };
 use crate::native::env::TestEnvGuard;
 
@@ -267,6 +268,93 @@ fn task_locator_refusals_are_typed() {
     let missing = request_for_task(&root.join("nope"), "agents", "work:a")
         .expect_err("missing vault");
     assert_eq!(missing.code, "vault_missing");
+}
+
+#[test]
+fn note_line_requests_match_locator_requests_for_anchored_and_plain_tasks() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Plain task\n- [ ] #task Anchored task ^anchored\n",
+    );
+    let root = vault.dir.path().join("vault");
+    for line in [1, 2] {
+        let from_line = request_for_note_line(&root, "agents", "work", line)
+            .expect("note and line resolve")
+            .0;
+        let from_locator =
+            request_for_task(&root, "agents", &from_line.locator)
+                .expect("generated locator resolves")
+                .0;
+        assert_eq!(from_line, from_locator, "line {line}");
+    }
+}
+
+#[test]
+fn note_line_refusals_cover_invalid_excluded_and_missing_notes() {
+    let vault = Fixture::new();
+    vault.write("work.md", "- [ ] #task Live ^live\nparagraph\n");
+    vault.write("_templates/template.md", "- [ ] #task Template ^template\n");
+    let root = vault.dir.path().join("vault");
+    let refused = |note: &str, line: usize| {
+        request_for_note_line(&root, "agents", note, line).expect_err(note)
+    };
+
+    for bad in ["../outside.md", ".hidden/work.md"] {
+        let error = refused(bad, 1);
+        assert_eq!(error.code, "invalid_locator", "{bad}");
+        assert_eq!(error.exit_code, 2, "{bad}");
+    }
+    for missing in ["_templates/template.md", "missing.md"] {
+        let error = refused(missing, 1);
+        assert_eq!(error.code, "task_not_found", "{missing}");
+        assert_eq!(error.exit_code, 2, "{missing}");
+    }
+    for line in [0, 2, 3] {
+        let error = refused("work.md", line);
+        assert_eq!(error.code, "not_a_task", "line {line}");
+        assert_eq!(error.exit_code, 2, "line {line}");
+    }
+}
+
+#[test]
+fn note_line_containment_works_when_the_vault_root_is_a_symlink() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let vault = Fixture::new();
+        vault.write("work.md", "- [ ] #task Through alias ^task\n");
+        let alias = vault.dir.path().join("vault-alias");
+        symlink(vault.dir.path().join("vault"), &alias)
+            .expect("symlink vault root");
+        let found = request_for_note_line(&alias, "agents", "work", 1)
+            .expect("symlinked vault root is contained")
+            .0;
+        assert_eq!(found.locator, "work.md#^task");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn note_line_rejects_an_external_symlink_before_reading_invalid_utf8() {
+    use std::os::unix::fs::symlink;
+
+    let vault = Fixture::new();
+    let outside = vault.dir.path().join("outside.md");
+    fs::write(&outside, [0xff, 0xfe]).expect("invalid UTF-8 fixture");
+    symlink(&outside, vault.dir.path().join("vault/escape.md"))
+        .expect("external note symlink");
+
+    let error = request_for_note_line(
+        &vault.dir.path().join("vault"),
+        "agents",
+        "escape.md",
+        1,
+    )
+    .expect_err("external symlink must be refused before content read");
+    assert_eq!(error.code, "invalid_locator");
+    assert_eq!(error.exit_code, 2);
 }
 
 #[test]

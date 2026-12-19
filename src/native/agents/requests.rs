@@ -727,8 +727,49 @@ pub(crate) fn request_for_note_line(
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
     let mut vault = Vault::new(root, &settings, agents_folder, &paths);
-    let relative = PathBuf::from(&normalized);
-    let contents = match fs::read_to_string(root.join(&relative)) {
+    let requested_path = root.join(&normalized);
+    let root_canon = root.canonicalize().map_err(|error| {
+        RequestError::io(format!(
+            "canonicalize vault {}: {error}",
+            root.display()
+        ))
+    })?;
+    let target_canon = requested_path.canonicalize().map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            RequestError::refused(
+                "task_not_found",
+                format!("no live note matches `{normalized}`"),
+            )
+        } else {
+            RequestError::io(format!("canonicalize {normalized}: {error}"))
+        }
+    })?;
+    // Resolve the path before reading so a symlink cannot redirect the read
+    // outside the vault, including when the vault root itself is a symlink.
+    if !target_canon.starts_with(&root_canon) {
+        return Err(RequestError::refused(
+            "invalid_locator",
+            format!("`{note_raw}` resolves outside the vault"),
+        ));
+    }
+    // A contained path can still be hidden, excluded, archived, or otherwise
+    // absent from the ordinary live-note inventory. Compare canonical paths
+    // so an alias cannot bypass that inventory check. Read the canonical file
+    // only after both checks; never reopen the unchecked user-supplied alias.
+    let relative = paths
+        .iter()
+        .find(|path| {
+            path.canonicalize()
+                .is_ok_and(|candidate| candidate == target_canon)
+        })
+        .map(|path| relative_of(root, path))
+        .ok_or_else(|| {
+            RequestError::refused(
+                "task_not_found",
+                format!("no live note matches `{normalized}`"),
+            )
+        })?;
+    let contents = match fs::read_to_string(&target_canon) {
         Ok(contents) => contents,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             return Err(RequestError::refused(
@@ -742,16 +783,6 @@ pub(crate) fn request_for_note_line(
             )));
         }
     };
-    // Refuse a note that resolves outside the vault (symlink escape).
-    if let (Ok(root_canon), Ok(target_canon)) =
-        (root.canonicalize(), root.join(&relative).canonicalize())
-        && !target_canon.starts_with(&root_canon)
-    {
-        return Err(RequestError::refused(
-            "invalid_locator",
-            format!("`{note_raw}` resolves outside the vault"),
-        ));
-    }
     let note = NoteView::new(&contents, &settings);
     let task = match line
         .checked_sub(1)
