@@ -171,7 +171,8 @@ pub(crate) fn plan_bind(
         requests::resolve_task(&vault.root, settings, &input.locator)
             .map_err(request_error)?;
     let residence = slash_path(&resolved.relative);
-    let digest_before = block_digest(&resolved.contents, &resolved.task);
+    let digest_before =
+        block_digest(&resolved.contents, &resolved.task, &resolved.scan);
     if let Some(expect) = &expect
         && *expect != digest_before
     {
@@ -472,7 +473,7 @@ pub(crate) fn plan_bind(
     let rescanned = note_tasks::scan(&after, settings);
     let digest = rescanned.task_at(resolved.task.line_index).map_or_else(
         || digest_before.clone(),
-        |task| block_digest(&after, task),
+        |task| block_digest(&after, task, &rescanned),
     );
     let changed =
         note.is_some() || prior.is_some() || after != resolved.contents;

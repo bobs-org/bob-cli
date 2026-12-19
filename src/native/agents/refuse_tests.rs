@@ -167,6 +167,34 @@ fn add_replace_clear_and_replay_touch_only_the_one_row() {
 }
 
 #[test]
+fn refusal_text_inside_a_sase_recipe_is_never_a_managed_row() {
+    let vault = Fixture::new();
+    let source = "- [ ] #task Recipe #agent ^recipe\n\
+                  \t```sase\n\
+                  \t- ⚠️ AGENT: fake refusal · fake fix\n\
+                  \t```\n";
+    vault.write("work.md", source);
+    let request = vault.one("work:recipe");
+    assert_eq!(request.sase_block.state, "present");
+
+    let clear_noop = vault.refuse(&clear("work:recipe"));
+    assert_eq!(clear_noop.report.action, RefuseAction::Unchanged);
+    assert!(!clear_noop.report.changed);
+    assert_eq!(vault.read("work.md"), source);
+
+    vault.refuse(&set("work:recipe", "real refusal", "check config"));
+    let added = vault.read("work.md");
+    assert!(added.contains("⚠️ AGENT: fake refusal · fake fix"));
+    assert!(added.contains("⚠️ AGENT: real refusal · check config"));
+    assert_eq!(added.matches("⚠️ AGENT:").count(), 2);
+
+    vault.refuse(&clear("work:recipe"));
+    let after_clear = vault.read("work.md");
+    assert!(after_clear.contains("⚠️ AGENT: fake refusal · fake fix"));
+    assert!(!after_clear.contains("⚠️ AGENT: real refusal · check config"));
+}
+
+#[test]
 fn intent_digest_is_stable_across_add_replace_and_clear() {
     let vault = Fixture::new();
     vault.write("work.md", WORK);

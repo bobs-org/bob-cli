@@ -189,8 +189,13 @@ pub(crate) fn plan_refuse(
         locator,
         line: task.line_index + 1,
         row: row.map(|row| format!("{AGENT_REFUSAL_MARKER} {row}")),
-        digest: block_digest(&after, task_after),
-        intent_digest: intent_digest(&after, task_after, &vault.folder),
+        digest: block_digest(&after, task_after, &rescanned),
+        intent_digest: intent_digest(
+            &after,
+            task_after,
+            &vault.folder,
+            &rescanned,
+        ),
         note_revision: note_revision(&after),
         residence,
     };

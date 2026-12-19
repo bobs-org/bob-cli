@@ -525,13 +525,14 @@ fn requests_lists_live_tagged_tasks_and_writes_nothing() {
     assert_success(&output);
     let value = json(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 1);
+    assert_eq!(value["schema_version"], 2);
     assert_eq!(value["count"], 2);
     assert_eq!(value["eligible"], 1);
     let requests = value["requests"].as_array().expect("requests");
     assert_eq!(requests[0]["locator"], "work.md#^gkeep-images");
     assert_eq!(requests[0]["lane"], "in_progress");
     assert_eq!(requests[0]["mode"], "agent");
+    assert_eq!(requests[0]["sase_block"]["state"], "absent");
     assert_eq!(requests[0]["eligible"], true);
     assert_eq!(requests[0]["parent_chain"][0]["sase_project"], "bob-cli");
     assert_eq!(
@@ -574,7 +575,13 @@ fn requests_ignore_fenced_examples_and_find_the_following_task() {
     assert_eq!(value["count"], 2);
     let rows = &value["requests"];
     assert_eq!(rows[0]["locator"], "work.md#^bad");
+    assert_eq!(rows[0]["sase_block"]["state"], "invalid");
+    assert_eq!(
+        rows[0]["sase_block"]["diagnostics"][0]["code"],
+        "unclosed_sase_block"
+    );
     assert_eq!(rows[1]["locator"], "work.md#^next");
+    assert_eq!(rows[1]["sase_block"]["state"], "present");
     let snapshot = &rows[1]["snapshot"];
     assert_eq!(snapshot["reqs"].as_array().unwrap().len(), 1);
     assert_eq!(snapshot["reqs"][0]["text"], "Real requirement");
@@ -590,15 +597,37 @@ fn requests_ignore_fenced_examples_and_find_the_following_task() {
 #[test]
 fn requests_task_reports_one_task_tagged_or_not() {
     let vault = requests_vault("task");
+    let original =
+        fs::read_to_string(vault.path().join("work.md")).expect("read");
+    write_note(
+        vault.path(),
+        "work.md",
+        &original.replace(
+            "- [ ] #task Not a request ^plain\n",
+            "- [ ] #task Not a request ^plain\n  ```sase\n  Draft recipe\n  ```\n",
+        ),
+    );
     let output = agents(
         vault.path(),
         &["requests", "-t", "work:plain", "-f", "json"],
     );
     assert_success(&output);
     let value = json(&output);
+    assert_eq!(value["schema_version"], 2);
     assert_eq!(value["request"]["locator"], "work.md#^plain");
     assert_eq!(value["request"]["mode"], Value::Null);
+    assert_eq!(value["request"]["sase_block"]["state"], "present");
+    assert_eq!(value["request"]["sase_block"]["text"], "Draft recipe");
     assert_eq!(value["request"]["snapshot"]["title"], "Not a request");
+
+    let line = agents(
+        vault.path(),
+        &["requests", "-n", "work.md", "-l", "8", "-f", "json"],
+    );
+    assert_success(&line);
+    assert_eq!(json(&line)["schema_version"], 2);
+    assert_eq!(json(&line)["request"]["sase_block"]["state"], "present");
+    assert_eq!(json(&line)["request"]["sase_block"]["text"], "Draft recipe");
 
     let output = agents(
         vault.path(),
@@ -613,6 +642,7 @@ fn requests_task_reports_one_task_tagged_or_not() {
     let output =
         agents(vault.path(), &["requests", "-t", "work:nope", "-f", "json"]);
     assert_eq!(output.status.code(), Some(2));
+    assert_eq!(json(&output)["schema_version"], 2);
     assert_eq!(json(&output)["error"]["code"], "task_not_found");
 
     let output = agents(vault.path(), &["requests", "-t", "nonsense"]);
@@ -626,7 +656,12 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
     write_note(
         vault.path(),
         "work.md",
-        "- [/] #task Fix ![[img/task.png|400]] #agent ^gkeep-images\n  - note ![[img/task.png]]\n- [ ] #task Sibling ![[img/sibling.png]] ^sibling\n",
+        "- [/] #task Fix ![[img/task.png|400]] #agent ^gkeep-images\n\
+         \t```sase\n\
+         \t![secret](img/sibling.png)\n\
+         \t```\n\
+         \t- note ![[img/task.png]]\n\
+         - [ ] #task Sibling ![[img/sibling.png]] ^sibling\n",
     );
     write_note(vault.path(), "img/task.png", "synthetic task image");
     write_note(vault.path(), "img/sibling.png", "synthetic sibling image");
@@ -636,12 +671,15 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents: {}\n",
     );
     assert_success(&listing);
+    assert_eq!(json(&listing)["schema_version"], 2);
     let request = json(&listing)["request"].clone();
     let digest = request["digest"].as_str().expect("request digest");
     assert_eq!(
         request["snapshot"]["images"],
         serde_json::json!(["img/task.png"])
     );
+    assert_eq!(request["sase_block"]["state"], "present");
+    assert_eq!(request["sase_block"]["text"], "![secret](img/sibling.png)");
 
     let wrong_format = agents_with_config(
         vault.path(),
@@ -677,6 +715,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents:\n  folder: agents\n",
     );
     assert_eq!(no_writer.status.code(), Some(2));
+    assert_eq!(json(&no_writer)["schema_version"], 2);
     assert_eq!(json(&no_writer)["error"]["code"], "not_writer");
 
     let exported = agents_with_config(
@@ -696,6 +735,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
     );
     assert_success(&exported);
     let value = json(&exported);
+    assert_eq!(value["schema_version"], 2);
     assert_eq!(value["request"]["digest"], digest);
     assert_eq!(value["image"]["index"], 1);
     assert_eq!(value["image"]["note"], "work.md");
@@ -703,6 +743,30 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
     assert_eq!(value["image"]["positions"].as_array().unwrap().len(), 2);
     assert!(value["image"]["base64"].as_str().is_some());
     assert!(value["request"]["snapshot"]["images"].is_array());
+
+    let original =
+        fs::read_to_string(vault.path().join("work.md")).expect("read");
+    let changed = original
+        .replace("![secret](img/sibling.png)", "![secret](img/sibling.png) ");
+    write_note(vault.path(), "work.md", &changed);
+    let stale_recipe = agents_with_config(
+        vault.path(),
+        &[
+            "requests",
+            "-t",
+            "work:gkeep-images",
+            "-f",
+            "json",
+            "-i",
+            "1",
+            "-e",
+            digest,
+        ],
+        "agents:\n  folder: agents\n  writer: bob-image-test\n",
+    );
+    assert_eq!(stale_recipe.status.code(), Some(3));
+    assert_eq!(json(&stale_recipe)["schema_version"], 2);
+    assert_eq!(json(&stale_recipe)["error"]["code"], "digest_mismatch");
 
     let stale = agents_with_config(
         vault.path(),
@@ -720,6 +784,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents:\n  writer: bob-image-test\n",
     );
     assert_eq!(stale.status.code(), Some(3));
+    assert_eq!(json(&stale)["schema_version"], 2);
     assert_eq!(json(&stale)["error"]["code"], "digest_mismatch");
 }
 
@@ -1004,6 +1069,61 @@ fn bind_refuses_a_stale_digest_and_a_closed_task_without_writing() {
         format_output(&missing)
     );
     assert!(stderr(&missing).contains("no task with block ID ^nope"));
+}
+
+#[test]
+fn bind_preserves_recipe_bytes_and_refuses_a_stale_recipe_digest() {
+    let recipe = "  ```sase\n  +demo %m:@xlarge #plan\n  ```\n";
+    let source = WORK.replace(
+        "  - The image should be rendered (like `%c` does) and `Z` should work on that line!\n",
+        &format!(
+            "  - The image should be rendered (like `%c` does) and `Z` should work on that line!\n{recipe}"
+        ),
+    );
+
+    let vault = bind_vault("sase-preserve");
+    write_note(vault.path(), "work.md", &source);
+    let bound = agents(vault.path(), BIND_ARGS);
+    assert_success(&bound);
+    let after = fs::read_to_string(vault.path().join("work.md")).expect("read");
+    assert!(
+        after.contains(recipe),
+        "recipe bytes changed during bind: {after}"
+    );
+    let request = agents(
+        vault.path(),
+        &["requests", "-t", "work:gkeep-images", "-f", "json"],
+    );
+    assert_success(&request);
+    assert_eq!(json(&request)["request"]["sase_block"]["state"], "present");
+    assert_eq!(
+        json(&request)["request"]["sase_block"]["text"],
+        "+demo %m:@xlarge #plan"
+    );
+
+    let stale_vault = bind_vault("sase-stale");
+    write_note(stale_vault.path(), "work.md", &source);
+    let listing = agents(
+        stale_vault.path(),
+        &["requests", "-t", "work:gkeep-images", "-f", "json"],
+    );
+    assert_success(&listing);
+    let listing_value = json(&listing);
+    let old_digest =
+        listing_value["request"]["digest"].as_str().expect("digest");
+    let changed = source
+        .replace("  +demo %m:@xlarge #plan\n", "  +demo %m:@xlarge #plan \n");
+    write_note(stale_vault.path(), "work.md", &changed);
+    let mut args = BIND_ARGS.to_vec();
+    args.extend(["-e", old_digest, "-f", "json"]);
+    let refused = agents(stale_vault.path(), &args);
+    assert_eq!(refused.status.code(), Some(3));
+    assert_eq!(json(&refused)["error"]["code"], "digest_mismatch");
+    assert_eq!(
+        fs::read_to_string(stale_vault.path().join("work.md")).expect("read"),
+        changed
+    );
+    assert!(!stale_vault.path().join("agents").exists());
 }
 
 #[test]

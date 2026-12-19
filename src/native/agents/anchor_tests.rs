@@ -299,6 +299,26 @@ fn a_changed_intent_or_occurrence_exits_three_and_writes_nothing() {
 }
 
 #[test]
+fn a_recipe_edit_invalidates_the_anchor_intent_guard() {
+    let vault = Fixture::new();
+    let source = "- [ ] #task Recipe #agent ^recipe\n\
+                  \t```sase\n\
+                  \tKeep this\n\
+                  \t```\n";
+    vault.write("work.md", source);
+    let record = vault.one("work:recipe");
+    let changed = source.replace("\tKeep this\n", "\tKeep this \n");
+    vault.write("work.md", &changed);
+
+    let error = vault
+        .plan(&from_record(&record))
+        .expect_err("recipe changed");
+    assert_eq!(error.code, "digest_mismatch");
+    assert_eq!(error.exit_code, EXIT_STALE_INTENT);
+    assert_eq!(vault.read("work.md"), changed);
+}
+
+#[test]
 fn closed_tasks_and_bad_values_refuse_with_exit_two() {
     let vault = Fixture::new();
     vault.write(

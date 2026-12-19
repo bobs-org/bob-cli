@@ -129,8 +129,8 @@ pub(crate) fn plan_anchor(
         block_id_minted: resolved.task.block_id.is_none(),
         block_id,
         line: index + 1,
-        digest: block_digest(&after, task),
-        intent_digest: intent_digest(&after, task, &vault.folder),
+        digest: block_digest(&after, task, &rescanned),
+        intent_digest: intent_digest(&after, task, &vault.folder, &rescanned),
         note_revision: note_revision(&after),
         residence,
     };

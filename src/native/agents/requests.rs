@@ -32,7 +32,9 @@ use crate::native::{
     capture::list_item_body,
     env as bob_env,
     note_stamp::{classify_note_text, strip_note_stamp, NoteLead},
-    note_tasks::{self, NoteTask, NoteTaskScan, NoteTaskSettings},
+    note_tasks::{
+        self, sase_blocks::SaseBlock, NoteTask, NoteTaskScan, NoteTaskSettings,
+    },
     projects::{
         frontmatter_is_album, frontmatter_is_area, frontmatter_is_notebook,
         frontmatter_is_project, frontmatter_is_record, frontmatter_value,
@@ -95,7 +97,7 @@ static MARKDOWN_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 // ------------------------------------------------------------------ model
 
-/// One request record (`schema_version: 1`).
+/// One request record (`schema_version: 2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Request {
     /// The stable task key: `path#^block-id`, or `path@hex8[~N]` for a task
@@ -125,9 +127,66 @@ pub(crate) struct Request {
     /// The request mode of the first family tag on the line, or null.
     pub(crate) mode: Option<&'static str>,
     pub(crate) parent_chain: Vec<ChainEntry>,
+    pub(crate) sase_block: SaseBlockRecord,
     pub(crate) snapshot: Snapshot,
     pub(crate) flags: Flags,
     pub(crate) agent_links: Vec<AgentLink>,
+}
+
+/// The task-owned SASE recipe, reported as inert structured state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SaseBlockRecord {
+    pub(crate) state: &'static str,
+    pub(crate) text: Option<String>,
+    pub(crate) line: Option<usize>,
+    pub(crate) revision: Option<String>,
+    pub(crate) diagnostics: Vec<SaseBlockDiagnostic>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct SaseBlockDiagnostic {
+    pub(crate) code: &'static str,
+    pub(crate) line: usize,
+    pub(crate) message: &'static str,
+}
+
+impl From<&SaseBlock> for SaseBlockRecord {
+    fn from(block: &SaseBlock) -> Self {
+        match block {
+            SaseBlock::Absent => Self {
+                state: "absent",
+                text: None,
+                line: None,
+                revision: None,
+                diagnostics: Vec::new(),
+            },
+            SaseBlock::Present {
+                line,
+                text,
+                revision,
+            } => Self {
+                state: "present",
+                text: Some(text.clone()),
+                line: Some(*line),
+                revision: Some(revision.clone()),
+                diagnostics: Vec::new(),
+            },
+            SaseBlock::Invalid { line, diagnostics } => Self {
+                state: "invalid",
+                text: None,
+                line: Some(*line),
+                revision: None,
+                diagnostics: diagnostics
+                    .iter()
+                    .map(|diagnostic| SaseBlockDiagnostic {
+                        code: diagnostic.code,
+                        line: diagnostic.line,
+                        message: diagnostic.message,
+                    })
+                    .collect(),
+            },
+        }
+    }
 }
 
 /// One note on the walk from the residence note up its `parent` links.
@@ -328,10 +387,14 @@ fn task_lane(task: &NoteTask) -> Lane {
 
 /// Digest of the task line plus its whole child subtree: SHA-256 over the
 /// block's lines with trailing whitespace and line endings dropped, joined
-/// by `\n`, as the first [`DIGEST_LEN`] hex digits. Like
-/// [`note_tasks::line_digest`] it ignores trailing whitespace; any other edit
-/// inside the block changes it, and edits outside the block never do.
-pub(crate) fn block_digest(contents: &str, task: &NoteTask) -> String {
+/// by `\n`, as the first [`DIGEST_LEN`] hex digits. Task-owned SASE source is
+/// additionally framed byte-for-byte, so recipe whitespace and delimiters
+/// remain guarded.
+pub(crate) fn block_digest(
+    contents: &str,
+    task: &NoteTask,
+    scan: &NoteTaskScan,
+) -> String {
     let mut hasher = Sha256::new();
     for (index, line) in block_lines(contents, task).into_iter().enumerate() {
         if index > 0 {
@@ -339,6 +402,7 @@ pub(crate) fn block_digest(contents: &str, task: &NoteTask) -> String {
         }
         hasher.update(line.trim_end().as_bytes());
     }
+    update_sase_digest(&mut hasher, contents, task, scan);
     hex::encode(hasher.finalize())[..DIGEST_LEN].to_string()
 }
 
@@ -353,7 +417,10 @@ pub(crate) fn intent_digest(
     contents: &str,
     task: &NoteTask,
     agents_folder: &str,
+    scan: &NoteTaskScan,
 ) -> String {
+    let task_lines: HashSet<usize> =
+        scan.tasks().iter().map(|task| task.line_index).collect();
     let mut lines: Vec<String> = Vec::new();
     for (index, line) in block_lines(contents, task).into_iter().enumerate() {
         if index == 0 {
@@ -362,7 +429,12 @@ pub(crate) fn intent_digest(
                 task.block_id.as_deref(),
                 agents_folder,
             ));
-        } else if !is_refusal_row(line) {
+        } else if !is_managed_refusal_row(
+            line,
+            task.line_index + index,
+            scan,
+            &task_lines,
+        ) {
             lines.push(line.trim_end().to_owned());
         }
     }
@@ -376,7 +448,55 @@ pub(crate) fn intent_digest(
         }
         hasher.update(line.as_bytes());
     }
+    update_sase_digest(&mut hasher, contents, task, scan);
     hex::encode(hasher.finalize())[..DIGEST_LEN].to_string()
+}
+
+/// A real refusal row is a live list child of any recognized task. A row
+/// under a nested task is still managed for that task, while fence examples
+/// and ordinary prose remain part of their owner's intent.
+fn is_managed_refusal_row(
+    line: &str,
+    line_index: usize,
+    scan: &NoteTaskScan,
+    task_lines: &HashSet<usize>,
+) -> bool {
+    is_refusal_row(line)
+        && scan.markdown.lines.get(line_index).is_some_and(|info| {
+            info.live
+                && info
+                    .parent
+                    .is_some_and(|parent| task_lines.contains(&parent))
+        })
+}
+
+/// Append length-framed raw direct-child SASE fences and the exact payload
+/// revision. Raw source also protects empty and invalid candidates, including
+/// opener/closer bytes and line endings.
+fn update_sase_digest(
+    hasher: &mut Sha256,
+    contents: &str,
+    task: &NoteTask,
+    scan: &NoteTaskScan,
+) {
+    let fences: Vec<_> = scan.sase_fences(task.line_index).collect();
+    if fences.is_empty() {
+        return;
+    }
+    hasher.update(b"\0bob:sase-blocks:v2\0");
+    hasher.update((fences.len() as u64).to_be_bytes());
+    for fence in fences {
+        let raw = &contents.as_bytes()[fence.bytes.clone()];
+        hasher.update((raw.len() as u64).to_be_bytes());
+        hasher.update(raw);
+    }
+    if let SaseBlock::Present { revision, .. } =
+        scan.sase_block(task.line_index)
+    {
+        hasher.update(b"\0revision\0");
+        hasher.update((revision.len() as u64).to_be_bytes());
+        hasher.update(revision.as_bytes());
+    }
 }
 
 /// A task line as intent: trailing whitespace, its own trailing `^id`
@@ -738,7 +858,9 @@ pub(crate) fn request_image_for_task(
 
     let resolved =
         resolve_task(root, &note_tasks::read_settings(root), locator)?;
-    if block_digest(&resolved.contents, &resolved.task) != current {
+    if block_digest(&resolved.contents, &resolved.task, &resolved.scan)
+        != current
+    {
         return Err(stale_image_request(&request, &current));
     }
     let mut candidates =
@@ -1292,6 +1414,7 @@ pub(crate) struct ResolvedTask {
     /// The residence note's bytes as read.
     pub(crate) contents: String,
     pub(crate) task: NoteTask,
+    pub(crate) scan: NoteTaskScan,
     /// Index of every live note, for building links to the residence.
     pub(crate) note_index: NoteIndex,
 }
@@ -1314,14 +1437,15 @@ pub(crate) fn resolve_task(
     let note_index =
         NoteIndex::from_paths(paths.iter().map(|path| relative_of(root, path)));
     let (relative, contents) = read_located_note(root, &note_index, &parsed)?;
-    let task = {
+    let (task, scan) = {
         let note = NoteView::new(&contents, settings);
-        parsed.find(&relative, &note, settings)?.clone()
+        (parsed.find(&relative, &note, settings)?.clone(), note.scan)
     };
     Ok(ResolvedTask {
         relative,
         contents,
         task,
+        scan,
         note_index,
     })
 }
@@ -1372,14 +1496,14 @@ pub(crate) fn resolve_guarded_task(
         ),
         exit_code: EXIT_STALE_INTENT,
     };
-    let task = {
+    let (task, scan) = {
         let note = NoteView::new(&contents, settings);
         let occurrence = |task: &NoteTask| {
             twin_occurrence(&note.lines, &note.scan, task, agents_folder)
         };
         let task = if keyed && note_revision(&contents) != guard.revision {
             let twin = note.scan.tasks().iter().find(|task| {
-                intent_digest(&contents, task, agents_folder)
+                intent_digest(&contents, task, agents_folder, &note.scan)
                     == guard.intent_digest
                     && occurrence(task) == guard.occurrence
             });
@@ -1403,7 +1527,7 @@ pub(crate) fn resolve_guarded_task(
         if task_lane(task).is_closed() {
             return Err(closed_task(&path, task));
         }
-        let intent = intent_digest(&contents, task, agents_folder);
+        let intent = intent_digest(&contents, task, agents_folder, &note.scan);
         if intent != guard.intent_digest {
             return Err(stale(format!(
                 "line {}: expected intent digest {}, now {intent}",
@@ -1419,12 +1543,13 @@ pub(crate) fn resolve_guarded_task(
                 guard.occurrence
             )));
         }
-        task.clone()
+        (task.clone(), note.scan.clone())
     };
     Ok(ResolvedTask {
         relative,
         contents,
         task,
+        scan,
         note_index,
     })
 }
@@ -1727,7 +1852,7 @@ impl Vault<'_> {
             block_id: task.block_id.clone(),
             residence: slash_path(relative),
             line: task.line_index + 1,
-            digest: block_digest(note.contents, task),
+            digest: block_digest(note.contents, task, &note.scan),
             occurrence: twin_occurrence(
                 &note.lines,
                 &note.scan,
@@ -1739,6 +1864,7 @@ impl Vault<'_> {
                 note.contents,
                 task,
                 self.agents_folder,
+                &note.scan,
             ),
             lane: lane.as_str(),
             status_symbol: task.status_symbol.to_string(),
@@ -1746,6 +1872,9 @@ impl Vault<'_> {
             eligible: lane.is_eligible(),
             mode: agent_tags::line_tags(line).first().map(|tag| tag.mode),
             parent_chain: self.parent_chain(relative, note.contents),
+            sase_block: SaseBlockRecord::from(
+                note.scan.sase_block(task.line_index),
+            ),
             snapshot: Snapshot {
                 title: snapshot_title(&task.description, &agent_prefix),
                 reqs: snapshot_reqs(note, task),

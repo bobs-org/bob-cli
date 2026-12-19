@@ -174,12 +174,14 @@ arrives. See [snapshot JSON](../snapshots.md#json) and [exit codes](../snapshots
 ## Agent notes and requests
 
 [`bob agents`](../agents.md#json) defaults to `list`. All subcommands
-accept `-f json` and return `ok` and `schema_version: 1`.
+accept `-f json` and return `ok`; all use `schema_version: 1` except
+`bob agents requests`, which uses schema 2.
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
-| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | One `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests` | Schema 2: open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. Each request includes structured `sase_block` state. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
+| `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 2: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 2: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 2. |
 | `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, and `gate_id`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
 | `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, and `events_added`. |

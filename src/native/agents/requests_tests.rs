@@ -181,6 +181,168 @@ fn digest_is_stable_outside_the_block_and_changes_inside_it() {
 }
 
 #[test]
+fn sase_state_is_structured_and_fence_decoys_stay_out_of_request_facts() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Recipe #agent ^recipe\n\
+         \t```sase\n\
+         \t+demo %m:@xlarge #plan\n\
+         \tCheck {{ bead_id }}\n\
+         \t- [ ] #task Literal #agent ^trap\n\
+         \t- ⚠️ AGENT: fake refusal · fake fix\n\
+         \t![[mail/2026/fake|Thread]] ![secret](img/secret.png) [[agents/fake]]\n\
+         \t```\n\
+         \t- [ ] Real requirement\n\
+         \t- Authored note\n",
+    );
+
+    let requests = vault.scan();
+    assert_eq!(titles(&requests), ["Recipe"]);
+    let request = &requests[0];
+    assert_eq!(request.sase_block.state, "present");
+    assert_eq!(request.sase_block.line, Some(2));
+    assert_eq!(
+        request.sase_block.text.as_deref(),
+        Some(
+            "+demo %m:@xlarge #plan\nCheck {{ bead_id }}\n\
+             - [ ] #task Literal #agent ^trap\n\
+             - ⚠️ AGENT: fake refusal · fake fix\n\
+             ![[mail/2026/fake|Thread]] ![secret](img/secret.png) [[agents/fake]]"
+        )
+    );
+    let revision = request.sase_block.revision.as_deref().unwrap();
+    assert_eq!(
+        revision,
+        "sha256:7168d0354376821fedd99937b8123c1e1eb7a2b81133dd57457708941de7db4f"
+    );
+    assert!(request.sase_block.diagnostics.is_empty());
+    assert_eq!(request.snapshot.reqs.len(), 1);
+    assert_eq!(request.snapshot.reqs[0].text, "Real requirement");
+    assert_eq!(
+        request
+            .snapshot
+            .notes
+            .iter()
+            .map(|note| note.text.as_str())
+            .collect::<Vec<_>>(),
+        ["Authored note"]
+    );
+    assert!(request.snapshot.images.is_empty());
+    assert_eq!(request.flags, Default::default());
+    assert!(request.agent_links.is_empty());
+}
+
+#[test]
+fn invalid_sase_candidates_are_reported_without_hiding_requests_or_siblings() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Duplicate #agent ^duplicate\n\
+         \t```sase\n\
+         \tfirst\n\
+         \t```\n\
+         \t```sase\n\
+         \tsecond\n\
+         \t```\n\
+         - [ ] #task Unclosed #agent ^unclosed\n\
+         \t```sase\n\
+         \tstill literal\n\
+         - [ ] #task Sibling #agent ^sibling\n",
+    );
+
+    let requests = vault.scan();
+    assert_eq!(titles(&requests), ["Duplicate", "Unclosed", "Sibling"]);
+    let duplicate = &requests[0].sase_block;
+    assert_eq!(duplicate.state, "invalid");
+    assert_eq!(duplicate.line, Some(2));
+    assert_eq!(duplicate.text, None);
+    assert_eq!(duplicate.revision, None);
+    assert_eq!(duplicate.diagnostics.len(), 1);
+    assert_eq!(duplicate.diagnostics[0].code, "duplicate_sase_block");
+    assert_eq!(duplicate.diagnostics[0].line, 5);
+
+    let unclosed = &requests[1].sase_block;
+    assert_eq!(unclosed.state, "invalid");
+    assert_eq!(unclosed.line, Some(9));
+    assert_eq!(unclosed.diagnostics[0].code, "unclosed_sase_block");
+    assert_eq!(requests[2].sase_block.state, "absent");
+}
+
+#[test]
+fn uncertain_direct_sase_indentation_is_an_invalid_request_state() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Ambiguous #agent ^ambiguous\n\
+         \t\t```sase\n\
+         \t\trecipe\n\
+         \t\t```\n",
+    );
+    let request = vault.one("work:ambiguous");
+    assert_eq!(request.sase_block.state, "invalid");
+    assert_eq!(request.sase_block.line, Some(2));
+    assert_eq!(request.sase_block.diagnostics.len(), 1);
+    assert_eq!(
+        request.sase_block.diagnostics[0].code,
+        "ambiguous_sase_block_indent"
+    );
+}
+
+#[test]
+fn both_request_digests_protect_exact_sase_source_bytes() {
+    let vault = Fixture::new();
+    let note = |payload: &str| {
+        format!(
+            "- [ ] #task Exact #agent ^exact\n\
+             \t```sase\n\
+             \t+demo\n\
+             \t{payload}\n\
+             \t```\n"
+        )
+    };
+    vault.write("work.md", &note("Keep this"));
+    let base = vault.one("work:exact");
+    assert_eq!(base.sase_block.state, "present");
+
+    for edited in [note("Keep this "), note("Keep\n\tthis"), note("Keep\tthis")]
+    {
+        vault.write("work.md", &edited);
+        let current = vault.one("work:exact");
+        assert_ne!(current.digest, base.digest, "{edited:?}");
+        assert_ne!(current.intent_digest, base.intent_digest, "{edited:?}");
+    }
+
+    // The raw candidate bytes remain protected even when it is malformed.
+    let invalid = "- [ ] #task Exact #agent ^exact\n\t```sase\n\tKeep this\n";
+    vault.write("work.md", invalid);
+    let invalid_base = vault.one("work:exact");
+    assert_eq!(invalid_base.sase_block.state, "invalid");
+    vault.write("work.md", &invalid.replace("Keep this", "Keep this "));
+    let invalid_edit = vault.one("work:exact");
+    assert_ne!(invalid_edit.digest, invalid_base.digest);
+    assert_ne!(invalid_edit.intent_digest, invalid_base.intent_digest);
+}
+
+#[test]
+fn refusal_digest_exclusion_applies_only_to_real_direct_rows() {
+    let vault = Fixture::new();
+    let note = |reason: &str| {
+        format!(
+            "- [ ] #task Fenced example #agent ^fenced\n\
+             \t```text\n\
+             \t- ⚠️ AGENT: {reason} · fake fix\n\
+             \t```\n"
+        )
+    };
+    vault.write("work.md", &note("first"));
+    let first = vault.one("work:fenced");
+    vault.write("work.md", &note("second"));
+    let second = vault.one("work:fenced");
+    assert_ne!(first.intent_digest, second.intent_digest);
+}
+
+#[test]
 fn flags_report_gmail_recurring_and_prj_lines() {
     let vault = Fixture::new();
     vault.write(
@@ -888,6 +1050,13 @@ fn json_schema_snapshot() {
                 "project_name_aliases": [],
                 "sase_project": "bob-cli",
             }],
+            "sase_block": {
+                "state": "absent",
+                "text": null,
+                "line": null,
+                "revision": null,
+                "diagnostics": [],
+            },
             "snapshot": {
                 "title": "Snapshot me",
                 "reqs": [],

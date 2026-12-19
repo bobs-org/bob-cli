@@ -517,10 +517,21 @@ pub(super) fn report_error(
     path: Option<&str>,
     error: &AgentsError,
 ) -> i32 {
+    report_error_with_schema(command, format, SCHEMA_VERSION, path, error)
+}
+
+/// Report an error using the JSON version owned by the calling command.
+pub(super) fn report_error_with_schema(
+    command: &str,
+    format: OutputFormat,
+    schema_version: u32,
+    path: Option<&str>,
+    error: &AgentsError,
+) -> i32 {
     if format == OutputFormat::Json {
         let mut payload = Map::new();
         payload.insert("ok".to_owned(), json!(false));
-        payload.insert("schema_version".to_owned(), json!(SCHEMA_VERSION));
+        payload.insert("schema_version".to_owned(), json!(schema_version));
         if let Some(path) = path {
             payload.insert("path".to_owned(), json!(path));
         }

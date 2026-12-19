@@ -12,9 +12,8 @@ use serde_json::{json, Value};
 use super::{
     cli::{
         bob_dir_arg, format_arg, help_arg, open_vault, output_format, parse,
-        report_error, OutputFormat, ENVIRONMENT_HELP,
+        report_error_with_schema, OutputFormat, ENVIRONMENT_HELP,
     },
-    model::SCHEMA_VERSION,
     requests::{
         request_for_note_line, request_for_task, request_image_for_task,
         scan_requests, ChainEntry, Request, RequestError, RequestScan,
@@ -28,17 +27,19 @@ use crate::native::{
 };
 
 pub(crate) const COMMAND_REQUESTS: &str = "bob agents requests";
+const REQUESTS_SCHEMA_VERSION: u32 = 2;
 
 /// Build the `bob agents requests` command.
 pub(crate) fn requests_command() -> ClapCommand {
     ClapCommand::new(COMMAND_REQUESTS)
-        .about("List live tasks tagged #agent, #agent_plan, or #agent_research")
+        .about("List live agent requests and their task-owned SASE recipes")
         .long_about(
             "List every live task whose own line carries a reserved request \
              tag (#agent, #agent_plan, #agent_research) as one record: a \
              stable locator, a digest of the task block, the lane, the \
              request mode, the residence note and its parent chain, a \
-             quoted snapshot (title, requirements, notes, images), flags \
+             quoted snapshot (title, requirements, notes, images), an \
+             opaque task-owned SASE block state, flags \
              (gmail, recurring, prj_line), and the agent links already on \
              the line. Ready, Next, and In Progress tasks are eligible; \
              Blocked tasks are listed with their reason but are not \
@@ -47,8 +48,9 @@ pub(crate) fn requests_command() -> ClapCommand {
              reports the task on one note line, tagged or not. On a targeted \
              JSON request, --image-index with --expect reads one bounded, \
              task-owned image only on the configured dispatch writer. The \
-             command is read-only and knows nothing about SASE: routing a \
-             request to a project is the bridge's job. See docs/agents.md.",
+             command is read-only and treats SASE recipes as opaque text; \
+             routing a request to a project is the bridge's job. \
+             See docs/agents.md.",
         )
         .after_help(format!(
             "Examples:\n  \
@@ -137,20 +139,26 @@ fn agents_error(error: RequestError) -> AgentsError {
     }
 }
 
+fn report_request_error(format: OutputFormat, error: &AgentsError) -> i32 {
+    report_error_with_schema(
+        COMMAND_REQUESTS,
+        format,
+        REQUESTS_SCHEMA_VERSION,
+        None,
+        error,
+    )
+}
+
 fn execute(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
-        Err(error) => {
-            return report_error(COMMAND_REQUESTS, format, None, &error)
-        }
+        Err(error) => return report_request_error(format, &error),
     };
     if let Some(index) = matches.get_one::<usize>("image-index") {
         if format != OutputFormat::Json {
-            return report_error(
-                COMMAND_REQUESTS,
+            return report_request_error(
                 format,
-                None,
                 &AgentsError::refused(
                     "image_json_required",
                     "--image-index requires --format json".to_owned(),
@@ -158,7 +166,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             );
         }
         if let Err(error) = require_dispatch_writer() {
-            return report_error(COMMAND_REQUESTS, format, None, &error);
+            return report_request_error(format, &error);
         }
         let locator = matches
             .get_one::<String>("task")
@@ -175,19 +183,14 @@ fn execute(matches: &ArgMatches) -> i32 {
         ) {
             Ok(result) => result,
             Err(error) => {
-                return report_error(
-                    COMMAND_REQUESTS,
-                    format,
-                    None,
-                    &agents_error(error),
-                );
+                return report_request_error(format, &agents_error(error));
             }
         };
         println!(
             "{}",
             json!({
                 "ok": true,
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": REQUESTS_SCHEMA_VERSION,
                 "request": request,
                 "image": image,
                 "warnings": warnings,
@@ -200,12 +203,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             match request_for_task(&vault.root, &vault.folder, locator) {
                 Ok(found) => found,
                 Err(error) => {
-                    return report_error(
-                        COMMAND_REQUESTS,
-                        format,
-                        None,
-                        &agents_error(error),
-                    );
+                    return report_request_error(format, &agents_error(error));
                 }
             };
         if format == OutputFormat::Json {
@@ -213,7 +211,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                 "{}",
                 json!({
                     "ok": true,
-                    "schema_version": SCHEMA_VERSION,
+                    "schema_version": REQUESTS_SCHEMA_VERSION,
                     "request": request,
                     "warnings": warnings,
                 })
@@ -235,12 +233,7 @@ fn execute(matches: &ArgMatches) -> i32 {
         ) {
             Ok(found) => found,
             Err(error) => {
-                return report_error(
-                    COMMAND_REQUESTS,
-                    format,
-                    None,
-                    &agents_error(error),
-                );
+                return report_request_error(format, &agents_error(error));
             }
         };
         if format == OutputFormat::Json {
@@ -248,7 +241,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                 "{}",
                 json!({
                     "ok": true,
-                    "schema_version": SCHEMA_VERSION,
+                    "schema_version": REQUESTS_SCHEMA_VERSION,
                     "request": request,
                     "warnings": warnings,
                 })
@@ -261,12 +254,7 @@ fn execute(matches: &ArgMatches) -> i32 {
     let scan = match scan_requests(&vault.root, &vault.folder) {
         Ok(scan) => scan,
         Err(error) => {
-            return report_error(
-                COMMAND_REQUESTS,
-                format,
-                None,
-                &agents_error(error),
-            );
+            return report_request_error(format, &agents_error(error));
         }
     };
     if format == OutputFormat::Json {
@@ -276,7 +264,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             "{}",
             json!({
                 "ok": true,
-                "schema_version": SCHEMA_VERSION,
+                "schema_version": REQUESTS_SCHEMA_VERSION,
                 "count": scan.requests.len(),
                 "eligible": eligible_count(&scan),
                 "requests": requests,

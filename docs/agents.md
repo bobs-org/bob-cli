@@ -447,8 +447,8 @@ tints.
 `bob agents requests` reports every live task whose own line carries a
 reserved [request tag](capture.md#typing-tasks-with-type) (`#agent`, `#agent_plan`,
 `#agent_research`). It reads the vault once (cached per note), writes
-nothing, and knows nothing about SASE: routing a request to a project,
-privacy, and refusals belong to the bridge.
+nothing, and treats a direct task-owned `sase` fence as opaque text. Routing
+a request to a project, privacy, and refusals belong to the bridge.
 
 Selection is by lane, never by "not completed" (a cancelled task is not
 completed either):
@@ -480,7 +480,7 @@ Each record carries:
 | `locator` | Stable task key: `path#^block-id`, or `path@hex8[~N]` without a block ID |
 | `block_id` | The trailing block ID, or null |
 | `residence`, `line` | Vault-relative note path and one-based line |
-| `digest` | 12 hex of SHA-256 over the task line and its child subtree, trailing whitespace dropped; any edit inside the block changes it |
+| `digest` | 12 hex of SHA-256 over the task line and child subtree; ordinary lines drop trailing whitespace, while direct SASE fence source bytes are framed and protected exactly |
 | `occurrence` | Zero-based index of this task among the note's identical task lines (compared as `intent_digest` reads the task line), in document order |
 | `note_revision` | 16 hex of SHA-256 over the residence note's bytes; any edit to the note changes it |
 | `intent_digest` | `digest` computed without managed `⚠️ AGENT:` child rows, the task line's own trailing block ID, and agent links; equals `digest` when the block has none of them |
@@ -489,6 +489,7 @@ Each record carries:
 | `eligible` | The lane allows dispatch |
 | `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
+| `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks |
 | `snapshot` | `title` (tags, agent links, and fields stripped), `reqs[]` as `{n, path, depth, state, text}` (`text` is the [semantic req text](task-instants.md#semantic-req-text); a req with a valid birth minute adds `created_at`, and `--task` prints it as `+ {label}`), `notes[]` (the task's note bullets) as `{stamp, signer, depth, text}`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
@@ -496,6 +497,19 @@ Each record carries:
 A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
 and logs.
+
+`absent` has null `text`, `line`, and `revision`, with no diagnostics. A
+well-formed nonempty direct fence is `present`; its `text` preserves payload
+bytes after structural indentation and the single framing line break are
+removed. `revision` is `sha256:` plus the lowercase SHA-256 of that exact
+UTF-8 text. Duplicate, unclosed, or uncertainly indented direct fences are
+`invalid`; Bob reports every affected opener using `duplicate_sase_block`,
+`unclosed_sase_block`, or `ambiguous_sase_block_indent`. A conflict never
+selects a recipe. The entire fence stays out of snapshots, requirement and
+note rows, links, flags, and image discovery, including when the fence is
+invalid. The task and recipe bytes participate in both `digest` and
+`intent_digest`, so claim, anchor, refusal, and image guards become stale after
+any exact recipe edit.
 
 ### Guarded task image reads
 
@@ -629,7 +643,9 @@ syncs.
 
 ## JSON {#json}
 
-Every `-f json` payload carries `ok` and `schema_version: 1`.
+Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
+schema 1 except `bob agents requests`, which uses schema 2 for list, targeted,
+image, and error envelopes. Other agent commands remain on schema 1.
 
 | Command | Shape |
 | --- | --- |
@@ -640,9 +656,9 @@ Every `-f json` payload carries `ok` and `schema_version: 1`.
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents requests` | `count`, `eligible`, `requests[]`, `warnings[]` |
-| `bob agents requests -t` / `-n -l` | `request`, `warnings[]` |
-| `bob agents requests -t -f json -i -e` | `request`, `image`, `warnings[]` |
+| `bob agents requests` | `schema_version: 2`, `count`, `eligible`, `requests[]` (each with `sase_block`), `warnings[]` |
+| `bob agents requests -t` / `-n -l` | `schema_version: 2`, `request` (including untagged tasks), `warnings[]` |
+| `bob agents requests -t -f json -i -e` | `schema_version: 2`, `request`, `image`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
 
@@ -692,7 +708,7 @@ else the `-t` value. `row` is the row's text after the write
 the task has none. `digest` and `note_revision` describe the block and the
 note after the write; `intent_digest` is unchanged by it.
 
-Refusals print `{"ok":false,"schema_version":1,"path"?,"error":{"code","message"}}`:
+Refusals from requests use `{"ok":false,"schema_version":2,"error":{"code","message"}}`. Other agent commands use the same error shape with `schema_version: 1`:
 
 | Code | Exit | Cause |
 | --- | --- | --- |
