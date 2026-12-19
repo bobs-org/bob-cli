@@ -516,6 +516,7 @@ fn list_filters_waiting_all_and_month() {
         today(),
         super::list::ListFilter {
             all: false,
+            flagged: false,
             month: None,
         },
         config.categories.clone(),
@@ -530,6 +531,7 @@ fn list_filters_waiting_all_and_month() {
         today(),
         super::list::ListFilter {
             all: true,
+            flagged: false,
             month: None,
         },
         config.categories.clone(),
@@ -1873,4 +1875,275 @@ fn reversed_all_time_interval_produces_no_days() {
     assert!(summary.days.is_empty());
     assert_eq!(full.totals.out_cents, summary.totals.out_cents);
     assert_eq!(full.totals.in_cents, summary.totals.in_cents);
+}
+
+// --- Flagged bank row groups (bob-cli-10y.1) ---
+
+fn flag_bank_body() -> String {
+    let mut body =
+        canonical_template(month(), "2026-11-12T07:30:00-05:00", today());
+    body.push_str("- [ ] $4.79 Amazon Reta [[kelly#^flag-aaaaaaaa|⚑]] — dispute ^bank-11111111\n");
+    body.push_str("- [x] $12.00 Done Row [[kelly#^flag-bbbbbbbb|⚑]] [cat:: dining] ^bank-22222222\n");
+    body.push_str("- [ ] $7.50 Cancelled Row [[kelly#^flag-cccccccc|⚑]] [cat:: groceries] ^bank-33333333\n");
+    body.push_str(
+        "- [ ] $9.99 Missing Row [[kelly#^flag-eeeeeeee|⚑]] ^bank-44444444\n",
+    );
+    body.push_str("- [ ] $5.00 Archive Row [[done/kelly_done#^flag-ffffffff|⚑]] ^bank-55555555\n");
+    body.push_str("- [ ] $3.00 Bare Row ⚑ note ^bank-66666666\n");
+    body
+}
+
+fn write_flag_vault(root: &Path) {
+    write(root, "bank.md", valid_hub());
+    write(root, "bank/2026-11.md", &flag_bank_body());
+    write(
+        root,
+        "kelly.md",
+        "---\n---\n\n# kelly\n\n- [ ] #task Open inquiry ^flag-aaaaaaaa\n- [x] #task Done inquiry ^flag-bbbbbbbb\n- [-] #task Cancelled inquiry ^flag-cccccccc\n",
+    );
+    write(
+        root,
+        "done/kelly_done.md",
+        "---\n---\n\n# kelly done\n\n- [ ] #task Archived inquiry ^flag-ffffffff\n",
+    );
+}
+
+fn flagged_rows(root: &Path) -> Vec<super::model::BankRow> {
+    let scan = scan_bank(root);
+    let config = match super::config::parse_bank_config(
+        &scan.hub.as_ref().expect("hub").contents,
+    ) {
+        super::config::ConfigParse::Ok(config) => config,
+        other => panic!("expected ok, got {other:?}"),
+    };
+    let journal = super::journal::JournalSnapshot::default();
+    let mut rows =
+        super::model::collect_rows(&scan, Some(&config), Some(&journal));
+    super::flag_resolve::attach_flag_tasks(root, &mut rows);
+    rows
+}
+
+fn row_by_payee<'a>(
+    rows: &'a [super::model::BankRow],
+    payee: &str,
+) -> &'a super::model::BankRow {
+    rows.iter().find(|row| row.payee == payee).expect(payee)
+}
+
+#[test]
+fn flag_link_grammar_keeps_note_and_bank_id_exact() {
+    use super::grammar::{classify_line, parse_row, RowParse};
+    let line = "- [ ] $4.79 Amazon Reta [[kelly#^flag-a8c31f20|⚑]] — with Kelly ^bank-1a2b3c4d";
+    let super::grammar::LineKind::Checkbox { status, body } =
+        classify_line(line)
+    else {
+        panic!("expected checkbox");
+    };
+    let RowParse::Parsed(row) = parse_row(status, body) else {
+        panic!("expected parsed row");
+    };
+    assert!(!row.bare_flagged);
+    assert!(!row.flagged);
+    assert_eq!(row.flag_links.len(), 1);
+    assert_eq!(row.flag_links[0].target, "kelly");
+    assert_eq!(row.flag_links[0].block_id, "flag-a8c31f20");
+    assert_eq!(row.flag_links[0].raw, "[[kelly#^flag-a8c31f20|⚑]]");
+    assert!(row.links.contains(&"[[kelly#^flag-a8c31f20|⚑]]".to_owned()));
+    assert_eq!(row.payee, "Amazon Reta");
+    assert_eq!(row.note.as_deref(), Some("with Kelly"));
+    assert_eq!(row.id.as_deref(), Some("1a2b3c4d"));
+
+    // A bare block link is learned-guard material but never a flag link.
+    let plain = "- [ ] $4.79 Amazon Reta [[note#^abc]] — note ^bank-1a2b3c4d";
+    let super::grammar::LineKind::Checkbox { status, body } =
+        classify_line(plain)
+    else {
+        panic!("expected checkbox");
+    };
+    let RowParse::Parsed(row) = parse_row(status, body) else {
+        panic!("expected parsed row");
+    };
+    assert!(row.flag_links.is_empty());
+    assert!(row.links.contains(&"[[note#^abc]]".to_owned()));
+}
+
+#[test]
+fn flag_task_resolution_covers_open_done_cancelled_missing_and_archive() {
+    let _guard = guard();
+    let root = temp_vault("flag-resolve");
+    write_flag_vault(&root);
+    let rows = flagged_rows(&root);
+
+    let open = row_by_payee(&rows, "Amazon Reta");
+    assert_eq!(open.flag_tasks.len(), 1);
+    assert_eq!(open.flag_tasks[0].status, "open");
+    assert_eq!(open.flag_tasks[0].path, "kelly.md");
+    assert_eq!(open.flag_tasks[0].title, "Open inquiry");
+    assert!(open.flagged);
+
+    let done = row_by_payee(&rows, "Done Row");
+    assert_eq!(done.flag_tasks[0].status, "done");
+    assert_eq!(done.flag_tasks[0].title, "Done inquiry");
+    assert!(!done.flagged);
+
+    let cancelled = row_by_payee(&rows, "Cancelled Row");
+    assert_eq!(cancelled.flag_tasks[0].status, "cancelled");
+    assert!(!cancelled.flagged);
+
+    let missing = row_by_payee(&rows, "Missing Row");
+    assert_eq!(missing.flag_tasks[0].status, "missing");
+    assert!(missing.flagged);
+
+    let archived = row_by_payee(&rows, "Archive Row");
+    assert_eq!(archived.flag_tasks[0].status, "open");
+    assert_eq!(archived.flag_tasks[0].path, "done/kelly_done.md");
+    assert_eq!(archived.flag_tasks[0].title, "Archived inquiry");
+    assert!(archived.flagged);
+
+    let bare = row_by_payee(&rows, "Bare Row");
+    assert!(bare.bare_flagged);
+    assert!(bare.flag_tasks.is_empty());
+    assert!(bare.flagged);
+
+    let json = super::model::row_json(open, "checking");
+    assert_eq!(json["schema_version"].as_u64(), None);
+    assert_eq!(json["flag_tasks"][0]["status"], "open");
+    assert_eq!(json["flag_tasks"][0]["path"], "kelly.md");
+    assert_eq!(json["flagged"], true);
+    let done_json = super::model::row_json(done, "checking");
+    assert_eq!(done_json["flag_tasks"][0]["status"], "done");
+}
+
+#[test]
+fn flagged_list_filter_lists_active_oldest_first_with_zero_waiting() {
+    let _guard = guard();
+    let root = temp_vault("flag-list");
+    write(root.as_path(), "bank.md", valid_hub());
+    let mut body =
+        canonical_template(month(), "2026-11-12T07:30:00-05:00", today());
+    body.push_str("- [x] $12.00 Done Row [[kelly#^flag-bbbbbbbb|⚑]] [cat:: dining] ^bank-22222222\n");
+    body.push_str(
+        "- [x] $4.79 Amazon Reta [[kelly#^flag-aaaaaaaa|⚑]] ^bank-11111111\n",
+    );
+    write(root.as_path(), "bank/2026-11.md", &body);
+    write(
+        root.as_path(),
+        "kelly.md",
+        "---\n---\n\n# kelly\n\n- [ ] #task Open inquiry ^flag-aaaaaaaa\n- [x] #task Done inquiry ^flag-bbbbbbbb\n",
+    );
+    let scan = scan_bank(&root);
+    let config = match super::config::parse_bank_config(
+        &scan.hub.as_ref().expect("hub").contents,
+    ) {
+        super::config::ConfigParse::Ok(config) => config,
+        other => panic!("expected ok, got {other:?}"),
+    };
+    let journal = super::journal::JournalSnapshot::default();
+    let mut rows =
+        super::model::collect_rows(&scan, Some(&config), Some(&journal));
+    super::flag_resolve::attach_flag_tasks(&root, &mut rows);
+    // Every row is acknowledged, so the waiting queue is empty.
+    assert!(rows.iter().all(|row| row.acknowledged));
+    let headings = super::list::collect_heading_lines(&scan);
+    let flagged = super::list::build(
+        rows,
+        today(),
+        super::list::ListFilter {
+            all: false,
+            flagged: true,
+            month: None,
+        },
+        config.categories.clone(),
+        super::status::accounts(&config),
+        headings,
+    );
+    assert_eq!(flagged.filter, "flagged");
+    assert_eq!(flagged.waiting, 0);
+    assert_eq!(flagged.rows_total, 1);
+    assert_eq!(flagged.days.len(), 1);
+    assert_eq!(flagged.days[0].rows[0].payee, "Amazon Reta");
+    let json = super::list::to_json(&flagged, "checking");
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["filter"], "flagged");
+    assert_eq!(
+        json["days"][0]["rows"][0]["flag_tasks"][0]["status"],
+        "open"
+    );
+}
+
+#[test]
+fn flagged_report_counts_and_navigation_flagged_oldest() {
+    let _guard = guard();
+    let root = temp_vault("flag-report");
+    write_flag_vault(&root);
+    let rows = flagged_rows(&root);
+    let scan = scan_bank(&root);
+    let headings = super::list::collect_heading_lines(&scan);
+    let period = super::report::resolve_period(
+        None,
+        Some("2026-11"),
+        None,
+        None,
+        None,
+        today(),
+    )
+    .expect("month");
+    let config = match super::config::parse_bank_config(
+        &scan.hub.as_ref().expect("hub").contents,
+    ) {
+        super::config::ConfigParse::Ok(config) => config,
+        other => panic!("expected ok, got {other:?}"),
+    };
+    let built = super::report::build(
+        rows,
+        today(),
+        period,
+        Some(&config),
+        config.categories.clone(),
+        super::status::accounts(&config),
+        "checking".to_owned(),
+        &headings,
+        &super::journal::JournalSnapshot::default(),
+        false,
+        false,
+    );
+    // Active: Amazon (open), Missing (missing), Archive (open), Bare (bare).
+    assert_eq!(built.flagged, 4);
+    let nav = built
+        .navigation
+        .flagged
+        .as_ref()
+        .expect("navigation.flagged");
+    assert_eq!(nav.path, "bank/2026-11.md");
+    let json = super::report::to_json(&built);
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["flagged"], 4);
+    assert_eq!(json["navigation"]["flagged"]["path"], "bank/2026-11.md");
+    let flagged_row = json["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|day| day["rows"].as_array().unwrap().clone())
+        .find(|row| row["payee"] == "Amazon Reta")
+        .unwrap();
+    assert_eq!(flagged_row["flag_tasks"][0]["status"], "open");
+}
+
+#[test]
+fn flagged_check_emits_flagged_and_missing() {
+    let _guard = guard();
+    let root = temp_vault("flag-check");
+    write_flag_vault(&root);
+    let report = report_for(&root);
+    assert!(has_code(&report, "bank_flagged"));
+    let missing: Vec<_> = report
+        .findings
+        .iter()
+        .filter(|finding| finding.code == "bank_flag_task_missing")
+        .collect();
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].severity, super::check::Severity::Warning);
+    assert!(missing[0].message.contains("kelly#^flag-eeeeeeee"));
+    // Info and warning findings keep check green.
+    assert_eq!(report.exit_code(), 0);
 }

@@ -13,6 +13,7 @@ pub(crate) mod config_spans;
 pub(crate) mod config_update;
 pub(crate) mod dates;
 pub(crate) mod ensure;
+pub(crate) mod flag_resolve;
 pub(crate) mod grammar;
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod identity;

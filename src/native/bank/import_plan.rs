@@ -121,6 +121,13 @@ fn is_subscription_link(link: &str, registry: &SubscriptionRegistry) -> bool {
     })
 }
 
+/// True for block links (`[[note#^id]]`) and flag links
+/// (`[[<home>#^<id>|⚑]]`): per-row task pointers that must never be
+/// learned onto a later import of the same merchant.
+fn is_block_or_flag_link(link: &str) -> bool {
+    link.contains("#^") || link.contains("|⚑")
+}
+
 fn wikilink_target(link: &str) -> Option<String> {
     let inner = link.trim().strip_prefix("[[")?.strip_suffix("]]")?.trim();
     if inner.is_empty() || inner.contains("[[") || inner.contains("]]") {
@@ -961,10 +968,12 @@ impl<'a> Planner<'a> {
         })
     }
 
-    /// Learned naming without any link into the subscription album. A stale
-    /// copy of an old subscription link must never outrank a live record
-    /// edit; non-subscription learned links keep today's behavior byte for
-    /// byte.
+    /// Learned naming without any link into the subscription album, any
+    /// block link, or any flag link. A stale copy of an old subscription
+    /// link must never outrank a live record edit; a flagged row's
+    /// `[[<home>#^<id>|⚑]]` task link must never propagate onto a later
+    /// import of the same merchant. Non-subscription learned links keep
+    /// today's behavior byte for byte.
     fn filtered_learned(
         input: &'a PlanInput<'a>,
         learned: Option<LearnedName>,
@@ -975,6 +984,7 @@ impl<'a> Planner<'a> {
                 .into_iter()
                 .filter(|link| {
                     !is_subscription_link(link, &input.subscriptions)
+                        && !is_block_or_flag_link(link)
                 })
                 .collect();
             LearnedName {
@@ -1370,6 +1380,8 @@ impl<'a> Planner<'a> {
                         links: parsed.links.clone(),
                         note: parsed.note.clone(),
                         flagged: parsed.flagged,
+                        bare_flagged: parsed.flagged,
+                        flag_tasks: Vec::new(),
                         acknowledged: parsed.acknowledged,
                         id: parsed.id.clone(),
                         origin,
@@ -1540,6 +1552,8 @@ fn collect_planner_rows(
                         links: parsed.links.clone(),
                         note: parsed.note.clone(),
                         flagged: parsed.flagged,
+                        bare_flagged: parsed.flagged,
+                        flag_tasks: Vec::new(),
                         acknowledged: parsed.acknowledged,
                         id: parsed.id.clone(),
                         origin: "typed",
@@ -4080,6 +4094,61 @@ mod tests {
         assert!(subscription_plan.month_edits[0]
             .after
             .contains("- [ ] $9.99 Familiar Merchant ^bank-"));
+    }
+
+    #[test]
+    fn flag_and_block_links_never_learn_onto_repeat_merchant() {
+        let config = hub();
+        let old_key = transaction_key("checking", "old-merchant");
+        let old_id: String = old_key.chars().take(8).collect();
+        let history = format!(
+            "- [x] $4.79 Amazon Reta [[kelly#^flag-a8c31f20|⚑]] [[note#^abc]] [cat:: groceries] [acct:: checking] ^bank-{old_id}\n"
+        );
+        let scan = scan_with(vec![november(&[(10, vec![history.as_str()])])]);
+        let journal = snapshot_with(vec![journal_event(
+            "checking",
+            "old-merchant",
+            TxnOutcome::Written,
+            Some("bank/2026-11.md"),
+            nov(10),
+            -479,
+            "AMAZON RETA",
+        )]);
+        let plan = run_plan_with_subscriptions(
+            &config,
+            &scan,
+            &journal,
+            vec![stmt(
+                "checking",
+                0,
+                vec![txn(nov(12), -479, "new-merchant", "AMAZON RETA", None)],
+                &digest("learn-flag"),
+            )],
+            vec!["flag.qfx"],
+            Vec::new(),
+            crate::native::bank::subscriptions::registry::SubscriptionRegistry::missing(),
+        )
+        .expect("flag links are filtered from learned naming");
+        let new_rows: Vec<&str> = plan.month_edits[0]
+            .after
+            .lines()
+            .filter(|line| line.starts_with("- [ ]"))
+            .collect();
+        assert!(
+            !new_rows.is_empty(),
+            "expected a new waiting row: {}",
+            plan.month_edits[0].after
+        );
+        assert!(
+            new_rows.iter().all(|line| !line.contains("|⚑")),
+            "new row must not carry the flag link: {}",
+            plan.month_edits[0].after
+        );
+        assert!(
+            new_rows.iter().all(|line| !line.contains("#^")),
+            "new row must not carry the block link: {}",
+            plan.month_edits[0].after
+        );
     }
 
     #[test]

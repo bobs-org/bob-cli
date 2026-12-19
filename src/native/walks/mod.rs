@@ -276,6 +276,7 @@ fn bank_family(bob_dir: &Path, today: NaiveDate) -> FamilyReport {
         today,
         ListFilter {
             all: false,
+            flagged: false,
             month: None,
         },
         Vec::new(),

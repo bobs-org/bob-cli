@@ -97,6 +97,7 @@ pub(crate) struct Navigation {
     pub(crate) waiting: Option<NavTarget>,
     pub(crate) first: Option<NavTarget>,
     pub(crate) months: Vec<String>,
+    pub(crate) flagged: Option<NavTarget>,
 }
 
 #[derive(Debug, Clone)]
@@ -671,10 +672,26 @@ fn navigation_for(
     for row in period_rows {
         months_set.insert(month_path(month_of(row.date)));
     }
+    let flagged = period_rows
+        .iter()
+        .filter(|row| row.flagged)
+        .min_by(|left, right| {
+            (left.date, &left.path, left.line).cmp(&(
+                right.date,
+                &right.path,
+                right.line,
+            ))
+        })
+        .map(|row| NavTarget {
+            path: row.path.clone(),
+            line: row.line,
+            date: row.date,
+        });
     Navigation {
         waiting,
         first,
         months: months_set.into_iter().collect(),
+        flagged,
     }
 }
 
@@ -914,6 +931,7 @@ pub(crate) fn to_json(report: &BankReport) -> Value {
             "waiting": nav_target_json(&report.navigation.waiting),
             "first": nav_target_json(&report.navigation.first),
             "months": report.navigation.months,
+            "flagged": nav_target_json(&report.navigation.flagged),
         },
         "balances": report.balances.iter().map(balance_json).collect::<Vec<_>>(),
         "flagged": report.flagged,

@@ -485,6 +485,8 @@ mod tests {
             links: Vec::new(),
             note: None,
             flagged: false,
+            bare_flagged: false,
+            flag_tasks: Vec::new(),
             acknowledged,
             id: id.map(str::to_owned),
             origin: "typed",

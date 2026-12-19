@@ -15,6 +15,7 @@ pub(crate) const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone)]
 pub(crate) struct ListFilter {
     pub(crate) all: bool,
+    pub(crate) flagged: bool,
     pub(crate) month: Option<YearMonth>,
 }
 
@@ -61,6 +62,7 @@ pub(crate) fn build(
     >,
 ) -> ListReport {
     let want_all = filter.all;
+    let want_flagged = filter.flagged;
     let mut by_day: std::collections::BTreeMap<
         NaiveDate,
         (String, String, usize, Vec<BankRow>),
@@ -75,7 +77,11 @@ pub(crate) fn build(
         {
             continue;
         }
-        if !want_all && row.acknowledged {
+        if want_flagged {
+            if !row.flagged {
+                continue;
+            }
+        } else if !want_all && row.acknowledged {
             continue;
         }
         rows_total += 1;
@@ -123,7 +129,13 @@ pub(crate) fn build(
     days.sort_by_key(|day| day.date);
     ListReport {
         today,
-        filter: if want_all { "all" } else { "waiting" },
+        filter: if want_flagged {
+            "flagged"
+        } else if want_all {
+            "all"
+        } else {
+            "waiting"
+        },
         month: filter.month,
         days,
         rows_total,

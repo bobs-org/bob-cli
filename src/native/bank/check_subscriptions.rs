@@ -1172,6 +1172,8 @@ mod tests {
             links: Vec::new(),
             note: None,
             flagged: false,
+            bare_flagged: false,
+            flag_tasks: Vec::new(),
             acknowledged: true,
             id: Some(id.to_owned()),
             origin: "imported",

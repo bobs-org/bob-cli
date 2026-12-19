@@ -186,11 +186,13 @@ pub(crate) fn lint(
 
     let registry =
         super::subscriptions::registry::SubscriptionRegistry::load(vault);
-    let rows = super::model::collect_rows(
+    let mut rows = super::model::collect_rows(
         scan,
         config.as_ref(),
         Some(&journal_snapshot),
     );
+    super::flag_resolve::attach_flag_tasks(vault, &mut rows);
+    findings.extend(flag_findings(&rows));
     findings.extend(super::check_subscriptions::findings(
         config.as_ref(),
         &registry,
@@ -746,6 +748,49 @@ fn lint_journal(
         ));
     }
     snapshot
+}
+
+/// Read-time flag findings from resolved `|⚑` links.
+///
+/// Bare `⚑`/`!!` rows are already reported by the grammar-phase lint, so
+/// `bank_flagged` here covers only non-bare rows with at least one open or
+/// missing flag task. Every missing link gets its own `bank_flag_task_missing`
+/// warning, including on bare rows.
+fn flag_findings(rows: &[super::model::BankRow]) -> Vec<Finding> {
+    let mut out = Vec::new();
+    for row in rows {
+        let has_open = row.flag_tasks.iter().any(|task| task.status == "open");
+        let missing: Vec<&super::flag_resolve::RowFlagTask> = row
+            .flag_tasks
+            .iter()
+            .filter(|task| task.status == "missing")
+            .collect();
+        if !row.bare_flagged && (has_open || !missing.is_empty()) {
+            out.push(finding(
+                "bank_flagged",
+                Severity::Info,
+                row.path.clone(),
+                Some(row.line),
+                format!("flagged row {}", row.payee),
+                None,
+                Some(row.date),
+            ));
+        }
+        for task in missing {
+            out.push(finding(
+                "bank_flag_task_missing",
+                Severity::Warning,
+                row.path.clone(),
+                Some(row.line),
+                format!("flag task {}#^{} is missing", task.target, task.id),
+                Some(
+                    "Complete the flag task, or remove the |⚑ link.".to_owned(),
+                ),
+                Some(row.date),
+            ));
+        }
+    }
+    out
 }
 
 pub(crate) fn config_finding(diagnostic: ConfigDiagnostic) -> Finding {

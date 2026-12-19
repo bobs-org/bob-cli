@@ -99,14 +99,15 @@ pub(crate) fn build_cli_list() -> ClapCommand {
     ClapCommand::new("bob bank list")
         .about("List waiting bank rows (default)")
         .long_about(
-            "The waiting queue across every month, grouped by day, oldest first. Bare `bob bank` runs this command. `-a` shows all rows; `-m` limits the output to one month. This command is read-only. With no bank.md and no bank/ folder, prints a teaching empty state and exits 0.",
+            "The waiting queue across every month, grouped by day, oldest first. Bare `bob bank` runs this command. `-a` shows all rows; `-F` shows actively flagged rows oldest first; `-m` limits the output to one month. This command is read-only. With no bank.md and no bank/ folder, prints a teaching empty state and exits 0.",
         )
         .after_help(
-            "Examples:\n  bob bank\n  bob bank list\n  bob bank list -a\n  bob bank list -m 2026-11 -f json\n\nSee docs/bank.md for the bank contract.",
+            "Examples:\n  bob bank\n  bob bank list\n  bob bank list -a\n  bob bank list -F\n  bob bank list -m 2026-11 -f json\n\nSee docs/bank.md for the bank contract.",
         )
         .disable_help_flag(true)
         .arg(all_arg())
         .arg(bob_dir_arg())
+        .arg(flagged_arg())
         .arg(format_arg())
         .arg(month_arg())
         .arg(help_arg())
@@ -385,6 +386,14 @@ fn show_all_arg() -> Arg {
         .short('a')
         .action(ArgAction::SetTrue)
         .help("Show cancelled records, not only live ones")
+}
+
+fn flagged_arg() -> Arg {
+    Arg::new("flagged")
+        .long("flagged")
+        .short('F')
+        .action(ArgAction::SetTrue)
+        .help("Show actively flagged rows, oldest first")
 }
 
 fn month_arg() -> Arg {
@@ -855,6 +864,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
         config.as_ref(),
         today,
     );
+    super::flag_resolve::attach_flag_tasks(&bob_dir, &mut rows);
     let accounts = config
         .as_ref()
         .map(|config| {
@@ -872,6 +882,7 @@ fn execute_list(matches: &ArgMatches) -> i32 {
         today,
         list::ListFilter {
             all: matches.get_flag("all"),
+            flagged: matches.get_flag("flagged"),
             month: month_filter,
         },
         categories,
@@ -1061,6 +1072,7 @@ fn execute_report(matches: &ArgMatches) -> i32 {
         config.as_ref(),
         today,
     );
+    super::flag_resolve::attach_flag_tasks(&bob_dir, &mut rows);
     if period.kind == report::PeriodKind::AllTime {
         period = report::all_time_period(config.as_ref(), &rows, today);
     }

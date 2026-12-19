@@ -60,6 +60,8 @@ fn row(
         links: Vec::new(),
         note: None,
         flagged: false,
+        bare_flagged: false,
+        flag_tasks: Vec::new(),
         acknowledged,
         id: None,
         origin: "typed",

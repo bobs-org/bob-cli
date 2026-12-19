@@ -172,6 +172,8 @@ fn row(id: &str, posted: &str, cents: i64) -> BankRow {
         links: Vec::new(),
         note: None,
         flagged: false,
+        bare_flagged: false,
+        flag_tasks: Vec::new(),
         acknowledged: false,
         id: Some(id.to_owned()),
         origin: "imported",

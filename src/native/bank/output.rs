@@ -100,21 +100,47 @@ pub(crate) fn day_label(date: NaiveDate) -> String {
 pub(crate) fn print_list(report: &super::list::ListReport, today: NaiveDate) {
     let styler = Styler::detect();
     let chips = account_chips(&report.accounts, today);
-    if report.waiting == 0 {
-        println!("🏦 Bank · {}", styler.bold("nothing to acknowledge"));
-        println!("  {chips}");
-        println!();
-        println!(
-            "Download a QFX from Wells Fargo, then: bob bank import ~/Downloads/*.qfx"
-        );
-        return;
-    }
-    let count = if report.waiting == 1 {
-        "1 to acknowledge".to_owned()
+    if report.filter == "flagged" {
+        if report.rows_total == 0 {
+            println!("🏦 Bank · {}", styler.bold("nothing flagged"));
+            println!("  {chips}");
+            println!();
+            println!(
+                "Flag a suspicious row from the editor or Category Card, then: bob bank list -F"
+            );
+            return;
+        }
+        let count = if report.rows_total == 1 {
+            "1 flagged".to_owned()
+        } else {
+            format!("{} flagged", report.rows_total)
+        };
+        println!("🏦 Bank · {}  {chips}", styler.bold(&count));
     } else {
-        format!("{} to acknowledge", report.waiting)
-    };
-    println!("🏦 Bank · {}  {chips}", styler.bold(&count));
+        if report.waiting == 0
+            && !(report.filter == "all" && report.rows_total > 0)
+        {
+            println!("🏦 Bank · {}", styler.bold("nothing to acknowledge"));
+            println!("  {chips}");
+            println!();
+            println!(
+                "Download a QFX from Wells Fargo, then: bob bank import ~/Downloads/*.qfx"
+            );
+            return;
+        }
+        let count = if report.filter == "all" {
+            if report.rows_total == 1 {
+                "1 row".to_owned()
+            } else {
+                format!("{} rows", report.rows_total)
+            }
+        } else if report.waiting == 1 {
+            "1 to acknowledge".to_owned()
+        } else {
+            format!("{} to acknowledge", report.waiting)
+        };
+        println!("🏦 Bank · {}  {chips}", styler.bold(&count));
+    }
     println!();
     for day in &report.days {
         let (out, inflow) = day_out_in(&day.rows);

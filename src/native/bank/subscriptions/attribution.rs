@@ -537,6 +537,8 @@ mod tests {
             links: links.iter().map(|link| (*link).to_owned()).collect(),
             note: None,
             flagged: false,
+            bare_flagged: false,
+            flag_tasks: Vec::new(),
             acknowledged: true,
             id: id.map(str::to_owned),
             origin: "typed",

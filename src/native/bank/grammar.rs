@@ -90,6 +90,13 @@ pub(crate) enum AmountLead<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct FlagLink {
+    pub(crate) raw: String,
+    pub(crate) target: String,
+    pub(crate) block_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedRow {
     pub(crate) status: char,
     pub(crate) acknowledged: bool,
@@ -100,6 +107,8 @@ pub(crate) struct ParsedRow {
     pub(crate) links: Vec<String>,
     pub(crate) extra_fields: Vec<(String, String)>,
     pub(crate) flagged: bool,
+    pub(crate) bare_flagged: bool,
+    pub(crate) flag_links: Vec<FlagLink>,
     pub(crate) note: Option<String>,
     pub(crate) id: Option<String>,
     pub(crate) has_task_tag: bool,
@@ -321,6 +330,8 @@ fn parse_tail(status: char, cents: i64, rest: &str) -> ParsedRow {
         links: tail.links,
         extra_fields: tail.extra_fields,
         flagged: tail.flagged,
+        bare_flagged: tail.flagged,
+        flag_links: tail.flag_links,
         note: tail.note,
         id: bank_id,
         has_task_tag,
@@ -367,7 +378,43 @@ struct RowTail {
     links: Vec<String>,
     extra_fields: Vec<(String, String)>,
     flagged: bool,
+    flag_links: Vec<FlagLink>,
     note: Option<String>,
+}
+
+/// Parse `[[<target>#^<id>|⚑]]`: the alias must be exactly `⚑`, the target
+/// must be a non-empty note path without whitespace or brackets, and the
+/// block id must be non-empty without whitespace, pipes, or brackets.
+pub(crate) fn parse_flag_link(raw: &str) -> Option<FlagLink> {
+    let inner = raw.strip_prefix("[[")?.strip_suffix("]]")?;
+    let (before_alias, alias) = inner.split_once('|')?;
+    if alias.trim() != "⚑" {
+        return None;
+    }
+    let (target, caret_id) = before_alias.split_once('#')?;
+    let id = caret_id.strip_prefix('^')?;
+    let target = target.trim();
+    let id = id.trim();
+    if target.is_empty() || id.is_empty() {
+        return None;
+    }
+    if target
+        .chars()
+        .any(|c| c.is_whitespace() || c == '[' || c == ']')
+    {
+        return None;
+    }
+    if id
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '|' | ']' | '[' | '#' | '^'))
+    {
+        return None;
+    }
+    Some(FlagLink {
+        raw: raw.to_owned(),
+        target: target.to_owned(),
+        block_id: id.to_owned(),
+    })
 }
 
 fn parse_row_tail(tail: &str) -> RowTail {
@@ -376,6 +423,7 @@ fn parse_row_tail(tail: &str) -> RowTail {
     let mut links = Vec::new();
     let mut extra_fields = Vec::new();
     let mut flagged = false;
+    let mut flag_links = Vec::new();
     let mut note_start = None;
     let mut index = 0;
     let bytes = tail.as_bytes();
@@ -384,7 +432,11 @@ fn parse_row_tail(tail: &str) -> RowTail {
             && let Some(close) = tail[index + 2..].find("]]")
         {
             let end = index + 2 + close + 2;
-            links.push(tail[index..end].to_string());
+            let raw = tail[index..end].to_string();
+            if let Some(flag) = parse_flag_link(&raw) {
+                flag_links.push(flag);
+            }
+            links.push(raw);
             index = end;
             continue;
         }
@@ -441,6 +493,7 @@ fn parse_row_tail(tail: &str) -> RowTail {
         links,
         extra_fields,
         flagged,
+        flag_links,
         note,
     }
 }

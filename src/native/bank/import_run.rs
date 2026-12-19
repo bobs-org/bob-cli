@@ -1305,6 +1305,8 @@ mod tests {
                 links: Vec::new(),
                 note: None,
                 flagged: false,
+                bare_flagged: false,
+                flag_tasks: Vec::new(),
                 acknowledged: false,
                 id: Some("cccccccc".to_owned()),
                 origin,
