@@ -331,9 +331,24 @@ pub(super) struct RecordValueCandidate {
     /// Nested choice depth; roots and flat fields omit it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) depth: Option<usize>,
+    /// Preview of the rules activated by this choice, for newer clients.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) rule_effects: Vec<RecordRuleEffect>,
     pub(super) cursor_after: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) continuation: Option<CandidateContinuation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct RecordRuleEffect {
+    /// `set` fills and locks `field`; `require` makes it conditionally required.
+    pub(super) effect: &'static str,
+    pub(super) field: String,
+    pub(super) field_label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) value: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) display: Option<String>,
 }
 
 /// Explicit "edit in draft" action for a named field request. Separate

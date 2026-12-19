@@ -25,6 +25,22 @@ pub(crate) mod update;
 pub(crate) mod walk;
 pub(crate) mod write;
 
+/// Capabilities shared by album list/check and sync reports. Keep this list
+/// in one place so clients can gate on the schema features either command
+/// exposes.
+pub(crate) const ALBUM_SCHEMA_CAPABILITIES_V1: &[&str] = &[
+    "record_values_v1",
+    "record_walk_v1",
+    "record_walk_groups_v1",
+    "album_tracks_v1",
+    "album_subtracks_v1",
+    "album_choice_descriptions_v1",
+    "album_field_descriptions_v1",
+    "album_track_numbers_v1",
+    "record_batch_v1",
+    "album_choice_rules_v1",
+];
+
 pub(crate) use cli::{
     build_cli_check, build_cli_create, build_cli_list, build_cli_sync,
     build_cli_update,

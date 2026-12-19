@@ -317,19 +317,11 @@ impl AlbumReport {
         json!({
             "ok": self.ok(),
             "schema_version": SCHEMA_VERSION,
-            "capabilities": [
-                "record_values_v1",
-                "record_walk_v1",
-                "record_walk_groups_v1",
-                "album_tracks_v1",
-                "album_subtracks_v1",
-                "album_choice_descriptions_v1",
-                "album_field_descriptions_v1",
-                "album_track_numbers_v1",
-                "record_batch_v1",
-                "prose_albums_v1",
-                "prose_align_v1",
-            ],
+            "capabilities": super::ALBUM_SCHEMA_CAPABILITIES_V1
+                .iter()
+                .copied()
+                .chain(["prose_albums_v1", "prose_align_v1"])
+                .collect::<Vec<_>>(),
             "albums": self.albums.iter().map(AlbumReportEntry::to_json).collect::<Vec<_>>(),
             "catalogs": self.catalogs.iter().map(AlbumCatalogRecord::to_json).collect::<Vec<_>>(),
             "counts": {

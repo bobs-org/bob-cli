@@ -247,6 +247,19 @@ pub(crate) fn apply_ops(
 
     let (after_type, after_plural) =
         validate_final(&raw, inputs, envelope_ops.len().saturating_sub(1))?;
+    check_required_rule_targets(
+        &after_type,
+        envelope_ops.len().saturating_sub(1),
+    )?;
+    let rule_and_schema_impact = count_newly_invalid_records(
+        inputs.folder,
+        inputs.before_type,
+        &after_type,
+        inputs.today,
+    );
+    if let Some(last) = per_op.last_mut() {
+        last.newly_invalid = last.newly_invalid.max(rule_and_schema_impact);
+    }
     check_storage_conflicts(
         &after_type,
         inputs.other_fields,
@@ -294,6 +307,42 @@ pub(crate) fn apply_ops(
     })
 }
 
+fn check_required_rule_targets(
+    record_type: &RecordType,
+    index: usize,
+) -> Result<(), OpError> {
+    for source in &record_type.fields {
+        let FieldKind::Choices(choices) = &source.kind else {
+            continue;
+        };
+        for choice in choices {
+            for target in &choice.rules.require {
+                if record_type
+                    .field(target)
+                    .is_some_and(|field| field.required)
+                {
+                    let mut error = OpError::invalid(
+                        "album_rule_require_already_required",
+                        index,
+                        format!(
+                            "choice {:?} on field {:?} requires {:?}, which is already required",
+                            choice.value, source.key, target
+                        ),
+                    );
+                    error.field = Some(source.key.clone());
+                    error.choice = Some(choice.value.clone());
+                    error.key_path = Some(format!(
+                        "record.fields.{}.values.{}.rules.require",
+                        source.key, choice.value
+                    ));
+                    return Err(error);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Apply one already-parsed operation to an ordered raw schema mapping.
 /// The command planner uses this only while composing byte spans; the
 /// envelope is still validated atomically by [`apply_ops`] afterwards.
@@ -334,6 +383,7 @@ pub(crate) fn apply_one(
             list,
             suggest,
             description,
+            always_sets,
             position,
             choices,
             restore_key,
@@ -344,6 +394,7 @@ pub(crate) fn apply_one(
             *list,
             *suggest,
             description.clone(),
+            always_sets.as_deref(),
             *position,
             choices,
             restore_key.as_deref(),
@@ -367,6 +418,7 @@ pub(crate) fn apply_one(
             label,
             emoji,
             description,
+            rules,
             parent,
             position,
             restore_value,
@@ -375,6 +427,7 @@ pub(crate) fn apply_one(
             label,
             emoji.as_deref(),
             description.clone(),
+            rules.as_ref(),
             parent.as_deref(),
             *position,
             restore_value.as_deref(),
@@ -392,6 +445,19 @@ pub(crate) fn apply_one(
         } => apply_choice_move(field, value, *position, index, raw),
         Op::ChoiceRemove { field, value } => {
             prose_op::refuse_locked(field, Some(value), index, raw, prose)?;
+            if let Some(source) = choice_rule_reference(raw, field, value) {
+                let mut error = OpError::refusal(
+                    "choice_referenced_by_rule",
+                    index,
+                    format!("refused: choice {value:?} on {field:?} is assigned by a rule on {source:?}"),
+                    "clear or retarget the rule first, then retry",
+                );
+                error.field = Some(field.to_owned());
+                error.choice = Some(value.to_owned());
+                error.key_path =
+                    Some(format!("record.fields.{field}.values.{value}"));
+                return Err(error);
+            }
             let mut result =
                 apply_choice_remove(field, value, index, raw, inputs)?;
             prose_op::drop_exception(field, value, prose, &mut result);
@@ -696,6 +762,7 @@ fn apply_field_add(
     list: bool,
     suggest: bool,
     description: Option<Option<String>>,
+    always_sets: Option<&[String]>,
     position: Option<usize>,
     choices: &[ChoiceDraft],
     restore_key: Option<&str>,
@@ -942,6 +1009,14 @@ fn apply_field_add(
             YamlValue::Bool(true),
         );
     }
+    if let Some(always_sets) = always_sets.filter(|items| !items.is_empty()) {
+        field_map.insert(
+            YamlValue::String("always_sets".to_owned()),
+            YamlValue::Sequence(
+                always_sets.iter().cloned().map(YamlValue::String).collect(),
+            ),
+        );
+    }
     match kind {
         "text" => {}
         "date" | "link" | "url" | "number" => {
@@ -963,10 +1038,11 @@ fn apply_field_add(
                     );
                     values.insert(
                         YamlValue::String(value.clone()),
-                        choice_yaml(
+                        choice_yaml_with_rules(
                             &combined,
                             draft.parent.as_deref(),
                             description.as_deref(),
+                            draft.rules.as_ref(),
                         ),
                     );
                 }
@@ -983,10 +1059,11 @@ fn apply_field_add(
                     );
                     values.insert(
                         YamlValue::String(value),
-                        choice_yaml(
+                        choice_yaml_with_rules(
                             &combined,
                             draft.parent.as_deref(),
                             description.as_deref(),
+                            draft.rules.as_ref(),
                         ),
                     );
                 }
@@ -1059,6 +1136,7 @@ fn apply_field_set(
         "max",
         "description",
         "numbered",
+        "always_sets",
     ];
     const ALLOWED_UNSET: &[&str] = &[
         "label",
@@ -1069,11 +1147,12 @@ fn apply_field_set(
         "max",
         "description",
         "numbered",
+        "always_sets",
     ];
     for key in set.keys() {
         match key.as_str() {
             "label" | "required" | "suggest" | "default" | "min" | "max"
-            | "description" | "numbered" => {}
+            | "description" | "numbered" | "always_sets" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1118,7 +1197,7 @@ fn apply_field_set(
     for key in unset {
         match key.as_str() {
             "label" | "required" | "suggest" | "default" | "min" | "max"
-            | "description" | "numbered" => {}
+            | "description" | "numbered" | "always_sets" => {}
             "key" => {
                 let mut error = OpError::refusal(
                     "field_rename_prohibited",
@@ -1181,6 +1260,9 @@ fn apply_field_set(
         .cloned();
     let prior_min = mapping_number(&field_map, "min");
     let prior_max = mapping_number(&field_map, "max");
+    let prior_always_sets = field_map
+        .get(YamlValue::String("always_sets".to_owned()))
+        .cloned();
 
     // Type-check set values; false/zero/empty stay explicit and are
     // accepted only when the shared validator accepts them at the end.
@@ -1208,6 +1290,9 @@ fn apply_field_set(
     }
     if let Some(value) = set.get("max") {
         require_json_number(value, "max", index, Some(field))?;
+    }
+    if let Some(value) = set.get("always_sets") {
+        validate_always_sets_json(value, index, field)?;
     }
     if let Some(value) = set.get("default")
         && value.is_null()
@@ -1323,6 +1408,13 @@ fn apply_field_set(
                 }
                 None => inverse_unset.push("max".to_owned()),
             },
+            "always_sets" => match prior_always_sets.clone() {
+                Some(prior) => {
+                    inverse_set
+                        .insert("always_sets".to_owned(), yaml_to_json(&prior));
+                }
+                None => inverse_unset.push("always_sets".to_owned()),
+            },
             _ => {}
         }
     }
@@ -1361,8 +1453,50 @@ fn apply_field_set_map(
         field_map.remove(YamlValue::String(key.clone()));
     }
     for (key, value) in set {
-        field_map.insert(YamlValue::String(key.clone()), json_to_yaml(value));
+        if key == "always_sets"
+            && (value.is_null() || value.as_array().is_some_and(Vec::is_empty))
+        {
+            field_map.remove(YamlValue::String(key.clone()));
+        } else {
+            field_map
+                .insert(YamlValue::String(key.clone()), json_to_yaml(value));
+        }
     }
+}
+
+fn validate_always_sets_json(
+    value: &JsonValue,
+    index: usize,
+    field: &str,
+) -> Result<(), OpError> {
+    if value.is_null() || value.as_array().is_some_and(Vec::is_empty) {
+        return Ok(());
+    }
+    let Some(values) = value.as_array() else {
+        return Err(OpError::invalid(
+            "envelope_wrong_type",
+            index,
+            "always_sets must be an array of field keys, an empty array, or null",
+        ));
+    };
+    let mut seen = HashSet::new();
+    for value in values {
+        let Some(key) = value.as_str() else {
+            return Err(OpError::invalid(
+                "envelope_wrong_type",
+                index,
+                "each always_sets entry must be a string",
+            ));
+        };
+        if key.trim().is_empty() || !seen.insert(key) {
+            return Err(OpError::invalid(
+                "album_rule_invalid",
+                index,
+                format!("always_sets on {field:?} must contain distinct non-empty field keys"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn apply_field_move(
@@ -1571,6 +1705,17 @@ fn apply_field_remove(
     let label_for_add =
         prior_label.clone().unwrap_or_else(|| title_case(field));
     let kind = field_kind_name(&field_map);
+    if let Some(source) = field_rule_reference(raw, field) {
+        let mut error = OpError::refusal(
+            "field_referenced_by_rule",
+            index,
+            format!("refused: field {field:?} is referenced by choice rules on {source:?}"),
+            "clear or retarget the choice rule first, then retry",
+        );
+        error.field = Some(field.to_owned());
+        error.key_path = Some(format!("record.fields.{field}"));
+        return Err(error);
+    }
     let list = mapping_bool(&field_map, "list").unwrap_or(false);
     let suggest_opt = mapping_bool(&field_map, "suggest");
     let suggest = suggest_opt.unwrap_or(false);
@@ -1581,29 +1726,36 @@ fn apply_field_remove(
         .cloned();
     let min = mapping_number(&field_map, "min");
     let max = mapping_number(&field_map, "max");
-    let original_choices: Vec<(String, String, Option<String>)> =
-        choice_order(&field_map)
-            .into_iter()
-            .filter_map(|value| {
-                choice_label_in_map(&field_map, &value).map(|label| {
-                    (
-                        value.clone(),
-                        label,
-                        choice_description_in_map(&field_map, &value),
-                    )
-                })
+    let original_choices: Vec<(
+        String,
+        String,
+        Option<String>,
+        Option<JsonValue>,
+    )> = choice_order(&field_map)
+        .into_iter()
+        .filter_map(|value| {
+            choice_label_in_map(&field_map, &value).map(|label| {
+                (
+                    value.clone(),
+                    label,
+                    choice_description_in_map(&field_map, &value),
+                    choice_rules_in_map(&field_map, &value),
+                )
             })
-            .collect();
+        })
+        .collect();
+    let always_sets = mapping_string_sequence(&field_map, "always_sets");
     let (choice_drafts, restore_values) = if kind == "choices" {
         let mut drafts = Vec::with_capacity(original_choices.len());
         let mut values = Vec::with_capacity(original_choices.len());
-        for (value, combined, description) in &original_choices {
+        for (value, combined, description, rules) in &original_choices {
             let (icon, rest) = split_icon(combined);
             drafts.push(ChoiceDraft {
                 label: rest.to_owned(),
                 emoji: icon.map(str::to_owned),
                 description: Some(description.clone()),
                 parent: choice_parent_in_map(&field_map, value),
+                rules: rules.clone(),
             });
             values.push(value.clone());
         }
@@ -1620,8 +1772,10 @@ fn apply_field_remove(
         list,
         suggest,
         description: Some(prior_description),
+        always_sets,
         position: Some(position),
         choices: choice_drafts,
+        always_sets: None,
         restore_key: Some(field.to_owned()),
         restore_values,
     }];
@@ -1683,6 +1837,7 @@ fn apply_choice_add(
     label: &str,
     emoji: Option<&str>,
     description: Option<Option<String>>,
+    rules: Option<&JsonValue>,
     parent: Option<&str>,
     position: Option<usize>,
     restore_value: Option<&str>,
@@ -1791,7 +1946,12 @@ fn apply_choice_add(
     insert_choice(
         &mut field_map,
         &derived,
-        &choice_yaml(&combined, parent, description.as_deref()),
+        &choice_yaml_with_rules(
+            &combined,
+            parent,
+            description.as_deref(),
+            rules,
+        ),
         insert_at,
     );
     insert_field_mapping(raw, field, field_map);
@@ -1834,7 +1994,8 @@ fn apply_choice_set(
             .insert("description".to_owned(), JsonValue::String(description));
     }
     let set = &normalized_set;
-    const ALLOWED: &[&str] = &["label", "emoji", "parent", "description"];
+    const ALLOWED: &[&str] =
+        &["label", "emoji", "parent", "description", "rules"];
     for key in set.keys() {
         if !ALLOWED.contains(&key.as_str()) {
             if key == "value" {
@@ -1861,7 +2022,7 @@ fn apply_choice_set(
         return Err(OpError::invalid(
             "envelope_missing_key",
             index,
-            "choice.set requires set with label, emoji, description, and/or parent",
+            "choice.set requires a nonempty set and/or unset",
         ));
     }
     let mut field_map = field_mapping(raw, field).ok_or_else(|| {
@@ -1908,6 +2069,7 @@ fn apply_choice_set(
         require_json_string(emoji_value, "emoji", index, Some(field))?;
     }
     let prior_parent = choice_parent_in_map(&field_map, value);
+    let prior_rules = choice_rules_in_map(&field_map, value);
     let prior_description = choice_description_in_map(&field_map, value);
     let next_parent = match set.get("parent") {
         None => prior_parent.clone(),
@@ -1971,6 +2133,9 @@ fn apply_choice_set(
         next_parent.as_deref(),
         description_update,
     );
+    if set.contains_key("rules") {
+        set_choice_rules(&mut field_map, value, set.get("rules"), false);
+    }
     insert_field_mapping(raw, field, field_map);
 
     // Inverse restores the prior combined label exactly.
@@ -2012,6 +2177,16 @@ fn apply_choice_set(
             }
         }
     }
+    if set.contains_key("rules") {
+        match prior_rules {
+            Some(prior) => {
+                inverse_set.insert("rules".to_owned(), prior);
+            }
+            None => {
+                inverse_set.insert("rules".to_owned(), JsonValue::Null);
+            }
+        }
+    }
     // When the forward op only changed one component, the inverse
     // still restores both so omitted components do not drift.
     let inverse = vec![Op::ChoiceSet {
@@ -2041,6 +2216,15 @@ fn apply_choice_set(
         } else {
             summary_parts.push("description set".to_owned());
         }
+    }
+    if set.contains_key("rules") {
+        summary_parts.push(
+            if set.get("rules").is_some_and(JsonValue::is_null) {
+                "rules cleared".to_owned()
+            } else {
+                "rules set".to_owned()
+            },
+        );
     }
     let summary = format!(
         "set choice {value:?} on {field:?}: {}",
@@ -2181,6 +2365,7 @@ fn apply_choice_remove(
         error
     })?;
     let description = choice_description_in_map(&field_map, value);
+    let prior_rules = choice_rules_in_map(&field_map, value);
     let children = choice_children_in_map(&field_map, value);
     if !children.is_empty() {
         let mut error = OpError::refusal(
@@ -2252,6 +2437,7 @@ fn apply_choice_remove(
         label: rest.to_owned(),
         emoji: icon.map(str::to_owned),
         description: Some(description),
+        rules: prior_rules,
         parent: prior_parent,
         position: Some(position),
         restore_value: Some(value.to_owned()),
@@ -2298,6 +2484,36 @@ fn validate_final(
                 crate::native::records::schema::RecordDiagnosticCode::InvalidNumberBound => {
                     "invalid_bounds"
                 }
+                crate::native::records::schema::RecordDiagnosticCode::RuleSourceInvalid => {
+                    "album_rule_source_invalid"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleInvalid => {
+                    "album_rule_invalid"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleTargetUnknown => {
+                    "album_rule_target_unknown"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleSelfTarget => {
+                    "album_rule_self_target"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleRedundant => {
+                    "album_rule_redundant"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleRequireAlreadyRequired => {
+                    "album_rule_require_already_required"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleWriterConflict => {
+                    "album_rule_writer_conflict"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleCycle => {
+                    "album_rule_cycle"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleValueInvalid => {
+                    "album_rule_value_invalid"
+                }
+                crate::native::records::schema::RecordDiagnosticCode::RuleIncomplete => {
+                    "album_rule_incomplete"
+                }
                 _ => "invalid_schema",
             };
             let mut error = OpError::invalid(
@@ -2315,6 +2531,79 @@ fn validate_final(
             "final schema is invalid",
         )),
     }
+}
+
+/// Count existing records that passed `records check` before this envelope
+/// but fail the shared field and choice-rule checks under the proposed schema.
+fn count_newly_invalid_records(
+    folder: &FolderIndex,
+    before: &RecordType,
+    after: &RecordType,
+    today: NaiveDate,
+) -> usize {
+    if !folder_complete(folder) {
+        return 0;
+    }
+    folder
+        .notes()
+        .iter()
+        .filter(|note| {
+            record_schema_valid(note, before, today)
+                && !record_schema_valid(note, after, today)
+        })
+        .count()
+}
+
+fn record_schema_valid(
+    note: &crate::native::records::IndexedRecord,
+    record_type: &RecordType,
+    today: NaiveDate,
+) -> bool {
+    use crate::native::records::schema::{
+        validate_field_input, FieldInputState, ValidatedFieldInput,
+    };
+    use crate::native::records::IndexedFieldValue;
+    use std::collections::BTreeMap;
+
+    let mut stored_values = BTreeMap::new();
+    let mut invalid_fields = HashSet::new();
+    for field in &record_type.fields {
+        let state = match note.field(&field.key) {
+            None => FieldInputState::Absent,
+            Some(IndexedFieldValue::Null) => FieldInputState::SuppliedEmpty,
+            Some(IndexedFieldValue::Scalar(value)) => {
+                FieldInputState::SuppliedLiteralValues(vec![value.clone()])
+            }
+            Some(IndexedFieldValue::List(values)) => {
+                FieldInputState::SuppliedLiteralValues(values.clone())
+            }
+            Some(IndexedFieldValue::Unsupported) => {
+                invalid_fields.insert(field.key.clone());
+                continue;
+            }
+        };
+        match validate_field_input(field, &state, today) {
+            Ok(ValidatedFieldInput::Absent) if field.required => {
+                return false;
+            }
+            Ok(ValidatedFieldInput::Empty) if field.required => return false,
+            Ok(ValidatedFieldInput::Value(value)) => {
+                stored_values.insert(field.key.clone(), value);
+            }
+            Ok(ValidatedFieldInput::Absent | ValidatedFieldInput::Empty) => {}
+            Err(_) => {
+                invalid_fields.insert(field.key.clone());
+            }
+        }
+    }
+    invalid_fields.is_empty()
+        && crate::native::records::rules::check_stored_rules(
+            record_type,
+            &stored_values,
+            &invalid_fields,
+            today,
+        )
+        .is_empty()
 }
 
 fn check_storage_conflicts(
@@ -2395,6 +2684,95 @@ pub(super) fn mapping_bool(map: &Mapping, key: &str) -> Option<bool> {
 fn mapping_number(map: &Mapping, key: &str) -> Option<f64> {
     map.get(YamlValue::String(key.to_owned()))
         .and_then(YamlValue::as_f64)
+}
+
+fn mapping_string_sequence(map: &Mapping, key: &str) -> Option<Vec<String>> {
+    map.get(YamlValue::String(key.to_owned()))
+        .and_then(YamlValue::as_sequence)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(YamlValue::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+}
+
+fn field_rule_reference(raw: &Mapping, target: &str) -> Option<String> {
+    for source in field_order(raw) {
+        let Some(map) = field_mapping(raw, &source) else {
+            continue;
+        };
+        if mapping_string_sequence(&map, "always_sets")
+            .is_some_and(|targets| targets.iter().any(|key| key == target))
+        {
+            return Some(source);
+        }
+        for choice in choice_order(&map) {
+            let Some(YamlValue::Mapping(entry)) =
+                choice_entry_in_map(&map, &choice)
+            else {
+                continue;
+            };
+            let Some(YamlValue::Mapping(rules)) =
+                entry.get(YamlValue::String("rules".to_owned()))
+            else {
+                continue;
+            };
+            let set_targets = rules
+                .get(YamlValue::String("set".to_owned()))
+                .and_then(YamlValue::as_mapping)
+                .is_some_and(|set| {
+                    set.contains_key(YamlValue::String(target.to_owned()))
+                });
+            let require_targets = rules
+                .get(YamlValue::String("require".to_owned()))
+                .and_then(YamlValue::as_sequence)
+                .is_some_and(|items| {
+                    items.iter().any(|item| item.as_str() == Some(target))
+                });
+            if set_targets || require_targets {
+                return Some(format!("{source}.{choice}"));
+            }
+        }
+    }
+    None
+}
+
+fn choice_rule_reference(
+    raw: &Mapping,
+    target_field: &str,
+    target_choice: &str,
+) -> Option<String> {
+    for source in field_order(raw) {
+        let Some(map) = field_mapping(raw, &source) else {
+            continue;
+        };
+        for choice in choice_order(&map) {
+            let Some(YamlValue::Mapping(entry)) =
+                choice_entry_in_map(&map, &choice)
+            else {
+                continue;
+            };
+            let Some(YamlValue::Mapping(rules)) =
+                entry.get(YamlValue::String("rules".to_owned()))
+            else {
+                continue;
+            };
+            if rules
+                .get(YamlValue::String("set".to_owned()))
+                .and_then(YamlValue::as_mapping)
+                .and_then(|set| {
+                    set.get(YamlValue::String(target_field.to_owned()))
+                })
+                .and_then(YamlValue::as_str)
+                == Some(target_choice)
+            {
+                return Some(format!("{source}.{choice}"));
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn field_order(raw: &Mapping) -> Vec<String> {
@@ -2535,6 +2913,14 @@ fn choice_description_in_map(
         .map(str::to_owned)
 }
 
+fn choice_rules_in_map(field_map: &Mapping, value: &str) -> Option<JsonValue> {
+    choice_entry_in_map(field_map, value)
+        .as_ref()
+        .and_then(YamlValue::as_mapping)
+        .and_then(|entry| entry.get(YamlValue::String("rules".to_owned())))
+        .map(yaml_to_json)
+}
+
 fn choice_entry_in_map(field_map: &Mapping, value: &str) -> Option<YamlValue> {
     field_map
         .get(YamlValue::String("values".to_owned()))
@@ -2570,7 +2956,16 @@ pub(super) fn choice_yaml(
     parent: Option<&str>,
     description: Option<&str>,
 ) -> YamlValue {
-    if parent.is_none() && description.is_none() {
+    choice_yaml_with_rules(label, parent, description, None)
+}
+
+fn choice_yaml_with_rules(
+    label: &str,
+    parent: Option<&str>,
+    description: Option<&str>,
+    rules: Option<&JsonValue>,
+) -> YamlValue {
+    if parent.is_none() && description.is_none() && rules.is_none() {
         return YamlValue::String(label.to_owned());
     }
     let mut entry = Mapping::new();
@@ -2589,6 +2984,10 @@ pub(super) fn choice_yaml(
             YamlValue::String("description".to_owned()),
             YamlValue::String(description.to_owned()),
         );
+    }
+    if let Some(rules) = rules {
+        entry
+            .insert(YamlValue::String("rules".to_owned()), json_to_yaml(rules));
     }
     YamlValue::Mapping(entry)
 }
@@ -2671,6 +3070,55 @@ fn set_choice_entry(
     }
     let next = if entry.len() == 1 {
         YamlValue::String(label.to_owned())
+    } else {
+        YamlValue::Mapping(entry)
+    };
+    values.insert(key, next);
+}
+
+fn set_choice_rules(
+    field_map: &mut Mapping,
+    value: &str,
+    rules: Option<&JsonValue>,
+    unset: bool,
+) {
+    let Some(YamlValue::Mapping(values)) =
+        field_map.get_mut(YamlValue::String("values".to_owned()))
+    else {
+        return;
+    };
+    let key = YamlValue::String(value.to_owned());
+    let Some(existing) = values.get(&key).cloned() else {
+        return;
+    };
+    let (mut entry, scalar_label) = match existing {
+        YamlValue::Mapping(entry) => (entry, None),
+        YamlValue::String(label) => {
+            let mut entry = Mapping::new();
+            entry.insert(
+                YamlValue::String("label".to_owned()),
+                YamlValue::String(label.clone()),
+            );
+            (entry, Some(label))
+        }
+        _ => return,
+    };
+    if unset || rules.is_some_and(JsonValue::is_null) {
+        entry.remove(YamlValue::String("rules".to_owned()));
+    } else if let Some(rules) = rules {
+        entry
+            .insert(YamlValue::String("rules".to_owned()), json_to_yaml(rules));
+    }
+    let next = if entry.len() == 1 {
+        scalar_label
+            .or_else(|| {
+                entry
+                    .get(YamlValue::String("label".to_owned()))
+                    .and_then(YamlValue::as_str)
+                    .map(str::to_owned)
+            })
+            .map(YamlValue::String)
+            .unwrap_or(YamlValue::Mapping(entry))
     } else {
         YamlValue::Mapping(entry)
     };
@@ -4080,6 +4528,105 @@ fields:
         }
     }
 
+    #[test]
+    fn rule_references_guard_field_and_choice_removal() {
+        let raw = record_raw(
+            r#"
+noun: restaurant
+label: Restaurant
+fields:
+  status:
+    values:
+      liked:
+        label: Liked
+        rules:
+          set: {category: ramen}
+  category:
+    values:
+      ramen: Ramen
+"#,
+        );
+        let (record_type, plural) = parse_type(&raw, "eat");
+        let temp = TempVault::new();
+        let mut catalog = RecordCatalog::new(&temp.path);
+        let folder = catalog.folder("eat");
+        let inputs = inputs_for(&raw, &record_type, plural.as_deref(), folder);
+
+        let field = apply_ops(
+            &[Op::FieldRemove {
+                field: "category".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect_err("rule target field cannot be removed");
+        assert_eq!(field.code, "field_referenced_by_rule");
+
+        let choice = apply_ops(
+            &[Op::ChoiceRemove {
+                field: "category".to_owned(),
+                value: "ramen".to_owned(),
+            }],
+            &inputs,
+        )
+        .expect_err("rule-assigned choice cannot be removed");
+        assert_eq!(choice.code, "choice_referenced_by_rule");
+    }
+
+    #[test]
+    fn rule_requirement_guards_and_dry_run_impact_use_records_check() {
+        let raw = record_raw(
+            r#"
+noun: restaurant
+label: Restaurant
+fields:
+  status:
+    values:
+      liked: Liked
+  category: {}
+"#,
+        );
+        let (record_type, plural) = parse_type(&raw, "eat");
+        let temp = TempVault::new();
+        temp.write(
+            "eat/existing.md",
+            "---\ntitle: Existing\ntype: [[record]]\nstatus: liked\n---\n",
+        );
+        let mut catalog = RecordCatalog::new(&temp.path);
+        let folder = catalog.folder("eat");
+        let inputs = inputs_for(&raw, &record_type, plural.as_deref(), folder);
+        let set_rules = Op::ChoiceSet {
+            field: "status".to_owned(),
+            value: "liked".to_owned(),
+            set: HashMap::from([(
+                "rules".to_owned(),
+                serde_json::json!({"require": ["category"]}),
+            )]),
+        };
+        let outcome = apply_ops(std::slice::from_ref(&set_rules), &inputs)
+            .expect("rule update plans");
+        assert_eq!(outcome.per_op[0].newly_invalid, 1);
+
+        let required = Op::FieldSet {
+            field: "category".to_owned(),
+            set: HashMap::from([(
+                "required".to_owned(),
+                JsonValue::Bool(true),
+            )]),
+            unset: Vec::new(),
+        };
+        let error = apply_ops(&[required.clone(), set_rules.clone()], &inputs)
+            .expect_err("active rule cannot require an already-required field");
+        assert_eq!(error.code, "album_rule_require_already_required");
+
+        let clear = Op::ChoiceSet {
+            field: "status".to_owned(),
+            value: "liked".to_owned(),
+            set: HashMap::from([("rules".to_owned(), JsonValue::Null)]),
+        };
+        apply_ops(&[required, clear], &inputs)
+            .expect("same envelope may clear the referencing rule");
+    }
+
     static EMPTY_REFS: IndexRefs = IndexRefs {
         index_by: None,
         index_group_by: None,
@@ -4138,6 +4685,7 @@ fields:
             description: Some(None),
             position: None,
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -4179,6 +4727,7 @@ fields:
             description: Some(Some("A regular repeat visit.".to_owned())),
             parent: None,
             position: None,
+            rules: None,
             restore_value: None,
         }];
         let outcome = apply_ops(&ops, &inputs).expect("choice.add applies");
@@ -4248,6 +4797,7 @@ fields:
                 description: Some(None),
                 position: None,
                 choices: Vec::new(),
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             },
@@ -4266,6 +4816,7 @@ fields:
                 description: Some(Some("A regular repeat visit.".to_owned())),
                 parent: None,
                 position: Some(0),
+                rules: None,
                 restore_value: None,
             },
             Op::ChoiceMove {
@@ -4294,6 +4845,7 @@ fields:
                 description: Some(None),
                 position: None,
                 choices: Vec::new(),
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             },
@@ -4323,6 +4875,7 @@ fields:
                 description: None,
                 parent: None,
                 position: None,
+                rules: None,
                 restore_value: None,
             }],
             &inputs,
@@ -4355,7 +4908,9 @@ fields:
                     emoji: None,
                     description: None,
                     parent: None,
+                    rules: None,
                 }],
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             }],
@@ -4378,6 +4933,7 @@ fields:
                 description: Some(None),
                 parent: None,
                 position: None,
+                rules: None,
                 restore_value: None,
             }],
             &inputs,
@@ -4407,6 +4963,7 @@ fields:
                     )),
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
@@ -4418,6 +4975,7 @@ fields:
                     description: Some(None),
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
@@ -4445,6 +5003,7 @@ fields:
                 description: None,
                 position: None,
                 choices: Vec::new(),
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             }],
@@ -4481,7 +5040,9 @@ fields:
                     emoji: None,
                     description: None,
                     parent: None,
+                    rules: None,
                 }],
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             }],
@@ -4513,6 +5074,7 @@ fields:
                 description: None,
                 position: None,
                 choices: Vec::new(),
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             }],
@@ -4543,6 +5105,7 @@ fields:
                     description: Some(Some(description.to_owned())),
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 }],
@@ -4571,6 +5134,7 @@ fields:
             description: None,
             position: None,
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -4586,6 +5150,7 @@ fields:
             description: None,
             position: None,
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -4601,6 +5166,7 @@ fields:
             description: None,
             position: None,
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -4615,6 +5181,7 @@ fields:
             description: Some(Some("A liked place.".to_owned())),
             parent: None,
             position: None,
+            rules: None,
             restore_value: None,
         }];
         let error = apply_ops(&ops, &inputs).expect_err("choice collision");
@@ -5102,6 +5669,7 @@ fields:
                 description: None,
                 parent: None,
                 position: None,
+                rules: None,
                 restore_value: None,
             },
         ] {
@@ -5119,6 +5687,7 @@ fields:
             description: Some(None),
             position: Some(0),
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -5134,6 +5703,7 @@ fields:
             description: Some(None),
             position: Some(len),
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -5147,6 +5717,7 @@ fields:
             description: Some(None),
             position: Some(len + 1),
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -5228,6 +5799,7 @@ fields:
             description: Some(None),
             position: Some(0),
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -5305,6 +5877,7 @@ fields:
                 description: Some(Some("A regular repeat visit.".to_owned())),
                 parent: None,
                 position: Some(0),
+                rules: None,
                 restore_value: None,
             },
             Op::ChoiceMove {
@@ -5427,6 +6000,7 @@ fields:
                 description: Some(Some("A new label.".to_owned())),
                 parent: None,
                 position: Some(0),
+                rules: None,
                 restore_value: None,
             },
         ];
@@ -5825,6 +6399,7 @@ fields:
                 description: Some(Some("Start here.".to_owned())),
                 parent: None,
                 position: Some(0),
+                rules: None,
                 restore_value: None,
             }],
             &inputs,
@@ -6058,6 +6633,7 @@ fields:
                     description: Some(Some("Start here.".to_owned())),
                     parent: None,
                     position: None,
+                    rules: None,
                     restore_value: None,
                 },
                 Op::FieldAdd {
@@ -6076,7 +6652,9 @@ fields:
                             "Used for a family visit.".to_owned(),
                         )),
                         parent: None,
+                        rules: None,
                     }],
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
@@ -6243,6 +6821,7 @@ fields:
                 description: Some(Some("first\nsecond".to_owned())),
                 parent: None,
                 position: None,
+                rules: None,
                 restore_value: None,
             }],
             &inputs,
@@ -6390,6 +6969,7 @@ fields:
                 description: Some(Some("A very deep choice.".to_owned())),
                 parent: Some(format!("n{MAX_OUTLINE_DEPTH}")),
                 position: None,
+                rules: None,
                 restore_value: None,
             }],
             &inputs,
@@ -6970,6 +7550,7 @@ fields:
                 description: Some(Some("A new subtrack.".to_owned())),
                 parent: Some("what".to_owned()),
                 position: None,
+                rules: None,
                 restore_value: None,
             },
             &[
@@ -6993,6 +7574,7 @@ fields:
                 description: Some(Some("Later sections.".to_owned())),
                 parent: None,
                 position: None,
+                rules: None,
                 restore_value: None,
             },
             &["eat/tracks/section/how.md", "eat/tracks/section/intro.md"],

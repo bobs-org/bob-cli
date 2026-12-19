@@ -2266,6 +2266,7 @@ mod tests {
             )),
             position: None,
             choices: Vec::new(),
+            always_sets: None,
             restore_key: None,
             restore_values: None,
         }];
@@ -2292,6 +2293,7 @@ mod tests {
                 description: Some(None),
                 position: None,
                 choices: Vec::new(),
+                always_sets: None,
                 restore_key: None,
                 restore_values: None,
             },
@@ -2643,6 +2645,7 @@ mod tests {
                 description: Some(Some("Start here.".to_owned())),
                 parent: None,
                 position: Some(0),
+                rules: None,
                 restore_value: None,
             }],
         );
@@ -2801,6 +2804,7 @@ mod tests {
                 description: Some(Some("Reusable code sections.".to_owned())),
                 parent: Some("what".to_owned()),
                 position: None,
+                rules: None,
                 restore_value: None,
             }],
         );

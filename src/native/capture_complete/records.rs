@@ -14,8 +14,9 @@ use super::model::{
     CandidateContinuation, Candidates, CaptureCompleteDiagnostic,
     CaptureCompleteResult, CompleteError, RecordCompletionMeta,
     RecordEditAction, RecordFieldCandidate, RecordRefCandidate, RecordRefGroup,
-    RecordTagCandidate, RecordTargetCandidate, RecordTargetField,
-    RecordValueCandidate, Replacement, SectionCandidate, SectionMenuRow,
+    RecordRuleEffect, RecordTagCandidate, RecordTargetCandidate,
+    RecordTargetField, RecordValueCandidate, Replacement, SectionCandidate,
+    SectionMenuRow,
 };
 use crate::native::capture_language::{
     self, candidate_collection_routes, candidate_dirs, CompletionContext,
@@ -1204,7 +1205,7 @@ impl<'a> Session<'a> {
     ) -> Result<CaptureCompleteResult, CompleteError> {
         let entry = self.plan_entry(intent);
         let folder = self.catalog.folder(&intent.dir).clone();
-        let rows = self.value_rows(item, &probe, &entry, &folder)?;
+        let rows = self.value_rows(item, intent, &probe, &entry, &folder)?;
         let query = probe.query.clone();
         let field_key = probe.field.key.clone();
         Ok(self.finish(
@@ -1222,15 +1223,20 @@ impl<'a> Session<'a> {
     fn value_rows(
         &self,
         item: &EditorItemParse,
+        intent: &RecordNoteIntent,
         probe: &ValueProbe,
         entry: &RecordParseEntry,
         folder: &FolderIndex,
     ) -> Result<Vec<RecordValueCandidate>, CompleteError> {
         let field = &probe.field;
         let mut suggestions = match &field.kind {
-            FieldKind::Choices(choices) => {
-                choice_suggestions(field, choices, &probe.query)
-            }
+            FieldKind::Choices(choices) => choice_suggestions(
+                field,
+                choices,
+                &probe.query,
+                &entry.record_type,
+                self.today,
+            ),
             FieldKind::Date => ["today", "yesterday"]
                 .into_iter()
                 .filter(|value| query_matches(&probe.query, value))
@@ -1241,6 +1247,7 @@ impl<'a> Session<'a> {
                     detail: None,
                     description: None,
                     depth: None,
+                    rule_effects: Vec::new(),
                 })
                 .collect(),
             FieldKind::Text if field.suggest => folder
@@ -1261,6 +1268,7 @@ impl<'a> Session<'a> {
                     detail: None,
                     description: None,
                     depth: None,
+                    rule_effects: Vec::new(),
                 })
                 .collect(),
             FieldKind::Link => link_suggestions(
@@ -1286,6 +1294,7 @@ impl<'a> Session<'a> {
                 detail: None,
                 description: None,
                 depth: None,
+                rule_effects: Vec::new(),
             });
         }
         let remaining_after = remaining_missing(entry, &field.key);
@@ -1300,11 +1309,17 @@ impl<'a> Session<'a> {
             );
             let cursor_after = probe.replace.start
                 + insert.trim_end_matches(['\n', '\r']).len();
-            let continuation = value_continuation(
-                cursor_after,
-                remaining_after,
+            let remaining = hypothetical_remaining_missing(
+                entry,
+                intent,
+                field,
                 &suggestion.insert,
+                &suggestion.rule_effects,
+                self.today,
+                remaining_after,
             );
+            let continuation =
+                value_continuation(cursor_after, remaining, &suggestion.insert);
             rows.push(RecordValueCandidate {
                 replacement: insert,
                 value: suggestion.insert,
@@ -1314,6 +1329,7 @@ impl<'a> Session<'a> {
                 detail: suggestion.detail,
                 description: suggestion.description,
                 depth: suggestion.depth,
+                rule_effects: suggestion.rule_effects,
                 cursor_after,
                 continuation,
             });
@@ -1422,6 +1438,7 @@ struct SuggestedValue {
     detail: Option<String>,
     description: Option<String>,
     depth: Option<usize>,
+    rule_effects: Vec<RecordRuleEffect>,
 }
 
 /// Choices value suggestions in outline pre-order with breadcrumb detail.
@@ -1436,6 +1453,8 @@ fn choice_suggestions(
     field: &RecordField,
     choices: &[RecordChoice],
     query: &str,
+    record_type: &RecordType,
+    today: chrono::NaiveDate,
 ) -> Vec<SuggestedValue> {
     let plain = || {
         choices
@@ -1454,6 +1473,7 @@ fn choice_suggestions(
                 )
                 .map(str::to_owned),
                 depth: None,
+                rule_effects: choice_rule_effects(record_type, choice, today),
             })
             .collect()
     };
@@ -1493,9 +1513,102 @@ fn choice_suggestions(
                             .map(str::to_owned)
                     }),
                 depth: (node.depth > 0).then_some(node.depth),
+                rule_effects: choices
+                    .iter()
+                    .find(|choice| choice.value == node.key)
+                    .map(|choice| {
+                        choice_rule_effects(record_type, choice, today)
+                    })
+                    .unwrap_or_default(),
             }
         })
         .collect()
+}
+
+fn choice_rule_effects(
+    record_type: &RecordType,
+    choice: &RecordChoice,
+    today: chrono::NaiveDate,
+) -> Vec<RecordRuleEffect> {
+    let mut effects = Vec::new();
+    for (key, value) in &choice.rules.set {
+        let Some(field) = record_type.field(key) else {
+            continue;
+        };
+        effects.push(RecordRuleEffect {
+            effect: "set",
+            field: key.clone(),
+            field_label: field.label.clone(),
+            value: Some(super::super::capture_record::record_value_json(value)),
+            display: Some(records::display_value(field, value, today)),
+        });
+    }
+    for key in &choice.rules.require {
+        let Some(field) = record_type.field(key) else {
+            continue;
+        };
+        effects.push(RecordRuleEffect {
+            effect: "require",
+            field: key.clone(),
+            field_label: field.label.clone(),
+            value: None,
+            display: None,
+        });
+    }
+    effects
+}
+
+/// Candidate-specific continuation uses the same pure rule evaluator as
+/// record planning. Updates start from their persisted values and include the
+/// draft edits; selecting a different source choice models the rule cascade.
+fn hypothetical_remaining_missing(
+    entry: &RecordParseEntry,
+    intent: &RecordNoteIntent,
+    field: &RecordField,
+    candidate: &str,
+    _effects: &[RecordRuleEffect],
+    today: chrono::NaiveDate,
+    fallback: bool,
+) -> bool {
+    if !matches!(field.kind, FieldKind::Choices(_)) || field.list {
+        return fallback;
+    }
+    if entry.action == super::super::capture_record::RecordParseAction::Create {
+        let inputs =
+            super::super::capture_record::field_inputs_from_intent(intent);
+        return !records::rules::evaluate_hypothetical_choice(
+            &entry.record_type,
+            &inputs,
+            Some((&field.key, candidate)),
+            today,
+        )
+        .missing
+        .is_empty();
+    }
+
+    let currents = entry
+        .update_properties
+        .iter()
+        .map(|property| (property.key.clone(), property.current.clone()))
+        .collect();
+    let inputs = super::super::capture_record::field_inputs_from_intent(intent);
+    let evaluation = records::rules::evaluate_hypothetical_update_choice(
+        &entry.record_type,
+        &currents,
+        &inputs,
+        (&field.key, candidate),
+        today,
+    );
+    if !evaluation.invalid.is_empty() {
+        return false;
+    }
+    let cascaded: HashSet<&str> =
+        evaluation.cascaded.keys().map(String::as_str).collect();
+    entry
+        .missing
+        .iter()
+        .any(|key| key != &field.key && !cascaded.contains(key.as_str()))
+        || !evaluation.missing_targets.is_empty()
 }
 
 struct TargetProbe {
@@ -2223,6 +2336,7 @@ fn link_suggestions(
             detail: None,
             description: None,
             depth: None,
+            rule_effects: Vec::new(),
         });
     }
     let index = crate::native::capture_links::NoteIndex::read(bob_dir)
@@ -2243,6 +2357,7 @@ fn link_suggestions(
             detail: None,
             description: None,
             depth: None,
+            rule_effects: Vec::new(),
         });
     }
     Ok(rows)

@@ -880,6 +880,7 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
             list,
             suggest,
             description,
+            always_sets,
             position,
             choices,
             restore_key,
@@ -900,6 +901,9 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
                     description.as_ref().map_or(Value::Null, |description| {
                         Value::String(description.clone())
                     });
+            }
+            if let Some(always_sets) = always_sets {
+                payload["always_sets"] = json!(always_sets);
             }
             if let Some(position) = position {
                 payload["position"] = Value::from(*position as u64);
@@ -922,6 +926,9 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
                             }
                             if let Some(parent) = &choice.parent {
                                 entry["parent"] = Value::String(parent.clone());
+                            }
+                            if let Some(rules) = &choice.rules {
+                                entry["rules"] = rules.clone();
                             }
                             entry
                         })
@@ -971,6 +978,7 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
             label,
             emoji,
             description,
+            rules,
             parent,
             position,
             restore_value,
@@ -985,6 +993,9 @@ pub(crate) fn op_to_json(op: &Op) -> Value {
                     description.as_ref().map_or(Value::Null, |description| {
                         Value::String(description.clone())
                     });
+            }
+            if let Some(rules) = rules {
+                payload["rules"] = rules.clone();
             }
             if let Some(parent) = parent {
                 payload["parent"] = Value::String(parent.clone());

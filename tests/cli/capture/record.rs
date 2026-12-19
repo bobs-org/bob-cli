@@ -2597,6 +2597,44 @@ fn album_capture_fixture() -> (TempDir, std::path::PathBuf, std::path::PathBuf)
     (temp, vault, config)
 }
 
+#[test]
+fn album_capture_reports_conditional_rule_metadata_and_requires_target() {
+    let (_temp, vault, config) = album_capture_fixture();
+    let album = ALBUM_NOTE
+        .replace(
+            "        liked: \"Liked\"\n",
+            "        liked:\n          label: Liked\n          rules:\n            require: [category]\n",
+        )
+        .replace("    category:\n      required: true\n", "    category:\n");
+    write_file(&vault.join("eat.md"), &album);
+    let draft = "Ramen Nagi @eat/\n- status:: liked";
+
+    let parsed = capture_parse(&vault, &config, draft);
+    assert_success(&parsed);
+    let payload = json_output(&parsed);
+    assert_eq!(
+        payload["record"]["missing"],
+        serde_json::json!(["category"])
+    );
+    let category = payload["record"]["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["key"] == "category")
+        .unwrap();
+    assert_eq!(category["required"], true);
+    assert_eq!(category["source"], "rule");
+    assert_eq!(category["rule_by"]["field"], "status");
+    assert_eq!(category["rule_by"]["choice"], "liked");
+
+    let dry = capture(&vault, &config, &["--dry-run", "-f", "json", draft])
+        .output()
+        .expect("dry-run incomplete capture");
+    assert_eq!(dry.status.code(), Some(2), "{}", format_output(&dry));
+    assert_eq!(json_output(&dry)["error"]["code"], "record_missing_field");
+    assert!(!vault.join("eat/ramen_nagi.md").exists());
+}
+
 fn album_files(json: &Value) -> &Vec<Value> {
     json["album_files"].as_array().expect("album_files")
 }

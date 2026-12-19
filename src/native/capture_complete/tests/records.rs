@@ -535,6 +535,66 @@ fn next_missing_walks_status_then_category_then_location() {
 }
 
 #[test]
+fn choice_rules_prioritize_controllers_and_preview_conditional_requirements() {
+    let vault = RecordVault::new("bob-cli-complete-record-choice-rules");
+    write_file(
+        &vault.path().join("eat.md"),
+        r#"---
+parent: "[[body]]"
+type: [[album]]
+summary: Restaurants and cafes.
+record:
+  noun: restaurant
+  label: Restaurant
+  fields:
+    category:
+      required: true
+    status:
+      required: true
+      always_sets: [category]
+      values:
+        to_try:
+          label: To try
+          rules:
+            set: {category: Planned}
+        liked:
+          label: Liked
+          rules:
+            set: {category: Ramen}
+            require: [location]
+    location: {}
+---
+
+# Eat
+"#,
+    );
+
+    // Category is declared before its controller. Completion still asks for
+    // status first, so the choice can fill category before the user types it.
+    let draft = "Dinner @eat/";
+    let first = vault.next_missing(draft, draft.len());
+    let status = find_value(value_rows(&first), "liked");
+    assert_eq!(
+        first.record.as_ref().unwrap().field,
+        Some("status".to_owned())
+    );
+    assert!(status
+        .continuation
+        .as_ref()
+        .is_some_and(|continuation| continuation.next_missing_field));
+    assert_eq!(status.rule_effects.len(), 2);
+    assert_eq!(status.rule_effects[0].effect, "set");
+    assert_eq!(status.rule_effects[0].field, "category");
+    assert_eq!(status.rule_effects[0].display.as_deref(), Some("Ramen"));
+    assert_eq!(status.rule_effects[1].effect, "require");
+    assert_eq!(status.rule_effects[1].field, "location");
+
+    let to_try = find_value(value_rows(&first), "to_try");
+    assert!(to_try.continuation.is_none());
+    assert_eq!(to_try.rule_effects[0].field, "category");
+}
+
+#[test]
 fn westfield_and_wikilink_alias_collapse_to_the_majority_spelling() {
     let vault = RecordVault::new("bob-cli-complete-record-westfield");
     vault.write_note("a", "Pizza", "Westfield");

@@ -122,6 +122,7 @@ fn add_described(
         description: Some(description.map(str::to_owned)),
         parent: parent.map(str::to_owned),
         position: Some(position),
+        rules: None,
         restore_value: None,
     }
 }

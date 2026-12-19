@@ -1034,11 +1034,21 @@ struct ParseRecordField {
     #[serde(skip_serializing_if = "Option::is_none")]
     before_display: Option<String>,
     source: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule_by: Option<ParseRecordRuleBy>,
     range: Option<SourceRange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     value_ranges: Vec<SourceRange>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     choices: Vec<ParseRecordChoice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct ParseRecordRuleBy {
+    field: String,
+    field_label: String,
+    choice: String,
+    choice_label: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -3712,6 +3722,12 @@ fn parse_record_field(
             RecordPropertySource::Default => "default",
             RecordPropertySource::Rule => "rule",
         }),
+        rule_by: field.rule_by.as_ref().map(|origin| ParseRecordRuleBy {
+            field: origin.field.clone(),
+            field_label: origin.field_label.clone(),
+            choice: origin.choice.clone(),
+            choice_label: origin.choice_label.clone(),
+        }),
         range: (ranges.len() == 1).then(|| ranges[0]),
         value_ranges: if ranges.len() > 1 { ranges } else { Vec::new() },
         choices,
@@ -3767,7 +3783,17 @@ fn parse_update_record_field(
             .as_ref()
             .map(super::capture_record::record_value_json),
         before_display: field.current_display.clone(),
-        source: field.source.map(|_| "typed"),
+        source: field.source.map(|source| match source {
+            super::records::RecordPropertySource::Typed => "typed",
+            super::records::RecordPropertySource::Default => "default",
+            super::records::RecordPropertySource::Rule => "rule",
+        }),
+        rule_by: field.rule_by.as_ref().map(|origin| ParseRecordRuleBy {
+            field: origin.field.clone(),
+            field_label: origin.field_label.clone(),
+            choice: origin.choice.clone(),
+            choice_label: origin.choice_label.clone(),
+        }),
         range: (ranges.len() == 1).then(|| ranges[0]),
         value_ranges: if ranges.len() > 1 { ranges } else { Vec::new() },
         choices,

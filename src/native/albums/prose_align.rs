@@ -1243,6 +1243,7 @@ impl AlignPlan {
                 label: shape.headings[heading].label.clone(),
                 emoji: None,
                 description: Some(description),
+                rules: None,
                 parent: parent.clone(),
                 position: Some(at),
                 restore_value: None,

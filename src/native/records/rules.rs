@@ -373,7 +373,11 @@ pub(crate) fn evaluate_create_rules(
 
     let mut required_fields = BTreeSet::new();
     let mut missing = Vec::new();
-    for field in fields {
+    // Completion should ask for a controller before a field whose value it
+    // can fill or require. This keeps the next missing-field prompt useful
+    // even when the controller appears later in the schema.
+    for index in ordered_rule_field_indices(fields) {
+        let field = &fields[index];
         let req_origin = active_requires.get(&field.key);
         if field.required || req_origin.is_some() {
             required_fields.insert(field.key.clone());
@@ -461,6 +465,62 @@ pub(crate) fn evaluate_hypothetical_choice(
     }
 
     evaluate_create_rules(record_type, &map, today)
+}
+
+/// Evaluate a hypothetical choice candidate against an existing record and
+/// its in-progress update fields. A changed source uses update cascade rules,
+/// while an unchanged source preserves the existing target value.
+pub(crate) fn evaluate_hypothetical_update_choice(
+    record_type: &RecordType,
+    currents: &BTreeMap<String, Option<RecordValue>>,
+    base_inputs: &[RecordFieldInput],
+    override_field: (&str, &str),
+    today: NaiveDate,
+) -> UpdateRuleEval {
+    let (field_key, choice_value) = override_field;
+    let mut combined = base_inputs.to_vec();
+    combined.retain(|input| input.key != field_key);
+    combined.push(RecordFieldInput {
+        key: field_key.to_owned(),
+        state: FieldInputState::SuppliedLiteralValues(vec![
+            choice_value.to_owned()
+        ]),
+        source_range: None,
+    });
+
+    let mut inputs = HashMap::new();
+    for field in &record_type.fields {
+        let value = match super::plan::combine_field_inputs(
+            field,
+            &combined,
+            &record_type.id,
+        ) {
+            Ok(state) => {
+                match super::schema::validate_field_input(field, &state, today)
+                {
+                    Ok(super::schema::ValidatedFieldInput::Value(value)) => {
+                        match resolve_value_dates_or_none(&value, today) {
+                            Some(value) => RuleFieldInput::Valid {
+                                value,
+                                ranges: None,
+                            },
+                            None => RuleFieldInput::Invalid,
+                        }
+                    }
+                    Ok(super::schema::ValidatedFieldInput::Empty) => {
+                        RuleFieldInput::SuppliedEmpty { ranges: None }
+                    }
+                    Ok(super::schema::ValidatedFieldInput::Absent) => {
+                        RuleFieldInput::Absent
+                    }
+                    Err(_) => RuleFieldInput::Invalid,
+                }
+            }
+            Err(_) => RuleFieldInput::Invalid,
+        };
+        inputs.insert(field.key.clone(), value);
+    }
+    evaluate_update_rules(record_type, currents, &inputs, today)
 }
 
 /// Evaluate update-time choice rules given validated disk `currents` and caller

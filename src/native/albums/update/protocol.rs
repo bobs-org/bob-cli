@@ -169,6 +169,7 @@ pub(crate) enum Op {
         description: Option<Option<String>>,
         position: Option<usize>,
         choices: Vec<ChoiceDraft>,
+        always_sets: Option<Vec<String>>,
         restore_key: Option<String>,
         restore_values: Option<Vec<String>>,
     },
@@ -192,6 +193,7 @@ pub(crate) enum Op {
         /// explicit undescribed choice, which undo needs after additions
         /// become description-aware.
         description: Option<Option<String>>,
+        rules: Option<JsonValue>,
         parent: Option<String>,
         position: Option<usize>,
         restore_value: Option<String>,
@@ -239,6 +241,8 @@ pub(crate) struct ChoiceDraft {
     pub(crate) description: Option<Option<String>>,
     /// Optional outline parent; inverse restorations preserve it.
     pub(crate) parent: Option<String>,
+    /// Rule metadata attached to the newly added choice, if any.
+    pub(crate) rules: Option<JsonValue>,
 }
 
 /// Parse and strictly validate the JSON envelope.
@@ -781,9 +785,26 @@ fn parse_album_set(
     index: usize,
 ) -> Result<Op, ProtocolError> {
     reject_unknown_op_keys(mapping, &["op", "set", "unset"], index)?;
-    let set = parse_set_map(mapping, "set", index)?;
+    let mut set = parse_set_map(mapping, "set", index)?;
     let unset = parse_unset_vec(mapping, "unset", index)?;
-    if set.is_empty() && unset.is_empty() {
+    if unset.iter().any(|key| key != "rules") {
+        return Err(ProtocolError::op(
+            "envelope_unknown_key",
+            index,
+            "choice.set only supports unset: [\"rules\"]",
+        ));
+    }
+    if unset.iter().any(|key| set.contains_key(key)) {
+        return Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "choice.set cannot set and unset the same key",
+        ));
+    }
+    if unset.iter().any(|key| key == "rules") {
+        set.insert("rules".to_owned(), JsonValue::Null);
+    }
+    if set.is_empty() {
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
@@ -900,6 +921,7 @@ fn parse_field_add(
             "list",
             "suggest",
             "description",
+            "always_sets",
             "position",
             "choices",
             "restore_key",
@@ -922,6 +944,12 @@ fn parse_field_add(
     let list = optional_bool(mapping, "list", index, false)?;
     let suggest = optional_bool(mapping, "suggest", index, false)?;
     let description = optional_description(mapping.get("description"), index)?;
+    let always_sets = optional_string_array(
+        mapping.get("always_sets"),
+        "always_sets",
+        index,
+    )?
+    .filter(|values| !values.is_empty());
     let position = optional_position(mapping, "position", index)?;
     let restore_key = optional_string(mapping, "restore_key", index)?;
     let restore_values = match mapping.get("restore_values") {
@@ -968,7 +996,7 @@ fn parse_field_add(
                     )
                 })?;
                 for key in entry_map.keys() {
-                    if !["label", "emoji", "parent", "description"]
+                    if !["label", "emoji", "parent", "description", "rules"]
                         .contains(&key.as_str())
                     {
                         return Err(ProtocolError::op(
@@ -1011,11 +1039,14 @@ fn parse_field_add(
                     optional_parent_value(entry_map.get("parent"), index)?;
                 let description =
                     optional_description(entry_map.get("description"), index)?;
+                let rules =
+                    optional_choice_rules(entry_map.get("rules"), index)?;
                 drafts.push(ChoiceDraft {
                     label: label_text.to_owned(),
                     emoji,
                     description,
                     parent,
+                    rules,
                 });
             }
             drafts
@@ -1064,6 +1095,7 @@ fn parse_field_add(
         list,
         suggest,
         description,
+        always_sets,
         position,
         choices,
         restore_key,
@@ -1123,6 +1155,7 @@ fn parse_choice_add(
             "parent",
             "position",
             "restore_value",
+            "rules",
         ],
         index,
     )?;
@@ -1133,11 +1166,13 @@ fn parse_choice_add(
     let parent = optional_parent_value(mapping.get("parent"), index)?;
     let position = optional_position(mapping, "position", index)?;
     let restore_value = optional_string(mapping, "restore_value", index)?;
+    let rules = optional_choice_rules(mapping.get("rules"), index)?;
     Ok(Op::ChoiceAdd {
         field,
         label,
         emoji,
         description,
+        rules,
         parent,
         position,
         restore_value,
@@ -1148,11 +1183,21 @@ fn parse_choice_set(
     mapping: &serde_json::Map<String, JsonValue>,
     index: usize,
 ) -> Result<Op, ProtocolError> {
-    reject_unknown_op_keys(mapping, &["op", "field", "value", "set"], index)?;
+    reject_unknown_op_keys(
+        mapping,
+        &["op", "field", "value", "set", "unset"],
+        index,
+    )?;
     let field = required_string(mapping, "field", index)?;
     let value = required_string(mapping, "value", index)?;
     let set = parse_set_map(mapping, "set", index)?;
-    if set.is_empty() {
+    if let Some(rules) = set.get("rules")
+        && !rules.is_null()
+    {
+        validate_choice_rules(rules, index)?;
+    }
+    let unset = parse_unset_vec(mapping, "unset", index)?;
+    if set.is_empty() && unset.is_empty() {
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
@@ -1160,6 +1205,99 @@ fn parse_choice_set(
         ));
     }
     Ok(Op::ChoiceSet { field, value, set })
+}
+
+fn optional_choice_rules(
+    value: Option<&JsonValue>,
+    index: usize,
+) -> Result<Option<JsonValue>, ProtocolError> {
+    match value {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(value) => {
+            validate_choice_rules(value, index)?;
+            Ok(Some(value.clone()))
+        }
+    }
+}
+
+fn validate_choice_rules(
+    value: &JsonValue,
+    index: usize,
+) -> Result<(), ProtocolError> {
+    let object = value.as_object().ok_or_else(|| {
+        ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "rules must be an object or null",
+        )
+    })?;
+    for key in object.keys() {
+        if key != "set" && key != "require" {
+            return Err(ProtocolError::op(
+                "envelope_unknown_key",
+                index,
+                format!("unknown choice rule key {key:?}"),
+            ));
+        }
+    }
+    if let Some(set) = object.get("set")
+        && !set.is_object()
+    {
+        return Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "rules.set must be an object",
+        ));
+    }
+    if let Some(require) = object.get("require") {
+        let array = require.as_array().ok_or_else(|| {
+            ProtocolError::op(
+                "envelope_wrong_type",
+                index,
+                "rules.require must be an array of field keys",
+            )
+        })?;
+        if array.iter().any(|value| !value.is_string()) {
+            return Err(ProtocolError::op(
+                "envelope_wrong_type",
+                index,
+                "each rules.require entry must be a string",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn optional_string_array(
+    value: Option<&JsonValue>,
+    key: &str,
+    index: usize,
+) -> Result<Option<Vec<String>>, ProtocolError> {
+    match value {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(value) => {
+            let array = value.as_array().ok_or_else(|| {
+                ProtocolError::op(
+                    "envelope_wrong_type",
+                    index,
+                    format!("{key} must be an array of strings or null"),
+                )
+            })?;
+            array
+                .iter()
+                .map(|item| {
+                    item.as_str().map(str::to_owned).ok_or_else(|| {
+                        ProtocolError::op(
+                            "envelope_wrong_type",
+                            index,
+                            format!("each {key} entry must be a string"),
+                        )
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()
+                .map(Some)
+        }
+    }
 }
 
 /// Keep absent and explicit `null` distinct. The update operation layer
@@ -1620,6 +1758,50 @@ mod tests {
     }
 
     #[test]
+    fn choice_rule_and_always_sets_fields_parse_add_set_and_unset() {
+        let envelope = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[
+              {"op":"field.add","label":"Status","kind":"choices","description":null,"always_sets":["category"],"choices":[{"label":"Liked","description":null,"rules":{"set":{"category":"Ramen"},"require":["location"]}}]},
+              {"op":"choice.set","field":"status","value":"liked","unset":["rules"]}
+            ]}"#,
+        )
+        .expect("rule metadata parses");
+        let Op::FieldAdd {
+            always_sets,
+            choices,
+            ..
+        } = &envelope.ops[0]
+        else {
+            panic!("field.add expected")
+        };
+        assert_eq!(
+            always_sets.as_deref(),
+            Some(["category".to_owned()].as_slice())
+        );
+        assert_eq!(
+            choices[0].rules.as_ref().unwrap()["set"]["category"],
+            "Ramen"
+        );
+        assert_eq!(
+            choices[0].rules.as_ref().unwrap()["require"][0],
+            "location"
+        );
+        let Op::ChoiceSet { set, .. } = &envelope.ops[1] else {
+            panic!("choice.set expected")
+        };
+        assert!(
+            set["rules"].is_null(),
+            "unset is normalized to clearing null"
+        );
+
+        let bad = parse_envelope(
+            r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"choice.add","field":"status","label":"Liked","description":null,"rules":{"set":[]}}]}"#,
+        )
+        .expect_err("rules.set must be an object");
+        assert_eq!(bad.code, "envelope_wrong_type");
+    }
+
+    #[test]
     fn field_add_distinguishes_omitted_from_explicit_null_description() {
         let parsed = parse_envelope(
             r#"{"schema_version":1,"expect":"sha256:x","ops":[{"op":"field.add","label":"Visit date","description":"The most recent day we ate here."},{"op":"field.add","label":"Rating","description":null},{"op":"field.add","label":"Notes"}]}"#,
@@ -1638,6 +1820,7 @@ mod tests {
                     )),
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
@@ -1649,6 +1832,7 @@ mod tests {
                     description: Some(None),
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
@@ -1660,6 +1844,7 @@ mod tests {
                     description: None,
                     position: None,
                     choices: Vec::new(),
+                    always_sets: None,
                     restore_key: None,
                     restore_values: None,
                 },
