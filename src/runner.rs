@@ -585,6 +585,14 @@ const BANK_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "flag",
+        about: "Flag bank rows for follow-up",
+        leaf: Leaf {
+            native_command: NativeCommand::BankFlag,
+            script_command: None,
+        },
+    },
+    Member {
         name: "import",
         about: "Import posted bank transactions",
         leaf: Leaf {

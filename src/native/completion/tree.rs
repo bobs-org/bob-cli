@@ -90,6 +90,7 @@ impl NativeCommand {
             NativeCommand::BankEnsure => {
                 crate::native::bank::build_cli_ensure()
             }
+            NativeCommand::BankFlag => crate::native::bank::build_cli_flag(),
             NativeCommand::BankImport => {
                 crate::native::bank::build_cli_import()
             }

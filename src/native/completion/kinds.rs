@@ -1016,6 +1016,36 @@ const TABLE: &[Entry] = &[
         arg: "ids",
         kind: Kind::FreeText,
     },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "ids",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "append",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "input",
+        kind: Kind::Files(None),
+    },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "route",
+        kind: Kind::VaultNote,
+    },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "title",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["bank", "flag"],
+        arg: "note",
+        kind: Kind::FreeText,
+    },
     // `bob bank list|report -m` takes a month: YYYY-MM.
     Entry {
         path: &[],

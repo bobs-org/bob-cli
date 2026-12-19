@@ -4,6 +4,7 @@ use std::{
     collections::{BTreeSet, HashMap},
     ffi::OsString,
     fs,
+    io::Read,
     path::PathBuf,
 };
 
@@ -13,7 +14,7 @@ use clap::{
 };
 
 use super::{
-    ack, charts, check, config_report, config_update, dates, ensure,
+    ack, charts, check, config_report, config_update, dates, ensure, flag,
     import_delete, import_run, list, output, report, scan, status,
     subscriptions_report,
 };
@@ -74,6 +75,10 @@ pub(crate) fn run_ensure(args: Vec<OsString>) -> i32 {
 
 pub(crate) fn run_ack(args: Vec<OsString>) -> i32 {
     run_with(build_cli_ack(), args, execute_ack)
+}
+
+pub(crate) fn run_flag(args: Vec<OsString>) -> i32 {
+    run_with(build_cli_flag(), args, execute_flag)
 }
 
 pub(crate) fn run_import(args: Vec<OsString>) -> i32 {
@@ -224,6 +229,28 @@ pub(crate) fn build_cli_ack() -> ClapCommand {
         .arg(dry_run_arg())
         .arg(format_arg())
         .arg(help_arg())
+}
+
+pub(crate) fn build_cli_flag() -> ClapCommand {
+    ClapCommand::new("bob bank flag")
+        .about("Flag bank rows for a follow-up task")
+        .long_about(
+            "Create one ordinary Ready task in a valid task home and link the selected bank rows to it, or append rows to an existing open flag task with -a. Row links are bidirectional and active status is resolved at read time. The write is planned in memory, round-trip checked, and applied atomically under the vault maintenance lock. Refusals exit 2 without writing; runtime failures exit 1. Dry run takes no lock and prints unified diffs.",
+        )
+        .after_help(
+            "Examples:\n  bob bank flag 8f3a2c1d\n  bob bank flag bank/2026-11.md:24 -r kelly\n  bob bank flag 8f3a2c1d 0ca11fee -n \"Ask merchant about both charges\" -d\n  bob bank flag 8f3a2c1d -a cash#^flag-a1b2c3d4\n  cat request.json | bob bank flag -i - -f json\n\nSee docs/bank.md for bank-row selectors and docs/tasks.md for task homes.",
+        )
+        .disable_help_flag(true)
+        .arg(flag_ids_arg())
+        .arg(flag_append_arg())
+        .arg(bob_dir_arg())
+        .arg(dry_run_arg())
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(flag_input_arg())
+        .arg(flag_note_arg())
+        .arg(flag_route_arg())
+        .arg(flag_title_arg())
 }
 
 pub(crate) fn build_cli_import() -> ClapCommand {
@@ -515,6 +542,59 @@ fn ids_arg() -> Arg {
         .num_args(0..)
         .value_parser(OsStringValueParser::new())
         .help("Bank row IDs to acknowledge (^bank-hex, bank-hex, or hex)")
+}
+
+fn flag_ids_arg() -> Arg {
+    Arg::new("ids")
+        .value_name("ID|PATH:LINE")
+        .num_args(0..)
+        .value_parser(OsStringValueParser::new())
+        .help("Bank row IDs or bank/YYYY-MM.md:LINE selectors for typed rows")
+}
+
+fn flag_append_arg() -> Arg {
+    Arg::new("append")
+        .long("append")
+        .short('a')
+        .value_name("TASK")
+        .value_parser(OsStringValueParser::new())
+        .help("Append rows to an open task: HOME#^TASK-ID")
+}
+
+fn flag_input_arg() -> Arg {
+    Arg::new("input")
+        .long("input")
+        .short('i')
+        .value_name("FILE")
+        .value_parser(OsStringValueParser::new())
+        .help("Versioned JSON request; - reads stdin")
+}
+
+fn flag_note_arg() -> Arg {
+    Arg::new("note")
+        .long("note")
+        .short('n')
+        .value_name("NOTE")
+        .value_parser(OsStringValueParser::new())
+        .help("Add one line of context to the task")
+}
+
+fn flag_route_arg() -> Arg {
+    Arg::new("route")
+        .long("route")
+        .short('r')
+        .value_name("HOME")
+        .value_parser(OsStringValueParser::new())
+        .help("Task home; defaults to bank.md parent")
+}
+
+fn flag_title_arg() -> Arg {
+    Arg::new("title")
+        .long("title")
+        .short('t')
+        .value_name("TITLE")
+        .value_parser(OsStringValueParser::new())
+        .help("Explicit single-line task title")
 }
 
 fn vault_from(matches: &ArgMatches) -> PathBuf {
@@ -1490,6 +1570,135 @@ fn execute_ack(matches: &ArgMatches) -> i32 {
         output::print_ack(&plan.acknowledged, &plan.already, &[], dry_run);
     }
     0
+}
+
+fn execute_flag(matches: &ArgMatches) -> i32 {
+    let vault = vault_from(matches);
+    let json_output = format_is_json(matches);
+    let dry_run = matches.get_flag("dry-run");
+    let selectors = matches
+        .get_many::<OsString>("ids")
+        .map(|values| {
+            values
+                .map(|value| value.to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let input_text = match opt_string(matches, "input") {
+        Some(input) if input == "-" => {
+            let mut text = String::new();
+            if let Err(error) = std::io::stdin().read_to_string(&mut text) {
+                return flag_error(
+                    "input_read_failed",
+                    error.to_string(),
+                    json_output,
+                    1,
+                );
+            }
+            Some(text)
+        }
+        Some(input) => match fs::read_to_string(bob_env::expand_tilde(
+            PathBuf::from(input).as_path(),
+        )) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                return flag_error(
+                    "input_read_failed",
+                    error.to_string(),
+                    json_output,
+                    1,
+                )
+            }
+        },
+        None => None,
+    };
+    let request =
+        match input_text.as_deref().map(flag::parse_request).transpose() {
+            Ok(request) => request,
+            Err(error) => {
+                return flag_error(error.code, error.message, json_output, 2)
+            }
+        };
+    let options = flag::Options {
+        selectors,
+        route: opt_string(matches, "route"),
+        append: opt_string(matches, "append"),
+        title: opt_string(matches, "title"),
+        note: opt_string(matches, "note"),
+    };
+    let scan = scan::scan_bank(&vault);
+    if !scan.io_errors.is_empty() {
+        print_io_errors(&scan.io_errors);
+        return flag_error(
+            "bank_scan_failed",
+            scan.io_errors.join("; "),
+            json_output,
+            1,
+        );
+    }
+    let plan = match flag::plan(&vault, &scan, &options, request.as_ref()) {
+        Ok(plan) => plan,
+        Err(error) => {
+            let exit_code = error.exit_code();
+            return flag_error(
+                error.code,
+                error.message,
+                json_output,
+                exit_code,
+            );
+        }
+    };
+    let mut diffs = HashMap::new();
+    if dry_run {
+        for file in &plan.files {
+            diffs.insert(
+                file.path.clone(),
+                flag::diff(&file.before, &file.after, &file.path),
+            );
+        }
+    } else if let Err(message) = flag::execute_apply(&vault, &plan) {
+        return flag_error("write_failed", message, json_output, 1);
+    }
+    if json_output {
+        println!("{}", flag::to_json(&plan, dry_run, true, &diffs));
+    } else {
+        if dry_run {
+            for file in &plan.files {
+                print!(
+                    "{}",
+                    diffs.get(&file.path).map(String::as_str).unwrap_or("")
+                );
+            }
+        }
+        println!(
+            "{} {} bank row{} {} {}#^{}{}",
+            if dry_run { "would flag" } else { "flagged" },
+            plan.rows.len(),
+            if plan.rows.len() == 1 { "" } else { "s" },
+            if plan.appended { "in" } else { "with" },
+            plan.task_path.trim_end_matches(".md"),
+            plan.task_id,
+            if plan.appended { " (appended)" } else { "" },
+        );
+    }
+    0
+}
+
+fn flag_error(
+    code: &str,
+    message: String,
+    json_output: bool,
+    exit: i32,
+) -> i32 {
+    if json_output {
+        println!(
+            "{}",
+            serde_json::json!({"ok":false,"schema_version":1,"error":{"code":code,"message":message}})
+        );
+    } else {
+        eprintln!("bob bank flag: {message} ({code})");
+    }
+    exit
 }
 
 fn report_option_error(
