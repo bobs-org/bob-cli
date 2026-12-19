@@ -2614,7 +2614,7 @@ fn album_capture_reports_conditional_rule_metadata_and_requires_target() {
     let payload = json_output(&parsed);
     assert_eq!(
         payload["record"]["missing"],
-        serde_json::json!(["category"])
+        serde_json::json!(["category", "location"])
     );
     let category = payload["record"]["fields"]
         .as_array()

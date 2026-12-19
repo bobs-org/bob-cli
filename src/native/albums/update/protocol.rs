@@ -785,26 +785,9 @@ fn parse_album_set(
     index: usize,
 ) -> Result<Op, ProtocolError> {
     reject_unknown_op_keys(mapping, &["op", "set", "unset"], index)?;
-    let mut set = parse_set_map(mapping, "set", index)?;
+    let set = parse_set_map(mapping, "set", index)?;
     let unset = parse_unset_vec(mapping, "unset", index)?;
-    if unset.iter().any(|key| key != "rules") {
-        return Err(ProtocolError::op(
-            "envelope_unknown_key",
-            index,
-            "choice.set only supports unset: [\"rules\"]",
-        ));
-    }
-    if unset.iter().any(|key| set.contains_key(key)) {
-        return Err(ProtocolError::op(
-            "envelope_wrong_type",
-            index,
-            "choice.set cannot set and unset the same key",
-        ));
-    }
-    if unset.iter().any(|key| key == "rules") {
-        set.insert("rules".to_owned(), JsonValue::Null);
-    }
-    if set.is_empty() {
+    if set.is_empty() && unset.is_empty() {
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
@@ -1190,14 +1173,31 @@ fn parse_choice_set(
     )?;
     let field = required_string(mapping, "field", index)?;
     let value = required_string(mapping, "value", index)?;
-    let set = parse_set_map(mapping, "set", index)?;
+    let mut set = parse_set_map(mapping, "set", index)?;
     if let Some(rules) = set.get("rules")
         && !rules.is_null()
     {
         validate_choice_rules(rules, index)?;
     }
     let unset = parse_unset_vec(mapping, "unset", index)?;
-    if set.is_empty() && unset.is_empty() {
+    if unset.iter().any(|key| key != "rules") {
+        return Err(ProtocolError::op(
+            "envelope_unknown_key",
+            index,
+            "choice.set only supports unset: [\"rules\"]",
+        ));
+    }
+    if unset.iter().any(|key| set.contains_key(key)) {
+        return Err(ProtocolError::op(
+            "envelope_wrong_type",
+            index,
+            "choice.set cannot set and unset the same key",
+        ));
+    }
+    if unset.iter().any(|key| key == "rules") {
+        set.insert("rules".to_owned(), JsonValue::Null);
+    }
+    if set.is_empty() {
         return Err(ProtocolError::op(
             "envelope_missing_key",
             index,
