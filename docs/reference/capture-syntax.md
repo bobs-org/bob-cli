@@ -1582,9 +1582,10 @@ bob capture 'Triage the inbox rules @work %o:agent'
 
 Contract: [Tags (`%o:`)](../capture.md#tags).
 
-### SASE block recipes {#sase-block}
+### `%sase:` / `%sase!` {#sase-block}
 
-Store a literal `%sase:` tail or `sase` child fence. Clear with `@route+id %sase!`.
+A `%sase:` tail or `sase` child fence stores a literal recipe.
+`@route+id %sase!` clears it.
 
 Contract: [Recipes](../capture.md#sase-recipes),
 [JSON capture](json-capture.md#sase-block-recipes).

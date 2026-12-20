@@ -202,6 +202,10 @@
   location: /reference/capture-syntax/#percent-tag
 - query: "%o:<tag>"
   location: /reference/capture-syntax/#percent-tag
+- query: "%sase:"
+  location: /reference/capture-syntax/#sase-block
+- query: "%sase!"
+  location: /reference/capture-syntax/#sase-block
 - query: "%c"
   location: /reference/capture-syntax/#percent-clipboard
 - query: "%c<N>"
