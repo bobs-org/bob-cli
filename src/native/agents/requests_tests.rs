@@ -7,8 +7,8 @@ use std::{ffi::OsStr, fs};
 use serde_json::json;
 
 use super::requests::{
-    request_for_note_line, request_for_task, request_image_for_task,
-    scan_requests, snapshot_title, Request, MAX_REQUEST_ATTACHMENT_BYTES,
+    request_for_note_line, request_for_task, scan_requests, snapshot_title,
+    ExportKind, Request, MAX_REQUEST_ATTACHMENT_BYTES,
 };
 use crate::native::env::TestEnvGuard;
 
@@ -728,14 +728,15 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
     let request = vault.one("work:image");
     assert_eq!(request.snapshot.images, ["img/a.png", "img/b.png"]);
 
-    let (_, _, image) = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "work:image",
-        &request.digest,
-        1,
-    )
-    .expect("first owned image");
+    let (_, _, image) = ExportKind::Image
+        .read(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:image",
+            &request.digest,
+            1,
+        )
+        .expect("first owned image");
     assert_eq!(image.index, 1);
     assert_eq!(image.note, "work.md");
     assert_eq!(image.size, b"first image".len() as u64);
@@ -743,19 +744,19 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
     assert_eq!(
         image.positions,
         [
-            super::requests::ImagePosition {
+            super::requests::ExportPosition {
                 owner_kind: "title",
                 owner_position: 1,
                 embed_position: 1,
                 line: 1,
             },
-            super::requests::ImagePosition {
+            super::requests::ExportPosition {
                 owner_kind: "note",
                 owner_position: 1,
                 embed_position: 1,
                 line: 2,
             },
-            super::requests::ImagePosition {
+            super::requests::ExportPosition {
                 owner_kind: "note",
                 owner_position: 2,
                 embed_position: 1,
@@ -764,14 +765,15 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
         ]
     );
 
-    let (_, _, requirement_image) = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "work:image",
-        &request.digest,
-        2,
-    )
-    .expect("requirement image");
+    let (_, _, requirement_image) = ExportKind::Image
+        .read(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:image",
+            &request.digest,
+            2,
+        )
+        .expect("requirement image");
     assert_eq!(requirement_image.positions[0].owner_kind, "requirement");
     assert_eq!(requirement_image.positions[0].owner_position, 1);
     assert_eq!(requirement_image.positions[0].line, 4);
@@ -787,14 +789,15 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
         "- [ ] #task Large ![[img/large.png]] #agent ^large\n",
     );
     let large = vault.one("large:large");
-    let error = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "large:large",
-        &large.digest,
-        1,
-    )
-    .expect_err("large output is refused before buffering");
+    let error = ExportKind::Image
+        .read(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "large:large",
+            &large.digest,
+            1,
+        )
+        .expect_err("large output is refused before buffering");
     assert_eq!(error.code, "image_too_large");
 }
 
@@ -811,47 +814,51 @@ fn image_export_rejects_stale_digests_bad_indexes_and_unsafe_targets() {
         (2, "image_path_invalid"),
         (3, "image_path_invalid"),
     ] {
-        let error = request_image_for_task(
+        let error = ExportKind::Image
+            .read(
+                &vault.dir.path().join("vault"),
+                "agents",
+                "work:unsafe",
+                &request.digest,
+                index,
+            )
+            .expect_err("unsafe image target is refused");
+        assert_eq!(error.code, code, "image {index}: {error:?}");
+    }
+    let bad_index = ExportKind::Image
+        .read(
             &vault.dir.path().join("vault"),
             "agents",
             "work:unsafe",
             &request.digest,
-            index,
+            0,
         )
-        .expect_err("unsafe image target is refused");
-        assert_eq!(error.code, code, "image {index}: {error:?}");
-    }
-    let bad_index = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "work:unsafe",
-        &request.digest,
-        0,
-    )
-    .expect_err("indexes are one based");
+        .expect_err("indexes are one based");
     assert_eq!(bad_index.code, "image_index_invalid");
-    let malformed_digest = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "work:unsafe",
-        "short",
-        1,
-    )
-    .expect_err("digest format is checked");
+    let malformed_digest = ExportKind::Image
+        .read(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:unsafe",
+            "short",
+            1,
+        )
+        .expect_err("digest format is checked");
     assert_eq!(malformed_digest.code, "invalid_digest");
 
     vault.write(
         "work.md",
         "- [ ] #task Edited after read ![[../outside.png]] #agent ^unsafe\n",
     );
-    let stale = request_image_for_task(
-        &vault.dir.path().join("vault"),
-        "agents",
-        "work:unsafe",
-        &request.digest,
-        1,
-    )
-    .expect_err("stale task snapshot is refused");
+    let stale = ExportKind::Image
+        .read(
+            &vault.dir.path().join("vault"),
+            "agents",
+            "work:unsafe",
+            &request.digest,
+            1,
+        )
+        .expect_err("stale task snapshot is refused");
     assert_eq!(stale.code, "digest_mismatch");
     assert_eq!(stale.exit_code, 3);
 }
@@ -892,14 +899,15 @@ fn image_export_rejects_symlink_escape_ambiguous_basename_and_missing_file() {
         (4, "image_not_regular"),
         (5, "image_path_invalid"),
     ] {
-        let error = request_image_for_task(
-            &vault.dir.path().join("vault"),
-            "agents",
-            "work:paths",
-            &request.digest,
-            index,
-        )
-        .expect_err("unsafe or missing path is refused");
+        let error = ExportKind::Image
+            .read(
+                &vault.dir.path().join("vault"),
+                "agents",
+                "work:paths",
+                &request.digest,
+                index,
+            )
+            .expect_err("unsafe or missing path is refused");
         assert_eq!(error.code, code, "image {index}: {error:?}");
     }
 }
@@ -1078,6 +1086,7 @@ fn json_schema_snapshot() {
                     "parts": [{"t": "text", "text": "a note"}]}],
                 "attachments": [],
                 "metadata": {"tags": []},
+                "relations": [],
             },
             "flags": {"gmail": false, "recurring": false, "prj_line": false},
             "agent_links": [],
@@ -1430,4 +1439,236 @@ fn closed_owners_keep_retired_scope_and_nested_recipe_examples() {
     let cancelled =
         serde_json::to_value(vault.one("work:cancelled").snapshot).unwrap();
     assert_eq!(cancelled["rows"][0]["state"], "moot");
+}
+
+#[test]
+fn relations_follow_owned_managed_lines_and_resolve_like_inline_links() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Ship #agent ^ship\n",
+            "  - ⛓️ **DEPENDS ON:** [[other#^prep|Prepare]] • [[#^local]]\n",
+            "  - 🧱 **BLOCKS:** [[absent#^x]]\n",
+            "  - 🧱 **MOVED:** [[#^local]] → [[#^ship]]\n",
+            "  - 🪢 **LINKS:** follow-up of [[dup#^x]] • [[mail/thread#^id]]\n",
+            "  - 🪢 **LINKED FROM:** [[#^local]] (💬 mentions)\n",
+            "  - 🧩 **Sub-projects:** [[Child]]\n",
+            "  - [[other#^prep|Prepare]]\n",
+            "  - [ ] #task Nested ^nested\n",
+            "    - 🪢 **LINKS:** [[#^ship]]\n",
+            "- [x] #task Closed ^local\n",
+        ),
+    );
+    vault.write(
+        "projects/other.md",
+        concat!(
+            "---\nparent: \"[[area]]\"\n---\n",
+            "- [*] #task Setup [[agents/2026/k3|🤖 k3]] ^prep\n",
+        ),
+    );
+    vault.write("area.md", "");
+    vault.write("mail/thread.md", "Message ^id\n");
+    vault.write("a/dup.md", "");
+    vault.write("b/dup.md", "");
+    let request = vault.one("work:ship");
+    assert_eq!(vault.scan(), std::slice::from_ref(&request));
+    let snapshot = serde_json::to_value(request.snapshot).unwrap();
+    let relations = snapshot["relations"].as_array().unwrap();
+    let kinds: Vec<_> = relations
+        .iter()
+        .map(|r| (r["kind"].as_str().unwrap(), r["origin"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("depends-on", "authored"),
+            ("blocks", "generated"),
+            ("links", "authored"),
+            ("linked-from", "generated"),
+        ]
+    );
+    let targets = &relations[0]["targets"];
+    assert_eq!(
+        targets[0],
+        json!({
+            "display": "Prepare", "kind": "task", "path": "projects/other.md",
+            "stem":"other", "fragment_kind":"block", "locator":"projects/other.md#^prep",
+            "title":"Setup", "lane":"next", "chain_stems":["other", "area"],
+            "agent_stems":["k3"], "mail":false,
+        })
+    );
+    assert_eq!(targets[1]["locator"], "work.md#^local");
+    assert_eq!(targets[1]["lane"], "done");
+    assert_eq!(relations[1]["targets"][0]["kind"], "missing");
+    assert_eq!(relations[1]["targets"][0]["display"], "absent");
+    assert_eq!(relations[2]["targets"][0]["kind"], "ambiguous");
+    assert_eq!(relations[2]["targets"][1]["mail"], true);
+    assert_eq!(relations[2]["targets"][1]["kind"], "note");
+    assert_eq!(relations[3]["targets"], json!([targets[1]]));
+    assert_eq!(snapshot["attachments"], json!([]));
+}
+
+#[test]
+fn attachment_export_uses_part_order_and_preserves_the_image_index() {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use sha2::{Digest, Sha256};
+
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Fix ![a](img/a%20b.png) ![[b.jpg]] #agent ^fix\n",
+            "  - [ ] ![[vid/demo.mp4|400]] ![[b.jpg]]\n",
+            "  - Listen\n",
+            "    - [x] ![[sound.M4A]] [[file/report.pdf]]\n",
+            "  - [[file/clip-20261220]] [[clip-20261220.md]]\n",
+            "    ![movie](vid/demo.mp4)\n",
+            "- [ ] #task Sibling ![[secret.png]] ^other\n",
+        ),
+    );
+    let files = [
+        ("img/a b.png", "image", "png", "first"),
+        ("img/b.jpg", "image", "jpg", "second"),
+        ("vid/demo.mp4", "video", "mp4", "video"),
+        ("music/sound.M4A", "audio", "m4a", "audio"),
+        ("file/report.pdf", "pdf", "pdf", "pdf"),
+        ("file/clip-20261220.md", "text", "md", "clip"),
+    ];
+    for (file, _, _, bytes) in files {
+        vault.write(file, bytes);
+    }
+    let root = vault.dir.path().join("vault");
+    let request = vault.one("work:fix");
+    for (i, (_, kind, ext, bytes)) in files.iter().enumerate() {
+        let index = i + 1;
+        let (found, _, payload) = ExportKind::Attachment
+            .read(&root, "agents", "work:fix", &request.digest, index)
+            .unwrap();
+        assert_eq!(found, request);
+        assert_eq!(payload.index, index);
+        assert_eq!(payload.note, "work.md");
+        assert_eq!(payload.kind, Some(*kind));
+        assert_eq!(payload.ext.as_deref(), Some(*ext));
+        assert_eq!(payload.size, bytes.len() as u64);
+        assert_eq!(
+            payload.sha256,
+            hex::encode(Sha256::digest(bytes.as_bytes()))
+        );
+        assert_eq!(payload.base64, STANDARD.encode(bytes.as_bytes()));
+        let positions: Vec<_> = payload
+            .positions
+            .iter()
+            .map(|p| (p.owner_kind, p.owner_position, p.embed_position, p.line))
+            .collect();
+        let expected = match index {
+            1 => vec![("title", 1, 1, 1)],
+            2 => vec![("title", 1, 2, 1), ("requirement", 1, 2, 2)],
+            3 => vec![("requirement", 1, 1, 2), ("continuation", 1, 1, 6)],
+            4 => vec![("checklist", 1, 1, 4)],
+            5 => vec![("checklist", 1, 2, 4)],
+            6 => vec![("note", 2, 1, 5), ("note", 2, 2, 5)],
+            _ => unreachable!(),
+        };
+        assert_eq!(positions, expected, "attachment {index}");
+    }
+    // Legacy wiki-first order and image-only positions stay byte-compatible.
+    let (_, _, image) = ExportKind::Image
+        .read(&root, "agents", "work:fix", &request.digest, 1)
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(&image).unwrap(),
+        json!({
+            "index":1, "note":"work.md", "size":6,
+            "sha256":hex::encode(Sha256::digest(b"second")), "base64":"c2Vjb25k",
+            "positions":[
+                {"owner_kind":"title","owner_position":1,"embed_position":1,"line":1},
+                {"owner_kind":"requirement","owner_position":1,"embed_position":1,"line":2}
+            ],
+        })
+    );
+}
+
+#[test]
+fn attachment_export_refuses_invalid_indexes_unsafe_paths_and_nonlocal_media() {
+    let vault = Fixture::new();
+    let root = vault.dir.path().join("vault");
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Media #agent ^media\n",
+            "  - ![[missing.mp4]] ![[same.mov]] ![[big.mkv]]\n",
+            "  - ![[data.zip]] ![[book]] ![x](https://example.org/a.jpg)\n",
+            "  - ![[../outside.mp4]] ![[/absolute.mp4]] ![[.hidden.mp4]]\n",
+            "  - ![x](%2e%2e/other.mp4) ![x](%2Fother.mp4) ![x](%2eother.mp4)\n",
+            "  - ![x](_templates/demo.mp4) ![[dir/demo.mp4]]\n",
+            "  - ![[file/clip.txt]] [[.%2Ffile/clip.txt]]\n",
+        ),
+    );
+    for path in [
+        "a/same.mov",
+        "b/same.mov",
+        "data.zip",
+        "book.md",
+        ".hidden.mp4",
+        "absolute.mp4",
+        "other.mp4",
+        ".other.mp4",
+        "_templates/demo.mp4",
+        "file/clip.txt",
+    ] {
+        vault.write(path, "secret");
+    }
+    fs::create_dir_all(root.join("dir/demo.mp4")).unwrap();
+    fs::File::create(root.join("big.mkv"))
+        .unwrap()
+        .set_len(MAX_REQUEST_ATTACHMENT_BYTES + 1)
+        .unwrap();
+    let request = vault.one("work:media");
+    let refuse = |index, digest: &str| {
+        ExportKind::Attachment
+            .read(&root, "agents", "work:media", digest, index)
+            .unwrap_err()
+    };
+    for index in 0..=16 {
+        let expected = match index {
+            0 | 16 => "attachment_index_invalid",
+            3 => "attachment_too_large",
+            4..=6 => "attachment_unsupported",
+            _ => "attachment_not_found",
+        };
+        let error = refuse(index, &request.digest);
+        assert_eq!(error.code, expected, "attachment {index}: {error:?}");
+        assert_eq!(error.exit_code, 2);
+    }
+    assert_eq!(refuse(1, "bad").code, "invalid_digest");
+    vault.write("work.md", "- [ ] #task Changed #agent ^media\n");
+    let stale = refuse(1, &request.digest);
+    assert_eq!(stale.code, "digest_mismatch");
+    assert_eq!(stale.exit_code, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn attachment_export_rejects_symlinks_outside_the_vault_or_clip_folder() {
+    use std::os::unix::fs::symlink;
+    let vault = Fixture::new();
+    let root = vault.dir.path().join("vault");
+    vault.write(
+        "work.md",
+        "- [ ] #task ![[escape.mp4]] [[file/clip]] #agent ^media\n",
+    );
+    vault.write("private.md", "not a clip");
+    fs::create_dir(root.join("file")).unwrap();
+    let outside = vault.dir.path().join("outside.mp4");
+    fs::write(&outside, "outside").unwrap();
+    symlink(outside, root.join("escape.mp4")).unwrap();
+    symlink(root.join("private.md"), root.join("file/clip.md")).unwrap();
+    let request = vault.one("work:media");
+    for index in [1, 2] {
+        let error = ExportKind::Attachment
+            .read(&root, "agents", "work:media", &request.digest, index)
+            .unwrap_err();
+        assert_eq!(error.code, "attachment_not_found");
+    }
 }

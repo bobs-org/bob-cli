@@ -1,12 +1,12 @@
 //! `bob agents requests`: the read-only request contract.
 //!
 //! Prints every live task tagged with the reserved request family, or the
-//! one task `--task` names, as `schema_version: 1` records. Nothing is
+//! one task `--task` names, as `schema_version: 2` records. Nothing is
 //! written: no vault byte, no vault-sync, no commit. See `docs/agents.md`.
 
 use std::ffi::OsString;
 
-use clap::{Arg, ArgMatches, Command as ClapCommand};
+use clap::{Arg, ArgGroup, ArgMatches, Command as ClapCommand};
 use serde_json::{json, Value};
 
 use super::{
@@ -15,8 +15,8 @@ use super::{
         report_error_with_schema, OutputFormat, ENVIRONMENT_HELP,
     },
     requests::{
-        request_for_note_line, request_for_task, request_image_for_task,
-        scan_requests, ChainEntry, Request, RequestError, RequestScan,
+        request_for_note_line, request_for_task, scan_requests, ChainEntry,
+        ExportKind, Request, RequestError, RequestScan,
     },
     store::{require_dispatch_writer, AgentsError},
 };
@@ -27,60 +27,70 @@ use crate::native::{
 };
 
 pub(crate) const COMMAND_REQUESTS: &str = "bob agents requests";
+pub(crate) const REQUESTS_ABOUT: &str =
+    "List live agent requests or read one task attachment";
 const REQUESTS_SCHEMA_VERSION: u32 = 2;
 
 /// Build the `bob agents requests` command.
 pub(crate) fn requests_command() -> ClapCommand {
     ClapCommand::new(COMMAND_REQUESTS)
-        .about("List live agent requests and their task-owned SASE recipes")
+        .about(REQUESTS_ABOUT)
         .long_about(
-            "List every live task whose own line carries a reserved request \
-             tag (#agent, #agent_plan, #agent_research) as one record: a \
-             stable locator, a digest of the task block, the lane, the \
-             request mode, the residence note and its parent chain, a \
-             quoted snapshot (title, requirements, notes, images), an \
-             opaque task-owned SASE block state, flags \
-             (gmail, recurring, prj_line), and the agent links already on \
-             the line. Ready, Next, and In Progress tasks are eligible; \
-             Blocked tasks are listed with their reason but are not \
-             eligible; Done and Cancelled tasks are never listed. --task \
-             reports exactly one task, tagged or not; --note with --line \
-             reports the task on one note line, tagged or not. On a targeted \
-             JSON request, --image-index with --expect reads one bounded, \
-             task-owned image only on the configured dispatch writer. The \
-             command is read-only and treats SASE recipes as opaque text; \
-             routing a request to a project is the bridge's job. \
-             See docs/agents.md.",
+            "List live tasks tagged #agent, #agent_plan, or #agent_research. \
+             Each record includes a locator, task block digest, lane, mode, \
+             residence and parent chain, ordered task content, attachments, \
+             relations, metadata, opaque SASE recipe state, flags, and agent links. \
+             Ready, Next, and In Progress tasks are eligible. Blocked tasks \
+             include a reason. The list excludes Done and Cancelled tasks.\n\n\
+             Use --task or --note with --line to report one task, even if \
+             untagged or closed. On the configured dispatch writer, combine \
+             --task, --format json, and --expect with either --attachment-index \
+             or --image-index to read one file up to 16 MiB. This command \
+             never writes to the vault or executes a SASE recipe.",
         )
         .after_help(format!(
             "Examples:\n  \
              bob agents requests\n  \
              bob agents requests -f json\n  \
              bob agents requests -t bob:gkeep-images -f json\n  \
+             bob agents requests -t bob:gkeep-images -f json -a 1 -e 1a2b3c4d5e6f\n  \
              bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f\n  \
              bob agents requests -t 'work.md@1a2b3c4d'\n  \
              bob agents requests -n work.md -l 12 -f json\n\n\
              Locators (-t):\n  \
              note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]\n  \
              --note PATH with --line N names the task on line N of PATH\n\n\
+             File reads:\n  \
+             Pass the digest from the targeted request to --expect.\n  \
+             -a indexes snapshot.attachments in source order (images, video, audio, PDFs, clips).\n  \
+             -i indexes snapshot.images in its independent image order.\n\n\
              {ENVIRONMENT_HELP}\n\n\
              Exit codes:\n  \
-             0  listed (possibly empty), or the task was found\n  \
+             0  listed (possibly empty), found the task, or read the file\n  \
              1  vault I/O failure\n  \
-             2  usage or configuration error, or a bad, missing, or \
-             ambiguous --task or --note/--line locator\n\n\
+             2  usage or configuration error, invalid locator, or refused file read\n  \
              3  --expect does not match the current task block digest\n\n\
              See docs/agents.md."
         ))
         .disable_help_flag(true)
+        .group(ArgGroup::new("file-index").args(["attachment-index", "image-index"]))
+        .arg(
+            Arg::new("attachment-index")
+                .long("attachment-index")
+                .short('a')
+                .value_name("N")
+                .value_parser(clap::value_parser!(usize))
+                .requires_all(["task", "expect"])
+                .help("Read one resolved attachment by 1-based index (JSON only)"),
+        )
         .arg(bob_dir_arg())
         .arg(
             Arg::new("expect")
                 .long("expect")
                 .short('e')
                 .value_name("DIGEST")
-                .requires("image-index")
-                .help("Require this current task block digest for an image read"),
+                .requires("file-index")
+                .help("Require this task block digest for an attachment or image read"),
         )
         .arg(format_arg())
         .arg(help_arg())
@@ -155,13 +165,24 @@ fn execute(matches: &ArgMatches) -> i32 {
         Ok(vault) => vault,
         Err(error) => return report_request_error(format, &error),
     };
-    if let Some(index) = matches.get_one::<usize>("image-index") {
+    let selection = matches
+        .get_one::<usize>("attachment-index")
+        .map(|index| (ExportKind::Attachment, *index))
+        .or_else(|| {
+            matches
+                .get_one::<usize>("image-index")
+                .map(|index| (ExportKind::Image, *index))
+        });
+    if let Some((export, index)) = selection {
         if format != OutputFormat::Json {
             return report_request_error(
                 format,
                 &AgentsError::refused(
-                    "image_json_required",
-                    "--image-index requires --format json".to_owned(),
+                    match export {
+                        ExportKind::Attachment => "attachment_json_required",
+                        ExportKind::Image => "image_json_required",
+                    },
+                    format!("--{}-index requires --format json", export.name()),
                 ),
             );
         }
@@ -170,16 +191,16 @@ fn execute(matches: &ArgMatches) -> i32 {
         }
         let locator = matches
             .get_one::<String>("task")
-            .expect("clap requires --task with --image-index");
+            .expect("clap requires --task with a file index");
         let expect = matches
             .get_one::<String>("expect")
-            .expect("clap requires --expect with --image-index");
-        let (request, warnings, image) = match request_image_for_task(
+            .expect("clap requires --expect with a file index");
+        let (request, warnings, payload) = match export.read(
             &vault.root,
             &vault.folder,
             locator,
             expect,
-            *index,
+            index,
         ) {
             Ok(result) => result,
             Err(error) => {
@@ -192,7 +213,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                 "ok": true,
                 "schema_version": REQUESTS_SCHEMA_VERSION,
                 "request": request,
-                "image": image,
+                (export.name()): payload,
                 "warnings": warnings,
             })
         );

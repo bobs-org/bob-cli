@@ -181,6 +181,7 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | --- | --- |
 | `bob agents requests` | Schema 2: open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. Each request includes structured `sase_block` state. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
 | `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 2: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
+| `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 2 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 2. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 2: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 2. |
 | `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, and `gate_id`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
@@ -192,7 +193,7 @@ In either form of `requests`, each task has an `eligible` boolean.
 
 ### Agent request snapshots
 
-Schema 2 adds four fields to each [request snapshot](../agents.md#requests).
+Schema 2 adds five fields to each [request snapshot](../agents.md#requests).
 The original `title`, `reqs`, `notes`, and `images` keep their formats and ordering.
 
 - `title_parts` holds the task title as inline parts.
@@ -205,6 +206,10 @@ The original `title`, `reqs`, `notes`, and `images` keep their formats and order
   and optional `type`, `priority`, `created`, `scheduled`, `start`, and `due`
   field values. The task filter, agent request tags, and Bob-owned tags
   such as `#prj_is_blocked` and `#awaiting_reply` are excluded.
+- `relations` has one entry per managed link line in source order. Each
+  entry has a `kind`, an `origin`, and ordered `targets`. The kinds
+  `depends-on` and `links` have origin `authored`. The kinds `blocks` and
+  `linked-from` have origin `generated`. Moved and Sub-projects are omitted.
 
 | Row role | Additional fields |
 | --- | --- |
@@ -233,7 +238,9 @@ A link target has `kind` (`task`, `note`, `missing`, or `ambiguous`),
 boolean. A resolved note supplies vault-relative `path` and `stem`.
 A fragment adds `fragment_kind` (`heading` or `block`). A block that resolves
 to a task adds `locator`, `title`, and `lane`. Its `agent_stems` come from
-the agent links on that task line. Paths and routing facts are local data.
+the agent links on that task line. Each `relations[].targets[]` item
+contains these same fields plus `display` (alias or note stem) directly
+on the item. Paths and routing facts are local data.
 
 Each attachment has `n`, `kind`, lowercase `ext`, `status`, and `owners`
 (distinct `title` or row IDs in source order). Local files can also supply
@@ -242,8 +249,32 @@ clips have kinds `image`, `video`, `audio`, `pdf`, and `text`. Their status is
 `resolved`, `missing`, `ambiguous`, or `too_large` (over 16 MiB). Embedded
 notes outside the clip folder are `transclusion`. Other file types are
 `file`. Both report `unsupported`. Remote embeds report `remote` for both
-kind and status. Discovery returns no attachment bytes. The existing
-`--image-index` option still indexes `images` only.
+kind and status. Discovery returns no attachment bytes.
+
+For a [guarded file read](../agents.md#guarded-task-image-reads),
+`--attachment-index` selects a resolved attachment by `n` and adds
+`attachment` beside `request`. The mutually exclusive `--image-index`
+indexes `images` only and adds `image`. Both objects contain `index`,
+`note` (the task's residence), `size` in bytes, lowercase hex `sha256`,
+standard `base64`, and `positions[]`. Only `attachment` adds `kind` and `ext`.
+
+Each occurrence has a source `line`, `owner_kind`, `owner_position` within
+that kind, and `embed_position` within that owner, all numbers starting at 1.
+The owner kinds are `title`, `requirement`, `note`, and `checklist`.
+Attachment reads also support `drawer`, `continuation`, and `subtask` and
+count all embed parts in source order, including repeated references.
+
+| Attachment error code | Reason |
+| --- | --- |
+| `attachment_index_invalid` | The index is zero or past the end of `attachments`. |
+| `attachment_not_found` | The target is missing, ambiguous, unsafe, or not a regular file. |
+| `attachment_unsupported` | A remote embed, note transclusion, or unsupported file type. |
+| `attachment_too_large` | The file exceeds 16 MiB. |
+| `attachment_changed` | The file or its resolution changed during the read. |
+
+These refusals exit 2. Both indexes require the configured writer
+(`not_writer`) and the current task block digest (`invalid_digest` for bad
+syntax, `digest_mismatch` with exit 3 for a stale digest).
 
 ## References, jobs, Keep, plugins, and status
 

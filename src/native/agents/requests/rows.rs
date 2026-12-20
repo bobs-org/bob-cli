@@ -9,13 +9,15 @@ use super::{
     is_refusal_row, list_item_body, note_lead,
     parts::{Metadata, Part},
     snapshot_notes, snapshot_reqs, snapshot_title, stable_key,
-    strip_note_stamp, task_lane, AnatomyRole, AnatomyRow, NoteTask, NoteView,
-    Snapshot, SnapshotReq, Vault,
+    strip_note_stamp, task_lane, AnatomyRole, AnatomyRow, ExportPosition,
+    NoteTask, NoteView, Snapshot, SnapshotReq, Vault,
 };
 use crate::native::{capture_drawers::drawer_body_title, markdown};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct Row {
+    #[serde(skip)]
+    line: usize,
     id: String,
     parent: Option<String>,
     depth: usize,
@@ -59,6 +61,51 @@ enum Content {
     },
 }
 
+impl Snapshot {
+    /// Count positions in the same source order as the attachment parts.
+    /// This includes repeated embeds even when they share a single owner.
+    pub(super) fn attachment_positions(
+        &self,
+        title_line: usize,
+        index: usize,
+    ) -> Vec<ExportPosition> {
+        let mut positions = Vec::new();
+        let mut counts = HashMap::new();
+        let title = ("title", title_line, self.title_parts.as_slice());
+        let rows = self.rows.iter().filter_map(|row| {
+            let kind = match row.content {
+                Content::Req { .. } => "requirement",
+                Content::Note { .. } => "note",
+                Content::Drawer { .. } => "drawer",
+                Content::Checklist { .. } => "checklist",
+                Content::Code { .. } => return None,
+                Content::Continuation => "continuation",
+                Content::Subtask { .. } => "subtask",
+            };
+            Some((kind, row.line, row.parts.as_deref()?))
+        });
+        for (owner_kind, line, parts) in std::iter::once(title).chain(rows) {
+            let owner_position = counts.entry(owner_kind).or_insert(0);
+            *owner_position += 1;
+            let mut embed_position = 0;
+            for part in parts {
+                if let Part::Embed { attachment } = part {
+                    embed_position += 1;
+                    if *attachment == index {
+                        positions.push(ExportPosition {
+                            owner_kind,
+                            owner_position: *owner_position,
+                            embed_position,
+                            line,
+                        });
+                    }
+                }
+            }
+        }
+        positions
+    }
+}
+
 fn checkbox_text(body: &str) -> &str {
     body.split_once(']')
         .map_or(body, |(_, rest)| rest.trim_start())
@@ -99,6 +146,7 @@ impl Vault<'_> {
             rows,
             attachments: attachments.entries,
             metadata,
+            relations: self.relations(relative, note, owned),
         }
     }
 
@@ -230,6 +278,7 @@ impl Vault<'_> {
                 parents.insert(index, rows.len());
             }
             rows.push(Row {
+                line: index + 1,
                 id,
                 parent,
                 depth,

@@ -4,7 +4,7 @@
 //! family tags ([`agent_tags::AGENT_REQUEST_TAGS`]). Each request becomes one versioned
 //! record: a stable locator, a digest of the whole task block, the lane, the
 //! request mode, the residence note and its `parent` chain, a quoted
-//! snapshot (title, requirements, note bullets, images), dispatch flags, and
+//! snapshot (ordered rows, attachments, relations, metadata), dispatch flags, and
 //! the agent links already on the line.
 //!
 //! Bob knows nothing about SASE here. Routing a request to a project,
@@ -15,19 +15,19 @@
 //! "not completed" test, which would let a cancelled `[-]` task through.
 
 mod attachments;
+mod export;
 mod parts;
 mod rows;
 mod targets;
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
 };
 
-use base64::{engine::general_purpose::STANDARD, Engine as _};
+pub(crate) use export::ExportKind;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -215,6 +215,7 @@ pub(crate) struct Snapshot {
     rows: Vec<rows::Row>,
     attachments: Vec<attachments::Attachment>,
     metadata: parts::Metadata,
+    relations: Vec<targets::Relation>,
 }
 
 /// One numbered requirement.
@@ -297,32 +298,32 @@ impl RequestError {
             exit_code: 1,
         }
     }
-
-    fn image_refused(code: &'static str, message: impl Into<String>) -> Self {
-        Self::refused(code, message)
-    }
 }
 
-/// One source position for an image embedded in the task's owned content.
+/// One source position of a task-owned attachment or legacy image.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct ImagePosition {
-    /// `title`, `note`, `requirement`, or `checklist`.
+pub(crate) struct ExportPosition {
+    /// The title or the kind of row containing the embed.
     pub(crate) owner_kind: &'static str,
     /// One-based position within the corresponding owner kind (title is 1).
     pub(crate) owner_position: usize,
-    /// One-based image embed position on that owned line.
+    /// One-based embed position on that owned line.
     pub(crate) embed_position: usize,
-    /// One-based source line in [`RequestImage::note`].
+    /// One-based source line in [`RequestExport::note`].
     pub(crate) line: usize,
 }
 
-/// Bounded image bytes for one task-owned image.
+/// Bounded bytes for one task-owned file. Legacy image reads omit kind and ext.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub(crate) struct RequestImage {
+pub(crate) struct RequestExport {
     pub(crate) index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) kind: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) ext: Option<String>,
     /// The Bob note containing the task and all source positions.
     pub(crate) note: String,
-    pub(crate) positions: Vec<ImagePosition>,
+    pub(crate) positions: Vec<ExportPosition>,
     pub(crate) size: u64,
     pub(crate) sha256: String,
     pub(crate) base64: String,
@@ -834,128 +835,11 @@ pub(crate) fn request_for_task(
     Ok((record, vault.warnings))
 }
 
-/// Read one image from a task's current, guarded snapshot.
-pub(crate) fn request_image_for_task(
-    root: &Path,
-    agents_folder: &str,
-    locator: &str,
-    expect: &str,
-    index: usize,
-) -> Result<(Request, Vec<String>, RequestImage), RequestError> {
-    if expect.len() != DIGEST_LEN
-        || !expect.bytes().all(|byte| byte.is_ascii_hexdigit())
-    {
-        return Err(RequestError::image_refused(
-            "invalid_digest",
-            format!("--expect must be a {DIGEST_LEN}-hex task block digest"),
-        ));
-    }
-    let (request, warnings) = request_for_task(root, agents_folder, locator)?;
-    let current = expect.to_ascii_lowercase();
-    if request.digest != current {
-        return Err(stale_image_request(&request, &current));
-    }
-    if index == 0 || index > request.snapshot.images.len() {
-        return Err(RequestError::image_refused(
-            "image_index_invalid",
-            format!(
-                "--image-index {index} is outside this task's 1..={} image range",
-                request.snapshot.images.len()
-            ),
-        ));
-    }
-
-    let resolved =
-        resolve_task(root, &note_tasks::read_settings(root), locator)?;
-    if block_digest(&resolved.contents, &resolved.task, &resolved.scan)
-        != current
-    {
-        return Err(stale_image_request(&request, &current));
-    }
-    let mut candidates =
-        task_image_candidates(root, agents_folder, &request, &resolved);
-    let selected_path = &request.snapshot.images[index - 1];
-    let candidate = candidates
-        .iter_mut()
-        .find(|candidate| candidate.snapshot_path == *selected_path)
-        .ok_or_else(|| {
-            RequestError::image_refused(
-                "image_not_found",
-                format!("task image {index} is no longer available"),
-            )
-        })?;
-
-    let mut canonical = None;
-    for raw_target in &candidate.raw_targets {
-        let target = image_target(raw_target);
-        let path = resolve_export_image(root, &target)?;
-        if canonical.as_ref().is_some_and(|found| found != &path) {
-            return Err(RequestError::image_refused(
-                "image_changed",
-                format!("task image {index} resolved to different files"),
-            ));
-        }
-        canonical = Some(path);
-    }
-    let path = canonical.ok_or_else(|| {
-        RequestError::image_refused(
-            "image_not_found",
-            format!("task image {index} has no local embed"),
-        )
-    })?;
-    let (bytes, metadata) = read_bounded_image(&path, index)?;
-
-    // Re-resolve after the read so an edited task cannot pair new bytes with
-    // the digest that authorized the old snapshot.
-    let (after, _) = request_for_task(root, agents_folder, locator)?;
-    if after.digest != current {
-        return Err(stale_image_request(&after, &current));
-    }
-    let mut still_same = true;
-    for raw_target in &candidate.raw_targets {
-        let path_after = resolve_export_image(root, &image_target(raw_target))?;
-        let metadata_after = fs::metadata(&path_after).map_err(|error| {
-            RequestError::io(format!("stat task image {index}: {error}"))
-        })?;
-        still_same &=
-            path_after == path && same_file_version(&metadata, &metadata_after);
-    }
-    if !still_same {
-        return Err(RequestError::image_refused(
-            "image_changed",
-            format!("task image {index} changed while it was read"),
-        ));
-    }
-
-    let size = bytes.len() as u64;
-    let sha256 = hex::encode(Sha256::digest(&bytes));
-    let payload = RequestImage {
-        index,
-        note: request.residence.clone(),
-        positions: candidate.positions.clone(),
-        size,
-        sha256,
-        base64: STANDARD.encode(bytes),
-    };
-    Ok((request, warnings, payload))
-}
-
-fn stale_image_request(request: &Request, expect: &str) -> RequestError {
-    RequestError {
-        code: "digest_mismatch",
-        message: format!(
-            "the task at {} changed since it was read (expected digest {expect}, now {}); read it again with `bob agents requests`",
-            request.locator, request.digest
-        ),
-        exit_code: EXIT_STALE_INTENT,
-    }
-}
-
 #[derive(Debug, Clone)]
 struct TaskImageCandidate {
     snapshot_path: String,
     raw_targets: Vec<String>,
-    positions: Vec<ImagePosition>,
+    positions: Vec<ExportPosition>,
 }
 
 fn task_image_candidates(
@@ -995,7 +879,7 @@ fn task_image_candidates(
                 candidates.last_mut().expect("just inserted candidate")
             };
             candidate.raw_targets.push(embed.raw_target);
-            candidate.positions.push(ImagePosition {
+            candidate.positions.push(ExportPosition {
                 owner_kind: kind,
                 owner_position: position,
                 embed_position: embed_position + 1,
@@ -1067,17 +951,17 @@ fn resolve_export_image(
     root: &Path,
     target: &ImageTarget,
 ) -> Result<PathBuf, RequestError> {
-    validate_image_target(&target.raw_target)?;
-    validate_image_target(&target.decoded_target)?;
+    validate_export_target(&target.raw_target)?;
+    validate_export_target(&target.decoded_target)?;
     if target.decoded_target.contains("://")
         || target.decoded_target.starts_with("data:")
     {
-        return Err(RequestError::image_refused(
+        return Err(RequestError::refused(
             "image_not_local",
             "remote and data image targets cannot be read by this command",
         ));
     }
-    let relative = safe_relative_image_target(&target.decoded_target)?;
+    let relative = safe_relative_export_target(&target.decoded_target)?;
     let contains_directory = relative.contains('/');
     let direct = root.join(&relative);
     let selected = if contains_directory || direct.is_file() {
@@ -1112,13 +996,13 @@ fn resolve_export_image(
         match matching.as_slice() {
             [path] => path.clone(),
             [] => {
-                return Err(RequestError::image_refused(
+                return Err(RequestError::refused(
                     "image_not_found",
                     "the task image does not resolve to a vault file",
                 ));
             }
             _ => {
-                return Err(RequestError::image_refused(
+                return Err(RequestError::refused(
                     "image_ambiguous",
                     "the task image basename matches more than one vault file",
                 ));
@@ -1130,7 +1014,7 @@ fn resolve_export_image(
     })?;
     let canonical = selected.canonicalize().map_err(|error| {
         if error.kind() == io::ErrorKind::NotFound {
-            RequestError::image_refused(
+            RequestError::refused(
                 "image_not_found",
                 "the task image is missing",
             )
@@ -1139,7 +1023,7 @@ fn resolve_export_image(
         }
     })?;
     if !canonical.starts_with(&root_canonical) {
-        return Err(RequestError::image_refused(
+        return Err(RequestError::refused(
             "image_path_invalid",
             "the task image resolves outside the Bob vault",
         ));
@@ -1154,7 +1038,7 @@ fn resolve_export_image(
                 component.as_os_str(),
             )
     }) {
-        return Err(RequestError::image_refused(
+        return Err(RequestError::refused(
             "image_path_invalid",
             "the task image resolves inside a hidden or excluded vault path",
         ));
@@ -1163,7 +1047,7 @@ fn resolve_export_image(
         RequestError::io(format!("stat task image: {error}"))
     })?;
     if !metadata.is_file() {
-        return Err(RequestError::image_refused(
+        return Err(RequestError::refused(
             "image_not_regular",
             "the task image target is not a regular file",
         ));
@@ -1171,9 +1055,9 @@ fn resolve_export_image(
     Ok(canonical)
 }
 
-fn validate_image_target(raw: &str) -> Result<(), RequestError> {
+fn validate_export_target(raw: &str) -> Result<(), RequestError> {
     let invalid = || {
-        RequestError::image_refused(
+        RequestError::refused(
             "image_path_invalid",
             "the task image target has an absolute, hidden, or traversing path",
         )
@@ -1206,70 +1090,13 @@ fn validate_image_target(raw: &str) -> Result<(), RequestError> {
     Ok(())
 }
 
-fn safe_relative_image_target(raw: &str) -> Result<String, RequestError> {
+fn safe_relative_export_target(raw: &str) -> Result<String, RequestError> {
     let mut path = raw.replace('\\', "/");
     while let Some(stripped) = path.strip_prefix("./") {
         path = stripped.to_owned();
     }
-    validate_image_target(&path)?;
+    validate_export_target(&path)?;
     Ok(path)
-}
-
-fn read_bounded_image(
-    path: &Path,
-    index: usize,
-) -> Result<(Vec<u8>, fs::Metadata), RequestError> {
-    let mut file = fs::File::open(path).map_err(|error| {
-        RequestError::io(format!("open task image {index}: {error}"))
-    })?;
-    let before = file.metadata().map_err(|error| {
-        RequestError::io(format!("stat task image {index}: {error}"))
-    })?;
-    if !before.is_file() {
-        return Err(RequestError::image_refused(
-            "image_not_regular",
-            format!("task image {index} is not a regular file"),
-        ));
-    }
-    if before.len() > MAX_REQUEST_ATTACHMENT_BYTES {
-        return Err(RequestError::image_refused(
-            "image_too_large",
-            format!("task image {index} exceeds the {MAX_REQUEST_ATTACHMENT_BYTES}-byte limit"),
-        ));
-    }
-    let mut bytes = Vec::with_capacity(before.len() as usize);
-    file.by_ref()
-        .take(MAX_REQUEST_ATTACHMENT_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|error| {
-            RequestError::io(format!("read task image {index}: {error}"))
-        })?;
-    let after = file.metadata().map_err(|error| {
-        RequestError::io(format!("stat task image {index}: {error}"))
-    })?;
-    if bytes.len() as u64 > MAX_REQUEST_ATTACHMENT_BYTES
-        || !same_file_version(&before, &after)
-    {
-        return Err(RequestError::image_refused(
-            "image_changed",
-            format!("task image {index} changed while it was read"),
-        ));
-    }
-    Ok((bytes, after))
-}
-
-fn same_file_version(left: &fs::Metadata, right: &fs::Metadata) -> bool {
-    let same_version = left.len() == right.len()
-        && left.modified().ok() == right.modified().ok();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        same_version && left.dev() == right.dev() && left.ino() == right.ino()
-    }
-    #[cfg(not(unix))]
-    {
-        same_version
-    }
 }
 
 /// Normalize a `--note` path to a clean vault-relative Markdown path.
@@ -2214,6 +2041,17 @@ struct LineLink {
     target: String,
     alias: Option<String>,
     embed: bool,
+}
+
+impl LineLink {
+    /// Original destination including the fragment, without any display alias.
+    fn destination<'a>(&self, line: &'a str) -> &'a str {
+        line[self.start + 2..self.end - 2]
+            .split('|')
+            .next()
+            .unwrap_or_default()
+            .trim()
+    }
 }
 
 /// Every `[[…]]` link on one line, code spans ignored.

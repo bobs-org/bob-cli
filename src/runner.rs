@@ -231,7 +231,7 @@ const AGENTS_MEMBERS: &[Member] = &[
     },
     Member {
         name: "requests",
-        about: "List live tasks tagged #agent, #agent_plan, or #agent_research",
+        about: crate::native::agents::requests_cli::REQUESTS_ABOUT,
         leaf: Leaf {
             native_command: NativeCommand::AgentsRequests,
             script_command: None,
@@ -1529,7 +1529,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",

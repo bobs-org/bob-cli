@@ -5,8 +5,9 @@ use std::{fs, path::Path};
 use serde::Serialize;
 
 use super::{
-    note_tasks, slash_path, snapshot_title, stable_key, task_lane,
-    LinkResolution, NoteView, Vault,
+    line_links, note_tasks, percent_decode, slash_path, snapshot_title,
+    stable_key, task_lane, AnatomyRole, AnatomyRow, LinkResolution, NoteView,
+    Vault,
 };
 use crate::native::{
     agents::links::agent_link_spans, note_tasks::BlockIdLookup,
@@ -18,7 +19,7 @@ pub(super) struct Target {
     #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(super) stem: Option<String>,
+    stem: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fragment_kind: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -32,10 +33,93 @@ pub(super) struct Target {
     mail: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct Relation {
+    kind: &'static str,
+    origin: &'static str,
+    targets: Vec<RelationTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+struct RelationTarget {
+    display: String,
+    #[serde(flatten)]
+    target: Target,
+}
+
 impl Vault<'_> {
+    pub(super) fn relations(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        owned: &[&AnatomyRow],
+    ) -> Vec<Relation> {
+        owned
+            .iter()
+            .filter_map(|row| {
+                let kind = row.kind?;
+                if row.role != AnatomyRole::Link
+                    || !matches!(
+                        kind,
+                        "depends-on" | "blocks" | "links" | "linked-from"
+                    )
+                {
+                    return None;
+                }
+                let line = note.line(row.line_index);
+                let targets = line_links(line)
+                    .into_iter()
+                    .filter_map(|link| {
+                        let raw = link.destination(line);
+                        let (display, target) = self.local_target(
+                            relative,
+                            note,
+                            raw,
+                            link.alias.unwrap_or_default(),
+                        )?;
+                        Some(RelationTarget { display, target })
+                    })
+                    .collect();
+                Some(Relation {
+                    kind,
+                    origin: row.origin?.name(),
+                    targets,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn local_target(
+        &mut self,
+        relative: &Path,
+        note: &NoteView<'_>,
+        raw: &str,
+        label: String,
+    ) -> Option<(String, Target)> {
+        let decoded = percent_decode(raw);
+        let destination = decoded.trim_start_matches("./");
+        if destination.starts_with(&format!("{}/", self.agents_folder)) {
+            return None;
+        }
+        let target = self.target(relative, note, destination);
+        let display = if label.is_empty() {
+            target.stem.clone().unwrap_or_else(|| {
+                let name = destination.split('#').next().unwrap_or_default();
+                name.rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .trim_end_matches(".md")
+                    .to_owned()
+            })
+        } else {
+            label
+        };
+        Some((display, target))
+    }
+
     /// Resolve a decoded note path with an optional heading or block fragment.
     /// A block in prose is a note link, never a task inferred from its ID.
-    pub(super) fn target(
+    fn target(
         &mut self,
         relative: &Path,
         note: &NoteView<'_>,

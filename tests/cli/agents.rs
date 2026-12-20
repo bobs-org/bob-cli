@@ -789,6 +789,114 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
 }
 
 #[test]
+fn requests_attachment_export_requires_one_index_digest_writer_and_json() {
+    let vault = requests_vault("attachment-export");
+    let root = vault.path();
+    write_note(
+        root,
+        "work.md",
+        concat!(
+            "- [ ] #task Video #agent ^demo\n",
+            "  - ![[vid/demo.mp4|400]]\n",
+            "  - ![[unavailable.mov]]\n",
+        ),
+    );
+    write_note(root, "vid/demo.mp4", "frame");
+    let writer = "agents:\n  writer: bob-image-test\n";
+    let read = |args: &[&str], config| agents_with_config(root, args, config);
+    let listed = read(
+        &["requests", "-t", "work:demo", "-f", "json"],
+        "agents: {}\n",
+    );
+    assert_success(&listed);
+    let listing = json(&listed);
+    let request = &listing["request"];
+    let digest = request["digest"].as_str().unwrap();
+    assert_eq!(request["snapshot"]["images"], serde_json::json!([]));
+    assert!(!stdout(&listed).contains("base64"));
+
+    for args in [
+        &["requests", "-a", "1", "-e", digest, "-f", "json"][..],
+        &["requests", "-t", "work:demo", "-a", "1", "-f", "json"],
+        &["requests", "-t", "work:demo", "-e", digest, "-f", "json"],
+        &[
+            "requests",
+            "-t",
+            "work:demo",
+            "-a",
+            "1",
+            "-i",
+            "1",
+            "-e",
+            digest,
+            "-f",
+            "json",
+        ],
+    ] {
+        let output = read(args, writer);
+        assert_eq!(
+            output.status.code(),
+            Some(2),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(!stdout(&output).contains("base64"));
+    }
+    let text = read(
+        &["requests", "-t", "work:demo", "-a", "1", "-e", digest],
+        writer,
+    );
+    assert_eq!(text.status.code(), Some(2));
+    assert!(stderr(&text).contains("--attachment-index requires --format json"));
+
+    let export = |flag: &str, index: &str, expect: &str, config| {
+        read(
+            &[
+                "requests",
+                "-t",
+                "work:demo",
+                "-f",
+                "json",
+                flag,
+                index,
+                "-e",
+                expect,
+            ],
+            config,
+        )
+    };
+    for (index, expect, config, exit, code) in [
+        ("1", digest, "agents: {}\n", 2, "not_writer"),
+        (
+            "1",
+            digest,
+            "agents:\n  writer: different\n",
+            2,
+            "not_writer",
+        ),
+        ("0", digest, writer, 2, "attachment_index_invalid"),
+        ("2", digest, writer, 2, "attachment_not_found"),
+        ("1", "000000000000", writer, 3, "digest_mismatch"),
+    ] {
+        let refused = export("-a", index, expect, config);
+        assert_eq!(refused.status.code(), Some(exit), "{code}");
+        assert_eq!(json(&refused)["schema_version"], 2);
+        assert_eq!(json(&refused)["error"]["code"], code);
+        assert!(!stdout(&refused).contains("base64"));
+    }
+    let exported = export("--attachment-index", "1", digest, writer);
+    assert_success(&exported);
+    let payload = json(&exported);
+    assert_eq!(payload["schema_version"], 2);
+    assert_eq!(&payload["request"], request);
+    assert!(payload.get("image").is_none());
+    assert_eq!(payload["attachment"]["kind"], "video");
+    assert_eq!(payload["attachment"]["ext"], "mp4");
+    assert_eq!(payload["attachment"]["base64"], "ZnJhbWU=");
+    assert_eq!(payload, json(&export("-a", "1", digest, writer)));
+}
+
+#[test]
 fn requests_detail_labels_a_req_birth_minute_from_today() {
     let vault = TempDir::new("bob-cli-agents-requests-req-birth");
     write_note(
@@ -844,6 +952,7 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
     assert_eq!(
         flags,
         [
+            "attachment-index",
             "bob-dir",
             "expect",
             "format",
@@ -856,6 +965,7 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
         "{help}"
     );
     assert!(help.contains("#agent_research"), "{help}");
+    assert!(help.contains("-a, --attachment-index"), "{help}");
     assert!(help.contains("-i, --image-index"), "{help}");
     assert!(help.contains("-e, --expect"), "{help}");
 }

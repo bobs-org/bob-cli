@@ -11,7 +11,7 @@ Bind agents; list requests; list, show, and update agent notes
 ```text title="bob agents --help"
 Bind agents; list requests; list, show, and update agent notes
 
-Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
+Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
 
 Usage: bob agents [COMMAND]
 
@@ -23,7 +23,7 @@ Commands:
   list      List agent notes with state, task, project, and run (default)
   redo      Request changes on a returned agent run
   refuse    Show or clear why dispatch refused a requested task
-  requests  List live tasks tagged #agent, #agent_plan, or #agent_research
+  requests  List live agent requests or read one task attachment
   show      Show one agent note's facts, evidence, and timeline
   update    Record an agent run's state, return, and events
 
@@ -457,19 +457,24 @@ See docs/agents.md.
 
 ## bob agents requests
 
-List live tasks tagged #agent, #agent_plan, or #agent_research
+List live agent requests or read one task attachment
 
 ```text title="bob agents requests --help"
-List every live task whose own line carries a reserved request tag (#agent, #agent_plan, #agent_research) as one record: a stable locator, a digest of the task block, the lane, the request mode, the residence note and its parent chain, a quoted snapshot (title, requirements, notes, images), an opaque task-owned SASE block state, flags (gmail, recurring, prj_line), and the agent links already on the line. Ready, Next, and In Progress tasks are eligible; Blocked tasks are listed with their reason but are not eligible; Done and Cancelled tasks are never listed. --task reports exactly one task, tagged or not; --note with --line reports the task on one note line, tagged or not. On a targeted JSON request, --image-index with --expect reads one bounded, task-owned image only on the configured dispatch writer. The command is read-only and treats SASE recipes as opaque text; routing a request to a project is the bridge's job. See docs/agents.md.
+List live tasks tagged #agent, #agent_plan, or #agent_research. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, flags, and agent links. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
+
+Use --task or --note with --line to report one task, even if untagged or closed. On the configured dispatch writer, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
 
 Usage: bob agents requests [OPTIONS]
 
 Options:
+  -a, --attachment-index <N>
+          Read one resolved attachment by 1-based index (JSON only)
+
   -b, --bob-dir <DIR>
           Bob vault root; defaults to BOB_DIR or ~/bob
 
   -e, --expect <DIGEST>
-          Require this current task block digest for an image read
+          Require this task block digest for an attachment or image read
 
   -f, --format <FORMAT>
           Output format: text or json
@@ -496,6 +501,7 @@ Examples:
   bob agents requests
   bob agents requests -f json
   bob agents requests -t bob:gkeep-images -f json
+  bob agents requests -t bob:gkeep-images -f json -a 1 -e 1a2b3c4d5e6f
   bob agents requests -t bob:gkeep-images -f json -i 1 -e 1a2b3c4d5e6f
   bob agents requests -t 'work.md@1a2b3c4d'
   bob agents requests -n work.md -l 12 -f json
@@ -504,17 +510,21 @@ Locators (-t):
   note:block-id, [[note#^block-id]], path#^block-id, or path@hex8[~N]
   --note PATH with --line N names the task on line N of PATH
 
+File reads:
+  Pass the digest from the targeted request to --expect.
+  -a indexes snapshot.attachments in source order (images, video, audio, PDFs, clips).
+  -i indexes snapshot.images in its independent image order.
+
 Environment:
   BOB_DIR          Bob vault root when --bob-dir is omitted
   BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
   NO_COLOR         Disable colored output
 
 Exit codes:
-  0  listed (possibly empty), or the task was found
+  0  listed (possibly empty), found the task, or read the file
   1  vault I/O failure
-  2  usage or configuration error, or a bad, missing, or ambiguous --task or --note/--line locator
-
-3  --expect does not match the current task block digest
+  2  usage or configuration error, invalid locator, or refused file read
+  3  --expect does not match the current task block digest
 
 See docs/agents.md.
 ```

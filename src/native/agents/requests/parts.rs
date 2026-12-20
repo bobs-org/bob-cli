@@ -9,8 +9,7 @@ use serde::Serialize;
 
 use super::{
     agent_tags, attachments::Attachments, is_tag_token, line_links,
-    mask_code_spans, percent_decode, targets::Target, task_status_hooks,
-    NoteView, Vault,
+    mask_code_spans, targets::Target, task_status_hooks, NoteView, Vault,
 };
 use crate::native::{clock_tags, task_fields, task_tags};
 
@@ -134,13 +133,7 @@ fn tokens(line: &str) -> Vec<(Range<usize>, Token)> {
     }
     for link in line_links(line) {
         let start = link.start - usize::from(link.embed);
-        let inner = &line[link.start + 2..link.end - 2];
-        let raw = inner
-            .split('|')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_owned();
+        let raw = link.destination(line).to_owned();
         spans.push((
             start..link.end,
             Token::Link {
@@ -238,7 +231,12 @@ impl Vault<'_> {
                     {
                         Some(Part::Embed { attachment })
                     } else {
-                        self.local_link(relative, note, &raw, label)
+                        self.local_target(relative, note, &raw, label).map(
+                            |(display, target)| Part::Link {
+                                display,
+                                target: Box::new(target),
+                            },
+                        )
                     }
                 }
             };
@@ -255,37 +253,6 @@ impl Vault<'_> {
         text.truncate(text.trim_end().len());
         flush_text(&mut parts, &mut text);
         parts
-    }
-
-    fn local_link(
-        &mut self,
-        relative: &Path,
-        note: &NoteView<'_>,
-        raw: &str,
-        label: String,
-    ) -> Option<Part> {
-        let decoded = percent_decode(raw);
-        let destination = decoded.trim_start_matches("./");
-        if destination.starts_with(&format!("{}/", self.agents_folder)) {
-            return None;
-        }
-        let target = self.target(relative, note, destination);
-        let display = if label.is_empty() {
-            target.stem.clone().unwrap_or_else(|| {
-                let name = destination.split('#').next().unwrap_or_default();
-                name.rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches(".md")
-                    .to_owned()
-            })
-        } else {
-            label
-        };
-        Some(Part::Link {
-            display,
-            target: Box::new(target),
-        })
     }
 }
 

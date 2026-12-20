@@ -490,7 +490,7 @@ Each record carries:
 | `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks |
-| `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, and `metadata`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
+| `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
 
@@ -506,12 +506,17 @@ their owner. A subtask contributes a stub. The ordered rows exclude managed
 links, mail wires, logs, refusal rows, and the task's own SASE fence,
 including their contents.
 
+Read `snapshot.relations` for the task's Depends On, Blocks, Links, and
+Linked From lines. Each line carries its authored or generated origin and
+its targets in order. Each target includes display text and the same local
+resolution facts as an inline link, including the lane and agent stems for
+a task. Moved history and legacy Sub-projects lines stay out.
+
 An embed points to a numbered entry in `snapshot.attachments`. For example,
 a note containing only `![[vid/demo.mp4|400]]` has an embed part pointing
 to a video entry even though `snapshot.images` is empty. Check the entry's
 status before using it. These entries describe files without returning
-their bytes. The [image read](#guarded-task-image-reads) still uses the
-independent `images` order.
+their bytes. Use the entry's `n` for a [guarded attachment read](#guarded-task-image-reads).
 
 The original `title` strips tags, agent links, and fields. Each `reqs` entry
 has `{n, path, depth, state, text}` with [semantic req text](task-instants.md#semantic-req-text).
@@ -526,37 +531,42 @@ UTF-8 text. Duplicate, unclosed, or uncertainly indented direct fences are
 `invalid`; Bob reports every affected opener using `duplicate_sase_block`,
 `unclosed_sase_block`, or `ambiguous_sase_block_indent`. A conflict never
 selects a recipe. The entire fence stays out of snapshots, requirement and
-note rows, links, flags, and image discovery, including when the fence is
+note rows, links, flags, and attachment discovery, including when the fence is
 invalid. The task and recipe bytes participate in both `digest` and
-`intent_digest`, so claim, anchor, refusal, and image guards become stale after
+`intent_digest`, so claim, anchor, refusal, and file reads become stale after
 any exact recipe edit.
 
-### Guarded task image reads
+### Guarded task file reads {#guarded-task-image-reads}
 
-The ordinary request record is byte-free. A bridge can opt into one image
-from a targeted JSON request by passing its current `digest` back with the
-1-based image index:
+Start with `bob agents requests -t LOCATOR -f json`. The ordinary request
+contains no file bytes. On the host named by `agents.writer`, pass that
+request's `digest` to `-e/--expect` and choose one 1-based index.
+
+- `-a/--attachment-index N` reads `snapshot.attachments[N-1]`. Only
+  `resolved` images, video, audio, PDFs, and Markdown or text clips in
+  `file/` can be read. Use this order for embed parts.
+- `-i/--image-index N` reads `snapshot.images[N-1]` in its original order.
+  This list covers the task title and its note, requirement, and checklist
+  rows. An image can have different indexes in the two lists.
+
+For example, if the first attachment is a video and the first image is a
+screenshot, these commands read the video and screenshot respectively.
 
 ```bash
-bob agents requests -t 'work.md#^gkeep-images' -f json -i 1 -e 1a2b3c4d5e6f
+bob agents requests -t 'work.md#^demo' -f json -a 1 -e 1a2b3c4d5e6f
+bob agents requests -t 'work.md#^demo' -f json -i 1 -e 1a2b3c4d5e6f
 ```
 
-This read requires `-t`, `-f json`, `-i/--image-index N`, and
-`-e/--expect DIGEST`; it refuses unless `agents.writer` names the current
-host. It reads only images found on the task line or its owned note,
-requirement, and checklist rows. Each call returns at most one image, capped
-at 16 MiB. The response keeps the ordinary `request` intact and adds a
-separate `image` object with `index`, the owning Bob `note`, `positions[]`
-(`owner_kind`, `owner_position`, `embed_position`, and source `line`),
-`size`, `sha256`, and standard `base64` bytes. Repeated embeds share one
-image index and retain all their positions. No path is accepted from the
-caller.
+Both reads require `-t`, `-f json`, and `-e`. No caller-supplied file path
+is accepted. The response keeps `request` intact and adds one
+[`attachment` or `image` object](reference/json-outputs.md#agent-request-snapshots)
+with the bytes, size, SHA-256, and every source position.
 
-The read rechecks the task digest, validates the original and decoded target,
-and refuses absolute, traversing, hidden, excluded, remote, ambiguous,
-missing, non-file, or out-of-vault targets. A stale digest exits 3. A file
-that exceeds the byte cap or changes during the read is refused without
-returning partial bytes.
+Bob checks the task digest before and after reading, validates the original
+and decoded targets, and refuses absolute, traversing, hidden, excluded,
+remote, ambiguous, missing, non-file, or out-of-vault targets. A stale
+digest exits 3. If the file exceeds 16 MiB or changes during the read, Bob
+refuses the read without returning partial bytes.
 
 `intent_digest` is what the task asks for. Anchoring a block ID, binding an
 agent link, and writing, replacing, or clearing a managed
@@ -665,7 +675,7 @@ syncs.
 
 Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
 schema 1 except `bob agents requests`, which uses schema 2 for list, targeted,
-image, and error envelopes. Other agent commands remain on schema 1.
+attachment, image, and error envelopes. Other agent commands remain on schema 1.
 
 | Command | Shape |
 | --- | --- |
@@ -678,6 +688,7 @@ image, and error envelopes. Other agent commands remain on schema 1.
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
 | `bob agents requests` | `schema_version: 2`, `count`, `eligible`, `requests[]` (each with `sase_block`), `warnings[]` |
 | `bob agents requests -t` / `-n -l` | `schema_version: 2`, `request` (including untagged tasks), `warnings[]` |
+| `bob agents requests -t -f json -a -e` | `schema_version: 2`, `request`, `attachment`, `warnings[]` |
 | `bob agents requests -t -f json -i -e` | `schema_version: 2`, `request`, `image`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
@@ -745,8 +756,8 @@ Refusals from requests use `{"ok":false,"schema_version":2,"error":{"code","mess
 | `mail_close_confirmation_required` | 2 | `accept` named a Gmail-bound task |
 | `evidence_invalid` | 2 | `-E` is unreadable or not one of the accepted shapes |
 | `invalid_value` | 2 | `-r`, `-q`, or `-B` is empty, `-e` is not a 12-hex digest, `anchor -R` is not a 16-hex revision, a claim's `-r` differs from its `-q`, `update -R` is over 60 characters, `update -P` is over 40 characters, `update -T` is over 160 characters, an instant is not RFC 3339, `refuse -r`/`-F` is empty, `--feedback-file` is empty or over 2000 characters, or `--supersedes` is empty, not a claim, or not the currently linked stem |
-| `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or `requests -i -e` no longer matches the task block |
-| `invalid_digest`, `image_*` | 2 | The guarded image read has an invalid index or digest, or its target is unsafe, nonlocal, missing, ambiguous, non-regular, or too large |
+| `digest_mismatch` | 3 | `bind -e` no longer matches the task block, `anchor -e`/`-n` no longer matches the task's intent digest or occurrence, or the digest for `requests -a` or `requests -i` no longer matches the task block |
+| `invalid_digest`, `attachment_*`, `image_*` | 2 | The [guarded file read](#guarded-task-image-reads) has an invalid index, format, or digest, or the file is unsupported, unsafe, missing, ambiguous, non-regular, too large, or changed |
 | `task_closed` | 2 | `bind`, `anchor`, or `refuse` names a Done or Cancelled task |
 | `agent_run_bound` | 2 | `bind` names a run already bound to another task |
 | `request_conflict` | 2 | A [claim](#claim) names another request for the same task and agent, or its request with another bead |
