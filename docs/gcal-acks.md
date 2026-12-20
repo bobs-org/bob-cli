@@ -73,10 +73,13 @@ one-shot selector such as `-i ID` in scripts.
 | `e` | Edit the note in `$VISUAL`, then `$EDITOR`, or `vi` if neither is set. |
 | `s` | Skip this run; the event returns next time. |
 | `o` | Open the event in Google Calendar. |
+| `b` | Return to the previous unanswered card. |
 | `A` | Adopt organizer-description directives when the card shows the fragile-directives hint. |
 | `q`, Esc | Quit. Answers already given are saved. |
 | Ctrl-C | Quit with exit code `130`; answers already given are saved. |
 | `?` | Show the available keys. |
+
+Arrow keys are ignored by the one-key session; they do not quit it. Esc by itself quits.
 
 When `n`, `e`, or `A` produces prose beginning with a valid route name and
 there is no explicit `@route`, the session asks whether to save the name as

@@ -1743,6 +1743,33 @@ impl SessionInput {
         self.pending.push_front(byte);
     }
 
+    /// Treat terminal cursor-key escape sequences as navigation noise. A
+    /// standalone Esc remains the session quit key.
+    fn read_session_key(&mut self) -> KeyRead {
+        let first = self.read_byte();
+        if !matches!(first, KeyRead::Byte(0x1b)) {
+            return first;
+        }
+        #[cfg(unix)]
+        if self.has_data(30) {
+            if matches!(self.read_byte(), KeyRead::Byte(b'[')) {
+                for _ in 0..8 {
+                    match self.read_byte() {
+                        KeyRead::Byte(byte @ 0x40..=0x7e) => {
+                            let _ = byte;
+                            return KeyRead::Byte(0);
+                        }
+                        KeyRead::Byte(_) => {}
+                        other => return other,
+                    }
+                }
+                return KeyRead::Byte(0);
+            }
+            return KeyRead::Byte(0);
+        }
+        first
+    }
+
     /// Cooked line read: the caller suspends the raw guard first, so the
     /// terminal echoes and buffers the line. Strips one trailing carriage
     /// return for `\r\n` writers.
@@ -2080,10 +2107,10 @@ fn render_card(
 
 fn render_keys(fragile: bool) {
     if fragile {
-        eprintln!("a ack   n note   e editor   s skip   o open   q quit   ? more   A adopt");
+        eprintln!("a ack   n note   e editor   s skip   o open   b back   q quit   ? more   A adopt");
     } else {
         eprintln!(
-            "a ack   n note   e editor   s skip   o open   q quit   ? more"
+            "a ack   n note   e editor   s skip   o open   b back   q quit   ? more"
         );
     }
 }
@@ -2094,6 +2121,7 @@ fn render_help(fragile: bool) {
     eprintln!("e  edit the note in $VISUAL/$EDITOR");
     eprintln!("s  skip this run; the event returns next time");
     eprintln!("o  open the Calendar link in a browser (does not answer)");
+    eprintln!("b  return to the previous card");
     eprintln!("q  quit · Esc and Ctrl-C quit too; answers so far are saved");
     if fragile {
         eprintln!("A  adopt the Google description lines into a note (this card only)");
@@ -2640,6 +2668,7 @@ impl<'a> Session<'a> {
     }
 
     fn do_note_line(&mut self, index: usize) -> CardOutcome {
+        eprintln!("Note text: prose or note directives; prefix route names with @ to set a root.");
         let draft = match self.cooked_line("Note › ") {
             LineRead::Interrupted => {
                 self.print_summary();
@@ -2859,16 +2888,23 @@ fn run_session(
         }
     }
     let total = session.cards.len();
+    let mut cursor = 0usize;
     loop {
         #[cfg(unix)]
         if session_interrupted() {
             session.print_summary();
             return 130;
         }
-        let Some(index) = session
-            .cards
+        let Some(index) = session.cards[cursor.min(session.cards.len())..]
             .iter()
             .position(|card| card.state == CardState::Pending)
+            .map(|offset| cursor.min(session.cards.len()) + offset)
+            .or_else(|| {
+                session
+                    .cards
+                    .iter()
+                    .position(|card| card.state == CardState::Pending)
+            })
         else {
             session.print_summary();
             return 0;
@@ -2887,7 +2923,7 @@ fn run_session(
         }
         render_keys(fragile);
         session.print_waiting_footer();
-        match session.input.read_byte() {
+        match session.input.read_session_key() {
             KeyRead::Interrupted => {
                 session.print_summary();
                 return 130;
@@ -2931,10 +2967,21 @@ fn run_session(
             KeyRead::Byte(b'?') => {
                 render_help(fragile);
             }
+            KeyRead::Byte(b'b') => {
+                if let Some(previous) = session.cards[..index]
+                    .iter()
+                    .rposition(|card| card.state == CardState::Pending)
+                {
+                    cursor = previous;
+                }
+            }
             KeyRead::Byte(b'\r') | KeyRead::Byte(b'\n') => {}
             KeyRead::Byte(_) => {
                 eprintln!("press ? for the session keys");
             }
+        }
+        if session.cards[index].state != CardState::Pending {
+            cursor = index.saturating_add(1);
         }
         #[cfg(unix)]
         if session_interrupted() {
