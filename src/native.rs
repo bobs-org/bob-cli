@@ -215,6 +215,7 @@ pub(crate) mod test_stub;
 pub(crate) mod url_routing;
 pub(crate) mod vault_cache;
 mod vault_clobber;
+mod vault_emptied;
 pub(crate) mod vault_git;
 mod vault_links;
 mod vault_merge_union;

@@ -2850,3 +2850,281 @@ fn collect_vault_files(
         }
     }
 }
+
+fn emptied_note_body() -> String {
+    (1..=73)
+        .map(|line| format!("line {line:02} task content ^line-{line:02}\n"))
+        .collect::<String>()
+        + "## Pomodoros\n"
+}
+
+fn age_file_old(path: &Path) {
+    use std::time::{Duration, SystemTime};
+    let old = SystemTime::now() - Duration::from_secs(10);
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap_or_else(|error| panic!("open {}: {error}", path.display()))
+        .set_times(fs::FileTimes::new().set_modified(old))
+        .unwrap_or_else(|error| panic!("age {}: {error}", path.display()));
+}
+
+fn seed_emptied_note(vault: &Path) -> String {
+    let body = emptied_note_body();
+    let path = vault.join("2026/20261220.md");
+    write_bytes(&path, body.as_bytes());
+    git_in(vault, ["add", "."]);
+    git_in(vault, ["commit", "-q", "-m", "seed daily note"]);
+    git_in(vault, ["push", "-q", "origin", "master"]);
+    body
+}
+
+#[test]
+fn vault_sync_restores_emptied_note_instead_of_committing() {
+    let temp = TempDir::new("bob-cli-vault-sync-emptied");
+    let (vault, remote, _peer) = init_vault_sync_pair(&temp);
+    let body = seed_emptied_note(&vault);
+    let log_before = stdout(&git_in(
+        &vault,
+        ["log", "--format=%H", "--", "2026/20261220.md"],
+    ));
+
+    let note = vault.join("2026/20261220.md");
+    write_bytes(&note, b"");
+    age_file_old(&note);
+
+    let output = vault_sync_command(&vault, &temp)
+        .env("HOSTNAME", "athena")
+        .output()
+        .expect("run emptied vault-sync");
+    assert_success(&output);
+    let stderr_text = stderr(&output);
+    assert!(
+        stderr_text.contains("restored emptied 2026/20261220.md"),
+        "expected restore warning:\n{}",
+        format_output(&output)
+    );
+    assert_eq!(
+        fs::read_to_string(&note).expect("read restored note"),
+        body,
+        "HEAD bytes should be restored"
+    );
+
+    let log_after = stdout(&git_in(
+        &vault,
+        ["log", "--format=%H", "--", "2026/20261220.md"],
+    ));
+    assert_eq!(
+        log_before, log_after,
+        "no new commit should touch the emptied path"
+    );
+    assert_eq!(
+        stdout(&git([
+            "--git-dir",
+            path_str(&remote),
+            "show",
+            "master:2026/20261220.md"
+        ])),
+        body,
+        "empty blob must not reach the remote"
+    );
+    let remote_log = stdout(&git([
+        "--git-dir",
+        path_str(&remote),
+        "show",
+        "master:_conflicts/sync_conflicts.md",
+    ]));
+    assert!(
+        remote_log.contains("2026/20261220.md")
+            && remote_log.contains("emptied to 0 bytes -> restored from HEAD"),
+        "conflict log should record the restore:\n{remote_log}"
+    );
+    assert!(
+        quarantined_conflict_files(&vault).is_empty(),
+        "emptied restore writes no conflict copy"
+    );
+
+    let status = read_vault_sync_status(&temp);
+    assert_eq!(status["clobbers"].as_array().map(Vec::len), Some(1));
+    assert_eq!(status["clobbers"][0]["path"], "2026/20261220.md");
+    assert_eq!(status["clobbers"][0]["action"], "restored_emptied");
+    assert!(
+        status["clobbers"][0]["conflict_copy"].is_null(),
+        "emptied restore has no conflict copy:\n{status}"
+    );
+    assert_eq!(status["recent_clobbers"].as_array().map(Vec::len), Some(1));
+    assert_eq!(status["recent_clobbers"][0]["action"], "restored_emptied");
+
+    let panel = vault_sync_command(&vault, &temp)
+        .args(["status"])
+        .output()
+        .expect("run vault-sync status");
+    assert_success(&panel);
+    let panel_out = stdout(&panel);
+    assert!(
+        panel_out.contains("2026/20261220.md")
+            && panel_out.contains("restored_emptied"),
+        "human status should show the restore:\n{panel_out}"
+    );
+}
+
+#[test]
+fn vault_sync_dry_run_reports_emptied_without_writing() {
+    let temp = TempDir::new("bob-cli-vault-sync-emptied-dry");
+    let (vault, _remote, _peer) = init_vault_sync_pair(&temp);
+    let body = seed_emptied_note(&vault);
+    let note = vault.join("2026/20261220.md");
+    write_bytes(&note, b"");
+    age_file_old(&note);
+    let head_before = stdout(&git_in(&vault, ["rev-parse", "HEAD"]));
+
+    let output = vault_sync_command(&vault, &temp)
+        .arg("--dry-run")
+        .output()
+        .expect("run emptied dry-run");
+    assert_success(&output);
+    assert!(
+        stderr(&output).contains("would restore emptied 2026/20261220.md"),
+        "dry-run should name the would-restore action:\n{}",
+        format_output(&output)
+    );
+    assert_eq!(
+        fs::read(&note).expect("read untouched note"),
+        b"",
+        "dry-run must leave the empty file alone"
+    );
+    assert_eq!(
+        stdout(&git_in(&vault, ["show", "HEAD:2026/20261220.md"])),
+        body
+    );
+    assert!(
+        !vault.join("_conflicts/sync_conflicts.md").exists(),
+        "dry-run must not write the conflict log"
+    );
+    assert!(
+        !vault_sync_state_file(&temp).exists(),
+        "dry-run must not write the status file"
+    );
+    assert_eq!(
+        stdout(&git_in(&vault, ["rev-parse", "HEAD"])),
+        head_before,
+        "dry-run must not commit"
+    );
+}
+
+#[test]
+fn vault_sync_commits_zeroed_non_markdown_file() {
+    let temp = TempDir::new("bob-cli-vault-sync-emptied-non-md");
+    let (vault, remote, _peer) = init_vault_sync_pair(&temp);
+    write_file(&vault.join("notes.json"), "{\"a\": 1}\n");
+    write_file(&vault.join("note.md"), "hello\n");
+    git_in(&vault, ["add", "."]);
+    git_in(&vault, ["commit", "-q", "-m", "seed json and md"]);
+    git_in(&vault, ["push", "-q", "origin", "master"]);
+
+    let json = vault.join("notes.json");
+    write_bytes(&json, b"");
+    age_file_old(&json);
+
+    let output = vault_sync_command(&vault, &temp)
+        .env("HOSTNAME", "athena")
+        .output()
+        .expect("run non-md vault-sync");
+    assert_success(&output);
+    assert!(
+        !stderr(&output).contains("restored emptied notes.json"),
+        "non-markdown must not restore:\n{}",
+        format_output(&output)
+    );
+    assert_eq!(
+        stdout(&git([
+            "--git-dir",
+            path_str(&remote),
+            "show",
+            "master:notes.json"
+        ])),
+        "",
+        "zeroed non-markdown should commit as before"
+    );
+    let status = read_vault_sync_status(&temp);
+    assert_eq!(status["clobbers"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn vault_sync_commits_deleted_note_as_deletion() {
+    let temp = TempDir::new("bob-cli-vault-sync-emptied-delete");
+    let (vault, remote, _peer) = init_vault_sync_pair(&temp);
+    write_file(&vault.join("todelete.md"), "bye\n");
+    git_in(&vault, ["add", "."]);
+    git_in(&vault, ["commit", "-q", "-m", "seed deletable"]);
+    git_in(&vault, ["push", "-q", "origin", "master"]);
+
+    fs::remove_file(vault.join("todelete.md")).expect("delete note");
+    let output = vault_sync_command(&vault, &temp)
+        .env("HOSTNAME", "athena")
+        .output()
+        .expect("run delete vault-sync");
+    assert_success(&output);
+    let ls = git_maybe_in(&vault, ["ls-tree", "HEAD", "--", "todelete.md"]);
+    assert_eq!(
+        String::from_utf8_lossy(&ls.stdout).trim(),
+        "",
+        "deletion should commit"
+    );
+    let remote_ls = git([
+        "--git-dir",
+        path_str(&remote),
+        "ls-tree",
+        "master",
+        "--",
+        "todelete.md",
+    ]);
+    assert_eq!(
+        String::from_utf8_lossy(&remote_ls.stdout).trim(),
+        "",
+        "deletion should reach the remote"
+    );
+    let status = read_vault_sync_status(&temp);
+    assert_eq!(status["clobbers"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn vault_sync_refilled_note_commits_fresh_content() {
+    let temp = TempDir::new("bob-cli-vault-sync-emptied-refill");
+    let (vault, remote, _peer) = init_vault_sync_pair(&temp);
+    let body = seed_emptied_note(&vault);
+    let note = vault.join("2026/20261220.md");
+    write_bytes(&note, b"");
+
+    let refill = format!("{body}refilled line\n");
+    let refill_path = note.clone();
+    let handle = thread::spawn(move || {
+        thread::sleep(std::time::Duration::from_millis(500));
+        write_bytes(&refill_path, refill.as_bytes());
+    });
+
+    let output = vault_sync_command(&vault, &temp)
+        .env("HOSTNAME", "athena")
+        .output()
+        .expect("run refill vault-sync");
+    handle.join().expect("refill thread");
+    assert_success(&output);
+    assert!(
+        !stderr(&output).contains("restored emptied"),
+        "refilled note must not restore:\n{}",
+        format_output(&output)
+    );
+    let committed = stdout(&git([
+        "--git-dir",
+        path_str(&remote),
+        "show",
+        "master:2026/20261220.md",
+    ]));
+    assert!(
+        committed.contains("refilled line"),
+        "refilled content should commit:\n{committed}"
+    );
+    let status = read_vault_sync_status(&temp);
+    assert_eq!(status["clobbers"].as_array().map(Vec::len), Some(0));
+    assert_eq!(status["recent_clobbers"].as_array().map(Vec::len), Some(0));
+}

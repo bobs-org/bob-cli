@@ -22,8 +22,10 @@ The full cycle is:
    complete a fast-forward whose index and worktree were updated before a Git lock
    prevented `HEAD` from moving.
 2. Read `git status --porcelain`; only stage when there are local changes.
-3. Detect displaced-plus-foreign-identity rewrites of tracked notes and quarantine
-   them (see [Clobbered notes](#clobbered-notes)) before staging. Also look for task
+3. Restore tracked Markdown notes emptied to 0 bytes from `HEAD`
+   (see [Emptied notes](#emptied-notes)), then detect displaced-plus-foreign-identity
+   rewrites of tracked notes and quarantine them
+   (see [Clobbered notes](#clobbered-notes)) before staging. Also look for task
    block IDs this host removed and report confirmed losses (see [Lost tasks](#lost-tasks)).
    Dry runs report what they would do and write nothing.
 4. Refuse any file at or above 95 MiB before staging, and warn at or above 50 MiB.
@@ -275,6 +277,50 @@ If a clobber was already committed:
    mirrors.
 4. `bob ref scan --dry-run`.
 5. `bob vault-sync`.
+
+## Emptied notes
+
+Vault-sync restores a tracked Markdown note (`*.md`) that was truncated to exactly
+0 bytes instead of committing the empty blob. Deleted, renamed, and untracked paths
+stay out of scope (deleting a note remains legitimate), as does whitespace-only
+content. Only `_conflicts/` is excluded: canonical daily notes (`YYYY/YYYYMMDD*.md`),
+`done/`, and every other directory are in scope.
+
+A path is flagged only when all of these hold:
+
+- Its porcelain status is modified (` M`, `M `, `MM`).
+- Its `HEAD` blob is non-empty.
+- Its working-tree file is exactly 0 bytes.
+
+When a candidate's mtime is younger than about 3 seconds, vault-sync polls about
+every 250 ms until that grace has passed. A note that refills during the grace is
+treated as a normal change and commits. A note that stays empty is re-checked at 0
+bytes immediately before acting, then restored in place from the `HEAD` bytes with
+an atomic temp-file plus rename.
+
+There is no conflict copy, because there is nothing to keep. Vault-sync appends a
+line to `_conflicts/sync_conflicts.md`, for example
+`- <ts> <path> emptied to 0 bytes -> restored from HEAD <short-sha> (<N> lines)`,
+and force-adds the log. It records a `ClobberRecord` with `action:
+"restored_emptied"` in `clobbers` and the capped `recent_clobbers`, prints a red
+stderr warning even under `-q`, and sends the best-effort desktop notification
+(`BOB_VAULT_SYNC_NOTIFY=0` suppresses it). The human status panel shows the path
+with its `restored_emptied` action and evidence. Dry runs print
+`would restore emptied <path>` and write nothing.
+
+The check runs before the clobber and task-loss scans, so those scans see the
+restored note. Canonical daily notes are covered here even though the clobber
+detector skips them: an empty daily note has no foreign identity to match, but its
+empty-blob signature is unambiguous. A torn staging read is covered by a second
+pass: after staging, vault-sync inspects the index for a staged empty blob whose
+`HEAD` blob is not empty, applies the same settle step, re-stages a refilled note,
+and otherwise restores it and stages the result back to `HEAD`.
+
+To blank a note on purpose, delete it, or establish the empty blob with a scoped
+commit while the maintenance lock is held. Adapt the clobber acceptance block
+above for this: preview with `git status`, copy nothing back, and run
+`git add -- <note> && git commit` under `flock` on `$BOB_VAULT_SYNC_LOCK_FILE`
+(`bob_sync.lock`) without an interleaving `bob vault-sync`.
 
 ## Lost tasks
 
@@ -996,9 +1042,11 @@ committed, push retries, duration, conflict-copy paths, the `auto_merged` Markdo
 whose conflict was resolved by a same-point insertion union, interrupted-merge recovery,
 `aborted_merge_head`, `halted_merge_head`, `interrupted_fast_forward_recovered`, this
 cycle's `clobbers` and the persistent `recent_clobbers` (last 10), and the last error.
-The halted SHA and clobber rows are shown in red in the human status panel. `clobbers`
-resets each cycle; `recent_clobbers` keeps the latest detections so a 15-second follow-up
-cycle does not hide them.
+A `clobbers` row is either `quarantined` (with a `matched_note`, evidence, and
+conflict copy) or `restored_emptied` (an emptied note restored from `HEAD`, with no
+conflict copy). The halted SHA and clobber rows are shown in red in the human status
+panel. `clobbers` resets each cycle; `recent_clobbers` keeps the latest detections so
+a 15-second follow-up cycle does not hide them.
 
 ## Rollback
 

@@ -353,7 +353,7 @@ fn task_line_body(line: &str) -> Option<&str> {
     collect_done::has_task_tag(line).then_some(body)
 }
 
-fn git_head_blob(
+pub(crate) fn git_head_blob(
     vault: &Path,
     child_env: &ChildEnv,
     path: &Path,

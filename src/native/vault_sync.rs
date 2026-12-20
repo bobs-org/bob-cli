@@ -23,7 +23,7 @@ use super::{
     human_bytes::human_bytes,
     ob::{self, ChildEnv},
     style::Styler,
-    vault_clobber,
+    vault_clobber, vault_emptied,
     vault_merge_union::{self, UnionInput, UnionOutcome},
     vault_task_loss::{self, PendingTaskLoss, TaskLossRecord},
 };
@@ -729,6 +729,17 @@ fn run_cycle_inner(
     if !skip_untracked.is_empty() {
         changed_paths.retain(|entry| !skip_untracked.contains(&entry.path));
     }
+    let emptied_force_add = handle_emptied(
+        vault,
+        child_env,
+        options,
+        styler,
+        status,
+        &changed_paths,
+    )?;
+    if !emptied_force_add.is_empty() {
+        changed_paths = working_tree_status(vault, child_env)?;
+    }
     let clobber_force_add = handle_clobbers(
         vault,
         child_env,
@@ -745,7 +756,8 @@ fn run_cycle_inner(
     if !task_loss_force_add.is_empty() {
         changed_paths = working_tree_status(vault, child_env)?;
     }
-    let mut force_add = clobber_force_add;
+    let mut force_add = emptied_force_add;
+    force_add.extend(clobber_force_add);
     force_add.extend(task_loss_force_add);
     force_add.sort();
     force_add.dedup();
@@ -788,6 +800,10 @@ fn run_cycle_inner(
                 git_add_path(vault, child_env, path)?;
             }
         }
+    }
+
+    if !options.dry_run {
+        handle_emptied_backstop(vault, child_env, styler, status)?;
     }
 
     if options.dry_run {
@@ -991,12 +1007,247 @@ fn quarantine_clobber_hit(
     Ok(Some((conflict_copy, refreshed)))
 }
 
+fn handle_emptied(
+    vault: &Path,
+    child_env: &ChildEnv,
+    options: &RunOptions,
+    styler: &Styler,
+    status: &mut StatusRecord,
+    changed_paths: &[StatusEntry],
+) -> Result<Vec<PathBuf>, CycleError> {
+    let candidates = changed_paths
+        .iter()
+        .filter(|entry| {
+            vault_emptied::is_emptied_candidate(&entry.code, &entry.path)
+        })
+        .map(|entry| entry.path.clone())
+        .collect::<Vec<_>>();
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let hits = vault_emptied::detect_emptied(vault, child_env, &candidates)
+        .map_err(CycleError::fatal)?;
+    if hits.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    if options.dry_run {
+        for hit in &hits {
+            clobber_warn(
+                styler,
+                &format!("would restore emptied {}", display_path(&hit.path)),
+            );
+        }
+        return Ok(Vec::new());
+    }
+
+    let head_sha = rev_parse(vault, child_env, "HEAD")?
+        .map(|sha| short_sha(&sha))
+        .unwrap_or_else(|| "HEAD".to_string());
+    let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
+    let detected_at = now_rfc3339();
+    let mut note_lines = Vec::new();
+    let mut records = Vec::new();
+
+    for hit in &hits {
+        let path_display = display_path(&hit.path);
+        // Final size gate immediately before acting.
+        match fs::metadata(vault.join(&hit.path)).map(|metadata| metadata.len())
+        {
+            Ok(0) => {}
+            _ => continue,
+        }
+        restore_head_bytes(vault, &hit.path, &hit.head_bytes)?;
+        let line_count =
+            String::from_utf8_lossy(&hit.head_bytes).lines().count();
+        clobber_warn(
+            styler,
+            &format!(
+                "restored emptied {path_display} from HEAD {head_sha} ({line_count} lines)"
+            ),
+        );
+        note_lines.push(format!(
+            "- {timestamp} {path_display} emptied to 0 bytes -> restored from HEAD {head_sha} ({line_count} lines)"
+        ));
+        records.push(ClobberRecord {
+            path: path_display,
+            matched_note: String::new(),
+            evidence: format!(
+                "emptied to 0 bytes; restored from HEAD {head_sha} ({line_count} lines)"
+            ),
+            action: "restored_emptied".to_string(),
+            conflict_copy: None,
+            detected_at: detected_at.clone(),
+        });
+    }
+
+    if records.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    append_conflict_log(vault, &conflict_log, &note_lines)?;
+    record_clobbers(status, records.clone());
+    notify_emptied_restores(&records);
+    Ok(vec![conflict_log])
+}
+
+fn handle_emptied_backstop(
+    vault: &Path,
+    child_env: &ChildEnv,
+    styler: &Styler,
+    status: &mut StatusRecord,
+) -> Result<(), CycleError> {
+    let staged = cached_staged_paths(vault, child_env)?;
+    let mut candidates = Vec::new();
+    for path in staged {
+        if !vault_emptied::is_emptied_scan_path(&path) {
+            continue;
+        }
+        let staged_id = staged_blob_id(vault, child_env, &path)?;
+        let Some(staged_id) = staged_id else {
+            continue;
+        };
+        if staged_id != vault_emptied::EMPTY_BLOB_ID {
+            continue;
+        }
+        let head_bytes =
+            match vault_clobber::git_head_blob(vault, child_env, &path) {
+                Ok(bytes) => bytes,
+                Err(_) => continue,
+            };
+        if head_bytes.is_empty() {
+            continue;
+        }
+        candidates.push((path, head_bytes));
+    }
+    if candidates.is_empty() {
+        return Ok(());
+    }
+
+    let head_sha = rev_parse(vault, child_env, "HEAD")?
+        .map(|sha| short_sha(&sha))
+        .unwrap_or_else(|| "HEAD".to_string());
+    let timestamp = Local::now().format("%Y-%m-%dT%H%M%S%z").to_string();
+    let detected_at = now_rfc3339();
+    let mut note_lines = Vec::new();
+    let mut records = Vec::new();
+
+    for (path, head_bytes) in &candidates {
+        let outcome = vault_emptied::settle_backstop_path(vault, path);
+        if vault_emptied::is_refilled_outcome(outcome) {
+            // The note refilled during the grace: stage the fresh content
+            // instead of the torn empty read.
+            git_add_path(vault, child_env, path)?;
+            continue;
+        }
+        if !vault_emptied::is_still_empty_outcome(outcome) {
+            continue;
+        }
+        match fs::metadata(vault.join(path)).map(|metadata| metadata.len()) {
+            Ok(0) => {}
+            _ => {
+                let _ = git_add_path(vault, child_env, path);
+                continue;
+            }
+        }
+        restore_head_bytes(vault, path, head_bytes)?;
+        git_add_path(vault, child_env, path)?;
+        let path_display = display_path(path);
+        let line_count = String::from_utf8_lossy(head_bytes).lines().count();
+        clobber_warn(
+            styler,
+            &format!(
+                "restored emptied {path_display} from HEAD {head_sha} ({line_count} lines)"
+            ),
+        );
+        note_lines.push(format!(
+            "- {timestamp} {path_display} emptied to 0 bytes -> restored from HEAD {head_sha} ({line_count} lines)"
+        ));
+        records.push(ClobberRecord {
+            path: path_display,
+            matched_note: String::new(),
+            evidence: format!(
+                "emptied to 0 bytes; restored from HEAD {head_sha} ({line_count} lines)"
+            ),
+            action: "restored_emptied".to_string(),
+            conflict_copy: None,
+            detected_at: detected_at.clone(),
+        });
+    }
+
+    if records.is_empty() {
+        return Ok(());
+    }
+    let conflict_log = PathBuf::from("_conflicts").join("sync_conflicts.md");
+    append_conflict_log(vault, &conflict_log, &note_lines)?;
+    git_add_path(vault, child_env, &conflict_log)?;
+    record_clobbers(status, records.clone());
+    notify_emptied_restores(&records);
+    Ok(())
+}
+
+fn cached_staged_paths(
+    vault: &Path,
+    child_env: &ChildEnv,
+) -> Result<Vec<PathBuf>, CycleError> {
+    let output = git_output(
+        vault,
+        child_env,
+        ["diff", "--cached", "--name-only", "-z"],
+    )?;
+    if !output.status.success() {
+        return Err(CycleError::from_output(
+            "git diff --cached --name-only",
+            output,
+        ));
+    }
+    Ok(output
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|record| !record.is_empty())
+        .map(|record| {
+            PathBuf::from(String::from_utf8_lossy(record).into_owned())
+        })
+        .collect())
+}
+
+fn staged_blob_id(
+    vault: &Path,
+    child_env: &ChildEnv,
+    path: &Path,
+) -> Result<Option<String>, CycleError> {
+    let mut spec = std::ffi::OsString::from(":");
+    spec.push(path.as_os_str());
+    let output = git_output_os(
+        vault,
+        child_env,
+        &[
+            std::ffi::OsStr::new("rev-parse"),
+            std::ffi::OsStr::new("--verify"),
+            std::ffi::OsStr::new("--quiet"),
+        ],
+        Path::new(&spec),
+    )?;
+    match output.status.code() {
+        Some(0) => Ok(Some(
+            String::from_utf8_lossy(&output.stdout).trim().to_string(),
+        )),
+        Some(1) => Ok(None),
+        _ => Err(CycleError::from_output("git rev-parse :path", output)),
+    }
+}
+
 fn record_clobbers(status: &mut StatusRecord, records: Vec<ClobberRecord>) {
+    if records.is_empty() {
+        return;
+    }
     let mut recent = records.clone();
     recent.append(&mut status.recent_clobbers);
     recent.truncate(RECENT_CLOBBER_CAP);
     status.recent_clobbers = recent;
-    status.clobbers = records;
+    status.clobbers.extend(records);
 }
 
 /// Record task losses found in this host's diff. Detection and reporting are
@@ -1194,6 +1445,18 @@ fn notify_clobbers(hits: &[vault_clobber::ClobberHit]) {
         )
     } else {
         format!("Quarantined {} clobbered notes", hits.len())
+    };
+    send_sync_notification(&body);
+}
+
+fn notify_emptied_restores(records: &[ClobberRecord]) {
+    if !sync_notifications_enabled() || records.is_empty() {
+        return;
+    }
+    let body = if records.len() == 1 {
+        format!("Restored emptied {}", records[0].path)
+    } else {
+        format!("Restored {} emptied notes", records.len())
     };
     send_sync_notification(&body);
 }
@@ -2769,16 +3032,26 @@ fn print_clobber_status_lines(
             .as_deref()
             .map(|path| format!("; copy {path}"))
             .unwrap_or_default();
-        println!(
-            "{}",
-            styler.red(&format!(
-                "  - {} (matches {}; {}): {}{copy}",
-                record.path,
-                record.matched_note,
-                record.action,
-                record.evidence
-            ))
-        );
+        if record.matched_note.is_empty() {
+            println!(
+                "{}",
+                styler.red(&format!(
+                    "  - {} ({}): {}{copy}",
+                    record.path, record.action, record.evidence
+                ))
+            );
+        } else {
+            println!(
+                "{}",
+                styler.red(&format!(
+                    "  - {} (matches {}; {}): {}{copy}",
+                    record.path,
+                    record.matched_note,
+                    record.action,
+                    record.evidence
+                ))
+            );
+        }
     }
 }
 
