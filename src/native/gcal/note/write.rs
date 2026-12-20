@@ -28,6 +28,22 @@ struct NoteIssue {
     suggestions: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RouteLookalike {
+    pub(crate) token: String,
+    pub(crate) route: String,
+    pub(crate) start: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RouteLookalikeChoice {
+    SaveAsRoute,
+    KeepProse,
+    Edit,
+    Cancel,
+    Invalid,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Side {
     Before,
@@ -149,6 +165,7 @@ pub(super) fn write_one<S: HomeSource>(
                     &rendered,
                     false,
                     false,
+                    None,
                 )?;
                 return Ok(WriteOutcome {
                     action: WriteAction::Unchanged,
@@ -181,6 +198,7 @@ pub(super) fn write_one<S: HomeSource>(
                 &rendered,
                 false,
                 false,
+                None,
             )?;
             return Ok(WriteOutcome {
                 action: WriteAction::Preview,
@@ -197,6 +215,19 @@ pub(super) fn write_one<S: HomeSource>(
                 scope == NoteScope::Series,
             );
         warnings.extend(sync_warnings);
+        let detail = effect_status_detail(config, &status, &status_detail);
+        let effect = effect_line(
+            &candidate,
+            &clear_candidate,
+            scope,
+            affected_days
+                .iter()
+                .copied()
+                .filter(|day| *day >= candidate.day)
+                .min()
+                .unwrap_or(candidate.day),
+            &detail,
+        );
         print_result(
             args,
             &clear_candidate,
@@ -211,6 +242,7 @@ pub(super) fn write_one<S: HomeSource>(
             &rendered,
             true,
             false,
+            Some(&effect),
         )?;
         return Ok(WriteOutcome {
             action: WriteAction::Cleared,
@@ -218,13 +250,27 @@ pub(super) fn write_one<S: HomeSource>(
         });
     }
 
-    let input = if args.text.is_empty() {
+    let mut input = if args.text.is_empty() {
         current.clone().unwrap_or_default()
     } else {
         args.text.join(" ")
     };
     let mut note = normalize(&input);
     validate(&mut note, vault, candidate.day);
+    if !note.errors.is_empty() {
+        refresh_invalid_spans(&mut note);
+        warnings.extend(
+            note.warnings.iter().map(|warning| warning.message.clone()),
+        );
+        return invalid_output(
+            args, &candidate, scope, &input, &note, warnings,
+        );
+    }
+    let lookalike_prompted =
+        !args.dry_run && !args.format.is_json() && is_tty();
+    if lookalike_prompted {
+        (input, note) = confirm_route_lookalikes(input, &candidate, vault)?;
+    }
     if note.canonical.is_empty() {
         note.errors.push(NoteIssue {
             start: 0,
@@ -235,13 +281,20 @@ pub(super) fn write_one<S: HomeSource>(
         });
     }
     refresh_invalid_spans(&mut note);
-    warnings
-        .extend(note.warnings.iter().map(|warning| warning.message.clone()));
+    warnings.extend(
+        note.warnings
+            .iter()
+            .filter(|warning| {
+                !lookalike_prompted || warning.kind != "route_lookalike"
+            })
+            .map(|warning| warning.message.clone()),
+    );
     if !note.errors.is_empty() {
         return invalid_output(
             args, &candidate, scope, &input, &note, warnings,
         );
     }
+    let before_candidate = candidate.clone();
     let candidate = rebuild_candidate(
         &candidate,
         config,
@@ -300,6 +353,24 @@ pub(super) fn write_one<S: HomeSource>(
             )
         };
     warnings.extend(sync_warnings);
+    let effect = (action == "saved").then(|| {
+        effect_line(
+            &before_candidate,
+            &candidate,
+            scope,
+            if scope == NoteScope::Series {
+                affected_days
+                    .iter()
+                    .copied()
+                    .filter(|day| *day >= candidate.day)
+                    .min()
+                    .unwrap_or(candidate.day)
+            } else {
+                candidate.day
+            },
+            &effect_status_detail(config, &status, &status_detail),
+        )
+    });
     print_result(
         args,
         &candidate,
@@ -314,6 +385,7 @@ pub(super) fn write_one<S: HomeSource>(
         &rendered,
         false,
         newly_acked,
+        effect.as_deref(),
     )?;
     let outcome_action = match action {
         "saved" => WriteAction::Saved,
@@ -335,8 +407,13 @@ pub(super) fn write_one<S: HomeSource>(
 /// and interactive scope/editor prompts stay with the caller.
 pub(crate) struct SessionNoteSave {
     pub(crate) unchanged: bool,
-    pub(crate) newly_acked: bool,
     pub(crate) warnings: Vec<String>,
+    #[allow(dead_code)]
+    // The ack session receipt carries the real sync result.
+    pub(crate) status: String,
+    #[allow(dead_code)] // The effect line uses this result for its receipt.
+    pub(crate) status_detail: String,
+    pub(crate) effect_line: String,
 }
 
 /// Saved private-note text in one scope, ignoring cleared records.
@@ -377,6 +454,8 @@ pub(crate) fn save_session_note<S: HomeSource>(
     let mut note = normalize(text);
     validate(&mut note, vault, candidate.day);
     refresh_invalid_spans(&mut note);
+    warnings
+        .extend(note.warnings.iter().map(|warning| warning.message.clone()));
     if !note.errors.is_empty() {
         let message = note
             .errors
@@ -398,8 +477,10 @@ pub(crate) fn save_session_note<S: HomeSource>(
     if current == note.canonical {
         return Ok(SessionNoteSave {
             unchanged: true,
-            newly_acked: false,
             warnings,
+            status: "unchanged".to_string(),
+            status_detail: "the canonical note is already saved".to_string(),
+            effect_line: String::new(),
         });
     }
     let rebuilt = rebuild_candidate(
@@ -420,18 +501,44 @@ pub(crate) fn save_session_note<S: HomeSource>(
     affected.push(candidate.day);
     affected.sort_unstable();
     affected.dedup();
-    let (_, _, _, sync_warnings) = apply_if_possible(
-        config,
-        vault,
-        &rebuilt,
-        &affected,
-        scope == NoteScope::Series,
-    );
+    let (status, status_detail, _status_path, sync_warnings) =
+        apply_if_possible(
+            config,
+            vault,
+            &rebuilt,
+            &affected,
+            scope == NoteScope::Series,
+        );
     warnings.extend(sync_warnings);
+    let lands_day = if scope == NoteScope::Series {
+        affected
+            .iter()
+            .copied()
+            .filter(|day| *day >= candidate.day)
+            .min()
+            .unwrap_or(candidate.day)
+    } else {
+        candidate.day
+    };
+    let effect_detail = if status == "saved_elsewhere" {
+        format!(
+            "saved · applies on the next sync on {}",
+            config.writer().unwrap_or("the writer")
+        )
+    } else {
+        status_detail.clone()
+    };
+    let mut effect_line =
+        effect_line(candidate, &rebuilt, scope, lands_day, &effect_detail);
+    if newly_acked {
+        effect_line.push_str(" · acked");
+    }
     Ok(SessionNoteSave {
         unchanged: false,
-        newly_acked,
         warnings,
+        status,
+        status_detail,
+        effect_line,
     })
 }
 
@@ -901,6 +1008,85 @@ fn apply_one_if_possible(
             vec![format!("immediate sync failed: {}", error.message())],
         ),
     }
+}
+
+fn effect_status_detail(
+    config: &GcalConfig,
+    status: &str,
+    status_detail: &str,
+) -> String {
+    if status == "saved_elsewhere" {
+        format!(
+            "saved · applies on the next sync on {}",
+            config.writer().unwrap_or("the writer")
+        )
+    } else {
+        status_detail.to_string()
+    }
+}
+
+fn effect_line(
+    before: &NoteCandidate,
+    after: &NoteCandidate,
+    scope: NoteScope,
+    lands_day: NaiveDate,
+    status_detail: &str,
+) -> String {
+    use crate::native::style::Styler;
+
+    let styler = Styler::detect();
+    let before_root =
+        before.root.as_ref().and_then(|root| root.value.as_deref());
+    let after_root = after.root.as_ref().and_then(|root| root.value.as_deref());
+    let root_label = |candidate: &NoteCandidate, value: Option<&str>| {
+        value.map_or_else(
+            || "—".to_string(),
+            |value| {
+                ui::hue_dot(
+                    &styler,
+                    candidate.root.as_ref().and_then(|root| root.hue),
+                    value,
+                )
+            },
+        )
+    };
+    let root_effect = if before_root != after_root {
+        format!(
+            "{} (was {})",
+            root_label(after, after_root),
+            before_root.map_or("unrouted", |value| value)
+        )
+    } else {
+        let source = after
+            .root
+            .as_ref()
+            .and_then(|root| root.kind.json_label())
+            .unwrap_or("no root");
+        format!(
+            "≡ {} bullet{} · root stays {} ({source})",
+            after.event.description.note_lines.len(),
+            if after.event.description.note_lines.len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+            root_label(after, after_root),
+        )
+    };
+    let scope_label = match scope {
+        NoteScope::Event => "this event",
+        NoteScope::Series => "all events",
+    };
+    let mut line = format!(
+        "✓ {} · {scope_label} · {root_effect} · lands {}",
+        after.display_title(),
+        lands_day.format("%a %b %d")
+    );
+    if !status_detail.is_empty() {
+        line.push_str(" · ");
+        line.push_str(status_detail);
+    }
+    line
 }
 
 pub(crate) fn validation_errors(
@@ -1546,6 +1732,7 @@ fn validate(
             }
         }
     }
+    warn_route_lookalikes(note, vault, day);
     // Rebuild the route in the canonical text after aliases have resolved.
     if let (Some(before), Some(route)) = (original_route, note.routes.first())
         && before != route.value
@@ -1569,6 +1756,173 @@ fn validate(
         ));
     }
     refresh_invalid_spans(note);
+}
+
+fn warn_route_lookalikes(
+    note: &mut NormalizedNote,
+    vault: &std::path::Path,
+    day: NaiveDate,
+) {
+    if !note.routes.is_empty() {
+        return;
+    }
+    let daily = snapshot::daily_relative_path(day);
+    for (text, span) in &note.prose {
+        let tokens = words(text, span.start);
+        let Some(first) = tokens.first() else {
+            continue;
+        };
+        let is_lookalike_shape = tokens.len() == 1
+            || tokens
+                .get(1)
+                .is_some_and(|token| directive(&token.text).is_some());
+        if !is_lookalike_shape {
+            continue;
+        }
+        let Ok(parent) = parent_notes::resolve_parent(vault, &first.text)
+        else {
+            continue;
+        };
+        if root::validate_root_candidate(vault, &daily, &parent.route).is_err()
+        {
+            continue;
+        }
+        note.warnings.push(NoteIssue {
+            start: first.start,
+            end: first.end,
+            kind: "route_lookalike",
+            message: format!(
+                "`{}` is a route · save it as @{}?",
+                first.text, parent.route
+            ),
+            suggestions: vec![parent.route],
+        });
+    }
+}
+
+pub(crate) fn route_lookalikes(
+    text: &str,
+    vault: &std::path::Path,
+    day: NaiveDate,
+) -> Vec<RouteLookalike> {
+    let mut note = normalize(text);
+    validate(&mut note, vault, day);
+    if !note.errors.is_empty() {
+        return Vec::new();
+    }
+    note.warnings
+        .into_iter()
+        .filter(|warning| warning.kind == "route_lookalike")
+        .filter_map(|warning| {
+            let route = warning.suggestions.first()?.clone();
+            let token = text.get(warning.start..warning.end)?.to_string();
+            Some(RouteLookalike {
+                token,
+                route,
+                start: warning.start,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn lookalike_fix(
+    text: &str,
+    lookalike: &RouteLookalike,
+) -> Option<(String, String)> {
+    let end = lookalike.start.checked_add(lookalike.token.len())?;
+    if text.get(lookalike.start..end)? != lookalike.token {
+        return None;
+    }
+    let rewritten = format!(
+        "{}@{}{}",
+        &text[..lookalike.start],
+        lookalike.route,
+        &text[end..]
+    );
+    Some((lookalike.token.clone(), rewritten))
+}
+
+pub(crate) fn route_lookalike_prompt(lookalike: &RouteLookalike) -> String {
+    format!("{} [Y/n/e] ", route_lookalike_message(lookalike))
+}
+
+pub(crate) fn route_lookalike_message(lookalike: &RouteLookalike) -> String {
+    format!(
+        "`{}` is a route · save it as @{}?",
+        lookalike.token, lookalike.route
+    )
+}
+
+pub(crate) fn parse_route_lookalike_choice(
+    answer: Option<&str>,
+) -> RouteLookalikeChoice {
+    let Some(answer) = answer else {
+        return RouteLookalikeChoice::Cancel;
+    };
+    match answer.trim().to_ascii_lowercase().as_str() {
+        "" | "y" | "yes" => RouteLookalikeChoice::SaveAsRoute,
+        "n" | "no" => RouteLookalikeChoice::KeepProse,
+        "e" | "edit" => RouteLookalikeChoice::Edit,
+        "q" | "quit" => RouteLookalikeChoice::Cancel,
+        _ => RouteLookalikeChoice::Invalid,
+    }
+}
+
+fn confirm_route_lookalikes(
+    mut text: String,
+    candidate: &NoteCandidate,
+    vault: &std::path::Path,
+) -> Result<(String, NormalizedNote), GcalError> {
+    let mut declined = Vec::<(usize, String)>::new();
+    loop {
+        let mut note = normalize(&text);
+        validate(&mut note, vault, candidate.day);
+        if !note.errors.is_empty() || note.canonical.is_empty() {
+            return Ok((text, note));
+        }
+        let Some(lookalike) = route_lookalikes(&text, vault, candidate.day)
+            .into_iter()
+            .find(|lookalike| {
+                !declined.iter().any(|(start, route)| {
+                    *start == lookalike.start && route == &lookalike.route
+                })
+            })
+        else {
+            return Ok((text, note));
+        };
+        eprint!("{}", route_lookalike_prompt(&lookalike));
+        let _ = std::io::stderr().flush();
+        let answer = super::read_line()?;
+        match parse_route_lookalike_choice(answer.as_deref()) {
+            RouteLookalikeChoice::SaveAsRoute => {
+                let Some((_, rewritten)) = lookalike_fix(&text, &lookalike)
+                else {
+                    return Err(GcalError::runtime(
+                        "route_lookalike",
+                        "could not rewrite the route-looking line".to_string(),
+                    ));
+                };
+                text = rewritten;
+                declined.clear();
+            }
+            RouteLookalikeChoice::KeepProse => {
+                declined.push((lookalike.start, lookalike.route));
+            }
+            RouteLookalikeChoice::Edit => {
+                text = super::edit_text(&text, candidate)?.trim().to_string();
+                declined.clear();
+            }
+            RouteLookalikeChoice::Cancel => {
+                return Err(GcalError::setup(
+                    "cancelled",
+                    "private note was not saved".to_string(),
+                ));
+            }
+            RouteLookalikeChoice::Invalid => {
+                eprintln!("choose Return/y, n, e, or q");
+            }
+        }
+    }
 }
 
 fn closest_valid_routes(
@@ -1662,6 +2016,7 @@ fn print_result(
     rendered: &Preview,
     cleared: bool,
     newly_acked: bool,
+    effect: Option<&str>,
 ) -> Result<(), GcalError> {
     let canonical = note.map(|note| note.canonical.as_str()).unwrap_or("");
     // A save that newly answers an external event appends the required
@@ -1738,7 +2093,13 @@ fn print_result(
             }
         }
         println!();
-        if cleared {
+        if let Some(effect) = effect {
+            if newly_acked {
+                println!("{effect} · acked");
+            } else {
+                println!("{effect}");
+            }
+        } else if cleared {
             println!("✓ Cleared · Google's description decides again");
         } else if action == "preview" {
             println!("Preview · {human_status_detail}");
@@ -2409,6 +2770,74 @@ mod tests {
             NaiveDate::from_ymd_opt(2026, 12, 13).expect("day"),
         );
         assert!(note.errors.iter().any(|error| error.kind == "too_large"));
+    }
+
+    #[test]
+    fn route_lookalikes_are_exact_and_can_be_rewritten() {
+        let vault = tempfile::tempdir().expect("route-lookalike vault");
+        std::fs::write(
+            vault.path().join("family.md"),
+            "---\ntype: area\nproject_name_aliases: [\"fam\"]\n---\n# Family\n",
+        )
+        .expect("write family area");
+        std::fs::write(
+            vault.path().join("job.md"),
+            "---\ntype: area\n---\n# Job\n",
+        )
+        .expect("write job area");
+        let day = NaiveDate::from_ymd_opt(2026, 12, 13).expect("day");
+
+        for (input, route) in [
+            ("family", "family"),
+            ("family -30 Drive", "family"),
+            ("job #off", "job"),
+            ("fam", "family"),
+        ] {
+            let lookalikes = route_lookalikes(input, vault.path(), day);
+            assert_eq!(lookalikes.len(), 1, "input: {input:?}");
+            assert_eq!(lookalikes[0].route, route, "input: {input:?}");
+            let (token, rewritten) =
+                lookalike_fix(input, &lookalikes[0]).expect("rewrite");
+            assert_eq!(token, input.split_whitespace().next().unwrap());
+            assert_eq!(rewritten, format!("@{route}{}", &input[token.len()..]));
+        }
+
+        if let Some(capitalized) =
+            route_lookalikes("Family", vault.path(), day).first()
+        {
+            assert_eq!(capitalized.route, "family");
+        }
+
+        for input in ["family you", "Call Kelly about dinner", "unknownroute"] {
+            assert!(
+                route_lookalikes(input, vault.path(), day).is_empty(),
+                "unexpected warning for {input:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn route_lookalike_confirmation_has_shared_answers() {
+        assert_eq!(
+            parse_route_lookalike_choice(Some("\n")),
+            RouteLookalikeChoice::SaveAsRoute
+        );
+        assert_eq!(
+            parse_route_lookalike_choice(Some("n")),
+            RouteLookalikeChoice::KeepProse
+        );
+        assert_eq!(
+            parse_route_lookalike_choice(Some("e")),
+            RouteLookalikeChoice::Edit
+        );
+        assert_eq!(
+            parse_route_lookalike_choice(Some("q")),
+            RouteLookalikeChoice::Cancel
+        );
+        assert_eq!(
+            parse_route_lookalike_choice(None),
+            RouteLookalikeChoice::Cancel
+        );
     }
 
     #[test]

@@ -109,8 +109,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Description: Accepted architecture and policy decisions for bob-cli, bob-plugins, Bob
   Mac Capture, and the Bob vault — the choice, its rejected alternatives, and what would
   reopen it.
-- Lines: 642
-- Approx. tokens: 11364
+- Lines: 646
+- Approx. tokens: 11434
 
 ### `sase/memory/glossary.md`
 
@@ -170,7 +170,7 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Description: SASE size scale guidance for epic phases, task beads, and tale plans,
   including plan-first behavior, task defaults, and model routing.
 - Lines: 49
-- Approx. tokens: 642
+- Approx. tokens: 643
 
 ## Statistics
 
@@ -178,8 +178,8 @@ strand inherits no `type:` of its own and never inlines into `AGENTS.md`.
 - Core notes: 2
 - Reference notes: 5
 - Web descriptor notes: 3
-- Total lines: 1204
-- Total approx. tokens: 18594
+- Total lines: 1208
+- Total approx. tokens: 18665
 
 ## Commands
 

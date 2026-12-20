@@ -1293,7 +1293,8 @@ fn session_note_line_saves_and_answers() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let errors = stderr(&output);
     assert!(
-        errors.contains("✓ Noted Budget review · event scope · acked"),
+        errors
+            .contains("✓ Budget review · this event · ≡ 1 bullet · root stays"),
         "{errors}"
     );
     assert!(
@@ -1303,6 +1304,31 @@ fn session_note_line_saves_and_answers() {
     let notes = note_records(&journal_text(&env));
     assert_eq!(notes.len(), 1);
     assert!(notes[0]["text"].as_str().unwrap().contains("Bring snacks"));
+}
+
+#[test]
+fn session_note_line_confirms_route_lookalikes_before_saving() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-route-lookalike");
+    prepare(&env);
+    fs::write(
+        env.vault().join("love.md"),
+        "---\ntype: area\n---\n# Love\n",
+    )
+    .expect("write love area");
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+
+    let output = run_gcal_stdin(&env, &fake, &["ack"], "nLove\n\nq");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let errors = stderr(&output);
+    assert!(
+        errors.contains("`Love` is a route · save it as @love? [Y/n/e]"),
+        "{errors}"
+    );
+    assert!(errors.contains("● love (was meet_inbox)"), "{errors}");
+    let notes = note_records(&journal_text(&env));
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["text"], "@love");
 }
 
 #[test]
@@ -1399,7 +1425,8 @@ fn session_editor_appends_valid_text() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let errors = stderr(&output);
     assert!(
-        errors.contains("✓ Noted Budget review · event scope · acked"),
+        errors
+            .contains("✓ Budget review · this event · ≡ 1 bullet · root stays"),
         "{errors}"
     );
     let notes = note_records(&journal_text(&env));
@@ -1454,7 +1481,9 @@ fn session_adopt_answers_from_google_description() {
         "{errors}"
     );
     assert!(
-        errors.contains("✓ Noted Airport pickup · event scope · acked"),
+        errors.contains(
+            "✓ Airport pickup · this event · ≡ 0 bullets · root stays"
+        ),
         "{errors}"
     );
     let notes = note_records(&journal_text(&env));
@@ -1610,7 +1639,7 @@ fn session_write_failure_keeps_earlier_answers() {
         errors.contains("✓ 1 acked · 0 noted · 0 skipped"),
         "{errors}"
     );
-    assert!(!errors.contains("✓ Noted Hiring sync"), "{errors}");
+    assert!(!errors.contains("✓ Hiring sync · this event"), "{errors}");
     fs::remove_dir(&journal_file).expect("remove unreadable journal fixture");
     fs::write(&journal_file, first_answer).expect("restore first answer");
     let receipts = ack_receipts(&journal_text(&env));

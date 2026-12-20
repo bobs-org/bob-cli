@@ -1847,6 +1847,11 @@ enum CardOutcome {
     Abort(i32),
 }
 
+enum PersistNoteOutcome {
+    Done,
+    Abort(i32),
+}
+
 fn session_writer_hint(config: &GcalConfig) -> String {
     let writer = config.writer().unwrap_or("this host");
     let host = journal::host_label();
@@ -2220,6 +2225,29 @@ impl<'a> Session<'a> {
         }
     }
 
+    fn confirm_route_lookalike(
+        &mut self,
+        lookalike: &note::write::RouteLookalike,
+    ) -> note::write::RouteLookalikeChoice {
+        loop {
+            match self
+                .cooked_line(&note::write::route_lookalike_prompt(lookalike))
+            {
+                LineRead::Interrupted | LineRead::Eof => {
+                    return note::write::RouteLookalikeChoice::Cancel;
+                }
+                LineRead::Text(line) => {
+                    let choice =
+                        note::write::parse_route_lookalike_choice(Some(&line));
+                    if choice != note::write::RouteLookalikeChoice::Invalid {
+                        return choice;
+                    }
+                    eprintln!("choose Return/y, n, e, or q");
+                }
+            }
+        }
+    }
+
     /// Scope selection on the session's own line reader. `default_all`
     /// selects the ack default; note, editor, and adopt keep This event.
     /// An invalid choice stays on the card instead of consuming later keys.
@@ -2429,44 +2457,90 @@ impl<'a> Session<'a> {
         index: usize,
         scope: journal::NoteScope,
         text: &str,
-    ) -> Result<bool, GcalError> {
+    ) -> Result<PersistNoteOutcome, GcalError> {
         let candidate = note::clone_candidate(&self.cards[index].candidate);
         let related = self.related_days(index);
+        let mut text = text.to_string();
+        let mut declined = Vec::<(usize, String)>::new();
+        let mut prompted_messages = Vec::<String>::new();
+        loop {
+            let Some(lookalike) = note::write::route_lookalikes(
+                &text,
+                &self.vault,
+                candidate.day,
+            )
+            .into_iter()
+            .find(|lookalike| {
+                !declined.iter().any(|(start, route)| {
+                    *start == lookalike.start && route == &lookalike.route
+                })
+            }) else {
+                break;
+            };
+            prompted_messages
+                .push(note::write::route_lookalike_message(&lookalike));
+            match self.confirm_route_lookalike(&lookalike) {
+                note::write::RouteLookalikeChoice::SaveAsRoute => {
+                    let Some((_, rewritten)) =
+                        note::write::lookalike_fix(&text, &lookalike)
+                    else {
+                        return Err(GcalError::runtime(
+                            "route_lookalike",
+                            "could not rewrite the route-looking line"
+                                .to_string(),
+                        ));
+                    };
+                    text = rewritten;
+                    declined.clear();
+                }
+                note::write::RouteLookalikeChoice::KeepProse => {
+                    declined.push((lookalike.start, lookalike.route));
+                }
+                note::write::RouteLookalikeChoice::Edit => {
+                    match self.run_editor(&candidate, text.clone()) {
+                        Ok(Some(edited)) => {
+                            text = edited;
+                            declined.clear();
+                        }
+                        Ok(None) => return Ok(PersistNoteOutcome::Done),
+                        Err(code) => {
+                            return Ok(PersistNoteOutcome::Abort(code));
+                        }
+                    }
+                }
+                note::write::RouteLookalikeChoice::Cancel => {
+                    eprintln!("cancelled · nothing was saved");
+                    return Ok(PersistNoteOutcome::Done);
+                }
+                note::write::RouteLookalikeChoice::Invalid => unreachable!(
+                    "the shared route-lookalike prompt retries invalid input"
+                ),
+            }
+        }
         let saved = note::write::save_session_note(
             &candidate,
             &self.vault,
             self.config,
             &self.account,
             scope,
-            text,
+            &text,
             &mut self.resolver,
             &related,
         )?;
         for warning in &saved.warnings {
-            self.warn_once(warning);
+            if !prompted_messages.iter().any(|message| message == warning) {
+                self.warn_once(warning);
+            }
         }
         if saved.unchanged {
             eprintln!("unchanged · nothing was saved");
-            return Ok(false);
+            return Ok(PersistNoteOutcome::Done);
         }
         self.cards[index].state = CardState::Done;
         self.totals.noted += 1;
         self.refold()?;
-        if saved.newly_acked {
-            eprintln!(
-                "✓ Noted {} · {} scope · acked",
-                candidate.display_title(),
-                scope.as_str(),
-            );
-        } else {
-            eprintln!(
-                "✓ Noted {} · {} scope",
-                candidate.display_title(),
-                scope.as_str(),
-            );
-        }
-        eprintln!("  {}", session_writer_hint(self.config));
-        Ok(true)
+        eprintln!("{}", saved.effect_line);
+        Ok(PersistNoteOutcome::Done)
     }
 
     fn do_ack(&mut self, index: usize) -> CardOutcome {
@@ -2550,7 +2624,11 @@ impl<'a> Session<'a> {
         let candidate = note::clone_candidate(&self.cards[index].candidate);
         match self.run_editor(&candidate, seed) {
             Ok(Some(text)) => match self.persist_note(index, scope, &text) {
-                Ok(_) => CardOutcome::Stay,
+                Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
+                Ok(PersistNoteOutcome::Abort(code)) => {
+                    self.print_summary();
+                    CardOutcome::Abort(code)
+                }
                 Err(error) => self.fail(error),
             },
             Ok(None) => CardOutcome::Stay,
@@ -2587,7 +2665,11 @@ impl<'a> Session<'a> {
             }
         };
         match self.persist_note(index, scope, &draft) {
-            Ok(_) => CardOutcome::Stay,
+            Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
+            Ok(PersistNoteOutcome::Abort(code)) => {
+                self.print_summary();
+                CardOutcome::Abort(code)
+            }
             Err(error) if error.kind() == "invalid_note" => {
                 eprintln!("{}", error.message());
                 match self.confirm("Open the editor with this draft? [Y/n] ") {
@@ -2697,7 +2779,11 @@ impl<'a> Session<'a> {
             }
         }
         match self.persist_note(index, scope, adopted.trim()) {
-            Ok(_) => CardOutcome::Stay,
+            Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
+            Ok(PersistNoteOutcome::Abort(code)) => {
+                self.print_summary();
+                CardOutcome::Abort(code)
+            }
             Err(error) => self.fail(error),
         }
     }

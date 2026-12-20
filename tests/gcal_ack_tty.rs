@@ -477,7 +477,9 @@ fn pty_raw_mode_returns_after_cooked_line() {
     std::thread::sleep(Duration::from_millis(400));
     assert!(PtyChild::is_cooked(&child.attrs()));
     child.write_bytes(b"Bring snacks\n");
-    child.wait_for("✓ Noted Budget review · event scope · acked");
+    child.wait_for(
+        "✓ Budget review · this event · ≡ 1 bullet · root stays ● meet_inbox (default) · lands Sat Oct 31 ·",
+    );
     std::thread::sleep(Duration::from_millis(400));
     assert!(PtyChild::is_raw(&child.attrs()), "session resumes raw mode");
     child.write_bytes(b"q");

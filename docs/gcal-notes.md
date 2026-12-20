@@ -243,7 +243,7 @@ Modes:
   prose and Google-owned bullets are not copied. If the chosen scope already
   has a note, the command exits 2 and tells you to edit it with `-e`. Combining `-A -e`
   opens an editor prefilled with the adopted Google lines. On success the
-  lines "now live in Bob too: they survive the organizer's next update".
+  save receipt names the resulting root and landing day.
 - `-e`: open the selected scope's current note in `$VISUAL`, then `$EDITOR`,
   then `vi`. A TTY is required (`BOB_GCAL_ASSUME_TTY` counts); off a TTY the
   command exits 2 and hints to pass TEXT instead. The git-style scissors line
@@ -252,6 +252,19 @@ Modes:
   before validation and save. Empty text clears the note, or reports
   `unchanged` when there was no note. Validation errors print and ask
   `Edit again? [Y/n]`; `n` exits 2 and saves nothing.
+
+When a note has no `@route` and a prose line starts with a valid route name
+alone or followed by a directive (for example, `love`, `love -30 Drive`, or
+`job #off`), Bob warns that the name could be a route. On a human TTY, Bob
+asks “love is a route · save it as @love? [Y/n/e]”: Return or `y` saves
+the rewritten route, `n` saves the text as prose, and `e` opens the editor
+with the draft. `q` or EOF cancels. Off a TTY and in JSON, Bob does not ask
+or rewrite the note; the warning is returned and the text remains prose.
+
+After a save or clear, the human receipt names the scope, resulting root, and
+day the note lands. A changed root shows the previous root; an unchanged root
+shows the prose bullet count and root source. The receipt also reports the
+sync result, including when another writer host must apply it later.
 
 Exit status is 0 on success, 1 on gog or network failure, and 2 on usage or
 setup errors, no match, an ambiguous match off a TTY, a missing scope off a

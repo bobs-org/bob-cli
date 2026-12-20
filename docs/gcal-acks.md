@@ -78,6 +78,12 @@ one-shot selector such as `-i ID` in scripts.
 | Ctrl-C | Quit with exit code `130`; answers already given are saved. |
 | `?` | Show the available keys. |
 
+When `n`, `e`, or `A` produces prose beginning with a valid route name and
+there is no explicit `@route`, the session asks whether to save the name as
+the route: Return/`y` rewrites it to `@route`, `n` keeps the prose, `e` opens
+the editor, and `q` or EOF cancels. After a note save, the receipt names its
+scope, resulting root, landing day, and sync result.
+
 Each answer is written as soon as it is given. Repeated keys are drained at
 card boundaries so a held key does not answer the following event. The
 terminal is restored on quit, error, interrupt, or panic.

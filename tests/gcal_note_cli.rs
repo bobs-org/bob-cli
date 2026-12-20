@@ -834,7 +834,12 @@ fn human_write_and_clear_show_plain_preview_output() {
         .expect("write private note in human mode");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = stdout(&output);
-    assert!(saved.contains("✓ Noted · only in Bob"), "{saved}");
+    assert!(
+        saved.contains(
+            "✓ Lunch with Kelly · this event · ● family (was meet_inbox)"
+        ),
+        "{saved}"
+    );
     assert!(saved.contains("lands as"), "{saved}");
     assert!(saved.contains("[root:: family]"), "{saved}");
     assert!(
@@ -851,7 +856,9 @@ fn human_write_and_clear_show_plain_preview_output() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let cleared = stdout(&output);
     assert!(
-        cleared.contains("✓ Cleared · Google's description decides again"),
+        cleared.contains(
+            "✓ Lunch with Kelly · this event · ● meet_inbox (was family)"
+        ),
         "{cleared}"
     );
     assert!(cleared.contains("lands as"), "{cleared}");
@@ -859,6 +866,155 @@ fn human_write_and_clear_show_plain_preview_output() {
         !cleared.contains("\u{1b}["),
         "non-TTY output must be plain: {cleared:?}"
     );
+}
+
+#[test]
+fn route_lookalike_confirms_rewrite_or_keeps_prose() {
+    let env = GcalEnv::new("bob-cli-gcal-note-route-lookalike");
+    prepare(&env);
+    fs::write(
+        env.vault().join("love.md"),
+        "---\ntype: area\n---\n# Love\n",
+    )
+    .expect("write love area");
+    let fake = FakeGog::new(&env, "fake-gog");
+    for id in ["route-yes", "route-no", "route-eof"] {
+        install_lookup(
+            &fake,
+            &guest_event(
+                id,
+                "Lunch with Kelly",
+                "2026-12-13T13:00:00-05:00",
+                "2026-12-13T14:00:00-05:00",
+            ),
+        );
+    }
+
+    let saved_as_route = run_gcal_stdin(
+        &env,
+        &fake,
+        &["note", "-i", "route-yes", "--", "love"],
+        "\n",
+    );
+    assert_eq!(
+        saved_as_route.status.code(),
+        Some(0),
+        "{}",
+        stderr(&saved_as_route)
+    );
+    let prompt = stderr(&saved_as_route);
+    assert!(
+        prompt.contains("`love` is a route · save it as @love? [Y/n/e]"),
+        "{prompt}"
+    );
+    let first_path = env.vault().join(".bob/gcal/test-host.jsonl");
+    let first: Value = serde_json::from_str(
+        fs::read_to_string(&first_path)
+            .expect("read route journal")
+            .lines()
+            .next()
+            .expect("one note record"),
+    )
+    .expect("parse route record");
+    assert_eq!(first["text"], "@love");
+    assert!(stdout(&saved_as_route).contains("● love (was meet_inbox)"));
+
+    let saved_as_prose = run_gcal_stdin(
+        &env,
+        &fake,
+        &["note", "-i", "route-no", "--", "love"],
+        "n\n",
+    );
+    assert_eq!(
+        saved_as_prose.status.code(),
+        Some(0),
+        "{}",
+        stderr(&saved_as_prose)
+    );
+    let records: Vec<Value> = fs::read_to_string(first_path)
+        .expect("read notes journal")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("note record"))
+        .collect();
+    assert_eq!(records[1]["text"], "love");
+    assert!(stdout(&saved_as_prose).contains("≡ 1 bullet · root stays"));
+
+    let cancelled = run_gcal_stdin(
+        &env,
+        &fake,
+        &["note", "-i", "route-eof", "--", "love"],
+        "",
+    );
+    assert_eq!(cancelled.status.code(), Some(2), "{}", stderr(&cancelled));
+    assert!(stderr(&cancelled).contains("private note was not saved"));
+    assert_eq!(journal_note_count(&env), 2);
+}
+
+#[test]
+fn route_lookalike_off_tty_and_json_warn_without_rewriting() {
+    let env = GcalEnv::new("bob-cli-gcal-note-route-lookalike-noninteractive");
+    prepare(&env);
+    fs::write(
+        env.vault().join("love.md"),
+        "---\ntype: area\n---\n# Love\n",
+    )
+    .expect("write love area");
+    let fake = FakeGog::new(&env, "fake-gog");
+    for id in ["route-off-tty", "route-json"] {
+        install_lookup(
+            &fake,
+            &guest_event(
+                id,
+                "Lunch with Kelly",
+                "2026-12-13T13:00:00-05:00",
+                "2026-12-13T14:00:00-05:00",
+            ),
+        );
+    }
+
+    let mut command = env.command();
+    let off_tty = fake
+        .install(&mut command)
+        .args(["gcal", "note", "-i", "route-off-tty", "--", "love"])
+        .output()
+        .expect("write off TTY");
+    assert_eq!(off_tty.status.code(), Some(0), "{}", stderr(&off_tty));
+    assert!(!stderr(&off_tty).contains("[Y/n/e]"));
+    assert!(stderr(&off_tty).contains("`love` is a route · save it as @love?"));
+
+    let mut command = env.command();
+    let json_output = fake
+        .install(&mut command)
+        .args([
+            "gcal",
+            "note",
+            "-i",
+            "route-json",
+            "-f",
+            "json",
+            "--",
+            "love",
+        ])
+        .output()
+        .expect("write JSON without prompting");
+    assert_eq!(
+        json_output.status.code(),
+        Some(0),
+        "{}",
+        stderr(&json_output)
+    );
+    let document = json_stdout(&json_output);
+    assert_eq!(document["note"]["text"], "love");
+    assert!(document["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|warning| {
+            warning
+                .as_str()
+                .unwrap()
+                .contains("`love` is a route · save it as @love?")
+        }));
 }
 
 #[test]
@@ -1028,6 +1184,30 @@ fn off_writer_and_sync_failure_keep_the_saved_note() {
         .unwrap()
         .contains("the-mac"));
     assert!(env.vault().join(".bob/gcal/test-host.jsonl").is_file());
+
+    let human_event = guest_event(
+        "off-writer-human",
+        "Lunch with Kelly",
+        "2026-10-30T13:00:00-04:00",
+        "2026-10-30T14:00:00-04:00",
+    );
+    fake.event_lookup(
+        "off-writer-human",
+        &serde_json::to_string(&json!({"event": human_event}))
+            .expect("human lookup body"),
+    );
+    let mut command = env.command();
+    let human = fake
+        .install(&mut command)
+        .args(["gcal", "note", "-i", "off-writer-human", "--", "@family"])
+        .output()
+        .expect("save on non-writer host in human mode");
+    assert_eq!(human.status.code(), Some(0), "{}", stderr(&human));
+    assert!(
+        stdout(&human).contains("saved · applies on the next sync on the-mac"),
+        "{}",
+        stdout(&human)
+    );
 
     let env = GcalEnv::new("bob-cli-gcal-note-sync-failure");
     prepare(&env);
@@ -2610,7 +2790,10 @@ fn edit_uses_visual_over_editor_and_drops_the_scissors_block() {
         .expect("edit with VISUAL");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = stdout(&output);
-    assert!(saved.contains("✓ Noted · only in Bob"), "{saved}");
+    assert!(
+        saved.contains("✓ Deerwood · this event · ● family"),
+        "{saved}"
+    );
     assert!(saved.contains("@family"), "{saved}");
     assert!(saved.contains("-30 Drive there"), "{saved}");
     assert!(!saved.contains("@body"), "{saved}");
@@ -2684,7 +2867,7 @@ fn edit_empty_clears_or_reports_unchanged_when_there_is_no_note() {
     assert_eq!(cleared.status.code(), Some(0), "{}", stderr(&cleared));
     assert!(
         stdout(&cleared)
-            .contains("✓ Cleared · Google's description decides again"),
+            .contains("✓ Deerwood · this event · ● meet_inbox (was family)"),
         "{}",
         stdout(&cleared)
     );
@@ -2791,7 +2974,7 @@ fi
     );
     assert_eq!(accepted.status.code(), Some(0), "{}", stderr(&accepted));
     assert!(
-        stdout(&accepted).contains("✓ Noted · only in Bob"),
+        stdout(&accepted).contains("✓ Deerwood · this event · ● family"),
         "{}",
         stdout(&accepted)
     );
@@ -2824,9 +3007,7 @@ fn adopt_copies_bare_buffers_and_says_they_live_in_bob() {
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let saved = stdout(&output);
     assert!(
-        saved.contains(
-            "✓ Noted · now live in Bob too: they survive the organizer's next update"
-        ),
+        saved.contains("✓ Deerwood · this event · ≡ 0 bullets · root stays ● family (note)"),
         "{saved}"
     );
     assert!(saved.contains("@family"), "{saved}");
@@ -2992,7 +3173,7 @@ fn adopt_edit_prefills_the_editor_with_google_lines() {
         "adopt prefills Google lines, not the existing note:\n{input}"
     );
     assert!(
-        stdout(&output).contains("now live in Bob too"),
+        stdout(&output).contains("↻ applied to 2026/20261030.md"),
         "{}",
         stdout(&output)
     );
