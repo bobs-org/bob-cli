@@ -31,6 +31,7 @@ pub(crate) mod render;
 mod replaced;
 mod reset;
 mod root;
+mod session;
 mod skip;
 pub(crate) mod snapshot;
 pub(crate) mod stamp;
