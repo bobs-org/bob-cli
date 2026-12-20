@@ -444,7 +444,15 @@ const SESSION_WIDTH: usize = 80;
 pub(crate) enum CardState {
     Pending,
     Skipped,
-    Done,
+    Acked,
+    Noted,
+    Covered,
+}
+
+impl CardState {
+    fn unanswered(self) -> bool {
+        matches!(self, Self::Pending | Self::Skipped)
+    }
 }
 
 pub(crate) struct SessionCard {
@@ -452,17 +460,10 @@ pub(crate) struct SessionCard {
     pub(crate) state: CardState,
 }
 
-#[derive(Default)]
-pub(crate) struct SessionTotals {
-    acked: usize,
-    noted: usize,
-    skipped: usize,
-    covered: usize,
-}
-
 /// What one key did: the card advanced, the card stays up, or the whole
 /// session ends now with this exit code (quit, Ctrl-C, EOF, failure).
 pub(crate) enum CardOutcome {
+    Advance,
     Stay,
     Abort(i32),
 }
@@ -703,9 +704,9 @@ pub(crate) fn render_help(fragile: bool) {
     eprintln!("a  ack this event (All events is the default for a repeat)");
     eprintln!("n  note with one line of text (empty returns; This event is the default)");
     eprintln!("e  edit the note in $VISUAL/$EDITOR");
-    eprintln!("s  skip this run; the event returns next time");
+    eprintln!("s  skip until next time or keep a reopened card's answer");
     eprintln!("o  open the Calendar link in a browser (does not answer)");
-    eprintln!("b  return to the previous card");
+    eprintln!("b  return to the previous card (reopens an answered card to fix its note)");
     eprintln!("q  quit · Esc and Ctrl-C quit too; answers so far are saved");
     if fragile {
         eprintln!("A  adopt the Google description lines into a note (this card only)");
@@ -744,7 +745,6 @@ pub(crate) struct Session<'a> {
     pub(crate) cards: Vec<SessionCard>,
     pub(crate) waiting: Vec<AckRow>,
     pub(crate) include_waiting: bool,
-    pub(crate) totals: SessionTotals,
 }
 
 impl<'a> Interaction<'a> {
@@ -1159,10 +1159,35 @@ impl<'a> Interaction<'a> {
 }
 
 impl Session<'_> {
+    pub(crate) fn next_pending(&self, start: usize) -> Option<usize> {
+        (start..self.cards.len())
+            .chain(0..start)
+            .find(|&index| self.cards[index].state == CardState::Pending)
+    }
+
+    /// Rebuild the display from the saved notes without changing the card's
+    /// answer. Only a successful write replaces the answer on a revisit.
+    pub(crate) fn reopen(&mut self, index: usize) -> Result<(), GcalError> {
+        let book = self.ui.note_book()?;
+        let roots = note::load_series_roots_for_write(&self.ui.vault)?;
+        let card = &mut self.cards[index];
+        card.candidate = note::write::layer_candidate(
+            &card.candidate,
+            self.ui.config,
+            &self.ui.vault,
+            &mut self.ui.resolver,
+            &self.ui.account,
+            &book,
+            &roots,
+            None,
+        )?;
+        Ok(())
+    }
+
     pub(crate) fn remaining(&self) -> usize {
         self.cards
             .iter()
-            .filter(|card| card.state != CardState::Done)
+            .filter(|card| card.state.unanswered())
             .count()
     }
 
@@ -1178,26 +1203,23 @@ impl Session<'_> {
         );
     }
 
-    pub(crate) fn position(&self) -> usize {
-        self.cards
-            .iter()
-            .filter(|card| card.state != CardState::Pending)
-            .count()
-            + 1
-    }
-
     pub(crate) fn print_summary(&self) {
-        let totals = &self.totals;
+        let count = |state| {
+            self.cards.iter().filter(|card| card.state == state).count()
+        };
+        let skipped = count(CardState::Skipped);
         eprintln!(
             "✓ {} acked · {} noted · {} skipped · {} series-covered",
-            totals.acked, totals.noted, totals.skipped, totals.covered,
+            count(CardState::Acked),
+            count(CardState::Noted),
+            skipped,
+            count(CardState::Covered),
         );
         let remaining = self.remaining();
         if remaining > 0 {
-            if self.totals.skipped > 0 {
+            if skipped > 0 {
                 eprintln!(
-                    "→ {remaining} remaining · rerun `bob gcal ack` · {} skipped return next run",
-                    self.totals.skipped
+                    "→ {remaining} remaining · rerun `bob gcal ack` · {skipped} skipped return next run"
                 );
             } else {
                 eprintln!("→ {remaining} remaining · rerun `bob gcal ack`");
@@ -1208,8 +1230,7 @@ impl Session<'_> {
         self.print_waiting_footer();
     }
 
-    /// A checked failure: the failed card stays unanswered, earlier answers
-    /// stand, the error prints, and the session exits 1.
+    /// Report the error and all answers saved so far.
     pub(crate) fn fail(&self, error: GcalError) -> CardOutcome {
         if error.kind() == "interrupted" {
             self.print_summary();
@@ -1261,9 +1282,8 @@ impl Session<'_> {
         for warning in note_warnings.into_iter().chain(ack_warnings) {
             self.ui.warn_once(&warning);
         }
-        let mut covered = 0;
         for card in &mut self.cards {
-            if card.state == CardState::Done {
+            if !card.state.unanswered() {
                 continue;
             }
             let event = &card.candidate.event;
@@ -1275,14 +1295,9 @@ impl Session<'_> {
                 event.series_id.as_deref(),
             );
             if status.state != journal::AckState::Unacked {
-                if card.state == CardState::Skipped {
-                    self.totals.skipped = self.totals.skipped.saturating_sub(1);
-                }
-                card.state = CardState::Done;
-                covered += 1;
+                card.state = CardState::Covered;
             }
         }
-        self.totals.covered += covered;
         let waiting = std::mem::take(&mut self.waiting);
         for mut row in waiting {
             let event = &row.candidate.event;
@@ -1306,17 +1321,20 @@ impl Session<'_> {
         index: usize,
         scope: AckScope,
     ) -> Result<(), GcalError> {
-        self.refold()?;
-        if self.cards[index].state != CardState::Pending {
-            eprintln!("this event was already answered during the session");
-            return Ok(());
+        // Check for a concurrent answer on a first visit. On a revisit the
+        // user explicitly chose to answer an already reviewed card.
+        if self.cards[index].state == CardState::Pending {
+            self.refold()?;
+            if self.cards[index].state == CardState::Covered {
+                eprintln!("this event was already answered during the session");
+                return Ok(());
+            }
         }
         let candidate = note::clone_candidate(&self.cards[index].candidate);
         self.ui.append_ack(&candidate, scope)?;
         // Mark the answered card before refolding so series-covered
         // siblings count separately from this manual ack.
-        self.cards[index].state = CardState::Done;
-        self.totals.acked += 1;
+        self.cards[index].state = CardState::Acked;
         self.refold()?;
         eprintln!(
             "✓ Acked {} · {} scope",
@@ -1345,7 +1363,7 @@ impl Session<'_> {
         match self.persist_ack(index, scope) {
             Ok(()) => {
                 self.ui.input.drain_repeats(b'a');
-                CardOutcome::Stay
+                CardOutcome::Advance
             }
             Err(error) => self.fail(error),
         }
@@ -1356,15 +1374,15 @@ impl Session<'_> {
         index: usize,
         seed: &mut NoteSeed,
         text: &str,
-    ) -> Result<(), GcalError> {
+    ) -> Result<CardOutcome, GcalError> {
         let related = self.related_days(index);
-        if let Some(saved) = self.ui.save_draft(&related, seed, text)? {
-            self.cards[index].state = CardState::Done;
-            self.totals.noted += 1;
-            self.refold()?;
-            eprintln!("{}", saved.effect_line);
-        }
-        Ok(())
+        let Some(saved) = self.ui.save_draft(&related, seed, text)? else {
+            return Ok(CardOutcome::Stay);
+        };
+        self.cards[index].state = CardState::Noted;
+        self.refold()?;
+        eprintln!("{}", saved.effect_line);
+        Ok(CardOutcome::Advance)
     }
 
     pub(crate) fn save_after_editor(
@@ -1373,17 +1391,11 @@ impl Session<'_> {
         mut snapshot: NoteSeed,
         seed: String,
     ) -> CardOutcome {
-        let result =
-            self.ui
-                .run_editor(&snapshot, seed, false)
-                .and_then(|edited| {
-                    if let Some(text) = edited {
-                        self.persist_note(index, &mut snapshot, &text)?;
-                    }
-                    Ok(())
-                });
-        match result {
-            Ok(()) => CardOutcome::Stay,
+        match self.ui.run_editor(&snapshot, seed, false) {
+            Ok(Some(text)) => self
+                .persist_note(index, &mut snapshot, &text)
+                .unwrap_or_else(|error| self.fail(error)),
+            Ok(None) => CardOutcome::Stay,
             Err(error) => self.fail(error),
         }
     }
@@ -1394,7 +1406,8 @@ impl Session<'_> {
             Ok(book) => book,
             Err(error) => return self.fail(error),
         };
-        eprintln!("Note text: prose or note directives; prefix route names with @ to set a root.");
+        let styler = crate::native::style::Styler::detect_stderr();
+        eprintln!("{}", styler.dim("@route sets the root · -30 / +15 buffers · #off #on · anything else is a bullet"));
         let draft = match self.ui.cooked_line("Note › ") {
             LineRead::Interrupted => {
                 self.print_summary();
@@ -1424,7 +1437,7 @@ impl Session<'_> {
             Err(error) => return self.fail(error),
         };
         match self.persist_note(index, &mut seed, &draft) {
-            Ok(()) => CardOutcome::Stay,
+            Ok(outcome) => outcome,
             Err(error) if error.kind() == "invalid_note" => {
                 eprintln!("{}", error.message());
                 match self.ui.confirm("Open the editor with this draft? [Y/n] ")
@@ -1523,18 +1536,22 @@ impl Session<'_> {
             }
         }
         match self.persist_note(index, &mut seed, adopted.trim()) {
-            Ok(()) => CardOutcome::Stay,
+            Ok(outcome) => outcome,
             Err(error) => self.fail(error),
         }
     }
 
     pub(crate) fn do_skip(&mut self, index: usize) -> CardOutcome {
-        let title = self.cards[index].candidate.display_title();
-        self.cards[index].state = CardState::Skipped;
-        self.totals.skipped += 1;
-        eprintln!("→ Skipped {title} · returns next run");
+        let card = &mut self.cards[index];
+        let title = card.candidate.display_title();
+        if card.state.unanswered() {
+            card.state = CardState::Skipped;
+            eprintln!("→ Skipped {title} · returns next run");
+        } else {
+            eprintln!("→ Kept answer for {title}");
+        }
         self.ui.input.drain_repeats(b's');
-        CardOutcome::Stay
+        CardOutcome::Advance
     }
 }
 

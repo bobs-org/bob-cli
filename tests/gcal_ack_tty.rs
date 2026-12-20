@@ -427,6 +427,90 @@ fn pty_quit_restores_terminal() {
 }
 
 #[test]
+fn pty_ack_up_arrow_keeps_the_card_until_quit() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-pty-arrow");
+    prepare(&env);
+    let (mut child, _fake) = spawn_ack_session(&env, &[]);
+    child.wait_for("a ack");
+    child.output.clear();
+    child.write_bytes(b"\x1b[A");
+    child.wait_for("─ 1 of 2 ─");
+    child.wait_for("Budget review");
+    child.wait_for("a ack");
+    assert!(PtyChild::is_raw(&child.attrs()));
+    child.write_bytes(b"q");
+    child.wait_for("→ 2 remaining");
+    assert_eq!(child.wait_exit(), Some(0));
+    assert_eq!(child.attrs(), child.before);
+    assert!(!env.vault().join(".bob/gcal/test-host.jsonl").exists());
+}
+
+#[test]
+fn pty_ack_lone_escape_quits_and_restores_terminal() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-pty-escape");
+    prepare(&env);
+    let (mut child, _fake) = spawn_ack_session(&env, &[]);
+    assert!(PtyChild::is_raw(&child.attrs()));
+    child.write_bytes(b"\x1b");
+    child.wait_for("→ 2 remaining");
+    assert_eq!(child.wait_exit(), Some(0));
+    assert_eq!(child.attrs(), child.before);
+}
+
+#[test]
+fn pty_ack_back_reopens_the_saved_note_for_correction() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-pty-back");
+    prepare(&env);
+    fs::write(
+        env.vault().join("love.md"),
+        "---\ntype: area\n---\n# Love\n",
+    )
+    .unwrap();
+    let (mut child, _fake) = spawn_ack_session(&env, &[]);
+    child.write_bytes(b"n");
+    child.wait_for("Note › ");
+    child.write_bytes(b"love\n");
+    child.wait_for("save it as @love? [Y/n/e] ");
+    child.write_bytes(b"n\n");
+    child.wait_for("─ 2 of 2 ─");
+    child.wait_for("Hiring sync");
+
+    child.output.clear();
+    child.write_bytes(b"b");
+    child.wait_for("Budget review");
+    child.wait_for("≡ 1 bullet");
+    child.wait_for("a ack");
+    child.write_bytes(b"n");
+    child.wait_for("Note › ");
+    child.write_bytes(b"@love\n");
+    child.wait_for("─ 2 of 2 ─");
+    child.wait_for("Hiring sync");
+    child.output.clear();
+    child.write_bytes(b"b");
+    child.wait_for("root love (");
+    child.wait_for("a ack");
+    assert!(!child.text().contains("≡ 1 bullet"));
+    child.write_bytes(b"q");
+    child.wait_for("✓ 0 acked · 1 noted · 0 skipped · 0 series-covered");
+    assert_eq!(child.wait_exit(), Some(0));
+    assert_eq!(child.attrs(), child.before);
+
+    let journal =
+        fs::read_to_string(env.vault().join(".bob/gcal/test-host.jsonl"))
+            .unwrap();
+    let notes: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| record["kind"] == "gcal.note")
+        .collect();
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["key"]["event_id"], "task-1");
+    assert_eq!(notes[0]["text"], "love");
+    assert_eq!(notes[1]["key"], notes[0]["key"]);
+    assert_eq!(notes[1]["text"], "@love");
+}
+
+#[test]
 fn pty_ctrl_c_in_raw_restores_terminal() {
     let env = GcalEnv::new("bob-cli-gcal-ack-pty-raw-int");
     prepare(&env);

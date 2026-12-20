@@ -874,7 +874,7 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
 
 /// Reapply the current journal to the immutable Google snapshot. A draft
 /// replaces only the selected scope. List refreshes use both saved scopes.
-pub(super) fn layer_candidate<S: HomeSource>(
+pub(crate) fn layer_candidate<S: HomeSource>(
     original: &NoteCandidate,
     config: &GcalConfig,
     vault: &std::path::Path,

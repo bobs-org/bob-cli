@@ -1370,6 +1370,184 @@ fn session_note_line_confirms_route_lookalikes_before_saving() {
 }
 
 #[test]
+fn session_back_on_first_card_explains_and_stays() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-first-back");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let output = run_gcal_stdin(&env, &fake, &["ack"], "?baq");
+    let errors = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(errors.contains("no previous card"), "{errors}");
+    assert!(errors.contains("reopens an answered card"), "{errors}");
+    let receipts = ack_receipts(&journal_text(&env));
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0]["key"]["event_id"], "task-1");
+}
+
+#[test]
+fn session_back_replaces_a_prose_slip_and_counts_the_card_once() {
+    use std::process::Stdio;
+
+    let env = GcalEnv::new("bob-cli-gcal-ack-correct-note");
+    prepare(&env);
+    fs::write(
+        env.vault().join("love.md"),
+        "---\ntype: area\n---\n# Love\n",
+    )
+    .unwrap();
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let mut command = env.command();
+    fake.install(&mut command);
+    let mut child = command
+        .args(["gcal", "ack"])
+        .env("BOB_GCAL_ASSUME_TTY", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    stdin.write_all(b"nlove\nn\n").unwrap();
+    wait_for_journal_file(&env);
+    stdin.write_all(b"bn@love\nq").unwrap();
+    drop(stdin);
+    let output = child.wait_with_output().unwrap();
+    let errors = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(errors.contains("@route sets the root · -30 / +15 buffers · #off #on · anything else is a bullet\nNote › "), "{errors}");
+    assert!(errors.contains("save it as @love? [Y/n/e]"), "{errors}");
+    let (_, revisit) = errors.split_once("Hiring sync").unwrap();
+    assert!(revisit.contains("Budget review"), "{errors}");
+    assert!(
+        revisit.contains("no buffer · on-clock · ≡ 1 bullet"),
+        "{errors}"
+    );
+    assert_eq!(errors.matches("─ 2 of 2 ─").count(), 2, "{errors}");
+    assert!(
+        errors.contains("✓ 0 acked · 1 noted · 0 skipped · 0 series-covered"),
+        "{errors}"
+    );
+    let notes = note_records(&journal_text(&env));
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[0]["key"]["event_id"], "task-1");
+    assert_eq!(notes[0]["text"], "love");
+    assert_eq!(notes[1]["key"], notes[0]["key"]);
+    assert_eq!(notes[1]["text"], "@love");
+}
+
+#[test]
+fn session_leaving_a_reopened_answer_keeps_it() {
+    for (keys, code) in [
+        ("absq", 0),
+        ("abq", 0),
+        ("ab", 0),
+        ("ab\x1b", 0),
+        ("ab\x03", 130),
+    ] {
+        let env = GcalEnv::new("bob-cli-gcal-ack-leave-answer");
+        prepare(&env);
+        let fake = FakeGog::new(&env, "fake-gog");
+        fake.events_json(&session_events());
+        let output = run_gcal_stdin(&env, &fake, &["ack"], keys);
+        let errors = stderr(&output);
+        assert_eq!(output.status.code(), Some(code), "{errors}");
+        assert_eq!(errors.matches("─ 1 of 2 ─").count(), 2, "{errors}");
+        assert_eq!(
+            errors.matches("─ 2 of 2 ─").count(),
+            if keys == "absq" { 2 } else { 1 },
+            "{errors}"
+        );
+        assert!(
+            errors
+                .contains("✓ 1 acked · 0 noted · 0 skipped · 0 series-covered"),
+            "{errors}"
+        );
+        assert!(errors.contains("→ 1 remaining"), "{errors}");
+        assert_eq!(ack_receipts(&journal_text(&env)).len(), 1);
+    }
+}
+
+#[test]
+fn session_back_walks_shown_cards_and_replaces_a_skip() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-back-history");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    let mut events: Value = serde_json::from_str(&session_events()).unwrap();
+    events["events"].as_array_mut().unwrap().push(timed_event(
+        "task-3",
+        "Last event",
+        "2026-11-03T13:00:00-05:00",
+        "2026-11-03T13:30:00-05:00",
+    ));
+    fake.events_json(&events.to_string());
+    // Skip the first, note the second, go back twice (help redraws the
+    // second), then answer the first. Only the third is pending now.
+    let output = run_gcal_stdin(&env, &fake, &["ack"], "snBring snacks\nb?baq");
+    let errors = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(
+        errors.contains("✓ 1 acked · 1 noted · 0 skipped · 0 series-covered"),
+        "{errors}"
+    );
+    assert_eq!(errors.matches("─ 3 of 3 ─").count(), 2, "{errors}");
+    let journal = journal_text(&env);
+    assert_eq!(ack_receipts(&journal)[0]["key"]["event_id"], "task-1");
+    assert_eq!(note_records(&journal)[0]["key"]["event_id"], "task-2");
+}
+
+#[test]
+fn session_ack_on_a_reopened_note_replaces_the_answer() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-note-then-ack");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let output = run_gcal_stdin(&env, &fake, &["ack"], "n-30\nbaq");
+    let errors = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    let (_, revisit) = errors.split_once("Hiring sync").unwrap();
+    assert!(revisit.contains("buffer −30m"), "{errors}");
+    assert!(
+        errors.contains("✓ 1 acked · 0 noted · 0 skipped · 0 series-covered"),
+        "{errors}"
+    );
+    let journal = journal_text(&env);
+    assert_eq!(note_records(&journal).len(), 1);
+    assert_eq!(ack_receipts(&journal)[0]["key"]["event_id"], "task-1");
+}
+
+#[test]
+fn session_editor_on_a_reopened_card_starts_with_the_saved_note() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-back-editor");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let editor = write_exec_script(
+        &env,
+        "edit.sh",
+        "#!/bin/sh\nread -r first < \"$1\" && printf '%s and coffee\\n' \"$first\" > \"$1\"\n",
+    );
+    let output = run_gcal_script(
+        &env,
+        &fake,
+        &["ack"],
+        &[("VISUAL", &editor)],
+        &[("nBring snacks\nbeq", 0)],
+    );
+    let errors = stderr(&output);
+    assert_eq!(output.status.code(), Some(0), "{errors}");
+    assert!(
+        errors.contains("✓ 0 acked · 1 noted · 0 skipped · 0 series-covered"),
+        "{errors}"
+    );
+    let notes = note_records(&journal_text(&env));
+    assert_eq!(notes.len(), 2, "{errors}");
+    assert_eq!(notes[1]["key"]["event_id"], "task-1");
+    assert_eq!(notes[1]["text"], "Bring snacks and coffee");
+}
+
+#[test]
 fn session_empty_note_returns_to_card() {
     let env = GcalEnv::new("bob-cli-gcal-ack-session-empty-note");
     prepare(&env);

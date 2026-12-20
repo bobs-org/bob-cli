@@ -22,7 +22,6 @@ use super::{
     session::{
         render_card, render_help, render_keys, session_fragile, CardOutcome,
         CardState, Interaction, InterruptGuard, KeyRead, Session, SessionCard,
-        SessionTotals,
     },
     snapshot::{FetchContext, SnapshotEvent},
     ui, AckArgs, GcalError, NoteArgs,
@@ -1481,7 +1480,6 @@ fn run_session(
             .collect(),
         waiting: queue.waiting,
         include_waiting,
-        totals: SessionTotals::default(),
     };
     for warning in &queue.warnings {
         session.ui.warn_once(warning);
@@ -1498,24 +1496,15 @@ fn run_session(
         }
     }
     let total = session.cards.len();
-    let mut cursor = 0usize;
+    let mut current = session.next_pending(0);
+    let mut history = Vec::new();
     loop {
         #[cfg(unix)]
         if session_interrupted() {
             session.print_summary();
             return 130;
         }
-        let Some(index) = session.cards[cursor.min(session.cards.len())..]
-            .iter()
-            .position(|card| card.state == CardState::Pending)
-            .map(|offset| cursor.min(session.cards.len()) + offset)
-            .or_else(|| {
-                session
-                    .cards
-                    .iter()
-                    .position(|card| card.state == CardState::Pending)
-            })
-        else {
+        let Some(index) = current else {
             session.print_summary();
             return 0;
         };
@@ -1524,76 +1513,64 @@ fn run_session(
         if let Err(error) = render_card(
             &styler,
             &candidate,
-            session.position(),
+            index + 1,
             total,
             &session.ui.vault,
         ) {
             session.print_summary();
             return ui::report_error("ack", &error, "human");
         }
+        if history.last() != Some(&index) {
+            history.push(index);
+        }
         render_keys(fragile);
         session.print_waiting_footer();
-        match session.ui.input.read_session_key() {
-            KeyRead::Interrupted => {
+        let outcome = match session.ui.input.read_session_key() {
+            KeyRead::Interrupted | KeyRead::Byte(0x03) => {
                 session.print_summary();
                 return 130;
             }
-            KeyRead::Eof => {
+            KeyRead::Eof | KeyRead::Byte(b'q' | 0x1b) => {
                 session.print_summary();
                 return 0;
             }
-            KeyRead::Byte(b'a') => match session.do_ack(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
-            KeyRead::Byte(b'n') => match session.do_note_line(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
-            KeyRead::Byte(b'e') => match session.do_editor(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
-            KeyRead::Byte(b's') => match session.do_skip(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
-            KeyRead::Byte(b'o') => session.ui.open(&candidate),
-            KeyRead::Byte(b'A') => match session.do_adopt(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
-            KeyRead::Byte(b'q') | KeyRead::Byte(0x1b) => {
-                session.print_summary();
-                return 0;
+            KeyRead::Byte(b'a') => session.do_ack(index),
+            KeyRead::Byte(b'n') => session.do_note_line(index),
+            KeyRead::Byte(b'e') => session.do_editor(index),
+            KeyRead::Byte(b's') => session.do_skip(index),
+            KeyRead::Byte(b'o') => {
+                session.ui.open(&candidate);
+                CardOutcome::Stay
             }
-            KeyRead::Byte(0x03) => {
-                session.print_summary();
-                return 130;
-            }
+            KeyRead::Byte(b'A') => session.do_adopt(index),
             KeyRead::Byte(b'?') => {
                 render_help(fragile);
+                CardOutcome::Stay
             }
             KeyRead::Byte(b'b') => {
-                if let Some(previous) = session.cards[..index]
-                    .iter()
-                    .rposition(|card| card.state == CardState::Pending)
-                {
-                    cursor = previous;
+                history.pop();
+                let Some(&previous) = history.last() else {
+                    eprintln!("no previous card");
+                    continue;
+                };
+                match session.reopen(previous) {
+                    Ok(()) => {
+                        current = Some(previous);
+                        CardOutcome::Stay
+                    }
+                    Err(error) => session.fail(error),
                 }
             }
-            KeyRead::Byte(b'\r') | KeyRead::Byte(b'\n') => {}
+            KeyRead::Byte(b'\r') | KeyRead::Byte(b'\n') => CardOutcome::Stay,
             KeyRead::Byte(_) | KeyRead::Up | KeyRead::Down | KeyRead::Other => {
                 eprintln!("press ? for the session keys");
+                CardOutcome::Stay
             }
-        }
-        if session.cards[index].state != CardState::Pending {
-            cursor = index.saturating_add(1);
-        }
-        #[cfg(unix)]
-        if session_interrupted() {
-            session.print_summary();
-            return 130;
+        };
+        match outcome {
+            CardOutcome::Advance => current = session.next_pending(index + 1),
+            CardOutcome::Stay => {}
+            CardOutcome::Abort(code) => return code,
         }
     }
 }

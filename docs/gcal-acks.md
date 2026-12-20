@@ -69,11 +69,11 @@ one-shot selector such as `-i ID` in scripts.
 | Key | Action |
 | --- | --- |
 | `a` | Acknowledge the event. For a recurring event, choose this event or all events; the default is all events. |
-| `n` | Write a one-line private note using the same text grammar as `bob gcal note`. An empty line returns to the card. |
+| `n` | Write or replace the chosen scope's private note with one line. The prompt shows how to set a root, buffers, and clock tags. An empty line returns to the card. |
 | `e` | Edit the note in `$VISUAL`, then `$EDITOR`, or `vi` if neither is set. |
-| `s` | Skip this run; the event returns next time. |
+| `s` | Skip an unanswered event until next time. On a reopened, answered card, keep the answer and move on. |
 | `o` | Open the event in Google Calendar. |
-| `b` | Return to the previous unanswered card. |
+| `b` | Return to the previous card. An answered card reopens with its saved note. Use `n` to replace a slip (for example, `n` then `@love`) or `e` to edit it. On the first card, Bob prints `no previous card`. |
 | `A` | Adopt organizer-description directives when the card shows the fragile-directives hint. |
 | `q`, Esc | Quit. Answers already given are saved. |
 | Ctrl-C | Quit with exit code `130`; answers already given are saved. |
@@ -81,11 +81,10 @@ one-shot selector such as `-i ID` in scripts.
 
 The review session ignores arrow keys. Esc by itself quits.
 
-To revisit a reviewed event, run [`bob gcal note -e`](gcal-notes.md#browse-event-cards).
+To revisit a reviewed event after the session, run [`bob gcal note -e`](gcal-notes.md#browse-event-cards).
 The event cards there use the arrows to browse and `n` to append a line.
 Enter `u` at the list to undo your last note save or clear. Undoing the
 first note leaves its review history intact.
-In the review session, `n` writes a complete one-line note.
 
 When `n`, `e`, or `A` produces prose beginning with a valid route name and
 there is no explicit `@route`, the session asks whether to save the name as
