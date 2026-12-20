@@ -190,6 +190,61 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 In either form of `requests`, each task has an `eligible` boolean.
 `snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
 
+### Agent request snapshots
+
+Schema 2 adds four fields to each [request snapshot](../agents.md#requests).
+The original `title`, `reqs`, `notes`, and `images` keep their formats and ordering.
+
+- `title_parts` holds the task title as inline parts.
+- `rows` holds authored content in document order. Each row has an `id`
+  (`r1`, `r2`, …), a `parent` (earlier row ID or null for a direct child),
+  a `depth` starting at 1, and a `role`. All roles except `code` carry `parts`.
+- `attachments` lists distinct embed targets in order of first appearance,
+  starting with the title. Wiki and Markdown embeds share one sequence.
+- `metadata` contains `tags` in authored order, including the leading `#`,
+  and optional `type`, `priority`, `created`, `scheduled`, `start`, and `due`
+  field values. The task filter, agent request tags, and Bob-owned tags
+  such as `#prj_is_blocked` and `#awaiting_reply` are excluded.
+
+| Row role | Additional fields |
+| --- | --- |
+| `req` | `req_n` matches `reqs[].n`. The row carries the same `path`, `state` (`pending`, `met`, `moot`, `dropped`, `carried`, or `excluded`), and optional `created_at`. |
+| `note` | Optional `stamp` and `signer` from the note lead. |
+| `drawer` | `name` in its original spelling. |
+| `checklist` | Boolean `checked`. |
+| `code` | Fence `info` and literal `text` without the surrounding fence or container indentation. |
+| `continuation` | The non-list line's `parts`. |
+| `subtask` | `title`, `locator`, and `lane`. The stub omits the subtask's children. |
+
+Managed link lines, mail wires, logs, agent refusals, and the direct SASE
+fence stay out of the rows along with their descendants. Inline parts
+omit tags, fields, trailing block IDs, and agent links. Inline code stays
+literal.
+
+| Part `t` | Fields |
+| --- | --- |
+| `text` | `text` including spacing between parts. |
+| `link` | `display` (alias, link text, or note stem) and a local `target`. |
+| `url` | `url` including the scheme and `display` (empty for bare URLs and autolinks). |
+| `embed` | One-based `attachment` matching `attachments[].n`. Plain links to capture clips in `file/` count as embeds. |
+
+A link target has `kind` (`task`, `note`, `missing`, or `ambiguous`),
+`chain_stems` starting with the linked note, `agent_stems`, and a `mail`
+boolean. A resolved note supplies vault-relative `path` and `stem`.
+A fragment adds `fragment_kind` (`heading` or `block`). A block that resolves
+to a task adds `locator`, `title`, and `lane`. Its `agent_stems` come from
+the agent links on that task line. Paths and routing facts are local data.
+
+Each attachment has `n`, `kind`, lowercase `ext`, `status`, and `owners`
+(distinct `title` or row IDs in source order). Local files can also supply
+`path` and `size_bytes`. Images, video, audio, PDFs, and Markdown or text
+clips have kinds `image`, `video`, `audio`, `pdf`, and `text`. Their status is
+`resolved`, `missing`, `ambiguous`, or `too_large` (over 16 MiB). Embedded
+notes outside the clip folder are `transclusion`. Other file types are
+`file`. Both report `unsupported`. Remote embeds report `remote` for both
+kind and status. Discovery returns no attachment bytes. The existing
+`--image-index` option still indexes `images` only.
+
 ## References, jobs, Keep, plugins, and status
 
 `ref find/list/show` rows contain `book: null` or a [book](../books.md#json)

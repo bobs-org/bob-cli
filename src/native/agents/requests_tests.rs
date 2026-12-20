@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::requests::{
     request_for_note_line, request_for_task, request_image_for_task,
-    scan_requests, snapshot_title, Request, MAX_REQUEST_IMAGE_BYTES,
+    scan_requests, snapshot_title, Request, MAX_REQUEST_ATTACHMENT_BYTES,
 };
 use crate::native::env::TestEnvGuard;
 
@@ -280,6 +280,8 @@ fn uncertain_direct_sase_indentation_is_an_invalid_request_state() {
          \t\t```\n",
     );
     let request = vault.one("work:ambiguous");
+    let snapshot = serde_json::to_value(&request.snapshot).unwrap();
+    assert_eq!(snapshot["rows"], json!([]));
     assert_eq!(request.sase_block.state, "invalid");
     assert_eq!(request.sase_block.line, Some(2));
     assert_eq!(request.sase_block.diagnostics.len(), 1);
@@ -775,8 +777,11 @@ fn image_export_keeps_owned_note_and_embed_positions_and_is_bounded() {
     assert_eq!(requirement_image.positions[0].line, 4);
 
     let too_large = vault.dir.path().join("vault/img/large.png");
-    fs::write(&too_large, vec![0; MAX_REQUEST_IMAGE_BYTES as usize + 1])
-        .expect("large synthetic image");
+    fs::write(
+        &too_large,
+        vec![0; MAX_REQUEST_ATTACHMENT_BYTES as usize + 1],
+    )
+    .expect("large synthetic image");
     vault.write(
         "large.md",
         "- [ ] #task Large ![[img/large.png]] #agent ^large\n",
@@ -874,6 +879,12 @@ fn image_export_rejects_symlink_escape_ambiguous_basename_and_missing_file() {
         "- [ ] #task Paths ![[escape.png]] ![[same.png]] ![[missing.png]] ![[folder/image.png]] ![[%2e%2e/outside.png]] #agent ^paths\n",
     );
     let request = vault.one("work:paths");
+    let snapshot = serde_json::to_value(&request.snapshot).unwrap();
+    for entry in snapshot["attachments"].as_array().unwrap() {
+        assert_ne!(entry["status"], "resolved");
+        assert!(entry.get("path").is_none());
+        assert!(entry.get("size_bytes").is_none());
+    }
     for (index, code) in [
         (1, "image_path_invalid"),
         (2, "image_ambiguous"),
@@ -1062,9 +1073,361 @@ fn json_schema_snapshot() {
                 "reqs": [],
                 "notes": [{"stamp": null, "signer": null, "depth": 1, "text": "a note"}],
                 "images": [],
+                "title_parts": [{"t": "text", "text": "Snapshot me"}],
+                "rows": [{"id": "r1", "parent": null, "depth": 1, "role": "note",
+                    "parts": [{"t": "text", "text": "a note"}]}],
+                "attachments": [],
+                "metadata": {"tags": []},
             },
             "flags": {"gmail": false, "recurring": false, "prj_line": false},
             "agent_links": [],
         })
     );
+}
+
+#[test]
+fn video_only_note_survives_scan_and_targeted_lookup() {
+    let vault = Fixture::new();
+    vault.write("vid/20261220_080231.mp4", "frame");
+    vault.write(
+        "sase.md",
+        concat!(
+            "- [ ] #task Fix main deck flicker! #agent ^fix-main-deck-2\n",
+            "\t- ![[vid/20261220_080231.mp4|400]]\n",
+        ),
+    );
+    let one = vault.one("sase:fix-main-deck-2");
+    assert_eq!(vault.scan(), std::slice::from_ref(&one));
+    assert_eq!(
+        one.snapshot.notes[0].text,
+        "![[vid/20261220_080231.mp4|400]]"
+    );
+    assert!(one.snapshot.images.is_empty());
+    let snapshot = serde_json::to_value(one.snapshot).unwrap();
+    assert_eq!(
+        snapshot["rows"][0]["parts"],
+        json!([{"t":"embed","attachment":1}])
+    );
+    assert_eq!(
+        snapshot["attachments"],
+        json!([{
+            "n":1, "kind":"video", "ext":"mp4", "path":"vid/20261220_080231.mp4",
+            "status":"resolved", "size_bytes":5, "owners":["r1"],
+        }])
+    );
+}
+
+#[test]
+fn rows_preserve_authored_structure_and_exclude_managed_subtrees() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+        "- [ ] #task Ship #agent ^ship\n",
+        "\t- ⛓️ **DEPENDS ON:** [[#^prep]]\n",
+        "\t\t- managed ![[secret.png]]\n",
+        "\t- 🧱 **BLOCKS:** [[#^blocked]]\n",
+        "\t- 🧱 **MOVED:** [[#^from]] → [[#^to]]\n",
+        "\t- 🪢 **LINKS:** [[#^related]]\n",
+        "\t- 🪢 **LINKED FROM:** [[#^source]]\n",
+        "\t- 🧩 **Sub-projects:** [[Child]]\n",
+        "\t~~~sase\n\t![[secret.mov]]\n\t~~~\n",
+        "\t- [ ] Ready [created_at:: 2026-12-14T11:15] ^ready\n",
+        "\t\t- *2026-12-14 12:00 · 🤖 bob-cli-k3* — Details ^note\n",
+        "\t\t\tsecond line\n",
+        "\t\t\t~~~rust\n\t\t\t  x();  \n\t\t\t![[literal.png]]\n\t\t\t~~~\n",
+        "\t\t- [-] Old\n\t\t\t- [ ] Skipped\n",
+        "\t- **Future Work**\n",
+        "\t\t- [x] Confirm\n",
+        "\t\t- [ ] Try\n",
+        "\t- [*] #task Next thing #bob ^next\n",
+        "\t\t- not ours\n\t\t\tcontinuation\n",
+        "\t\t~~~sh\n\t\t![[secret.mp4]]\n\t\t~~~\n",
+        "\t- [[mail/2026/thread]]\n\t\t- mail\n",
+        "\t- ⚠️ AGENT: refused · fix\n\t\t- ![[secret.mp4]]\n",
+        "\t- 🛠️ **WORK LOG**\n\t\t- Done\n\t\t\thidden\n",
+        "\t\t~~~sh\n\t\tlog\n\t\t~~~\n",
+        "\t- Tail\n",
+        "- [ ] #task Sibling ^other\n",
+    ),
+    );
+    let request = vault.one("work:ship");
+    assert!(request.flags.gmail);
+    assert_eq!(request.sase_block.state, "present");
+    let snapshot = serde_json::to_value(request.snapshot).unwrap();
+    assert_eq!(snapshot["attachments"], json!([]));
+    let rows = snapshot["rows"].as_array().unwrap();
+    let tree: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r["role"].as_str().unwrap(),
+                r["parent"].as_str(),
+                r["depth"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        tree,
+        [
+            ("req", None, 1),
+            ("note", Some("r1"), 2),
+            ("continuation", Some("r2"), 3),
+            ("code", Some("r2"), 3),
+            ("req", Some("r1"), 2),
+            ("req", Some("r5"), 3),
+            ("drawer", None, 1),
+            ("checklist", Some("r7"), 2),
+            ("checklist", Some("r7"), 2),
+            ("subtask", None, 1),
+            ("note", None, 1),
+        ],
+        "{rows:#?}"
+    );
+    assert_eq!(rows[0]["created_at"], "2026-12-14T11:15");
+    assert_eq!(rows[0]["parts"], json!([{"t":"text","text":"Ready"}]));
+    assert_eq!(rows[1]["stamp"], "2026-12-14 12:00");
+    assert_eq!(rows[1]["signer"], "bob-cli-k3");
+    assert_eq!(rows[1]["parts"][0]["text"], "Details");
+    assert_eq!(rows[2]["parts"][0]["text"], "second line");
+    assert_eq!(rows[3]["info"], "rust");
+    assert_eq!(rows[3]["text"], "  x();  \n![[literal.png]]");
+    assert!(rows[3].get("parts").is_none());
+    for (n, row) in [0, 4, 5].into_iter().enumerate() {
+        let req = &snapshot["reqs"][n];
+        assert_eq!(rows[row]["req_n"], req["n"]);
+        assert_eq!(rows[row]["path"], req["path"]);
+        assert_eq!(rows[row]["state"], req["state"]);
+    }
+    assert_eq!(rows[5]["state"], "excluded");
+    assert_eq!(rows[6]["name"], "Future Work");
+    assert_eq!(rows[7]["checked"], true);
+    assert_eq!(rows[8]["checked"], false);
+    assert_eq!(rows[9]["title"], "Next thing");
+    assert_eq!(rows[9]["locator"], "work.md#^next");
+    assert_eq!(rows[9]["lane"], "next");
+    assert_eq!(rows[10]["parts"][0]["text"], "Tail");
+}
+
+#[test]
+fn attachment_order_and_owners_do_not_change_legacy_snapshot_bytes() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [ ] #task Fix ![a](img/a%20b.png) ![[b.jpg]] #agent ^fix\n",
+            "\t- [ ] Check ![[b.jpg]] ![[b.jpg]]\n",
+            "\t- Detail\n",
+            "\t\t- [x] ![[img/a b.png]] ![[file/doc.pdf]]\n",
+        ),
+    );
+    vault.write("img/a b.png", "a");
+    vault.write("img/b.jpg", "bb");
+    vault.write("file/doc.pdf", "pdf");
+    let snapshot = vault.one("work:fix").snapshot;
+    // Legacy image discovery visits wikilinks before Markdown on a line.
+    let legacy = serde_json::to_string(&(
+        &snapshot.title,
+        &snapshot.reqs,
+        &snapshot.notes,
+        &snapshot.images,
+    ))
+    .unwrap();
+    assert_eq!(
+        legacy,
+        concat!(
+            r#"["Fix ![a](img/a%20b.png) ![[b.jpg]]","#,
+            r#"[{"n":1,"path":"1","depth":1,"state":"pending","text":"Check ![[b.jpg]] ![[b.jpg]]"}],"#,
+            r#"[{"stamp":null,"signer":null,"depth":1,"text":"Detail"}],"#,
+            r#"["img/b.jpg","img/a b.png"]]"#,
+        )
+    );
+    let value = serde_json::to_value(snapshot).unwrap();
+    assert_eq!(
+        value["attachments"],
+        json!([
+            {"n":1,"kind":"image","ext":"png","status":"resolved","path":"img/a b.png",
+             "size_bytes":1,"owners":["title","r3"]},
+            {"n":2,"kind":"image","ext":"jpg","status":"resolved","path":"img/b.jpg",
+             "size_bytes":2,"owners":["title","r1"]},
+            {"n":3,"kind":"pdf","ext":"pdf","status":"resolved","path":"file/doc.pdf",
+             "size_bytes":3,"owners":["r3"]},
+        ])
+    );
+    assert_eq!(
+        value["title_parts"],
+        json!([
+            {"t":"text","text":"Fix "}, {"t":"embed","attachment":1},
+            {"t":"text","text":" "}, {"t":"embed","attachment":2},
+        ])
+    );
+    assert_eq!(value["rows"][2]["parts"][0]["attachment"], 1);
+}
+
+#[test]
+fn attachments_distinguish_clips_withheld_embeds_and_resolution_failures() {
+    let vault = Fixture::new();
+    vault.write("work.md", concat!(
+        "- [ ] #task Media #agent ^media\n",
+        "  - [[file/clip-20261220]] [[clip-20261220.md]] [text](file/a.txt) [[file/document.pdf]]\n",
+        "  - ![[Recording.M4A]] ![[book#Page]] ![x](https://example.org/a.jpg?q=1)\n",
+        "  - ![[missing.mp4]] ![[same.png]] ![[large.mkv]] ![[data.zip]] ![[a.txt]]\n",
+    ));
+    for path in [
+        "file/clip-20261220.md",
+        "file/a.txt",
+        "file/document.pdf",
+        "audio/Recording.M4A",
+        "book.md",
+        "a/same.png",
+        "b/same.png",
+        "data.zip",
+        "a.txt",
+    ] {
+        vault.write(path, "sample");
+    }
+    fs::File::create(vault.dir.path().join("vault/large.mkv"))
+        .unwrap()
+        .set_len(MAX_REQUEST_ATTACHMENT_BYTES + 1)
+        .unwrap();
+    let snapshot =
+        serde_json::to_value(vault.one("work:media").snapshot).unwrap();
+    let entries = snapshot["attachments"].as_array().unwrap();
+    let kinds: Vec<_> = entries
+        .iter()
+        .map(|a| (a["kind"].as_str().unwrap(), a["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("text", "resolved"),
+            ("text", "resolved"),
+            ("pdf", "resolved"),
+            ("audio", "resolved"),
+            ("transclusion", "unsupported"),
+            ("remote", "remote"),
+            ("video", "missing"),
+            ("image", "ambiguous"),
+            ("video", "too_large"),
+            ("file", "unsupported"),
+            ("file", "unsupported"),
+        ],
+        "{entries:#?}"
+    );
+    assert_eq!(entries[0]["path"], "file/clip-20261220.md");
+    assert_eq!(entries[3]["ext"], "m4a");
+    assert_eq!(entries[5]["ext"], "jpg");
+    assert_eq!(entries[8]["size_bytes"], MAX_REQUEST_ATTACHMENT_BYTES + 1);
+    for i in [5, 6, 7] {
+        assert!(entries[i].get("path").is_none());
+    }
+    assert_eq!(snapshot["rows"][0]["parts"][2]["attachment"], 1);
+}
+
+#[test]
+fn inline_parts_resolve_task_facts_and_separate_metadata_and_urls() {
+    let vault = Fixture::new();
+    vault.write("work.md", concat!(
+        "- [ ] #task Create [[sase_podcasts]] project! #agent_plan #docs/example #awaiting_reply ",
+        "(type:: dev) [priority:: high] [created:: 2026-12-01] (scheduled:: 2026-12-22) ",
+        "[start:: 2026-12-02] [due:: 2026-12-24] #prj_is_blocked [fresh:: 2026-12-20] ",
+        "[keeps:: 3] [[agents/2026/bound|🤖 bound]] ^ship\n",
+        "  - [[other#^check|Alias]] [heading](sase_podcasts.md#Plan) [[#^ship]]\n",
+        "  - [[absent]] [[dup]] [[mail/2026/thread]]\n",
+        "  - [write](mailto:test@example.org) <https://example.org/page> https://example.org/path.\n",
+        "  - `![[ignored.png]] [[no]] #tag` #drop [[agents/2026/bound]] (type:: ignore) ^id\n",
+    ));
+    vault.write("sase_podcasts.md", "# Plan\n");
+    vault.write(
+        "projects/other.md",
+        concat!(
+            "---\nparent: \"[[area]]\"\n---\n",
+            "- [/] #task Verify [[agents/2026/k3|🤖 k3]] ^check\n",
+        ),
+    );
+    vault.write("area.md", "");
+    vault.write("mail/2026/thread.md", "");
+    vault.write("a/dup.md", "");
+    vault.write("b/dup.md", "");
+    let snapshot =
+        serde_json::to_value(vault.one("work:ship").snapshot).unwrap();
+    assert_eq!(
+        snapshot["metadata"],
+        json!({
+            "type":"dev","priority":"high","created":"2026-12-01","scheduled":"2026-12-22",
+            "start":"2026-12-02","due":"2026-12-24","tags":["#docs/example"]
+        })
+    );
+    assert_eq!(
+        snapshot["title_parts"],
+        json!([
+            {"t":"text","text":"Create "},
+            {"t":"link","display":"sase_podcasts","target":{
+                "kind":"note","path":"sase_podcasts.md","stem":"sase_podcasts",
+                "chain_stems":["sase_podcasts"],"agent_stems":[],"mail":false
+            }},
+            {"t":"text","text":" project!"}
+        ])
+    );
+    let rows = &snapshot["rows"];
+    let parts = &rows[0]["parts"];
+    assert_eq!(
+        parts[0],
+        json!({"t":"link","display":"Alias","target":{
+            "kind":"task","path":"projects/other.md","stem":"other","fragment_kind":"block",
+            "locator":"projects/other.md#^check","title":"Verify","lane":"in_progress",
+            "chain_stems":["other","area"],"agent_stems":["k3"],"mail":false,
+        }})
+    );
+    assert_eq!(parts[2]["display"], "heading");
+    assert_eq!(parts[2]["target"]["fragment_kind"], "heading");
+    assert_eq!(parts[4]["target"]["locator"], "work.md#^ship");
+    assert_eq!(rows[1]["parts"][0]["target"]["kind"], "missing");
+    assert_eq!(rows[1]["parts"][2]["target"]["kind"], "ambiguous");
+    assert_eq!(rows[1]["parts"][4]["target"]["mail"], true);
+    let urls = &rows[2]["parts"];
+    assert_eq!(
+        urls[0],
+        json!({"t":"url","display":"write","url":"mailto:test@example.org"})
+    );
+    assert_eq!(urls[2]["url"], "https://example.org/page");
+    assert_eq!(urls[4]["url"], "https://example.org/path");
+    assert_eq!(urls[5]["text"], ".");
+    assert_eq!(
+        rows[3]["parts"],
+        json!([{"t":"text","text":"`![[ignored.png]] [[no]] #tag`"}])
+    );
+    assert_eq!(snapshot["attachments"], json!([]));
+}
+
+#[test]
+fn closed_owners_keep_retired_scope_and_nested_recipe_examples() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        concat!(
+            "- [x] #task Done ^done\r\n",
+            "  - [ ] Met\r\n",
+            "    ~~~sase\r\n",
+            "    literal\r\n",
+            "    ![[example.mp4]]\r\n",
+            "    ~~~\r\n",
+            "  - [>] [[#^elsewhere|Moved]]\r\n",
+            "- [-] #task Cancelled ^cancelled\r\n",
+            "  - [ ] Moot\r\n",
+        ),
+    );
+    let done = vault.one("work:done");
+    assert_eq!(done.sase_block.state, "absent");
+    let snapshot = serde_json::to_value(done.snapshot).unwrap();
+    assert_eq!(snapshot["attachments"], json!([]));
+    let rows = &snapshot["rows"];
+    assert_eq!(rows[0]["state"], "met");
+    assert_eq!(rows[1]["role"], "code");
+    assert_eq!(rows[1]["info"], "sase");
+    assert_eq!(rows[1]["text"], "literal\r\n![[example.mp4]]");
+    assert_eq!(rows[2]["state"], "carried");
+    let cancelled =
+        serde_json::to_value(vault.one("work:cancelled").snapshot).unwrap();
+    assert_eq!(cancelled["rows"][0]["state"], "moot");
 }

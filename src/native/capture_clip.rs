@@ -26,6 +26,7 @@ pub(crate) use clipboard::{
 };
 pub(crate) use files::{
     attachment_reference, hash_file, sanitize_file_name, sha256_hex,
+    CLIP_FOLDER,
 };
 #[cfg(test)]
 pub(crate) use model::ClipHistoryEntryOutput;

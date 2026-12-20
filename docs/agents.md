@@ -490,13 +490,33 @@ Each record carries:
 | `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks |
-| `snapshot` | `title` (tags, agent links, and fields stripped), `reqs[]` as `{n, path, depth, state, text}` (`text` is the [semantic req text](task-instants.md#semantic-req-text); a req with a valid birth minute adds `created_at`, and `--task` prints it as `+ {label}`), `notes[]` (the task's note bullets) as `{stamp, signer, depth, text}`, and vault-relative `images[]` |
+| `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, and `metadata`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
 
 A `parent` that matches no note, or more than one, ends the chain with a
 warning. Note bullets exclude subtasks, requirements, wires, managed links,
 and logs.
+
+Read `snapshot.title_parts` followed by `snapshot.rows` to reconstruct the
+task in source order. Each row points to its parent, so a note on a
+requirement stays with that requirement. Drawers keep their spelling,
+checklists keep their check marks, and code and continuations stay with
+their owner. A subtask contributes a stub. The ordered rows exclude managed
+links, mail wires, logs, refusal rows, and the task's own SASE fence,
+including their contents.
+
+An embed points to a numbered entry in `snapshot.attachments`. For example,
+a note containing only `![[vid/demo.mp4|400]]` has an embed part pointing
+to a video entry even though `snapshot.images` is empty. Check the entry's
+status before using it. These entries describe files without returning
+their bytes. The [image read](#guarded-task-image-reads) still uses the
+independent `images` order.
+
+The original `title` strips tags, agent links, and fields. Each `reqs` entry
+has `{n, path, depth, state, text}` with [semantic req text](task-instants.md#semantic-req-text).
+A valid birth minute adds `created_at`, which `--task` prints as `+ {label}`.
+Each `notes` entry has `{stamp, signer, depth, text}`.
 
 `absent` has null `text`, `line`, and `revision`, with no diagnostics. A
 well-formed nonempty direct fence is `present`; its `text` preserves payload

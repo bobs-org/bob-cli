@@ -19,6 +19,7 @@ use super::{
     AttachmentKind, AttachmentOutput, ClipMode, ClipOutput, ClipStatus,
 };
 
+pub(crate) const CLIP_FOLDER: &str = "file";
 pub(super) const EMBED_WIDTH: usize = 400;
 pub(super) const MAX_SLUG_CHARACTERS: usize = 40;
 const IMAGE_EXTENSIONS: &[&str] = &[
@@ -199,7 +200,7 @@ pub(super) fn plan_attachments<'a>(
         let directory = match kind {
             AttachmentKind::Image => "img",
             AttachmentKind::Video => "vid",
-            AttachmentKind::File => "file",
+            AttachmentKind::File => CLIP_FOLDER,
         };
         let original_name = source
             .file_name()
@@ -590,7 +591,7 @@ pub(super) fn plan_snippet(
         .map(|slug| format!("-{slug}"))
         .unwrap_or_default();
     let base = format!("clip-{timestamp}{slug_suffix}");
-    let directory = bob_dir.join("file");
+    let directory = bob_dir.join(CLIP_FOLDER);
     let mut counter = 1;
     let (destination, name) = loop {
         let name = if counter == 1 {
@@ -604,7 +605,7 @@ pub(super) fn plan_snippet(
         }
         counter += 1;
     };
-    let saved = format!("file/{name}");
+    let saved = format!("{CLIP_FOLDER}/{name}");
     let reference = saved.strip_suffix(".md").unwrap_or(&saved);
     let size = contents.len() as u64;
     let hash = sha256_hex(&contents);

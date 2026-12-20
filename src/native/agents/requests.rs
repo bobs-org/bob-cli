@@ -14,6 +14,11 @@
 //! ineligible; Done and Cancelled never listed), never by a Dataview-style
 //! "not completed" test, which would let a cancelled `[-]` task through.
 
+mod attachments;
+mod parts;
+mod rows;
+mod targets;
+
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs,
@@ -66,8 +71,8 @@ const MAX_CHAIN_DEPTH: usize = 16;
 /// Title reported when stripping tags and links leaves nothing.
 const UNTITLED: &str = "(untitled)";
 
-/// Maximum bytes returned by one opt-in task image read.
-pub(crate) const MAX_REQUEST_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+/// Maximum bytes returned by one opt-in task attachment read.
+pub(crate) const MAX_REQUEST_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
 const FACTS_SCHEMA: u32 = 2;
@@ -206,6 +211,10 @@ pub(crate) struct Snapshot {
     pub(crate) reqs: Vec<SnapshotReq>,
     pub(crate) notes: Vec<SnapshotNote>,
     pub(crate) images: Vec<String>,
+    title_parts: Vec<parts::Part>,
+    rows: Vec<rows::Row>,
+    attachments: Vec<attachments::Attachment>,
+    metadata: parts::Metadata,
 }
 
 /// One numbered requirement.
@@ -601,8 +610,8 @@ struct Vault<'a> {
     ids: Option<HashMap<String, bool>>,
     /// Vault-relative path → parsed chain entry plus its parent target.
     chain_cache: HashMap<PathBuf, Option<(ChainEntry, Option<String>)>>,
-    /// Lower-case image basename → unique vault-relative path. Built lazily.
-    image_index: Option<HashMap<String, Option<String>>>,
+    /// Lower-case attachment basename → unique vault-relative path. Built lazily.
+    file_index: Option<HashMap<String, Option<String>>>,
     warnings: Vec<String>,
 }
 
@@ -651,7 +660,7 @@ impl<'a> Vault<'a> {
             today: bob_env::current_datetime().date(),
             ids: None,
             chain_cache: HashMap::new(),
-            image_index: None,
+            file_index: None,
             warnings: Vec::new(),
         }
     }
@@ -1222,15 +1231,15 @@ fn read_bounded_image(
             format!("task image {index} is not a regular file"),
         ));
     }
-    if before.len() > MAX_REQUEST_IMAGE_BYTES {
+    if before.len() > MAX_REQUEST_ATTACHMENT_BYTES {
         return Err(RequestError::image_refused(
             "image_too_large",
-            format!("task image {index} exceeds the {MAX_REQUEST_IMAGE_BYTES}-byte limit"),
+            format!("task image {index} exceeds the {MAX_REQUEST_ATTACHMENT_BYTES}-byte limit"),
         ));
     }
     let mut bytes = Vec::with_capacity(before.len() as usize);
     file.by_ref()
-        .take(MAX_REQUEST_IMAGE_BYTES + 1)
+        .take(MAX_REQUEST_ATTACHMENT_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| {
             RequestError::io(format!("read task image {index}: {error}"))
@@ -1238,7 +1247,7 @@ fn read_bounded_image(
     let after = file.metadata().map_err(|error| {
         RequestError::io(format!("stat task image {index}: {error}"))
     })?;
-    if bytes.len() as u64 > MAX_REQUEST_IMAGE_BYTES
+    if bytes.len() as u64 > MAX_REQUEST_ATTACHMENT_BYTES
         || !same_file_version(&before, &after)
     {
         return Err(RequestError::image_refused(
@@ -1871,16 +1880,11 @@ impl Vault<'_> {
             blocked_reason,
             eligible: lane.is_eligible(),
             mode: agent_tags::line_tags(line).first().map(|tag| tag.mode),
-            parent_chain: self.parent_chain(relative, note.contents),
+            parent_chain: self.parent_chain(relative, Some(note.contents)),
             sase_block: SaseBlockRecord::from(
                 note.scan.sase_block(task.line_index),
             ),
-            snapshot: Snapshot {
-                title: snapshot_title(&task.description, &agent_prefix),
-                reqs: snapshot_reqs(note, task),
-                notes: snapshot_notes(note, &owned),
-                images: self.snapshot_images(note, line, &owned),
-            },
+            snapshot: self.snapshot(relative, note, task, &owned),
             flags,
             agent_links,
         }
@@ -1931,12 +1935,12 @@ impl Vault<'_> {
     fn parent_chain(
         &mut self,
         residence: &Path,
-        contents: &str,
+        contents: Option<&str>,
     ) -> Vec<ChainEntry> {
         let mut chain = Vec::new();
         let mut seen = HashSet::new();
         let mut current = residence.to_path_buf();
-        let mut text = Some(contents.to_string());
+        let mut text = contents;
         while chain.len() < MAX_CHAIN_DEPTH && seen.insert(current.clone()) {
             let Some((entry, parent)) = self.chain_entry(&current, text.take())
             else {
@@ -1972,15 +1976,18 @@ impl Vault<'_> {
     fn chain_entry(
         &mut self,
         relative: &Path,
-        contents: Option<String>,
+        contents: Option<&str>,
     ) -> Option<(ChainEntry, Option<String>)> {
         if let Some(cached) = self.chain_cache.get(relative) {
             return cached.clone();
         }
-        let contents = contents
-            .or_else(|| fs::read_to_string(self.root.join(relative)).ok());
-        let entry =
-            contents.map(|contents| chain_entry_of(relative, &contents));
+        let entry = contents
+            .map(|text| chain_entry_of(relative, text))
+            .or_else(|| {
+                fs::read_to_string(self.root.join(relative))
+                    .ok()
+                    .map(|text| chain_entry_of(relative, &text))
+            });
         self.chain_cache
             .insert(relative.to_path_buf(), entry.clone());
         entry
@@ -2023,7 +2030,7 @@ impl Vault<'_> {
             return cleaned.to_string();
         }
         let root = self.root;
-        let index = self.image_index.get_or_insert_with(|| image_index(root));
+        let index = self.file_index.get_or_insert_with(|| file_index(root));
         match index.get(&cleaned.to_lowercase()) {
             Some(Some(path)) => path.clone(),
             _ => cleaned.to_string(),
@@ -2169,6 +2176,15 @@ fn snapshot_reqs(note: &NoteView<'_>, task: &NoteTask) -> Vec<SnapshotReq> {
         .collect()
 }
 
+fn note_lead(body: &str) -> (Option<String>, Option<String>) {
+    match classify_note_text(body) {
+        Some(NoteLead::Canonical { signer }) => {
+            (body.get(1..17).map(str::to_string), signer)
+        }
+        _ => (None, None),
+    }
+}
+
 fn snapshot_notes(
     note: &NoteView<'_>,
     owned: &[&AnatomyRow],
@@ -2178,12 +2194,7 @@ fn snapshot_notes(
         .filter(|row| row.role == AnatomyRole::Note)
         .filter_map(|row| {
             let body = list_item_body(note.line(row.line_index))?.trim();
-            let (stamp, signer) = match classify_note_text(body) {
-                Some(NoteLead::Canonical { signer }) => {
-                    (body.get(1..17).map(str::to_string), signer)
-                }
-                _ => (None, None),
-            };
+            let (stamp, signer) = note_lead(body);
             Some(SnapshotNote {
                 stamp,
                 signer,
@@ -2198,6 +2209,8 @@ fn snapshot_notes(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LineLink {
+    start: usize,
+    end: usize,
     target: String,
     alias: Option<String>,
     embed: bool,
@@ -2219,6 +2232,8 @@ fn line_links(line: &str) -> Vec<LineLink> {
             .map(|(_, alias)| alias.trim().to_string())
             .filter(|alias| !alias.is_empty());
         links.push(LineLink {
+            start: open,
+            end: close + 2,
             target: link_target(inner).to_string(),
             alias,
             embed: open > 0 && line[..open].ends_with('!'),
@@ -2323,10 +2338,10 @@ fn percent_decode(text: &str) -> String {
     String::from_utf8(out).unwrap_or_else(|_| text.to_string())
 }
 
-/// Lower-case basename → unique vault-relative image path (`None` when
+/// Lower-case basename → unique non-Markdown file path (`None` when
 /// two files share the basename). Hidden and always-excluded folders are
 /// skipped.
-fn image_index(root: &Path) -> HashMap<String, Option<String>> {
+fn file_index(root: &Path) -> HashMap<String, Option<String>> {
     let mut index = HashMap::<String, Option<String>>::new();
     let paths = vault_cache::inventory(
         root,
@@ -2334,7 +2349,7 @@ fn image_index(root: &Path) -> HashMap<String, Option<String>> {
             !name.to_string_lossy().starts_with('.')
                 && !crate::native::is_always_excluded_note_directory_name(name)
         },
-        |path| is_image_path(&path.to_string_lossy()),
+        |path| !vault_cache::markdown_file(path),
     )
     .unwrap_or_default();
     for path in paths {
