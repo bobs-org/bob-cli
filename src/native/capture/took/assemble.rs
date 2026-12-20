@@ -1644,9 +1644,11 @@ mod tests {
         std::fs::create_dir_all(&config_dir).expect("isolated config dir");
         std::fs::create_dir_all(&cache_dir).expect("isolated cache dir");
         let config_path = vault.write("config.yml", "");
+        let lock = state_dir.join("bob_sync.lock");
         let _env = crate::native::env::TestEnvGuard::set(&[
             ("BOB_NOW", Some(std::ffi::OsStr::new("2026-12-16 15:00"))),
             ("BOB_DAY_FILE", Some(day_path.as_os_str())),
+            ("BOB_VAULT_SYNC_LOCK_FILE", Some(lock.as_os_str())),
             ("XDG_STATE_HOME", Some(state_dir.as_os_str())),
             ("XDG_CONFIG_HOME", Some(config_dir.as_os_str())),
             ("XDG_CACHE_HOME", Some(cache_dir.as_os_str())),
