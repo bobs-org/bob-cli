@@ -100,8 +100,7 @@ pub(super) fn write_one<S: HomeSource>(
     mut warnings: Vec<String>,
     related_days: Vec<NaiveDate>,
 ) -> Result<WriteOutcome, GcalError> {
-    let (book, journal_warnings) =
-        journal::load_notes(vault).unwrap_or_default();
+    let (book, journal_warnings) = super::load_notes_for_write(vault)?;
     warnings.extend(journal_warnings);
     let scope = if args.clear {
         if args.edit {
@@ -687,7 +686,7 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
         &DayWindow::new(original.day, bob_env::configured_timezone())?,
         config,
     );
-    let learned_roots = journal::load_series_roots(vault).unwrap_or_default();
+    let learned_roots = super::load_series_roots_for_write(vault)?;
     let learned = event.series_id.as_ref().and_then(|id| {
         learned_roots.get(&(event.key.calendar_id.clone(), id.clone()))
     });
@@ -1910,6 +1909,40 @@ pub(crate) fn preview(
         candidate.event.key.calendar_id.clone(),
         candidate.calendar_name.clone(),
     );
+    // Seed honesty: a saving preview never falls through to empty.
+    // A read-only preview (show, dry-run already gated by `write_one`)
+    // falls back to empty books; the caller already warned.
+    let (series_roots, note_book, ack_book) = match (
+        journal::load_series_roots(vault),
+        journal::load_notes(vault),
+        journal::load_acks(vault),
+    ) {
+        (Ok(series_roots), Ok((note_book, _)), Ok((ack_book, _))) => {
+            (series_roots, note_book, ack_book)
+        }
+        (series_result, notes_result, acks_result) => {
+            if saving {
+                let error = series_result
+                    .err()
+                    .map(super::journal_read_warning)
+                    .or_else(|| {
+                        notes_result.err().map(super::journal_read_warning)
+                    })
+                    .or_else(|| {
+                        acks_result.err().map(super::journal_read_warning)
+                    })
+                    .unwrap_or_else(|| {
+                        "could not read the private-note journal".to_string()
+                    });
+                return Err(GcalError::runtime("journal", error));
+            }
+            (
+                series_result.unwrap_or_default(),
+                notes_result.map(|(book, _)| book).unwrap_or_default(),
+                acks_result.map(|(book, _)| book).unwrap_or_default(),
+            )
+        }
+    };
     let snapshot = DaySnapshot {
         day: candidate.day,
         window: window.clone(),
@@ -1928,10 +1961,8 @@ pub(crate) fn preview(
         }],
         calendars: vec![calendar],
         account,
-        series_roots: journal::load_series_roots(vault).unwrap_or_default(),
+        series_roots,
     };
-    let (note_book, _) = journal::load_notes(vault).unwrap_or_default();
-    let (ack_book, _) = journal::load_acks(vault).unwrap_or_default();
     let planned = super::super::sync::build_occurrences(
         &snapshot,
         &gcal_config,

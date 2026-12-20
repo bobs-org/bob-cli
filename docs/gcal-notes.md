@@ -278,8 +278,10 @@ series` on a one-off event exits 2.
 List shows `✎ N private notes · next 90 days`, one row per noted event with
 its scope (`this event` / `all events`), root hue, buffer, and status
 (`waiting for Yes`, `waiting for your reply`, `lands Sun Dec 13`, `on
-today's note`). Notes outside the window are looked up by id (capped at 25
-lookups); past events are hidden, while cancelled, declined, or not-found
+today's note`). With `-a` the header counts both (`✎ N private notes ·
+M events · next 90 days`) and unnoted rows show scope `—`. Notes outside
+the window are looked up by id (newest first, capped at 25 lookups);
+past events are hidden, while cancelled, declined, or not-found
 events show `⚠ no longer on your calendar` with the one-line clear command.
 Show prints the current canonical note lines plus the effective root,
 buffer, and clock. It also shows the time rail and the exact Event Task row

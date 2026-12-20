@@ -29,6 +29,59 @@ use crate::native::{
     pomodoro_homes::{DiskHomeSource, HomeResolver, HomeSource},
 };
 
+/// Warning attached to read-only paths when the private-note journal
+/// cannot be read. Write paths turn the same failure into a runtime
+/// `journal` error instead so a seed never falls through to empty.
+pub(crate) fn journal_read_warning(error: impl std::fmt::Display) -> String {
+    format!("could not read the private-note journal: {error}")
+}
+
+/// Read-only journal load: keep going with the warning. Callers that
+/// already have a warning from an earlier load of the same file rely on
+/// `run_list` to dedupe identical lines.
+fn load_notes_for_read(
+    vault: &std::path::Path,
+) -> (journal::NoteBook, Vec<String>) {
+    match journal::load_notes(vault) {
+        Ok((book, warnings)) => (book, warnings),
+        Err(error) => (
+            journal::NoteBook::default(),
+            vec![journal_read_warning(error)],
+        ),
+    }
+}
+
+fn load_series_roots_for_read(
+    vault: &std::path::Path,
+) -> (
+    BTreeMap<(String, String), journal::LearnedRoot>,
+    Vec<String>,
+) {
+    match journal::load_series_roots(vault) {
+        Ok(roots) => (roots, Vec::new()),
+        Err(error) => (BTreeMap::new(), vec![journal_read_warning(error)]),
+    }
+}
+
+/// Write-path journal load: a seed, compare, clear, or write never falls
+/// through to empty. The message reuses the read-only warning text so a
+/// `show_result` fallback can surface it verbatim.
+pub(crate) fn load_notes_for_write(
+    vault: &std::path::Path,
+) -> Result<(journal::NoteBook, Vec<String>), GcalError> {
+    journal::load_notes(vault).map_err(|error| {
+        GcalError::runtime("journal", journal_read_warning(error))
+    })
+}
+
+pub(crate) fn load_series_roots_for_write(
+    vault: &std::path::Path,
+) -> Result<BTreeMap<(String, String), journal::LearnedRoot>, GcalError> {
+    journal::load_series_roots(vault).map_err(|error| {
+        GcalError::runtime("journal", journal_read_warning(error))
+    })
+}
+
 /// Rewrite full `bob gcal` argv (without the `bob gcal` prefix) so that
 /// `note` TEXT tokens never parse as flags.
 pub(crate) fn rewrite_gcal_argv(args: Vec<OsString>) -> Vec<OsString> {
@@ -598,8 +651,15 @@ pub(crate) fn fetch_candidates<S: HomeSource>(
     day_filter: Option<NaiveDate>,
 ) -> Result<(Vec<NoteCandidate>, Vec<String>), GcalError> {
     let timezone = bob_env::configured_timezone();
-    let series_roots = journal::load_series_roots(vault).unwrap_or_default();
-    let (book, warnings) = journal::load_notes(vault).unwrap_or_default();
+    let (series_roots, mut warnings) = load_series_roots_for_read(vault);
+    let (book, note_warnings) = load_notes_for_read(vault);
+    // The journal file backs both loads: dedupe the identical warning
+    // when both fail so the list shows it once.
+    for warning in note_warnings {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
     let synced =
         snapshot::resolve_synced_calendars(config, account, calendars)?;
     let mut candidates = Vec::new();
@@ -812,6 +872,9 @@ pub(crate) fn lookup_exact<S: HomeSource>(
     pinned: Option<&str>,
 ) -> Result<(Option<NoteCandidate>, Vec<String>), GcalError> {
     let timezone = bob_env::configured_timezone();
+    // Read-only: an unreadable journal layers no notes here. The warning
+    // surfaces downstream — `show_one` warns, write paths error — so this
+    // lookup stays silent and never blocks on the journal.
     let series_roots = journal::load_series_roots(vault).unwrap_or_default();
     let (book, _) = journal::load_notes(vault).unwrap_or_default();
     let synced =
@@ -1052,7 +1115,11 @@ fn run_list<S: HomeSource>(
         &candidates,
         day_filter,
     )?;
-    warnings.extend(orphan_warnings);
+    for warning in orphan_warnings {
+        if !warnings.contains(&warning) {
+            warnings.push(warning);
+        }
+    }
     candidates.extend(extra);
     candidates.sort_by(|left, right| {
         left.sort_at
@@ -1115,7 +1182,13 @@ fn lookup_orphans<S: HomeSource>(
     candidates: &[NoteCandidate],
     _day_filter: Option<NaiveDate>,
 ) -> Result<(Vec<NoteCandidate>, Vec<Orphan>, Vec<String>), GcalError> {
-    let (book, _) = journal::load_notes(vault).unwrap_or_default();
+    // Read-only: the folded book is already latest-record-wins, so a
+    // note re-created after a clear is live and cleared keys stay out.
+    // `fetch_candidates` already warned on an unreadable journal, so a
+    // second load failure here stays silent and yields no orphans.
+    let Ok((book, _)) = journal::load_notes(vault) else {
+        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    };
     let present_events: BTreeSet<(String, String)> = candidates
         .iter()
         .map(|candidate| {
@@ -1134,127 +1207,34 @@ fn lookup_orphans<S: HomeSource>(
                 })
             })
             .collect();
-    // Collect missing notes: (calendar_id, key, scope).
-    let missing: Vec<(String, String, NoteScope)> = Vec::new();
-    // Event-scope notes missing from the window.
-    // NoteBook internals are private; re-fold via load_notes is already
-    // done, so re-read the journal raw for keys? Instead, use the book
-    // through a helper: iterate by re-loading with a snapshot of keys
-    // from the journal file is complex. For the select phase, surface
-    // orphans by scanning the journal's note records directly.
-    let _ = (&book, &present_events, &present_series);
-    // Scan raw journal for note keys to find missing ones without
-    // exposing NoteBook internals.
+    // Live notes only: latest record wins per key, cleared keys excluded,
+    // newest first so the 25-lookup cap keeps the freshest orphans.
+    let mut live: Vec<&FoldedNote> = book
+        .iter()
+        .filter(|record| record.account == account && !record.cleared)
+        .collect();
+    live.sort_by(|left, right| {
+        right
+            .ts
+            .cmp(&left.ts)
+            .then_with(|| left.calendar_id.cmp(&right.calendar_id))
+            .then_with(|| left.key.cmp(&right.key))
+    });
     let mut keys: Vec<(String, String, NoteScope, String, String)> = Vec::new();
-    if let Ok((stored, _)) =
-        crate::native::pref_journal::read_raw(vault, journal::NAMESPACE)
-    {
-        let mut seen: BTreeSet<(String, String, String)> = BTreeSet::new();
-        let mut ordered = stored.iter().collect::<Vec<_>>();
-        crate::native::pref_journal::sort_by_writer_order(
-            &mut ordered,
-            |event| {
-                (
-                    event.ts,
-                    event.host.as_str(),
-                    event.path.as_str(),
-                    event.line,
-                )
-            },
-        );
-        for event in ordered {
-            if event.kind.as_str() != "gcal.note" {
-                continue;
-            }
-            let Some(object) = event.value.as_object() else {
-                continue;
-            };
-            let Some(note_account) =
-                object.get("account").and_then(Value::as_str)
-            else {
-                continue;
-            };
-            if note_account != account {
-                continue;
-            }
-            let Some(scope_str) = object.get("scope").and_then(Value::as_str)
-            else {
-                continue;
-            };
-            let scope = match scope_str {
-                "event" => NoteScope::Event,
-                "series" => NoteScope::Series,
-                _ => continue,
-            };
-            let Some(key_object) = object.get("key").and_then(Value::as_object)
-            else {
-                continue;
-            };
-            let Some(calendar_id) =
-                key_object.get("calendar_id").and_then(Value::as_str)
-            else {
-                continue;
-            };
-            let key_part = match scope {
-                NoteScope::Event => {
-                    key_object.get("event_id").and_then(Value::as_str)
-                }
-                NoteScope::Series => {
-                    key_object.get("series").and_then(Value::as_str)
-                }
-            };
-            let Some(key_part) = key_part else {
-                continue;
-            };
-            if key_part.is_empty() || calendar_id.is_empty() {
-                continue;
-            }
-            let text = object.get("text").and_then(Value::as_str).unwrap_or("");
-            if text.is_empty() {
-                // A clear remembers the key was cleared: never an orphan.
-                seen.insert((
-                    calendar_id.to_string(),
-                    key_part.to_string(),
-                    scope_str.to_string(),
-                ));
-                keys.retain(|(cal, key, sc, _, _)| {
-                    !(*cal == calendar_id && *key == key_part && *sc == scope)
-                });
-                continue;
-            }
-            if seen.contains(&(
-                calendar_id.to_string(),
-                key_part.to_string(),
-                scope_str.to_string(),
-            )) {
-                continue;
-            }
-            // Last-writer-wins: keep only the latest record per key by
-            // replacing any earlier entry.
-            keys.retain(|(cal, key, sc, _, _)| {
-                !(*cal == calendar_id && *key == key_part && *sc == scope)
-            });
-            let title = object
-                .get("seen")
-                .and_then(Value::as_object)
-                .and_then(|seen| seen.get("title"))
-                .and_then(Value::as_str)
-                .unwrap_or("(untitled event)")
-                .to_string();
-            keys.push((
-                calendar_id.to_string(),
-                key_part.to_string(),
-                scope,
-                text.to_string(),
-                title,
-            ));
-            seen.insert((
-                calendar_id.to_string(),
-                key_part.to_string(),
-                scope_str.to_string(),
-            ));
-            let _ = &missing;
-        }
+    for record in live {
+        let title = record
+            .seen
+            .as_ref()
+            .and_then(|seen| seen.title.clone())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or_else(|| "(untitled event)".to_string());
+        keys.push((
+            record.calendar_id.clone(),
+            record.key.clone(),
+            record.scope,
+            record.text.clone(),
+            title,
+        ));
     }
     let extra: Vec<NoteCandidate> = Vec::new();
     let mut orphans: Vec<Orphan> = Vec::new();
@@ -1598,8 +1578,7 @@ fn clear_live_series_no_occurrence(
     calendar_id: &str,
     warnings: Vec<String>,
 ) -> Result<(), GcalError> {
-    let (book, mut all_warnings) =
-        journal::load_notes(vault).unwrap_or_default();
+    let (book, mut all_warnings) = load_notes_for_write(vault)?;
     all_warnings.extend(warnings);
     let existing = book.series(account, calendar_id, id);
     let Some(existing) = existing else {
@@ -1717,7 +1696,7 @@ fn clear_by_key(
             .map(|cal| cal.id.clone())
             .collect(),
     };
-    let (book, warnings) = journal::load_notes(vault).unwrap_or_default();
+    let (book, warnings) = load_notes_for_write(vault)?;
     let mut hits: Vec<(String, NoteScope)> = Vec::new();
     let mut any_record = false;
     for calendar_id in &calendars {
@@ -2443,7 +2422,7 @@ pub(crate) fn current_scope_text(
 ) -> Result<(NoteScope, String), GcalError> {
     let scope =
         resolve_show_scope(args, candidate)?.unwrap_or(NoteScope::Event);
-    let (book, _) = journal::load_notes(vault).unwrap_or_default();
+    let (book, _) = load_notes_for_write(vault)?;
     let record = match scope {
         NoteScope::Event => book.event_record(
             account,
@@ -2550,10 +2529,11 @@ fn show_one(
     warnings: Vec<String>,
 ) -> Result<(), GcalError> {
     let scope = resolve_show_scope(args, &candidate)?;
-    let (book, _) = journal::load_notes(vault).unwrap_or_default();
+    let (book, journal_warnings) = load_notes_for_read(vault);
     // Scope-specific note text: this account's selected-scope record.
     // A live note saved under another account never shows here.
     let mut warnings = warnings;
+    warnings.extend(journal_warnings);
     let foreign = match scope {
         Some(NoteScope::Series) => {
             candidate.event.series_id.as_ref().is_some_and(|series| {
@@ -2826,29 +2806,47 @@ fn print_list_human(
 ) -> Result<(), GcalError> {
     use crate::native::style::Styler;
     let styler = Styler::detect();
-    let count = listed.len();
-    let noun = if count == 1 {
-        "private note"
-    } else {
-        "private notes"
-    };
     let window_label = if args.day.is_some() {
         format!("{}", window_from.format("%a %b %d"))
     } else {
         "next 90 days".to_string()
     };
     let _ = window_to;
-    println!("✎ {count} {noun} · {window_label}");
+    if args.all {
+        let noted = listed.iter().filter(|c| c.event.note.is_some()).count();
+        let noted_noun = if noted == 1 {
+            "private note"
+        } else {
+            "private notes"
+        };
+        let total = listed.len();
+        let event_noun = if total == 1 { "event" } else { "events" };
+        println!(
+            "✎ {noted} {noted_noun} · {total} {event_noun} · {window_label}"
+        );
+    } else {
+        let count = listed.len();
+        let noun = if count == 1 {
+            "private note"
+        } else {
+            "private notes"
+        };
+        println!("✎ {count} {noun} · {window_label}");
+    }
     for candidate in listed {
-        let scope_label = match candidate
-            .event
-            .note
-            .as_ref()
-            .map(|note| note.scope.as_str())
-        {
-            Some("both") => "both scopes",
-            Some("series") => "all events",
-            _ => "this event",
+        let scope_label = if candidate.event.note.is_none() {
+            "—"
+        } else {
+            match candidate
+                .event
+                .note
+                .as_ref()
+                .map(|note| note.scope.as_str())
+            {
+                Some("both") => "both scopes",
+                Some("series") => "all events",
+                _ => "this event",
+            }
         };
         let root_label = candidate
             .root
