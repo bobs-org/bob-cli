@@ -1250,6 +1250,7 @@ pub(super) fn parse_took_answer(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        sase_blocks: false,
     };
     let draft = capture_language::parse_capture_draft_with_options_coded(
         &format!("x={answer}"),

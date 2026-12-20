@@ -889,6 +889,7 @@ pub(crate) fn masked_item<'a>(
             .map(|line| ItemLineView::masked(line, source))
             .collect(),
         list: item.list.clone(),
+        sase_fences: item.sase_fences.clone(),
     }
 }
 
@@ -1105,7 +1106,9 @@ impl TypeMarkerSubject {
             CaptureKind::PomodoroLink { close: Some(_), .. } => Self::Close,
             CaptureKind::PomodoroLink { close: None, .. } => Self::ExistingLink,
             CaptureKind::TaskToggle { .. } => Self::TaskToggle,
-            CaptureKind::TaskTag { .. } => Self::TaskToggle,
+            CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. } => {
+                Self::TaskToggle
+            }
             // A record claim refuses type markers first, so a marker
             // never survives beside a record kind; unreachable.
             CaptureKind::RecordNote { .. }

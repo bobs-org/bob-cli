@@ -194,6 +194,62 @@ pub(crate) enum DirectiveKind {
         name: Option<TaskTagName>,
         bare: bool,
     },
+    /// Exact unescaped `%sase:` tail consuming remainder of the line verbatim.
+    SaseSet {
+        delimiter_end: usize,
+        payload_start: usize,
+    },
+    /// Standalone unescaped `%sase!` clear marker.
+    SaseClear,
+    /// Bare incomplete `%sase` token before `:` or `!`.
+    SaseIncomplete,
+}
+
+/// Raw `%sase:` delimiter and verbatim tail bounds discovered on one line body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RawSaseTail {
+    pub(crate) delimiter_start: usize,
+    pub(crate) delimiter_end: usize,
+    pub(crate) payload_start: usize,
+    pub(crate) line_end: usize,
+}
+
+/// Scan one physical line body for exact unescaped `%sase:` at a token boundary
+/// outside protected Markdown (`[[...]]` and `` `...` ``). Consumes the
+/// remainder of that physical line verbatim after at most one separating space.
+pub(crate) fn scan_sase_tail_in_line(
+    body: &str,
+    base: usize,
+) -> Option<RawSaseTail> {
+    let protected = protected_ranges(body);
+    let bytes = body.as_bytes();
+    let mut index = 0usize;
+    while index < body.len() {
+        let at_boundary = index == 0
+            || body[..index]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_whitespace);
+        if at_boundary
+            && body[index..].starts_with("%sase:")
+            && !overlaps_any(&protected, index, index + 6)
+        {
+            let payload_rel = if bytes.get(index + 6) == Some(&b' ') {
+                index + 7
+            } else {
+                index + 6
+            };
+            return Some(RawSaseTail {
+                delimiter_start: base + index,
+                delimiter_end: base + index + 6,
+                payload_start: base + payload_rel,
+                line_end: base + body.len(),
+            });
+        }
+        let ch = body[index..].chars().next().expect("valid utf8 boundary");
+        index += ch.len_utf8();
+    }
+    None
 }
 
 impl DirectiveOccurrence {
@@ -293,7 +349,16 @@ fn scan_line_inner(
     base: usize,
     child_cap: Option<u8>,
 ) -> Vec<DirectiveOccurrence> {
-    let scan = LineEdgeScan::new(line, child_cap);
+    scan_line_with_sase(line, base, child_cap, false)
+}
+
+pub(crate) fn scan_line_with_sase(
+    line: &str,
+    base: usize,
+    child_cap: Option<u8>,
+    sase_blocks: bool,
+) -> Vec<DirectiveOccurrence> {
+    let scan = LineEdgeScan::new_with_sase(line, child_cap, sase_blocks);
     let shift = base + scan.body_start;
     let LineEdgeScan {
         body,
@@ -327,16 +392,33 @@ struct LineEdgeScan<'l> {
 
 impl<'l> LineEdgeScan<'l> {
     fn new(line: &'l str, child_cap: Option<u8>) -> Self {
+        Self::new_with_sase(line, child_cap, false)
+    }
+
+    fn new_with_sase(
+        line: &'l str,
+        child_cap: Option<u8>,
+        sase_blocks: bool,
+    ) -> Self {
         let (body_start, body) = match child_cap {
             Some(max_level) => authored_body(line, max_level),
             None => (0, line),
         };
-        let protected = protected_ranges(body);
-        let dependency_scans = scan_line_dependencies(body, 0)
+        let sase_tail = if sase_blocks {
+            scan_sase_tail_in_line(body, 0)
+        } else {
+            None
+        };
+        let prefix = match sase_tail {
+            Some(tail) => &body[..tail.delimiter_start],
+            None => body,
+        };
+        let protected = protected_ranges(prefix);
+        let dependency_scans = scan_line_dependencies(prefix, 0)
             .into_iter()
-            .chain(scan_line_blocked_tasks(body, 0))
+            .chain(scan_line_blocked_tasks(prefix, 0))
             .collect::<Vec<_>>();
-        let relation_scans = scan_line_relations(body, 0);
+        let relation_scans = scan_line_relations(prefix, 0);
         let modifier_protected = dependency_scans
             .iter()
             .map(|scan| scan.start()..scan.end())
@@ -344,8 +426,8 @@ impl<'l> LineEdgeScan<'l> {
             .collect::<Vec<_>>();
 
         let mut candidates = Vec::new();
-        for (start, end) in whitespace_tokens(body) {
-            let token = &body[start..end];
+        for (start, end) in whitespace_tokens(prefix) {
+            let token = &prefix[start..end];
             if !is_directive_token(token)
                 || overlaps_any(&protected, start, end)
                 || modifier_protected
@@ -355,9 +437,26 @@ impl<'l> LineEdgeScan<'l> {
                 continue;
             }
             candidates.push(Candidate {
-                occurrence: classify_token(token, start..end),
+                occurrence: classify_token_with_sase(
+                    token,
+                    start..end,
+                    sase_blocks,
+                ),
                 edge_start: start,
                 edge_end: end,
+            });
+        }
+        if let Some(tail) = sase_tail {
+            candidates.push(Candidate {
+                occurrence: DirectiveOccurrence::Complete {
+                    kind: DirectiveKind::SaseSet {
+                        delimiter_end: tail.delimiter_end,
+                        payload_start: tail.payload_start,
+                    },
+                    span: tail.delimiter_start..tail.line_end,
+                },
+                edge_start: tail.delimiter_start,
+                edge_end: tail.line_end,
             });
         }
 
@@ -365,8 +464,8 @@ impl<'l> LineEdgeScan<'l> {
         for candidate in &candidates {
             allowed.push(candidate.edge_start..candidate.edge_end);
         }
-        for (start, end) in whitespace_tokens(body) {
-            if is_trailing_transparent(&body[start..end]) {
+        for (start, end) in whitespace_tokens(prefix) {
+            if is_trailing_transparent(&prefix[start..end]) {
                 allowed.push(start..end);
             }
         }
@@ -426,6 +525,14 @@ impl Candidate {
 }
 
 fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
+    classify_token_with_sase(token, span, false)
+}
+
+fn classify_token_with_sase(
+    token: &str,
+    span: Range<usize>,
+    sase_blocks: bool,
+) -> DirectiveOccurrence {
     if let Some(rest) = token.strip_prefix('\\')
         && rest.starts_with('%')
     {
@@ -433,6 +540,28 @@ fn classify_token(token: &str, span: Range<usize>) -> DirectiveOccurrence {
     }
     if token == "%" {
         return DirectiveOccurrence::Incomplete { span };
+    }
+    if sase_blocks {
+        if token == "%sase!" {
+            return DirectiveOccurrence::Complete {
+                kind: DirectiveKind::SaseClear,
+                span,
+            };
+        }
+        if token == "%sase" {
+            return DirectiveOccurrence::Complete {
+                kind: DirectiveKind::SaseIncomplete,
+                span,
+            };
+        }
+        if token.starts_with("%sase!") {
+            return invalid_directive_coded(
+                token,
+                span,
+                super::sase_block::invalid_sase_clear_extra_error(token),
+                super::sase_block::INVALID_SASE_BLOCK_CODE,
+            );
+        }
     }
     if let Some(spec) =
         registry().iter().find(|spec| token_matches(spec, token))
@@ -515,10 +644,14 @@ pub(crate) fn occurrence_family(
             DirectiveKind::Priority { .. } => Some("priority"),
             _ => None,
         },
-        DirectiveOccurrence::Invalid { raw, .. }
-        | DirectiveOccurrence::Unknown { raw, .. } => {
-            task_directive_family(raw)
+        DirectiveOccurrence::Invalid { code, raw, .. } => {
+            if *code == super::sase_block::INVALID_SASE_BLOCK_CODE {
+                None
+            } else {
+                task_directive_family(raw)
+            }
         }
+        DirectiveOccurrence::Unknown { raw, .. } => task_directive_family(raw),
         DirectiveOccurrence::Incomplete { .. }
         | DirectiveOccurrence::Escaped { .. } => None,
     }
@@ -1177,6 +1310,21 @@ fn invalid_directive(
     }
 }
 
+fn invalid_directive_coded(
+    token: &str,
+    span: Range<usize>,
+    message: String,
+    code: &'static str,
+) -> DirectiveOccurrence {
+    DirectiveOccurrence::Invalid {
+        span,
+        raw: token.to_string(),
+        message,
+        rewrite: None,
+        code,
+    }
+}
+
 pub(crate) fn colon_typo_error(token: &str, replacement: &str) -> String {
     format!("`{token}` is invalid: write `{replacement}`")
 }
@@ -1221,7 +1369,25 @@ pub(crate) fn task_span_kind(kind: &DirectiveKind) -> Option<SpanKind> {
     }
 }
 
+pub(crate) fn is_sase_occurrence(occurrence: &DirectiveOccurrence) -> bool {
+    match occurrence {
+        DirectiveOccurrence::Complete { kind, .. } => matches!(
+            kind,
+            DirectiveKind::SaseSet { .. }
+                | DirectiveKind::SaseClear
+                | DirectiveKind::SaseIncomplete
+        ),
+        DirectiveOccurrence::Invalid { code, .. } => {
+            *code == super::sase_block::INVALID_SASE_BLOCK_CODE
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn is_task_occurrence(occurrence: &DirectiveOccurrence) -> bool {
+    if is_sase_occurrence(occurrence) {
+        return false;
+    }
     match occurrence {
         DirectiveOccurrence::Complete { kind, .. } => {
             task_span_kind(kind).is_some()
@@ -1298,6 +1464,9 @@ pub(crate) fn display_token(occurrence: &DirectiveOccurrence) -> String {
             DirectiveKind::Note => "%n".to_string(),
             DirectiveKind::Template => "%t".to_string(),
             DirectiveKind::Listen => "%l".to_string(),
+            DirectiveKind::SaseSet { .. } => "%sase:".to_string(),
+            DirectiveKind::SaseClear => "%sase!".to_string(),
+            DirectiveKind::SaseIncomplete => "%sase".to_string(),
         },
         DirectiveOccurrence::Unknown { raw, .. }
         | DirectiveOccurrence::Invalid { raw, .. } => raw.clone(),
@@ -1672,6 +1841,13 @@ pub(crate) fn template_tokens_in_line(
 }
 
 pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
+    collect_item_with_sase(item, false)
+}
+
+pub(crate) fn collect_item_with_sase(
+    item: &CaptureItem<'_>,
+    sase_blocks: bool,
+) -> Vec<DirectiveOccurrence> {
     // Scan each item line's own text so a chain-split owner (`x Fixed %c`
     // truncated before a trailing `=`) still sees `%c` at its trailing
     // edge. The physical line from `item.source` keeps the later tokens.
@@ -1687,12 +1863,17 @@ pub(crate) fn collect_item(item: &CaptureItem<'_>) -> Vec<DirectiveOccurrence> {
             super::req_bullets::child_bullet_cap(admitted[index].is_some())
         });
         found.extend(
-            scan_line_inner(item_line.raw.text, item_line.raw.start, child)
-                .into_iter()
-                .filter(|occurrence| {
-                    occurrence.span().start >= item.start
-                        && occurrence.span().end <= item.end
-                }),
+            scan_line_with_sase(
+                item_line.raw.text,
+                item_line.raw.start,
+                child,
+                sase_blocks,
+            )
+            .into_iter()
+            .filter(|occurrence| {
+                occurrence.span().start >= item.start
+                    && occurrence.span().end <= item.end
+            }),
         );
     }
     found.sort_by_key(|occurrence| occurrence.span().start);
@@ -1725,14 +1906,34 @@ pub(crate) struct MisplacedTaskTag {
 /// as they are before the lexer runs, so they stay transparent; the
 /// rewrite still copies the raw text. `capture-parse`, dry run, and commit
 /// all call this. Lines without both `%o:` and `#` skip the scan.
+#[cfg(test)]
 pub(crate) fn misplaced_task_tags_in_raw_item(
     item: &CaptureItem<'_>,
+) -> Vec<MisplacedTaskTag> {
+    misplaced_task_tags_in_raw_item_with_sase(item, false)
+}
+
+pub(crate) fn misplaced_task_tags_in_raw_item_with_sase(
+    item: &CaptureItem<'_>,
+    sase_blocks: bool,
 ) -> Vec<MisplacedTaskTag> {
     let scanned =
         |text: &str| text.contains(TASK_TAG_PREFIX) && text.contains('#');
     if !item.lines.iter().any(|line| scanned(line.raw.text)) {
         return Vec::new();
     }
+    let sase_masked_source;
+    let item_view = if sase_blocks {
+        let pre = super::sase_block::pre_scan_and_mask_item_tails(item);
+        sase_masked_source = pre.masked_source;
+        Some(super::sase_block::masked_item_view(
+            item,
+            &sase_masked_source,
+        ))
+    } else {
+        None
+    };
+    let item = item_view.as_ref().unwrap_or(item);
     let occurrences = super::type_marker::collect_item(item);
     let source = super::type_marker::masked_source(item, &occurrences);
     let masked = super::type_marker::masked_item(item, &source);
@@ -1980,7 +2181,10 @@ fn directive_discriminant(occurrence: &DirectiveOccurrence) -> Option<u8> {
             | DirectiveKind::Priority { .. }
             | DirectiveKind::Snooze { .. }
             | DirectiveKind::Fresh { .. }
-            | DirectiveKind::TaskTag { .. } => None,
+            | DirectiveKind::TaskTag { .. }
+            | DirectiveKind::SaseSet { .. }
+            | DirectiveKind::SaseClear
+            | DirectiveKind::SaseIncomplete => None,
         },
         _ => None,
     }
@@ -2019,7 +2223,9 @@ pub(crate) fn resolve_item_scoped(
     let markers = occurrences
         .iter()
         .filter(|occurrence| occurrence.is_marker())
-        .filter(|occurrence| !is_task_occurrence(occurrence))
+        .filter(|occurrence| {
+            !is_task_occurrence(occurrence) && !is_sase_occurrence(occurrence)
+        })
         .collect::<Vec<_>>();
     // Each item-scoped directive appears at most once per item; different
     // directives compose (`%n %t`). A repeated letter refuses as a
@@ -2083,7 +2289,10 @@ pub(crate) fn resolve_item_scoped(
                 | DirectiveKind::Priority { .. }
                 | DirectiveKind::Snooze { .. }
                 | DirectiveKind::Fresh { .. }
-                | DirectiveKind::TaskTag { .. } => {}
+                | DirectiveKind::TaskTag { .. }
+                | DirectiveKind::SaseSet { .. }
+                | DirectiveKind::SaseClear
+                | DirectiveKind::SaseIncomplete => {}
             },
             DirectiveOccurrence::Incomplete { span } => {
                 return Err((
@@ -2197,8 +2406,18 @@ fn shift_occurrence(occurrence: &mut DirectiveOccurrence, base: usize) {
         span.end += base;
     };
     match occurrence {
-        DirectiveOccurrence::Complete { span, .. }
-        | DirectiveOccurrence::Incomplete { span }
+        DirectiveOccurrence::Complete { kind, span } => {
+            if let DirectiveKind::SaseSet {
+                delimiter_end,
+                payload_start,
+            } = kind
+            {
+                *delimiter_end += base;
+                *payload_start += base;
+            }
+            shift(span);
+        }
+        DirectiveOccurrence::Incomplete { span }
         | DirectiveOccurrence::Unknown { span, .. }
         | DirectiveOccurrence::Invalid { span, .. }
         | DirectiveOccurrence::Escaped { span } => shift(span),

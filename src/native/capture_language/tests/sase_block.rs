@@ -1,0 +1,649 @@
+//! Unit tests for isolated SASE block syntax (`%sase:`, `%sase!`, and child
+//! ```` ```sase ```` fences) across `directive.rs`, `draft.rs`, `item.rs`,
+//! `editor_model.rs`, and `editor_parse.rs`.
+
+use super::super::directive::{DirectiveKind, DirectiveOccurrence};
+use super::*;
+use crate::native::url_routing::UrlRoutingPolicy;
+
+fn sase_strict_options() -> CaptureParseOptions<'static> {
+    CaptureParseOptions {
+        sase_blocks: true,
+        ..CaptureParseOptions::routing_off()
+    }
+}
+
+fn sase_editor_options() -> EditorParseOptions<'static> {
+    EditorParseOptions {
+        sase_blocks: true,
+        ..EditorParseOptions::routing_off()
+    }
+}
+
+fn exec_sase_item(raw: &str) -> Result<ParsedCaptureText, String> {
+    parse_capture_text_with_options(raw, None, None, &sase_strict_options())
+}
+
+fn exec_sase_draft(raw: &str) -> Result<ParsedCaptureDraft, String> {
+    parse_capture_draft_with_options(raw, None, None, &sase_strict_options())
+}
+
+fn exec_sase_coded(
+    raw: &str,
+) -> Result<
+    ParsedCaptureDraft,
+    crate::native::capture_language::draft::TemplateCodedError,
+> {
+    parse_capture_draft_with_options_coded(
+        raw,
+        None,
+        None,
+        &sase_strict_options(),
+    )
+}
+
+fn edit_sase(raw: &str) -> EditorParse {
+    parse_for_editor_with(raw, &sase_editor_options())
+}
+
+fn sase_payload_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
+    parse
+        .spans
+        .iter()
+        .filter(|span| span.kind == SpanKind::SaseBlockPayload)
+        .map(|span| (span.start, span.end))
+        .collect()
+}
+
+#[test]
+fn public_grammar_stays_gated_at_revision_51() {
+    assert_eq!(GRAMMAR_REVISION, 51);
+    assert!(parse_capture_text_with_options(
+        "@work Fix %sase: #plan",
+        None,
+        None,
+        &CaptureParseOptions::routing_off(),
+    )
+    .is_err());
+
+    let parsed = parse_for_editor("@work Fix %sase: #plan");
+    assert!(parsed.items[0].sase_block.is_no_edit());
+    assert!(sase_payload_spans(&parsed).is_empty());
+
+    let gated_split = split_capture_draft("@work Fix\n```sase\n\n@@decl\n```");
+    assert_eq!(
+        gated_split.items.len(),
+        2,
+        "default split keeps grammar-51 blank splitting until grammar 52"
+    );
+}
+
+#[test]
+fn directive_lexes_sase_tail_clear_and_preserves_schedule() {
+    let line =
+        "@work Fix preview %o:agent %sase: +demo %m:@xlarge %o:agent %s3";
+    let occs = crate::native::capture_language::directive::scan_line_with_sase(
+        line, 0, None, true,
+    );
+    assert_eq!(occs.len(), 2);
+    assert!(matches!(
+        &occs[0],
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::TaskTag { name: Some(name), .. },
+            span,
+        } if name.as_str() == "agent" && &line[span.clone()] == "%o:agent"
+    ));
+    let tail_start = line.find("%sase:").unwrap();
+    let payload_start = tail_start + "%sase: ".len();
+    assert!(matches!(
+        &occs[1],
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::SaseSet { delimiter_end, payload_start: p_start },
+            span,
+        } if *delimiter_end == tail_start + 6
+            && *p_start == payload_start
+            && *span == (tail_start..line.len())
+            && &line[*p_start..] == "+demo %m:@xlarge %o:agent %s3"
+    ));
+
+    // `%s` and `%s3` stay unchanged and do not collide with `%sase:` or `%sase!`.
+    for raw_sched in
+        ["@work Pay %s", "@work Pay %s3", "@work Pay %s3 %sase: %s2"]
+    {
+        let parsed = exec_sase_item(raw_sched).expect("schedule parses");
+        let expected_offset = if raw_sched.contains("%s3") { 3 } else { 1 };
+        assert_eq!(parsed.scheduled_offset, Some(expected_offset));
+    }
+    let sched_and_sase = exec_sase_item("@work Pay %s3 %sase: #plan %s2")
+        .expect("schedule plus sase");
+    assert_eq!(sched_and_sase.scheduled_offset, Some(3));
+    assert_eq!(
+        sched_and_sase.sase_block.set().unwrap().payload,
+        "#plan %s2"
+    );
+
+    let clear_and_sched = super::super::directive::scan_line_with_sase(
+        "@work+id %s3 %sase!",
+        0,
+        None,
+        true,
+    );
+    assert_eq!(clear_and_sched.len(), 2);
+    assert!(matches!(
+        &clear_and_sched[0],
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Schedule { offset: 3 },
+            ..
+        }
+    ));
+    assert!(matches!(
+        &clear_and_sched[1],
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::SaseClear,
+            ..
+        }
+    ));
+
+    // Gated off keeps old `%s` behavior.
+    let gated = crate::native::capture_language::directive::scan_line_with_sase(
+        "@work Pay %s3",
+        0,
+        None,
+        false,
+    );
+    assert!(matches!(
+        &gated[0],
+        DirectiveOccurrence::Complete {
+            kind: DirectiveKind::Schedule { offset: 3 },
+            ..
+        }
+    ));
+}
+
+#[test]
+fn inline_tail_respects_boundaries_protected_markdown_escapes_and_spacing() {
+    // At most one separating space consumed; further leading and trailing spaces preserved verbatim.
+    let two_spaces = exec_sase_item("@work Fix %sase:  #plan  ").unwrap();
+    assert_eq!(two_spaces.sase_block.set().unwrap().payload, " #plan  ");
+    assert_eq!(two_spaces.body, "Fix");
+
+    let zero_spaces = exec_sase_item("@work Fix %sase:#plan ").unwrap();
+    assert_eq!(zero_spaces.sase_block.set().unwrap().payload, "#plan ");
+
+    let tab_after = exec_sase_item("@work Fix %sase:\t#plan\t").unwrap();
+    assert_eq!(tab_after.sase_block.set().unwrap().payload, "\t#plan\t");
+
+    // Literal `@research:...`, `+project`, `%m:@xlarge`, `#plan`, `%o:agent`,
+    // `{{ bead_id }}`, `$(...)`, escaped tokens, URLs, and `&dep` inside payload stay opaque.
+    let raw = "前言 café 🚀 Fix preview %o:agent %sase: @research:x +project %m:@xlarge #plan %o:agent {{ bead_id }} $(echo hi) \\%c \\#fix &a:b https://x.example   ";
+    let draft = exec_sase_draft(raw).expect("valid opaque tail");
+    let item = &draft.items[0];
+    assert_eq!(item.parsed.route, None);
+    assert_eq!(item.parsed.body, "前言 café 🚀 Fix preview");
+    assert_eq!(item.parsed.task_tags.len(), 1);
+    assert_eq!(item.parsed.task_tags[0].name.as_str(), "agent");
+    assert!(item.parsed.dependencies.is_empty());
+    assert!(item.parsed.type_marker.is_none());
+    let set = item.parsed.sase_block.set().expect("sase set");
+    let expected_payload = "@research:x +project %m:@xlarge #plan %o:agent {{ bead_id }} $(echo hi) \\%c \\#fix &a:b https://x.example   ";
+    assert_eq!(set.payload, expected_payload);
+    assert_eq!(set.payload_ranges.len(), 1);
+    let (ps, pe) = set.payload_ranges[0];
+    assert_eq!(&raw[ps..pe], expected_payload);
+
+    let ed = edit_sase(raw);
+    assert!(ed.diagnostics.is_empty(), "{:?}", ed.diagnostics);
+    assert_eq!(ed.items[0].sase_block, item.parsed.sase_block);
+    assert_eq!(sase_payload_spans(&ed), vec![(ps, pe)]);
+    assert!(
+        !ed.spans.iter().any(|s| matches!(
+            s.kind,
+            SpanKind::Route
+                | SpanKind::TaskType
+                | SpanKind::DependencySigil
+                | SpanKind::TemplatePlaceholder
+                | SpanKind::RefUrl
+        )),
+        "no stray Bob highlight inside payload: {:?}",
+        ed.spans
+    );
+
+    // Protected Markdown, glued tokens, and escaped `%sase:` stay literal prose.
+    for literal in [
+        "Document `%sase: #plan` and `%sase!`",
+        "Document [[%sase: #plan]] and [[%sase!]]",
+        "Keep foo%sase: bar and foo%sase!",
+        "Keep \\%sase: #plan",
+        "Keep \\%sase: literal words",
+        "Keep \\%sase!",
+    ] {
+        let parsed = exec_sase_item(literal).expect(literal);
+        assert!(parsed.sase_block.is_no_edit(), "{literal}: {parsed:?}");
+        let ed_lit = edit_sase(literal);
+        assert!(
+            ed_lit.diagnostics.is_empty(),
+            "{literal}: {:?}",
+            ed_lit.diagnostics
+        );
+        assert!(ed_lit.items[0].sase_block.is_no_edit(), "{literal}");
+    }
+}
+
+#[test]
+fn child_fences_isolate_multibyte_crlf_blanks_and_following_items_in_both_splits(
+) {
+    let raw = concat!(
+        "@work 前言 café 🚀 Fix preview %o:agent\r\n",
+        "  ```sase\r\n",
+        "  @research:topic +project %m:@xlarge #plan %o:agent  \r\n",
+        "\r\n",
+        "  @@literal\r\n",
+        "  ---\r\n",
+        "  - [ ] Fake req\r\n",
+        "  Check {{ bead_id }} and $(cmd) and %c %t \\#keep \\%k  \r\n",
+        "  ```\r\n",
+        "\r\n",
+        "@cash Next task %s3\r\n",
+    );
+
+    for allow_lists in [true, false] {
+        let split = split_capture_draft_with_sase_blocks(raw, allow_lists);
+        assert!(
+            split.declarations.is_empty(),
+            "fenced @@literal stayed opaque"
+        );
+        assert_eq!(split.items.len(), 2, "allow_lists={allow_lists}");
+        assert_eq!(split.items[0].sase_fences.len(), 1);
+        assert_eq!(split.items[0].line_start, 1);
+        assert_eq!(split.items[0].line_end, 9);
+        assert_eq!(split.items[1].line_start, 11);
+        assert_eq!(
+            &raw[split.items[1].start..split.items[1].end],
+            "@cash Next task %s3"
+        );
+    }
+
+    let draft = exec_sase_draft(raw).expect("valid multiline CRLF fence draft");
+    assert_eq!(draft.items.len(), 2);
+    let first = &draft.items[0].parsed;
+    assert_eq!(first.route.as_deref(), Some("work"));
+    assert_eq!(first.body, "前言 café 🚀 Fix preview");
+    assert!(first.sub_bullets.is_empty());
+    assert!(first.clip.is_none());
+    let set = first.sase_block.set().expect("fence set");
+    assert_eq!(set.syntax, SaseBlockSyntax::ChildFence);
+    assert!(set.closed);
+    let expected_payload = concat!(
+        "@research:topic +project %m:@xlarge #plan %o:agent  \r\n",
+        "\r\n",
+        "@@literal\r\n",
+        "---\r\n",
+        "- [ ] Fake req\r\n",
+        "Check {{ bead_id }} and $(cmd) and %c %t \\#keep \\%k  ",
+    );
+    assert_eq!(set.payload, expected_payload);
+    // Exact payload line slices skip the 2-space structural indent prefix.
+    let line_slices: Vec<&str> = set
+        .payload_lines
+        .iter()
+        .map(|l| &raw[l.start..l.end])
+        .collect();
+    assert_eq!(
+        line_slices,
+        vec![
+            "@research:topic +project %m:@xlarge #plan %o:agent  ",
+            "",
+            "@@literal",
+            "---",
+            "- [ ] Fake req",
+            "Check {{ bead_id }} and $(cmd) and %c %t \\#keep \\%k  ",
+        ]
+    );
+
+    let second = &draft.items[1].parsed;
+    assert_eq!(second.route.as_deref(), Some("cash"));
+    assert_eq!(second.body, "Next task");
+    assert_eq!(second.scheduled_offset, Some(3));
+    assert!(second.sase_block.is_no_edit());
+
+    let ed = edit_sase(raw);
+    assert!(ed.diagnostics.is_empty(), "{:?}", ed.diagnostics);
+    assert_eq!(ed.items.len(), 2);
+    assert_eq!(ed.items[0].sase_block, first.sase_block);
+    let ed_spans = sase_payload_spans(&ed);
+    assert_eq!(
+        ed_spans.len(),
+        5,
+        "blank body line emits no non-empty highlight span"
+    );
+    assert_eq!(
+        &raw[ed_spans[0].0..ed_spans[0].1],
+        "@research:topic +project %m:@xlarge #plan %o:agent  "
+    );
+    assert_eq!(
+        &raw[ed_spans[4].0..ed_spans[4].1],
+        "Check {{ bead_id }} and $(cmd) and %c %t \\#keep \\%k  "
+    );
+    assert_eq!(ed.items[1].route.as_deref(), Some("cash"));
+
+    // Longer backtick and tilde fences preserve inner shorter delimiters; bare `\r` preserves offsets.
+    let long_fence = "@work Deploy\n````SaSe\n```\ninside\n```\n````\n\nNext";
+    let long_draft = exec_sase_draft(long_fence).expect("longer fence");
+    assert_eq!(long_draft.items.len(), 2);
+    assert_eq!(
+        long_draft.items[0].parsed.sase_block.set().unwrap().payload,
+        "```\ninside\n```"
+    );
+
+    let tilde_cr = "@work Fix\r~~~~sase\r#plan\r\rline2\r~~~~\r\r@cash Next";
+    let cr_draft = exec_sase_draft(tilde_cr).expect("tilde + bare CR");
+    assert_eq!(cr_draft.items.len(), 2);
+    assert_eq!(
+        cr_draft.items[0].parsed.sase_block.set().unwrap().payload,
+        "#plan\r\rline2"
+    );
+    assert_eq!(cr_draft.items[1].parsed.route.as_deref(), Some("cash"));
+}
+
+#[test]
+fn list_tasks_and_globals_support_sase_blocks_and_bullet_fences_stay_bullets() {
+    let list_raw = concat!(
+        "@work\n",
+        "- First %o:agent\n",
+        "  ```sase\n",
+        "  +demo\n",
+        "\n",
+        "- fake\n",
+        "  ```\n",
+        "- Second\n",
+    );
+    let draft = exec_sase_draft(list_raw).expect("task list with fence");
+    assert_eq!(draft.items.len(), 2);
+    assert_eq!(draft.items[0].parsed.body, "First");
+    assert_eq!(
+        draft.items[0].parsed.sase_block.set().unwrap().payload,
+        "+demo\n\n- fake"
+    );
+    assert_eq!(draft.items[1].parsed.body, "Second");
+    assert!(draft.items[1].parsed.sase_block.is_no_edit());
+
+    // Global `@@work` inherits onto routeless tasks with SASE fence.
+    let global_raw = "@@work\n\nBuild widget\n```sase\n@@ignored\n```";
+    let g_draft = exec_sase_draft(global_raw).expect("global inherits");
+    assert_eq!(g_draft.items.len(), 1);
+    assert_eq!(g_draft.items[0].parsed.route.as_deref(), Some("work"));
+    assert_eq!(
+        g_draft.items[0].parsed.sase_block.set().unwrap().payload,
+        "@@ignored"
+    );
+
+    // Bulleted `- ```sase` lines are NOT standalone SASE fences.
+    let bullet_raw = "Ship release\n- ```sase\n- echo ship_secret\n- ```";
+    let split = split_capture_draft_with_sase_blocks(bullet_raw, true);
+    assert!(split.items[0].sase_fences.is_empty());
+    let bullet_parsed = exec_sase_item(bullet_raw).expect("sub-bullets");
+    assert!(bullet_parsed.sase_block.is_no_edit());
+    assert_eq!(bullet_parsed.sub_bullets.len(), 3);
+}
+
+#[test]
+fn collisions_report_duplicate_sase_block() {
+    let cases = [
+        "@work Fix %sase: one\n```sase\ntwo\n```",
+        "@work Fix\n```sase\none\n```\n```sase\ntwo\n```",
+        "@work+id %sase! %sase: one",
+        "@work+id %sase!\n```sase\none\n```",
+        "@work+id %sase! %sase!",
+        "@work Fix %sase: one\n- %sase: two",
+    ];
+    for raw in cases {
+        let err = exec_sase_coded(raw).expect_err(raw);
+        assert_eq!(err.code, Some("duplicate_sase_block"), "{raw}: {err:?}");
+        let ed = edit_sase(raw);
+        assert!(
+            ed.items[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "duplicate_sase_block"),
+            "{raw}: {:?}",
+            ed.items[0].diagnostics
+        );
+    }
+
+    // Subsequent `%sase:` or `%sase!` inside `%sase:` payload is literal payload, not duplicate.
+    for literal_second in [
+        "@work Fix %sase: one %sase: two",
+        "@work Fix %sase: one %sase!",
+    ] {
+        let ok = exec_sase_item(literal_second).expect(literal_second);
+        assert!(ok.sase_block.set().is_some());
+        let ed = edit_sase(literal_second);
+        assert!(
+            ed.diagnostics.is_empty(),
+            "{literal_second}: {:?}",
+            ed.diagnostics
+        );
+    }
+}
+
+#[test]
+fn existing_task_sase_edits_and_explicit_clear() {
+    for (raw, expect_set, expect_agent) in [
+        ("@work+focus-1 %sase: #plan", Some("#plan"), false),
+        (
+            "@work+focus-1 %o:agent %sase: #plan +demo",
+            Some("#plan +demo"),
+            true,
+        ),
+        ("@work+focus-1\n```sase\n#plan\n```", Some("#plan"), false),
+        (
+            "@work+focus-1 %o:agent\n```sase\n#plan\n```",
+            Some("#plan"),
+            true,
+        ),
+        ("@work+focus-1 %sase!", None, false),
+        ("@work+focus-1 %o:agent %sase!", None, true),
+    ] {
+        let parsed = exec_sase_item(raw).expect(raw);
+        assert_eq!(
+            parsed.kind,
+            CaptureKind::TaskSaseBlock {
+                block_id: "focus-1".to_string()
+            },
+            "{raw}"
+        );
+        assert_eq!(parsed.route.as_deref(), Some("work"), "{raw}");
+        assert_eq!(!parsed.task_tags.is_empty(), expect_agent, "{raw}");
+        if let Some(expected_payload) = expect_set {
+            assert_eq!(
+                parsed.sase_block.set().unwrap().payload,
+                expected_payload,
+                "{raw}"
+            );
+        } else {
+            assert!(parsed.sase_block.clear().is_some(), "{raw}");
+        }
+
+        let ed = edit_sase(raw);
+        assert!(ed.diagnostics.is_empty(), "{raw}: {:?}", ed.diagnostics);
+        assert_eq!(ed.items[0].mode, EditorMode::TaskSaseBlock, "{raw}");
+        assert_eq!(ed.items[0].sase_block, parsed.sase_block, "{raw}");
+    }
+}
+
+#[test]
+fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_through(
+) {
+    // Empty `%sase:` pending input supports editor feedback and fails strict submission.
+    for empty_tail in [
+        "@work Fix %sase:",
+        "@work Fix %sase:   ",
+        "@work+focus-1 %sase:",
+    ] {
+        let err = exec_sase_coded(empty_tail).expect_err(empty_tail);
+        assert_eq!(
+            err.code,
+            Some("incomplete_sase_block"),
+            "{empty_tail}: {err:?}"
+        );
+        let ed = edit_sase(empty_tail);
+        assert!(
+            ed.diagnostics.is_empty(),
+            "{empty_tail}: {:?}",
+            ed.diagnostics
+        );
+        assert_eq!(ed.items[0].mode, EditorMode::Incomplete, "{empty_tail}");
+        assert!(
+            ed.items[0].needs.contains(&Need::SasePayload),
+            "{empty_tail}"
+        );
+    }
+
+    // Bare `%sase` supports editor feedback before `%s` error can swallow it.
+    for bare in ["@work Fix %sase", "@work+focus-1 %sase"] {
+        let err = exec_sase_coded(bare).expect_err(bare);
+        assert_eq!(err.code, Some("incomplete_sase_block"), "{bare}: {err:?}");
+        let ed = edit_sase(bare);
+        assert_eq!(ed.items[0].mode, EditorMode::Incomplete, "{bare}");
+        assert!(ed.items[0].needs.contains(&Need::SaseBlock), "{bare}");
+    }
+
+    // Open fence supports editor feedback with payload preserved and rejects strict submission.
+    let open = "@work Fix preview\n```sase\n#plan\n+demo";
+    let err = exec_sase_coded(open).expect_err("open fence rejected strictly");
+    assert_eq!(err.code, Some("unclosed_sase_block"));
+    let ed_open = edit_sase(open);
+    assert_eq!(ed_open.items[0].mode, EditorMode::Incomplete);
+    assert!(ed_open.items[0].needs.contains(&Need::SaseBlockClose));
+    let open_set = ed_open.items[0]
+        .sase_block
+        .set()
+        .expect("open set preserved");
+    assert!(!open_set.closed);
+    assert_eq!(open_set.payload, "#plan\n+demo");
+    assert_eq!(sase_payload_spans(&ed_open).len(), 2);
+
+    // Closed empty fence cannot silently clear a recipe and rejects strictly.
+    let closed_empty = "@work+focus-1\n```sase\n   \n```";
+    let err = exec_sase_coded(closed_empty).expect_err("closed empty rejected");
+    assert_eq!(err.code, Some("incomplete_sase_block"));
+    let ed_empty = edit_sase(closed_empty);
+    assert_eq!(ed_empty.items[0].mode, EditorMode::Incomplete);
+    assert!(ed_empty.items[0].needs.contains(&Need::SasePayload));
+
+    // Misplaced clear never falls through to Task or SubBullet.
+    for bad_clear in [
+        "Fix bug %sase!",
+        "@work Fix bug %sase!",
+        "@work+focus-1 Extra %sase!",
+        "@work+focus-1! %sase!",
+        "@work+focus-1#notes %sase!",
+        "@work+focus-1 #fix %sase!",
+        "@work+focus-1 %o:off %sase!",
+        "@work+focus-1 &a:b %sase!",
+        "%sase!",
+    ] {
+        let err = exec_sase_coded(bad_clear).expect_err(bad_clear);
+        assert_eq!(
+            err.code,
+            Some("misplaced_sase_clear"),
+            "{bad_clear}: {err:?}"
+        );
+        let ed = edit_sase(bad_clear);
+        assert!(
+            ed.items[0]
+                .diagnostics
+                .iter()
+                .any(|d| d.code == "misplaced_sase_clear"),
+            "{bad_clear}: {:?}",
+            ed.items[0].diagnostics
+        );
+    }
+
+    // Unsupported item shapes never fall through to SubBullet, TaskToggle, TaskTag, NotePull, Bullet, Ref, or session ops.
+    let policy = UrlRoutingPolicy {
+        capture: true,
+        gkeep: true,
+        exclude_hosts: Vec::new(),
+    };
+    let ref_opts = CaptureParseOptions {
+        url_routing: Some(&policy),
+        sase_blocks: true,
+        ..CaptureParseOptions::routing_off()
+    };
+    assert!(parse_capture_text_with_options(
+        "https://example.com @work %sase: #plan",
+        None,
+        None,
+        &ref_opts,
+    )
+    .is_err());
+    assert!(parse_capture_text_with_options(
+        "https://example.com @work\n```sase\n#plan\n```",
+        None,
+        None,
+        &ref_opts,
+    )
+    .is_err());
+
+    for bad_shape in [
+        "```sase\n#plan\n```",
+        "@work\n```sase\n#plan\n```",
+        "@work %sase: #plan",
+        "%sase: #plan",
+        "@work+focus-1 Extra prose %sase: #plan",
+        "@work+focus-1#notes %sase: #plan",
+        "@work+focus-1! %sase: #plan",
+        "@work+focus-1 #fix %sase: #plan",
+        "@work+focus-1 %o:off %sase: #plan",
+        "@work+focus-1 %s3 %sase: #plan",
+        "@work+focus-1 %f %sase: #plan",
+        "@work+focus-1 %z:2d %sase: #plan",
+        "@work+focus-1 &a:b %sase: #plan",
+        "@work+focus-1\n- child\n```sase\n#plan\n```",
+        "@work+focus-1 %sase: #plan\n- [ ] req",
+        "@work+a @work+b %sase: #plan",
+        "@work:focus-1 %sase: #plan",
+        "^work:focus-1\n```sase\n#plan\n```",
+        "@work#Section\n- Note bullet %sase: #plan",
+        "x=3 %sase: #plan",
+        "@work Fix\n- %sase: #plan",
+    ] {
+        assert!(
+            exec_sase_coded(bad_shape).is_err(),
+            "expected err for {bad_shape:?}"
+        );
+        let ed = edit_sase(bad_shape);
+        assert!(
+            !ed.items[0].diagnostics.is_empty()
+                || ed.items[0].mode == EditorMode::Incomplete,
+            "expected editor refusal/incomplete for {bad_shape:?}: {:?}",
+            ed.items[0]
+        );
+    }
+
+    // Session syntax (`x=3`) and configured route scopes inside payload stay isolated.
+    let session_in_payload =
+        exec_sase_item("@work Fix %sase: x=3").expect("session in payload");
+    assert_eq!(session_in_payload.body, "Fix");
+    assert_eq!(session_in_payload.sase_block.set().unwrap().payload, "x=3");
+
+    let scope_map = std::collections::BTreeMap::from([(
+        '1',
+        crate::native::capture_language::RouteScopeKind::Album,
+    )]);
+    let scoped_edit = parse_for_editor_with(
+        "@work Fix %sase: @1re",
+        &EditorParseOptions {
+            sase_blocks: true,
+            route_scopes: Some(&scope_map),
+            ..EditorParseOptions::routing_off()
+        },
+    );
+    assert!(scoped_edit.diagnostics.is_empty());
+    assert_eq!(scoped_edit.items[0].route.as_deref(), Some("work"));
+    assert!(!scoped_edit
+        .spans
+        .iter()
+        .any(|s| s.kind == SpanKind::RouteScope));
+}

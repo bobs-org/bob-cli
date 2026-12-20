@@ -1679,6 +1679,8 @@ mod tests {
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block:
+                crate::native::capture_language::SaseBlockIntent::NoEdit,
         }
     }
 

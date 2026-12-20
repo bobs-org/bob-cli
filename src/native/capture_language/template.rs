@@ -296,7 +296,7 @@ pub(crate) fn expand_rows_for_editor(
 /// directive is represented by an analysis with no `directive`; a `%t` in
 /// any later item still produces a misplaced-directive issue.
 pub(crate) fn analyze(raw: &str) -> TemplateAnalysis {
-    analyze_with_record_policy(raw, None)
+    analyze_with_record_policy_and_sase(raw, None, false)
 }
 
 /// Analyze capture templates while treating configured record field values
@@ -306,20 +306,36 @@ pub(crate) fn analyze_for_capture(
     raw: &str,
     record_policy: Option<&super::record::RecordRoutePolicy>,
 ) -> TemplateAnalysis {
-    analyze_with_record_policy(raw, record_policy)
+    analyze_for_capture_with_sase(raw, record_policy, false)
 }
 
-fn analyze_with_record_policy(
+pub(crate) fn analyze_for_capture_with_sase(
     raw: &str,
     record_policy: Option<&super::record::RecordRoutePolicy>,
+    sase_blocks: bool,
 ) -> TemplateAnalysis {
-    let masked_source;
-    let source = if let Some(policy) = record_policy {
-        masked_source =
+    analyze_with_record_policy_and_sase(raw, record_policy, sase_blocks)
+}
+
+fn analyze_with_record_policy_and_sase(
+    raw: &str,
+    record_policy: Option<&super::record::RecordRoutePolicy>,
+    sase_blocks: bool,
+) -> TemplateAnalysis {
+    let record_masked;
+    let after_record = if let Some(policy) = record_policy {
+        record_masked =
             super::record::mask_field_values_for_template(raw, Some(policy));
-        masked_source.as_str()
+        record_masked.as_str()
     } else {
         raw
+    };
+    let sase_masked;
+    let source = if sase_blocks {
+        sase_masked = super::sase_block::mask_sase_blocks_in_raw(after_record);
+        sase_masked.as_str()
+    } else {
+        after_record
     };
     let lines = split_physical_lines(source);
     let mut issues = Vec::new();

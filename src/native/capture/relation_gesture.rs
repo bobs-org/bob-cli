@@ -341,6 +341,8 @@ fn typed_relation_item(
             }),
             type_marker: None,
             merge_in: None,
+            sase_block:
+                crate::native::capture_language::SaseBlockIntent::NoEdit,
         },
         list: None,
         template_row: None,

@@ -2091,6 +2091,7 @@ fn strict_record_outcome<'a>(
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         Vec::new(),
         Some(route_text.to_string()),

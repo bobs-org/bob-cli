@@ -1,0 +1,1119 @@
+//! Shared SASE block syntax isolation for Bob capture (`%sase:`, `%sase!`, and
+//! child ` ```sase ` fences).
+//!
+//! `bob-cli` treats SASE block payloads as opaque UTF-8 bytes without importing
+//! SASE internals. This module provides one single source of truth shared by
+//! `draft.rs`, `directive.rs`, `item.rs`, `editor_model.rs`, `editor_parse.rs`,
+//! and `template.rs` so strict execution and live editor parsing always share
+//! the same bounded spans, collisions, and eligibility rules.
+
+use super::directive::{
+    scan_sase_tail_in_line, DirectiveKind, DirectiveOccurrence,
+};
+use super::editor_model::{
+    Diagnostic, EditorItemParse, EditorMode, Need, Severity, Span, SpanKind,
+};
+use super::model::{
+    CaptureItem, CaptureKind, ParsedCaptureText, RawLine, TaskTagIntent,
+};
+use crate::native::markdown::{
+    closes_fence, fence_marker, opener_info_start, strip_indent,
+};
+use crate::native::task_tags;
+
+pub(crate) const DUPLICATE_SASE_BLOCK_CODE: &str = "duplicate_sase_block";
+pub(crate) const UNCLOSED_SASE_BLOCK_CODE: &str = "unclosed_sase_block";
+pub(crate) const INCOMPLETE_SASE_BLOCK_CODE: &str = "incomplete_sase_block";
+pub(crate) const INVALID_SASE_BLOCK_CODE: &str = "invalid_sase_block";
+pub(crate) const MISPLACED_SASE_CLEAR_CODE: &str = "misplaced_sase_clear";
+pub(crate) const UNSUPPORTED_SASE_BLOCK_CODE: &str = "unsupported_sase_block";
+
+/// How a capture item authored a SASE block payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SaseBlockSyntax {
+    /// Remainder of a physical line after exact `%sase:`.
+    InlineTail,
+    /// Standalone child ```` ```sase ```` / `~~~sase` fence below an item header.
+    ChildFence,
+}
+
+/// One physical payload line inside a SASE child fence, with exact UTF-8
+/// offsets into the original capture draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SasePayloadLine {
+    /// Start byte of this physical line in the original capture draft.
+    pub(crate) raw_start: usize,
+    /// Start byte of payload content after stripping structural indentation.
+    pub(crate) start: usize,
+    /// End byte of payload content (excluding physical line terminator).
+    pub(crate) end: usize,
+}
+
+/// Typed `Set` SASE block recipe with original UTF-8 source ranges.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SaseBlockSet {
+    pub(crate) syntax: SaseBlockSyntax,
+    pub(crate) payload: String,
+    /// Delimiter (`%sase:`) or fence opener line byte range.
+    pub(crate) marker_range: (usize, usize),
+    /// Full byte range of the SASE gesture (`%sase: ...` or opener..=closer/EOF).
+    pub(crate) block_range: (usize, usize),
+    /// Non-empty payload UTF-8 byte ranges in the original capture draft.
+    pub(crate) payload_ranges: Vec<(usize, usize)>,
+    /// Per-line payload offsets preserving fence body indentation alignment.
+    pub(crate) payload_lines: Vec<SasePayloadLine>,
+    /// Closing fence line byte range for closed child fences.
+    pub(crate) closer_range: Option<(usize, usize)>,
+    /// `true` for `%sase:` tails and properly closed child fences; `false` for
+    /// open child fences reaching EOF.
+    pub(crate) closed: bool,
+}
+
+/// Typed `Clear` (`%sase!`) intent with its exact UTF-8 source range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SaseBlockClear {
+    pub(crate) range: (usize, usize),
+}
+
+/// One typed SASE-block intent attached to an eligible capture item.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(crate) enum SaseBlockIntent {
+    #[default]
+    NoEdit,
+    Set(SaseBlockSet),
+    Clear(SaseBlockClear),
+}
+
+impl SaseBlockIntent {
+    pub(crate) fn is_no_edit(&self) -> bool {
+        matches!(self, Self::NoEdit)
+    }
+
+    #[allow(dead_code)] // Read by downstream capture-plan write planning.
+    pub(crate) fn set(&self) -> Option<&SaseBlockSet> {
+        match self {
+            Self::Set(set) => Some(set),
+            _ => None,
+        }
+    }
+
+    #[allow(dead_code)] // Read by downstream capture-plan write planning.
+    pub(crate) fn clear(&self) -> Option<&SaseBlockClear> {
+        match self {
+            Self::Clear(clear) => Some(clear),
+            _ => None,
+        }
+    }
+}
+
+/// Standalone child ` ```sase ` / `~~~sase` fence extracted in `draft.rs`
+/// before `@@` stripping, blank splitting, list detection, or tokenization.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawSaseFence {
+    pub(crate) open_line_index: usize,
+    pub(crate) close_line_index: Option<usize>,
+    pub(crate) end_line_index: usize,
+    pub(crate) opener_range: (usize, usize),
+    pub(crate) closer_range: Option<(usize, usize)>,
+    pub(crate) block_range: (usize, usize),
+    pub(crate) body_lines: Vec<SasePayloadLine>,
+    pub(crate) payload: String,
+    pub(crate) closed: bool,
+}
+
+impl RawSaseFence {
+    pub(crate) fn into_set(self) -> SaseBlockSet {
+        let payload_ranges = self
+            .body_lines
+            .iter()
+            .filter_map(|line| {
+                (line.start < line.end).then_some((line.start, line.end))
+            })
+            .collect();
+        SaseBlockSet {
+            syntax: SaseBlockSyntax::ChildFence,
+            payload: self.payload,
+            marker_range: self.opener_range,
+            block_range: self.block_range,
+            payload_ranges,
+            payload_lines: self.body_lines,
+            closer_range: self.closer_range,
+            closed: self.closed,
+        }
+    }
+}
+
+/// Scan physical lines for standalone child ` ```sase ` / `~~~sase` fences
+/// using shared `markdown::fences` delimiter rules.
+///
+/// Only standalone lines whose non-whitespace content begins with `` ` `` or
+/// `~` open a fence here (bulleted `- ```sase` lines remain authored bullets).
+pub(crate) fn scan_child_fences(
+    raw: &str,
+    lines: &[RawLine<'_>],
+) -> Vec<RawSaseFence> {
+    let mut fences = Vec::new();
+    let mut index = 0usize;
+    while index < lines.len() {
+        let open_line = lines[index];
+        let trimmed_start = open_line.text.trim_start_matches([' ', '\t']);
+        if !trimmed_start.starts_with(['`', '~']) {
+            index += 1;
+            continue;
+        }
+        let Some(marker) = fence_marker(open_line.text) else {
+            index += 1;
+            continue;
+        };
+        let info_start = opener_info_start(open_line.text, &marker);
+        if !open_line.text[info_start..]
+            .trim()
+            .eq_ignore_ascii_case("sase")
+        {
+            index += 1;
+            continue;
+        }
+
+        let mut close_line_index = None;
+        let mut look = index + 1;
+        while look < lines.len() {
+            if closes_fence(lines[look].text, marker) {
+                close_line_index = Some(look);
+                break;
+            }
+            look += 1;
+        }
+
+        let closed = close_line_index.is_some();
+        let body_end = close_line_index.unwrap_or(lines.len());
+        let end_line_index = close_line_index.unwrap_or(lines.len() - 1);
+        let mut body_lines =
+            Vec::with_capacity(body_end.saturating_sub(index + 1));
+        let mut payload = String::new();
+        for body_idx in (index + 1)..body_end {
+            let body_line = lines[body_idx];
+            let prefix =
+                strip_indent(body_line.text, marker.content_indent_col);
+            let p_start = body_line.start + prefix;
+            let p_end = body_line.end;
+            body_lines.push(SasePayloadLine {
+                raw_start: body_line.start,
+                start: p_start,
+                end: p_end,
+            });
+            payload.push_str(&body_line.text[prefix..]);
+            if body_idx + 1 < body_end {
+                payload
+                    .push_str(&raw[body_line.end..lines[body_idx + 1].start]);
+            }
+        }
+
+        let opener_range = (open_line.start, open_line.end);
+        let closer_range = close_line_index
+            .map(|close_idx| (lines[close_idx].start, lines[close_idx].end));
+        let block_range = (open_line.start, lines[end_line_index].end);
+
+        fences.push(RawSaseFence {
+            open_line_index: index,
+            close_line_index,
+            end_line_index,
+            opener_range,
+            closer_range,
+            block_range,
+            body_lines,
+            payload,
+            closed,
+        });
+        index = end_line_index + 1;
+    }
+    fences
+}
+
+/// Mask all standalone `sase` child fences and `%sase:` raw tails on a draft
+/// string while preserving every byte offset and line terminator. Used by
+/// template analysis and global `@@` collection so SASE payload bytes never
+/// reach them.
+pub(crate) fn mask_sase_blocks_in_raw(raw: &str) -> String {
+    let lines = super::draft::split_physical_lines(raw);
+    let fences = scan_child_fences(raw, &lines);
+    let mut bytes = raw.as_bytes().to_vec();
+    let mut fenced_lines = vec![false; lines.len()];
+    for fence in &fences {
+        for line_idx in fence.open_line_index..=fence.end_line_index {
+            fenced_lines[line_idx] = true;
+            let line = lines[line_idx];
+            bytes[line.start..line.end].fill(b' ');
+        }
+    }
+    for (idx, line) in lines.iter().enumerate() {
+        if fenced_lines[idx] {
+            continue;
+        }
+        if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
+            bytes[tail.delimiter_start..tail.line_end].fill(b' ');
+        }
+    }
+    String::from_utf8(bytes).expect("SASE block masking preserves UTF-8")
+}
+
+/// One inline `%sase:` tail hit discovered before early Bob marker parsers run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RawSaseTailHit {
+    pub(crate) delimiter_range: (usize, usize),
+    pub(crate) payload_range: (usize, usize),
+    pub(crate) block_range: (usize, usize),
+    pub(crate) line_start: usize,
+    pub(crate) payload: String,
+    pub(crate) is_child: bool,
+}
+
+impl RawSaseTailHit {
+    pub(crate) fn into_set(self) -> SaseBlockSet {
+        let payload_ranges = if self.payload_range.0 < self.payload_range.1 {
+            vec![self.payload_range]
+        } else {
+            Vec::new()
+        };
+        let payload_lines = if self.payload_range.0 < self.payload_range.1 {
+            vec![SasePayloadLine {
+                raw_start: self.line_start,
+                start: self.payload_range.0,
+                end: self.payload_range.1,
+            }]
+        } else {
+            Vec::new()
+        };
+        SaseBlockSet {
+            syntax: SaseBlockSyntax::InlineTail,
+            payload: self.payload,
+            marker_range: self.delimiter_range,
+            block_range: self.block_range,
+            payload_ranges,
+            payload_lines,
+            closer_range: None,
+            closed: true,
+        }
+    }
+}
+
+/// Extracted SASE tails + masked draft copy created at the entry of strict and
+/// editor item parsing so payload text after `%sase:` is isolated before
+/// transfer, merge, goto, notebook, record, type-marker, route, dependency, or
+/// URL parsing runs.
+#[derive(Debug, Clone)]
+pub(crate) struct SasePreScan {
+    pub(crate) tails: Vec<RawSaseTailHit>,
+    pub(crate) masked_source: String,
+}
+
+pub(crate) fn pre_scan_and_mask_item_tails(
+    item: &CaptureItem<'_>,
+) -> SasePreScan {
+    let mut tails = Vec::new();
+    let mut bytes = item.source.as_bytes().to_vec();
+    let first_line_start = item
+        .lines
+        .first()
+        .map(|line| line.raw.start)
+        .unwrap_or(item.start);
+    for line in &item.lines {
+        let is_child = line.raw.start > first_line_start;
+        // On the parent line we respect item start boundaries; on child lines,
+        // inspect the authored body after list bullet stripping (`- `).
+        if is_child {
+            let candidate = match super::draft::classify_authored_line(line.raw)
+            {
+                super::draft::AuthoredLineClass::Item(authored) => {
+                    Some((authored.body, authored.body_start))
+                }
+                super::draft::AuthoredLineClass::Invalid => {
+                    Some((line.raw.text, line.raw.start))
+                }
+                super::draft::AuthoredLineClass::EmptyOrPlaceholder => None,
+            };
+            if let Some((text, base)) = candidate
+                && let Some(tail) = scan_sase_tail_in_line(text, base)
+            {
+                let payload =
+                    item.source[tail.payload_start..tail.line_end].to_string();
+                bytes[tail.delimiter_start..tail.line_end].fill(b' ');
+                tails.push(RawSaseTailHit {
+                    delimiter_range: (tail.delimiter_start, tail.delimiter_end),
+                    payload_range: (tail.payload_start, tail.line_end),
+                    block_range: (tail.delimiter_start, tail.line_end),
+                    line_start: line.raw.start,
+                    payload,
+                    is_child: true,
+                });
+            }
+            continue;
+        }
+        if let Some(tail) =
+            scan_sase_tail_in_line(line.raw.text, line.raw.start)
+        {
+            let payload =
+                item.source[tail.payload_start..tail.line_end].to_string();
+            bytes[tail.delimiter_start..tail.line_end].fill(b' ');
+            tails.push(RawSaseTailHit {
+                delimiter_range: (tail.delimiter_start, tail.delimiter_end),
+                payload_range: (tail.payload_start, tail.line_end),
+                block_range: (tail.delimiter_start, tail.line_end),
+                line_start: line.raw.start,
+                payload,
+                is_child: false,
+            });
+        }
+    }
+    SasePreScan {
+        tails,
+        masked_source: String::from_utf8(bytes)
+            .expect("SASE tail masking preserves UTF-8"),
+    }
+}
+
+pub(crate) fn masked_item_view<'a>(
+    item: &CaptureItem<'a>,
+    masked_source: &'a str,
+) -> CaptureItem<'a> {
+    let lines = item
+        .lines
+        .iter()
+        .map(|line| super::model::ItemLine {
+            raw: RawLine {
+                text: &masked_source[line.raw.start..line.raw.end],
+                start: line.raw.start,
+                end: line.raw.end,
+            },
+            line_number: line.line_number,
+        })
+        .collect();
+    CaptureItem {
+        source: masked_source,
+        index: item.index,
+        start: item.start,
+        end: item.end,
+        line_start: item.line_start,
+        line_end: item.line_end,
+        lines,
+        list: item.list.clone(),
+        sase_fences: item.sase_fences.clone(),
+    }
+}
+
+/// Ordered SASE-related operations or malformed gestures detected on one item.
+#[derive(Debug, Clone)]
+pub(crate) enum SaseGesture {
+    Set(SaseBlockSet),
+    Clear(SaseBlockClear),
+    IncompleteToken { range: (usize, usize) },
+    InvalidClearExtra { range: (usize, usize), raw: String },
+}
+
+impl SaseGesture {
+    pub(crate) fn range(&self) -> (usize, usize) {
+        match self {
+            Self::Set(set) => set.block_range,
+            Self::Clear(clear) => clear.range,
+            Self::IncompleteToken { range }
+            | Self::InvalidClearExtra { range, .. } => *range,
+        }
+    }
+
+    pub(crate) fn start(&self) -> usize {
+        self.range().0
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CollectedSaseItem {
+    pub(crate) gestures: Vec<(SaseGesture, bool)>,
+    pub(crate) orphan_fence: Option<(usize, usize)>,
+}
+
+impl CollectedSaseItem {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.gestures.is_empty() && self.orphan_fence.is_none()
+    }
+
+    pub(crate) fn is_clear_only(&self) -> bool {
+        self.gestures.len() == 1
+            && matches!(self.gestures[0].0, SaseGesture::Clear(_))
+    }
+}
+
+pub(crate) fn collect_sase_item(
+    item: &CaptureItem<'_>,
+    pre: &SasePreScan,
+    directives: &[DirectiveOccurrence],
+) -> CollectedSaseItem {
+    let mut gestures: Vec<(SaseGesture, bool)> = Vec::new();
+    let header_line_number = item.lines.first().map(|line| line.line_number);
+    let mut orphan_fence = None;
+
+    for tail in &pre.tails {
+        gestures
+            .push((SaseGesture::Set(tail.clone().into_set()), tail.is_child));
+    }
+
+    for fence in &item.sase_fences {
+        let is_orphan =
+            match header_line_number {
+                Some(header_ln) => fence.open_line_index < header_ln,
+                None => true,
+            } || item.list.as_ref().is_some_and(|list| list.ownerless);
+        if is_orphan && orphan_fence.is_none() {
+            orphan_fence = Some(fence.opener_range);
+        }
+        gestures.push((SaseGesture::Set(fence.clone().into_set()), false));
+    }
+
+    let first_line_start = item
+        .lines
+        .first()
+        .map(|line| line.raw.start)
+        .unwrap_or(item.start);
+    for occ in directives {
+        let span = occ.span();
+        let is_child = span.start > first_line_start
+            && !item
+                .lines
+                .first()
+                .is_some_and(|parent| span.end <= parent.raw.end);
+        match occ {
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::SaseClear,
+                span,
+            } => {
+                gestures.push((
+                    SaseGesture::Clear(SaseBlockClear {
+                        range: (span.start, span.end),
+                    }),
+                    is_child,
+                ));
+            }
+            DirectiveOccurrence::Complete {
+                kind: DirectiveKind::SaseIncomplete,
+                span,
+            } => {
+                gestures.push((
+                    SaseGesture::IncompleteToken {
+                        range: (span.start, span.end),
+                    },
+                    is_child,
+                ));
+            }
+            DirectiveOccurrence::Invalid {
+                code, raw, span, ..
+            } if *code == INVALID_SASE_BLOCK_CODE => {
+                gestures.push((
+                    SaseGesture::InvalidClearExtra {
+                        range: (span.start, span.end),
+                        raw: raw.clone(),
+                    },
+                    is_child,
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    gestures.sort_by_key(|(gesture, _)| gesture.start());
+    CollectedSaseItem {
+        gestures,
+        orphan_fence,
+    }
+}
+
+fn sase_tags_allow(task_tags: &[TaskTagIntent]) -> bool {
+    task_tags.len() <= 1
+        && task_tags
+            .iter()
+            .all(|tag| tag.name.as_str().eq_ignore_ascii_case(task_tags::AGENT))
+}
+
+fn sase_tag_names_allow(tag_names: &[&str]) -> bool {
+    tag_names.len() <= 1
+        && tag_names
+            .iter()
+            .all(|name| name.eq_ignore_ascii_case(task_tags::AGENT))
+}
+
+pub(crate) fn duplicate_sase_block_error() -> String {
+    "write only one SASE block per item (`%sase:`, `%sase!`, or one child ` ```sase ` fence)".to_string()
+}
+
+pub(crate) fn unclosed_sase_block_error() -> String {
+    "close the child ` ```sase ` block at its opening marker column".to_string()
+}
+
+pub(crate) fn empty_sase_block_error(syntax: SaseBlockSyntax) -> String {
+    match syntax {
+        SaseBlockSyntax::InlineTail => {
+            "`%sase:` needs a non-empty SASE block payload — write `%sase!` to clear an existing block".to_string()
+        }
+        SaseBlockSyntax::ChildFence => {
+            "child ` ```sase ` block cannot be empty — write `%sase!` to clear an existing block".to_string()
+        }
+    }
+}
+
+pub(crate) fn incomplete_sase_token_error() -> String {
+    "`%sase` is incomplete: write `%sase: <payload>` to set a SASE block, or `%sase!` to clear an existing one".to_string()
+}
+
+pub(crate) fn invalid_sase_clear_extra_error(raw: &str) -> String {
+    format!(
+        "`{raw}` is invalid: `%sase!` takes no payload — write standalone `%sase!` to clear, or `%sase: <payload>` to set"
+    )
+}
+
+pub(crate) fn orphan_sase_block_error() -> String {
+    "place a child ` ```sase ` block after a task header, never alone or before the task header".to_string()
+}
+
+pub(crate) fn child_line_sase_error() -> String {
+    "`%sase:` and `%sase!` must sit on the task's own line, or use a standalone child ` ```sase ` fence".to_string()
+}
+
+pub(crate) fn misplaced_sase_clear_error() -> String {
+    "`%sase!` clears an existing task's SASE block and requires a marker-only `@route+id` target (optionally with `%o:agent`)".to_string()
+}
+
+pub(crate) fn existing_task_sase_mix_error() -> String {
+    "SASE edits on an existing task require a marker-only `@route+id` target (optionally with `%o:agent`) — remove extra text, drawers, retypes, toggles, child bullets, or other markers".to_string()
+}
+
+pub(crate) fn missing_new_task_title_for_sase_error() -> String {
+    "add task title text before the SASE block, or use `@route+id` to edit an existing task".to_string()
+}
+
+pub(crate) fn unsupported_sase_shape_error() -> String {
+    "SASE blocks only belong on new tasks or clean `@route+id` existing-task edits".to_string()
+}
+
+pub(crate) fn multi_target_sase_error() -> String {
+    "existing-task SASE edits require one explicit, unique `@route+id` target"
+        .to_string()
+}
+
+/// Shared existing-task `@route+id` eligibility check for SASE block edits.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn existing_target_sase_eligible(
+    has_route: bool,
+    has_block_id: bool,
+    explicit_plus: bool,
+    no_drawer: bool,
+    empty_body: bool,
+    no_children: bool,
+    no_other_markers: bool,
+    tag_names: &[&str],
+) -> bool {
+    has_route
+        && has_block_id
+        && explicit_plus
+        && no_drawer
+        && empty_body
+        && no_children
+        && no_other_markers
+        && sase_tag_names_allow(tag_names)
+}
+
+/// Strict-mode structural check for one parsed capture item carrying a SASE
+/// scan result. Checks orphan fences, collisions (`duplicate_sase_block`),
+/// malformed/incomplete submissions, child-line SASE tokens, misplaced clear,
+/// and ineligible item kinds before any result can return.
+pub(crate) fn pre_check_strict_sase_item(
+    scan: &CollectedSaseItem,
+    parent_normalized_empty: bool,
+) -> Result<(), (&'static str, String)> {
+    if scan.is_empty() {
+        return Ok(());
+    }
+    if scan.gestures.len() >= 2 {
+        return Err((DUPLICATE_SASE_BLOCK_CODE, duplicate_sase_block_error()));
+    }
+    if scan.orphan_fence.is_some() {
+        return Err((INVALID_SASE_BLOCK_CODE, orphan_sase_block_error()));
+    }
+    let Some((gesture, is_child)) = scan.gestures.first() else {
+        return Ok(());
+    };
+    if *is_child {
+        return Err((INVALID_SASE_BLOCK_CODE, child_line_sase_error()));
+    }
+    match gesture {
+        SaseGesture::InvalidClearExtra { raw, .. } => {
+            Err((INVALID_SASE_BLOCK_CODE, invalid_sase_clear_extra_error(raw)))
+        }
+        SaseGesture::IncompleteToken { .. } => {
+            Err((INCOMPLETE_SASE_BLOCK_CODE, incomplete_sase_token_error()))
+        }
+        SaseGesture::Clear(_) => {
+            if parent_normalized_empty {
+                Err((MISPLACED_SASE_CLEAR_CODE, misplaced_sase_clear_error()))
+            } else {
+                Ok(())
+            }
+        }
+        SaseGesture::Set(set) => {
+            if !set.closed {
+                return Err((
+                    UNCLOSED_SASE_BLOCK_CODE,
+                    unclosed_sase_block_error(),
+                ));
+            }
+            if set.payload.trim().is_empty() {
+                return Err((
+                    INCOMPLETE_SASE_BLOCK_CODE,
+                    empty_sase_block_error(set.syntax),
+                ));
+            }
+            if parent_normalized_empty {
+                return Err((
+                    INVALID_SASE_BLOCK_CODE,
+                    missing_new_task_title_for_sase_error(),
+                ));
+            }
+            Ok(())
+        }
+    }
+}
+
+pub(crate) fn finalize_strict_sase_block(
+    parsed: &mut ParsedCaptureText,
+    item: &CaptureItem<'_>,
+    scan: &CollectedSaseItem,
+    forced_task: Option<&str>,
+    forced_drawer: Option<&str>,
+) -> Result<(), (&'static str, String)> {
+    if scan.is_empty() {
+        return Ok(());
+    }
+    if scan.gestures.len() >= 2 {
+        return Err((DUPLICATE_SASE_BLOCK_CODE, duplicate_sase_block_error()));
+    }
+    if scan.orphan_fence.is_some() {
+        return Err((INVALID_SASE_BLOCK_CODE, orphan_sase_block_error()));
+    }
+    let Some((gesture, is_child)) = scan.gestures.first() else {
+        return Ok(());
+    };
+    if *is_child {
+        return Err((INVALID_SASE_BLOCK_CODE, child_line_sase_error()));
+    }
+    match gesture {
+        SaseGesture::InvalidClearExtra { raw, .. } => {
+            Err((INVALID_SASE_BLOCK_CODE, invalid_sase_clear_extra_error(raw)))
+        }
+        SaseGesture::IncompleteToken { .. } => {
+            Err((INCOMPLETE_SASE_BLOCK_CODE, incomplete_sase_token_error()))
+        }
+        SaseGesture::Clear(clear) => match &parsed.kind {
+            CaptureKind::TaskSaseBlock { .. } => {
+                if parsed.route.is_none()
+                    || forced_task.is_some()
+                    || forced_drawer.is_some()
+                    || !parsed.body.trim().is_empty()
+                    || !parsed.sub_bullets.is_empty()
+                    || !parsed.dependencies.is_empty()
+                    || !parsed.blocked_tasks.is_empty()
+                    || !parsed.relations.is_empty()
+                    || parsed.type_marker.is_some()
+                    || parsed.scheduled_offset.is_some()
+                    || parsed.priority_level.is_some()
+                    || parsed.fresh.is_some()
+                    || parsed.snooze.is_some()
+                    || parsed.clip.is_some()
+                    || !sase_tags_allow(&parsed.task_tags)
+                {
+                    return Err((
+                        MISPLACED_SASE_CLEAR_CODE,
+                        misplaced_sase_clear_error(),
+                    ));
+                }
+                parsed.sase_block = SaseBlockIntent::Clear(*clear);
+                Ok(())
+            }
+            _ => Err((MISPLACED_SASE_CLEAR_CODE, misplaced_sase_clear_error())),
+        },
+        SaseGesture::Set(set) => {
+            if !set.closed {
+                return Err((
+                    UNCLOSED_SASE_BLOCK_CODE,
+                    unclosed_sase_block_error(),
+                ));
+            }
+            if set.payload.trim().is_empty() {
+                return Err((
+                    INCOMPLETE_SASE_BLOCK_CODE,
+                    empty_sase_block_error(set.syntax),
+                ));
+            }
+            if forced_task.is_some() || forced_drawer.is_some() {
+                return Err((
+                    UNSUPPORTED_SASE_BLOCK_CODE,
+                    unsupported_sase_shape_error(),
+                ));
+            }
+            match &parsed.kind {
+                CaptureKind::TaskSaseBlock { .. } => {
+                    if parsed.route.is_none()
+                        || !parsed.body.trim().is_empty()
+                        || !parsed.sub_bullets.is_empty()
+                        || !parsed.dependencies.is_empty()
+                        || !parsed.blocked_tasks.is_empty()
+                        || !parsed.relations.is_empty()
+                        || parsed.type_marker.is_some()
+                        || parsed.scheduled_offset.is_some()
+                        || parsed.priority_level.is_some()
+                        || parsed.fresh.is_some()
+                        || parsed.snooze.is_some()
+                        || parsed.clip.is_some()
+                        || !sase_tags_allow(&parsed.task_tags)
+                    {
+                        return Err((
+                            UNSUPPORTED_SASE_BLOCK_CODE,
+                            existing_task_sase_mix_error(),
+                        ));
+                    }
+                }
+                CaptureKind::Task | CaptureKind::TaskWithBlockId { .. } => {
+                    if parsed.body.trim().is_empty()
+                        || body_is_bare_route_only(
+                            parsed.route.as_deref(),
+                            &parsed.body,
+                        )
+                    {
+                        return Err((
+                            INVALID_SASE_BLOCK_CODE,
+                            missing_new_task_title_for_sase_error(),
+                        ));
+                    }
+                }
+                CaptureKind::Pomodoro {
+                    start: None,
+                    close: None,
+                    ..
+                } if !parsed.body.trim().is_empty() => {}
+                CaptureKind::NotePull { .. } => {
+                    return Err((
+                        INVALID_SASE_BLOCK_CODE,
+                        missing_new_task_title_for_sase_error(),
+                    ));
+                }
+                CaptureKind::SubBullet { .. } | CaptureKind::TaskTag { .. } => {
+                    // Any `@route+id` that stayed `SubBullet` / `TaskTag` while
+                    // carrying a SASE block mixed prose, drawer, tag, or children.
+                    let _ = item;
+                    return Err((
+                        UNSUPPORTED_SASE_BLOCK_CODE,
+                        existing_task_sase_mix_error(),
+                    ));
+                }
+                _ => {
+                    return Err((
+                        UNSUPPORTED_SASE_BLOCK_CODE,
+                        unsupported_sase_shape_error(),
+                    ));
+                }
+            }
+            parsed.sase_block = SaseBlockIntent::Set(set.clone());
+            Ok(())
+        }
+    }
+}
+
+/// Editor-side validation & span emission for one parsed item carrying a SASE
+/// scan result. Attaches `item.sase_block`, emits `SpanKind::SaseBlockPayload`
+/// for non-empty payload ranges (including incomplete/open fences when present),
+/// and adds exact diagnostics or editor `Need`s for collisions, incomplete
+/// input, open fences, misplaced clear, and ineligible item shapes.
+pub(crate) fn finalize_editor_sase_block(
+    parsed: &mut EditorItemParse,
+    item: &CaptureItem<'_>,
+    scan: &CollectedSaseItem,
+    emit_payload_spans: bool,
+    tag_names: &[&str],
+) {
+    if scan.is_empty() {
+        return;
+    }
+
+    if scan.gestures.len() >= 2 {
+        let range = scan.gestures[1].0.range();
+        push_unique_diag(
+            &mut parsed.diagnostics,
+            Diagnostic {
+                severity: Severity::Error,
+                code: DUPLICATE_SASE_BLOCK_CODE,
+                message: duplicate_sase_block_error(),
+                range: Some(range),
+                rewrite: None,
+            },
+        );
+        return;
+    }
+
+    if let Some(range) = scan.orphan_fence {
+        push_unique_diag(
+            &mut parsed.diagnostics,
+            Diagnostic {
+                severity: Severity::Error,
+                code: INVALID_SASE_BLOCK_CODE,
+                message: orphan_sase_block_error(),
+                range: Some(range),
+                rewrite: None,
+            },
+        );
+        parsed.mode = EditorMode::Incomplete;
+        return;
+    }
+
+    let Some((gesture, is_child)) = scan.gestures.first() else {
+        return;
+    };
+
+    if *is_child {
+        push_unique_diag(
+            &mut parsed.diagnostics,
+            Diagnostic {
+                severity: Severity::Error,
+                code: INVALID_SASE_BLOCK_CODE,
+                message: child_line_sase_error(),
+                range: Some(gesture.range()),
+                rewrite: None,
+            },
+        );
+        return;
+    }
+
+    match gesture {
+        SaseGesture::InvalidClearExtra { range, raw } => {
+            push_unique_diag(
+                &mut parsed.diagnostics,
+                Diagnostic {
+                    severity: Severity::Error,
+                    code: INVALID_SASE_BLOCK_CODE,
+                    message: invalid_sase_clear_extra_error(raw),
+                    range: Some(*range),
+                    rewrite: None,
+                },
+            );
+        }
+        SaseGesture::IncompleteToken { .. } => {
+            if !parsed.needs.contains(&Need::SaseBlock) {
+                parsed.needs.push(Need::SaseBlock);
+            }
+            parsed.mode = EditorMode::Incomplete;
+        }
+        SaseGesture::Clear(clear) => {
+            if editor_existing_target_sase_eligible(parsed, tag_names) {
+                parsed.sase_block = SaseBlockIntent::Clear(*clear);
+            } else {
+                push_unique_diag(
+                    &mut parsed.diagnostics,
+                    Diagnostic {
+                        severity: Severity::Error,
+                        code: MISPLACED_SASE_CLEAR_CODE,
+                        message: misplaced_sase_clear_error(),
+                        range: Some(clear.range),
+                        rewrite: None,
+                    },
+                );
+            }
+        }
+        SaseGesture::Set(set) => {
+            if emit_payload_spans {
+                for &(start, end) in &set.payload_ranges {
+                    if start < end {
+                        parsed.spans.push(Span {
+                            start,
+                            end,
+                            kind: SpanKind::SaseBlockPayload,
+                            project_note: None,
+                            title: None,
+                            key: None,
+                            section_action: None,
+                        });
+                    }
+                }
+            }
+            // Carry the typed `Set` intent even on unclosed fences or empty
+            // pending input so editor feedback can inspect typed payload ranges.
+            parsed.sase_block = SaseBlockIntent::Set(set.clone());
+
+            let eligible_shape =
+                editor_shape_allows_sase_set(parsed, item, tag_names);
+            if !eligible_shape {
+                let (code, message) = match parsed.mode {
+                    EditorMode::NotePull => (
+                        INVALID_SASE_BLOCK_CODE,
+                        missing_new_task_title_for_sase_error(),
+                    ),
+                    EditorMode::Task
+                        if parsed.body.trim().is_empty()
+                            || body_is_bare_route_only(
+                                parsed.route.as_deref(),
+                                &parsed.body,
+                            ) =>
+                    {
+                        (
+                            INVALID_SASE_BLOCK_CODE,
+                            missing_new_task_title_for_sase_error(),
+                        )
+                    }
+                    EditorMode::TaskSaseBlock
+                    | EditorMode::SubBullet
+                    | EditorMode::TaskTag => (
+                        UNSUPPORTED_SASE_BLOCK_CODE,
+                        existing_task_sase_mix_error(),
+                    ),
+                    _ if !parsed.targets.is_empty()
+                        && parsed.block_id.is_some() =>
+                    {
+                        (UNSUPPORTED_SASE_BLOCK_CODE, multi_target_sase_error())
+                    }
+                    _ => (
+                        UNSUPPORTED_SASE_BLOCK_CODE,
+                        unsupported_sase_shape_error(),
+                    ),
+                };
+                push_unique_diag(
+                    &mut parsed.diagnostics,
+                    Diagnostic {
+                        severity: Severity::Error,
+                        code,
+                        message,
+                        range: Some(set.marker_range),
+                        rewrite: None,
+                    },
+                );
+            }
+
+            if !set.closed {
+                if !parsed.needs.contains(&Need::SaseBlockClose) {
+                    parsed.needs.push(Need::SaseBlockClose);
+                }
+                parsed.mode = EditorMode::Incomplete;
+            } else if set.payload.trim().is_empty() {
+                if !parsed.needs.contains(&Need::SasePayload) {
+                    parsed.needs.push(Need::SasePayload);
+                }
+                parsed.mode = EditorMode::Incomplete;
+            }
+            parsed.spans.sort_by_key(|span| (span.start, span.end));
+        }
+    }
+}
+
+fn editor_shape_allows_sase_set(
+    parsed: &EditorItemParse,
+    item: &CaptureItem<'_>,
+    tag_names: &[&str],
+) -> bool {
+    if item.list.as_ref().is_some_and(|list| {
+        list.kind != super::model::ListKind::Tasks || list.ownerless
+    }) {
+        return false;
+    }
+    match parsed.mode {
+        EditorMode::TaskSaseBlock => {
+            editor_existing_target_sase_eligible(parsed, tag_names)
+        }
+        EditorMode::Task => {
+            !parsed.body.trim().is_empty()
+                && !body_is_bare_route_only(
+                    parsed.route.as_deref(),
+                    &parsed.body,
+                )
+        }
+        EditorMode::PomodoroTask => {
+            parsed.pomodoro_start.is_none()
+                && parsed.pomodoro_close.is_none()
+                && !parsed.body.trim().is_empty()
+        }
+        EditorMode::Incomplete => {
+            // An incomplete new-task item (e.g. partial `@ro` or `@work Fix #`)
+            // can still host a SASE block while typing unless it has neither
+            // title text nor a partial route/target selector.
+            !parsed.body.trim().is_empty()
+                || parsed.needs.iter().any(|need| {
+                    matches!(
+                        need,
+                        Need::Route
+                            | Need::BlockId
+                            | Need::Task
+                            | Need::Directive
+                    )
+                })
+        }
+        _ => false,
+    }
+}
+
+fn editor_existing_target_sase_eligible(
+    parsed: &EditorItemParse,
+    tag_names: &[&str],
+) -> bool {
+    parsed.mode == EditorMode::TaskSaseBlock
+        && parsed.route.is_some()
+        && parsed.block_id.is_some()
+        && parsed.section.is_none()
+        && parsed.body.trim().is_empty()
+        && parsed.sub_bullets.is_empty()
+        && parsed.dependencies.is_empty()
+        && parsed.blocked_tasks.is_empty()
+        && parsed.relations.is_empty()
+        && parsed.targets.is_empty()
+        && !editor_has_disallowed_existing_sase_span(&parsed.spans)
+        && sase_tag_names_allow(tag_names)
+}
+
+fn editor_has_disallowed_existing_sase_span(spans: &[Span]) -> bool {
+    let has_bad_kind = spans.iter().any(|span| {
+        matches!(
+            span.kind,
+            SpanKind::TaskType
+                | SpanKind::Schedule
+                | SpanKind::Priority
+                | SpanKind::Fresh
+                | SpanKind::Snooze
+                | SpanKind::Directive
+                | SpanKind::DependencySigil
+                | SpanKind::BlockedTaskSigil
+                | SpanKind::RelationSigil
+                | SpanKind::PomodoroStart
+                | SpanKind::PomodoroClose
+                | SpanKind::Drawer
+        )
+    });
+    let sigil_without_tag = spans
+        .iter()
+        .filter(|span| span.kind == SpanKind::TaskTagSigil)
+        .any(|sigil| {
+            !spans.iter().any(|tag| {
+                tag.kind == SpanKind::TaskTag && sigil.end == tag.start
+            })
+        });
+    has_bad_kind || sigil_without_tag
+}
+
+fn body_is_bare_route_only(route: Option<&str>, body: &str) -> bool {
+    let trimmed = body.trim();
+    route.is_none()
+        && !trimmed.is_empty()
+        && super::draft::detect_list_header(&RawLine {
+            text: trimmed,
+            start: 0,
+            end: trimmed.len(),
+        })
+        .is_some()
+}
+
+fn push_unique_diag(diagnostics: &mut Vec<Diagnostic>, diagnostic: Diagnostic) {
+    if !diagnostics.iter().any(|existing| {
+        existing.code == diagnostic.code && existing.range == diagnostic.range
+    }) {
+        diagnostics.push(diagnostic);
+    }
+}

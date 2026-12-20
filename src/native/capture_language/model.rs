@@ -148,6 +148,9 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
+    /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
+    /// ```` ```sase ```` fences). Gated off until grammar 52 activates.
+    pub(crate) sase_blocks: bool,
 }
 
 impl<'a> CaptureParseOptions<'a> {
@@ -168,6 +171,7 @@ impl<'a> CaptureParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         }
     }
 
@@ -233,6 +237,9 @@ pub(crate) struct EditorParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
+    /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
+    /// ```` ```sase ```` fences). Gated off until grammar 52 activates.
+    pub(crate) sase_blocks: bool,
 }
 
 impl<'a> EditorParseOptions<'a> {
@@ -248,6 +255,7 @@ impl<'a> EditorParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         }
     }
 
@@ -324,6 +332,11 @@ pub(crate) enum CaptureKind {
     /// A marker-only `@route+block-id %o:<tag>` item: add tags to the
     /// existing task without changing its lane or Pomodoro links.
     TaskTag {
+        block_id: String,
+    },
+    /// A marker-only `@route+block-id` SASE recipe edit (set or clear,
+    /// optionally paired with `%o:agent`).
+    TaskSaseBlock {
         block_id: String,
     },
     /// A whole-item `+N`/`-N` Pomodoro duration adjustment (for example
@@ -1071,6 +1084,9 @@ pub(crate) struct ParsedCaptureText {
     /// Valid `<` merge-in clause on this item, when claimed. `None` for
     /// every older input, so execution without a clause is unchanged.
     pub(crate) merge_in: Option<MergeInClause>,
+    /// Typed SASE block operation (`NoEdit`, `Set`, or `Clear`) with original
+    /// UTF-8 source ranges. Defaults to `NoEdit` while gated or absent.
+    pub(crate) sase_block: super::sase_block::SaseBlockIntent,
 }
 
 impl ParsedCaptureText {
@@ -1681,6 +1697,9 @@ pub(crate) struct CaptureItem<'a> {
     /// List context when this item is one bullet block split from a lone
     /// `@route` / `@route#section` header. `None` for ordinary items.
     pub(crate) list: Option<ListContext>,
+    /// Standalone child ```` ```sase ```` fences belonging to this item,
+    /// extracted in `draft.rs` before `@@`, blanks, lists, or tokenization.
+    pub(crate) sase_fences: Vec<super::sase_block::RawSaseFence>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

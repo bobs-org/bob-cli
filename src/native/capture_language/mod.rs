@@ -44,6 +44,7 @@ pub(crate) mod record_ref;
 mod relations;
 pub(crate) mod req_bullets;
 mod rewrite;
+mod sase_block;
 pub(crate) mod section_bullet;
 pub(crate) mod snooze;
 mod start_selection;
@@ -200,6 +201,8 @@ pub(crate) use self::draft::parse_capture_text_line_owned;
 #[cfg(test)]
 pub(crate) use self::draft::parse_capture_text_with_options;
 pub(crate) use self::draft::split_capture_draft;
+#[cfg(test)]
+pub(crate) use self::draft::split_capture_draft_with_sase_blocks;
 pub(crate) use self::draft::split_physical_lines;
 pub(crate) use self::draft::template_list_error;
 pub(crate) use self::drawer_bullet::authored_level_groups;
@@ -353,6 +356,9 @@ pub(crate) use self::rewrite::DraftRewrite;
 pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
 pub(crate) use self::rewrite::TextEdit;
+pub(crate) use self::sase_block::SaseBlockIntent;
+#[cfg(test)]
+pub(crate) use self::sase_block::SaseBlockSyntax;
 pub(crate) use self::tokens::is_block_id;
 pub(crate) use self::tokens::is_pomodoro_selector_component;
 pub(crate) use self::type_marker::completion_at_raw as task_type_completion_at;

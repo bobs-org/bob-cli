@@ -56,6 +56,7 @@ pub(super) fn draft_related(
         priority_level_count: None,
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: None,
+        sase_blocks: false,
     };
     let parsed =
         capture_language::parse_for_editor_with(&request.draft, &options);

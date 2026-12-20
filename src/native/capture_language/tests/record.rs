@@ -66,6 +66,7 @@ fn strict_options(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        sase_blocks: false,
     }
 }
 
@@ -82,6 +83,7 @@ fn editor_options(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        sase_blocks: false,
     }
 }
 

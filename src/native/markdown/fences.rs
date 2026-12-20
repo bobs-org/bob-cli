@@ -55,6 +55,12 @@ pub(crate) fn leading_indentation_width(line: &str) -> usize {
     indentation(line, usize::MAX).1
 }
 
+/// Byte offset after consuming up to `max_columns` columns of leading spaces
+/// and tabs, matching CommonMark fence body indentation stripping.
+pub(crate) fn strip_indent(line: &str, max_columns: usize) -> usize {
+    indentation(line, max_columns).0
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MarkdownFence {
     pub(crate) character: u8,

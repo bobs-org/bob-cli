@@ -164,6 +164,7 @@ pub(super) fn parse_editor_adjust_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -222,6 +223,7 @@ pub(super) fn editor_operator_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -278,6 +280,7 @@ pub(super) fn editor_start_invalid_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -829,6 +832,7 @@ fn editor_named_valid_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -881,6 +885,7 @@ fn editor_start_drop_incomplete_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -1090,6 +1095,7 @@ fn editor_named_incomplete_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -1432,6 +1438,7 @@ pub(super) fn parse_editor_start_item<'a>(
                     targets: Vec::new(),
                     merge_in: None,
                     req_markers: Vec::new(),
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 declarations: Vec::new(),
             })
@@ -1475,6 +1482,7 @@ pub(super) fn parse_editor_start_item<'a>(
                     targets: Vec::new(),
                     merge_in: None,
                     req_markers: Vec::new(),
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 declarations: Vec::new(),
             })
@@ -1745,6 +1753,7 @@ pub(super) fn parse_editor_split_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
         });
@@ -1803,6 +1812,7 @@ pub(super) fn parse_editor_split_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -2039,6 +2049,7 @@ pub(super) fn parse_editor_merge_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
         });
@@ -2097,6 +2108,7 @@ pub(super) fn parse_editor_merge_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -2153,6 +2165,7 @@ fn editor_merge_invalid_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -2209,6 +2222,7 @@ fn editor_split_invalid_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -3475,6 +3489,7 @@ fn editor_past_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -4369,6 +4384,7 @@ fn editor_close_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }

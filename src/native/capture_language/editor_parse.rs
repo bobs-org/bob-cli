@@ -510,9 +510,12 @@ pub(super) fn terminal_marker_label(kind: SpanKind) -> &'static str {
 fn attach_misplaced_task_tag_diagnostics(
     raw_item: &CaptureItem<'_>,
     parsed: &mut EditorItemParse,
+    sase_blocks: bool,
 ) {
-    for misplaced in super::directive::misplaced_task_tags_in_raw_item(raw_item)
-    {
+    for misplaced in super::directive::misplaced_task_tags_in_raw_item_with_sase(
+        raw_item,
+        sase_blocks,
+    ) {
         parsed.diagnostics.push(Diagnostic {
             severity: Severity::Error,
             code: super::directive::MISPLACED_TASK_TAG_CODE,
@@ -526,12 +529,14 @@ fn attach_misplaced_task_tag_diagnostics(
 fn retarget_line_owned_editor_clip_duplicates(
     item: &CaptureItem<'_>,
     parsed: &mut EditorItemParse,
+    sase_blocks: bool,
 ) {
     parsed.diagnostics.retain(|diagnostic| {
         diagnostic.code != "duplicate_capture_marker"
             || !diagnostic.message.contains("directive (%c)")
     });
-    let occurrences = super::directive::collect_item(item);
+    let occurrences =
+        super::directive::collect_item_with_sase(item, sase_blocks);
     for line in &item.lines {
         if let Err((message, _, span)) =
             super::directive::refuse_same_line_clip_duplicate(
@@ -575,6 +580,7 @@ fn retarget_line_owned_editor_clip_duplicates(
 fn attach_line_owned_clip_site_diagnostics(
     raw_item: &CaptureItem<'_>,
     parsed: &mut EditorItemParse,
+    sase_blocks: bool,
 ) {
     if parsed
         .diagnostics
@@ -583,7 +589,8 @@ fn attach_line_owned_clip_site_diagnostics(
     {
         return;
     }
-    let occurrences = super::directive::collect_item(raw_item);
+    let occurrences =
+        super::directive::collect_item_with_sase(raw_item, sase_blocks);
     let Some(parent) = raw_item.lines.first() else {
         return;
     };
@@ -926,18 +933,29 @@ pub(crate) fn parse_for_editor_with(
 ) -> EditorParse {
     // Template rows are never split by headers, and a header in the
     // template body is refused outright.
-    let template_draft =
-        super::template::analyze_for_capture(raw_text, options.record_policy)
-            .directive
-            .is_some();
-    let draft = if template_draft {
+    let template_draft = super::template::analyze_for_capture_with_sase(
+        raw_text,
+        options.record_policy,
+        options.sase_blocks,
+    )
+    .directive
+    .is_some();
+    let draft = if options.sase_blocks {
+        super::draft::split_capture_draft_with_sase_blocks(
+            raw_text,
+            !template_draft,
+        )
+    } else if template_draft {
         split_capture_draft_no_lists(raw_text)
     } else {
         split_capture_draft(raw_text)
     };
     let mut global_spans = Vec::new();
     let mut global_diagnostics = Vec::new();
-    let peeked_global = super::draft::peek_editor_global_route(&draft);
+    let peeked_global = super::draft::peek_editor_global_route_with_sase(
+        &draft,
+        options.sase_blocks,
+    );
     let options = EditorParseOptions {
         has_global_destination: options.has_global_destination
             || peeked_global.is_some()
@@ -952,9 +970,21 @@ pub(crate) fn parse_for_editor_with(
         .collect::<Vec<_>>();
     for (raw_item, outcome) in draft.items.iter().zip(item_outcomes.iter_mut())
     {
-        retarget_line_owned_editor_clip_duplicates(raw_item, &mut outcome.item);
-        attach_line_owned_clip_site_diagnostics(raw_item, &mut outcome.item);
-        attach_misplaced_task_tag_diagnostics(raw_item, &mut outcome.item);
+        retarget_line_owned_editor_clip_duplicates(
+            raw_item,
+            &mut outcome.item,
+            options.sase_blocks,
+        );
+        attach_line_owned_clip_site_diagnostics(
+            raw_item,
+            &mut outcome.item,
+            options.sase_blocks,
+        );
+        attach_misplaced_task_tag_diagnostics(
+            raw_item,
+            &mut outcome.item,
+            options.sase_blocks,
+        );
     }
     if template_draft {
         for (raw_item, outcome) in
@@ -1180,6 +1210,7 @@ pub(crate) fn parse_for_editor_with(
                 || item.mode == EditorMode::PomodoroStart
                 || item.mode == EditorMode::Ref
                 || item.mode == EditorMode::TaskComplete
+                || item.mode == EditorMode::TaskSaseBlock
                 || item.mode == EditorMode::TaskGoto
                 || item.needs == [Need::TaskLink]
                 || item.needs == [Need::TaskGoto]
@@ -1591,6 +1622,7 @@ fn dependency_owner_mode_word(mode: EditorMode) -> &'static str {
         }
         EditorMode::TaskToggle
         | EditorMode::TaskTag
+        | EditorMode::TaskSaseBlock
         | EditorMode::SubBullet
         | EditorMode::TaskDependency => "task-toggle",
         EditorMode::TaskMove | EditorMode::TaskMerge => "task transfer",
@@ -1764,6 +1796,7 @@ pub(super) fn parse_editor_task_link_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -1833,6 +1866,7 @@ pub(super) fn parse_editor_caret_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -1891,6 +1925,7 @@ pub(super) fn parse_editor_note_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -1949,6 +1984,7 @@ pub(super) fn parse_editor_task_goto_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -2011,6 +2047,7 @@ pub(super) fn parse_editor_task_complete_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         })
     };
     match claim {
@@ -2165,6 +2202,7 @@ pub(super) fn parse_editor_parent_task_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     })
@@ -2263,6 +2301,7 @@ fn parse_editor_ref_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
         });
@@ -2346,6 +2385,7 @@ fn parse_editor_ref_item<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
         });
@@ -2403,6 +2443,7 @@ fn record_editor_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -2478,6 +2519,7 @@ fn notebook_editor_outcome<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -2489,7 +2531,11 @@ fn parse_editor_item_top<'a>(
 ) -> EditorItemOutcome<'a> {
     let mut outcome = parse_editor_item_top_inner(item, options);
     if let Some(scopes) = options.route_scopes {
-        for scope in super::draft::route_scope_tokens_for_item(item, scopes) {
+        for scope in super::draft::route_scope_tokens_for_item_with_sase(
+            item,
+            scopes,
+            options.sase_blocks,
+        ) {
             let parsed = &mut outcome.item;
             parsed.spans.retain(|span| {
                 !(span.start == scope.start && span.end == scope.end)
@@ -2522,6 +2568,100 @@ fn parse_editor_item_top<'a>(
 pub(super) fn parse_editor_item_top_inner<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+) -> EditorItemOutcome<'a> {
+    if options.sase_blocks {
+        let sase_pre = super::sase_block::pre_scan_and_mask_item_tails(item);
+        let view =
+            super::sase_block::masked_item_view(item, &sase_pre.masked_source);
+        let sase_has_tail_or_fence =
+            !sase_pre.tails.is_empty() || !item.sase_fences.is_empty();
+        let mut outcome = if view.lines.is_empty() {
+            EditorItemOutcome {
+                item: EditorItemParse {
+                    index: item.index,
+                    start: item.start,
+                    end: item.end,
+                    line_start: item.line_start,
+                    line_end: item.line_end,
+                    body: String::new(),
+                    mode: EditorMode::Incomplete,
+                    route: None,
+                    section: None,
+                    block_id: None,
+                    needs: Vec::new(),
+                    ref_listen: false,
+                    pomodoro_start: None,
+                    pomodoro_adjust: None,
+                    pomodoro_shift: None,
+                    pomodoro_split: None,
+                    pomodoro_merge: None,
+                    pomodoro_close: None,
+                    pomodoro_past: None,
+                    dependencies: Vec::new(),
+                    blocked_tasks: Vec::new(),
+                    relations: Vec::new(),
+                    dependency_target: None,
+                    task_complete: None,
+                    list: item.list.clone(),
+                    spans: Vec::new(),
+                    diagnostics: Vec::new(),
+                    sub_bullets: Vec::new(),
+                    has_local_destination: false,
+                    local_destination_markers: Vec::new(),
+                    drawer_bullet_target: None,
+                    targets: Vec::new(),
+                    merge_in: None,
+                    req_markers: Vec::new(),
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
+                },
+                declarations: Vec::new(),
+            }
+        } else {
+            let parsed = parse_editor_item_top_core(
+                &view,
+                options,
+                sase_has_tail_or_fence,
+            );
+            EditorItemOutcome {
+                item: parsed.item,
+                declarations: remap_type_marker_declarations(
+                    parsed.declarations,
+                    item.source,
+                ),
+            }
+        };
+        let type_occurrences = super::type_marker::collect_item(&view);
+        let type_masked_src =
+            super::type_marker::masked_source(&view, &type_occurrences);
+        let type_masked_view =
+            super::sase_block::masked_item_view(&view, &type_masked_src);
+        let directives =
+            super::directive::collect_item_with_sase(&type_masked_view, true);
+        let sase_scan =
+            super::sase_block::collect_sase_item(item, &sase_pre, &directives);
+        let tag_names = outcome
+            .item
+            .spans
+            .iter()
+            .filter(|span| span.kind == SpanKind::TaskTag)
+            .filter_map(|span| item.source.get(span.start..span.end))
+            .collect::<Vec<_>>();
+        super::sase_block::finalize_editor_sase_block(
+            &mut outcome.item,
+            item,
+            &sase_scan,
+            true,
+            &tag_names,
+        );
+        return outcome;
+    }
+    parse_editor_item_top_core(item, options, false)
+}
+
+fn parse_editor_item_top_core<'a>(
+    item: &CaptureItem<'a>,
+    options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
     if let Some(caret_goto) = parse_editor_caret_goto_item(item) {
         return caret_goto;
@@ -2572,9 +2712,13 @@ pub(super) fn parse_editor_item_top_inner<'a>(
                     line_end: item.line_end,
                     lines,
                     list: item.list.clone(),
+                    sase_fences: item.sase_fences.clone(),
                 };
-                let outcome =
-                    parse_editor_item_without_transfer(&view, options);
+                let outcome = parse_editor_item_without_transfer(
+                    &view,
+                    options,
+                    sase_has_tail_or_fence,
+                );
                 return EditorItemOutcome {
                     item: outcome.item,
                     declarations: remap_type_marker_declarations(
@@ -2616,10 +2760,12 @@ pub(super) fn parse_editor_item_top_inner<'a>(
             }
         }
     }
-    if let Some(outcome) = parse_editor_merge_claim(item, options) {
+    if let Some(outcome) =
+        parse_editor_merge_claim(item, options, sase_has_tail_or_fence)
+    {
         return outcome;
     }
-    parse_editor_item_without_transfer(item, options)
+    parse_editor_item_without_transfer(item, options, sase_has_tail_or_fence)
 }
 
 fn masked_editor_source(source: &str, from: usize, to: usize) -> String {
@@ -2657,12 +2803,14 @@ fn editor_item_view<'a>(
         line_end: item.line_end,
         lines,
         list: item.list.clone(),
+        sase_fences: item.sase_fences.clone(),
     }
 }
 
 fn parse_editor_merge_claim<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> Option<EditorItemOutcome<'a>> {
     let parent = item.lines.first()?.raw;
     let scan = super::merge_in::scan_merge_in_line(
@@ -2684,7 +2832,11 @@ fn parse_editor_merge_claim<'a>(
             let masked_text = String::from_utf8(masked_bytes)
                 .unwrap_or_else(|_| item.source.to_string());
             let view = editor_item_view(item, &masked_text);
-            let outcome = parse_editor_item_without_transfer(&view, options);
+            let outcome = parse_editor_item_without_transfer(
+                &view,
+                options,
+                sase_has_tail_or_fence,
+            );
             // Restore literal tail (`< ...` without backslash) into body.
             let tail_literal = item
                 .source
@@ -2724,8 +2876,11 @@ fn parse_editor_merge_claim<'a>(
                 let masked =
                     masked_editor_source(item.source, arrow.start, parent.end);
                 let view = editor_item_view(item, &masked);
-                let outcome =
-                    parse_editor_item_without_transfer(&view, options);
+                let outcome = parse_editor_item_without_transfer(
+                    &view,
+                    options,
+                    sase_has_tail_or_fence,
+                );
                 let remapped = remap_type_marker_declarations(
                     outcome.declarations,
                     item.source,
@@ -2845,9 +3000,16 @@ fn parse_editor_merge_claim<'a>(
                 declarations: Vec::new(),
             })
         }
-        super::merge_in::MergeInScan::Valid { sources, arrow } => Some(
-            parse_editor_merge_valid(item, options, parent, sources, arrow),
-        ),
+        super::merge_in::MergeInScan::Valid { sources, arrow } => {
+            Some(parse_editor_merge_valid(
+                item,
+                options,
+                parent,
+                sources,
+                arrow,
+                sase_has_tail_or_fence,
+            ))
+        }
     }
 }
 
@@ -2857,6 +3019,7 @@ fn parse_editor_merge_valid<'a>(
     parent: RawLine<'_>,
     sources: Vec<super::merge_in::MergeInSource>,
     arrow: super::merge_in::MergeInArrow,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
     if let Some(error) = super::notebook::first_notebook_task_route(
         options.notebook_policy,
@@ -2909,7 +3072,11 @@ fn parse_editor_merge_valid<'a>(
     let (mut left_parse, left_declarations) = {
         let masked = masked_editor_source(item.source, arrow.start, parent.end);
         let view = editor_item_view(item, &masked);
-        let outcome = parse_editor_item_without_transfer(&view, options);
+        let outcome = parse_editor_item_without_transfer(
+            &view,
+            options,
+            sase_has_tail_or_fence,
+        );
         let remapped =
             remap_type_marker_declarations(outcome.declarations, item.source);
         (outcome.item, remapped)
@@ -3240,11 +3407,14 @@ fn editor_merge_source_also_marked_message(
 fn parse_editor_item_without_transfer<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
-    if let Some(outcome) = try_parse_editor_target_run(item, options) {
+    if let Some(outcome) =
+        try_parse_editor_target_run(item, options, sase_has_tail_or_fence)
+    {
         return outcome;
     }
-    parse_editor_item_singleton_with(item, options)
+    parse_editor_item_singleton_with(item, options, sase_has_tail_or_fence)
 }
 
 fn parse_editor_transfer_item<'a>(
@@ -3485,6 +3655,7 @@ fn empty_editor_item(
         targets: Vec::new(),
         merge_in: None,
         req_markers: Vec::new(),
+        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
     }
 }
 
@@ -3588,14 +3759,21 @@ fn add_transfer_selector_spans(
 fn parse_editor_item_singleton_with<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
-    parse_editor_item_singleton_with_target_run(item, options, None)
+    parse_editor_item_singleton_with_target_run(
+        item,
+        options,
+        None,
+        sase_has_tail_or_fence,
+    )
 }
 
 fn parse_editor_item_singleton_with_target_run<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
     target_run: Option<&super::item::TargetRunContext>,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
     // Keep whole-draft Go To claims ahead of marker masking so the editor
     // reads the same raw query token as execution and completion.
@@ -3616,8 +3794,10 @@ fn parse_editor_item_singleton_with_target_run<'a>(
         super::type_marker::masked_source(item, &occurrences);
     let type_masked_item =
         super::type_marker::masked_item(item, &type_masked_source);
-    let directive_occurrences =
-        super::directive::collect_item(&type_masked_item);
+    let directive_occurrences = super::directive::collect_item_with_sase(
+        &type_masked_item,
+        options.sase_blocks,
+    );
     let resolved =
         super::directive::resolve_item_scoped(&directive_occurrences).ok();
     let has_clip = resolved
@@ -3680,6 +3860,7 @@ fn parse_editor_item_singleton_with_target_run<'a>(
             target_run,
             false,
             &[],
+            sase_has_tail_or_fence,
         );
         attach_list_header_marker_diagnostic(item, &mut outcome.item);
         return outcome;
@@ -3699,6 +3880,10 @@ fn parse_editor_item_singleton_with_target_run<'a>(
     masked_item
         .lines
         .retain(|line| !skips.contains(&(line.raw.start, line.raw.end)));
+    let has_sase_op = sase_has_tail_or_fence
+        || directive_occurrences
+            .iter()
+            .any(super::directive::is_sase_occurrence);
     let inner = parse_editor_item_inner(
         &masked_item,
         options,
@@ -3707,6 +3892,7 @@ fn parse_editor_item_singleton_with_target_run<'a>(
         target_run,
         has_note,
         &directive_occurrences,
+        has_sase_op,
     );
     let declarations =
         remap_type_marker_declarations(inner.declarations, item.source);
@@ -3741,11 +3927,16 @@ fn parse_editor_item_singleton_with_target_run<'a>(
 fn try_parse_editor_target_run<'a>(
     item: &CaptureItem<'a>,
     options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> Option<EditorItemOutcome<'a>> {
     let (run, refusal) = super::item::find_editor_target_run(item);
     let Some(run) = run else {
         let refusal = refusal?;
-        let mut outcome = parse_editor_item_singleton_with(item, options);
+        let mut outcome = parse_editor_item_singleton_with(
+            item,
+            options,
+            sase_has_tail_or_fence,
+        );
         if let Some(diagnostic) =
             super::target_runs::editor_refusal_diagnostic(&refusal)
             && !outcome.item.diagnostics.iter().any(|existing| {
@@ -3758,7 +3949,12 @@ fn try_parse_editor_target_run<'a>(
         }
         return Some(outcome);
     };
-    let mut combined = combine_editor_target_members(item, &run, options);
+    let mut combined = combine_editor_target_members(
+        item,
+        &run,
+        options,
+        sase_has_tail_or_fence,
+    );
     // Snooze takes one task: a fanned run carrying a `z:` refuses with the
     // same multi-target message `bob capture` fails with. Per-member
     // parses stayed quiet for this (see the fanned-run suppression in the
@@ -3816,6 +4012,7 @@ fn combine_editor_target_members<'a>(
     item: &CaptureItem<'a>,
     run: &super::item::TargetRunContext,
     options: &EditorParseOptions<'_>,
+    sase_has_tail_or_fence: bool,
 ) -> EditorItemOutcome<'a> {
     let mut members: Vec<EditorItemOutcome<'a>> = Vec::new();
     for index in 0..run.selection.members.len() {
@@ -3849,11 +4046,13 @@ fn combine_editor_target_members<'a>(
             line_end: item.line_end,
             lines,
             list: item.list.clone(),
+            sase_fences: item.sase_fences.clone(),
         };
         let parsed = parse_editor_item_singleton_with_target_run(
             &view,
             options,
             Some(run),
+            sase_has_tail_or_fence,
         );
         let declarations =
             remap_type_marker_declarations(parsed.declarations, item.source);
@@ -3863,7 +4062,11 @@ fn combine_editor_target_members<'a>(
         });
     }
     let Some(first) = members.first() else {
-        return parse_editor_item_singleton_with(item, options);
+        return parse_editor_item_singleton_with(
+            item,
+            options,
+            sase_has_tail_or_fence,
+        );
     };
     let mut needs: Vec<Need> = Vec::new();
     for outcome in &members {
@@ -3964,6 +4167,7 @@ fn combine_editor_target_members<'a>(
         targets,
         merge_in: None,
         req_markers: Vec::new(),
+        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
     };
     EditorItemOutcome { item, declarations }
 }
@@ -4666,6 +4870,9 @@ fn attach_directive_metadata(
         return;
     }
     for marker in &markers {
+        if super::directive::is_sase_occurrence(marker) {
+            continue;
+        }
         let tag_spans = super::directive::task_tag_spans(marker);
         if !tag_spans.is_empty() {
             for (kind, start, end) in tag_spans {
@@ -5057,6 +5264,7 @@ pub(super) fn list_refusal_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers: Vec::new(),
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations: Vec::new(),
     }
@@ -5670,6 +5878,7 @@ pub(super) fn parse_editor_list_item<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,
     }
@@ -6043,6 +6252,7 @@ pub(super) fn parse_editor_item_inner<'a>(
     target_run: Option<&super::item::TargetRunContext>,
     has_note: bool,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
+    has_sase_op: bool,
 ) -> EditorItemOutcome<'a> {
     // List bullets parse as their own task-bullet grammar: no whole-item
     // claims, no operator or picker forms.
@@ -6275,6 +6485,7 @@ pub(super) fn parse_editor_item_inner<'a>(
                 targets: Vec::new(),
                 merge_in: None,
                 req_markers: Vec::new(),
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations: Vec::new(),
         };
@@ -6782,7 +6993,81 @@ pub(super) fn parse_editor_item_inner<'a>(
                 SpanKind::Schedule | SpanKind::Priority | SpanKind::Directive
             )
         });
-    if toggle_eligible && mode == EditorMode::SubBullet && task_tags_only {
+    let sigil_without_valid_name = spans
+        .iter()
+        .filter(|span| span.kind == SpanKind::TaskTagSigil)
+        .any(|span| {
+            !spans.iter().any(|tag| {
+                tag.kind == SpanKind::TaskTag && span.end == tag.start
+            })
+        });
+    let mut parent_tag_names = Vec::new();
+    let mut sase_sigils_complete = !sigil_without_valid_name;
+    for occ in directive_occurrences {
+        let span = occ.span();
+        if parent_line.start <= span.start && span.end <= parent_line.end {
+            if let super::directive::DirectiveOccurrence::Complete {
+                kind: super::directive::DirectiveKind::TaskTag { name, .. },
+                ..
+            } = occ
+            {
+                match name {
+                    Some(tag_name) => parent_tag_names.push(tag_name.as_str()),
+                    None => sase_sigils_complete = false,
+                }
+            } else if matches!(
+                occ,
+                super::directive::DirectiveOccurrence::Invalid { code, .. }
+                    if !super::directive::task_tag_spans(occ).is_empty()
+                        || *code == super::directive::INCOMPLETE_TASK_TAG_CODE
+            ) {
+                sase_sigils_complete = false;
+            }
+        } else if !super::directive::task_tag_spans(occ).is_empty() {
+            sase_sigils_complete = false;
+        }
+    }
+    let sase_existing_eligible = has_sase_op
+        && sase_sigils_complete
+        && !seen.fresh
+        && !seen.snooze
+        && !seen.type_marker
+        && !has_note
+        && item_dependencies.is_empty()
+        && !has_explicit_toggle
+        && item.lines.len() == 1
+        && !spans.iter().any(|span| {
+            matches!(
+                span.kind,
+                SpanKind::Schedule
+                    | SpanKind::Priority
+                    | SpanKind::Directive
+                    | SpanKind::PomodoroStart
+                    | SpanKind::PomodoroClose
+                    | SpanKind::Drawer
+            )
+        })
+        && super::sase_block::existing_target_sase_eligible(
+            route.is_some(),
+            block_id.is_some(),
+            true,
+            !has_drawer,
+            body.is_empty(),
+            sub_bullets.is_empty(),
+            !seen.schedule && !seen.priority && !seen.clip,
+            &parent_tag_names,
+        );
+    if has_sase_op && mode == EditorMode::SubBullet {
+        if sase_existing_eligible {
+            mode = EditorMode::TaskSaseBlock;
+            rekind_sub_bullet_spans(&mut spans);
+            if let Some(index) = own_local_destination_marker_index {
+                local_destination_markers[index].mode =
+                    EditorMode::TaskSaseBlock;
+            }
+        }
+    } else if toggle_eligible && mode == EditorMode::SubBullet && task_tags_only
+    {
         mode = EditorMode::TaskTag;
         rekind_sub_bullet_spans(&mut spans);
         if let Some(index) = own_local_destination_marker_index {
@@ -8219,7 +8504,8 @@ pub(super) fn parse_editor_item_inner<'a>(
     // A note-less `@route+id` whose only bullets were empty requirement
     // placeholders reads like `@route+id` plus a marker-only `- ` row:
     // the same task toggle `bob capture` executes.
-    if mode == EditorMode::SubBullet
+    if !has_sase_op
+        && mode == EditorMode::SubBullet
         && had_sub_bullets
         && sub_bullets.is_empty()
         && body.is_empty()
@@ -8351,6 +8637,7 @@ pub(super) fn parse_editor_item_inner<'a>(
             targets: Vec::new(),
             merge_in: None,
             req_markers,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,
     }

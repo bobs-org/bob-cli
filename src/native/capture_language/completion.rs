@@ -2376,6 +2376,7 @@ pub(crate) fn completion_field_at_with(
                 line_number: line_number + 1,
             }],
             list: None,
+            sase_fences: Vec::new(),
         };
         (&header_item, 0, header_raw)
     };

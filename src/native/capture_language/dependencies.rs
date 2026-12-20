@@ -1873,7 +1873,8 @@ pub(crate) fn resolve_execution_ownership(
                 inherited: false,
             }))
         }
-        CaptureKind::TaskTag { block_id } => {
+        CaptureKind::TaskTag { block_id }
+        | CaptureKind::TaskSaseBlock { block_id } => {
             if has_creation_modifiers {
                 return Err(invalid_relation_target_error(
                     local_marker_text.unwrap_or("@route+id"),

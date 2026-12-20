@@ -2042,6 +2042,7 @@ fn finish_notebook_claim<'a>(
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         Vec::new(),
         local_marker,
@@ -2370,6 +2371,7 @@ fn fanout_list_section_notes<'a>(
                 line_number: note.line_number,
             }],
             list: item.list.clone(),
+            sase_fences: item.sase_fences.clone(),
         };
         let clip = refuse_notebook_item_markers(
             &child,
@@ -2924,6 +2926,7 @@ fn claim_notebook_create<'a>(
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         Vec::new(),
         local_marker,
@@ -3320,6 +3323,7 @@ fn fanout_notebook_plus<'a>(
             .chain(block.iter().skip(1).copied())
             .collect(),
             list: None,
+            sase_fences: Vec::new(),
         };
         let info = match policy.lookup(route_part, item.start) {
             NotebookRouteLookup::Hit(info) => info.clone(),
@@ -4159,6 +4163,7 @@ mod tests {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         let parsed = super::super::parse_for_editor_with(
             "@dev_tools#git Run `#task`\n  - keep this detail verbatim",
@@ -4209,6 +4214,7 @@ mod tests {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         let parsed =
             super::super::parse_for_editor_with("X @dev^x#tail", &options);

@@ -3683,7 +3683,8 @@ pub(super) fn classify_local_marker(
         | EditorMode::NotePull
         | EditorMode::TaskGoto
         | EditorMode::TaskToggle
-        | EditorMode::TaskTag => LocalMarkerAbsorbability::NonAbsorbable,
+        | EditorMode::TaskTag
+        | EditorMode::TaskSaseBlock => LocalMarkerAbsorbability::NonAbsorbable,
         EditorMode::Incomplete => {
             unreachable!("complete_local_destination_marker filters these out")
         }
@@ -3735,6 +3736,10 @@ pub(super) fn non_absorbable_marker_notice(
         ),
         EditorMode::TaskTag => format!(
             "@@ cannot take an existing task tag edit: leave {} on this item, or delete it and declare @@{route}",
+            marker.text,
+        ),
+        EditorMode::TaskSaseBlock => format!(
+            "@@ cannot take an existing task SASE block edit: leave {} on this item, or delete it and declare @@{route}",
             marker.text,
         ),
         EditorMode::PomodoroAdjust => format!(

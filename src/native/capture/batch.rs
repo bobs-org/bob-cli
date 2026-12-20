@@ -690,6 +690,11 @@ pub(super) fn plan_capture_to_target(
                 "task tag capture invariant failed: wrong write planner",
             ));
         }
+        CaptureKind::TaskSaseBlock { .. } => {
+            return Err(CaptureError::usage(
+                "SASE block capture writes are not enabled in grammar 51",
+            ));
+        }
         CaptureKind::Transfer { .. } => {
             return Err(CaptureError::io(
                 "transfer capture invariant failed: execution was not rejected before planning",

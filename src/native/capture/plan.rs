@@ -360,6 +360,7 @@ fn plan_capture_batch_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(task_tag_catalog),
+        sase_blocks: false,
     };
     let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
@@ -2847,7 +2848,10 @@ fn fanout_task_target(parsed: &ParsedCaptureText) -> Option<(&str, &str)> {
             ..
         }
         | CaptureKind::TaskToggle { block_id, .. }
-        | CaptureKind::TaskTag { block_id } => Some((route, block_id.as_str())),
+        | CaptureKind::TaskTag { block_id }
+        | CaptureKind::TaskSaseBlock { block_id } => {
+            Some((route, block_id.as_str()))
+        }
         _ => None,
     }
 }
@@ -4788,6 +4792,11 @@ fn plan_capture_item_inner(
         }
         CaptureKind::TaskTag { .. } => {
             unreachable!("task tag capture is planned before task creation")
+        }
+        CaptureKind::TaskSaseBlock { .. } => {
+            return Err(CaptureError::usage(
+                "SASE block capture writes are not enabled in grammar 51",
+            ));
         }
         CaptureKind::PomodoroAdjust { .. } => {
             unreachable!(
@@ -7224,6 +7233,7 @@ pub(super) fn capture_kind_label(kind: &CaptureKind) -> &'static str {
         CaptureKind::ProjectNote { .. } => "project_note",
         CaptureKind::TaskToggle { .. } => "task_toggle",
         CaptureKind::TaskTag { .. } => "task_tag",
+        CaptureKind::TaskSaseBlock { .. } => "task_sase_block",
         CaptureKind::PomodoroAdjust { .. } => "pomodoro_adjust",
         CaptureKind::PomodoroShift { .. } => "pomodoro_shift",
         CaptureKind::PomodoroSplit { .. } => "pomodoro_split",

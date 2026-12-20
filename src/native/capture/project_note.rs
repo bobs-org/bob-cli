@@ -3389,6 +3389,7 @@ mod tests {
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block: super::capture_language::SaseBlockIntent::NoEdit,
         }
     }
 

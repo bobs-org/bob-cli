@@ -60,6 +60,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        sase_blocks: false,
     };
     let parsed = CaptureParseResult::new(draft, &options);
     let route = parsed.items.first().and_then(|item| item.route.clone());
@@ -172,6 +173,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scopes.scopes),
         task_tags: Some(&task_tags.catalog),
+        sase_blocks: false,
     };
     let mut result =
         CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
@@ -5192,6 +5194,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         CaptureParseResult::new(input.to_string(), &options)
     }
@@ -5393,6 +5396,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         let value = serde_json::to_value(parsed).unwrap();
@@ -5436,6 +5440,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
         serde_json::to_value(parsed).unwrap()
@@ -5916,6 +5921,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            sase_blocks: false,
         };
         let result = CaptureParseResult::new(raw.to_string(), &options);
         let value = serde_json::to_value(&result).unwrap();

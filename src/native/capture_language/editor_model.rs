@@ -72,6 +72,8 @@ pub(crate) enum SpanKind {
     /// A task-tag directive's typed name (after `%o:`). The wire span adds
     /// the tag's `hue` and canonical `tag` when the name resolves.
     TaskTag,
+    /// A SASE block raw payload (remainder after `%sase:` or fenced body).
+    SaseBlockPayload,
     /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, bare `%`).
     Directive,
     DependencySigil,
@@ -233,6 +235,7 @@ impl SpanKind {
             Self::ReqMarker => "req_marker",
             Self::RecordRef => "record_ref",
             Self::RecordSection => "record_section",
+            Self::SaseBlockPayload => "sase_block_payload",
         }
     }
 
@@ -322,6 +325,8 @@ pub(crate) enum EditorMode {
     TaskToggle,
     /// A guarded `%o:<tag>` edit on a resolved existing task.
     TaskTag,
+    /// A guarded SASE block set or clear on a resolved existing task.
+    TaskSaseBlock,
     ProjectNote,
     PomodoroProjectNote,
     PomodoroAdjust,
@@ -372,6 +377,7 @@ impl EditorMode {
             Self::SubBullet => "sub_bullet",
             Self::TaskToggle => "task_toggle",
             Self::TaskTag => "task_tag",
+            Self::TaskSaseBlock => "task_sase_block",
             Self::ProjectNote => "project_note",
             Self::PomodoroProjectNote => "pomodoro_project_note",
             Self::PomodoroAdjust => "pomodoro_adjust",
@@ -465,6 +471,12 @@ pub(crate) enum Need {
     /// A lone `- ^` / `- :` move bullet is still open: pick one of the
     /// parent note's open tasks to move.
     ProjectTaskMove,
+    /// A `%sase` directive still needs `:` payload or `!` clear.
+    SaseBlock,
+    /// A `%sase:` or empty child fence still needs payload content.
+    SasePayload,
+    /// An open child ` ```sase ` fence still needs its closing fence line.
+    SaseBlockClose,
 }
 
 impl Need {
@@ -509,6 +521,9 @@ impl Need {
             Self::TemplateRow => "template_row",
             Self::ListItem => "list_item",
             Self::ProjectTaskMove => "project_task_move",
+            Self::SaseBlock => "sase_block",
+            Self::SasePayload => "sase_payload",
+            Self::SaseBlockClose => "sase_block_close",
         }
     }
 }
@@ -869,6 +884,9 @@ pub(crate) struct EditorItemParse {
     /// Every admitted requirement checkbox on this item, in source order,
     /// with its depth. The wire stamps `depth` on each `req_marker` span.
     pub(crate) req_markers: Vec<ReqMarker>,
+    /// Typed SASE block operation (`NoEdit`, `Set`, or `Clear`) with original
+    /// UTF-8 source ranges.
+    pub(crate) sase_block: super::sase_block::SaseBlockIntent,
 }
 
 /// One admitted requirement's `req_marker` range and depth (1 is a direct

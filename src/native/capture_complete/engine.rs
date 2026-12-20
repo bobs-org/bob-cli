@@ -384,6 +384,7 @@ fn build_result_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
+        sase_blocks: false,
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,

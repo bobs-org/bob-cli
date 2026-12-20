@@ -3031,6 +3031,7 @@ pub(super) fn parse_pomodoro_link_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 Some(marker_text),

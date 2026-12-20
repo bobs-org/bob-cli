@@ -547,6 +547,7 @@ fn claim_reference_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 Some(format!("--route {forced}")),
@@ -571,6 +572,7 @@ fn claim_reference_item<'a>(
                 dependency_target: None,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             Vec::new(),
             None,
@@ -627,6 +629,7 @@ fn claim_reference_item<'a>(
                 dependency_target: None,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             Vec::new(),
             Some(route_token.text.to_string()),
@@ -635,6 +638,7 @@ fn claim_reference_item<'a>(
     None
 }
 
+#[cfg(test)]
 pub(super) fn parse_capture_item<'a>(
     item: &CaptureItem<'a>,
     forced_route: Option<&str>,
@@ -642,6 +646,72 @@ pub(super) fn parse_capture_item<'a>(
     options: &CaptureParseOptions<'_>,
     target_run: Option<&TargetRunContext>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
+    if options.sase_blocks {
+        let sase_pre = super::sase_block::pre_scan_and_mask_item_tails(item);
+        let view =
+            super::sase_block::masked_item_view(item, &sase_pre.masked_source);
+        let outcome = parse_capture_item_with_sase(
+            item,
+            &view,
+            Some(&sase_pre),
+            forced_route,
+            forced_section,
+            options,
+            target_run,
+        )?;
+        return Ok(remap_type_marker_declarations_outcome(
+            outcome,
+            item.source,
+        ));
+    }
+    parse_capture_item_with_sase(
+        item,
+        item,
+        None,
+        forced_route,
+        forced_section,
+        options,
+        target_run,
+    )
+}
+
+fn remap_type_marker_declarations_outcome<'a>(
+    outcome: ParsedCaptureItemOutcome<'_>,
+    source: &'a str,
+) -> ParsedCaptureItemOutcome<'a> {
+    let declarations =
+        remap_type_marker_declarations(outcome.declarations, source);
+    ParsedCaptureItemOutcome {
+        index: outcome.index,
+        start: outcome.start,
+        end: outcome.end,
+        line_start: outcome.line_start,
+        line_end: outcome.line_end,
+        parsed: outcome.parsed,
+        declarations,
+        local_destination_marker: outcome.local_destination_marker,
+        list: outcome.list,
+        fanout: outcome.fanout,
+    }
+}
+
+pub(super) fn parse_capture_item_with_sase<'a>(
+    original_item: &CaptureItem<'a>,
+    item: &CaptureItem<'_>,
+    sase_pre: Option<&super::sase_block::SasePreScan>,
+    forced_route: Option<&str>,
+    forced_section: Option<&str>,
+    options: &CaptureParseOptions<'_>,
+    target_run: Option<&TargetRunContext>,
+) -> Result<ParsedCaptureItemOutcome<'a>, CaptureItemParseError> {
+    if item.lines.is_empty()
+        && let Some(sase_pre) = sase_pre
+    {
+        let sase_scan =
+            super::sase_block::collect_sase_item(original_item, sase_pre, &[]);
+        super::sase_block::pre_check_strict_sase_item(&sase_scan, true)
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+    }
     // Whole-draft Go To claims read the raw item, before type-marker and
     // directive masking, so execution, the editor parse, and completion see
     // the same query token. Keep these refusals ahead of every other item
@@ -652,46 +722,87 @@ pub(super) fn parse_capture_item<'a>(
     if let Some(token) = task_goto_query_token(item) {
         return Err(task_goto_picker_error(token.text).into());
     }
-    if let Some(outcome) = super::notebook::claim_strict_notebook(
+    let early_outcome = if let Some(mut outcome) =
+        super::notebook::claim_strict_notebook(
+            item,
+            forced_route,
+            forced_section,
+            options,
+        )? {
+        let occurrences =
+            super::directive::collect_item_with_sase(item, options.sase_blocks);
+        if let Some(sase_pre) = sase_pre {
+            let sase_scan = super::sase_block::collect_sase_item(
+                original_item,
+                sase_pre,
+                &occurrences,
+            );
+            super::sase_block::finalize_strict_sase_block(
+                &mut outcome.parsed,
+                original_item,
+                &sase_scan,
+                options.forced_task,
+                options.forced_drawer,
+            )
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        }
+        Some((outcome, occurrences))
+    } else if let Some(mut outcome) = super::record::claim_strict_record(
         item,
         forced_route,
         forced_section,
         options,
     )? {
-        let occurrences = super::directive::collect_item(item);
-        return finish_clip_ownership(
+        let occurrences =
+            super::directive::collect_item_with_sase(item, options.sase_blocks);
+        if let Some(sase_pre) = sase_pre {
+            let sase_scan = super::sase_block::collect_sase_item(
+                original_item,
+                sase_pre,
+                &occurrences,
+            );
+            super::sase_block::finalize_strict_sase_block(
+                &mut outcome.parsed,
+                original_item,
+                &sase_scan,
+                options.forced_task,
+                options.forced_drawer,
+            )
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        }
+        Some((outcome, occurrences))
+    } else {
+        None
+    };
+    if let Some((outcome, occurrences)) = early_outcome {
+        let outcome = finish_clip_ownership(
             outcome,
             item,
             &occurrences,
             false,
             options.task_tag_catalog(),
-        );
-    }
-    // Record creation also claims here so list-context bullets and
-    // template rows carrying a record route never parse as tasks. The
-    // draft/singleton entry points already claimed above, so this only
-    // fires where those paths did not run.
-    if let Some(outcome) = super::record::claim_strict_record(
-        item,
-        forced_route,
-        forced_section,
-        options,
-    )? {
-        return finish_clip_ownership(
+        )?;
+        return Ok(remap_type_marker_declarations_outcome(
             outcome,
-            item,
-            &[],
-            false,
-            options.task_tag_catalog(),
-        );
+            original_item.source,
+        ));
     }
     let occurrences = super::type_marker::collect_item(item);
     let type_masked_source =
         super::type_marker::masked_source(item, &occurrences);
     let type_masked_item =
         super::type_marker::masked_item(item, &type_masked_source);
-    let directive_occurrences =
-        super::directive::collect_item(&type_masked_item);
+    let directive_occurrences = super::directive::collect_item_with_sase(
+        &type_masked_item,
+        options.sase_blocks,
+    );
+    let sase_scan = sase_pre.map(|pre| {
+        super::sase_block::collect_sase_item(
+            original_item,
+            pre,
+            &directive_occurrences,
+        )
+    });
     let masked_source = super::directive::masked_source(
         &type_masked_item,
         &directive_occurrences,
@@ -733,6 +844,13 @@ pub(super) fn parse_capture_item<'a>(
         )
         .is_some()
     });
+    if let Some(sase_scan) = sase_scan.as_ref() {
+        let parent_empty = masked_item.lines.first().is_none_or(|parent| {
+            normalize_task_text(parent.raw.text).is_empty()
+        });
+        super::sase_block::pre_check_strict_sase_item(sase_scan, parent_empty)
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+    }
     if let Some(parent) = masked_item.lines.first()
         && normalize_task_text(parent.raw.text).is_empty()
         && directive_occurrences.iter().any(|item| item.is_marker())
@@ -762,7 +880,7 @@ pub(super) fn parse_capture_item<'a>(
         .as_ref()
         .is_some_and(|directives| directives.template);
     if masked_item.list.is_some() {
-        let outcome = parse_list_bullet_item(
+        let mut outcome = parse_list_bullet_item(
             &masked_item,
             clip,
             note,
@@ -772,10 +890,22 @@ pub(super) fn parse_capture_item<'a>(
             &directive_occurrences,
             true,
         )?;
+        if let Some(sase_scan) = sase_scan.as_ref() {
+            super::sase_block::finalize_strict_sase_block(
+                &mut outcome.parsed,
+                original_item,
+                sase_scan,
+                options.forced_task,
+                options.forced_drawer,
+            )
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        }
         // Re-slice borrowed declarations back to the original draft text;
         // masking preserves byte offsets, so only the slices change.
-        let declarations =
-            remap_type_marker_declarations(outcome.declarations, item.source);
+        let declarations = remap_type_marker_declarations(
+            outcome.declarations,
+            original_item.source,
+        );
         return finish_clip_ownership(
             ParsedCaptureItemOutcome {
                 index: outcome.index,
@@ -819,6 +949,7 @@ pub(super) fn parse_capture_item<'a>(
         listen,
         target_run,
         &directive_occurrences,
+        sase_scan.as_ref(),
     );
     let mut outcome = match parsed {
         Ok(outcome) => {
@@ -986,6 +1117,18 @@ pub(super) fn parse_capture_item<'a>(
                     error,
                 ));
             }
+            if error == super::sase_block::misplaced_sase_clear_error() {
+                return Err(CaptureItemParseError::coded(
+                    super::sase_block::MISPLACED_SASE_CLEAR_CODE,
+                    error,
+                ));
+            }
+            if error == super::sase_block::existing_task_sase_mix_error() {
+                return Err(CaptureItemParseError::coded(
+                    super::sase_block::UNSUPPORTED_SASE_BLOCK_CODE,
+                    error,
+                ));
+            }
             // Keep the established parser's diagnostics for malformed
             // underlying forms. Marker-only items are handled above so they
             // never collapse to the generic missing-text copy.
@@ -1026,8 +1169,20 @@ pub(super) fn parse_capture_item<'a>(
         ));
     }
     let Some(occurrence) = markers.first() else {
-        let declarations =
-            remap_type_marker_declarations(outcome.declarations, item.source);
+        if let Some(sase_scan) = sase_scan.as_ref() {
+            super::sase_block::finalize_strict_sase_block(
+                &mut outcome.parsed,
+                original_item,
+                sase_scan,
+                options.forced_task,
+                options.forced_drawer,
+            )
+            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        }
+        let declarations = remap_type_marker_declarations(
+            outcome.declarations,
+            original_item.source,
+        );
         return finish_clip_ownership(
             ParsedCaptureItemOutcome {
                 index: outcome.index,
@@ -1078,6 +1233,14 @@ pub(super) fn parse_capture_item<'a>(
     if !super::type_marker::is_new_task(&outcome.parsed)
         && !super::type_marker::is_existing_type_marker_subject(&outcome.parsed)
     {
+        if let Some(sase_scan) = sase_scan.as_ref()
+            && sase_scan.is_clear_only()
+        {
+            return Err(CaptureItemParseError::coded(
+                super::sase_block::MISPLACED_SASE_CLEAR_CODE,
+                super::sase_block::misplaced_sase_clear_error(),
+            ));
+        }
         return Err(CaptureItemParseError::coded(
             "type_marker_not_applicable",
             type_marker_not_applicable_error(
@@ -1087,8 +1250,20 @@ pub(super) fn parse_capture_item<'a>(
         ));
     }
     outcome.parsed.type_marker = Some(marker);
-    let declarations =
-        remap_type_marker_declarations(outcome.declarations, item.source);
+    if let Some(sase_scan) = sase_scan.as_ref() {
+        super::sase_block::finalize_strict_sase_block(
+            &mut outcome.parsed,
+            original_item,
+            sase_scan,
+            options.forced_task,
+            options.forced_drawer,
+        )
+        .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+    }
+    let declarations = remap_type_marker_declarations(
+        outcome.declarations,
+        original_item.source,
+    );
     finish_clip_ownership(
         ParsedCaptureItemOutcome {
             index: outcome.index,
@@ -1567,6 +1742,7 @@ fn parse_list_bullet_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 Some(header_text),
@@ -2044,6 +2220,7 @@ fn parse_list_bullet_item<'a>(
             dependency_target,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,
         Some(header_text),
@@ -2369,7 +2546,7 @@ pub(crate) fn parent_is_clip_list_header(item: &CaptureItem<'_>) -> bool {
 
 fn finish_clip_ownership<'a>(
     mut outcome: ParsedCaptureItemOutcome<'a>,
-    item: &CaptureItem<'a>,
+    item: &CaptureItem<'_>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
     is_template: bool,
     tag_catalog: &TaskTagCatalog,
@@ -2755,6 +2932,7 @@ fn parse_capture_item_masked<'a>(
     listen: bool,
     target_run: Option<&TargetRunContext>,
     directive_occurrences: &[super::directive::DirectiveOccurrence],
+    sase_scan: Option<&super::sase_block::CollectedSaseItem>,
 ) -> Result<ParsedCaptureItemOutcome<'a>, String> {
     let Some((parent_line, child_lines)) = item.lines.split_first() else {
         return Err(missing_text_error());
@@ -2831,6 +3009,7 @@ fn parse_capture_item_masked<'a>(
                         dependency_target: None,
                         type_marker: None,
                         merge_in: None,
+                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                     },
                     Vec::new(),
                     Some(dependency.raw.clone()),
@@ -2986,6 +3165,7 @@ fn parse_capture_item_masked<'a>(
                 dependency_target,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             Vec::new(),
             Some(marker_text),
@@ -3746,6 +3926,7 @@ fn parse_capture_item_masked<'a>(
                 dependency_target,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations,
             marker_text,
@@ -3803,6 +3984,7 @@ fn parse_capture_item_masked<'a>(
                 dependency_target: None,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations,
             aggregate
@@ -3864,6 +4046,7 @@ fn parse_capture_item_masked<'a>(
                 dependency_target,
                 type_marker: None,
                 merge_in: None,
+                sase_block: super::sase_block::SaseBlockIntent::NoEdit,
             },
             declarations,
             aggregate
@@ -3940,7 +4123,11 @@ fn parse_capture_item_masked<'a>(
             directive_occurrences,
         ));
     }
-    let kind = resolve_sub_bullet_kind(
+    let sase_active = sase_scan.is_some_and(|scan| !scan.is_empty());
+    let sase_clear_only = sase_scan
+        .is_some_and(super::sase_block::CollectedSaseItem::is_clear_only);
+    let sase_snooze_or_deps = aggregate.snooze.is_some() || has_dependencies;
+    let kind = resolve_sub_bullet_kind_with_sase(
         kind,
         parent_body_is_empty,
         sub_bullets.is_empty(),
@@ -3951,13 +4138,24 @@ fn parse_capture_item_masked<'a>(
         &aggregate.task_tags,
         route_for_multi_note.as_deref(),
         options.task_tag_catalog(),
+        sase_active,
+        sase_clear_only,
+        sase_snooze_or_deps,
     )?;
-    if matches!(kind, CaptureKind::TaskTag { .. })
-        && item_dependencies.has_entries()
+    if matches!(
+        kind,
+        CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. }
+    ) && item_dependencies.has_entries()
     {
-        return Err(
-            super::super::task_tag_policy::existing_task_tag_mix_error(),
-        );
+        return Err(if matches!(kind, CaptureKind::TaskSaseBlock { .. }) {
+            if sase_clear_only {
+                super::sase_block::misplaced_sase_clear_error()
+            } else {
+                super::sase_block::existing_task_sase_mix_error()
+            }
+        } else {
+            super::super::task_tag_policy::existing_task_tag_mix_error()
+        });
     }
     if matches!(kind, CaptureKind::PomodoroNote) {
         if aggregate.scheduled_offset.is_some() {
@@ -4106,10 +4304,10 @@ fn parse_capture_item_masked<'a>(
         && sub_bullets.is_empty()
         && matches!(kind, CaptureKind::SubBullet { .. })
     {
-        resolve_sub_bullet_kind(
+        resolve_sub_bullet_kind_with_sase(
             kind,
             parent_body_is_empty,
-            true,
+            !sase_active,
             aggregate.scheduled_offset,
             aggregate.priority_level,
             aggregate.clip.is_some(),
@@ -4117,6 +4315,9 @@ fn parse_capture_item_masked<'a>(
             &aggregate.task_tags,
             route_for_multi_note.as_deref(),
             options.task_tag_catalog(),
+            sase_active,
+            sase_clear_only,
+            sase_snooze_or_deps,
         )?
     } else {
         kind
@@ -4196,6 +4397,7 @@ fn parse_capture_item_masked<'a>(
             dependency_target,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         declarations,
         local_destination_marker,
@@ -4328,11 +4530,13 @@ pub(super) fn execution_item_dependencies(
 
 /// Decide whether a resolved `@route+block-id[#<type>]` marker stays an
 /// ordinary sub-bullet capture or becomes a task toggle, once the finished
+/// Resolve a `SubBullet` candidate once every semantic marker inside the
 /// item -- not just the marker's own token -- is known. A toggle needs an
 /// empty parent body, no authored children, and no other item-wide marker;
 /// an item that looks like a toggle but fails one of those still needs text,
 /// exactly like it always has. Every other kind passes through unchanged.
-pub(super) fn resolve_sub_bullet_kind(
+#[allow(clippy::too_many_arguments)]
+fn resolve_sub_bullet_kind_with_sase(
     kind: CaptureKind,
     parent_body_is_empty: bool,
     sub_bullets_is_empty: bool,
@@ -4343,6 +4547,9 @@ pub(super) fn resolve_sub_bullet_kind(
     task_tags: &[super::model::TaskTagIntent],
     route: Option<&str>,
     tag_catalog: &TaskTagCatalog,
+    has_sase_op: bool,
+    sase_clear_only: bool,
+    sase_has_snooze_or_deps: bool,
 ) -> Result<CaptureKind, String> {
     let no_other_item_markers = scheduled_offset.is_none()
         && priority_level.is_none()
@@ -4364,6 +4571,13 @@ pub(super) fn resolve_sub_bullet_kind(
         )
     };
     if matches!(kind, CaptureKind::TaskToggle { .. }) {
+        if has_sase_op {
+            return Err(if sase_clear_only {
+                super::sase_block::misplaced_sase_clear_error()
+            } else {
+                super::sase_block::existing_task_sase_mix_error()
+            });
+        }
         if !task_tags.is_empty() {
             return Err(
                 super::super::task_tag_policy::existing_task_tag_mix_error(),
@@ -4378,6 +4592,36 @@ pub(super) fn resolve_sub_bullet_kind(
     let CaptureKind::SubBullet { target, section } = kind else {
         return Ok(kind);
     };
+    if has_sase_op && let SubBulletTarget::BlockId(block_id) = &target {
+        let tag_names = task_tags
+            .iter()
+            .map(|tag| tag.name.as_str())
+            .collect::<Vec<_>>();
+        let eligible = super::sase_block::existing_target_sase_eligible(
+            route.is_some(),
+            true,
+            true,
+            section.is_none(),
+            parent_body_is_empty,
+            sub_bullets_is_empty,
+            scheduled_offset.is_none()
+                && priority_level.is_none()
+                && !clip_present
+                && !fresh_present
+                && !sase_has_snooze_or_deps,
+            &tag_names,
+        );
+        if eligible {
+            return Ok(CaptureKind::TaskSaseBlock {
+                block_id: block_id.clone(),
+            });
+        }
+        return Err(if sase_clear_only {
+            super::sase_block::misplaced_sase_clear_error()
+        } else {
+            super::sase_block::existing_task_sase_mix_error()
+        });
+    }
     // `%o:<tag>` has a narrow existing-task exception. It remains a
     // distinct kind so the planner can edit only the task line and cannot
     // fall through to the Ensure-Next path.
@@ -5684,6 +5928,7 @@ pub(super) fn parse_pomodoro_adjust_item<'a>(
             dependency_target: None,
             type_marker: None,
             merge_in: None,
+            sase_block: super::sase_block::SaseBlockIntent::NoEdit,
         },
         Vec::new(),
         None,
@@ -6409,6 +6654,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 None,
@@ -6473,6 +6719,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 None,
@@ -6562,6 +6809,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         dependency_target: None,
                         type_marker: None,
                         merge_in: None,
+                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                     },
                     Vec::new(),
                     None,
@@ -6648,6 +6896,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 dependency_target: None,
                                 type_marker: None,
                                 merge_in: None,
+                                sase_block:
+                                    super::sase_block::SaseBlockIntent::NoEdit,
                             },
                             Vec::new(),
                             None,
@@ -6751,6 +7001,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             dependency_target: None,
                             type_marker: None,
                             merge_in: None,
+                            sase_block:
+                                super::sase_block::SaseBlockIntent::NoEdit,
                         },
                         Vec::new(),
                         None,
@@ -6831,6 +7083,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 dependency_target: None,
                                 type_marker: None,
                                 merge_in: None,
+                                sase_block:
+                                    super::sase_block::SaseBlockIntent::NoEdit,
                             },
                             Vec::new(),
                             None,
@@ -6921,6 +7175,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             dependency_target: None,
                             type_marker: None,
                             merge_in: None,
+                            sase_block:
+                                super::sase_block::SaseBlockIntent::NoEdit,
                         },
                         Vec::new(),
                         None,
@@ -7030,6 +7286,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         dependency_target: None,
                         type_marker: None,
                         merge_in: None,
+                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                     },
                     Vec::new(),
                     None,
@@ -7122,6 +7379,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 dependency_target: None,
                                 type_marker: None,
                                 merge_in: None,
+                                sase_block:
+                                    super::sase_block::SaseBlockIntent::NoEdit,
                             },
                             Vec::new(),
                             None,
@@ -7256,6 +7515,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                                 dependency_target: None,
                                 type_marker: None,
                                 merge_in: None,
+                                sase_block:
+                                    super::sase_block::SaseBlockIntent::NoEdit,
                             },
                             Vec::new(),
                             None,
@@ -7334,6 +7595,8 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                             dependency_target: None,
                             type_marker: None,
                             merge_in: None,
+                            sase_block:
+                                super::sase_block::SaseBlockIntent::NoEdit,
                         },
                         Vec::new(),
                         None,
@@ -7540,6 +7803,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                         dependency_target: None,
                         type_marker: None,
                         merge_in: None,
+                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                     },
                     Vec::new(),
                     None,
@@ -7683,6 +7947,7 @@ pub(super) fn parse_pomodoro_equals_item<'a>(
                     dependency_target: None,
                     type_marker: None,
                     merge_in: None,
+                    sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                 },
                 Vec::new(),
                 None,

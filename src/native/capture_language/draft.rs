@@ -65,46 +65,57 @@ pub(crate) fn split_physical_lines(raw: &str) -> Vec<RawLine<'_>> {
 /// original draft. A parent line holding a whitespace-separated
 /// session-operator chain (`+2 x`) is split into one single-token item per
 /// operator; see [`session_chain_tokens`].
+#[derive(Debug, Clone)]
+enum DraftElement<'a> {
+    Line(ItemLine<'a>),
+    Fence(super::sase_block::RawSaseFence),
+}
+
 pub(crate) fn split_capture_draft(raw: &str) -> CaptureDraft<'_> {
-    let lines = split_physical_lines(raw);
-    let mut declarations = Vec::new();
-    let mut item_lines = Vec::new();
-
-    for (index, line) in lines.iter().copied().enumerate() {
-        let tokens = tokenize_line_with_spans(&line);
-        if !tokens.is_empty()
-            && tokens.iter().all(|token| token.text.starts_with("@@"))
-        {
-            declarations.extend(tokens.into_iter().map(|token| {
-                GlobalDeclarationToken {
-                    token,
-                    line_number: index + 1,
-                }
-            }));
-            continue;
-        }
-
-        item_lines.push(ItemLine {
-            raw: line,
-            line_number: index + 1,
-        });
-    }
-
-    CaptureDraft {
-        declarations,
-        items: split_items_from_item_lines(&item_lines, raw, true),
-    }
+    split_capture_draft_inner(raw, true, false)
 }
 
 /// Split a draft without recognizing capture lists: headers stay ordinary
 /// lines. Used for template rows and forced-destination parses, where
 /// `@tokens` keep their literal meaning.
 pub(crate) fn split_capture_draft_no_lists(raw: &str) -> CaptureDraft<'_> {
-    let lines = split_physical_lines(raw);
-    let mut declarations = Vec::new();
-    let mut item_lines = Vec::new();
+    split_capture_draft_inner(raw, false, false)
+}
 
-    for (index, line) in lines.iter().copied().enumerate() {
+/// Split a draft with isolated SASE child-fence extraction active.
+pub(crate) fn split_capture_draft_with_sase_blocks(
+    raw: &str,
+    allow_lists: bool,
+) -> CaptureDraft<'_> {
+    split_capture_draft_inner(raw, allow_lists, true)
+}
+
+fn split_capture_draft_inner(
+    raw: &str,
+    allow_lists: bool,
+    sase_blocks: bool,
+) -> CaptureDraft<'_> {
+    let lines = split_physical_lines(raw);
+    let fences = if sase_blocks {
+        super::sase_block::scan_child_fences(raw, &lines)
+    } else {
+        Vec::new()
+    };
+    let mut declarations = Vec::new();
+    let mut elements = Vec::with_capacity(lines.len());
+    let mut index = 0usize;
+    let mut fence_cursor = 0usize;
+
+    while index < lines.len() {
+        if let Some(fence) = fences.get(fence_cursor)
+            && fence.open_line_index == index
+        {
+            elements.push(DraftElement::Fence(fence.clone()));
+            index = fence.end_line_index + 1;
+            fence_cursor += 1;
+            continue;
+        }
+        let line = lines[index];
         let tokens = tokenize_line_with_spans(&line);
         if !tokens.is_empty()
             && tokens.iter().all(|token| token.text.starts_with("@@"))
@@ -115,18 +126,25 @@ pub(crate) fn split_capture_draft_no_lists(raw: &str) -> CaptureDraft<'_> {
                     line_number: index + 1,
                 }
             }));
+            index += 1;
             continue;
         }
 
-        item_lines.push(ItemLine {
+        elements.push(DraftElement::Line(ItemLine {
             raw: line,
             line_number: index + 1,
-        });
+        }));
+        index += 1;
     }
 
     CaptureDraft {
         declarations,
-        items: split_items_from_item_lines(&item_lines, raw, false),
+        items: split_items_from_elements(
+            &elements,
+            raw,
+            allow_lists,
+            sase_blocks,
+        ),
     }
 }
 
@@ -143,17 +161,29 @@ pub(crate) struct RouteScopeToken<'a> {
 /// Find configured scope tokens only at the first or last token of an
 /// item's parent line. Quoted, escaped, glued, global, and suffixed forms
 /// therefore retain their existing grammar.
-pub(crate) fn route_scope_tokens_for_item<'a>(
+pub(crate) fn route_scope_tokens_for_item_with_sase<'a>(
     item: &CaptureItem<'a>,
     scopes: &std::collections::BTreeMap<char, RouteScopeKind>,
+    sase_blocks: bool,
 ) -> Vec<RouteScopeToken<'a>> {
     if scopes.is_empty() {
         return Vec::new();
     }
 
-    let Some(parent) = item.lines.first().map(|line| line.raw) else {
+    let Some(mut parent) = item.lines.first().map(|line| line.raw) else {
         return Vec::new();
     };
+    if sase_blocks
+        && let Some(tail) =
+            super::directive::scan_sase_tail_in_line(parent.text, parent.start)
+    {
+        let prefix_len = tail.delimiter_start - parent.start;
+        parent = RawLine {
+            text: &parent.text[..prefix_len],
+            start: parent.start,
+            end: tail.delimiter_start,
+        };
+    }
     // Most capture drafts have no route marker. Avoid tokenizing them and,
     // more importantly, avoid reparsing their item just to prove there is no
     // configured scope token.
@@ -243,25 +273,64 @@ pub(super) fn split_items_from_item_lines<'a>(
     source: &'a str,
     allow_lists: bool,
 ) -> Vec<CaptureItem<'a>> {
+    let elements = lines
+        .iter()
+        .copied()
+        .map(DraftElement::Line)
+        .collect::<Vec<_>>();
+    split_items_from_elements(&elements, source, allow_lists, false)
+}
+
+fn split_items_from_elements<'a>(
+    elements: &[DraftElement<'a>],
+    source: &'a str,
+    allow_lists: bool,
+    sase_blocks: bool,
+) -> Vec<CaptureItem<'a>> {
     let mut items = Vec::new();
-    let mut current: Vec<ItemLine<'_>> = Vec::new();
+    let mut current: Vec<DraftElement<'a>> = Vec::new();
 
-    for line in lines.iter().copied() {
-        if line.raw.text.trim().is_empty() {
-            push_capture_item(&mut items, &mut current, source, allow_lists);
-            continue;
-        }
-        if allow_lists
-            && !current.is_empty()
-            && detect_list_header(&line.raw).is_some()
-        {
-            push_capture_item(&mut items, &mut current, source, allow_lists);
-        }
+    for element in elements.iter().cloned() {
+        match element {
+            DraftElement::Fence(fence) => {
+                current.push(DraftElement::Fence(fence));
+            }
+            DraftElement::Line(line) => {
+                if line.raw.text.trim().is_empty() {
+                    push_capture_item_elements(
+                        &mut items,
+                        &mut current,
+                        source,
+                        allow_lists,
+                        sase_blocks,
+                    );
+                    continue;
+                }
+                if allow_lists
+                    && !current.is_empty()
+                    && detect_list_header(&line.raw).is_some()
+                {
+                    push_capture_item_elements(
+                        &mut items,
+                        &mut current,
+                        source,
+                        allow_lists,
+                        sase_blocks,
+                    );
+                }
 
-        current.push(line);
+                current.push(DraftElement::Line(line));
+            }
+        }
     }
 
-    push_capture_item(&mut items, &mut current, source, allow_lists);
+    push_capture_item_elements(
+        &mut items,
+        &mut current,
+        source,
+        allow_lists,
+        sase_blocks,
+    );
     items
 }
 
@@ -388,26 +457,48 @@ pub(crate) fn detect_list_header(line: &RawLine<'_>) -> Option<ListHeader> {
 /// other non-bullet line joins the current block (or the ownerless prefix
 /// when no bullet precedes it) so the item parser reports its existing
 /// orphan/nested/continuation diagnostic.
-fn group_list_blocks<'a>(
-    lines: &[ItemLine<'a>],
-) -> (Vec<ItemLine<'a>>, Vec<Vec<ItemLine<'a>>>) {
-    let mut ownerless = Vec::new();
-    let mut bullets: Vec<Vec<ItemLine<'a>>> = Vec::new();
-    let mut current: Option<Vec<ItemLine<'a>>> = None;
-    for line in lines.iter().skip(1).copied() {
-        match classify_authored_line(line.raw) {
-            AuthoredLineClass::EmptyOrPlaceholder => continue,
-            AuthoredLineClass::Item(authored) if authored.depth.is_first() => {
-                if let Some(block) = current.take() {
-                    bullets.push(block);
-                }
-                current = Some(vec![line]);
-            }
-            AuthoredLineClass::Item(_) | AuthoredLineClass::Invalid => {
+#[derive(Default)]
+struct ListBulletGroup<'a> {
+    lines: Vec<ItemLine<'a>>,
+    fences: Vec<super::sase_block::RawSaseFence>,
+}
+
+fn group_list_blocks_elements<'a>(
+    elements: &[DraftElement<'a>],
+) -> (ListBulletGroup<'a>, Vec<ListBulletGroup<'a>>) {
+    let mut ownerless = ListBulletGroup::default();
+    let mut bullets: Vec<ListBulletGroup<'a>> = Vec::new();
+    let mut current: Option<ListBulletGroup<'a>> = None;
+    for element in elements.iter().skip(1).cloned() {
+        match element {
+            DraftElement::Fence(fence) => {
                 if let Some(block) = current.as_mut() {
-                    block.push(line);
+                    block.fences.push(fence);
                 } else {
-                    ownerless.push(line);
+                    ownerless.fences.push(fence);
+                }
+            }
+            DraftElement::Line(line) => {
+                match classify_authored_line(line.raw) {
+                    AuthoredLineClass::EmptyOrPlaceholder => continue,
+                    AuthoredLineClass::Item(authored)
+                        if authored.depth.is_first() =>
+                    {
+                        if let Some(block) = current.take() {
+                            bullets.push(block);
+                        }
+                        current = Some(ListBulletGroup {
+                            lines: vec![line],
+                            fences: Vec::new(),
+                        });
+                    }
+                    AuthoredLineClass::Item(_) | AuthoredLineClass::Invalid => {
+                        if let Some(block) = current.as_mut() {
+                            block.lines.push(line);
+                        } else {
+                            ownerless.lines.push(line);
+                        }
+                    }
                 }
             }
         }
@@ -418,21 +509,58 @@ fn group_list_blocks<'a>(
     (ownerless, bullets)
 }
 
+fn span_bounds(
+    lines: &[ItemLine<'_>],
+    fences: &[super::sase_block::RawSaseFence],
+) -> (usize, usize, usize, usize) {
+    let start = lines
+        .first()
+        .map(|l| l.raw.start)
+        .into_iter()
+        .chain(fences.first().map(|f| f.block_range.0))
+        .min()
+        .unwrap_or(0);
+    let end = lines
+        .last()
+        .map(|l| l.raw.end)
+        .into_iter()
+        .chain(fences.last().map(|f| f.block_range.1))
+        .max()
+        .unwrap_or(start);
+    let line_start = lines
+        .first()
+        .map(|l| l.line_number)
+        .into_iter()
+        .chain(fences.first().map(|f| f.open_line_index + 1))
+        .min()
+        .unwrap_or(1);
+    let line_end = lines
+        .last()
+        .map(|l| l.line_number)
+        .into_iter()
+        .chain(fences.last().map(|f| f.end_line_index + 1))
+        .max()
+        .unwrap_or(line_start);
+    (start, end, line_start, line_end)
+}
+
 /// Push one header-led block as one [`CaptureItem`] per nonempty list
 /// bullet plus at most one ownerless prefix item. Each per-bullet item holds
 /// zero-copy slices of the original draft (the bullet's body slice plus its
 /// nested lines) with a shared [`ListContext`], so every span, range, and
 /// diagnostic offset stays exact. A header with no bullets and no stray
 /// lines becomes one header-only item carrying `count: 0`.
-fn push_list_items<'a>(
+fn push_list_items_elements<'a>(
     items: &mut Vec<CaptureItem<'a>>,
-    current: &mut Vec<ItemLine<'a>>,
+    current: &mut Vec<DraftElement<'a>>,
     source: &'a str,
     header: ListHeader,
 ) {
-    let block_lines = std::mem::take(current);
-    let first = block_lines.first().expect("header-led block");
-    let (ownerless, bullets) = group_list_blocks(&block_lines);
+    let block_elements = std::mem::take(current);
+    let Some(DraftElement::Line(first)) = block_elements.first() else {
+        return;
+    };
+    let (ownerless, bullets) = group_list_blocks_elements(&block_elements);
     let base = ListContext {
         kind: header.kind,
         route: header.route,
@@ -447,28 +575,29 @@ fn push_list_items<'a>(
         has_section_hash: header.has_section_hash,
     };
     let mut emitted_ownerless = false;
-    if !ownerless.is_empty() {
-        let last = ownerless.last().expect("nonempty ownerless");
-        let first_ownerless = ownerless.first().expect("nonempty ownerless");
+    if !ownerless.lines.is_empty() || !ownerless.fences.is_empty() {
+        let (start, end, line_start, line_end) =
+            span_bounds(&ownerless.lines, &ownerless.fences);
         items.push(CaptureItem {
             source,
             index: items.len(),
-            start: first_ownerless.raw.start,
-            end: last.raw.end,
-            line_start: first_ownerless.line_number,
-            line_end: last.line_number,
-            lines: ownerless,
+            start,
+            end,
+            line_start,
+            line_end,
+            lines: ownerless.lines,
             list: Some(ListContext {
                 ownerless: true,
                 ..base.clone()
             }),
+            sase_fences: ownerless.fences,
         });
         emitted_ownerless = true;
     }
     for (position, bullet) in bullets.into_iter().enumerate() {
-        let (start, line_start, parent, end, line_end) = {
-            let first_bullet = bullet.first().expect("nonempty bullet");
-            let last_bullet = bullet.last().expect("nonempty bullet");
+        let (start, line_start, parent, lines_end, lines_line_end) = {
+            let first_bullet = bullet.lines.first().expect("nonempty bullet");
+            let last_bullet = bullet.lines.last().expect("nonempty bullet");
             let authored = match classify_authored_line(first_bullet.raw) {
                 AuthoredLineClass::Item(authored) => authored,
                 _ => continue,
@@ -489,9 +618,16 @@ fn push_list_items<'a>(
                 last_bullet.line_number,
             )
         };
-        let mut lines = Vec::with_capacity(bullet.len());
+        let end = bullet
+            .fences
+            .last()
+            .map_or(lines_end, |f| lines_end.max(f.block_range.1));
+        let line_end = bullet.fences.last().map_or(lines_line_end, |f| {
+            lines_line_end.max(f.end_line_index + 1)
+        });
+        let mut lines = Vec::with_capacity(bullet.lines.len());
         lines.push(parent);
-        lines.extend(bullet.into_iter().skip(1));
+        lines.extend(bullet.lines.into_iter().skip(1));
         items.push(CaptureItem {
             source,
             index: items.len(),
@@ -504,6 +640,7 @@ fn push_list_items<'a>(
                 position: position + 1,
                 ..base.clone()
             }),
+            sase_fences: bullet.fences,
         });
     }
     if base.count == 0 && !emitted_ownerless {
@@ -516,6 +653,7 @@ fn push_list_items<'a>(
             line_end: first.line_number,
             lines: vec![*first],
             list: Some(base),
+            sase_fences: Vec::new(),
         });
     }
 }
@@ -757,15 +895,80 @@ pub(crate) fn split_inline_close_tokens(
 /// ranges of the later tokens on the parent line. An inline owner never
 /// nests siblings: its range ends at the entry (or its last child). Item
 /// ranges therefore nest or stay disjoint; they never partially overlap.
-pub(super) fn push_capture_item<'a>(
+fn line_has_sase_gesture(line: &RawLine<'_>) -> bool {
+    super::directive::scan_sase_tail_in_line(line.text, line.start).is_some()
+        || super::directive::scan_line_with_sase(
+            line.text, line.start, None, true,
+        )
+        .iter()
+        .any(super::directive::is_sase_occurrence)
+}
+
+fn push_capture_item_elements<'a>(
     items: &mut Vec<CaptureItem<'a>>,
-    current: &mut Vec<ItemLine<'a>>,
+    elements: &mut Vec<DraftElement<'a>>,
     source: &'a str,
     allow_lists: bool,
+    sase_blocks: bool,
 ) {
+    if elements.is_empty() {
+        return;
+    }
+    let has_fence = elements
+        .iter()
+        .any(|elem| matches!(elem, DraftElement::Fence(_)));
+    if allow_lists
+        && let Some(DraftElement::Line(first)) = elements.first()
+        && let Some(header) = detect_list_header(&first.raw)
+    {
+        push_list_items_elements(items, elements, source, header);
+        return;
+    }
+
+    let mut current = Vec::new();
+    let mut fences = Vec::new();
+    for elem in std::mem::take(elements) {
+        match elem {
+            DraftElement::Line(line) => current.push(line),
+            DraftElement::Fence(fence) => fences.push(fence),
+        }
+    }
+
+    if has_fence {
+        let (start, end, line_start, line_end) = span_bounds(&current, &fences);
+        items.push(CaptureItem {
+            source,
+            index: items.len(),
+            start,
+            end,
+            line_start,
+            line_end,
+            lines: current,
+            list: None,
+            sase_fences: fences,
+        });
+        return;
+    }
+
     let Some(first) = current.first().copied() else {
         return;
     };
+    if sase_blocks && line_has_sase_gesture(&first.raw) {
+        let last = current.last().copied().expect("nonempty item");
+        items.push(CaptureItem {
+            source,
+            index: items.len(),
+            start: first.raw.start,
+            end: last.raw.end,
+            line_start: first.line_number,
+            line_end: last.line_number,
+            lines: current,
+            list: None,
+            sase_fences: Vec::new(),
+        });
+        return;
+    }
+
     // A blank-line-free block of two or more URL-list lines splits into one
     // item per line. The test is purely lexical, so parse, preview, and
     // submit always agree; each item classifies on its own later.
@@ -774,7 +977,7 @@ pub(super) fn push_capture_item<'a>(
             is_url_list_line(&super::type_marker::masked_line(&line.raw))
         })
     {
-        for line in std::mem::take(current) {
+        for line in current {
             items.push(CaptureItem {
                 source,
                 index: items.len(),
@@ -784,6 +987,7 @@ pub(super) fn push_capture_item<'a>(
                 line_end: line.line_number,
                 lines: vec![line],
                 list: None,
+                sase_fences: Vec::new(),
             });
         }
         return;
@@ -847,6 +1051,7 @@ pub(super) fn push_capture_item<'a>(
                     line_end,
                     lines,
                     list: None,
+                    sase_fences: Vec::new(),
                 });
             } else {
                 items.push(CaptureItem {
@@ -858,10 +1063,10 @@ pub(super) fn push_capture_item<'a>(
                     line_end: first.line_number,
                     lines: vec![token_line],
                     list: None,
+                    sase_fences: Vec::new(),
                 });
             }
         }
-        current.clear();
         return;
     }
     let parent_tokens = merge_past_literal_tokens(
@@ -899,8 +1104,9 @@ pub(super) fn push_capture_item<'a>(
                 end: last.raw.end,
                 line_start: first.line_number,
                 line_end: last.line_number,
-                lines: std::mem::take(current),
+                lines: current,
                 list: None,
+                sase_fences: Vec::new(),
             });
             return;
         }
@@ -929,6 +1135,7 @@ pub(super) fn push_capture_item<'a>(
                 line_end: first.line_number,
                 lines: vec![token_line],
                 list: None,
+                sase_fences: Vec::new(),
             });
         }
         let owner = parent_tokens[split.owner_index];
@@ -972,6 +1179,7 @@ pub(super) fn push_capture_item<'a>(
                 line_end,
                 lines,
                 list: None,
+                sase_fences: Vec::new(),
             });
         }
         for (position, token) in trail.iter().copied().enumerate() {
@@ -997,13 +1205,15 @@ pub(super) fn push_capture_item<'a>(
                 line_end: first.line_number,
                 lines: vec![token_line],
                 list: None,
+                sase_fences: Vec::new(),
             });
         }
-        current.clear();
         return;
     }
     if allow_lists && let Some(header) = detect_list_header(&first.raw) {
-        push_list_items(items, current, source, header);
+        let mut restored =
+            current.into_iter().map(DraftElement::Line).collect();
+        push_list_items_elements(items, &mut restored, source, header);
         return;
     }
     let last = current.last().copied().expect("nonempty item");
@@ -1014,8 +1224,9 @@ pub(super) fn push_capture_item<'a>(
         end: last.raw.end,
         line_start: first.line_number,
         line_end: last.line_number,
-        lines: std::mem::take(current),
+        lines: current,
         list: None,
+        sase_fences: Vec::new(),
     });
 }
 
@@ -1178,7 +1389,13 @@ pub(crate) fn parse_capture_text_with_options(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<ParsedCaptureText, String> {
-    let draft = split_capture_draft(raw_text);
+    // Forced destinations keep `@tokens` literal, so no header is
+    // recognized there.
+    let allow_lists = options.recognize_lists
+        && forced_route.is_none()
+        && forced_section.is_none();
+    let draft =
+        split_capture_draft_inner(raw_text, allow_lists, options.sase_blocks);
     if draft.items.is_empty() {
         let global = resolve_global_declaration_strict(&draft.declarations)?;
         return Err(if global.is_some() {
@@ -1187,8 +1404,8 @@ pub(crate) fn parse_capture_text_with_options(
             missing_text_error()
         });
     }
-    let draft_global =
-        peek_draft_global(&draft).map_err(|error| error.message)?;
+    let draft_global = peek_draft_global_with_sase(&draft, options.sase_blocks)
+        .map_err(|error| error.message)?;
     let options = options
         .with_global(draft_global.is_some())
         .with_global_route(
@@ -1205,7 +1422,8 @@ pub(crate) fn parse_capture_text_with_options(
         if let Some(token) = task_goto_query_token(item) {
             return Err(task_goto_picker_error(token.text));
         }
-        refuse_misplaced_task_tag(item).map_err(|error| error.message)?;
+        refuse_misplaced_task_tag(item, options.sase_blocks)
+            .map_err(|error| error.message)?;
         if let Some(outcomes) = super::notebook::claim_notebook_members(
             item,
             forced_route,
@@ -1354,8 +1572,11 @@ pub(crate) fn parse_capture_draft_with_options_coded(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<ParsedCaptureDraft, TemplateCodedError> {
-    let analysis =
-        super::template::analyze_for_capture(raw_text, options.record_policy);
+    let analysis = super::template::analyze_for_capture_with_sase(
+        raw_text,
+        options.record_policy,
+        options.sase_blocks,
+    );
     if analysis.directive.is_some() {
         if let Some(block) = analysis.block.as_ref()
             && block.definition_lines(raw_text).iter().any(|line| {
@@ -1465,7 +1686,7 @@ pub(crate) fn parse_capture_draft_line_owned_with(
     options: &CaptureParseOptions<'_>,
     raw_text: &str,
 ) -> Result<Vec<ParsedCaptureItem>, String> {
-    let draft = split_capture_draft(raw_text);
+    let draft = split_capture_draft_inner(raw_text, true, options.sase_blocks);
     if draft.items.is_empty() {
         return Err(missing_text_error());
     }
@@ -1544,11 +1765,8 @@ fn parse_ordinary_draft(
     let allow_lists = options.recognize_lists
         && forced_route.is_none()
         && forced_section.is_none();
-    let draft = if allow_lists {
-        split_capture_draft(raw_text)
-    } else {
-        split_capture_draft_no_lists(raw_text)
-    };
+    let draft =
+        split_capture_draft_inner(raw_text, allow_lists, options.sase_blocks);
     if draft.items.is_empty() {
         let global = resolve_global_declaration_strict(&draft.declarations)?;
         return Err(if global.is_some() {
@@ -1565,8 +1783,12 @@ fn parse_ordinary_draft(
         && let Some(scopes) = options.route_scopes
     {
         for item in &draft.items {
-            if let Some(scope) =
-                route_scope_tokens_for_item(item, scopes).first()
+            if let Some(scope) = route_scope_tokens_for_item_with_sase(
+                item,
+                scopes,
+                options.sase_blocks,
+            )
+            .first()
             {
                 let mut error = route_scope_refusal(scope);
                 error.item = Some(item.index + 1);
@@ -1574,7 +1796,8 @@ fn parse_ordinary_draft(
             }
         }
     }
-    let draft_global = peek_draft_global(&draft)?;
+    let draft_global =
+        peek_draft_global_with_sase(&draft, options.sase_blocks)?;
     let options = options
         .with_global(draft_global.is_some())
         .with_global_route(
@@ -1812,15 +2035,16 @@ fn capture_item_error_at(
     }
 }
 
-/// The mixed-order guard's strict refusal: the first `%o:` token that
-/// stays task text only because raw reserved tags follow it. The editor
-/// reports every such token with the same message and a move rewrite.
 fn refuse_misplaced_task_tag(
     item: &CaptureItem<'_>,
+    sase_blocks: bool,
 ) -> Result<(), CaptureItemParseError> {
-    match super::directive::misplaced_task_tags_in_raw_item(item)
-        .into_iter()
-        .next()
+    match super::directive::misplaced_task_tags_in_raw_item_with_sase(
+        item,
+        sase_blocks,
+    )
+    .into_iter()
+    .next()
     {
         Some(misplaced) => Err(CaptureItemParseError::coded_at(
             super::directive::MISPLACED_TASK_TAG_CODE,
@@ -1840,50 +2064,111 @@ fn parse_capture_item_members<'a>(
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
 ) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
-    // Refuse whole-draft Go To searches before notebook, record, transfer,
-    // and merge claims inspect their contents. This reads the raw item so the
-    // claim matches the editor parse and completion exactly.
-    if let Some(token) = note_goto_query_token(item) {
-        return Err(super::markers::note_goto_picker_error(token.text).into());
+    if options.sase_blocks {
+        let sase_pre = super::sase_block::pre_scan_and_mask_item_tails(item);
+        let view =
+            super::sase_block::masked_item_view(item, &sase_pre.masked_source);
+        return parse_capture_item_members_inner(
+            item,
+            &view,
+            Some(&sase_pre),
+            forced_route,
+            forced_section,
+            options,
+        );
     }
-    if let Some(token) = task_goto_query_token(item) {
-        return Err(super::markers::task_goto_picker_error(token.text).into());
-    }
-    refuse_misplaced_task_tag(item)?;
-    if let Some(outcomes) = super::notebook::claim_notebook_members(
+    parse_capture_item_members_inner(
         item,
-        forced_route,
-        forced_section,
-        options,
-    )? {
-        return Ok(outcomes);
-    }
-    // Record creation claims before transfers: a record field value may
-    // hold `>`/`<` prose that must stay opaque.
-    if let Some(outcome) = super::record::claim_strict_record(
         item,
-        forced_route,
-        forced_section,
-        options,
-    )? {
-        return Ok(vec![outcome]);
-    }
-    if let Some(outcomes) =
-        parse_transfer_claim(item, forced_route, forced_section, options)?
-    {
-        return Ok(outcomes);
-    }
-    if let Some(outcomes) =
-        parse_merge_claim(item, forced_route, forced_section, options)?
-    {
-        return Ok(outcomes);
-    }
-    parse_capture_item_members_legacy(
-        item,
+        None,
         forced_route,
         forced_section,
         options,
     )
+}
+
+fn parse_capture_item_members_inner<'a>(
+    original_item: &CaptureItem<'a>,
+    view: &CaptureItem<'_>,
+    sase_pre: Option<&super::sase_block::SasePreScan>,
+    forced_route: Option<&str>,
+    forced_section: Option<&str>,
+    options: &CaptureParseOptions<'_>,
+) -> Result<Vec<ParsedCaptureItemOutcome<'a>>, CaptureItemParseError> {
+    // Refuse whole-draft Go To searches before notebook, record, transfer,
+    // and merge claims inspect their contents. This reads the masked view so
+    // SASE payloads never trigger Go To claims.
+    if let Some(token) = note_goto_query_token(view) {
+        return Err(super::markers::note_goto_picker_error(token.text).into());
+    }
+    if let Some(token) = task_goto_query_token(view) {
+        return Err(super::markers::task_goto_picker_error(token.text).into());
+    }
+    refuse_misplaced_task_tag(view, options.sase_blocks)?;
+    let early_outcomes: Option<Vec<ParsedCaptureItemOutcome<'_>>> =
+        if let Some(outcomes) = super::notebook::claim_notebook_members(
+            view,
+            forced_route,
+            forced_section,
+            options,
+        )? {
+            Some(outcomes)
+        } else if let Some(outcome) = super::record::claim_strict_record(
+            view,
+            forced_route,
+            forced_section,
+            options,
+        )? {
+            Some(vec![outcome])
+        } else if let Some(outcomes) =
+            parse_transfer_claim(view, forced_route, forced_section, options)?
+        {
+            Some(outcomes)
+        } else if let Some(outcomes) =
+            parse_merge_claim(view, forced_route, forced_section, options)?
+        {
+            Some(outcomes)
+        } else {
+            None
+        };
+    if let Some(mut outcomes) = early_outcomes {
+        if let Some(sase_pre) = sase_pre {
+            let directives =
+                super::directive::collect_item_with_sase(view, true);
+            let sase_scan = super::sase_block::collect_sase_item(
+                original_item,
+                sase_pre,
+                &directives,
+            );
+            for outcome in &mut outcomes {
+                super::sase_block::finalize_strict_sase_block(
+                    &mut outcome.parsed,
+                    original_item,
+                    &sase_scan,
+                    options.forced_task,
+                    options.forced_drawer,
+                )
+                .map_err(|(code, msg)| {
+                    CaptureItemParseError::coded(code, msg)
+                })?;
+            }
+        }
+        return Ok(outcomes
+            .into_iter()
+            .map(|outcome| {
+                rebind_capture_item_declarations(outcome, original_item.source)
+            })
+            .collect());
+    }
+    let outcomes = parse_capture_item_members_legacy(
+        original_item,
+        view,
+        sase_pre,
+        forced_route,
+        forced_section,
+        options,
+    )?;
+    Ok(outcomes)
 }
 
 /// Claim a transfer directive before target-run fan-out. Returns `None`
@@ -1941,6 +2226,8 @@ fn parse_transfer_claim<'a>(
                     let view = capture_item_source_view(item, &escaped);
                     let outcomes = parse_capture_item_members_legacy(
                         &view,
+                        &view,
+                        None,
                         forced_route,
                         forced_section,
                         options,
@@ -2035,6 +2322,7 @@ fn parse_transfer_claim<'a>(
                         dependency_target: None,
                         type_marker: None,
                         merge_in: None,
+                        sase_block: super::sase_block::SaseBlockIntent::NoEdit,
                     };
                     return Ok(Some(vec![parsed_capture_item_outcome(
                         item,
@@ -2090,6 +2378,8 @@ fn parse_merge_claim<'a>(
                 let view = capture_item_source_view(item, &masked_text);
                 let outcomes = parse_capture_item_members_legacy(
                     &view,
+                    &view,
+                    None,
                     forced_route,
                     forced_section,
                     options,
@@ -2205,6 +2495,8 @@ fn parse_merge_valid<'a>(
         let view = capture_item_source_view(item, &masked);
         let left_outcomes = parse_capture_item_members_legacy(
             &view,
+            &view,
+            None,
             forced_route,
             forced_section,
             options,
@@ -2324,6 +2616,7 @@ fn classify_merge_left(parsed: &ParsedCaptureText) -> MergeNeeds {
         CaptureKind::PomodoroLink { .. }
         | CaptureKind::TaskToggle { .. }
         | CaptureKind::TaskTag { .. }
+        | CaptureKind::TaskSaseBlock { .. }
         | CaptureKind::TaskComplete { .. }
         | CaptureKind::SubBullet { .. } => MergeNeeds::Existing,
         CaptureKind::Transfer { .. } => MergeNeeds::Existing,
@@ -2465,7 +2758,9 @@ fn merge_source_also_marked_message(
 }
 
 fn parse_capture_item_members_legacy<'a>(
-    item: &CaptureItem<'a>,
+    original_item: &CaptureItem<'a>,
+    item: &CaptureItem<'_>,
+    sase_pre: Option<&super::sase_block::SasePreScan>,
     forced_route: Option<&str>,
     forced_section: Option<&str>,
     options: &CaptureParseOptions<'_>,
@@ -2477,13 +2772,19 @@ fn parse_capture_item_members_legacy<'a>(
         options.priority_level_count,
     )?
     else {
-        return Ok(vec![parse_capture_item(
+        let parsed = parse_capture_item_with_sase(
+            original_item,
             item,
+            sase_pre,
             forced_route,
             forced_section,
             options,
             None,
-        )?]);
+        )?;
+        return Ok(vec![rebind_capture_item_declarations(
+            parsed,
+            original_item.source,
+        )]);
     };
     let count = run.selection.members.len();
     let mut outcomes = Vec::with_capacity(count);
@@ -2496,14 +2797,17 @@ fn parse_capture_item_members_legacy<'a>(
                 &run.terminal_spans,
             );
         let view = capture_item_source_view(item, &masked_source);
-        let parsed = parse_capture_item(
+        let parsed = parse_capture_item_with_sase(
+            original_item,
             &view,
+            sase_pre,
             forced_route,
             forced_section,
             options,
             Some(&run),
         )?;
-        let mut outcome = rebind_capture_item_declarations(parsed, item.source);
+        let mut outcome =
+            rebind_capture_item_declarations(parsed, original_item.source);
         outcome.fanout = Some(FanoutContext {
             line: run.line,
             position: member_index + 1,
@@ -2511,6 +2815,23 @@ fn parse_capture_item_members_legacy<'a>(
             marker: member.marker_text.clone(),
         });
         outcomes.push(outcome);
+    }
+    if count > 1
+        && outcomes.iter().any(|outcome| {
+            !outcome.parsed.sase_block.is_no_edit()
+                && matches!(
+                    outcome.parsed.kind,
+                    CaptureKind::TaskSaseBlock { .. }
+                        | CaptureKind::SubBullet { .. }
+                        | CaptureKind::TaskTag { .. }
+                        | CaptureKind::TaskToggle { .. }
+                )
+        })
+    {
+        return Err(CaptureItemParseError::coded(
+            super::sase_block::UNSUPPORTED_SASE_BLOCK_CODE,
+            super::sase_block::multi_target_sase_error(),
+        ));
     }
     Ok(outcomes)
 }
@@ -2540,6 +2861,7 @@ fn capture_item_source_view<'a>(
         line_end: item.line_end,
         lines,
         list: item.list.clone(),
+        sase_fences: item.sase_fences.clone(),
     }
 }
 
@@ -2696,17 +3018,38 @@ fn parse_single_template_instance(
     )>,
     TemplateCodedError,
 > {
-    let lines = split_physical_lines(&instance.text)
-        .into_iter()
-        .enumerate()
-        .map(|(index, raw)| ItemLine {
-            raw,
-            line_number: instance.template_line_start + index,
-        })
-        .collect::<Vec<_>>();
-    // Template rows are never split by headers.
-    let draft_items =
-        split_items_from_item_lines(&lines, &instance.text, false);
+    let instance_draft;
+    let draft_items = if instance_options.sase_blocks {
+        instance_draft = split_capture_draft_inner(&instance.text, false, true);
+        let mut shifted_items = instance_draft.items;
+        let offset = instance.template_line_start.saturating_sub(1);
+        for item in &mut shifted_items {
+            item.line_start += offset;
+            item.line_end += offset;
+            for line in &mut item.lines {
+                line.line_number += offset;
+            }
+            for fence in &mut item.sase_fences {
+                fence.open_line_index += offset;
+                if let Some(close) = &mut fence.close_line_index {
+                    *close += offset;
+                }
+                fence.end_line_index += offset;
+            }
+        }
+        shifted_items
+    } else {
+        let lines = split_physical_lines(&instance.text)
+            .into_iter()
+            .enumerate()
+            .map(|(index, raw)| ItemLine {
+                raw,
+                line_number: instance.template_line_start + index,
+            })
+            .collect::<Vec<_>>();
+        // Template rows are never split by headers.
+        split_items_from_item_lines(&lines, &instance.text, false)
+    };
     if instance_options.recognize_lists
         && !instance_options.explicit_destination
         && forced_route.is_none()
@@ -2714,8 +3057,12 @@ fn parse_single_template_instance(
         && let Some(scopes) = instance_options.route_scopes
     {
         for item in &draft_items {
-            if let Some(scope) =
-                route_scope_tokens_for_item(item, scopes).first()
+            if let Some(scope) = route_scope_tokens_for_item_with_sase(
+                item,
+                scopes,
+                instance_options.sase_blocks,
+            )
+            .first()
             {
                 let mut error = route_scope_refusal(scope);
                 error.item = Some(instance.row);
@@ -2876,17 +3223,19 @@ fn is_template_session_kind(kind: &CaptureKind) -> bool {
     }
 }
 
-pub(super) fn peek_editor_global_route(
+pub(super) fn peek_editor_global_route_with_sase(
     draft: &CaptureDraft<'_>,
+    sase_blocks: bool,
 ) -> Option<String> {
-    peek_draft_global(draft)
+    peek_draft_global_with_sase(draft, sase_blocks)
         .ok()
         .flatten()
         .map(|global| global.route)
 }
 
-fn peek_draft_global<'a>(
+fn peek_draft_global_with_sase<'a>(
     draft: &CaptureDraft<'a>,
+    sase_blocks: bool,
 ) -> Result<Option<ParsedGlobalDestination>, CaptureItemParseError> {
     let mut declarations = draft.declarations.clone();
     let mut seen = std::collections::HashSet::new();
@@ -2895,7 +3244,21 @@ fn peek_draft_global<'a>(
     }
     for item in &draft.items {
         for line in &item.lines {
-            for token in tokenize_line_with_spans(&line.raw) {
+            let line_view = if sase_blocks
+                && let Some(tail) = super::directive::scan_sase_tail_in_line(
+                    line.raw.text,
+                    line.raw.start,
+                ) {
+                let prefix_len = tail.delimiter_start - line.raw.start;
+                RawLine {
+                    text: &line.raw.text[..prefix_len],
+                    start: line.raw.start,
+                    end: tail.delimiter_start,
+                }
+            } else {
+                line.raw
+            };
+            for token in tokenize_line_with_spans(&line_view) {
                 if token.text.starts_with("@@")
                     && seen.insert((token.start, token.end))
                 {
