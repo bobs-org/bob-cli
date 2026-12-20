@@ -497,6 +497,16 @@ struct SourceRange {
 
 impl CaptureRewriteResult {
     fn new(input: String, cursor: Option<usize>) -> Self {
+        if cursor.is_some_and(|at| {
+            capture_language::sase_block::cursor_in_sase_block(&input, at)
+        }) {
+            let rewrite = capture_language::rewrite_draft_with(
+                &input,
+                cursor,
+                RewritePolicies::default(),
+            );
+            return Self::from_rewrite(input, rewrite, Some(None));
+        }
         // Build route policies only for the rewrites that need them:
         // notebook metadata for a section alias, a requirement-marker
         // candidate, or a drawer-marker candidate, and record metadata

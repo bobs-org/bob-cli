@@ -48,8 +48,11 @@ fn collect_marker_chapters(
                 && let Some(arr) = markers.as_array()
             {
                 for entry in arr {
+                    // Some watch pages wrap the key and value in a marker.
+                    let entry = entry.get("marker").unwrap_or(entry);
                     let key = entry
                         .get("key")
+                        .or_else(|| entry.get("markerKey"))
                         .and_then(Value::as_str)
                         .unwrap_or_default();
                     if key != marker {

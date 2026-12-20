@@ -28,9 +28,11 @@ pub(crate) fn notebook_policy_for_draft(
     vault_root: &Path,
     raw_text: &str,
 ) -> NotebookRoutePolicy {
-    let mut candidates = candidate_notebook_routes(raw_text);
+    let visible =
+        super::capture_language::sase_block::mask_sase_blocks_in_raw(raw_text);
+    let mut candidates = candidate_notebook_routes(&visible);
     let creates: Vec<DiscoveredNotebookCreate> =
-        discover_notebook_creates(raw_text);
+        discover_notebook_creates(&visible);
     for create in &creates {
         if !candidates.iter().any(|route| route == &create.route) {
             candidates.push(create.route.clone());
@@ -362,6 +364,17 @@ mod tests {
             None,
         );
         assert!(no_reads.is_empty());
+        for draft in ["Task %sase: @notes", "Task\n```sase\n@notes#Ideas\n```"]
+        {
+            assert!(notebook_policy_for_draft(root, draft)
+                .get("notes")
+                .is_none());
+        }
+        assert!(
+            notebook_policy_for_draft(root, "@notes Task %sase: literal")
+                .get("notes")
+                .is_some()
+        );
         let (_, reads) = build_notebook_policy(
             root,
             candidate_notebook_routes("@notes one\n@notes two\nlast @notes"),

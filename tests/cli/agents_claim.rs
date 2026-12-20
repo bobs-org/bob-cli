@@ -146,6 +146,92 @@ fn claimed_vault(tag: &str) -> TempDir {
 }
 
 #[test]
+fn captured_recipe_survives_a_guarded_dispatch_claim_until_explicit_clear() {
+    let temp = TempDir::new("bob-cli-capture-recipe-claim");
+    let vault = temp.path();
+    write_note(
+        vault,
+        "work.md",
+        "---\ntype: \"[[area]]\"\n---\n\n## Tasks\n",
+    );
+    let config = vault.join(".bob-config.yml");
+    fs::write(&config, PINNED).unwrap();
+    let capture = |draft: &str, preview: bool| {
+        let mut command = bob_command();
+        command.arg("capture").args(["--no-clip", "-f", "json"]);
+        if preview {
+            command.arg("--dry-run");
+        }
+        let output = command
+            .args(["--", draft])
+            .env("BOB_DIR", vault)
+            .env("BOB_CONFIG_FILE", &config)
+            .env("BOB_NOW", "2026-12-14 19:05")
+            .env("TZ", "UTC")
+            .output()
+            .expect("capture recipe");
+        assert_success(&output);
+        json(&output)
+    };
+    let requests = |args: &[&str]| {
+        let mut cmd = vec!["requests", "-f", "json"];
+        cmd.extend_from_slice(args);
+        let output = writer(vault, &cmd);
+        assert_success(&output);
+        let value = json(&output);
+        assert_eq!(value["schema_version"], 2);
+        value
+    };
+    let lookup = || requests(&["-t", "work:gkeep-images"])["request"].clone();
+    capture("@work^gkeep-images Fix images %sase: draft", false);
+    assert_eq!(requests(&[])["count"], 0);
+    assert_eq!(lookup()["sase_block"]["text"], "draft");
+    let preview = capture("@work+gkeep-images %sase:", true);
+    assert_eq!(preview["inferred_route"], "work");
+    assert_eq!(preview["existing_sase_block"]["text"], "draft");
+    assert_eq!(preview["placement"], "unchanged");
+
+    capture("@work+gkeep-images %o:agent %sase: +demo #plan", false);
+    let armed = requests(&[]);
+    assert_eq!(armed["count"], 1);
+    let original = &armed["requests"][0];
+    assert_eq!(original["sase_block"]["text"], "+demo #plan");
+    let claim = |record: &Value| {
+        let mut args = CLAIM_ARGS.to_vec();
+        args.extend(["--expect", record["digest"].as_str().unwrap()]);
+        writer(vault, &args)
+    };
+
+    capture("@work+gkeep-images %sase: +demo #plan ", false);
+    let current = lookup();
+    assert_eq!(current["sase_block"]["text"], "+demo #plan ");
+    assert_ne!(
+        current["sase_block"]["revision"],
+        original["sase_block"]["revision"]
+    );
+    let before = read(vault, "work.md");
+    let stale = claim(original);
+    assert_eq!(stale.status.code(), Some(3), "{}", format_output(&stale));
+    assert_eq!(json(&stale)["error"]["code"], "digest_mismatch");
+    assert_eq!(read(vault, "work.md"), before);
+    assert!(!vault.join(NOTE).exists());
+
+    let bound = claim(&current);
+    assert_success(&bound);
+    let recipe = "\t```sase\n\t+demo #plan \n\t```\n";
+    assert!(before.contains(recipe), "{before}");
+    let after = read(vault, "work.md");
+    assert!(after.contains(recipe), "{after}");
+    assert!(!after.contains("#agent"));
+    assert_eq!(requests(&[])["count"], 0);
+    assert_eq!(lookup()["sase_block"], current["sase_block"]);
+
+    capture("@work+gkeep-images %sase!", false);
+    assert_eq!(lookup()["sase_block"]["state"], "absent");
+    assert_eq!(read(vault, "work.md"), after.replace(recipe, ""));
+}
+
+#[test]
 fn a_claim_is_pinned_to_agents_writer_and_fails_closed() {
     let vault = vault("pin");
     for (config, host, needle) in [

@@ -78,6 +78,47 @@ fn payload_spans(value: &Value) -> Vec<&Value> {
 }
 
 #[test]
+fn mac_client_examples_match_the_payload_projection_of_capture_parse() {
+    let examples: Vec<Value> = serde_json::from_str(include_str!(
+        "../../fixtures/capture_sase/parse.json"
+    ))
+    .unwrap();
+    for example in examples {
+        let value = parse(example["input"].as_str().unwrap());
+        for key in ["schema_version", "grammar", "input", "mode", "needs"] {
+            assert_eq!(value[key], example[key], "{key}: {value}");
+        }
+        assert_eq!(
+            serde_json::json!(payload_spans(&value)),
+            example["spans"],
+            "{value}"
+        );
+    }
+}
+
+#[test]
+fn payload_templates_are_literal_during_parse_and_expansion() {
+    for raw in [
+        "@work Draft %sase: {0} %t\n\nSecond task",
+        "@work Draft\n```sase\n%t {0} [[fake]]\n```\n\nSecond task",
+    ] {
+        let value = parse(raw);
+        assert!(value["template"].is_null(), "{value}");
+        assert!(
+            value["diagnostics"].as_array().unwrap().is_empty(),
+            "{value}"
+        );
+        assert_eq!(payload_spans(&value).len(), 1, "{value}");
+        let expanded = bob_command()
+            .args(["capture", "--expand", "--", raw])
+            .output()
+            .expect("expand recipe");
+        assert_success(&expanded);
+        assert_eq!(stdout(&expanded), raw);
+    }
+}
+
+#[test]
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);

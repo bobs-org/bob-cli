@@ -391,6 +391,22 @@ class MeasuredResult:
         self.returncode = returncode
 
 
+def failure_summary(returncode: int, stdout: str, stderr: str) -> str:
+    detail = stderr.strip()
+    if not detail:
+        # Bob reports JSON errors on stdout. Never dump the whole vault response.
+        try:
+            payload = json.loads(stdout)
+        except ValueError:
+            payload = None
+        error = payload.get("error") if isinstance(payload, dict) else None
+        if isinstance(error, dict):
+            error = error.get("message")
+        if isinstance(error, str):
+            detail = error.strip()
+    return "\n".join(detail.splitlines()[:8]) or f"exit code {returncode}"
+
+
 def invoke(
     binary: str,
     argv: Sequence[str],
@@ -434,8 +450,7 @@ def invoke(
             raise BenchError(f"{label} failed: {error}") from error
         finish(git_status(vault))
         if result.returncode != 0:
-            detail = result.stderr.strip().splitlines()
-            summary = "\n".join(detail[:8]) or f"exit code {result.returncode}"
+            summary = failure_summary(result.returncode, result.stdout, result.stderr)
             raise BenchError(f"{label} failed:\n{summary}")
         elapsed_ms = (time.perf_counter_ns() - start) / 1_000_000
         return MeasuredResult(result.stdout, result.stderr, result.returncode), Sample(
@@ -479,8 +494,7 @@ def invoke(
         if error:
             raise BenchError(f"{label} failed: {error}")
         if returncode != 0:
-            detail = stderr.strip().splitlines()
-            summary = "\n".join(detail[:8]) or f"exit code {returncode}"
+            summary = failure_summary(returncode, stdout, stderr)
             raise BenchError(f"{label} failed:\n{summary}")
         sample = Sample(
             elapsed_ms=float(payload.get("elapsed_ms") or 0.0),
@@ -619,7 +633,7 @@ def discover_drafts(
     block_id = ""
     type_name = ""
     pomodoro_name = ""
-    link = link_draft or ""
+    link = ""
     goto = ""
     field_key = ""
     record_comma = ""
@@ -750,7 +764,7 @@ def discover_drafts(
         video=video,
         article=article,
         start=start,
-        link=link,
+        link=link_draft or link,
         rewrite=REWRITE_DRAFT,
         related=RELATED_DRAFT,
         star=STAR_DRAFT,
@@ -819,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
             "Vault-specific ids are taken from capture-complete before timing. "
-            "--link-draft supplies a controlled draft for the dry-run-link lane. "
+            "--link-draft supplies a controlled draft for parse-link and dry-run-link. "
             "complete-slash uses `/` or `\\` depending on which still opens "
             "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
             "not completable. complete-record-ref times `+` on a record note "
@@ -873,7 +887,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--link-draft",
         metavar="DRAFT",
         help=(
-            "use this controlled draft for dry-run-link instead of discovering a "
+            "use this controlled draft for parse-link and dry-run-link instead of discovering a "
             "vault-specific task id"
         ),
     )

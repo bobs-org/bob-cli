@@ -296,7 +296,7 @@ pub(crate) fn expand_rows_for_editor(
 /// directive is represented by an analysis with no `directive`; a `%t` in
 /// any later item still produces a misplaced-directive issue.
 pub(crate) fn analyze(raw: &str) -> TemplateAnalysis {
-    analyze_with_record_policy_and_sase(raw, None, false)
+    analyze_with_record_policy_and_sase(raw, None, true)
 }
 
 /// Analyze capture templates while treating configured record field values
@@ -306,7 +306,7 @@ pub(crate) fn analyze_for_capture(
     raw: &str,
     record_policy: Option<&super::record::RecordRoutePolicy>,
 ) -> TemplateAnalysis {
-    analyze_for_capture_with_sase(raw, record_policy, false)
+    analyze_for_capture_with_sase(raw, record_policy, true)
 }
 
 pub(crate) fn analyze_for_capture_with_sase(
@@ -333,7 +333,7 @@ fn analyze_with_record_policy_and_sase(
     let sase_masked;
     let source = if sase_blocks {
         sase_masked = super::sase_block::mask_sase_blocks_in_raw(after_record);
-        sase_masked.as_str()
+        sase_masked.as_ref()
     } else {
         after_record
     };

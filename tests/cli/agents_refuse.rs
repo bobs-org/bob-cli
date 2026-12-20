@@ -114,6 +114,51 @@ fn refuse_is_pinned_to_agents_writer_and_fails_closed() {
 }
 
 #[test]
+fn refusal_stays_outside_an_unclosed_recipe_and_keeps_the_sibling_visible() {
+    let temp = work_vault("invalid-recipe");
+    let vault = temp.path();
+    let payload =
+        "\t```sase\n\t- ⚠️ AGENT: literal\n\t- [ ] #task Decoy #agent ^trap\n";
+    let sibling = "- [ ] #task Next #agent ^next\n";
+    let source = format!("- [ ] #task Broken #agent ^bad\n{payload}{sibling}");
+    fs::write(vault.join("work.md"), source).unwrap();
+    let output = agents_on(
+        vault,
+        "athena",
+        PINNED,
+        &[
+            "refuse",
+            "-t",
+            "work:bad",
+            "-o",
+            "dispatch",
+            "-r",
+            "Open recipe",
+            "-F",
+            "Close the fence",
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&output);
+    let text = work(vault);
+    assert!(text.contains("⚠️ AGENT: Open recipe · Close the fence"));
+    assert!(text.ends_with(&format!("{payload}{sibling}")), "{text}");
+    let scan = agents_on(vault, "athena", PINNED, &["requests", "-f", "json"]);
+    assert_success(&scan);
+    let value = json(&scan);
+    assert_eq!(value["count"], 2);
+    let rows = &value["requests"];
+    assert_eq!(rows[0]["locator"], "work.md#^bad");
+    assert_eq!(rows[0]["sase_block"]["state"], "invalid");
+    assert_eq!(
+        rows[0]["sase_block"]["diagnostics"][0]["code"],
+        "unclosed_sase_block"
+    );
+    assert_eq!(rows[1]["locator"], "work.md#^next");
+}
+
+#[test]
 fn refuse_adds_replaces_clears_and_replays_byte_identically() {
     let vault = work_vault("cycle");
     let base = record(vault.path());

@@ -1,0 +1,91 @@
+[
+  {
+    "schema_version": 1,
+    "grammar": 52,
+    "input": "@work Draft %sase: 🧪 #plan",
+    "mode": "task",
+    "needs": [],
+    "spans": [
+      {
+        "start": 19,
+        "end": 29,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 0,
+          "structural_prefix": "",
+          "line_ending": ""
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "grammar": 52,
+    "input": "@work 🚀 Fix\r\n\t```sase\r\n\t+demo #plan\r\n\t\r\n\tCheck {{ bead_id }}\r\n\t```\r\n",
+    "mode": "task",
+    "needs": [],
+    "spans": [
+      {
+        "start": 27,
+        "end": 38,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 26,
+          "structural_prefix": "\t",
+          "line_ending": "\r\n"
+        }
+      },
+      {
+        "start": 41,
+        "end": 41,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 40,
+          "structural_prefix": "\t",
+          "line_ending": "\r\n"
+        }
+      },
+      {
+        "start": 44,
+        "end": 63,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 43,
+          "structural_prefix": "\t",
+          "line_ending": "\r\n"
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "grammar": 52,
+    "input": "@work Fix\n```sase\n#plan\n+demo",
+    "mode": "incomplete",
+    "needs": [
+      "sase_block_close"
+    ],
+    "spans": [
+      {
+        "start": 18,
+        "end": 23,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 18,
+          "structural_prefix": "",
+          "line_ending": "\n"
+        }
+      },
+      {
+        "start": 24,
+        "end": 29,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 24,
+          "structural_prefix": "",
+          "line_ending": ""
+        }
+      }
+    ]
+  }
+]

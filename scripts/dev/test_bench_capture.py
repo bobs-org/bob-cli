@@ -265,6 +265,51 @@ class BenchCaptureTests(unittest.TestCase):
             ],
         )
 
+    def test_link_override_survives_routed_lane_discovery(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            vault = self.make_vault(root)
+            binary = root / "bob"
+            self.make_fake_binary(binary)
+            link = "@work+preview"
+            result, stdout, stderr = self.run_main(
+                {
+                    "BOB_DIR": str(vault),
+                    "CACHE_LOG": str(root / "calls"),
+                    "XDG_CACHE_HOME": str(root / "cache"),
+                },
+                [
+                    "-j",
+                    "-b",
+                    str(binary),
+                    "-r",
+                    "1",
+                    "-w",
+                    "0",
+                    "--link-draft",
+                    link,
+                    "-o",
+                    "parse-link,dry-run-routed,dry-run-link",
+                ],
+            )
+            self.assertEqual(result, 0, stderr)
+            lanes = json.loads(stdout)["lanes"]
+            for lane in ("parse-link", "dry-run-link"):
+                self.assertEqual(lanes[lane][str(binary)]["argv"][-1], link)
+            self.assertEqual(
+                lanes["dry-run-routed"][str(binary)]["argv"][-1], "@sase new task"
+            )
+
+    def test_failure_summary_reads_only_the_json_error(self):
+        summary = bench_capture.failure_summary
+        self.assertEqual(
+            summary(1, '{"error":"missing link","items":["private"]}', ""),
+            "missing link",
+        )
+        self.assertEqual(summary(2, '{"error":{"message":"invalid"}}', ""), "invalid")
+        self.assertEqual(summary(1, "private", ""), "exit code 1")
+        self.assertEqual(summary(1, "private", "stderr"), "stderr")
+
     def test_help_is_available_without_a_vault(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), "--help"],
@@ -494,6 +539,7 @@ class BenchCaptureTests(unittest.TestCase):
                 {
                     "BOB_DIR": str(vault),
                     "CACHE_LOG": str(cache_log),
+                    "XDG_CACHE_HOME": str(root / "cache"),
                 },
                 [
                     "--only",

@@ -432,6 +432,8 @@ pub(crate) fn drawer_vault_key(vault: &Path) -> String {
 /// nested list can contain both a candidate header and its child notes, so
 /// this lexical check lets ordinary parse keystrokes skip the catalog walk.
 pub(crate) fn drawer_catalog_needed_for_draft(draft: &str) -> bool {
+    let draft =
+        super::capture_language::sase_block::mask_sase_blocks_in_raw(draft);
     let mut bullet_indents = Vec::new();
     for line in draft.lines() {
         let indent = leading_spaces_or_tabs_len(line);
@@ -2902,6 +2904,9 @@ mod tests {
     #[test]
     fn plain_draft_does_not_need_the_drawer_catalog() {
         assert!(!drawer_catalog_needed_for_draft("Buy milk"));
+        assert!(!drawer_catalog_needed_for_draft(
+            "Buy milk\n```sase\n- Example\n  - Nested\n```"
+        ));
         assert!(drawer_catalog_needed_for_draft(
             "- [ ] #task Parent\n  - Future\n    - note"
         ));

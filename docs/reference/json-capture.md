@@ -219,7 +219,9 @@ half-open UTF-8 byte offsets into the original input and exclude the marker,
 structural indentation, and fence delimiters. `sase_payload_source` gives the
 line's `line_start`, exact `structural_prefix`, and `line_ending`; clients can
 rebuild a multiline payload without parsing the fence again. Blank body lines
-are represented by zero-width spans.
+are represented by zero-width spans. The example below shows only the payload
+spans. The [client fixtures](https://github.com/bobs-org/bob-cli/blob/master/tests/fixtures/capture_sase/parse.json)
+also cover an indented CRLF fence and an unfinished draft.
 
 ```bash
 bob capture-parse -f json -- '@work Draft %sase: 🧪 #plan'

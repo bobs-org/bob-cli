@@ -1702,7 +1702,7 @@ impl CaptureParseResult {
         let sub_bullet_move_choices = sub_bullet_move_choices(&sub_bullets);
         let mut diagnostics = Vec::new();
         if let Some(warning) =
-            missing_template_directive_hint(&input, &parse.items)
+            missing_template_directive_hint(&masked_sase, &parse.items)
         {
             diagnostics.push(warning);
         }
@@ -2129,7 +2129,9 @@ impl CaptureParseResult {
 
         // Wikilinks are intentionally scanned on the masked copy: row text
         // is data and must never be interpreted as editor syntax.
-        let wikilinks = capture_links::wikilink_spans(&masked);
+        let visible =
+            capture_language::sase_block::mask_sase_blocks_in_raw(&masked);
+        let wikilinks = capture_links::wikilink_spans(&visible);
         let mut spans = template_spans(
             &parsed.spans,
             &wikilinks,
@@ -2150,7 +2152,7 @@ impl CaptureParseResult {
         stamp_record_ref_spans(&mut spans, &mapped_record_entries);
         fill_span_gaps(
             &mut spans,
-            capture_task_wikilinks::wikilink_task_spans(&masked),
+            capture_task_wikilinks::wikilink_task_spans(&visible),
         );
         let close_policy = load_close_policy();
         stamp_cancel_spans(&mut spans, &masked, &close_policy);
@@ -2671,36 +2673,37 @@ fn stamp_req_marker_depths(
 }
 
 fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
-    spans
-        .into_iter()
-        .map(|span| CaptureParseSpan {
-            start: span.start,
-            end: span.end,
-            kind: span.kind,
-            notebook: span.kind.is_notebook(),
-            field: None,
-            themes: Vec::new(),
-            cancels_source: false,
-            completes_source: false,
-            moves_dependents: false,
-            merges_source: false,
-            offers_source: false,
-            project_note: span.project_note,
-            title: span.title.clone(),
-            key: span.key.clone(),
-            section_action: span.section_action,
-            directive: None,
-            count: None,
-            gmail: None,
-            depth: None,
-            anchor: None,
-            state: None,
-            path: None,
-            hue: None,
-            tag: None,
-            sase_payload_source: None,
-        })
-        .collect()
+    spans.into_iter().map(wire_span).collect()
+}
+
+fn wire_span(span: Span) -> CaptureParseSpan {
+    CaptureParseSpan {
+        start: span.start,
+        end: span.end,
+        kind: span.kind,
+        notebook: span.kind.is_notebook(),
+        field: None,
+        themes: Vec::new(),
+        cancels_source: false,
+        completes_source: false,
+        moves_dependents: false,
+        merges_source: false,
+        offers_source: false,
+        project_note: span.project_note,
+        title: span.title.clone(),
+        key: span.key.clone(),
+        section_action: span.section_action,
+        directive: None,
+        count: None,
+        gmail: None,
+        depth: None,
+        anchor: None,
+        state: None,
+        path: None,
+        hue: None,
+        tag: None,
+        sase_payload_source: None,
+    }
 }
 
 fn stamp_sase_payload_sources(spans: &mut [CaptureParseSpan], input: &str) {
@@ -2861,6 +2864,11 @@ fn template_spans(
     let merged = merge_spans(capture_spans.to_vec(), wikilink_spans.to_vec());
     let mut result = Vec::new();
     for span in merged {
+        if span.kind == SpanKind::SaseBlockPayload {
+            // Even an empty body line is an addressable client span.
+            result.push(wire_span(span));
+            continue;
+        }
         if span.start >= span.end {
             continue;
         }

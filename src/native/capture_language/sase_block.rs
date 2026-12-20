@@ -7,6 +7,8 @@
 //! and `template.rs` so strict execution and live editor parsing always share
 //! the same bounded spans, collisions, and eligibility rules.
 
+use std::borrow::Cow;
+
 use super::directive::{
     scan_sase_tail_in_line, DirectiveKind, DirectiveOccurrence,
 };
@@ -337,9 +339,9 @@ pub(crate) fn cursor_in_sase_block(raw: &str, cursor: usize) -> bool {
 /// string while preserving every byte offset and line terminator. Used by
 /// template analysis and global `@@` collection so SASE payload bytes never
 /// reach them.
-pub(crate) fn mask_sase_blocks_in_raw(raw: &str) -> String {
+pub(crate) fn mask_sase_blocks_in_raw(raw: &str) -> Cow<'_, str> {
     if !may_contain_sase(raw) {
-        return raw.to_string();
+        return Cow::Borrowed(raw);
     }
     let lines = super::draft::split_physical_lines(raw);
     let fences = scan_child_fences(raw, &lines);
@@ -360,7 +362,9 @@ pub(crate) fn mask_sase_blocks_in_raw(raw: &str) -> String {
             bytes[tail.delimiter_start..tail.line_end].fill(b' ');
         }
     }
-    String::from_utf8(bytes).expect("SASE block masking preserves UTF-8")
+    Cow::Owned(
+        String::from_utf8(bytes).expect("SASE block masking preserves UTF-8"),
+    )
 }
 
 /// One inline `%sase:` tail hit discovered before early Bob marker parsers run.

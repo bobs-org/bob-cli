@@ -339,9 +339,11 @@ fn record_policy_for_draft_with_presentation(
     raw_text: &str,
     include_presentation: bool,
 ) -> RecordRoutePolicy {
-    let folder_candidates = candidate_dirs(raw_text);
+    let visible =
+        super::capture_language::sase_block::mask_sase_blocks_in_raw(raw_text);
+    let folder_candidates = candidate_dirs(&visible);
     let mut candidates = folder_candidates.clone();
-    for candidate in candidate_collection_routes(raw_text) {
+    for candidate in candidate_collection_routes(&visible) {
         if !candidates.contains(&candidate) {
             candidates.push(candidate);
         }
@@ -1849,6 +1851,23 @@ mod tests {
         assert!(!rewrite_policy.has_route_decisions());
         assert_eq!(registry::frontmatter_head_read_count(), 0);
         assert_eq!(context::presentation_head_read_count(), 0);
+    }
+
+    #[test]
+    fn recipe_routes_never_open_record_heads() {
+        let temp = tempfile::tempdir().expect("temporary vault");
+        let root = temp.path();
+        album_vault(root);
+        registry::reset_frontmatter_head_read_count();
+        for draft in [
+            "Buy milk %sase: @eat/nagi @eat",
+            "Buy milk\n```sase\n@eat/\n@eat\n```",
+        ] {
+            assert!(!record_policy_for_draft(root, draft).has_route_decisions());
+            assert!(!record_policy_for_rewrite_draft(root, draft)
+                .has_route_decisions());
+        }
+        assert_eq!(registry::frontmatter_head_read_count(), 0);
     }
 
     #[test]
