@@ -24,7 +24,6 @@ pub(crate) enum InputForm {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct YouTubeVideo {
     pub(crate) id: String,
-    #[allow(dead_code)]
     pub(crate) input_form: InputForm,
     pub(crate) shared_at_seconds: Option<u32>,
     pub(crate) warning: Option<String>,
@@ -353,12 +352,10 @@ fn parse_shared_offset(url: &Url) -> (Option<u32>, Option<String>) {
         .filter(|(name, _)| name == "t" || name == "start")
         .map(|(_, value)| value.into_owned())
         .collect();
-    if let Some(fragment) = url.fragment() {
-        if let Some(value) = fragment.strip_prefix("t=") {
-            raw_offsets.push(value.to_string());
-        } else if fragment.starts_with("t=") {
-            raw_offsets.push(fragment[2..].to_string());
-        }
+    if let Some(fragment) = url.fragment()
+        && let Some(value) = fragment.strip_prefix("t=")
+    {
+        raw_offsets.push(value.to_string());
     }
     if raw_offsets.is_empty() {
         return (None, None);
@@ -435,16 +432,21 @@ fn parse_timestamp(raw: &str) -> Option<u32> {
 /// spam while preserving hashtags that are part of the title itself.
 pub(crate) fn clean_video_title(raw: &str) -> String {
     let collapsed = raw.split_whitespace().collect::<Vec<_>>().join(" ");
-    let mut words: Vec<&str> = collapsed
+    let mut words: Vec<String> = collapsed
         .split(' ')
         .filter(|word| !word.is_empty())
+        .map(str::to_string)
         .collect();
-    let mut removed = Vec::new();
+    let mut removed: Vec<String> = Vec::new();
     while words.last().is_some_and(|word| is_hashtag(word)) {
         removed.push(words.pop().unwrap_or_default());
     }
+    strip_glued_trailing_hashtags(&mut words, &mut removed);
     if !words.is_empty() {
-        return words.join(" ");
+        let joined = words.join(" ");
+        if !joined.trim().is_empty() {
+            return joined;
+        }
     }
     removed.reverse();
     let title = removed
@@ -455,7 +457,7 @@ pub(crate) fn clean_video_title(raw: &str) -> String {
                 "shorts" | "shortvideo" | "ytshorts"
             )
         })
-        .map(|word| word.trim_start_matches('#'))
+        .map(|word| word.trim_start_matches('#').to_string())
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ");
@@ -473,6 +475,60 @@ fn is_hashtag(word: &str) -> bool {
                 .chars()
                 .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
     })
+}
+
+fn is_hashtag_body(body: &str) -> bool {
+    !body.is_empty()
+        && body
+            .chars()
+            .all(|ch| ch.is_alphanumeric() || ch == '_' || ch == '-')
+}
+
+fn strip_one_glued_suffix(word: &str) -> Option<String> {
+    let hash = word.rfind('#')?;
+    let (prefix, suffix) = word.split_at(hash);
+    let suffix = &suffix[1..];
+    if suffix.is_empty() {
+        return None;
+    }
+    if !is_hashtag_body(suffix) {
+        return None;
+    }
+    if prefix.is_empty() {
+        return Some(String::new());
+    }
+    let trimmed = prefix.trim_end_matches(['_', '-', ' ']).to_string();
+    Some(trimmed)
+}
+
+fn strip_glued_trailing_hashtags(
+    words: &mut Vec<String>,
+    removed: &mut Vec<String>,
+) {
+    loop {
+        while words.last().is_some_and(|word| is_hashtag(word)) {
+            removed.push(words.pop().unwrap_or_default());
+        }
+        let Some(last) = words.last().cloned() else {
+            break;
+        };
+        let Some(stripped) = strip_one_glued_suffix(&last) else {
+            break;
+        };
+        if stripped == last {
+            break;
+        }
+        if stripped.trim().is_empty() {
+            words.pop();
+            for part in last.split('#').skip(1) {
+                if !part.trim().is_empty() {
+                    removed.push(format!("#{}", part.trim()));
+                }
+            }
+            continue;
+        }
+        *words.last_mut().unwrap_or(&mut String::new()) = stripped;
+    }
 }
 
 /// Remove YouTube's common title suffix before comparing Keep titles.
@@ -755,6 +811,36 @@ pub(crate) mod test_support {
                 .expect("write fake body");
         }
 
+        /// Serve a redirect trailer for one URL: the fake curl emits
+        /// `redirect` as its third trailer line.
+        pub(crate) fn serve_redirect(&self, url: &str, redirect: &str) {
+            let surface = url_surface(url);
+            fs::write(
+                self.root.path().join(format!("{surface}.redirect")),
+                redirect,
+            )
+            .expect("write fake redirect");
+        }
+
+        /// Serve any URL as a `302` redirect to `location`.
+        pub(crate) fn serve_url_redirect(&self, url: &str, location: &str) {
+            self.serve_url(url, 302, b"");
+            self.serve_redirect(url, location);
+        }
+
+        /// Serve the `/shorts/<ID>` probe as a `303` redirect.
+        pub(crate) fn serve_shorts_redirect(
+            &self,
+            video_id: &str,
+            location: &str,
+        ) {
+            self.serve_url(&super::metadata::shorts_url(video_id), 303, b"");
+            self.serve_redirect(
+                &super::metadata::shorts_url(video_id),
+                location,
+            );
+        }
+
         pub(crate) fn scratch(&self, name: &str) -> PathBuf {
             let dir = self.root.path().join("scratch").join(name);
             fs::create_dir_all(&dir).expect("create scratch");
@@ -800,10 +886,12 @@ if [ -f "$ROOT/$surface.exit" ]; then
 fi
 status=404
 type="text/html"
+redirect=""
 if [ -f "$ROOT/$surface.status" ]; then status="$(cat "$ROOT/$surface.status")"; fi
 if [ -f "$ROOT/$surface.type" ]; then type="$(cat "$ROOT/$surface.type")"; fi
+if [ -f "$ROOT/$surface.redirect" ]; then redirect="$(cat "$ROOT/$surface.redirect")"; fi
 if [ -f "$ROOT/$surface.body" ]; then cp "$ROOT/$surface.body" "$dest"; else : > "$dest"; fi
-printf '%s\n%s\n\n' "$status" "$type"
+printf '%s\n%s\n%s\n' "$status" "$type" "$redirect"
 "#;
         crate::native::test_stub::write_executable_stub(&path, script);
         path
@@ -921,6 +1009,18 @@ mod tests {
         assert_eq!(
             clean_video_title("#shorts #ytshorts #goku #saitama"),
             "goku saitama"
+        );
+        assert_eq!(
+            clean_video_title(
+                "Goku vs one punch#shorts #shortvideo  #goku  #saitama"
+            ),
+            "Goku vs one punch"
+        );
+        assert_eq!(clean_video_title("Clip#shorts#fyp"), "Clip");
+        assert_eq!(clean_video_title("C# tutorial #shorts"), "C# tutorial");
+        assert_eq!(
+            video_stem("Goku vs one punch#shorts #goku"),
+            "goku_vs_one_punch"
         );
         assert_eq!(clean_video_title("#shorts #ytshorts"), "YouTube video");
         assert_eq!(

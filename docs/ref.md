@@ -1401,7 +1401,7 @@ reading_state and its source, `blocked`, `blocked_by`, parent,
 `earlier:` lineage entries (`target`, `label`, `kind`: `reading` or
 `replaced`) and the `reading` number (`null` for rows outside a family,
 `1` for a root), identity
-keys, author/published/captured, added date/source/instant and finished dates/sources,
+keys, author/published/`video_format`/captured, added date/source/instant and finished dates/sources,
 source_pdf, audio, `agent`, `agent_url`, annotation and comment counts, snapshot,
 research_ref, superseded_by, and diagnostics. `show` rows add `later`
 (the family paths newer than the shown row). `parent_chain` is always
@@ -1420,8 +1420,8 @@ the walk reaches no area or project. `task` is always present
 `block_id: "ref"`, `link: [[ref/…#^ref]]`, `archived: false`, and the
 same `priority`/`scheduled` fields from the tracker line. One
 `(path, block_id)` join works for both eras. `blocked`, `blocked_by`,
-`task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`, and
-`parent_chain` are additive under `schema_version` 1.
+`task`, `marker_id`, `added_at`, `reading`, `earlier`, `later`,
+`parent_chain`, and `video_format` are additive under `schema_version` 1.
 
 `agent` and `agent_url` are optional producer attribution from reference
 frontmatter. They are `null` when unavailable. Bob validates the name and

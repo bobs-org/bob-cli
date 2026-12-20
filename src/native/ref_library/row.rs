@@ -54,6 +54,7 @@ pub(crate) struct RefRow {
     pub agent_url: Option<String>,
     pub author: Option<String>,
     pub published: Option<String>,
+    pub video_format: Option<String>,
     pub captured: Option<String>,
     pub added: Option<String>,
     pub added_source: Option<String>,

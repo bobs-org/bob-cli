@@ -1067,6 +1067,7 @@ mod tests {
             agent_url: None,
             author: None,
             published: None,
+            video_format: None,
             captured: None,
             added: Some("2026-10-01".to_string()),
             added_source: Some("created".to_string()),

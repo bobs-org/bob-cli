@@ -805,6 +805,7 @@ pub(super) fn build_row(
         agent_url: producer.as_ref().and_then(|producer| producer.url.clone()),
         author: front_string(front, "author"),
         published: front_string(front, "published"),
+        video_format: front_string(front, "video_format"),
         captured: front_string(front, "captured"),
         added,
         added_source,

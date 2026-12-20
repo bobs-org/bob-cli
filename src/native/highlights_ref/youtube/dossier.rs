@@ -85,6 +85,7 @@ impl DossierError {
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn prepare(
     video_id: &str,
+    input_form: super::InputForm,
     shared_at_seconds: Option<u32>,
     enrich_auto: bool,
     api_key: Option<&str>,
@@ -94,6 +95,7 @@ pub(crate) fn prepare(
 ) -> Result<Dossier, DossierError> {
     prepare_with_overrides_and_oembed(
         video_id,
+        input_form,
         shared_at_seconds,
         enrich_auto,
         api_key,
@@ -111,6 +113,7 @@ pub(crate) fn prepare(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_with_overrides_and_oembed(
     video_id: &str,
+    input_form: super::InputForm,
     shared_at_seconds: Option<u32>,
     enrich_auto: bool,
     api_key: Option<&str>,
@@ -126,6 +129,7 @@ pub(crate) fn prepare_with_overrides_and_oembed(
     })?;
     let (mut metadata, mut warnings) = fetch_youtube_with_oembed(
         video_id,
+        input_form,
         enrich_auto,
         api_key,
         shared_at_seconds,
@@ -500,7 +504,7 @@ impl Dossier {
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::FakeYoutube;
+    use super::super::{test_support::FakeYoutube, InputForm};
     use super::*;
 
     const ID: &str = "CikQoscoTsQ";
@@ -516,6 +520,7 @@ mod tests {
         fake.serve_shorts(ID, 303, "");
         let dossier = prepare(
             ID,
+            InputForm::Watch,
             Some(83),
             true,
             None,
@@ -546,6 +551,7 @@ mod tests {
         // No poster fixtures: every thumbnail 404s.
         let dossier = prepare(
             ID,
+            InputForm::Watch,
             None,
             true,
             None,

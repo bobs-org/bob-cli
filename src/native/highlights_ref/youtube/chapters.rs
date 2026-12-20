@@ -27,64 +27,148 @@ fn chapters_at_path(
     value: &Value,
     marker: &str,
 ) -> Option<Vec<YoutubeChapter>> {
-    let text = value.to_string();
-    let pos = text.find(marker)?;
-    // The chapter renderer list follows the marker; scan the next
-    // 64 KiB for `{"startTimeText":{"simpleText":"1:23"},"title":...}`.
-    let window = &text[pos..(pos + 64 * 1024).min(text.len())];
-    let chapters = parse_macro_markers(window);
-    (!chapters.is_empty()).then_some(chapters)
+    let mut out = Vec::new();
+    collect_marker_chapters(value, marker, &mut out);
+    (!out.is_empty()).then_some(out)
 }
 
-fn parse_macro_markers(window: &str) -> Vec<YoutubeChapter> {
-    static TIME_RE: OnceLock<Regex> = OnceLock::new();
-    let time_re = TIME_RE.get_or_init(|| {
-        Regex::new(r#""simpleText":"([0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)""#)
-            .expect("valid time regex")
-    });
-    // Titles ride alongside as `"title":{"runs":[{"text":"..."}]}` or
-    // `"title":{"simpleText":"..."}`; take them in document order and
-    // zip with the times in order.
-    static TITLE_RE: OnceLock<Regex> = OnceLock::new();
-    let title_re = TITLE_RE.get_or_init(|| {
-        Regex::new(r#""title":\{"(?:simpleText":"([^"]+)"|runs":\[\{"text":"([^"]+)")"#)
-            .expect("valid title regex")
-    });
-    let times: Vec<u32> = time_re
-        .captures_iter(window)
-        .filter_map(|capture| parse_timestamp(&capture[1]))
-        .collect();
-    let titles: Vec<String> = title_re
-        .captures_iter(window)
-        .map(|capture| {
-            capture
-                .get(1)
-                .or_else(|| capture.get(2))
-                .map(|text| text.as_str().to_string())
-                .unwrap_or_default()
-        })
-        .collect();
-    let mut chapters = Vec::new();
-    for (index, start_secs) in times.into_iter().enumerate() {
-        let Some(title) = titles
-            .get(index)
-            .cloned()
-            .filter(|title| !title.trim().is_empty())
-        else {
-            continue;
-        };
-        if chapters
-            .last()
-            .is_some_and(|last: &YoutubeChapter| last.start_secs >= start_secs)
-        {
-            continue;
+fn collect_marker_chapters(
+    value: &Value,
+    marker: &str,
+    out: &mut Vec<YoutubeChapter>,
+) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                collect_marker_chapters(item, marker, out);
+            }
         }
-        chapters.push(YoutubeChapter {
-            start_secs,
-            title: title.trim().to_string(),
-        });
+        Value::Object(map) => {
+            if let Some(markers) = map.get("markersMap")
+                && let Some(arr) = markers.as_array()
+            {
+                for entry in arr {
+                    let key = entry
+                        .get("key")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if key != marker {
+                        continue;
+                    }
+                    if let Some(chapters) = entry
+                        .get("value")
+                        .and_then(|v| v.get("chapters"))
+                        .and_then(Value::as_array)
+                    {
+                        for chapter_entry in chapters {
+                            if let Some(chapter) =
+                                parse_chapter_entry(chapter_entry)
+                            {
+                                if out.last().is_some_and(
+                                    |last: &YoutubeChapter| {
+                                        last.start_secs >= chapter.start_secs
+                                    },
+                                ) {
+                                    continue;
+                                }
+                                out.push(chapter);
+                            }
+                        }
+                        if !out.is_empty() {
+                            return;
+                        }
+                    }
+                }
+            }
+            for child in map.values() {
+                if !out.is_empty() {
+                    // Keep gathering only until the first matching markersMap
+                    // yields chapters; other subtrees are still searched when
+                    // empty so far.
+                }
+                collect_marker_chapters(child, marker, out);
+                if !out.is_empty() {
+                    return;
+                }
+            }
+        }
+        _ => {}
     }
-    chapters
+}
+
+fn parse_chapter_entry(entry: &Value) -> Option<YoutubeChapter> {
+    let renderer = entry
+        .get("chapterRenderer")
+        .or_else(|| entry.get("macroMarkersListItemRenderer"))
+        .unwrap_or(entry);
+    let title = extract_title(renderer)?;
+    let start_secs = extract_start_secs(renderer)?;
+    let title = title.trim().to_string();
+    (!title.is_empty()).then_some(YoutubeChapter { start_secs, title })
+}
+
+fn extract_title(renderer: &Value) -> Option<String> {
+    let title = renderer.get("title")?;
+    if let Some(simple) = title.get("simpleText").and_then(Value::as_str) {
+        let trimmed = simple.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(runs) = title.get("runs").and_then(Value::as_array) {
+        let joined: String = runs
+            .iter()
+            .filter_map(|run| run.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+        let trimmed = joined.trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    None
+}
+
+fn extract_start_secs(renderer: &Value) -> Option<u32> {
+    if let Some(millis) = renderer.get("timeRangeStartMillis") {
+        if let Some(n) = millis.as_u64() {
+            return Some((n / 1000).min(u64::from(u32::MAX)) as u32);
+        }
+        if let Some(s) = millis.as_str()
+            && let Ok(n) = s.trim().parse::<u64>()
+        {
+            return Some((n / 1000).min(u64::from(u32::MAX)) as u32);
+        }
+        if let Some(n) = millis.as_i64() {
+            let n = u64::try_from(n).ok()?;
+            return Some((n / 1000).min(u64::from(u32::MAX)) as u32);
+        }
+    }
+    for key in ["startTimeText", "timeDescription"] {
+        if let Some(obj) = renderer.get(key) {
+            if let Some(simple) = obj.get("simpleText").and_then(Value::as_str)
+                && let Some(secs) = parse_timestamp(simple)
+            {
+                return Some(secs);
+            }
+            if let Some(runs) = obj.get("runs").and_then(Value::as_array) {
+                let joined: String = runs
+                    .iter()
+                    .filter_map(|run| run.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join("");
+                if let Some(secs) = parse_timestamp(&joined) {
+                    return Some(secs);
+                }
+            }
+        }
+    }
+    // Backward compatibility: fixtures that store the timestamp directly
+    // as `simpleText` on the renderer.
+    if let Some(simple) = renderer.get("simpleText").and_then(Value::as_str) {
+        return parse_timestamp(simple);
+    }
+    None
 }
 
 /// Timestamp-line fallback: lines reading `[(]m:ss[)] [-–—:|] Title`

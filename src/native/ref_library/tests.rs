@@ -1166,6 +1166,47 @@ fn missing_ref_dir_is_an_error() {
     assert!(error.to_string().contains("reference directory not found"));
 }
 
+#[test]
+fn video_format_is_short_for_shorts_and_null_otherwise() {
+    let temp = tempfile::tempdir().expect("temp vault");
+    let ref_dir = temp.path().join("ref");
+    let write = |dir: &str, stem: &str, front: &str| {
+        let path = ref_dir.join(dir).join(format!("{stem}.md"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            format!(
+                "---\ntitle: {stem}\nstatus: ready\nparent: bob\n{front}---\n\n# {stem}\n\n- [ ] #task #ref ^ref\n"
+            ),
+        )
+        .unwrap();
+    };
+    write(
+        "videos",
+        "short_note",
+        "source_url: https://www.youtube.com/watch?v=CikQoscoTsQ\nvideo_format: short\n",
+    );
+    write("papers", "plain_note", "source_pdf: lib/papers/plain.pdf\n");
+    let config = LibraryConfig::for_ref_dir(temp.path().to_path_buf(), ref_dir);
+    let index = build_index(&config).expect("build index");
+    let short = index
+        .row_by_path("ref/videos/short_note.md")
+        .expect("short row");
+    assert_eq!(short.video_format.as_deref(), Some("short"));
+    let plain = index
+        .row_by_path("ref/papers/plain_note.md")
+        .expect("plain row");
+    assert_eq!(plain.video_format, None);
+    let json = serde_json::to_value(short).expect("serialize short row");
+    assert_eq!(
+        json.get("video_format").and_then(|v| v.as_str()),
+        Some("short")
+    );
+    let json = serde_json::to_value(plain).expect("serialize plain row");
+    assert!(json.get("video_format").is_some());
+    assert!(json.get("video_format").unwrap().is_null());
+}
+
 fn fixture_bytes() -> Vec<(PathBuf, Vec<u8>)> {
     let mut entries = Vec::new();
     let mut stack = vec![vault_dir().join("ref")];

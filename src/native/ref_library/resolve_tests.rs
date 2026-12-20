@@ -56,6 +56,7 @@ fn row(path: &str, state: &str, superseded: bool, earlier: &[&str]) -> RefRow {
         agent_url: None,
         author: None,
         published: None,
+        video_format: None,
         captured: None,
         added: None,
         added_source: None,

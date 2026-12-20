@@ -173,6 +173,85 @@ pub(super) fn fetch_url_before(
     )
 }
 
+/// One `curl` hop without following `3xx` redirects: performs a single
+/// SSRF-pinned hop and returns the raw status (`303`, `200`, etc.).
+/// The size cap is enforced only when the response is not a redirect,
+/// so a redirect trailer never fails on size.
+pub(super) fn fetch_url_no_redirect_capped(
+    url: &str,
+    dest: &Path,
+    max_time_secs: u64,
+    max_bytes: u64,
+    progress: Option<&dyn Fn(&str)>,
+) -> std::result::Result<FetchResult, FetchError> {
+    let start_host = url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+        .unwrap_or_else(|| url.to_string());
+    if let Some(report) = progress {
+        report(&format!("fetching {start_host}…"));
+    }
+    let pin = resolve_host_for_pin(url)?;
+    let (status, content_type, redirect_url) = curl_one_hop(
+        &curl_program(),
+        url,
+        dest,
+        max_time_secs,
+        max_bytes,
+        &pin,
+    )?;
+    let redirect = redirect_url.trim().to_string();
+    if (300..400).contains(&status) && !redirect.is_empty() {
+        let bytes = fs::metadata(dest)
+            .map(|metadata| metadata.len())
+            .unwrap_or(0);
+        return Ok(FetchResult {
+            status,
+            content_type,
+            final_url: url.to_string(),
+            path: dest.to_path_buf(),
+            bytes,
+        });
+    }
+    let bytes = fs::metadata(dest)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    if bytes > max_bytes {
+        return Err(FetchError::new(format!(
+            "download larger than {} ({} bytes): {url}",
+            format_byte_cap(max_bytes),
+            bytes,
+        )));
+    }
+    Ok(FetchResult {
+        status,
+        content_type,
+        final_url: url.to_string(),
+        path: dest.to_path_buf(),
+        bytes,
+    })
+}
+
+/// [`fetch_url_capped`] that refuses cross-host redirects: redirects are
+/// followed only when the target URL's ASCII-lowercased host matches the
+/// initial request host.
+pub(super) fn fetch_url_same_host_capped(
+    url: &str,
+    dest: &Path,
+    max_time_secs: u64,
+    max_bytes: u64,
+    progress: Option<&dyn Fn(&str)>,
+) -> std::result::Result<FetchResult, FetchError> {
+    fetch_same_host_with_curl(
+        url,
+        dest,
+        max_time_secs,
+        max_bytes,
+        &curl_program(),
+        progress,
+    )
+}
+
 /// Whether less than a second is left before `deadline`: the point at
 /// which [`fetch_url_before`] refuses to start another hop.
 pub(super) fn deadline_spent(deadline: Instant) -> bool {
@@ -266,6 +345,76 @@ fn fetch_with_curl(
                 ))
             })?
             .to_string();
+        // Every hop passes validation, so a redirect to a private host
+        // is refused instead of fetched.
+        validate_and_clean(&next)?;
+        current = next;
+    }
+    Err(FetchError::new(format!("too many redirects for {url}")))
+}
+
+fn fetch_same_host_with_curl(
+    url: &str,
+    dest: &Path,
+    max_time_secs: u64,
+    max_bytes: u64,
+    curl: &str,
+    progress: Option<&dyn Fn(&str)>,
+) -> std::result::Result<FetchResult, FetchError> {
+    let start_host = url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_else(|| url.to_ascii_lowercase());
+    if let Some(report) = progress {
+        report(&format!("fetching {start_host}…"));
+    }
+    let mut current = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        let pin = resolve_host_for_pin(&current)?;
+        let (status, content_type, redirect_url) =
+            curl_one_hop(curl, &current, dest, max_time_secs, max_bytes, &pin)?;
+        let redirect = redirect_url.trim().to_string();
+        if !(300..400).contains(&status) || redirect.is_empty() {
+            let bytes = fs::metadata(dest)
+                .map(|metadata| metadata.len())
+                .unwrap_or(0);
+            if bytes > max_bytes {
+                return Err(FetchError::new(format!(
+                    "download larger than {} ({} bytes): {current}",
+                    format_byte_cap(max_bytes),
+                    bytes,
+                )));
+            }
+            return Ok(FetchResult {
+                status,
+                content_type,
+                final_url: current,
+                path: dest.to_path_buf(),
+                bytes,
+            });
+        }
+        let base = url::Url::parse(&current).map_err(|error| {
+            FetchError::new(format!(
+                "cannot resolve redirect for {current}: {error}"
+            ))
+        })?;
+        let next = base
+            .join(&redirect)
+            .map_err(|error| {
+                FetchError::new(format!(
+                    "cannot resolve redirect {redirect:?} for {current}: {error}"
+                ))
+            })?
+            .to_string();
+        let next_host = url::Url::parse(&next)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+            .unwrap_or_default();
+        if next_host != start_host {
+            return Err(FetchError::new(format!(
+                "refusing cross-host redirect for {current}: {next}"
+            )));
+        }
         // Every hop passes validation, so a redirect to a private host
         // is refused instead of fetched.
         validate_and_clean(&next)?;

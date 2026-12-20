@@ -353,6 +353,7 @@ fn prepare_dossier(
     let (enrich_auto, api_key) = super::youtube_settings()?;
     let dossier = dossier::prepare_with_overrides_and_oembed(
         &video.id,
+        video.input_form,
         video.shared_at_seconds,
         enrich_auto,
         api_key.as_deref(),

@@ -10,8 +10,11 @@ use std::{fs, path::Path};
 
 use serde_json::Value;
 
-use super::super::fetch::{fetch_url_capped, http_status_is_retryable};
-use super::{VideoFormat, YoutubeChapter, YoutubeMetadata};
+use super::super::fetch::{
+    fetch_url_no_redirect_capped, fetch_url_same_host_capped,
+    http_status_is_retryable,
+};
+use super::{InputForm, VideoFormat, YoutubeChapter, YoutubeMetadata};
 
 /// Caps matching the plan: oEmbed 3s/64KiB, shorts 5s, watch 8s,
 /// Data API 5s, thumbnails 5s.
@@ -20,8 +23,8 @@ pub(crate) const OEMBED_MAX_BYTES: u64 = 64 * 1024;
 pub(crate) const SHORTS_MAX_TIME_SECS: u64 = 5;
 pub(crate) const WATCH_MAX_TIME_SECS: u64 = 8;
 pub(crate) const API_MAX_TIME_SECS: u64 = 5;
-pub(crate) const PAGE_MAX_BYTES: u64 = 1024 * 1024;
-pub(crate) const SHORTS_BODY_MAX_BYTES: u64 = 256 * 1024;
+pub(crate) const PAGE_MAX_BYTES: u64 = 5 * 1024 * 1024;
+pub(crate) const SHORTS_BODY_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 /// Why the ladder produced no metadata.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,7 +111,7 @@ pub(crate) fn fetch_oembed(
     progress: Option<&dyn Fn(&str)>,
 ) -> Result<OembedFloor, YoutubeError> {
     let dest = scratch.join("youtube-oembed.json");
-    let fetched = fetch_url_capped(
+    let fetched = fetch_url_same_host_capped(
         &oembed_url(video_id),
         &dest,
         OEMBED_MAX_TIME_SECS,
@@ -203,7 +206,7 @@ pub(crate) fn probe_shorts(
     progress: Option<&dyn Fn(&str)>,
 ) -> Option<(VideoFormat, Option<u32>)> {
     let dest = scratch.join("youtube-shorts.html");
-    let fetched = fetch_url_capped(
+    let fetched = fetch_url_no_redirect_capped(
         &shorts_url(video_id),
         &dest,
         SHORTS_MAX_TIME_SECS,
@@ -257,7 +260,7 @@ pub(crate) fn fetch_watch_page(
     progress: Option<&dyn Fn(&str)>,
 ) -> Option<WatchPage> {
     let dest = scratch.join("youtube-watch.html");
-    let fetched = fetch_url_capped(
+    let fetched = fetch_url_same_host_capped(
         &watch_url(video_id),
         &dest,
         WATCH_MAX_TIME_SECS,
@@ -284,7 +287,6 @@ fn parse_watch_page(body: &[u8]) -> Option<WatchPage> {
     }
     let value: Value = serde_json::from_str(&json_text).ok()?;
     let mut page = WatchPage::default();
-    // Publish date: first YYYY-MM-DD in dateText runs.
     page.publish_date = find_publish_date(&value);
     let (handle, channel_url) = find_channel(&value);
     page.channel_handle = handle;
@@ -294,25 +296,84 @@ fn parse_watch_page(body: &[u8]) -> Option<WatchPage> {
         super::chapters::chapters_from_initial_data(&value);
     page.chapters = chapters;
     page.chapters_source = source;
-    page.duration_seconds = find_watch_duration(&value);
+    page.duration_seconds =
+        find_watch_duration(&value).or_else(|| find_length_seconds(&text));
     Some(page)
 }
 
 fn find_publish_date(value: &Value) -> Option<String> {
-    // Walk serialized text for `"dateText":{"simpleText":"Jul 1, 2026"}`.
-    let text = value.to_string();
-    for marker in ["\"simpleText\":\"", "\"text\":\""] {
-        let mut search = text.as_str();
-        while let Some(pos) = search.find(marker) {
-            search = &search[pos + marker.len()..];
-            let end = search.find('"').unwrap_or(0);
-            let candidate = &search[..end];
-            if let Some(date) = normalize_date(candidate) {
+    if let Some(date) = find_date_text(value) {
+        return Some(date);
+    }
+    find_any_date_shaped_text(value)
+}
+
+fn find_date_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Array(items) => items.iter().find_map(find_date_text),
+        Value::Object(map) => {
+            if let Some(date_obj) = map.get("dateText")
+                && let Some(candidate) = date_text_content(date_obj)
+                && let Some(date) =
+                    normalize_date(&strip_date_prefix(&candidate))
+            {
                 return Some(date);
             }
+            map.values().find_map(find_date_text)
+        }
+        _ => None,
+    }
+}
+
+fn date_text_content(value: &Value) -> Option<String> {
+    if let Some(simple) = value.get("simpleText").and_then(Value::as_str) {
+        return Some(simple.to_string());
+    }
+    if let Some(runs) = value.get("runs").and_then(Value::as_array) {
+        let joined: String = runs
+            .iter()
+            .filter_map(|run| run.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("");
+        if !joined.trim().is_empty() {
+            return Some(joined);
         }
     }
+    if let Some(s) = value.as_str() {
+        return Some(s.to_string());
+    }
     None
+}
+
+fn strip_date_prefix(raw: &str) -> String {
+    let trimmed = raw.trim();
+    for prefix in ["Premiered ", "Streamed live on ", "Published on "] {
+        if let Some(rest) = trimmed.strip_prefix(prefix) {
+            return rest.trim().to_string();
+        }
+    }
+    trimmed.to_string()
+}
+
+fn find_any_date_shaped_text(value: &Value) -> Option<String> {
+    match value {
+        Value::Array(items) => items.iter().find_map(find_any_date_shaped_text),
+        Value::Object(map) => {
+            for (key, child) in map {
+                if (key == "simpleText" || key == "text")
+                    && let Some(s) = child.as_str()
+                    && let Some(date) = normalize_date(s)
+                {
+                    return Some(date);
+                }
+                if let Some(date) = find_any_date_shaped_text(child) {
+                    return Some(date);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
 }
 
 fn normalize_date(raw: &str) -> Option<String> {
@@ -335,58 +396,100 @@ fn normalize_date(raw: &str) -> Option<String> {
 }
 
 fn find_channel(value: &Value) -> (Option<String>, Option<String>) {
-    let text = value.to_string();
-    // `"canonicalBaseUrl":"/@handle"` is the stable channel signal.
-    let mut handle = None;
-    let mut search = text.as_str();
-    while let Some(pos) = search.find("\"canonicalBaseUrl\":\"") {
-        search = &search[pos + "\"canonicalBaseUrl\":\"".len()..];
-        let end = search.find('"').unwrap_or(0);
-        let candidate = &search[..end];
-        if let Some(stripped) = candidate.strip_prefix("/@")
-            && !stripped.is_empty()
-        {
-            handle = Some(format!("@{stripped}"));
-            break;
-        }
+    if let Some(handle) = find_preferred_channel(value) {
+        let url = format!("https://www.youtube.com/{handle}");
+        return (Some(handle), Some(url));
     }
-    let url = handle
-        .as_ref()
-        .map(|handle| format!("https://www.youtube.com/{handle}"));
-    (handle, url)
+    if let Some(handle) = find_any_channel(value) {
+        let url = format!("https://www.youtube.com/{handle}");
+        return (Some(handle), Some(url));
+    }
+    (None, None)
+}
+
+fn normalize_handle(raw: &str) -> Option<String> {
+    let stripped = raw.strip_prefix("/@")?;
+    let handle = stripped.split('/').next().unwrap_or("").trim();
+    (!handle.is_empty()).then(|| format!("@{handle}"))
+}
+
+fn find_preferred_channel(value: &Value) -> Option<String> {
+    match value {
+        Value::Array(items) => items.iter().find_map(find_preferred_channel),
+        Value::Object(map) => {
+            for key in ["videoSecondaryInfoRenderer", "videoOwnerRenderer"] {
+                if let Some(sub) = map.get(key)
+                    && let Some(handle) = find_any_channel(sub)
+                {
+                    return Some(handle);
+                }
+            }
+            map.values().find_map(find_preferred_channel)
+        }
+        _ => None,
+    }
+}
+
+fn find_any_channel(value: &Value) -> Option<String> {
+    match value {
+        Value::Array(items) => items.iter().find_map(find_any_channel),
+        Value::Object(map) => {
+            if let Some(url) =
+                map.get("canonicalBaseUrl").and_then(Value::as_str)
+                && let Some(handle) = normalize_handle(url)
+            {
+                return Some(handle);
+            }
+            map.values().find_map(find_any_channel)
+        }
+        _ => None,
+    }
 }
 
 fn find_description(value: &Value) -> Option<String> {
-    // `attributedDescription.content` holds the full description.
-    let text = value.to_string();
-    let marker = "\"attributedDescription\":{\"content\":\"";
-    let start = text.find(marker)? + marker.len();
-    let rest = &text[start..];
-    // JSON-escaped content: decode up to the closing quote.
-    let mut escaped = String::new();
-    let mut chars = rest.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                escaped.push('\\');
-                escaped.push(next);
+    match value {
+        Value::Array(items) => items.iter().find_map(find_description),
+        Value::Object(map) => {
+            if let Some(attributed) = map.get("attributedDescription") {
+                if let Some(content) =
+                    attributed.get("content").and_then(Value::as_str)
+                {
+                    let trimmed = content.trim().to_string();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed);
+                    }
+                }
+                // Still search inside when the direct content is empty.
+                if let Some(found) = find_description(attributed) {
+                    return Some(found);
+                }
             }
-            continue;
+            map.values().find_map(find_description)
         }
-        if ch == '"' {
-            break;
-        }
-        escaped.push(ch);
+        _ => None,
     }
-    let decoded: String =
-        serde_json::from_str(&format!("\"{escaped}\"")).ok()?;
-    let trimmed = decoded.trim().to_string();
-    (!trimmed.is_empty()).then_some(trimmed)
 }
 
 fn find_watch_duration(value: &Value) -> Option<u32> {
-    let text = value.to_string();
-    find_length_seconds(&text)
+    match value {
+        Value::Array(items) => items.iter().find_map(find_watch_duration),
+        Value::Object(map) => {
+            if let Some(raw) = map.get("lengthSeconds") {
+                let parsed = if let Some(s) = raw.as_str() {
+                    s.trim().parse::<u32>().ok().filter(|n| *n > 0)
+                } else if let Some(n) = raw.as_u64() {
+                    u32::try_from(n).ok().filter(|n| *n > 0)
+                } else {
+                    None
+                };
+                if let Some(seconds) = parsed {
+                    return Some(seconds);
+                }
+            }
+            map.values().find_map(find_watch_duration)
+        }
+        _ => None,
+    }
 }
 
 /// Optional Data API v3: ISO-8601 duration, publishedAt, channel facts,
@@ -408,7 +511,7 @@ pub(crate) fn fetch_data_api(
     progress: Option<&dyn Fn(&str)>,
 ) -> Option<ApiFacts> {
     let dest = scratch.join("youtube-api.json");
-    let fetched = fetch_url_capped(
+    let fetched = fetch_url_same_host_capped(
         &data_api_url(video_id, api_key),
         &dest,
         API_MAX_TIME_SECS,
@@ -468,6 +571,7 @@ fn parse_data_api(body: &[u8]) -> Option<ApiFacts> {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fetch_youtube(
     video_id: &str,
+    input_form: InputForm,
     enrich_auto: bool,
     api_key: Option<&str>,
     shared_at_seconds: Option<u32>,
@@ -476,6 +580,7 @@ pub(crate) fn fetch_youtube(
 ) -> Result<(YoutubeMetadata, Vec<String>), YoutubeError> {
     fetch_youtube_with_oembed(
         video_id,
+        input_form,
         enrich_auto,
         api_key,
         shared_at_seconds,
@@ -490,6 +595,7 @@ pub(crate) fn fetch_youtube(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn fetch_youtube_with_oembed(
     video_id: &str,
+    input_form: InputForm,
     enrich_auto: bool,
     api_key: Option<&str>,
     shared_at_seconds: Option<u32>,
@@ -511,7 +617,10 @@ pub(crate) fn fetch_youtube_with_oembed(
         channel_handle: None,
         published: None,
         duration_seconds: None,
-        video_format: VideoFormat::Standard,
+        video_format: match input_form {
+            InputForm::Short => VideoFormat::Short,
+            InputForm::Watch => VideoFormat::Standard,
+        },
         shared_at_seconds,
         description: String::new(),
         chapters: Vec::new(),
@@ -522,7 +631,8 @@ pub(crate) fn fetch_youtube_with_oembed(
     if !enrich_auto {
         return Ok((metadata, warnings));
     }
-    // Tier 2: shorts probe + watch page.
+    // Tier 2: shorts probe + watch page. A successful probe overrides the
+    // input-form default; a failed probe keeps it.
     match probe_shorts(video_id, scratch, progress) {
         Some((format, seconds)) => {
             metadata.video_format = format;
@@ -530,10 +640,15 @@ pub(crate) fn fetch_youtube_with_oembed(
                 metadata.duration_seconds = seconds;
             }
         }
-        None => warnings.push(
-            "YouTube Short probe failed; filing as a standard video"
-                .to_string(),
-        ),
+        None => warnings.push(match input_form {
+            InputForm::Short => {
+                "YouTube Short probe failed; keeping Short format from the /shorts/ URL"
+                    .to_string()
+            }
+            InputForm::Watch => {
+                "YouTube Short probe failed; filing as a standard video".to_string()
+            }
+        }),
     }
     match fetch_watch_page(video_id, scratch, progress) {
         Some(page) => {
@@ -600,7 +715,7 @@ pub(crate) fn fetch_youtube_with_oembed(
 
 #[cfg(test)]
 mod tests {
-    use super::super::test_support::FakeYoutube;
+    use super::super::{test_support::FakeYoutube, InputForm};
     use super::*;
 
     const ID: &str = "CikQoscoTsQ";
@@ -680,6 +795,7 @@ mod tests {
         );
         let (metadata, _) = fetch_youtube(
             ID,
+            InputForm::Watch,
             true,
             None,
             None,
@@ -699,6 +815,7 @@ mod tests {
         // No shorts or watch fixtures: both Tier 2 surfaces miss.
         let (metadata, warnings) = fetch_youtube(
             ID,
+            InputForm::Watch,
             true,
             None,
             Some(83),
@@ -710,5 +827,193 @@ mod tests {
         assert_eq!(metadata.shared_at_seconds, Some(83));
         assert!(!warnings.is_empty(), "{warnings:?}");
         assert_eq!(metadata.metadata_tier, "oembed");
+    }
+
+    #[test]
+    fn shorts_303_redirect_classifies_standard_without_watch_fetch() {
+        let fake = FakeYoutube::new();
+        fake.serve_shorts_redirect(
+            ID,
+            "https://www.youtube.com/watch?v=CikQoscoTsQ",
+        );
+        // No watch fixture: a following fetch would 404 and fail open.
+        let probed =
+            probe_shorts(ID, &fake.scratch("redirect"), None).expect("probe");
+        assert_eq!(probed.0, VideoFormat::Standard);
+        assert_eq!(probed.1, None);
+    }
+
+    #[test]
+    fn cross_host_redirects_are_rejected() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        fake.serve_url_redirect(
+            &oembed_url(ID),
+            "https://evil.example/watch?v=CikQoscoTsQ",
+        );
+        assert!(fetch_oembed(ID, &fake.scratch("xhost-oembed"), None).is_err());
+
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        fake.serve_shorts(ID, 303, "");
+        fake.serve_url_redirect(
+            &watch_url(ID),
+            "https://evil.example/watch?v=CikQoscoTsQ",
+        );
+        let (metadata, _) = fetch_youtube(
+            ID,
+            InputForm::Watch,
+            true,
+            None,
+            None,
+            &fake.scratch("xhost-watch"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.metadata_tier, "oembed");
+
+        let fake = FakeYoutube::new();
+        fake.serve_url_redirect(
+            &data_api_url(ID, "key"),
+            "https://evil.example/api",
+        );
+        assert!(fetch_data_api(ID, "key", &fake.scratch("xhost-api"), None)
+            .is_none());
+    }
+
+    #[test]
+    fn explicit_shorts_input_form_survives_failed_probe_and_no_enrich() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        // No shorts or watch fixtures: probe fails open.
+        let (metadata, warnings) = fetch_youtube(
+            ID,
+            InputForm::Short,
+            true,
+            None,
+            None,
+            &fake.scratch("short-fail-open"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.video_format, VideoFormat::Short);
+        assert!(warnings.iter().any(|w| w.contains("keeping Short")));
+
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        let (metadata, warnings) = fetch_youtube(
+            ID,
+            InputForm::Short,
+            false,
+            None,
+            None,
+            &fake.scratch("short-no-enrich"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.video_format, VideoFormat::Short);
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn large_html_payloads_parse_cleanly() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        let big_shorts = format!(
+            r#"<html>"lengthSeconds":"45",{}</html>"#,
+            "x".repeat(1_400_000)
+        );
+        fake.serve_shorts(ID, 200, &big_shorts);
+        let probed =
+            probe_shorts(ID, &fake.scratch("big-shorts"), None).expect("probe");
+        assert_eq!(probed.0, VideoFormat::Short);
+
+        let big_watch = format!(
+            "<html><script>var ytInitialData = {{\"metadata\":{{\"contents\":[{{\"simpleText\":\"Jul 1, 2026\"}}]}},\"padding\":\"{}\"}};</script></html>",
+            "y".repeat(1_400_000)
+        );
+        fake.serve_watch(ID, 200, &big_watch);
+        let (metadata, _) = fetch_youtube(
+            ID,
+            InputForm::Watch,
+            true,
+            None,
+            None,
+            &fake.scratch("big-watch"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.published.as_deref(), Some("2026-07-01"));
+    }
+
+    #[test]
+    fn real_markers_map_chapters_dates_handles_and_durations() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        fake.serve_shorts(ID, 303, "");
+        let body = r#"<html><script>var ytInitialData = {"contents":{"playerOverlays":{"markersMap":[{"key":"DESCRIPTION_CHAPTERS","value":{"chapters":[{"chapterRenderer":{"title":{"simpleText":"Intro 🎬"},"timeRangeStartMillis":0}},{"chapterRenderer":{"title":{"runs":[{"text":"Middle"}]},"timeRangeStartMillis":"20000"}},{"chapterRenderer":{"title":{"simpleText":"End"},"timeRangeStartMillis":45000}}]}}]}},"videoSecondaryInfoRenderer":{"owner":{"videoOwnerRenderer":{"title":{"runs":[{"text":"DB"}]},"navigationEndpoint":{"commandMetadata":{"webCommandMetadata":{"url":"/@dagr8vireactz/shorts"}},"canonicalBaseUrl":"/@dagr8vireactz/shorts"}}},"dateText":{"simpleText":"Premiered Jul 1, 2026"}},"attributedDescription":{"content":"Hello"},"lengthSeconds":"45"};</script><script>lengthSeconds":"99"</script></html>"#;
+        fake.serve_watch(ID, 200, body);
+        let (metadata, _) = fetch_youtube(
+            ID,
+            InputForm::Watch,
+            true,
+            None,
+            None,
+            &fake.scratch("markers"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.chapters.len(), 3);
+        assert_eq!(metadata.chapters[1].start_secs, 20);
+        assert_eq!(metadata.chapters[1].title, "Middle");
+        assert_eq!(metadata.chapters_source, "description");
+        assert_eq!(metadata.published.as_deref(), Some("2026-07-01"));
+        assert_eq!(metadata.channel_handle.as_deref(), Some("@dagr8vireactz"));
+        assert_eq!(metadata.duration_seconds, Some(45));
+    }
+
+    #[test]
+    fn watch_html_length_seconds_fallback_survives_login_gated() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        fake.serve_shorts(ID, 303, "");
+        fake.serve_watch(
+            ID,
+            200,
+            r#"<html><script>var ytInitialPlayerResponse = {"playabilityStatus":{"status":"LOGIN_REQUIRED"}};</script><script>var ytInitialData = {"contents":{}};</script>lengthSeconds":"83"</html>"#,
+        );
+        let (metadata, _) = fetch_youtube(
+            ID,
+            InputForm::Watch,
+            true,
+            None,
+            None,
+            &fake.scratch("fallback-duration"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.duration_seconds, Some(83));
+    }
+
+    #[test]
+    fn auto_chapters_fallback_parses_macro_markers() {
+        let fake = FakeYoutube::new();
+        fake.serve_oembed(ID, 200, r#"{"title":"Goku"}"#);
+        fake.serve_shorts(ID, 303, "");
+        let body = r#"<html><script>var ytInitialData = {"contents":{"markersMap":[{"key":"AUTO_CHAPTERS","value":{"chapters":[{"macroMarkersListItemRenderer":{"title":{"simpleText":"Hot"},"timeDescription":{"simpleText":"1:23"}}},{"macroMarkersListItemRenderer":{"title":{"simpleText":"Cold"},"timeDescription":{"simpleText":"2:34"}}}]}}]}};</script></html>"#;
+        fake.serve_watch(ID, 200, body);
+        let (metadata, _) = fetch_youtube(
+            ID,
+            InputForm::Watch,
+            true,
+            None,
+            None,
+            &fake.scratch("auto"),
+            None,
+        )
+        .expect("ladder");
+        assert_eq!(metadata.chapters_source, "auto");
+        assert_eq!(metadata.chapters.len(), 2);
+        assert_eq!(metadata.chapters[0].start_secs, 83);
     }
 }

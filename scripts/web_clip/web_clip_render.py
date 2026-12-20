@@ -2222,16 +2222,31 @@ def prepare_youtube_video(article: dict, sanitize, assets_dir: str,
 
 def _youtube_chapter_list(chapters: list[dict], watch_url: str,
                           duration_seconds: int | None) -> str:
-    rows = ['<ol class="youtube-chapters">']
-    for chapter in chapters:
+    classes = ["youtube-chapters"]
+    if any(int(chapter.get("start_secs") or 0) >= 3600 for chapter in chapters):
+        classes.append("youtube-chapters-hours")
+    rows = [f'<ol class="{" ".join(classes)}">']
+    total = len(chapters)
+    for index, chapter in enumerate(chapters):
         start = int(chapter.get("start_secs") or 0)
         title = html.escape(str(chapter.get("title") or "").strip())
         href = html.escape(youtube_time_url(watch_url, start), quote=True)
         stamp = html.escape(format_timestamp(start))
         duration = ""
-        if duration_seconds:
-            duration = " · " + html.escape(
-                format_chapter_duration(None))
+        if index + 1 < total:
+            try:
+                next_start = int(chapters[index + 1].get("start_secs") or 0)
+            except (TypeError, ValueError):
+                next_start = None
+        else:
+            next_start = duration_seconds
+        if next_start is not None and next_start > start:
+            segment = format_chapter_duration(next_start - start)
+            if segment:
+                duration = (
+                    '<span class="youtube-chapter-duration">'
+                    f"{html.escape(segment)}</span>"
+                )
         rows.append(
             f'<li class="youtube-chapter">'
             f'<a class="youtube-chapter-time" href="{href}">{stamp}</a>'
@@ -2309,12 +2324,9 @@ def assemble_youtube_video(article: dict) -> str:
                     + "".join(card)
                     + '<p class="masthead-provenance">'
                     + " · ".join(provenance) + "</p></header>")
-        canonical = (
-            '<p class="youtube-canonical">'
-            f'<a href="{html.escape(source_url, quote=True)}">'
-            f'{html.escape(source_url)}</a></p>')
-        body = (f'<section class="youtube-canonical-wrap">{canonical}'
-                "</section>")
+        # Short Posters show the canonical URL once in the masthead
+        # provenance; no duplicate canonical wrap keeps the poster on 1 page.
+        body = ""
         footer_title = css_escape_string(short_footer_title(title))
         lang = episode_language(article)
         return f"""<!DOCTYPE html>

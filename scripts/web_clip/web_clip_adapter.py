@@ -3162,6 +3162,14 @@ def _write_test_cover(path: str, size: int = 300) -> None:
     Image.new("RGB", (size, size), (43, 76, 126)).save(path, "JPEG")
 
 
+def _write_portrait_cover(path: str, width: int = 720, height: int = 1280) -> None:
+    """Realistic tall portrait Short thumbnail (oar2.jpg shape)."""
+    from PIL import Image
+
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    Image.new("RGB", (width, height), (43, 76, 126)).save(path, "JPEG")
+
+
 def _episode_render_failures(fixtures_dir: str) -> list[str]:
     """Pure podcast-episode dossier checks: no browser, no network."""
     import copy
@@ -3800,6 +3808,12 @@ def _youtube_render_failures(fixtures_dir: str) -> list[str]:
           long_body.count('class="youtube-chapter-time"') == 4
           and "watch?v=zASe_52Wtfw" in long_body
           and ">Chapters</h2>" in long_body)
+    check("longform chapter segments render real lengths",
+          long_body.count('class="youtube-chapter-duration"') == 4
+          and "1 min" in long_body
+          and "7 min" in long_body
+          and "12 min" in long_body
+          and "126 min" in long_body)
     check("longform source indexes every timestamp link",
           long_source.count("watch?v=zASe_52Wtfw") >= 6
           and "<h2>Chapters</h2>" in long_source
@@ -3807,6 +3821,9 @@ def _youtube_render_failures(fixtures_dir: str) -> list[str]:
     check("longform hero keeps 16:9 cover behavior",
           "aspect-ratio: 16 / 9" in long_page
           and "object-fit: cover" in long_page)
+    check("short poster shows canonical URL once",
+          "youtube-canonical-wrap" not in short_body
+          and "https://www.youtube.com/watch?v=CikQoscoTsQ" in short_body)
     check("posters normalize through the episode cover path",
           short_images["kept"] == 1 and long_images["kept"] == 1
           and short_warnings == [] and long_warnings == [])
@@ -3954,7 +3971,7 @@ def _youtube_browser_failures(fixtures_dir: str) -> list[str]:
         if not condition:
             failures.append(f"youtube render op: {label}")
 
-    def render_fixture(name: str) -> tuple[str, dict]:
+    def render_fixture(name: str, portrait: bool = False) -> tuple[str, dict]:
         with open(os.path.join(fixtures_dir, name),
                   encoding="utf-8") as handle:
             payload = json.load(handle)
@@ -3965,7 +3982,11 @@ def _youtube_browser_failures(fixtures_dir: str) -> list[str]:
         article_json = os.path.join(article_dir, "article.json")
         with open(article_json, "w", encoding="utf-8") as handle:
             json.dump(payload, handle)
-        _write_test_cover(os.path.join(article_dir, "assets", "thumb.jpg"))
+        thumb = os.path.join(article_dir, "assets", "thumb.jpg")
+        if portrait or name == "youtube_short.json":
+            _write_portrait_cover(thumb, 720, 1280)
+        else:
+            _write_test_cover(thumb)
         out_pdf = os.path.join(root, "video.pdf")
         response = op_render({
             "protocol": 1, "op": "render", "article_json": article_json,

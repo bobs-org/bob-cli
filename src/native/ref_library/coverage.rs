@@ -490,6 +490,7 @@ mod tests {
             agent_url: None,
             author: None,
             published: None,
+            video_format: None,
             captured: None,
             added: None,
             added_source: None,

@@ -1429,6 +1429,7 @@ fn ingest_video_route(
         super::create::youtube_settings().map_err(command_error)?;
     let dossier = dossier::prepare_with_overrides_and_oembed(
         &video.id,
+        video.input_form,
         video.shared_at_seconds,
         enrich_auto,
         api_key.as_deref(),
