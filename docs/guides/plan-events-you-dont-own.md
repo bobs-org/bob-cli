@@ -58,8 +58,12 @@ list` marks a noted event with a dim `✎` and shows the root as
 
 On a terminal, `bob gcal note -e` opens a day-grouped picker of upcoming
 events so you can edit a private note without typing a title. `-D tomorrow`
-narrows to that day; `-a` lists the 90-day window. A number opens the
-chosen event; `q` or EOF leaves without writing.
+narrows to that day and `-a` lists the 90-day window. Type a number and
+press Return to open the [event card](../gcal-notes.md#browse-event-cards).
+Check the scope, then press `e` to edit or `n` to append a line. On a
+repeat, `S` switches between this occurrence and the series. Saving brings
+you back to the list. Press `q` on a card to go back or enter `q` at the
+list to quit.
 
 Edit above the scissors line. Check the scope and inherited settings below
 it, especially when you want a buffer for just one occurrence. Clearing

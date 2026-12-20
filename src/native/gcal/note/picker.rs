@@ -2,49 +2,58 @@
 
 use super::*;
 use crate::native::{
-    gcal::journal::{AckBook, AckState, NoteBook},
+    config::GcalAckMode,
+    gcal::{
+        journal::{AckBook, NoteBook, NoteVia},
+        session::{Interaction, InterruptGuard, LineRead},
+    },
     spinner::Spinner,
     style::{self, Styler},
 };
 use chrono::NaiveDate;
 use std::path::Path;
 
-/// Open the no-selector `-e` picker, then hand the chosen event to the
-/// existing writer with its identity and resolved scope.
-pub(super) fn run_edit_picker<S: HomeSource>(
+/// The catalog owns one Google snapshot across all filters and writes.
+pub(super) fn run_edit_picker(
     args: &NoteArgs,
     config: &GcalConfig,
     vault: &Path,
-    resolver: &mut HomeResolver<S>,
+    mut resolver: HomeResolver<DiskHomeSource>,
     gog: &Gog,
     account: &str,
     calendars: &[super::super::gog::GogCalendar],
 ) -> Result<(), GcalError> {
+    let _interrupts = InterruptGuard::install();
     let day_filter = resolve_day_filter(args.day.as_deref())?;
     let (from, to, _, _) = window_range(day_filter)?;
     let (mut candidates, warnings) = {
         let _spinner = Spinner::start("events");
         fetch_candidates(
-            config, vault, resolver, gog, account, calendars, &from, &to,
+            config,
+            vault,
+            &mut resolver,
+            gog,
+            account,
+            calendars,
+            &from,
+            &to,
             day_filter,
         )?
     };
+    let mut ui =
+        Interaction::new(config, vault, account, resolver, NoteVia::Browse);
     for warning in &warnings {
-        ui::warn(warning);
+        ui.warn_once(warning);
     }
     if let Some(pin) = args.calendar.as_deref() {
         candidates.retain(|candidate| candidate.event.key.calendar_id == pin);
     }
     let today = today();
     let horizon = today + chrono::Duration::days(6);
-    let listed: Vec<NoteCandidate> = candidates
-        .iter()
-        .filter(|candidate| {
-            in_membership(candidate, today, horizon, args.all, day_filter)
-        })
-        .cloned()
-        .collect();
-    if listed.is_empty() {
+    let member = |candidate: &NoteCandidate| {
+        in_membership(candidate, today, horizon, args.all, day_filter)
+    };
+    if !candidates.iter().any(member) {
         return Err(GcalError::setup(
             "no_match",
             "no events to edit in this window".to_string(),
@@ -52,28 +61,27 @@ pub(super) fn run_edit_picker<S: HomeSource>(
         .with_hint("try `-a` for the next 90 days or `-D DAY` for one day")
         .with_warnings(warnings));
     }
-    let acks = journal::load_acks(vault)
-        .map(|(book, _)| book)
-        .unwrap_or_default();
-    let notes = load_notes_for_read(vault).0;
     let styler = Styler::detect_stderr();
     let mut filter: Vec<String> = Vec::new();
+    let mut evidence = Evidence::load(&mut ui)?;
     loop {
-        let visible: Vec<&NoteCandidate> = listed
+        let visible: Vec<&NoteCandidate> = candidates
             .iter()
             .filter(|candidate| {
-                filter.is_empty()
-                    || matches_query(&candidate.event.title, &filter)
+                member(candidate)
+                    && (filter.is_empty()
+                        || matches_query(&candidate.event.title, &filter))
             })
             .collect();
         print_picker(
-            &visible, today, horizon, args.all, day_filter, &acks, &notes,
-            account, &styler,
+            &visible, today, horizon, args.all, day_filter, &evidence, &styler,
         );
-        eprint!("Open which? number · words filter · q quits › ");
-        let _ = io::stderr().flush();
-        let Some(line) = read_line()? else {
-            return Ok(());
+        let line = match ui
+            .cooked_line("Open which? number · words filter · q quits › ")
+        {
+            LineRead::Text(line) => line,
+            LineRead::Eof => return Ok(()),
+            LineRead::Interrupted => return Err(GcalError::interrupt()),
         };
         let trimmed = line.trim();
         if trimmed.is_empty() {
@@ -86,16 +94,35 @@ pub(super) fn run_edit_picker<S: HomeSource>(
         }
         if let Ok(number) = trimmed.parse::<usize>() {
             if number >= 1 && number <= visible.len() {
-                return open_picked(
+                match browse::open(
+                    &mut ui,
                     args,
-                    config,
-                    vault,
-                    resolver,
-                    account,
                     &candidates,
-                    visible[number - 1].clone(),
-                    warnings,
-                );
+                    &visible,
+                    number - 1,
+                    &styler,
+                )? {
+                    browse::Outcome::Quit => return Ok(()),
+                    browse::Outcome::Back => continue,
+                    browse::Outcome::Refresh => {
+                        evidence = Evidence::load(&mut ui)?;
+                        let roots = load_series_roots_for_write(vault)?;
+                        for candidate in &mut candidates {
+                            *candidate = write::layer_candidate(
+                                candidate,
+                                config,
+                                vault,
+                                &mut ui.resolver,
+                                account,
+                                &evidence.notes,
+                                &roots,
+                                None,
+                            )?;
+                        }
+                        sort_candidates(&mut candidates);
+                        continue;
+                    }
+                }
             }
             eprintln!(
                 "{}",
@@ -145,11 +172,13 @@ fn print_picker(
     horizon: NaiveDate,
     all: bool,
     day_filter: Option<NaiveDate>,
-    acks: &AckBook,
-    notes: &NoteBook,
-    account: &str,
+    evidence: &Evidence,
     styler: &Styler,
 ) {
+    if rows.is_empty() {
+        eprintln!("{}", styler.dim("No matching events · try another filter"));
+        return;
+    }
     let width = style::terminal_width();
     let mut last_header: Option<String> = None;
     for (index, candidate) in rows.iter().enumerate() {
@@ -165,22 +194,46 @@ fn print_picker(
             eprintln!("{}", styler.bold(&header));
             last_header = Some(header);
         }
-        let row = format_row(
-            index + 1,
-            rows.len(),
-            candidate,
-            acks,
-            notes,
-            account,
-            styler,
-        );
-        let truncated = style::truncate(&row, width);
+        let row =
+            format_row(index + 1, rows.len(), candidate, evidence, styler);
+        let truncated = if styled_prefix(&row, width).len() < row.len() {
+            let prefix = styled_prefix(&row, width - 1);
+            let reset = if prefix.contains('\x1b') {
+                "\x1b[0m"
+            } else {
+                ""
+            };
+            format!("{prefix}{reset}…")
+        } else {
+            row
+        };
         if event_has_ended(candidate) {
             eprintln!("{}", styler.dim(&truncated));
         } else {
             eprintln!("{truncated}");
         }
     }
+}
+
+/// Split already styled output at a display-column boundary. Styler's
+/// color sequences take up no columns and must never be cut in half.
+pub(super) fn styled_prefix(text: &str, width: usize) -> &str {
+    use unicode_width::UnicodeWidthChar;
+    let mut used = 0;
+    let mut color = false;
+    for (offset, ch) in text.char_indices() {
+        if ch == '\x1b' {
+            color = true;
+        } else if color {
+            color = ch != 'm';
+        } else {
+            used += ch.width().unwrap_or(0);
+            if used > width {
+                return &text[..offset];
+            }
+        }
+    }
+    text
 }
 
 fn day_header(day: NaiveDate, today: NaiveDate) -> String {
@@ -196,19 +249,17 @@ fn format_row(
     number: usize,
     total: usize,
     candidate: &NoteCandidate,
-    acks: &AckBook,
-    notes: &NoteBook,
-    account: &str,
+    evidence: &Evidence,
     styler: &Styler,
 ) -> String {
     let width = total.to_string().len().max(1);
     let time = candidate.time.replace('-', "\u{2013}");
     let title = sanitize_title(&candidate.display_title());
     let mut meta = vec![
-        format!("from {}", candidate.organizer_name()),
+        format!("from {}", sanitize_title(&candidate.organizer_name())),
         answer_chip(candidate.event.my_answer).to_string(),
     ];
-    if unreviewed_ack(candidate, acks, notes, account) {
+    if evidence.unreviewed(candidate) {
         meta.push(styler.yellow("⚠"));
     }
     if let Some(summary) = note_summary(styler, candidate) {
@@ -227,23 +278,46 @@ fn sanitize_title(title: &str) -> String {
         .join(" ")
 }
 
-fn unreviewed_ack(
-    candidate: &NoteCandidate,
-    acks: &AckBook,
-    notes: &NoteBook,
-    account: &str,
-) -> bool {
-    if !candidate.event.is_external() {
-        return false;
+pub(super) struct Evidence {
+    pub(super) notes: NoteBook,
+    acks: AckBook,
+    account: String,
+    ack_enabled: bool,
+}
+
+impl Evidence {
+    pub(super) fn load(ui: &mut Interaction<'_>) -> Result<Self, GcalError> {
+        let notes = ui.note_book()?;
+        let (acks, warnings) =
+            journal::load_acks(&ui.vault).map_err(|error| {
+                GcalError::runtime(
+                    "journal",
+                    format!("read ack receipts: {error}"),
+                )
+            })?;
+        for warning in warnings {
+            ui.warn_once(&warning);
+        }
+        Ok(Self {
+            notes,
+            acks,
+            account: ui.account.clone(),
+            ack_enabled: ui.config.ack_mode() == GcalAckMode::External,
+        })
     }
-    let status = acks.status_for(
-        notes,
-        account,
-        &candidate.event.key.calendar_id,
-        &candidate.event.key.event_id,
-        candidate.event.series_id.as_deref(),
-    );
-    status.state == AckState::Unacked
+
+    pub(super) fn unreviewed(&self, candidate: &NoteCandidate) -> bool {
+        let event = &candidate.event;
+        self.ack_enabled
+            && event.is_external()
+            && !self.acks.acked(
+                &self.notes,
+                &self.account,
+                &event.key.calendar_id,
+                &event.key.event_id,
+                event.series_id.as_deref(),
+            )
+    }
 }
 
 fn event_has_ended(candidate: &NoteCandidate) -> bool {
@@ -256,112 +330,4 @@ fn event_has_ended(candidate: &NoteCandidate) -> bool {
         None => end.with_timezone(&chrono::Local).naive_local(),
     };
     local_end <= now
-}
-
-fn open_picked<S: HomeSource>(
-    args: &NoteArgs,
-    config: &GcalConfig,
-    vault: &Path,
-    resolver: &mut HomeResolver<S>,
-    account: &str,
-    fetched: &[NoteCandidate],
-    candidate: NoteCandidate,
-    warnings: Vec<String>,
-) -> Result<(), GcalError> {
-    let related_days = series_days(
-        fetched,
-        &candidate.event.key.calendar_id,
-        candidate.event.series_id.as_deref(),
-    );
-    let scope = match resolve_picker_scope(args, &candidate, vault, account) {
-        Ok(scope) => scope,
-        Err(error) if error.kind() == "cancelled" => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    let mut prepared = args.clone();
-    prepared.scope = Some(scope.as_str().to_string());
-    present_candidate(
-        &prepared,
-        config,
-        vault,
-        resolver,
-        account,
-        candidate,
-        warnings,
-        related_days,
-    )
-}
-
-/// Ruling 5: one-offs are This event; explicit `-s` wins; a single live
-/// noted scope is used; otherwise the This event / All events prompt.
-fn resolve_picker_scope(
-    args: &NoteArgs,
-    candidate: &NoteCandidate,
-    vault: &Path,
-    account: &str,
-) -> Result<NoteScope, GcalError> {
-    if !candidate.recurring() {
-        if args.scope.as_deref() == Some("series") {
-            return Err(GcalError::setup(
-                "bad_scope",
-                " `-s series` needs a recurring event".to_string(),
-            )
-            .with_hint("drop `-s series` for a one-off event"));
-        }
-        return Ok(NoteScope::Event);
-    }
-    if let Some(scope) = args.scope.as_deref() {
-        return match scope {
-            "event" => Ok(NoteScope::Event),
-            "series" => Ok(NoteScope::Series),
-            _ => Err(GcalError::setup(
-                "bad_scope",
-                format!("invalid scope {scope:?}; use event or series"),
-            )),
-        };
-    }
-    let live = live_note_scopes(candidate, vault, account)?;
-    match live.as_slice() {
-        [only] => {
-            if *only == NoteScope::Series {
-                let styler = Styler::detect_stderr();
-                eprintln!(
-                    "{}",
-                    styler.dim(
-                        "editing all events' note · -s event for this one"
-                    )
-                );
-            }
-            Ok(*only)
-        }
-        _ => pick_scope(candidate),
-    }
-}
-
-fn live_note_scopes(
-    candidate: &NoteCandidate,
-    vault: &Path,
-    account: &str,
-) -> Result<Vec<NoteScope>, GcalError> {
-    let (book, _) = load_notes_for_write(vault)?;
-    let mut scopes = Vec::new();
-    let event_live = book
-        .event(
-            account,
-            &candidate.event.key.calendar_id,
-            &candidate.event.key.event_id,
-        )
-        .is_some_and(|note| !note.cleared && !note.text.trim().is_empty());
-    if event_live {
-        scopes.push(NoteScope::Event);
-    }
-    if let Some(series) = candidate.event.series_id.as_deref() {
-        let series_live = book
-            .series(account, &candidate.event.key.calendar_id, series)
-            .is_some_and(|note| !note.cleared && !note.text.trim().is_empty());
-        if series_live {
-            scopes.push(NoteScope::Series);
-        }
-    }
-    Ok(scopes)
 }

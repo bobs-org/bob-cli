@@ -638,3 +638,63 @@ fn strip_ansi(text: &str) -> String {
     }
     output
 }
+
+#[test]
+fn pty_browse_arrows_move_and_escape_returns_to_the_cooked_list() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-pty");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let mut child = spawn_pty(&env, &fake, &["note", "-e"], &[]);
+    child.wait_for("Open which?");
+    assert!(PtyChild::is_cooked(&child.attrs()));
+    child.write_bytes(b"1\n");
+    child.wait_for("q back");
+    assert!(PtyChild::is_raw(&child.attrs()));
+    for (key, expected) in [
+        (b"\x1b[B", "─ 2 of 2 ─"),
+        (b"\x1b[A", "─ 1 of 2 ─"),
+        (b"\x1bOB", "─ 2 of 2 ─"),
+    ] {
+        child.output.clear();
+        child.write_bytes(key);
+        child.wait_for(expected);
+        child.wait_for("q back");
+    }
+    child.output.clear();
+    child.write_bytes(b"\x1b");
+    child.wait_for("Open which?");
+    assert!(PtyChild::is_cooked(&child.attrs()));
+    child.write_bytes(b"q\n");
+    assert_eq!(child.wait_exit(), Some(0));
+    assert_eq!(child.attrs(), child.before);
+    assert!(!env.vault().join(".bob/gcal/test-host.jsonl").exists());
+}
+
+#[test]
+fn pty_browse_interrupt_restores_terminal_at_list_card_and_note_prompt() {
+    for (stage, expected) in [
+        ("list", "Open which?"),
+        ("card", "q back"),
+        ("line", "Note › "),
+    ] {
+        let env = GcalEnv::new(&format!("bob-cli-gcal-browse-pty-{stage}"));
+        prepare(&env);
+        let fake = FakeGog::new(&env, "fake-gog");
+        fake.events_json(&session_events());
+        let mut child = spawn_pty(&env, &fake, &["note", "-e"], &[]);
+        child.wait_for("Open which?");
+        if stage != "list" {
+            child.write_bytes(b"1\n");
+            child.wait_for("q back");
+        }
+        if stage == "line" {
+            child.write_bytes(b"n");
+        }
+        child.wait_for(expected);
+        child.write_bytes(b"\x03");
+        assert_eq!(child.wait_exit(), Some(130), "{stage}: {}", child.text());
+        assert_eq!(child.attrs(), child.before);
+        assert!(!env.vault().join(".bob/gcal/test-host.jsonl").exists());
+    }
+}

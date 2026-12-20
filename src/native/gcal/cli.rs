@@ -85,7 +85,7 @@ fn note_command() -> ClapCommand {
              noted or not. A query without note text shows one event. Write \
              the same description grammar with TEXT, use `-d` to preview, \
              `-e` to edit in `$VISUAL`/`$EDITOR`/`vi` (with no QUERY, `-i`, or \
-             URL, a TTY opens a day-grouped picker), `-A` to adopt Google \
+             URL, browse event cards by day on a TTY), `-A` to adopt Google \
              directive and reason lines, and `-c` to clear.",
         )
         .disable_help_flag(true)
@@ -115,10 +115,13 @@ fn note_after_help() -> &'static str {
      and needs `-s` off a TTY. TEXT starts at the first directive token or \
      after `--`; argv words are joined into a line and normalized. A save on \
      the writer host immediately syncs an existing rendered day. `-e` with no \
-     QUERY, `-i`, or URL opens a day-grouped picker on a TTY: today and the \
-     next 6 days, then later notes in the 90-day window; `-D` lists one day; \
-     `-a` lists the window. A number opens that event; words filter titles; \
-     empty Return reprompts; `q` or EOF quits without writing. `-e` with a \
+     QUERY, `-i`, or URL opens a day-grouped picker on a TTY. Browse today \
+     and the next 6 days, then later notes in the 90-day window. Use `-D` \
+     for one day or `-a` for the window. Type words to filter titles or a \
+     number to open a card. On a card, Return or `e` edits, `n` adds a line, \
+     `c` clears with confirmation, and `S` switches scope on repeats. Use \
+     `j`/`k` or Down/Up to move, `?` for keys, and `q` or Esc to go back. \
+     Saving returns to the list. At the list, `q` or EOF quits. `-e` with a \
      selector edits the selected scope in `$VISUAL`, then `$EDITOR`, then \
      `vi` on a TTY; a git-style scissors block shows read-only context, \
      including inherited settings and valid routes. If this scope changes \
@@ -514,7 +517,7 @@ fn edit_arg() -> Arg {
         .long("edit")
         .short('e')
         .action(ArgAction::SetTrue)
-        .help("Edit the selected note, or pick an event when none is given")
+        .help("Edit the selected note, or browse event cards on a terminal")
 }
 
 fn event_id_arg() -> Arg {

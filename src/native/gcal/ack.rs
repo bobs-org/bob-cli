@@ -1,7 +1,7 @@
 //! Read-only queue and one-shot management for external Event Task receipts.
 
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     io::Write,
     path::Path,
 };
@@ -21,8 +21,8 @@ use super::{
     note::{self, NoteCandidate},
     session::{
         render_card, render_help, render_keys, session_fragile, CardOutcome,
-        CardState, InterruptGuard, KeyRead, RawGuard, Session, SessionCard,
-        SessionInput, SessionTotals,
+        CardState, Interaction, InterruptGuard, KeyRead, Session, SessionCard,
+        SessionTotals,
     },
     snapshot::{FetchContext, SnapshotEvent},
     ui, AckArgs, GcalError, NoteArgs,
@@ -1464,12 +1464,13 @@ fn run_session(
     let _interrupts = InterruptGuard::install();
     let styler = crate::native::style::Styler::detect_stderr();
     let mut session = Session {
-        config,
-        vault: vault.to_path_buf(),
-        account: account.to_string(),
-        resolver: HomeResolver::new(DiskHomeSource::new(vault)),
-        guard: RawGuard::enter(),
-        input: SessionInput::new(0),
+        ui: Interaction::new(
+            config,
+            vault,
+            account,
+            HomeResolver::new(DiskHomeSource::new(vault)),
+            journal::NoteVia::Ack,
+        ),
         cards: queue
             .rows
             .into_iter()
@@ -1481,10 +1482,9 @@ fn run_session(
         waiting: queue.waiting,
         include_waiting,
         totals: SessionTotals::default(),
-        warned: HashSet::new(),
     };
     for warning in &queue.warnings {
-        session.warn_once(warning);
+        session.ui.warn_once(warning);
     }
     if !queue.stale.is_empty() {
         eprintln!("Stale acknowledgements · moved since review?");
@@ -1526,14 +1526,14 @@ fn run_session(
             &candidate,
             session.position(),
             total,
-            &session.vault,
+            &session.ui.vault,
         ) {
             session.print_summary();
             return ui::report_error("ack", &error, "human");
         }
         render_keys(fragile);
         session.print_waiting_footer();
-        match session.input.read_session_key() {
+        match session.ui.input.read_session_key() {
             KeyRead::Interrupted => {
                 session.print_summary();
                 return 130;
@@ -1558,10 +1558,7 @@ fn run_session(
                 CardOutcome::Stay => {}
                 CardOutcome::Abort(code) => return code,
             },
-            KeyRead::Byte(b'o') => match session.do_open(index) {
-                CardOutcome::Stay => {}
-                CardOutcome::Abort(code) => return code,
-            },
+            KeyRead::Byte(b'o') => session.ui.open(&candidate),
             KeyRead::Byte(b'A') => match session.do_adopt(index) {
                 CardOutcome::Stay => {}
                 CardOutcome::Abort(code) => return code,
@@ -1586,7 +1583,7 @@ fn run_session(
                 }
             }
             KeyRead::Byte(b'\r') | KeyRead::Byte(b'\n') => {}
-            KeyRead::Byte(_) => {
+            KeyRead::Byte(_) | KeyRead::Up | KeyRead::Down | KeyRead::Other => {
                 eprintln!("press ? for the session keys");
             }
         }

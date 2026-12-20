@@ -79,7 +79,11 @@ one-shot selector such as `-i ID` in scripts.
 | Ctrl-C | Quit with exit code `130`; answers already given are saved. |
 | `?` | Show the available keys. |
 
-Arrow keys are ignored by the one-key session; they do not quit it. Esc by itself quits.
+The review session ignores arrow keys. Esc by itself quits.
+
+To revisit a reviewed event, run [`bob gcal note -e`](gcal-notes.md#browse-event-cards).
+The event cards there use the arrows to browse and `n` to append a line.
+In the review session, `n` writes a complete one-line note.
 
 When `n`, `e`, or `A` produces prose beginning with a valid route name and
 there is no explicit `@route`, the session asks whether to save the name as

@@ -23,6 +23,7 @@ use super::{
     model::{EventDateTime, GcalEvent, MyAnswer, ParsedNote},
     root, snapshot, ui, GcalError, NoteArgs,
 };
+mod browse;
 mod editor;
 mod picker;
 use editor::{context, sanitize_context};
@@ -471,13 +472,7 @@ fn inner(args: &NoteArgs) -> Result<(), GcalError> {
         && is_tty()
     {
         return picker::run_edit_picker(
-            args,
-            &config,
-            &vault,
-            &mut resolver,
-            &gog,
-            &account,
-            &calendars,
+            args, &config, &vault, resolver, &gog, &account, &calendars,
         );
     }
     if writing && !has_id && url_event.is_none() && args.query.is_empty() {
@@ -816,6 +811,11 @@ pub(crate) fn fetch_candidates<S: HomeSource>(
             });
         }
     }
+    sort_candidates(&mut candidates);
+    Ok((candidates, warnings))
+}
+
+fn sort_candidates(candidates: &mut [NoteCandidate]) {
     candidates.sort_by(|left, right| {
         left.sort_at
             .cmp(&right.sort_at)
@@ -826,7 +826,6 @@ pub(crate) fn fetch_candidates<S: HomeSource>(
                 left.event.key.event_id.cmp(&right.event.key.event_id)
             })
     });
-    Ok((candidates, warnings))
 }
 
 pub(crate) fn base_day_for(
@@ -2328,7 +2327,9 @@ fn present_candidate<S: HomeSource>(
                 }
                 prepared.clear = draft.is_empty();
                 if prepared.clear {
-                    if args.format.is_json() || !confirm_clear_note(scope)? {
+                    if args.format.is_json()
+                        || !confirm_yes(clear_prompt(scope))?
+                    {
                         return Ok(());
                     }
                     break;
@@ -2499,11 +2500,11 @@ pub(crate) fn ask_edit_again() -> Result<bool, GcalError> {
     }
 }
 
-fn confirm_clear_note(scope: NoteScope) -> Result<bool, GcalError> {
-    confirm_yes(match scope {
+pub(super) fn clear_prompt(scope: NoteScope) -> &'static str {
+    match scope {
         NoteScope::Event => "Clear this event's private note? [y/N] ",
         NoteScope::Series => "Clear the private note for all events? [y/N] ",
-    })
+    }
 }
 
 fn confirm_yes(prompt: &str) -> Result<bool, GcalError> {
@@ -3010,7 +3011,7 @@ fn print_show_human(
     );
     println!();
     if let Some(text) = scope_text.filter(|text| !text.trim().is_empty()) {
-        for line in write::canonical_display_lines(&text, candidate) {
+        for line in write::canonical_display_lines(&text, candidate, styler) {
             println!("  {line}");
         }
         println!();

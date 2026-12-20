@@ -579,7 +579,6 @@ pub(crate) enum NoteVia {
     Note,
     Ack,
     Json,
-    #[allow(dead_code)] // The browse walk supplies this on its own writes.
     Browse,
 }
 

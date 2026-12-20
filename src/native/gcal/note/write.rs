@@ -214,32 +214,16 @@ pub(super) fn write_one<S: HomeSource>(
                 newly_acked: false,
             });
         }
-        append(seed, vault, account, note_via(args), String::new(), "")?;
-        let receipt = apply_if_possible(
-            config,
+        let (receipt, effect) = commit_clear(
+            seed,
             vault,
+            config,
+            account,
+            note_via(args),
             &clear_candidate,
             &affected_days,
-            scope == NoteScope::Series,
-        );
+        )?;
         warnings.extend(receipt.warnings);
-        let detail = format!(
-            "{} · {}",
-            clear_effect(&clear_candidate, scope),
-            receipt.effect
-        );
-        let effect = effect_line(
-            candidate,
-            &clear_candidate,
-            scope,
-            affected_days
-                .iter()
-                .copied()
-                .filter(|day| *day >= candidate.day)
-                .min()
-                .unwrap_or(candidate.day),
-            &detail,
-        );
         print_result(
             args,
             &clear_candidate,
@@ -400,7 +384,43 @@ pub(super) fn write_one<S: HomeSource>(
     })
 }
 
-/// What the ack review session saved, without the note command's printing.
+fn commit_clear(
+    seed: &NoteSeed,
+    vault: &std::path::Path,
+    config: &GcalConfig,
+    account: &str,
+    via: journal::NoteVia,
+    cleared: &NoteCandidate,
+    affected_days: &[NaiveDate],
+) -> Result<(Receipt, String), GcalError> {
+    let candidate = &seed.candidate;
+    let scope = seed.scope;
+    append(seed, vault, account, via, String::new(), "")?;
+    let receipt = apply_if_possible(
+        config,
+        vault,
+        cleared,
+        affected_days,
+        scope == NoteScope::Series,
+    );
+    let detail =
+        format!("{} · {}", clear_effect(cleared, scope), receipt.effect);
+    let effect = effect_line(
+        candidate,
+        cleared,
+        scope,
+        affected_days
+            .iter()
+            .copied()
+            .filter(|day| *day >= candidate.day)
+            .min()
+            .unwrap_or(candidate.day),
+        &detail,
+    );
+    Ok((receipt, effect))
+}
+
+/// What an interactive session saved, without the note command's printing.
 ///
 /// The session renders its own cards and summaries, so it calls this instead
 /// of `write_one`: the same TEXT grammar, validation, preview/SEED helpers,
@@ -446,6 +466,29 @@ pub(crate) fn save_session_note<S: HomeSource>(
     let (book, mut warnings) = load_session_notes(vault)?;
     let candidate = &seed.candidate;
     let scope = seed.scope;
+    let mut affected = related_days.to_vec();
+    affected.push(candidate.day);
+    let affected = unique_days(affected);
+    // Empty input reaches this path only after a confirmed card clear.
+    if text.is_empty()
+        && matches!(via, journal::NoteVia::Browse)
+        && !seed.text().is_empty()
+    {
+        let cleared = rebuild_candidate(
+            candidate, config, vault, resolver, account, &book, scope, None,
+        )?;
+        let (receipt, effect_line) = commit_clear(
+            seed, vault, config, account, via, &cleared, &affected,
+        )?;
+        warnings.extend(receipt.warnings);
+        return Ok(SessionNoteSave {
+            unchanged: false,
+            warnings,
+            status: receipt.status,
+            status_detail: receipt.detail,
+            effect_line,
+        });
+    }
     let mut note = normalize(text);
     validate(&mut note, vault, candidate.day);
     refresh_invalid_spans(&mut note);
@@ -492,10 +535,6 @@ pub(crate) fn save_session_note<S: HomeSource>(
         was_unacked(config, vault, account, &rebuilt)?;
     warnings.extend(review_warnings);
     append(seed, vault, account, via, note.canonical, text)?;
-    let mut affected = related_days.to_vec();
-    affected.push(candidate.day);
-    affected.sort_unstable();
-    affected.dedup();
     let receipt = apply_if_possible(
         config,
         vault,
@@ -528,7 +567,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
     })
 }
 
-fn note_for_scope<'a>(
+pub(super) fn note_for_scope<'a>(
     candidate: &NoteCandidate,
     book: &'a journal::NoteBook,
     account: &str,
@@ -808,6 +847,31 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
     selected_scope: NoteScope,
     replacement: Option<&str>,
 ) -> Result<NoteCandidate, GcalError> {
+    let roots = super::load_series_roots_for_write(vault)?;
+    layer_candidate(
+        original,
+        config,
+        vault,
+        resolver,
+        account,
+        book,
+        &roots,
+        Some((selected_scope, replacement)),
+    )
+}
+
+/// Reapply the current journal to the immutable Google snapshot. A draft
+/// replaces only the selected scope. List refreshes use both saved scopes.
+pub(super) fn layer_candidate<S: HomeSource>(
+    original: &NoteCandidate,
+    config: &GcalConfig,
+    vault: &std::path::Path,
+    resolver: &mut HomeResolver<S>,
+    account: &str,
+    book: &journal::NoteBook,
+    learned_roots: &BTreeMap<(String, String), journal::LearnedRoot>,
+    draft: Option<(NoteScope, Option<&str>)>,
+) -> Result<NoteCandidate, GcalError> {
     let mut event = original.google_event.clone();
     let mut occurrence = matching_note(
         book.event(account, &event.key.calendar_id, &event.key.event_id),
@@ -819,20 +883,17 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
             account,
         )
     });
-    if selected_scope == NoteScope::Event {
-        occurrence =
-            replacement.map(|text| ParsedNote::parse(NoteScope::Event, text));
-    } else {
-        series =
-            replacement.map(|text| ParsedNote::parse(NoteScope::Series, text));
+    if let Some((scope, replacement)) = draft {
+        let parsed = replacement.map(|text| ParsedNote::parse(scope, text));
+        match scope {
+            NoteScope::Event => occurrence = parsed,
+            NoteScope::Series => series = parsed,
+        }
     }
     event.apply_notes(occurrence.as_ref(), series.as_ref());
-    let inclusion = classify::classify(
-        &event,
-        &DayWindow::new(original.day, bob_env::configured_timezone())?,
-        config,
-    );
-    let learned_roots = super::load_series_roots_for_write(vault)?;
+    let window = DayWindow::new(original.day, bob_env::configured_timezone())?;
+    let inclusion = classify::classify(&event, &window, config);
+    let sort_at = window.effective_start(&event);
     let learned = event.series_id.as_ref().and_then(|id| {
         learned_roots.get(&(event.key.calendar_id.clone(), id.clone()))
     });
@@ -882,7 +943,7 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
         calendar_mark: original.calendar_mark.clone(),
         day: original.day,
         time: original.time.clone(),
-        sort_at: original.sort_at,
+        sort_at,
         inclusion,
         root: chosen,
         clock,
@@ -1242,7 +1303,7 @@ fn effect_line(
     let scope_label = scope.label();
     let mut line = format!(
         "✓ {} · {scope_label} · {root_effect} · lands {}",
-        after.display_title(),
+        after.display_title().replace(char::is_control, " "),
         lands_day.format("%a %b %d")
     );
     if !status_detail.is_empty() {
@@ -2242,7 +2303,7 @@ fn print_result(
         );
         if !cleared && !canonical.is_empty() {
             println!();
-            for line in canonical_display_lines(canonical, candidate) {
+            for line in canonical_display_lines(canonical, candidate, styler) {
                 println!("  {line}");
             }
         }
@@ -2337,9 +2398,9 @@ pub(crate) fn show_result(
 pub(crate) fn canonical_display_lines(
     text: &str,
     candidate: &NoteCandidate,
+    styler: crate::native::style::Styler,
 ) -> Vec<String> {
     let display_note = normalize(text);
-    let styler = crate::native::style::Styler::detect();
     let hue = candidate.root.as_ref().and_then(|root| root.hue);
     color_spans(text, &display_note.spans, hue, styler)
         .lines()

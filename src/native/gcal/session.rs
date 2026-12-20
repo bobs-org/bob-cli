@@ -3,8 +3,7 @@
 //! The interrupt and termios guards, the single unbuffered input stream, the
 //! card renderer, the cooked-line prompts, and the ack-independent note
 //! persistence and editor helpers live here so the ack session and the
-//! browse walk share one behavior. Moved verbatim out of `ack.rs` with no
-//! output change.
+//! browse walk share one behavior. Queue bookkeeping belongs to Session.
 
 use std::{
     collections::{HashSet, VecDeque},
@@ -19,7 +18,7 @@ use super::{
     ack::AckRow,
     classify::Inclusion,
     config::GcalConfig,
-    journal::{self, AckScope, AckVia, NewAck},
+    journal::{self, AckScope, AckVia, NewAck, NoteVia},
     model::{GcalEvent, MyAnswer},
     note::{self, write::NoteSeed, NoteCandidate},
     ui, GcalError,
@@ -256,6 +255,9 @@ pub(crate) struct SessionInput {
 #[derive(Debug)]
 pub(crate) enum KeyRead {
     Byte(u8),
+    Up,
+    Down,
+    Other,
     Eof,
     Interrupted,
 }
@@ -329,31 +331,32 @@ impl SessionInput {
         self.pending.push_front(byte);
     }
 
-    /// Treat terminal cursor-key escape sequences as navigation noise. A
-    /// standalone Esc remains the session quit key.
+    /// Consume a whole CSI or SS3 key so its final byte can never act as
+    /// a command (notably A for adopt). Keep the next ordinary key after Esc.
     pub(crate) fn read_session_key(&mut self) -> KeyRead {
         let first = self.read_byte();
-        if !matches!(first, KeyRead::Byte(0x1b)) {
+        if !matches!(first, KeyRead::Byte(0x1b)) || !self.has_data(30) {
             return first;
         }
-        #[cfg(unix)]
-        if self.has_data(30) {
-            if matches!(self.read_byte(), KeyRead::Byte(b'[')) {
-                for _ in 0..8 {
-                    match self.read_byte() {
-                        KeyRead::Byte(byte @ 0x40..=0x7e) => {
-                            let _ = byte;
-                            return KeyRead::Byte(0);
-                        }
-                        KeyRead::Byte(_) => {}
-                        other => return other,
-                    }
-                }
-                return KeyRead::Byte(0);
+        match self.read_byte() {
+            KeyRead::Byte(b'[' | b'O') => {}
+            KeyRead::Byte(byte) => {
+                self.unread(byte);
+                return first;
             }
-            return KeyRead::Byte(0);
+            KeyRead::Eof => return first,
+            other => return other,
         }
-        first
+        while self.has_data(30) {
+            match self.read_byte() {
+                KeyRead::Byte(b'A') => return KeyRead::Up,
+                KeyRead::Byte(b'B') => return KeyRead::Down,
+                KeyRead::Byte(0x20..=0x3f) => {}
+                KeyRead::Interrupted => return KeyRead::Interrupted,
+                _ => return KeyRead::Other,
+            }
+        }
+        KeyRead::Other
     }
 
     /// Cooked line read: the caller suspends the raw guard first, so the
@@ -371,7 +374,11 @@ impl SessionInput {
                     break;
                 }
                 KeyRead::Byte(b'\n') => break,
+                KeyRead::Byte(0x03) => return LineRead::Interrupted,
                 KeyRead::Byte(byte) => bytes.push(byte),
+                _ => unreachable!(
+                    "read_byte only returns bytes, EOF or interruption"
+                ),
             }
         }
         if bytes.last() == Some(&b'\r') {
@@ -425,7 +432,7 @@ impl SessionInput {
                     self.unread(next);
                     break;
                 }
-                KeyRead::Eof | KeyRead::Interrupted => break,
+                _ => break,
             }
         }
     }
@@ -457,11 +464,6 @@ pub(crate) struct SessionTotals {
 /// session ends now with this exit code (quit, Ctrl-C, EOF, failure).
 pub(crate) enum CardOutcome {
     Stay,
-    Abort(i32),
-}
-
-pub(crate) enum PersistNoteOutcome {
-    Done,
     Abort(i32),
 }
 
@@ -522,11 +524,11 @@ pub(crate) fn session_wrap(
     let mut output = Vec::new();
     let mut line = String::new();
     let mut prefix = first_prefix;
-    let mut capacity = SESSION_WIDTH
-        .saturating_sub(session_display_width(prefix))
-        .max(1);
+    let width = SESSION_WIDTH.min(crate::native::style::terminal_width());
+    let mut capacity =
+        width.saturating_sub(session_display_width(prefix)).max(1);
     let mut used = 0;
-    for word in text.split_whitespace() {
+    for word in text.replace(char::is_control, " ").split_whitespace() {
         let word_width = session_display_width(word);
         if used > 0 && used + 1 + word_width <= capacity {
             line.push(' ');
@@ -539,9 +541,8 @@ pub(crate) fn session_wrap(
             line.clear();
             used = 0;
             prefix = continuation;
-            capacity = SESSION_WIDTH
-                .saturating_sub(session_display_width(prefix))
-                .max(1);
+            capacity =
+                width.saturating_sub(session_display_width(prefix)).max(1);
         }
         if word_width <= capacity {
             line.push_str(word);
@@ -555,9 +556,8 @@ pub(crate) fn session_wrap(
                 line.clear();
                 used = 0;
                 prefix = continuation;
-                capacity = SESSION_WIDTH
-                    .saturating_sub(session_display_width(prefix))
-                    .max(1);
+                capacity =
+                    width.saturating_sub(session_display_width(prefix)).max(1);
             }
             line.push(character);
             used += character_width;
@@ -578,10 +578,8 @@ pub(crate) fn session_display_width(text: &str) -> usize {
 pub(crate) fn session_progress(current: usize, total: usize) -> String {
     let label = format!("─ {current} of {total} ─");
     let width = session_display_width(&label);
-    if width >= SESSION_WIDTH {
-        return label;
-    }
-    format!("{label}{}", "─".repeat(SESSION_WIDTH - width))
+    let columns = SESSION_WIDTH.min(crate::native::style::terminal_width());
+    format!("{label}{}", "─".repeat(columns.saturating_sub(width)))
 }
 
 pub(crate) fn render_card(
@@ -728,90 +726,59 @@ pub(crate) enum Confirm {
     Quit(i32),
 }
 
-pub(crate) struct Session<'a> {
+/// Terminal and guarded writes shared by the catalog and the review queue.
+/// Neither layer may read buffered stdin while this owns the input stream.
+pub(crate) struct Interaction<'a> {
     pub(crate) config: &'a GcalConfig,
     pub(crate) vault: std::path::PathBuf,
     pub(crate) account: String,
     pub(crate) resolver: HomeResolver<DiskHomeSource>,
-    pub(crate) guard: RawGuard,
+    guard: RawGuard,
     pub(crate) input: SessionInput,
+    via: NoteVia,
+    warned: HashSet<String>,
+}
+
+pub(crate) struct Session<'a> {
+    pub(crate) ui: Interaction<'a>,
     pub(crate) cards: Vec<SessionCard>,
     pub(crate) waiting: Vec<AckRow>,
     pub(crate) include_waiting: bool,
     pub(crate) totals: SessionTotals,
-    pub(crate) warned: HashSet<String>,
 }
 
-impl<'a> Session<'a> {
+impl<'a> Interaction<'a> {
+    pub(crate) fn new(
+        config: &'a GcalConfig,
+        vault: &Path,
+        account: &str,
+        resolver: HomeResolver<DiskHomeSource>,
+        via: NoteVia,
+    ) -> Self {
+        Self {
+            config,
+            vault: vault.to_path_buf(),
+            account: account.to_string(),
+            resolver,
+            guard: RawGuard::enter(),
+            input: SessionInput::new(0),
+            via,
+            warned: HashSet::new(),
+        }
+    }
+
     pub(crate) fn warn_once(&mut self, warning: &str) {
         if self.warned.insert(warning.to_string()) {
             ui::warn(warning);
         }
     }
 
-    pub(crate) fn remaining(&self) -> usize {
-        self.cards
-            .iter()
-            .filter(|card| card.state != CardState::Done)
-            .count()
-    }
-
-    pub(crate) fn print_waiting_footer(&self) {
-        eprintln!(
-            "· {} awaiting your reply in Google Calendar{}",
-            self.waiting.len(),
-            if self.include_waiting {
-                " (included with -a)"
-            } else {
-                " · include with -a"
-            },
-        );
-    }
-
-    pub(crate) fn position(&self) -> usize {
-        self.cards
-            .iter()
-            .filter(|card| card.state != CardState::Pending)
-            .count()
-            + 1
-    }
-
-    pub(crate) fn print_summary(&self) {
-        let totals = &self.totals;
-        eprintln!(
-            "✓ {} acked · {} noted · {} skipped · {} series-covered",
-            totals.acked, totals.noted, totals.skipped, totals.covered,
-        );
-        let remaining = self.remaining();
-        if remaining > 0 {
-            if self.totals.skipped > 0 {
-                eprintln!(
-                    "→ {remaining} remaining · rerun `bob gcal ack` · {} skipped return next run",
-                    self.totals.skipped
-                );
-            } else {
-                eprintln!("→ {remaining} remaining · rerun `bob gcal ack`");
-            }
-        } else {
-            eprintln!("✓ queue complete for this window");
-        }
-        self.print_waiting_footer();
-    }
-
-    /// A checked failure: the failed card stays unanswered, earlier answers
-    /// stand, the error prints, and the session exits 1.
-    pub(crate) fn fail(&self, error: GcalError) -> CardOutcome {
-        ui::report_error("ack", &error, "human");
-        self.print_summary();
-        CardOutcome::Abort(1)
-    }
-
     /// Cooked line read with the raw guard suspended, so the terminal
     /// echoes and buffers the line and the editor sees a normal terminal.
     pub(crate) fn cooked_line(&mut self, prompt: &str) -> LineRead {
+        self.guard.suspend();
         eprint!("{prompt}");
         let _ = std::io::stderr().flush();
-        self.guard.suspend();
         let line = self.input.read_line();
         self.guard.resume();
         #[cfg(unix)]
@@ -819,6 +786,17 @@ impl<'a> Session<'a> {
             return LineRead::Interrupted;
         }
         line
+    }
+
+    pub(crate) fn confirm_clear(
+        &mut self,
+        scope: journal::NoteScope,
+    ) -> Result<bool, GcalError> {
+        match self.cooked_line(note::clear_prompt(scope)) {
+            LineRead::Text(answer) => Ok(note::is_yes(&answer)),
+            LineRead::Interrupted => Err(GcalError::interrupt()),
+            LineRead::Eof => Ok(false),
+        }
     }
 
     pub(crate) fn confirm(&mut self, prompt: &str) -> Confirm {
@@ -839,22 +817,23 @@ impl<'a> Session<'a> {
         }
     }
 
-    pub(crate) fn confirm_route_lookalike(
+    fn confirm_route_lookalike(
         &mut self,
         lookalike: &note::write::RouteLookalike,
-    ) -> note::write::RouteLookalikeChoice {
+    ) -> Result<note::write::RouteLookalikeChoice, GcalError> {
         loop {
             match self
                 .cooked_line(&note::write::route_lookalike_prompt(lookalike))
             {
-                LineRead::Interrupted | LineRead::Eof => {
-                    return note::write::RouteLookalikeChoice::Cancel;
+                LineRead::Interrupted => return Err(GcalError::interrupt()),
+                LineRead::Eof => {
+                    return Ok(note::write::RouteLookalikeChoice::Cancel)
                 }
                 LineRead::Text(line) => {
                     let choice =
                         note::write::parse_route_lookalike_choice(Some(&line));
                     if choice != note::write::RouteLookalikeChoice::Invalid {
-                        return choice;
+                        return Ok(choice);
                     }
                     eprintln!("choose Return/y, n, e, or q");
                 }
@@ -870,9 +849,10 @@ impl<'a> Session<'a> {
         candidate: &NoteCandidate,
         default_all: bool,
     ) -> ScopePick {
+        let title = candidate.display_title().replace(char::is_control, " ");
         eprintln!(
             "{} repeats · {} {} · {} · {}",
-            candidate.display_title(),
+            title,
             candidate.day.format("%A"),
             candidate.time,
             session_role(candidate),
@@ -885,7 +865,7 @@ impl<'a> Session<'a> {
         );
         eprintln!(
             "  2  All events   every {}{}",
-            candidate.display_title(),
+            title,
             if default_all { " (default)" } else { "" },
         );
         let prompt = if default_all {
@@ -940,6 +920,306 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub(crate) fn note_book(&mut self) -> Result<journal::NoteBook, GcalError> {
+        let (book, warnings) = note::write::load_session_notes(&self.vault)?;
+        for warning in &warnings {
+            self.warn_once(warning);
+        }
+        Ok(book)
+    }
+
+    pub(crate) fn note_seed(
+        &mut self,
+        candidate: &NoteCandidate,
+        book: &journal::NoteBook,
+        scope: journal::NoteScope,
+    ) -> Result<NoteSeed, GcalError> {
+        NoteSeed::capture(
+            candidate,
+            self.config,
+            &self.vault,
+            &mut self.resolver,
+            &self.account,
+            book,
+            scope,
+        )
+    }
+
+    pub(crate) fn save_draft(
+        &mut self,
+        related: &[chrono::NaiveDate],
+        seed: &mut NoteSeed,
+        text: &str,
+    ) -> Result<Option<String>, GcalError> {
+        let mut text = text.to_string();
+        let mut conflict = false;
+        loop {
+            let mut declined = Vec::<(usize, String)>::new();
+            let mut prompted_messages = Vec::<String>::new();
+            while let Some(lookalike) = note::write::route_lookalikes(
+                &text,
+                &self.vault,
+                seed.candidate.day,
+            )
+            .into_iter()
+            .find(|lookalike| {
+                !declined.iter().any(|(start, route)| {
+                    *start == lookalike.start && route == &lookalike.route
+                })
+            }) {
+                prompted_messages
+                    .push(note::write::route_lookalike_message(&lookalike));
+                match self.confirm_route_lookalike(&lookalike)? {
+                    note::write::RouteLookalikeChoice::SaveAsRoute => {
+                        let Some((_, rewritten)) =
+                            note::write::lookalike_fix(&text, &lookalike)
+                        else {
+                            return Err(GcalError::runtime(
+                                "route_lookalike",
+                                "could not rewrite the route-looking line"
+                                    .to_string(),
+                            ));
+                        };
+                        text = rewritten;
+                        declined.clear();
+                    }
+                    note::write::RouteLookalikeChoice::KeepProse => {
+                        declined.push((lookalike.start, lookalike.route));
+                    }
+                    note::write::RouteLookalikeChoice::Edit => {
+                        let Some(edited) =
+                            self.run_editor(seed, text, conflict)?
+                        else {
+                            return Ok(None);
+                        };
+                        text = edited;
+                        declined.clear();
+                    }
+                    note::write::RouteLookalikeChoice::Cancel => {
+                        eprintln!("cancelled · nothing was saved");
+                        return Ok(None);
+                    }
+                    note::write::RouteLookalikeChoice::Invalid => {
+                        unreachable!("the prompt retries invalid input")
+                    }
+                }
+            }
+            let saved = match note::write::save_session_note(
+                seed,
+                &self.vault,
+                self.config,
+                &self.account,
+                self.via,
+                &text,
+                &mut self.resolver,
+                related,
+            ) {
+                Err(error) if error.kind() == "stale_note" => {
+                    eprintln!("{}", error.message());
+                    match self.cooked_line(note::REOPEN_PROMPT) {
+                        LineRead::Interrupted => {
+                            return Err(GcalError::interrupt())
+                        }
+                        LineRead::Text(answer) if note::is_yes(&answer) => {}
+                        _ => return Ok(None),
+                    }
+                    let book = self.note_book()?;
+                    *seed =
+                        self.note_seed(&seed.candidate, &book, seed.scope)?;
+                    conflict = true;
+                    let Some(edited) = self.run_editor(seed, text, conflict)?
+                    else {
+                        return Ok(None);
+                    };
+                    text = edited;
+                    continue;
+                }
+                result => result?,
+            };
+            for warning in &saved.warnings {
+                if !prompted_messages.iter().any(|message| message == warning) {
+                    self.warn_once(warning);
+                }
+            }
+            if saved.unchanged {
+                eprintln!("unchanged · nothing was saved");
+                return Ok(None);
+            }
+            return Ok(Some(saved.effect_line));
+        }
+    }
+
+    /// Run `$VISUAL`/`$EDITOR` with `seed` above the scissors, mirroring the
+    /// note command's edit loop: validation errors keep the draft and offer
+    /// another round, while cancel or invalid text never answers the card.
+    pub(crate) fn run_editor(
+        &mut self,
+        snapshot: &NoteSeed,
+        mut seed: String,
+        conflict: bool,
+    ) -> Result<Option<String>, GcalError> {
+        loop {
+            self.guard.suspend();
+            let edited =
+                note::edit_text(&seed, snapshot, &self.vault, conflict);
+            self.guard.resume();
+            #[cfg(unix)]
+            if session_interrupted() {
+                return Err(GcalError::interrupt());
+            }
+            let trimmed = match edited {
+                Ok(text) => text.trim().to_string(),
+                Err(error) => {
+                    eprintln!("could not open the editor: {}", error.message());
+                    return Ok(None);
+                }
+            };
+            if matches!(self.via, NoteVia::Browse) {
+                if trimmed.is_empty() && snapshot.text().trim().is_empty() {
+                    return Ok(None);
+                }
+                if trimmed == snapshot.text().trim() {
+                    println!("✓ Unchanged · nothing was saved");
+                    ui::flush_stdout();
+                    return Ok(None);
+                }
+                if trimmed.is_empty() {
+                    return Ok(self
+                        .confirm_clear(snapshot.scope)?
+                        .then(String::new));
+                }
+            }
+            if trimmed.is_empty() {
+                eprintln!("unchanged · nothing was saved");
+                return Ok(None);
+            }
+            let errors = note::write::validation_errors(
+                &self.vault,
+                snapshot.candidate.day,
+                &trimmed,
+            );
+            if errors.is_empty() {
+                return Ok(Some(trimmed));
+            }
+            for error in &errors {
+                eprintln!("{error}");
+            }
+            match self.confirm("Edit again? [Y/n] ") {
+                Confirm::Yes => {
+                    seed = trimmed;
+                }
+                Confirm::No => return Ok(None),
+                Confirm::Quit(_) => return Err(GcalError::interrupt()),
+            }
+        }
+    }
+
+    pub(crate) fn append_ack(
+        &self,
+        candidate: &NoteCandidate,
+        scope: AckScope,
+    ) -> Result<(), GcalError> {
+        let event = &candidate.event;
+        let record = NewAck {
+            account: self.account.clone(),
+            calendar_id: event.key.calendar_id.clone(),
+            event_id: (scope == AckScope::Event)
+                .then(|| event.key.event_id.clone()),
+            series: (scope == AckScope::Series)
+                .then(|| event.series_id.clone().unwrap_or_default()),
+            scope,
+            acked: true,
+            via: AckVia::Ack,
+            seen: event.ack_seen(),
+        };
+        journal::append_ack(&self.vault, &journal::host_label(), &record)
+            .map_err(|error| {
+                GcalError::runtime(
+                    "journal",
+                    format!("append gcal ack receipt: {error}"),
+                )
+            })?;
+        Ok(())
+    }
+
+    pub(crate) fn open(&mut self, candidate: &NoteCandidate) {
+        let Some(url) = candidate.event.html_link.clone() else {
+            eprintln!("this event has no Calendar link to open");
+            return;
+        };
+        match super::signin::spawn_opener(&url, crate::native::google::GCAL) {
+            Ok(_) => eprintln!("↗ Opened {url} in a browser"),
+            Err(_) => {
+                eprintln!("⚠ couldn't open a browser; use the link above");
+                eprintln!("  {url}");
+            }
+        }
+        self.input.drain_repeats(b'o');
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn remaining(&self) -> usize {
+        self.cards
+            .iter()
+            .filter(|card| card.state != CardState::Done)
+            .count()
+    }
+
+    pub(crate) fn print_waiting_footer(&self) {
+        eprintln!(
+            "· {} awaiting your reply in Google Calendar{}",
+            self.waiting.len(),
+            if self.include_waiting {
+                " (included with -a)"
+            } else {
+                " · include with -a"
+            },
+        );
+    }
+
+    pub(crate) fn position(&self) -> usize {
+        self.cards
+            .iter()
+            .filter(|card| card.state != CardState::Pending)
+            .count()
+            + 1
+    }
+
+    pub(crate) fn print_summary(&self) {
+        let totals = &self.totals;
+        eprintln!(
+            "✓ {} acked · {} noted · {} skipped · {} series-covered",
+            totals.acked, totals.noted, totals.skipped, totals.covered,
+        );
+        let remaining = self.remaining();
+        if remaining > 0 {
+            if self.totals.skipped > 0 {
+                eprintln!(
+                    "→ {remaining} remaining · rerun `bob gcal ack` · {} skipped return next run",
+                    self.totals.skipped
+                );
+            } else {
+                eprintln!("→ {remaining} remaining · rerun `bob gcal ack`");
+            }
+        } else {
+            eprintln!("✓ queue complete for this window");
+        }
+        self.print_waiting_footer();
+    }
+
+    /// A checked failure: the failed card stays unanswered, earlier answers
+    /// stand, the error prints, and the session exits 1.
+    pub(crate) fn fail(&self, error: GcalError) -> CardOutcome {
+        if error.kind() == "interrupted" {
+            self.print_summary();
+            return CardOutcome::Abort(130);
+        }
+        ui::report_error("ack", &error, "human");
+        self.print_summary();
+        CardOutcome::Abort(1)
+    }
+
     pub(crate) fn related_days(&self, index: usize) -> Vec<chrono::NaiveDate> {
         let current = &self.cards[index].candidate;
         let Some(series) = current.event.series_id.as_deref() else {
@@ -964,22 +1244,22 @@ impl<'a> Session<'a> {
     /// covered (for example a series ack covering this run's other
     /// instances). Covered rows count as series-covered, never as answers.
     pub(crate) fn refold(&mut self) -> Result<(), GcalError> {
-        let (notes, note_warnings) =
-            journal::load_notes(&self.vault).map_err(|error| {
+        let (notes, note_warnings) = journal::load_notes(&self.ui.vault)
+            .map_err(|error| {
                 GcalError::runtime(
                     "journal",
                     format!("read private-note evidence: {error}"),
                 )
             })?;
         let (acks, ack_warnings) =
-            journal::load_acks(&self.vault).map_err(|error| {
+            journal::load_acks(&self.ui.vault).map_err(|error| {
                 GcalError::runtime(
                     "journal",
                     format!("read ack receipts: {error}"),
                 )
             })?;
         for warning in note_warnings.into_iter().chain(ack_warnings) {
-            self.warn_once(&warning);
+            self.ui.warn_once(&warning);
         }
         let mut covered = 0;
         for card in &mut self.cards {
@@ -989,7 +1269,7 @@ impl<'a> Session<'a> {
             let event = &card.candidate.event;
             let status = acks.status_for(
                 &notes,
-                &self.account,
+                &self.ui.account,
                 &event.key.calendar_id,
                 &event.key.event_id,
                 event.series_id.as_deref(),
@@ -1008,7 +1288,7 @@ impl<'a> Session<'a> {
             let event = &row.candidate.event;
             let status = acks.status_for(
                 &notes,
-                &self.account,
+                &self.ui.account,
                 &event.key.calendar_id,
                 &event.key.event_id,
                 event.series_id.as_deref(),
@@ -1032,26 +1312,7 @@ impl<'a> Session<'a> {
             return Ok(());
         }
         let candidate = note::clone_candidate(&self.cards[index].candidate);
-        let event = &candidate.event;
-        let record = NewAck {
-            account: self.account.clone(),
-            calendar_id: event.key.calendar_id.clone(),
-            event_id: (scope == AckScope::Event)
-                .then(|| event.key.event_id.clone()),
-            series: (scope == AckScope::Series)
-                .then(|| event.series_id.clone().unwrap_or_default()),
-            scope,
-            acked: true,
-            via: AckVia::Ack,
-            seen: event.ack_seen(),
-        };
-        journal::append_ack(&self.vault, &journal::host_label(), &record)
-            .map_err(|error| {
-                GcalError::runtime(
-                    "journal",
-                    format!("append gcal ack receipt: {error}"),
-                )
-            })?;
+        self.ui.append_ack(&candidate, scope)?;
         // Mark the answered card before refolding so series-covered
         // siblings count separately from this manual ack.
         self.cards[index].state = CardState::Done;
@@ -1062,146 +1323,8 @@ impl<'a> Session<'a> {
             candidate.display_title(),
             scope.as_str()
         );
-        eprintln!("  {}", session_writer_hint(self.config));
+        eprintln!("  {}", session_writer_hint(self.ui.config));
         Ok(())
-    }
-
-    fn note_book(&mut self) -> Result<journal::NoteBook, GcalError> {
-        let (book, warnings) = note::write::load_session_notes(&self.vault)?;
-        for warning in &warnings {
-            self.warn_once(warning);
-        }
-        Ok(book)
-    }
-
-    fn note_seed(
-        &mut self,
-        index: usize,
-        book: &journal::NoteBook,
-        scope: journal::NoteScope,
-    ) -> Result<NoteSeed, GcalError> {
-        NoteSeed::capture(
-            &self.cards[index].candidate,
-            self.config,
-            &self.vault,
-            &mut self.resolver,
-            &self.account,
-            book,
-            scope,
-        )
-    }
-
-    pub(crate) fn persist_note(
-        &mut self,
-        index: usize,
-        seed: &mut NoteSeed,
-        text: &str,
-    ) -> Result<PersistNoteOutcome, GcalError> {
-        let related = self.related_days(index);
-        let mut text = text.to_string();
-        let mut conflict = false;
-        loop {
-            let mut declined = Vec::<(usize, String)>::new();
-            let mut prompted_messages = Vec::<String>::new();
-            while let Some(lookalike) = note::write::route_lookalikes(
-                &text,
-                &self.vault,
-                seed.candidate.day,
-            )
-            .into_iter()
-            .find(|lookalike| {
-                !declined.iter().any(|(start, route)| {
-                    *start == lookalike.start && route == &lookalike.route
-                })
-            }) {
-                prompted_messages
-                    .push(note::write::route_lookalike_message(&lookalike));
-                match self.confirm_route_lookalike(&lookalike) {
-                    note::write::RouteLookalikeChoice::SaveAsRoute => {
-                        let Some((_, rewritten)) =
-                            note::write::lookalike_fix(&text, &lookalike)
-                        else {
-                            return Err(GcalError::runtime(
-                                "route_lookalike",
-                                "could not rewrite the route-looking line"
-                                    .to_string(),
-                            ));
-                        };
-                        text = rewritten;
-                        declined.clear();
-                    }
-                    note::write::RouteLookalikeChoice::KeepProse => {
-                        declined.push((lookalike.start, lookalike.route));
-                    }
-                    note::write::RouteLookalikeChoice::Edit => {
-                        match self.run_editor(seed, text, conflict) {
-                            Ok(Some(edited)) => {
-                                text = edited;
-                                declined.clear();
-                            }
-                            Ok(None) => return Ok(PersistNoteOutcome::Done),
-                            Err(code) => {
-                                return Ok(PersistNoteOutcome::Abort(code));
-                            }
-                        }
-                    }
-                    note::write::RouteLookalikeChoice::Cancel => {
-                        eprintln!("cancelled · nothing was saved");
-                        return Ok(PersistNoteOutcome::Done);
-                    }
-                    note::write::RouteLookalikeChoice::Invalid => {
-                        unreachable!("the prompt retries invalid input")
-                    }
-                }
-            }
-            let saved = match note::write::save_session_note(
-                seed,
-                &self.vault,
-                self.config,
-                &self.account,
-                journal::NoteVia::Ack,
-                &text,
-                &mut self.resolver,
-                &related,
-            ) {
-                Err(error) if error.kind() == "stale_note" => {
-                    eprintln!("{}", error.message());
-                    match self.cooked_line(note::REOPEN_PROMPT) {
-                        LineRead::Interrupted => {
-                            return Ok(PersistNoteOutcome::Abort(130))
-                        }
-                        LineRead::Text(answer) if note::is_yes(&answer) => {}
-                        _ => return Ok(PersistNoteOutcome::Done),
-                    }
-                    let book = self.note_book()?;
-                    *seed = self.note_seed(index, &book, seed.scope)?;
-                    conflict = true;
-                    match self.run_editor(seed, text, conflict) {
-                        Ok(Some(edited)) => text = edited,
-                        Ok(None) => return Ok(PersistNoteOutcome::Done),
-                        Err(code) => {
-                            return Ok(PersistNoteOutcome::Abort(code))
-                        }
-                    }
-                    continue;
-                }
-                result => result?,
-            };
-            for warning in &saved.warnings {
-                if !prompted_messages.iter().any(|message| message == warning) {
-                    self.warn_once(warning);
-                }
-            }
-            if saved.unchanged {
-                eprintln!("unchanged · nothing was saved");
-                return Ok(PersistNoteOutcome::Done);
-            }
-            self.cards[index].state = CardState::Done;
-            self.totals.noted += 1;
-            self.refold()?;
-            eprintln!("{}", saved.effect_line);
-            return Ok(PersistNoteOutcome::Done);
-        }
     }
 
     pub(crate) fn do_ack(&mut self, index: usize) -> CardOutcome {
@@ -1209,7 +1332,7 @@ impl<'a> Session<'a> {
         let scope = if !candidate.recurring() {
             AckScope::Event
         } else {
-            match self.prompt_scope(&candidate, true) {
+            match self.ui.prompt_scope(&candidate, true) {
                 ScopePick::Event => AckScope::Event,
                 ScopePick::Series => AckScope::Series,
                 ScopePick::Cancel => return CardOutcome::Stay,
@@ -1221,61 +1344,27 @@ impl<'a> Session<'a> {
         };
         match self.persist_ack(index, scope) {
             Ok(()) => {
-                self.input.drain_repeats(b'a');
+                self.ui.input.drain_repeats(b'a');
                 CardOutcome::Stay
             }
             Err(error) => self.fail(error),
         }
     }
 
-    /// Run `$VISUAL`/`$EDITOR` with `seed` above the scissors, mirroring the
-    /// note command's edit loop: validation errors keep the draft and offer
-    /// another round, while cancel or invalid text never answers the card.
-    pub(crate) fn run_editor(
+    fn persist_note(
         &mut self,
-        snapshot: &NoteSeed,
-        mut seed: String,
-        conflict: bool,
-    ) -> Result<Option<String>, i32> {
-        loop {
-            self.guard.suspend();
-            let edited =
-                note::edit_text(&seed, snapshot, &self.vault, conflict);
-            self.guard.resume();
-            #[cfg(unix)]
-            if session_interrupted() {
-                return Err(130);
-            }
-            let trimmed = match edited {
-                Ok(text) => text.trim().to_string(),
-                Err(error) => {
-                    eprintln!("could not open the editor: {}", error.message());
-                    return Ok(None);
-                }
-            };
-            if trimmed.is_empty() {
-                eprintln!("unchanged · nothing was saved");
-                return Ok(None);
-            }
-            let errors = note::write::validation_errors(
-                &self.vault,
-                snapshot.candidate.day,
-                &trimmed,
-            );
-            if errors.is_empty() {
-                return Ok(Some(trimmed));
-            }
-            for error in &errors {
-                eprintln!("{error}");
-            }
-            match self.confirm("Edit again? [Y/n] ") {
-                Confirm::Yes => {
-                    seed = trimmed;
-                }
-                Confirm::No => return Ok(None),
-                Confirm::Quit(code) => return Err(code),
-            }
+        index: usize,
+        seed: &mut NoteSeed,
+        text: &str,
+    ) -> Result<(), GcalError> {
+        let related = self.related_days(index);
+        if let Some(effect) = self.ui.save_draft(&related, seed, text)? {
+            self.cards[index].state = CardState::Done;
+            self.totals.noted += 1;
+            self.refold()?;
+            eprintln!("{effect}");
         }
+        Ok(())
     }
 
     pub(crate) fn save_after_editor(
@@ -1284,33 +1373,29 @@ impl<'a> Session<'a> {
         mut snapshot: NoteSeed,
         seed: String,
     ) -> CardOutcome {
-        match self.run_editor(&snapshot, seed, false) {
-            Ok(Some(text)) => {
-                match self.persist_note(index, &mut snapshot, &text) {
-                    Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
-                    Ok(PersistNoteOutcome::Abort(code)) => {
-                        self.print_summary();
-                        CardOutcome::Abort(code)
+        let result =
+            self.ui
+                .run_editor(&snapshot, seed, false)
+                .and_then(|edited| {
+                    if let Some(text) = edited {
+                        self.persist_note(index, &mut snapshot, &text)?;
                     }
-                    Err(error) => self.fail(error),
-                }
-            }
-            Ok(None) => CardOutcome::Stay,
-            Err(code) => {
-                self.print_summary();
-                CardOutcome::Abort(code)
-            }
+                    Ok(())
+                });
+        match result {
+            Ok(()) => CardOutcome::Stay,
+            Err(error) => self.fail(error),
         }
     }
 
     pub(crate) fn do_note_line(&mut self, index: usize) -> CardOutcome {
         // Scope is chosen after typing. Freeze both possible records first.
-        let book = match self.note_book() {
+        let book = match self.ui.note_book() {
             Ok(book) => book,
             Err(error) => return self.fail(error),
         };
         eprintln!("Note text: prose or note directives; prefix route names with @ to set a root.");
-        let draft = match self.cooked_line("Note › ") {
+        let draft = match self.ui.cooked_line("Note › ") {
             LineRead::Interrupted => {
                 self.print_summary();
                 return CardOutcome::Abort(130);
@@ -1326,7 +1411,7 @@ impl<'a> Session<'a> {
             return CardOutcome::Stay;
         }
         let candidate = note::clone_candidate(&self.cards[index].candidate);
-        let scope = match self.note_scope(&candidate) {
+        let scope = match self.ui.note_scope(&candidate) {
             Ok(Some(scope)) => scope,
             Ok(None) => return CardOutcome::Stay,
             Err(code) => {
@@ -1334,19 +1419,16 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        let mut seed = match self.note_seed(index, &book, scope) {
+        let mut seed = match self.ui.note_seed(&candidate, &book, scope) {
             Ok(seed) => seed,
             Err(error) => return self.fail(error),
         };
         match self.persist_note(index, &mut seed, &draft) {
-            Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
-            Ok(PersistNoteOutcome::Abort(code)) => {
-                self.print_summary();
-                CardOutcome::Abort(code)
-            }
+            Ok(()) => CardOutcome::Stay,
             Err(error) if error.kind() == "invalid_note" => {
                 eprintln!("{}", error.message());
-                match self.confirm("Open the editor with this draft? [Y/n] ") {
+                match self.ui.confirm("Open the editor with this draft? [Y/n] ")
+                {
                     Confirm::Yes => self.save_after_editor(index, seed, draft),
                     Confirm::No => CardOutcome::Stay,
                     Confirm::Quit(code) => {
@@ -1361,7 +1443,7 @@ impl<'a> Session<'a> {
 
     pub(crate) fn do_editor(&mut self, index: usize) -> CardOutcome {
         let candidate = note::clone_candidate(&self.cards[index].candidate);
-        let scope = match self.note_scope(&candidate) {
+        let scope = match self.ui.note_scope(&candidate) {
             Ok(Some(scope)) => scope,
             Ok(None) => return CardOutcome::Stay,
             Err(code) => {
@@ -1369,11 +1451,11 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        let book = match self.note_book() {
+        let book = match self.ui.note_book() {
             Ok(book) => book,
             Err(error) => return self.fail(error),
         };
-        let seed = match self.note_seed(index, &book, scope) {
+        let seed = match self.ui.note_seed(&candidate, &book, scope) {
             Ok(seed) => seed,
             Err(error) => return self.fail(error),
         };
@@ -1394,7 +1476,7 @@ impl<'a> Session<'a> {
             );
             return CardOutcome::Stay;
         }
-        let scope = match self.note_scope(&candidate) {
+        let scope = match self.ui.note_scope(&candidate) {
             Ok(Some(scope)) => scope,
             Ok(None) => return CardOutcome::Stay,
             Err(code) => {
@@ -1402,11 +1484,11 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        let book = match self.note_book() {
+        let book = match self.ui.note_book() {
             Ok(book) => book,
             Err(error) => return self.fail(error),
         };
-        let mut seed = match self.note_seed(index, &book, scope) {
+        let mut seed = match self.ui.note_seed(&candidate, &book, scope) {
             Ok(seed) => seed,
             Err(error) => return self.fail(error),
         };
@@ -1417,7 +1499,7 @@ impl<'a> Session<'a> {
             return CardOutcome::Stay;
         }
         let errors = note::write::validation_errors(
-            &self.vault,
+            &self.ui.vault,
             candidate.day,
             adopted.trim(),
         );
@@ -1425,7 +1507,7 @@ impl<'a> Session<'a> {
             for error in &errors {
                 eprintln!("{error}");
             }
-            match self.confirm("Open the editor with this draft? [Y/n] ") {
+            match self.ui.confirm("Open the editor with this draft? [Y/n] ") {
                 Confirm::Yes => {
                     return self.save_after_editor(
                         index,
@@ -1441,30 +1523,9 @@ impl<'a> Session<'a> {
             }
         }
         match self.persist_note(index, &mut seed, adopted.trim()) {
-            Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
-            Ok(PersistNoteOutcome::Abort(code)) => {
-                self.print_summary();
-                CardOutcome::Abort(code)
-            }
+            Ok(()) => CardOutcome::Stay,
             Err(error) => self.fail(error),
         }
-    }
-
-    pub(crate) fn do_open(&mut self, index: usize) -> CardOutcome {
-        let candidate = &self.cards[index].candidate;
-        let Some(url) = candidate.event.html_link.clone() else {
-            eprintln!("this event has no Calendar link to open");
-            return CardOutcome::Stay;
-        };
-        match super::signin::spawn_opener(&url, crate::native::google::GCAL) {
-            Ok(_) => eprintln!("↗ Opened {url} in a browser"),
-            Err(_) => {
-                eprintln!("⚠ couldn't open a browser; use the link above");
-                eprintln!("  {url}");
-            }
-        }
-        self.input.drain_repeats(b'o');
-        CardOutcome::Stay
     }
 
     pub(crate) fn do_skip(&mut self, index: usize) -> CardOutcome {
@@ -1472,7 +1533,7 @@ impl<'a> Session<'a> {
         self.cards[index].state = CardState::Skipped;
         self.totals.skipped += 1;
         eprintln!("→ Skipped {title} · returns next run");
-        self.input.drain_repeats(b's');
+        self.ui.input.drain_repeats(b's');
         CardOutcome::Stay
     }
 }

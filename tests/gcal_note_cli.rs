@@ -3080,7 +3080,7 @@ fn edit_picker_lists_membership_and_edits_by_event_id() {
     assert_eq!(journal_note_count(&env), 1);
 
     let saved =
-        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Alpha\n2\n");
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Alpha\n2\ne");
     assert_eq!(saved.status.code(), Some(0), "{}", stderr(&saved));
     assert!(
         stdout(&saved).contains("Alpha Planning"),
@@ -3098,7 +3098,7 @@ fn edit_picker_lists_membership_and_edits_by_event_id() {
             record["kind"] == "gcal.note" && record["key"]["event_id"] == "a2"
         })
         .unwrap();
-    assert_eq!(record["via"], "note");
+    assert_eq!(record["via"], "browse");
 }
 
 #[test]
@@ -3130,7 +3130,8 @@ fn edit_picker_empty_return_reprompts_then_opens() {
     let fake = FakeGog::new(&env, "fake-gog");
     install_edit_picker_calendar(&env, &fake);
     let visual = family_visual(&env);
-    let output = run_note_edit(&env, &fake, &visual, &["note", "-e"], "\n2\n");
+    let output =
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "\n2\n\n");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
         stdout(&output).contains("Lenny's Birthday"),
@@ -3159,7 +3160,7 @@ fn edit_picker_one_noted_scope_defaults_to_series() {
     let visual = family_visual(&env);
     // "Standup" also matches "Morning Standup"; row 2 is the series occurrence.
     let output =
-        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Standup\n2\n");
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Standup\n2\ne");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let err = stderr(&output);
     assert!(
@@ -3212,7 +3213,7 @@ fn edit_picker_opens_the_chosen_series_occurrence() {
         &fake,
         &visual,
         &["note", "-e", "-s", "event"],
-        "moved\n1\n",
+        "moved\n1\ne",
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
@@ -4608,4 +4609,270 @@ fn an_editor_clear_checks_only_the_selected_scope() {
             assert_eq!(journal_note_count(&env), 3);
         }
     }
+}
+
+fn browse_records(env: &GcalEnv) -> Vec<Value> {
+    // A rendered day also gets row and link records from the writer's sync.
+    fs::read_to_string(env.vault().join(".bob/gcal/test-host.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .filter(|record| {
+            record["kind"] == "gcal.note" || record["kind"] == "gcal.ack"
+        })
+        .collect()
+}
+
+#[test]
+fn browse_filtered_navigation_ack_then_append_without_another_fetch() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-append");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    // Identical titles. Visit both, ack the second, then try ack again
+    // before adding a note to that same (now reviewed) event.
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "Alpha\n1\n?jkja2\nanFirst line\n2\nnSecond line\n2\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(cards.contains("─ 1 of 2 ─"), "{cards}");
+    assert!(cards.contains("─ 2 of 2 ─"), "{cards}");
+    assert!(cards.contains("e or Return"), "{cards}");
+    assert!(cards.contains("n add a line"), "{cards}");
+    assert!(cards.contains("lands as"), "{cards}");
+    assert!(cards.contains("a ack"), "{cards}");
+    let last_card = cards.rsplit_once("─ 2 of 2 ─").unwrap().1;
+    assert!(!last_card.contains("a ack"), "{last_card}");
+    assert!(
+        last_card.contains("First line\n  Second line"),
+        "{last_card}"
+    );
+    assert!(last_card.contains("c clear"), "{last_card}");
+    assert!(!last_card.contains("S scope"), "{last_card}");
+    assert!(!last_card.contains("A adopt"), "{last_card}");
+    assert!(last_card.contains("✎ this event"), "{last_card}");
+    let refreshed = cards.rsplit_once("q back").unwrap().1;
+    assert!(refreshed.contains("Alpha Planning"), "{refreshed}");
+    assert!(refreshed.contains("✎ this event"), "{refreshed}");
+    assert!(!refreshed.contains("Lenny"), "{refreshed}");
+    assert!(stdout(&out).contains("✓ Acked Alpha Planning"));
+    assert_eq!(stdout(&out).matches("✓ Alpha Planning").count(), 2);
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 4, "{records:?}");
+    assert_eq!(records[1]["kind"], "gcal.ack");
+    for record in &records[1..] {
+        assert_eq!(record["key"]["event_id"], "a2");
+    }
+    assert_eq!(records[2]["text"], "First line");
+    assert_eq!(records[3]["text"], "First line\nSecond line");
+    assert_eq!(records[3]["via"], "browse");
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|argv| argv.iter().any(|arg| arg == "events"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn browse_series_toggle_rebuilds_siblings_and_clear_needs_yes() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-scope");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    // Choose This event by default, switch to the series and save. From
+    // the other occurrence toggle back to add a local note and clear it.
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "Standup\n2\n\nSn@family -15\n3\nSnLocal only\n3\n1\nc\ncy\nq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(cards.contains("Which? [1]"), "{cards}");
+    assert!(cards.contains("S scope"), "{cards}");
+    assert!(
+        cards.contains("all events (read only)\n  @family -15"),
+        "{cards}"
+    );
+    assert_eq!(
+        cards
+            .matches("Clear this event's private note? [y/N]")
+            .count(),
+        2,
+        "{cards}"
+    );
+    let refreshed = cards.rsplit_once("Clear this event's").unwrap().1;
+    assert_eq!(refreshed.matches("✎ all events").count(), 2, "{refreshed}");
+    assert!(
+        !refreshed.contains("this event + all events"),
+        "{refreshed}"
+    );
+    let effects = stdout(&out);
+    assert!(effects.contains("cleared this event"), "{effects}");
+    assert!(effects.contains("all events still sets"), "{effects}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 4, "{records:?}");
+    assert_eq!(records[1]["key"]["series"], "standup-series");
+    assert_eq!(records[2]["key"]["event_id"], "s-moved");
+    assert_eq!(records[2]["text"], "Local only");
+    assert_eq!(records[3]["text"], "");
+    assert_eq!(records[3]["via"], "browse");
+}
+
+#[test]
+fn browse_route_confirmation_and_conflict_keep_the_original() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-route");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "birthday\n1\nnfamily -30 Drive\n\n1\nn@job\nn\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(cards.contains("save it as @family?"), "{cards}");
+    assert!(cards.contains("@family conflicts with @job"), "{cards}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[1]["text"], "@family\n-30 Drive");
+}
+
+#[test]
+fn browse_adopt_is_only_offered_on_an_empty_fragile_card() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-adopt");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    let mut event = guest_event(
+        "lunch",
+        "Lunch",
+        "2026-10-31T13:00:00-04:00",
+        "2026-10-31T14:00:00-04:00",
+    );
+    event["description"] = json!("-30 Drive there\nOther prose");
+    fake.events_json(&events_envelope(vec![event]));
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "1\nA1\nAqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert_eq!(cards.matches("A adopt").count(), 1, "{cards}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["text"], "-30 Drive there");
+    assert_eq!(records[0]["via"], "browse");
+}
+
+#[test]
+fn browse_eof_cancel_interruption_and_stale_editor_never_save() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-cancel");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+    for (input, code) in [
+        ("1\n", 0),
+        ("later\n1\nc", 0),
+        ("2\n\x03", 130),
+        ("2\nn\x03", 130),
+    ] {
+        let out = run_note_edit(&env, &fake, &visual, &["note", "-e"], input);
+        assert_eq!(out.status.code(), Some(code), "{}", stderr(&out));
+        assert_eq!(journal_note_count(&env), 1);
+    }
+    let competing = event_note(
+        "test-host",
+        "2026-10-29T12:00:00-04:00",
+        "birthday",
+        "Other draft",
+    );
+    let journal = env.vault().join(".bob/gcal/test-host.jsonl");
+    write_script(&visual, &format!(
+        "#!/bin/sh\nprintf '%s\\n' '{competing}' >> '{}'\nprintf '%s\\n' 'My draft' > \"$1\"\n",
+        journal.display(),
+    ));
+    let out =
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "2\nen\nqq\n");
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains("this note changed since you opened it"));
+    assert!(stderr(&out).contains("My draft"));
+    assert_eq!(journal_note_count(&env), 2);
+    assert!(!fs::read_to_string(journal).unwrap().contains("My draft"));
+}
+
+#[test]
+fn browse_editor_clear_removes_the_last_later_note_from_the_list() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-editor-clear");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = env.root().join("empty.sh");
+    write_script(&visual, "#!/bin/sh\n: > \"$1\"\n");
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e"],
+        "later\n1\nen\ney\nq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert_eq!(
+        cards
+            .matches("Clear this event's private note? [y/N]")
+            .count(),
+        2
+    );
+    let refreshed = cards.rsplit_once("[y/N]").unwrap().1;
+    assert!(refreshed.contains("Open which?"), "{refreshed}");
+    assert!(!refreshed.contains("Later notes"), "{refreshed}");
+    assert!(!refreshed.contains("Later Coffee"), "{refreshed}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records[1]["text"], "");
+    assert_eq!(records[1]["via"], "browse");
+}
+
+#[test]
+fn browse_card_opens_link_and_ignores_skip_without_answering() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-open");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    // The fixture PATH contains browser guard shims.
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "2\nso?qq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(
+        cards.contains("Opened https://calendar.google.com/event?eid=birthday"),
+        "{cards}"
+    );
+    assert!(cards.contains("e or Return"), "{cards}");
+    assert_eq!(cards.matches("Open which?").count(), 2);
+    assert!(stdout(&out).is_empty());
+    assert_eq!(browse_records(&env).len(), 1);
 }

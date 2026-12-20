@@ -162,9 +162,10 @@ a note does not append a separate ack record. See
 - **Fold.** Last writer wins, ordered by `(ts, host, path, line)` exactly like
   series roots. `text: ""` is a clear. The fold remembers that a key was
   cleared, as opposed to never noted. Records are append-only.
-- **Write source.** New records, including clears, carry `via`. Human
-  `bob gcal note` writes use `note`, including the picker. Notes written
-  during `bob gcal ack` use `ack`. Any `-f json` write uses `json`. Readers
+- **Write source.** New records, including clears, carry `via`. Writes from
+  a `bob gcal note -e` event card use `browse`. Other human `bob gcal note`
+  writes use `note`. Notes written during `bob gcal ack` use `ack`.
+  Any `-f json` write uses `json`. Readers
   ignore this field, so earlier records work unchanged. The source stays
   in the journal.
 - **Malformed.** Text larger than 2048 bytes, an unknown scope, or a missing
@@ -255,14 +256,11 @@ Modes:
   picker of today's events (ended ones dimmed) and the next 6 days, then a
   `Later notes` group of later noted events in the 90-day window. `-D DAY`
   lists that day; `-a` lists every eligible event in the window; `-C`
-  narrows by calendar. A number opens that event; words filter titles and
-  reprint the numbered list; empty Return reprompts; `q` or EOF quits with
-  no write (exit 0); Ctrl-C exits 130. Off a TTY the command exits 2 and
-  hints to pass a selector or run `-e` in a terminal. `-e -l` is a usage
-  error. A picked one-off uses This event. A repeat uses `-s` when given;
-  otherwise the one live noted scope, or a This event / All events prompt
-  (This event is the Return default). The chosen occurrence is the one
-  opened — never a same-series neighbour chosen by title.
+  narrows by calendar. Type words to filter titles and renumber the list.
+  Enter a number to [open that occurrence's card](#browse-event-cards).
+  Empty Return repeats the prompt. At the list, `q` or EOF quits (exit 0).
+  Off a TTY, supply a selector and TEXT to write a note. The picker needs a
+  terminal and `-e -l` is a usage error.
 - `-e` with a selector: open the selected scope's current note in `$VISUAL`,
   then `$EDITOR`, then `vi`. A TTY is required (`BOB_GCAL_ASSUME_TTY`
   counts); off a TTY the command exits 2 and hints to pass TEXT instead. The
@@ -302,14 +300,49 @@ clear names the cleared scope and any fields the other note still supplies.
 If sync keeps your edited bullets for that occurrence, the receipt says so.
 Check the row's buffers and clock when sync reports a retained row edit.
 
-Exit status is 0 on success, including `q` or EOF on the `-e` picker with
-no write, 1 on gog or network failure, 2 on usage or setup errors, no match,
-an ambiguous match off a TTY, a missing scope off a TTY, or an invalid note,
-and 130 on Ctrl-C at a cooked prompt. Saving identical canonical text
+Exit status is 0 on success, including `q` or EOF at the `-e` list, 1 on
+gog or network failure, 2 on usage or setup errors, no match, an ambiguous
+match off a TTY, a missing scope off a TTY, or an invalid one-shot note,
+and 130 on Ctrl-C. Saving identical canonical text
 reports `unchanged` and appends no journal record. Saving or clearing on the
 writer host immediately syncs an existing rendered day; a sync failure leaves
 the note saved. The human receipt gives a `bob gcal sync -D DAY` command
 for the affected days.
+
+### Browse event cards
+
+Run `bob gcal note -e` to revisit any event, including one you already
+acknowledged. Choose its number and press Return. The card shows the time
+rail, the effective root and clock, and a dim **lands as** preview of the
+Event Task. Under **✎**, check the scope and the saved note before editing.
+The other scope's text appears dimmed for reference.
+
+One-off events use **This event**. On repeats, `-s` selects the opening
+scope. If you omit it and only one scope has a note, that scope opens.
+When both or neither have notes, choose **This event** (Return) or
+**All events**. Press a card key directly, without a trailing Return.
+
+| Key | Action |
+| --- | --- |
+| Return, `e` | Edit the selected scope above the scissors. Emptying an existing note asks before clearing. |
+| `n` | Append one line to this scope. Empty input leaves the note alone. If a different route conflicts with the saved one, use the editor to choose which to keep. |
+| `c` | Clear the displayed note. Only `y` or `yes` confirms. |
+| `S` | Switch between this occurrence and the whole series. |
+| `a` | Acknowledge an unreviewed invitation at the displayed scope. |
+| `A` | Adopt the organizer's directive and buffer-reason lines when the card offers them and the scope is empty. |
+| `o` | Open the event link in Google Calendar. |
+| `j`, Down / `k`, Up | Move to the next or previous row in the filtered list. |
+| `?` | Show the available keys for this card. |
+| `q`, Esc, Ctrl-[ | Return to the list. |
+| Ctrl-C | Exit with status 130. Earlier saves stand. |
+
+After a save, clear, or acknowledgement, read the receipt and choose again
+from the refreshed list. Bob keeps your title filter and reapplies local
+notes and acknowledgements to the same calendar results. A series change
+can add or remove rows under **Later notes**. The list refresh makes no
+new Google request. The usual writer-host sync still applies.
+
+### Event selection
 
 Selecting the event fetches from today's local midnight to +90 days, per
 configured calendar, with all pages. `-D DAY` narrows the window to one day,
