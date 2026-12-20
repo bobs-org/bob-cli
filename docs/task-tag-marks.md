@@ -180,8 +180,7 @@ names a tracked task, never its lane. When `data-bob-type` is set on a
 hash mark, CSS hides the `::before` mask and draws `#TYPE` as text in
 `::after`, using the same ink for the hash and name. The host keeps only
 the capsule padding. The book, checklist, and project variants retain their glyph
-and draw the type name beside it. A hide mark never draws a type
-name.
+and draw the type name beside it. The hide and agent marks never draw a type name.
 
 ## Tooltip
 
@@ -633,6 +632,44 @@ earns a visible icon); a moon/snooze glyph (implies time-based
 snooze; `#hide` is occupancy/lifecycle-driven); teal ink (claims
 identity for a state).
 
+## Agent dispatch
+
+On a checkbox row with an exact `#task`, each whole `#agent` tag shows a
+violet capsule with the stroke robot and the word **agent**. It marks a
+[request for SASE dispatch](agents.md#requests). When binding consumes the
+tag, the capsule disappears. A recipe alone never displays it.
+
+Matching is case-sensitive and uses the [same boundaries as `#task`](#eligibility).
+The tag can precede or follow the task identity. Code, plain checklists and
+the legacy `#agent_plan` and `#agent_research` tags keep their usual rendering.
+The tooltip has exactly two lines.
+
+```text
+#agent · armed for SASE dispatch
+Space g to toggle
+```
+
+- **Live Preview** replaces only the six characters of `#agent`. A click or a
+  selection touching either end reveals the source. Whitespace stays intact.
+- **Reading view** adds `bob-task-tag-mark bob-agent-tag-mark` to the original
+  `a.tag`. Its text and `href` stay `#agent` for copying and tag search. This
+  also applies when Tasks redraws a note's checkbox row. Tasks query results
+  keep their native agent tags.
+- **Toggle task tag marks** restores the ordinary tag on both surfaces.
+  The capsule works independently of the agent status chip setting.
+
+Both hosts use `--bob-anatomy-glyph-agent`, a `0.8em` font and a `999px`
+radius. The fill and 1px border use 12% and 32% of this ink, respectively.
+
+```css
+--bob-agent-tag-ink: color-mix(in srgb, var(--color-purple, #a882ff) 78%, var(--text-normal));
+```
+
+On Blocked `[?]`, In Progress `[/]` and Next `[*]` rows, the robot and label
+mix toward normal text for contrast against the lane tint in either theme.
+Done and cancelled rows mix the ink 40% toward `--text-faint` and use 0.75
+opacity.
+
 ## No-reply pill
 
 A Ready (`[ ]`) `#task` row whose exact `#awaiting_reply` token is paired
@@ -731,10 +768,10 @@ derived state with that fixture.
 
 Live Preview core: `taskTagMarkRanges(lineText)` returns
 `[{ from, to, kind }]` in UTF-16 line offsets, where `kind` is `task | ref
-| pre | post | prj | hide`. A `ref` range spans `#task #ref`; a `prj`
+| pre | post | prj | chapter | hide | agent`. A `ref` range spans `#task #ref`; a `prj`
 range spans `#task #prj`; `pre` and `post` ranges span the whole
-three-tag checklist identity run; a `hide` range spans one `#hide`
-token.
+three-tag checklist identity run. The independent `hide` and `agent`
+ranges each span exactly one tag.
 
 | #    | Input                                                      | Expected                                                                             |
 | ---- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------ |
@@ -808,6 +845,20 @@ Project and hidden marks:
 | HD5  | `- #hide bullet` / `Paragraph #hide text`                      | none (not a task line)                               |
 | HD6  | ``- [ ] #task Note `#hide` here``                              | `task` range only in Live Preview (code)             |
 | HD7  | cursor touches the `#hide` range                               | raw tag revealed                                     |
+
+Agent dispatch marks use UTF-16 line offsets.
+
+| # | Input | Expected |
+| --- | --- | --- |
+| AG1 | `- [?] #task #agent!` | `[6,11) task` and `[12,18) agent` |
+| AG2 | `- [x] #agent #task #ref` | `[6,12) agent` faded and `[13,23) ref` |
+| AG3 | `> 1. [/] #task 🧭` then a tab and `#agent #agent` | `[9,14) task`, `[18,24) agent`, `[25,31) agent` |
+| AG4 | `#Agent`, `#agent_plan`, `#agent_research`, `#agents`, `#agent/sub`, `#agent-x`, `foo#agent` or `(#agent)` on a tracked task | No capsule |
+| AG5 | `- [ ] #agent`, `- [ ] #tasks #agent`, `- #task #agent` or prose | No capsule |
+| AG6 | `- [*] #task #agent [type:: FIX]` | Capsule independent of type, revealed at offsets 12 through 18, absent in code and source mode |
+| AR1 | Task with `#agent` and `#task` links in either order | Original tag link and text retained with the two-line tooltip |
+| AR2 | Nested plain bullet, code, Tasks query result or mismatched href | No capsule |
+| AR3 | Second render, toggle off, toggle on | One annotation, native tag, one annotation again |
 
 Type identity (D11). `taskTagTypeFieldOf` / `taskTagIdentity*` / `ledgerTypeMarkKind`.
 Ink now encodes type when the field is explicit; lane, priority, freshness, and
