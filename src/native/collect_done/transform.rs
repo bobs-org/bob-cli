@@ -437,19 +437,7 @@ pub(super) fn transform_markdown_with_selected_roots(
                 task_count += 1;
                 let span_start = archive_append.len();
                 for line in &pending.block_lines {
-                    let line_offset = archive_append.len();
                     archive_append.push_str(line);
-                    let (content, _) = split_line_ending(line);
-                    for occurrence in
-                        content_anchor_occurrences_in_line(content)
-                    {
-                        moved_block_id_occurrences.push(BlockIdOccurrence {
-                            id: occurrence.id.clone(),
-                            start: line_offset + occurrence.start,
-                            end: line_offset + occurrence.end,
-                        });
-                        moved_block_ids.insert(occurrence.id);
-                    }
                 }
                 moved_roots.push(MovedRootSpan {
                     source_line: pending.source_line,
@@ -459,6 +447,16 @@ pub(super) fn transform_markdown_with_selected_roots(
                 });
             }
         }
+    }
+    // Re-scan the complete moved payload with the shared physical-line
+    // index. IDs that look live inside a task-owned recipe are opaque.
+    for occurrence in content_anchor_occurrences(&archive_append) {
+        moved_block_ids.insert(occurrence.id.clone());
+        moved_block_id_occurrences.push(BlockIdOccurrence {
+            id: occurrence.id,
+            start: occurrence.start,
+            end: occurrence.end,
+        });
     }
     holds.sort_by_key(|hold| hold.line);
 
@@ -477,12 +475,7 @@ pub(super) fn transform_markdown_with_selected_roots(
 
 /// Block ids carried by a held root block, root first, in line order.
 fn held_block_ids(span: &[&str]) -> Vec<String> {
-    let mut ids = Vec::new();
-    for line in span {
-        let (content, _) = split_line_ending(line);
-        ids.extend(block_ids_in_text(content));
-    }
-    ids
+    content_anchor_ids(&span.concat())
 }
 
 /// Block-id syntax on a live content line, excluding tokens inside inline

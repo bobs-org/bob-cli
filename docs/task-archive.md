@@ -172,6 +172,11 @@ renames nothing; inbound links still repair into the archive. Replayed roots
 count toward an explicit minimum batch. This is what finishes an interrupted run (see
 [Recovery](#recovery)): a second successful run is a no-op.
 
+A task-owned `sase` fence is part of its root's exact body and stays byte-for-byte with
+that root through archive and restore. IDs, links, and task-looking examples inside the
+fence are opaque to archive identity collection and link repair, so they cannot trigger
+renames or become archived task roots.
+
 ## Rename following
 
 A bound noncanonical archive moves to `done/<source-parent>/<stem>_done.md`

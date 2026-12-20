@@ -101,6 +101,12 @@ Fenced example tasks and headings do not count as intake. Deeper-indented
 children, nested tasks, managed child blocks, and child anchors travel with the
 selected task.
 
+A task's direct `sase` fence travels with that task, including when the moved task
+contains nested task owners. Bob copies the fence bytes as authored; list-like examples,
+block IDs, and links inside the fence do not affect move selection, ID collision handling,
+or link repair. If a fragment must change outer list depth, Bob rebases only that
+container indentation and keeps payload indentation and line endings intact.
+
 When the destination `^prj` is Blocked (`[?]` or `#prj_is_blocked`), only `[?]`
 tasks can move there. For Ready, Next, and Pending tasks, use Ctrl+Shift+M when
 the move also needs its interactive promotion and today's Task Link pruning.

@@ -51,6 +51,77 @@ fn rebases_tabs_to_spaces_but_preserves_fenced_fragment_indentation() {
 }
 
 #[test]
+fn rebases_a_task_owned_sase_fence_only_at_its_outer_container() {
+    let fragment = concat!(
+        "  - [ ] #task Parent ^parent\r\n",
+        "    ```sase\r\n",
+        "    +demo %m:@xlarge #plan  \r\n",
+        "    \r\n",
+        "    - [ ] #task apparent ^recipe-id\r\n",
+        "    [[source#^parent]]\r\n",
+        "    ```\r\n",
+        "    - [ ] #task Nested ^nested\r\n",
+    );
+    let rebased = rebase_fragment(fragment, "  ", "", "  ", "\t", true);
+
+    assert_eq!(
+        rebased,
+        concat!(
+            "- [ ] #task Parent ^parent\r\n",
+            "  ```sase\r\n",
+            "  +demo %m:@xlarge #plan  \r\n",
+            "  \r\n",
+            "  - [ ] #task apparent ^recipe-id\r\n",
+            "  [[source#^parent]]\r\n",
+            "  ```\r\n",
+            "\t- [ ] #task Nested ^nested\r\n",
+        )
+    );
+}
+
+#[test]
+fn recipe_payload_is_opaque_to_id_rename_and_link_repair() {
+    let fragment = concat!(
+        "- [ ] #task Parent ^parent\n",
+        "\t```sase\n",
+        "\t- [ ] #task apparent ^recipe-id\n",
+        "\t[[source#^parent]]  \n",
+        "\t```\n",
+    )
+    .to_string();
+    let (fragments, renames, id_map) = rename_fragments(
+        &[fragment],
+        Path::new("dest.md"),
+        &BTreeSet::from(["parent".to_string(), "recipe-id".to_string()]),
+        IdCollisionPolicy::Rename,
+    )
+    .expect("live owner id is renamed");
+
+    assert_eq!(renames.len(), 1);
+    assert_eq!(
+        id_map,
+        BTreeMap::from([("parent".into(), "parent-1".into())])
+    );
+    let repaired = repair_moved_fragment(
+        &fragments[0],
+        Path::new("source.md"),
+        "source",
+        &NoteIndex::from_paths([
+            PathBuf::from("source.md"),
+            PathBuf::from("dest.md"),
+        ]),
+        &MovedBlockTargets::new(),
+        &BTreeSet::new(),
+        &id_map,
+    );
+    assert!(repaired.contents.contains("- [ ] #task Parent ^parent-1\n"));
+    assert!(repaired.contents.contains(
+        "\t- [ ] #task apparent ^recipe-id\n\t[[source#^parent]]  \n"
+    ));
+    assert_eq!(repaired.link_count, 0);
+}
+
+#[test]
 fn renames_colliding_anchors_and_repairs_pathless_fragment_links() {
     let fragment = concat!(
         "- Child ^child\n",

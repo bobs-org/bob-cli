@@ -195,14 +195,23 @@ pub(crate) fn rebase_fragment(
         return fragment.to_string();
     }
     let lines: Vec<&str> = fragment.split_inclusive('\n').collect();
-    let logical: Vec<&str> =
-        lines.iter().map(|line| split_line_ending(line).0).collect();
-    let fenced = fragment_fenced_lines(&logical, source_indent);
+    // Use the shared physical-line index so nested/list-owned fences have
+    // the same extent here as they do in readers and link repair. Only the
+    // fragment's outer container prefix is replaced below; indentation
+    // inside a fence is opaque.
+    let fenced = markdown::MarkdownIndex::parse(fragment).fenced_lines();
     let mut result = String::with_capacity(fragment.len());
     for (index, line) in lines.iter().enumerate() {
         let (content, ending) = split_line_ending(line);
         if content.trim().is_empty() {
-            result.push_str(content);
+            if fenced.contains(&index) {
+                let relative =
+                    content.strip_prefix(source_indent).unwrap_or(content);
+                result.push_str(destination_indent);
+                result.push_str(relative);
+            } else {
+                result.push_str(content);
+            }
             result.push_str(ending);
             continue;
         }
@@ -222,62 +231,6 @@ pub(crate) fn rebase_fragment(
         result.push_str(ending);
     }
     result
-}
-
-fn fragment_fenced_lines(
-    logical: &[&str],
-    source_indent: &str,
-) -> BTreeSet<usize> {
-    let normalized: Vec<String> = logical
-        .iter()
-        .map(|line| {
-            let indent_len = line
-                .find(|character: char| !matches!(character, ' ' | '\t'))
-                .unwrap_or(line.len());
-            let indent = &line[..indent_len];
-            let relative = indent.strip_prefix(source_indent).unwrap_or(indent);
-            format!("{relative}{}", &line[indent_len..])
-        })
-        .collect();
-    let normalized_refs: Vec<&str> =
-        normalized.iter().map(String::as_str).collect();
-    let mut fenced =
-        markdown::fenced_lines(&normalized_refs, 0..normalized_refs.len());
-    let mut marker = None;
-    for (index, line) in normalized.iter().enumerate() {
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        if let Some(open) = marker {
-            fenced.insert(index);
-            if closes_fragment_fence(trimmed, open) {
-                marker = None;
-            }
-        } else if let Some(open) = fragment_fence_marker(trimmed) {
-            fenced.insert(index);
-            marker = Some(open);
-        }
-    }
-    fenced
-}
-
-fn fragment_fence_marker(line: &str) -> Option<(char, usize)> {
-    let marker = line.chars().next()?;
-    if marker != '`' && marker != '~' {
-        return None;
-    }
-    let count = line
-        .chars()
-        .take_while(|character| *character == marker)
-        .count();
-    (count >= 3).then_some((marker, count))
-}
-
-fn closes_fragment_fence(line: &str, open: (char, usize)) -> bool {
-    let (marker, length) = open;
-    let count = line
-        .chars()
-        .take_while(|character| *character == marker)
-        .count();
-    count >= length.max(3) && line[count..].trim().is_empty()
 }
 
 fn convert_indent(
@@ -488,21 +441,7 @@ pub(crate) fn live_block_ids(contents: &str) -> Vec<String> {
 }
 
 fn fragment_hidden_line_indexes(logical: &[&str]) -> BTreeSet<usize> {
-    let mut hidden = hidden_markdown_indexes(logical);
-    let mut marker = None;
-    for (index, line) in logical.iter().enumerate() {
-        let trimmed = line.trim_start_matches([' ', '\t']);
-        if let Some(open) = marker {
-            hidden.insert(index);
-            if closes_fragment_fence(trimmed, open) {
-                marker = None;
-            }
-        } else if let Some(open) = fragment_fence_marker(trimmed) {
-            hidden.insert(index);
-            marker = Some(open);
-        }
-    }
-    hidden
+    hidden_markdown_indexes(logical)
 }
 
 fn hidden_markdown_indexes(logical: &[&str]) -> BTreeSet<usize> {

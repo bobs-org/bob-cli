@@ -47,6 +47,7 @@ These are never splittable, and each gets a teaching notice or code:
 | a `#task` line | `split_already_task` |
 | a stub (a bullet whose only content is one task link) | `split_stub` |
 | a drawer title | it opens the picker instead |
+| a task-owned `sase` fence, including any line inside it | `split_managed_line` |
 | any managed line (Depends-On, BLOCKS, LINKS, LINKED FROM, any log, a Gmail wire) | `split_managed_line` |
 | a Pomodoro line | `split_managed_line` |
 | a checked checkbox, including a hand-ticked `[x]` requirement | `split_not_splittable` |
@@ -54,6 +55,11 @@ These are never splittable, and each gets a teaching notice or code:
 | a carried `[>]` requirement stub | `split_not_splittable` |
 | a requirement under a dropped or carried ancestor | `split_req_excluded` |
 | a requirement selected together with one of its ancestors | `split_overlap` |
+
+A direct task-owned `sase` fence is not a candidate, even when its payload looks like
+list items, requirements, links, or block IDs. Splitting a nearby note or requirement
+leaves the recipe on its original task. Deeper fences remain ordinary content of the
+note or requirement that contains them.
 
 ## 2. What it writes
 

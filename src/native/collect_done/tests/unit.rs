@@ -1313,6 +1313,41 @@ fn fenced_closed_task_is_not_collected() {
 }
 
 #[test]
+fn archive_keeps_task_recipe_bytes_and_ignores_recipe_ids_and_tasks() {
+    let source = concat!(
+        "- [x] #task Finished ^finished\n",
+        "\t```sase\n",
+        "\t+demo %m:@xlarge #plan  \n",
+        "\t- [ ] #task apparent #agent ^recipe-id\n",
+        "\t[[source#^recipe-id]]\n",
+        "\t```\n",
+        "- [ ] #task Keep live ^live\n",
+    );
+    let transformed = transform_markdown(source);
+
+    assert_eq!(transformed.task_count, 1);
+    assert_eq!(
+        transformed.moved_block_ids,
+        BTreeSet::from(["finished".to_string()])
+    );
+    assert_eq!(
+        transformed
+            .moved_block_id_occurrences
+            .iter()
+            .map(|occurrence| occurrence.id.as_str())
+            .collect::<Vec<_>>(),
+        ["finished"]
+    );
+    assert!(transformed.archive_append.contains(
+        "\t```sase\n\t+demo %m:@xlarge #plan  \n\t- [ ] #task apparent #agent ^recipe-id\n\t[[source#^recipe-id]]\n\t```\n"
+    ));
+    assert!(transformed
+        .source_contents
+        .contains("#task Keep live ^live"));
+    assert!(!transformed.source_contents.contains("#task Finished"));
+}
+
+#[test]
 fn percent_comment_closed_task_is_not_collected() {
     let transform =
         transform_markdown("- [x] real #task\n%%\n- [x] commented #task\n%%\n");

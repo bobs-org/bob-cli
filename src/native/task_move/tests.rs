@@ -265,6 +265,48 @@ fn moves_each_open_checkbox_via_block_and_match_selectors() {
 }
 
 #[test]
+fn signed_exact_move_keeps_nested_task_recipes_on_their_owners() {
+    let recipe_block = concat!(
+        "- [ ] #task Parent #agent ^parent\n",
+        "  ```sase\n",
+        "  +demo %m:@xlarge #plan  \n",
+        "  - [ ] #task apparent #agent ^recipe-id\n",
+        "  [[source#^recipe-id]]\n",
+        "  ```\n",
+        "  - [ ] #task Nested #agent ^nested\n",
+        "    ```sase\n",
+        "    nested payload\t \n",
+        "    ```\n",
+    );
+    let source_before = area(recipe_block);
+    let destination_before = area("- [ ] #task Existing ^recipe-id\n");
+    let moved = plan(
+        &[
+            ("source.md", &source_before),
+            ("dest.md", &destination_before),
+        ],
+        "source.md",
+        "dest.md",
+        vec![block("parent")],
+    );
+    let source_after = post(&moved, "source.md");
+    let destination_after = post(&moved, "dest.md");
+
+    assert!(!source_after.contains("#task Parent #agent"));
+    assert!(destination_after.contains(recipe_block));
+    assert!(destination_after.contains("^recipe-id"));
+    assert!(!destination_after.contains("^recipe-id-1"));
+    crate::native::agent_tags::refuse_added_when(
+        [
+            (source_before.as_str(), source_after),
+            (destination_before.as_str(), destination_after),
+        ],
+        || true,
+    )
+    .expect("a signed move of the exact task and recipe is allowed");
+}
+
+#[test]
 fn match_selects_anchorless_task_without_minting_identity() {
     let source = area(
         "

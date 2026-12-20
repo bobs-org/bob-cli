@@ -35,8 +35,8 @@ use crate::native::{
     task_instants::stamp_birth,
     task_move::{
         transplant::{
-            live_block_ids, repair_moved_fragment, repair_owned_postimages,
-            repair_vault_postimages, RepairedFile,
+            live_block_ids, rebase_fragment, repair_moved_fragment,
+            repair_owned_postimages, repair_vault_postimages, RepairedFile,
         },
         VaultSnapshot,
     },
@@ -874,11 +874,17 @@ fn collect_candidates(
         .iter()
         .map(|line| strip_ending(line))
         .collect::<Vec<_>>();
+    let scan = note_tasks::scan(source, settings);
+    let fenced = scan.markdown.fenced_lines();
+    let fence_ends: BTreeMap<usize, usize> = scan
+        .markdown
+        .fences
+        .iter()
+        .map(|fence| (fence.open_line, fence.end_line))
+        .collect();
     let mut result = Vec::new();
     if kind == OwnerKind::Task {
-        let owner_task = note_tasks::scan(source, settings)
-            .task_at(owner_line)
-            .cloned();
+        let owner_task = scan.task_at(owner_line).cloned();
         let reqs: Vec<task_reqs::ReqNode> =
             task_reqs::note_req_forest(source, settings)
                 .into_iter()
@@ -894,7 +900,8 @@ fn collect_candidates(
         for index in
             owner_line + 1..=owner_end.min(content.len().saturating_sub(1))
         {
-            if list_body(content[index]).is_none()
+            if fenced.contains(&index)
+                || list_body(content[index]).is_none()
                 || indent(content[index]).len() <= owner_indent.len()
             {
                 continue;
@@ -914,10 +921,12 @@ fn collect_candidates(
                     {
                         break;
                     }
-                    if list_body(content[entry]).is_some()
+                    if !fenced.contains(&entry)
+                        && list_body(content[entry]).is_some()
                         && indent(content[entry]).len() > drawer_indent
-                        && parent_list_line(&content, entry, owner_line)
-                            == Some(index)
+                        && parent_list_line(
+                            &content, entry, owner_line, &fenced,
+                        ) == Some(index)
                     {
                         drawer_lines.insert(entry);
                     }
@@ -927,6 +936,9 @@ fn collect_candidates(
         for index in
             owner_line + 1..=owner_end.min(content.len().saturating_sub(1))
         {
+            if fenced.contains(&index) {
+                continue;
+            }
             let Some(body) = list_body(content[index]) else {
                 continue;
             };
@@ -934,7 +946,7 @@ fn collect_candidates(
             if i.len() <= owner_indent.len() || req_lines.contains(&index) {
                 continue;
             }
-            let direct = parent_list_line(&content, index, owner_line);
+            let direct = parent_list_line(&content, index, owner_line, &fenced);
             let is_direct = direct == Some(owner_line);
             if !is_direct && !drawer_lines.contains(&index) {
                 continue;
@@ -970,7 +982,13 @@ fn collect_candidates(
                 continue;
             }
             let title = split_candidate_title(body);
-            let end = list_subtree_end(&content, index, owner_end);
+            let end = list_subtree_end(
+                &content,
+                index,
+                owner_end,
+                &fence_ends,
+                &fenced,
+            );
             let child_lines = if end > index {
                 lines[index + 1..=end.min(lines.len().saturating_sub(1))]
                     .to_vec()
@@ -985,7 +1003,7 @@ fn collect_candidates(
             let parent_drawer = if is_direct {
                 None
             } else {
-                parent_list_line(&content, index, owner_line)
+                parent_list_line(&content, index, owner_line, &fenced)
                     .and_then(|parent| list_body(content[parent]))
                     .map(|body| body.trim().to_string())
             };
@@ -1007,7 +1025,13 @@ fn collect_candidates(
             let Some(body) = list_item_body(content[index]) else {
                 continue;
             };
-            let end = list_subtree_end(&content, index, owner_end);
+            let end = list_subtree_end(
+                &content,
+                index,
+                owner_end,
+                &fence_ends,
+                &fenced,
+            );
             let child_lines = if end > index {
                 lines[index + 1..=end.min(lines.len().saturating_sub(1))]
                     .to_vec()
@@ -1031,6 +1055,9 @@ fn collect_candidates(
         for index in
             owner_line + 1..=owner_end.min(content.len().saturating_sub(1))
         {
+            if fenced.contains(&index) {
+                continue;
+            }
             let Some(body) = list_body(content[index]) else {
                 continue;
             };
@@ -1038,7 +1065,13 @@ fn collect_candidates(
                 continue;
             }
             let title = split_candidate_title(body);
-            let end = list_subtree_end(&content, index, owner_end);
+            let end = list_subtree_end(
+                &content,
+                index,
+                owner_end,
+                &fence_ends,
+                &fenced,
+            );
             let child_lines = if end > index {
                 lines[index + 1..=end.min(lines.len().saturating_sub(1))]
                     .to_vec()
@@ -1085,6 +1118,18 @@ fn select_candidates(
     match selection {
         SplitSelection::Cursor { line } => {
             let index = line.saturating_sub(1);
+            if owner.kind == OwnerKind::Task
+                && note_tasks::scan(source, task_settings)
+                    .sase_fences(owner.line)
+                    .any(|fence| {
+                        (fence.open_line..fence.end_line).contains(&index)
+                    })
+            {
+                return Err(error(
+                    "split_managed_line",
+                    "Managed SASE block — split a note or drawer entry instead",
+                ));
+            }
             if owner.kind == OwnerKind::Task && index == owner.line {
                 return Err(error("split_already_task", "Already a task — split one of its notes or drawer entries instead"));
             }
@@ -1460,19 +1505,15 @@ fn rebase_children(
     source_indent: &str,
     dest_indent: &str,
 ) -> Vec<String> {
-    children
-        .iter()
-        .map(|raw| {
-            if raw.trim().is_empty() {
-                return raw.clone();
-            }
-            let content = strip_ending(raw);
-            let indent = indent(content);
-            let rel = indent.strip_prefix(source_indent).unwrap_or("");
-            let suffix = raw.strip_prefix(indent).unwrap_or(raw);
-            format!("{dest_indent}{rel}{suffix}")
-        })
-        .collect()
+    let rebased = rebase_fragment(
+        &children.concat(),
+        source_indent,
+        dest_indent,
+        "",
+        "",
+        false,
+    );
+    rebased.split_inclusive('\n').map(str::to_string).collect()
 }
 
 /// One indentation unit of the source: a carried req's own indent beyond
@@ -1573,26 +1614,53 @@ fn parent_list_line(
     lines: &[&str],
     index: usize,
     floor: usize,
+    fenced: &BTreeSet<usize>,
 ) -> Option<usize> {
     let current = indent(lines[index]).len();
     (floor..index).rev().find(|prior| {
-        list_body(lines[*prior]).is_some()
+        !fenced.contains(prior)
+            && list_body(lines[*prior]).is_some()
             && indent(lines[*prior]).len() < current
     })
 }
 
-fn list_subtree_end(lines: &[&str], start: usize, limit: usize) -> usize {
+fn list_subtree_end(
+    lines: &[&str],
+    start: usize,
+    limit: usize,
+    fence_ends: &BTreeMap<usize, usize>,
+    fenced: &BTreeSet<usize>,
+) -> usize {
     let base = indent(lines[start]).len();
     let mut end = start;
-    for index in start + 1..=limit.min(lines.len().saturating_sub(1)) {
+    let last = limit.min(lines.len().saturating_sub(1));
+    let mut index = start + 1;
+    while index <= last {
+        if let Some(fence_end) = fence_ends.get(&index) {
+            // A fence at the candidate's indentation is a sibling zone
+            // child, while a deeper fence travels with its containing bullet
+            // as one opaque unit.
+            if indent(lines[index]).len() <= base {
+                return end;
+            }
+            end = fence_end.saturating_sub(1).min(last);
+            index = (*fence_end).max(index + 1);
+            continue;
+        }
+        if fenced.contains(&index) {
+            index += 1;
+            continue;
+        }
         let line = lines[index];
         if line.trim().is_empty() {
+            index += 1;
             continue;
         }
         if indent(line).len() <= base {
-            return end;
+            break;
         }
         end = index;
+        index += 1;
     }
     end
 }

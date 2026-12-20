@@ -713,6 +713,76 @@ fn split_candidates_list_titles_without_inline_fields() {
 }
 
 #[test]
+fn direct_recipe_range_is_not_a_split_candidate_or_carried_with_a_note() {
+    let source = concat!(
+        "- [ ] #task Keep recipe on owner ^owner\n",
+        "  - Move this note\n",
+        "  ```sase\n",
+        "  - [ ] #task apparent #agent ^recipe-id\n",
+        "  [[source#^owner]]  \n",
+        "  ```\n",
+        "  - Keep this note\n",
+    );
+    let snapshot = VaultSnapshot::from_notes([(
+        PathBuf::from("db.md"),
+        source.to_string(),
+    )]);
+    let request = SplitRequest {
+        owner_path: PathBuf::from("db.md"),
+        owner_line: 1,
+        selection: SplitSelection::Cursor { line: 1 },
+    };
+    let candidates = super::plan::list_task_split_candidates(
+        &snapshot,
+        &request,
+        &task_settings(),
+    )
+    .unwrap();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|candidate| candidate.title.as_str())
+            .collect::<Vec<_>>(),
+        ["Move this note", "Keep this note"]
+    );
+    assert_eq!(candidates[0].child_lines, 0);
+
+    let planned = split(
+        &[("db.md", source)],
+        "db.md",
+        1,
+        SplitSelection::Match(vec!["Move this note".to_string()]),
+    );
+    let owner_after = post(&planned, "db.md");
+    let destination =
+        &planned.postimages[&PathBuf::from(&planned.tasks[0].path)];
+    let recipe = "  ```sase\n  - [ ] #task apparent #agent ^recipe-id\n  [[source#^owner]]  \n  ```\n";
+    assert!(owner_after.contains(recipe), "{owner_after}");
+    assert!(destination.contains("Move this note"), "{destination}");
+    let new_task_at = destination
+        .find("- [ ] #task Move this note")
+        .expect("new task is present");
+    let new_task_block = &destination[new_task_at..];
+    assert!(!new_task_block.contains("apparent #agent"), "{destination}");
+    assert!(!new_task_block.contains("recipe-id"), "{destination}");
+
+    let cursor_on_recipe = plan_task_split(
+        &snapshot,
+        &SplitRequest {
+            owner_path: PathBuf::from("db.md"),
+            owner_line: 1,
+            selection: SplitSelection::Cursor { line: 4 },
+        },
+        "2026-11-19",
+        None,
+        &settings(),
+        &task_settings(),
+    )
+    .expect_err("recipe payload cannot be selected");
+    assert_eq!(cursor_on_recipe.code, "split_managed_line");
+}
+
+#[test]
 fn split_titles_drop_agent_links_and_the_bound_line_keeps_its_own() {
     // A requirement copied from a bound task before merges dropped the
     // link still names the agent; the split task's title, minted ID, and
