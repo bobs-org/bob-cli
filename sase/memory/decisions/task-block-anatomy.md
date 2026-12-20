@@ -10,8 +10,10 @@ summary:
   req, drawer, managed link, wire, log, note); direct children sit in six writer zones;
   notes have one home per task shape; and only note bullets wear Obsidian's default dot."
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-01
+  superseded_by:
+    - decisions:task-owned-sase-blocks
 ---
 
 **Applies to.** bob-cli, bob-plugins, Bob Mac Capture, and the vault.
@@ -113,3 +115,5 @@ stylable; or daily use shows the glyphs too loud or too quiet to earn their keep
 (anatomy-forest), `b3c3bfc3` (log-marks), `38f5880c` (link-marks) commits;
 `docs/task-anatomy.md`; `docs/task-requirements.md` §3–§4;
 `tests/fixtures/task_anatomy/vectors.json`; beads `bob-cli-rt`, `bob-cli-sn`.
+
+Superseded in part by [[decisions:task-owned-sase-blocks]]: direct children now sit in seven writer zones, with a task's single direct SASE block in Zone 3 between managed links and requirements; the roles, note homes, and dot rule otherwise stand.

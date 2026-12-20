@@ -8,8 +8,10 @@ summary: >-
   `%o:<tag>` may add tags to one open task through an explicit marker-only
   `@route+id` target; group conflicts refuse instead of replacing stored tags.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-17
+  superseded_by:
+    - decisions:capture-edits-sase-blocks
 ---
 
 **Applies to.** bob-cli Capture parsing, completion, preview, and commit; Bob Mac Capture remains a thin client.
@@ -32,3 +34,5 @@ Rejected alternatives:
 **Evidence.** `plan:202612/tag_existing_capture_tasks.md`; bob-cli `tests/cli/capture/task_tags.rs` and `tests/cli/capture/complete_directives.rs` cover the guarded edit, refusals, completion, and selected group policy.
 
 Supersedes in part [[decisions:capture-percent-o-tags-tasks]] and [[decisions:capture-percent-o-writes-off]] for the former new-task-only restriction. The accepted catalog, spelling, ordering, and existing-clock-conflict rules continue to apply.
+
+Superseded in part by [[decisions:capture-edits-sase-blocks]]: a marker-only @route+id item may also set, replace, or clear the task's SASE block, optionally arming #agent with %o:agent; every other operation still cannot share the item.

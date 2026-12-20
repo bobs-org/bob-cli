@@ -1752,6 +1752,43 @@ domains, matching, and expansion; Bob Mac Capture is a thin client that renders 
 through the existing [Capture Alias](#capture-alias) (`.1z`). See bob-cli `docs/capture.md` "Route
 scopes".
 
+### SASE Block {#sase-block}
+
+*Aliases: sase block, sase fence, sase code block.*
+
+A task-owned fenced code block with info string `sase`, sitting as a direct child of a
+`#task` in Zone 3 (after managed links, before any [Task Requirement](#task-requirement)). It
+holds the reusable SASE launch recipe for that task: an optional leading project
+override (`+project`), directives (`%m:`, `%e:`, `%q:`, `%dispatch:`), macros and macro
+swarms (`#plan`, `#research_swarm`, `#commit`, `#pr:`), `{{ bead_id }}` Jinja
+expressions, and framing instructions. The task's title, requirements, and notes stay
+quoted literal data. Bob writes the block as a bare tab-indented fence with lowercase
+`sase` and a fence run longer than any inside the payload. A hand-typed `- ```sase`
+bullet fence reads the same way, and `bob task tidy` normalizes it.
+
+A task owns at most one direct SASE block. `bob-cli` treats its payload as opaque UTF-8.
+It imports no SASE code and excludes the fence from quoted note snapshots.
+`bob agents requests` (schema 2) reports the block as `sase_block` with an exact
+`sha256:` revision over the payload bytes. The revision is never whitespace-normalized
+and also feeds the request digests. A duplicate or unclosed direct block reports
+`invalid`. Bob carries the payload byte for byte through `bob task tidy`, `move`, and
+`archive`. On `split`, the block stays on the original task. On `merge`, the target
+keeps or adopts one recipe, and distinct payloads refuse. Bob refuses any signed agent
+(`agent.name_env`) that tries to add, edit, or remove the block. A SASE block without
+`#agent` is an inert draft that creates no bead and launches nothing. `bob agents bind`
+consumes `#agent` on claim and keeps the SASE block intact for inspection and redos.
+
+In [Capture](#capture), a trailing `%sase: <text>` writes a single-line SASE block, and a child
+`sase` fence writes a multi-line block. `%sase!` clears an existing block on an explicit
+open `@route+id` target. `%o:agent` placed before the recipe arms the task in the same
+write. `bob capture-parse` reports the payload as `sase_block_payload` byte spans.
+`bob capture --dry-run` reports the target's `existing_sase_block` and `inferred_route`.
+Clients edit recipes through these contracts without learning SASE grammar.
+
+Not an ordinary fenced code block inside a [Note Bullet](#note-bullet) or [Task Drawer](#task-drawer) (depth ≥ 2
+stays inert prose), not the `#agent` trigger tag, and not a [Copy Chip](#copy-chip) or
+[Command Chip](#command-chip).
+
 ### Schedule Log {#schedule-log}
 
 When the Task Card (`Space` in Vim normal mode) is used to add the `scheduled` or `priority` dataview property to a task — Task Card `1`–`4` picks a P-level and its frozen date, Enter opens explicit Schedule, and classic search (`/` or type to filter) reaches the same properties — or when `bob capture` uses `%p<N>`, we add a `SCHEDULE LOG` bullet that contains one sub-bullet for each scheduling. Log grammar, opt-in markers, and blank-reason `🤷 no reason given` are unchanged.
