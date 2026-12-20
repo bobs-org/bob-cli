@@ -120,15 +120,14 @@ Contract: [Grammar at a glance](../capture.md#grammar-at-a-glance).
 
 ## Incomplete input versus executable syntax
 
-A picker token is draft state. `capture-parse` reports its needs;
-`bob capture` refuses it until selection produces
-`@route:id`, `!note:id`, `&note:id`, `*note:id`,
-`~note:id`, `~~note:id`, or
-`@route+id`. Session tokens needing a number or name (`x~`, `=~`, `x@`,
-`=#`) are incomplete too. A bare `=name` start is complete (`=bugs`); an empty `=#` needs a non-bare name (`pomodoro_name`).
+Picker tokens are drafts: `capture-parse` reports needs; `bob capture` refuses
+until selection yields `@route:id`, `!note:id`, `&note:id`, `*note:id`, `~note:id`,
+`~~note:id`, or `@route+id`. Numberless or nameless session tokens (`x~`, `=~`,
+`x@`, `=#`) are incomplete. Bare `=name` (`=bugs`) is complete; `=#` needs
+non-bare `pomodoro_name`.
 
-A signed count with extra prose (`+2 more`, `=3 more`) is an error.
-A sign or `=` followed by prose (`Plan +5`, `= foo`) stays task text. Capital `X` never closes.
+Signed counts with extra prose (`+2 more`, `=3 more`) error; signs or `=` before
+prose (`Plan +5`, `= foo`) stay text. Uppercase `X` never closes.
 
 ## Retired and rejected forms
 
