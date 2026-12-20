@@ -226,9 +226,27 @@ fn captured_recipe_survives_a_guarded_dispatch_claim_until_explicit_clear() {
     assert_eq!(requests(&[])["count"], 0);
     assert_eq!(lookup()["sase_block"], current["sase_block"]);
 
-    capture("@work+gkeep-images %sase!", false);
+    let clear = "@work+gkeep-images %sase!";
+    let preview = capture(clear, true);
+    assert_eq!(preview["existing_sase_block"], current["sase_block"]);
+    assert_eq!(read(vault, "work.md"), after);
+    let cleared = capture(clear, false);
+    assert_eq!(cleared["task_blocks"], preview["task_blocks"]);
     assert_eq!(lookup()["sase_block"]["state"], "absent");
-    assert_eq!(read(vault, "work.md"), after.replace(recipe, ""));
+
+    // Bind raised the lane without grouping the area. Capture settles the
+    // heading and badge on its next write. Only the fence leaves the task.
+    let settled = after.replacen(
+        "## Tasks\n",
+        concat!(
+            "## Tasks\n",
+            "[`⚪ 0 open`](#Tasks) · [`🔵 1 next/wip`](#Tasks#Next%20&%20In%20Progress) · ",
+            "`🔴 0 blocked` · `🟢 0 done/canceled`\n\n",
+            "### Next & In Progress\n",
+        ),
+        1,
+    );
+    assert_eq!(read(vault, "work.md"), settled.replacen(recipe, "", 1));
 }
 
 #[test]

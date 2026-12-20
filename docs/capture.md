@@ -978,14 +978,14 @@ bob capture 'Triage the inbox rules @work %o:agent'
 bob capture '@bob+ctrl-shift-p-to-space %o:agent_plan'
 ```
 
-The existing-task form is tag-only: it does not ensure Next, create a Task
-Link, start a Pomodoro, or touch the daily ledger. A bare `@route+id` keeps
-its Ensure Next meaning. Existing targets must resolve to one open task;
-closed or ambiguous targets refuse. Task text, child bullets, drawers,
-relationship gestures, toggles, retypes, and other task directives are not
-allowed on the same item. Adding a different existing member of the same
-agent or clock group refuses with `tag_conflict`; use Task Card Tags to swap
-members. A tag already present is an idempotent success. Capture still
+Tagging an existing task skips Ensure Next and leaves the daily ledger alone.
+A bare `@route+id` keeps its Ensure Next meaning. The target must resolve
+to one open task. Keep task text, child bullets, drawers, relationship
+gestures, toggles, retypes, and other directives off the same item. The one
+exception is `%o:agent` with a [SASE recipe edit](#sase-recipes).
+Adding a different member of the same agent or clock group fails with
+`tag_conflict`. Use Task Card Tags to swap members.
+A tag already present is an idempotent success. Capture still
 honors protected markup and project ownership of `#hide`.
 
 The name must be in the task-tag catalog. With no `capture.tags` key, Bob
@@ -1207,6 +1207,39 @@ editor:
 Vocabulary changes fail safe to the menu: adding `hint` to `capture.tags`
 turns `\o;h` back into a menu, and the `#hide` row's underline grows to
 `hid`.
+
+### SASE recipes {#sase-recipes}
+
+Store one reusable recipe on a task. A task without a request tag keeps
+the recipe as a draft. To request dispatch in the same edit, put
+`%o:agent` **before** `%sase:`. Bob skips at most one separating space and
+keeps the rest of that line literally, including trailing spaces.
+
+```bash
+bob capture '@work^preview Fix preview %sase: #plan'
+bob capture --dry-run -f json '@work+preview %sase:'
+bob capture '@work+preview %o:agent %sase: +demo #plan'
+```
+
+The empty tail in the preview loads the current recipe. Submitting an empty
+tail fails. To replace the recipe with several lines, put a standalone
+fence below the item header. Blank lines and marker-like text inside the
+fence belong to the recipe.
+
+````text
+@work+preview
+```sase
++demo #plan
+
+Check {{ bead_id }} and %c
+```
+````
+
+Use one tail or one fence per item. On an existing task, use one explicit
+open `@route+id` target. The edit preserves the lane and skips Ensure Next.
+A [dispatch claim](agents.md#claim) consumes the request tag and keeps the recipe.
+`bob capture '@work+preview %sase!'` removes the recipe and leaves any
+request tag in place.
 
 ### Route scopes
 
@@ -2019,6 +2052,8 @@ the token and the edge.
 | `%f` | task | Fresh Next: `[*]` plus `[fresh:: today]`, no Today link, no block ID |
 | `%f0` | task | Fresh Ready P0: `[ ]` plus `[fresh:: today]`, no priority field |
 | `%s` / `%s<N>` | task | Schedule N days out (`%s` is `%s1`); `%s0` stays valid |
+| `%sase: <tail>` | task | Store the rest of the line as a [SASE recipe](#sase-recipes) |
+| `%sase!` | task | Clear the recipe on one explicit open `@route+id` target |
 | `%z<when>` | task | Snooze until later today; bare `%z` is incomplete |
 | `%p` / `%p<N>` | task | Priority level N with a rolled date (`%p` is `%p1`); no `%p0` |
 | `%o:<tag>` | task | Tag the new task with a catalog tag (`%o:off` writes `#off`, `%o:agent` writes `#agent`), byte-identical to a trailing tag; see [Tags](#tags) |

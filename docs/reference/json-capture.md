@@ -251,8 +251,11 @@ bob capture-parse -f json -- '@work Draft %sase: 🧪 #plan'
 
 `capture-complete` returns no candidates or auto-apply while the cursor is
 inside a payload. `capture-rewrite` keeps all recipe bytes unchanged. A
-`capture --dry-run -f json` recipe edit reports the existing block and exact
-task-row changes under `existing_sase_block` and `task_blocks`.
+`capture --dry-run -f json` on a resolved `@route+id` reports the note route
+in `inferred_route` and the pre-edit [request block](../agents.md#requests) in
+`existing_sase_block` (`absent`, `present`, or `invalid`). Use an empty
+`%sase:` tail to preload without changing the task. A [recipe edit](../capture.md#sase-recipes)
+reports exact row changes under `task_blocks`. Only `%sase!` clears a recipe.
 
 ### Relation labels
 

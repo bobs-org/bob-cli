@@ -87,6 +87,7 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%n`](#trailing-hash) | Pomodoro note, or notebook with `@parent^id@` |
 | [`%f` / `%f0`](#percent-fresh) | Fresh Next, or fresh Ready P0 that skips today's walk |
 | [`%s` / `%s<N>`](#percent-schedule) | Schedule N days ahead; checkbox tasks start Blocked |
+| [`%sase:` / `%sase!`](#sase-block) | Set or clear a recipe |
 | [`%z<when>`](#percent-snooze) | Snooze until later today |
 | [`%p` / `%p<N>`](#percent-priority) | Set priority and roll scheduled date |
 | [`%o:<tag>`](#percent-tag) | Add a catalog tag |
@@ -1344,7 +1345,7 @@ Contract: [Sub-bullets under existing tasks](../capture.md#sub-bullets-under-exi
 ### Tag an existing task {#plus-tag-existing}
 
 `@route+id %o:<tag>` tags one open task without changing its lane or ledger.
-Use only the target and tags. Resubmitting the edit leaves it unchanged.
+Only `%o:agent` also permits a [recipe edit](#sase-block).
 A different clock or agent tag in the same group gives `tag_conflict`.
 `@route+id` alone means Ensure Next.
 
@@ -1581,12 +1582,11 @@ bob capture 'Triage the inbox rules @work %o:agent'
 
 Contract: [Tags (`%o:`)](../capture.md#tags).
 
-## SASE block recipes {#sase-block}
+### SASE block recipes {#sase-block}
 
-Grammar 52 treats `%sase:` tails and standalone `sase` child fences as opaque
-recipe payloads. Explicit `@route+id` targets support set, replace, and clear.
+Store a literal `%sase:` tail or `sase` child fence. Clear with `@route+id %sase!`.
 
-Contract: [Capture](../capture.md#bob-capture-parse),
+Contract: [Recipes](../capture.md#sase-recipes),
 [JSON capture](json-capture.md#sase-block-recipes).
 
 ### Bare `%` {#percent-picker}
