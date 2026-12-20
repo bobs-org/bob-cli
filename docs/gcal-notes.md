@@ -224,7 +224,8 @@ first directive token (`@word`, `#off`, `#on`, a deprecated off alias, or
 
 Modes:
 
-- Bare `bob gcal note`, or `-l`: list notes.
+- Bare `bob gcal note`, or `-l`: list notes. On a human TTY the listing ends
+  with a dim `edit: bob gcal note -e` hint.
 - `-l -a`: list every upcoming event, noted or not. This is the Mac picker
   source.
 - `-l QUERY`: filter the listing.
@@ -244,14 +245,29 @@ Modes:
   has a note, the command exits 2 and tells you to edit it with `-e`. Combining `-A -e`
   opens an editor prefilled with the adopted Google lines. On success the
   save receipt names the resulting root and landing day.
-- `-e`: open the selected scope's current note in `$VISUAL`, then `$EDITOR`,
-  then `vi`. A TTY is required (`BOB_GCAL_ASSUME_TTY` counts); off a TTY the
-  command exits 2 and hints to pass TEXT instead. The git-style scissors line
+- `-e` with no QUERY, `-i`, or URL on a TTY: open a day-grouped numbered
+  picker of today's events (ended ones dimmed) and the next 6 days, then a
+  `Later notes` group of later noted events in the 90-day window. `-D DAY`
+  lists that day; `-a` lists every eligible event in the window; `-C`
+  narrows by calendar. A number opens that event; words filter titles and
+  reprint the numbered list; empty Return reprompts; `q` or EOF quits with
+  no write (exit 0); Ctrl-C exits 130. Off a TTY the command exits 2 and
+  hints to pass a selector or run `-e` in a terminal. `-e -l` is a usage
+  error. A picked one-off uses This event. A repeat uses `-s` when given;
+  otherwise the one live noted scope, or a This event / All events prompt
+  (This event is the Return default). The chosen occurrence is the one
+  opened — never a same-series neighbour chosen by title.
+- `-e` with a selector: open the selected scope's current note in `$VISUAL`,
+  then `$EDITOR`, then `vi`. A TTY is required (`BOB_GCAL_ASSUME_TTY`
+  counts); off a TTY the command exits 2 and hints to pass TEXT instead. The
+  git-style scissors line
   `------------------------ >8 ------------------------` and everything below
   it (identity, grammar cheat sheet, "An empty note clears it.") are dropped
-  before validation and save. Empty text clears the note, or reports
-  `unchanged` when there was no note. Validation errors print and ask
-  `Edit again? [Y/n]`; `n` exits 2 and saves nothing.
+  before validation and save. An edit equal to the saved note writes nothing
+  (`✓ Unchanged · nothing was saved`). Emptying a new note cancels. Emptying
+  an existing note asks `Clear this event's private note? [y/N]` (EOF is no).
+  Validation errors print and ask `Edit again? [Y/n]`; `n` exits 2 and saves
+  nothing.
 
 When a note has no `@route` and a prose line starts with a valid route name
 alone or followed by a directive (for example, `love`, `love -30 Drive`, or
@@ -266,12 +282,14 @@ day the note lands. A changed root shows the previous root; an unchanged root
 shows the prose bullet count and root source. The receipt also reports the
 sync result, including when another writer host must apply it later.
 
-Exit status is 0 on success, 1 on gog or network failure, and 2 on usage or
-setup errors, no match, an ambiguous match off a TTY, a missing scope off a
-TTY, or an invalid note. Saving identical canonical text reports `unchanged`
-and appends no journal record. Saving or clearing on the writer host
-immediately syncs an existing rendered day; a sync failure leaves the note
-saved and prints a warning with `bob gcal sync` as the recovery command.
+Exit status is 0 on success, including `q` or EOF on the `-e` picker with
+no write, 1 on gog or network failure, 2 on usage or setup errors, no match,
+an ambiguous match off a TTY, a missing scope off a TTY, or an invalid note,
+and 130 on Ctrl-C at a cooked prompt. Saving identical canonical text
+reports `unchanged` and appends no journal record. Saving or clearing on the
+writer host immediately syncs an existing rendered day; a sync failure leaves
+the note saved and prints a warning with `bob gcal sync` as the recovery
+command.
 
 Selecting the event fetches from today's local midnight to +90 days, per
 configured calendar, with all pages. `-D DAY` narrows the window to one day,

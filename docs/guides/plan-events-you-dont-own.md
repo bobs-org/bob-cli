@@ -56,6 +56,11 @@ event prints the canonical lines, the rail, and the landing row. `bob gcal
 list` marks a noted event with a dim `✎` and shows the root as
 `✎ @family`.
 
+On a terminal, `bob gcal note -e` opens a day-grouped picker of upcoming
+events so you can edit a private note without typing a title. `-D tomorrow`
+narrows to that day; `-a` lists the 90-day window. A number opens the
+chosen event; `q` or EOF leaves without writing.
+
 ## 3. Adopt Bob lines that live in someone else's description
 
 If an external invite already carries `@route`, `#off`/`#on`, or `-30`

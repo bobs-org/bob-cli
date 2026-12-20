@@ -84,7 +84,8 @@ fn note_command() -> ClapCommand {
              events for the next 90 days; `-a` lists every upcoming event, \
              noted or not. A query without note text shows one event. Write \
              the same description grammar with TEXT, use `-d` to preview, \
-             `-e` to edit in `$VISUAL`/`$EDITOR`/`vi`, `-A` to adopt Google \
+             `-e` to edit in `$VISUAL`/`$EDITOR`/`vi` (with no QUERY, `-i`, or \
+             URL, a TTY opens a day-grouped picker), `-A` to adopt Google \
              directive and reason lines, and `-c` to clear.",
         )
         .disable_help_flag(true)
@@ -113,13 +114,18 @@ fn note_after_help() -> &'static str {
      candidates. A recurring match asks This event or All events on a TTY \
      and needs `-s` off a TTY. TEXT starts at the first directive token or \
      after `--`; argv words are joined into a line and normalized. A save on \
-     the writer host immediately syncs an existing rendered day. `-e` edits \
-     the selected scope in `$VISUAL`, then `$EDITOR`, then `vi` on a TTY; \
-     a git-style scissors block is dropped on save. Empty text clears the \
-     note. Validation errors ask `Edit again? [Y/n]`. `-A` adopts Google \
-     description directive and reason lines, including bare `-N`/`+M` and \
-     `-0`/`+0`; it refuses when a note already exists unless combined with \
-     `-e`.\n\nExamples:\n  bob gcal note\n  bob gcal note -a -f json\n  bob gcal note -l deerwood\n  bob gcal note deerwood\n  bob gcal note deerwood @family -30 Drive there\n  bob gcal note deerwood -e\n  bob gcal note deerwood -A\n  bob gcal note -d -i event-id -- @family -30 Drive there\n  bob gcal note -c -i event-id\n  bob gcal note -D 2026-12-13 little gym\n  bob gcal note -i st49ogf0k0jiciob1ebgj1aupo\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gcal config; defaults to ~/.config/bob/config.yml\n  BOB_GCAL_GOG       overrides gcal.gog and gog on PATH\n  BOB_NOW            Local datetime override for default day selection\n  BOB_GCAL_ASSUME_TTY  Set to 1 to force interactive prompts in tests\n  VISUAL, EDITOR       Editor executable used by `-e` (`vi` if both are unset)"
+     the writer host immediately syncs an existing rendered day. `-e` with no \
+     QUERY, `-i`, or URL opens a day-grouped picker on a TTY: today and the \
+     next 6 days, then later notes in the 90-day window; `-D` lists one day; \
+     `-a` lists the window. A number opens that event; words filter titles; \
+     empty Return reprompts; `q` or EOF quits without writing. `-e` with a \
+     selector edits the selected scope in `$VISUAL`, then `$EDITOR`, then \
+     `vi` on a TTY; a git-style scissors block is dropped on save. An \
+     unchanged edit writes nothing; emptying a new note cancels; emptying an \
+     existing note asks before clearing. Validation errors ask \
+     `Edit again? [Y/n]`. `-A` adopts Google description directive and \
+     reason lines, including bare `-N`/`+M` and `-0`/`+0`; it refuses when a \
+     note already exists unless combined with `-e`.\n\nExamples:\n  bob gcal note\n  bob gcal note -e\n  bob gcal note -e -D tomorrow\n  bob gcal note -a -f json\n  bob gcal note -l deerwood\n  bob gcal note deerwood\n  bob gcal note deerwood @family -30 Drive there\n  bob gcal note deerwood -e\n  bob gcal note deerwood -A\n  bob gcal note -d -i event-id -- @family -30 Drive there\n  bob gcal note -c -i event-id\n  bob gcal note -D 2026-12-13 little gym\n  bob gcal note -i st49ogf0k0jiciob1ebgj1aupo\n\nEnvironment:\n  BOB_DIR            Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE    gcal config; defaults to ~/.config/bob/config.yml\n  BOB_GCAL_GOG       overrides gcal.gog and gog on PATH\n  BOB_NOW            Local datetime override for default day selection\n  BOB_GCAL_ASSUME_TTY  Set to 1 to force interactive prompts in tests\n  VISUAL, EDITOR       Editor executable used by `-e` (`vi` if both are unset)"
 }
 
 fn ack_command() -> ClapCommand {
@@ -505,7 +511,7 @@ fn edit_arg() -> Arg {
         .long("edit")
         .short('e')
         .action(ArgAction::SetTrue)
-        .help("Edit the note in $VISUAL, $EDITOR, or vi")
+        .help("Edit the selected note, or pick an event when none is given")
 }
 
 fn event_id_arg() -> Arg {

@@ -240,6 +240,9 @@ fn persisted_line_removed_tombstone_stays_out_of_queue_and_waiting_lane() {
     let human = run_gcal(&env, &fake, &["ack", "-l"]);
     assert!(human.status.success(), "{}", stderr(&human));
     assert!(stdout(&human).contains("0 unacked external events"));
+    assert!(stdout(&human).contains(
+        "Nothing to review · change any event's note: bob gcal note -e"
+    ));
     let json_list = run_gcal(&env, &fake, &["ack", "-l", "-f", "json"]);
     assert!(json_list.status.success(), "{}", stderr(&json_list));
     assert_eq!(json_stdout(&json_list)["counts"]["queue"], 0);
@@ -929,6 +932,40 @@ fn journal_text(env: &GcalEnv) -> String {
         .expect("read session journal")
 }
 
+/// Wait until the session has written its first journal record. A fixed
+/// sleep from spawn races process startup under `just check` load.
+fn wait_for_journal_file(env: &GcalEnv) -> std::path::PathBuf {
+    let journal_dir = env.vault().join(".bob/gcal");
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_secs(8);
+    loop {
+        if let Ok(entries) = fs::read_dir(&journal_dir)
+            && let Some(path) = entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .find(|path| {
+                    path.is_file()
+                        && fs::metadata(path)
+                            .map(|meta| meta.len() > 0)
+                            .unwrap_or(false)
+                })
+        {
+            return path;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!(
+                "journal file did not appear under {}",
+                journal_dir.display()
+            );
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// `persist_ack` writes the journal before refold and `drain_repeats`.
+fn settle_after_ack() {
+    std::thread::sleep(std::time::Duration::from_millis(400));
+}
+
 fn ack_receipts(text: &str) -> Vec<Value> {
     text.lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
@@ -1582,10 +1619,26 @@ fn session_timed_presses_answer_each_card() {
     prepare(&env);
     let fake = FakeGog::new(&env, "fake-gog");
     fake.events_json(&session_events());
-    // The same key pressed with settling time between cards answers twice,
-    // proving the debounce only drops in-flight repeats.
-    let output =
-        run_gcal_script(&env, &fake, &["ack"], &[], &[("a", 400), ("a", 800)]);
+    // The same key pressed after the first ack has settled answers twice,
+    // proving the debounce only drops in-flight repeats. Fixed delays from
+    // spawn let a slow start buffer both `a`s so drain_repeats eats the second.
+    use std::process::Stdio;
+    let mut command = env.command();
+    fake.install(&mut command);
+    command.args(["gcal", "ack"]);
+    command.env("BOB_GCAL_ASSUME_TTY", "1");
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn().expect("spawn bob gcal");
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    stdin.write_all(b"a").expect("answer first card");
+    let _ = wait_for_journal_file(&env);
+    settle_after_ack();
+    stdin.write_all(b"a").expect("answer second card");
+    drop(stdin);
+    let output = child.wait_with_output().expect("wait for bob gcal");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let errors = stderr(&output);
     assert!(
@@ -1617,13 +1670,8 @@ fn session_write_failure_keeps_earlier_answers() {
     let mut child = command.spawn().expect("spawn bob gcal");
     let mut stdin = child.stdin.take().expect("piped stdin");
     stdin.write_all(b"a").expect("answer first card");
-    std::thread::sleep(std::time::Duration::from_millis(1200));
-    let journal_dir = env.vault().join(".bob/gcal");
-    let journal_file = fs::read_dir(&journal_dir)
-        .expect("read journal dir")
-        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-        .find(|path| path.is_file())
-        .expect("one journal file after the first answer");
+    let journal_file = wait_for_journal_file(&env);
+    settle_after_ack();
     let first_answer = fs::read(&journal_file).expect("retain first answer");
     fs::remove_file(&journal_file).expect("remove journal file");
     fs::create_dir(&journal_file).expect("make journal unreadable");

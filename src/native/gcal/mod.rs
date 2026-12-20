@@ -123,5 +123,9 @@ mod tests {
             .with_hint("run `bob gcal login`");
         assert_eq!(error.exit_code(), 2);
         assert_eq!(error.hint(), Some("run `bob gcal login`"));
+
+        let error = GcalError::interrupt();
+        assert_eq!(error.exit_code(), 130);
+        assert_eq!(error.kind(), "interrupted");
     }
 }

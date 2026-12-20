@@ -54,6 +54,19 @@ fn event_note(host: &str, ts: &str, event_id: &str, text: &str) -> Value {
     })
 }
 
+fn series_note(host: &str, ts: &str, series: &str, text: &str) -> Value {
+    json!({
+        "v": 1,
+        "ts": ts,
+        "host": host,
+        "kind": "gcal.note",
+        "account": ACCOUNT,
+        "key": {"calendar_id": "primary", "series": series},
+        "scope": "series",
+        "text": text,
+    })
+}
+
 fn guest_event(id: &str, summary: &str, start: &str, end: &str) -> Value {
     json!({
         "id": id,
@@ -177,6 +190,8 @@ fn note_help_pins_sorted_options_and_examples() {
     );
     for needle in [
         "bob gcal note",
+        "bob gcal note -e",
+        "bob gcal note -e -D tomorrow",
         "bob gcal note -a -f json",
         "bob gcal note deerwood -e",
         "bob gcal note deerwood -A",
@@ -1960,9 +1975,9 @@ fn tty_picker_and_scope_prompt_select_recurring() {
     );
     // A query matching a grouped series and a one-off shows the series
     // group with its next occurrence and the applied note summary. The
-    // picker chooses row 2 (Standup); the scope prompt then reads EOF and
+    // picker chooses row 2 (Standup); empty Return on the scope prompt
     // keeps This event.
-    let output = run_gcal_stdin(&env2, &fake2, &["note", "a"], "2\n");
+    let output = run_gcal_stdin(&env2, &fake2, &["note", "a"], "2\n\n");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(stdout(&output).contains("Standup"), "{}", stdout(&output));
     let picker = stderr(&output);
@@ -2843,8 +2858,8 @@ fn edit_empty_clears_or_reports_unchanged_when_there_is_no_note() {
     assert_eq!(empty.status.code(), Some(0), "{}", stderr(&empty));
     let unchanged = stdout(&empty);
     assert!(
-        unchanged.contains("✓ Unchanged · there is no private note"),
-        "{unchanged}"
+        !unchanged.contains("✓"),
+        "emptying a new note cancels silently:\n{unchanged}"
     );
     assert_eq!(journal_note_count(&env), 0);
 
@@ -2862,7 +2877,7 @@ fn edit_empty_clears_or_reports_unchanged_when_there_is_no_note() {
         &fake,
         &visual,
         &["note", "-e", "-i", "edit-empty"],
-        "",
+        "y\n",
     );
     assert_eq!(cleared.status.code(), Some(0), "{}", stderr(&cleared));
     assert!(
@@ -2906,11 +2921,431 @@ fn edit_unchanged_text_appends_nothing() {
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
-        stdout(&output)
-            .contains("✓ Unchanged · the canonical note is already saved"),
+        stdout(&output).contains("✓ Unchanged · nothing was saved"),
         "{}",
         stdout(&output)
     );
+    assert_eq!(journal_note_count(&env), 1);
+}
+
+fn recurring_event(
+    id: &str,
+    series: &str,
+    summary: &str,
+    start: &str,
+    end: &str,
+) -> Value {
+    json!({
+        "id": id,
+        "summary": summary,
+        "status": "confirmed",
+        "recurringEventId": series,
+        "start": {"dateTime": start},
+        "end": {"dateTime": end},
+        "htmlLink": format!("https://calendar.google.com/event?eid={id}"),
+        "organizer": {"displayName": "Kelly", "email": "kelly@example.com", "self": false},
+        "attendees": [{"self": true, "responseStatus": "accepted"}],
+    })
+}
+
+fn last_note_event_id(env: &GcalEnv) -> Option<String> {
+    let path = env.vault().join(".bob/gcal/test-host.jsonl");
+    let text = fs::read_to_string(path).ok()?;
+    text.lines()
+        .rev()
+        .find(|line| line.contains("\"gcal.note\""))
+        .and_then(|line| serde_json::from_str::<Value>(line).ok())
+        .and_then(|value| value["key"]["event_id"].as_str().map(str::to_string))
+}
+
+fn install_edit_picker_calendar(env: &GcalEnv, fake: &FakeGog) {
+    fake.events_json(&events_envelope(vec![
+        guest_event(
+            "morning",
+            "Morning Standup",
+            "2026-10-30T09:00:00-04:00",
+            "2026-10-30T10:00:00-04:00",
+        ),
+        guest_event(
+            "birthday",
+            "Lenny's Birthday",
+            "2026-10-30T13:00:00-04:00",
+            "2026-10-30T13:30:00-04:00",
+        ),
+        recurring_event(
+            "s-soon",
+            "standup-series",
+            "Standup",
+            "2026-10-31T09:00:00-04:00",
+            "2026-10-31T09:30:00-04:00",
+        ),
+        guest_event(
+            "a1",
+            "Alpha Planning",
+            "2026-10-31T10:00:00-04:00",
+            "2026-10-31T11:00:00-04:00",
+        ),
+        guest_event(
+            "a2",
+            "Alpha Planning",
+            "2026-10-31T11:00:00-04:00",
+            "2026-10-31T12:00:00-04:00",
+        ),
+        recurring_event(
+            "s-moved",
+            "standup-series",
+            "Standup (moved)",
+            "2026-11-05T09:00:00-04:00",
+            "2026-11-05T09:30:00-04:00",
+        ),
+        guest_event(
+            "later",
+            "Later Coffee",
+            "2026-11-20T10:00:00-04:00",
+            "2026-11-20T10:30:00-04:00",
+        ),
+        guest_event(
+            "far",
+            "Far Future",
+            "2026-11-25T10:00:00-04:00",
+            "2026-11-25T11:00:00-04:00",
+        ),
+        guest_event(
+            "noisy",
+            "Noisy\u{07} Title",
+            "2026-10-30T15:00:00-04:00",
+            "2026-10-30T16:00:00-04:00",
+        ),
+    ]));
+    append_journal(
+        env,
+        "test-host",
+        event_note(
+            "test-host",
+            "2026-10-29T12:00:00-04:00",
+            "later",
+            "@family",
+        ),
+    );
+}
+
+fn family_visual(env: &GcalEnv) -> std::path::PathBuf {
+    let visual = env.root().join("visual.sh");
+    write_script(&visual, "#!/bin/sh\nprintf '%s\\n' '@family' > \"$1\"\n");
+    visual
+}
+
+#[test]
+fn edit_picker_lists_membership_and_edits_by_event_id() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-picker");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+
+    let listed = run_note_edit(&env, &fake, &visual, &["note", "-e"], "q\n");
+    assert_eq!(listed.status.code(), Some(0), "{}", stderr(&listed));
+    let picker = stderr(&listed);
+    assert!(picker.contains("Today · Fri Oct 30"), "{picker}");
+    assert!(picker.contains("Lenny's Birthday"), "{picker}");
+    assert!(picker.contains("Morning Standup"), "{picker}");
+    assert!(picker.contains("Sat Oct 31"), "{picker}");
+    assert!(picker.contains("Thu Nov 05"), "{picker}");
+    assert!(picker.contains("Later notes"), "{picker}");
+    assert!(picker.contains("Later Coffee"), "{picker}");
+    assert!(!picker.contains("Far Future"), "{picker}");
+    assert!(picker.contains("Noisy Title"), "{picker}");
+    assert!(!picker.contains('\u{07}'), "{picker}");
+    assert!(
+        picker.contains("Open which? number · words filter · q quits ›"),
+        "{picker}"
+    );
+    assert_eq!(journal_note_count(&env), 1);
+
+    let saved =
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Alpha\n2\n");
+    assert_eq!(saved.status.code(), Some(0), "{}", stderr(&saved));
+    assert!(
+        stdout(&saved).contains("Alpha Planning"),
+        "{}",
+        stdout(&saved)
+    );
+    assert_eq!(last_note_event_id(&env).as_deref(), Some("a2"));
+}
+
+#[test]
+fn edit_picker_eof_and_q_write_nothing() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-picker-cancel");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+    let eof = run_note_edit(&env, &fake, &visual, &["note", "-e"], "");
+    assert_eq!(eof.status.code(), Some(0), "{}", stderr(&eof));
+    let quit = run_note_edit(&env, &fake, &visual, &["note", "-e"], "q\n");
+    assert_eq!(quit.status.code(), Some(0), "{}", stderr(&quit));
+    let empty_then_quit =
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "\nq\n");
+    assert_eq!(
+        empty_then_quit.status.code(),
+        Some(0),
+        "{}",
+        stderr(&empty_then_quit)
+    );
+    assert_eq!(journal_note_count(&env), 1);
+}
+
+#[test]
+fn edit_picker_empty_return_reprompts_then_opens() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-picker-reprompt");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+    let output = run_note_edit(&env, &fake, &visual, &["note", "-e"], "\n2\n");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Lenny's Birthday"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(last_note_event_id(&env).as_deref(), Some("birthday"));
+}
+
+#[test]
+fn edit_picker_one_noted_scope_defaults_to_series() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-picker-scope");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    append_journal(
+        &env,
+        "test-host",
+        series_note(
+            "test-host",
+            "2026-10-29T12:05:00-04:00",
+            "standup-series",
+            "@abby",
+        ),
+    );
+    let visual = family_visual(&env);
+    // "Standup" also matches "Morning Standup"; row 2 is the series occurrence.
+    let output =
+        run_note_edit(&env, &fake, &visual, &["note", "-e"], "Standup\n2\n");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("editing all events' note · -s event for this one"),
+        "{err}"
+    );
+    assert!(
+        !err.contains("Standup repeats ·"),
+        "scope prompt must be skipped:\n{err}"
+    );
+    assert!(
+        stdout(&output).contains("all events"),
+        "{}",
+        stdout(&output)
+    );
+}
+
+#[test]
+fn query_edit_opens_the_matching_series_occurrence() {
+    let env = GcalEnv::new("bob-cli-gcal-note-query-moved");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+    let output = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e", "-s", "event", "moved"],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Standup (moved)"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(last_note_event_id(&env).as_deref(), Some("s-moved"));
+}
+
+#[test]
+fn edit_picker_opens_the_chosen_series_occurrence() {
+    let env = GcalEnv::new("bob-cli-gcal-note-picker-moved");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let visual = family_visual(&env);
+    let output = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e", "-s", "event"],
+        "moved\n1\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains("Standup (moved)"),
+        "{}",
+        stdout(&output)
+    );
+    assert_eq!(last_note_event_id(&env).as_deref(), Some("s-moved"));
+}
+
+#[test]
+fn edit_without_selector_off_tty_hints_the_picker() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-off-tty");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let mut command = env.command();
+    let output = fake
+        .install(&mut command)
+        .args(["gcal", "note", "-e"])
+        .output()
+        .expect("edit off a TTY with no selector");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let err = stderr(&output);
+    assert!(
+        err.contains("choose an event before writing a private note"),
+        "{err}"
+    );
+    assert!(
+        err.contains(
+            "use a title query or `-i <event-id>`, or run bob gcal note -e in a terminal to pick one"
+        ),
+        "{err}"
+    );
+}
+
+#[test]
+fn edit_json_without_selector_stays_missing_event() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-json");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let mut command = env.command();
+    let output = fake
+        .install(&mut command)
+        .env("BOB_GCAL_ASSUME_TTY", "1")
+        .args(["gcal", "note", "-e", "-f", "json"])
+        .output()
+        .expect("json edit with no selector");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    let document = json_stdout(&output);
+    assert_eq!(document["ok"], false);
+    assert_eq!(document["error"]["kind"], "missing_event");
+}
+
+#[test]
+fn edit_list_flag_is_a_usage_error() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-list");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let mut command = env.command();
+    let output = fake
+        .install(&mut command)
+        .env("BOB_GCAL_ASSUME_TTY", "1")
+        .args(["gcal", "note", "-e", "-l"])
+        .output()
+        .expect("edit plus list");
+    assert_eq!(output.status.code(), Some(2), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("`-e` cannot be combined with `-l`"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn bare_note_on_a_tty_keeps_the_catalog_and_hints_edit() {
+    let env = GcalEnv::new("bob-cli-gcal-note-bare-tty");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let output = run_gcal_stdin(&env, &fake, &["note"], "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let listed = stdout(&output);
+    assert!(listed.contains("private note"), "{listed}");
+    assert!(listed.contains("Later Coffee"), "{listed}");
+    assert!(listed.contains("edit: bob gcal note -e"), "{listed}");
+    assert!(!listed.contains("Open which?"), "{listed}");
+}
+
+#[test]
+fn edit_picker_truncates_to_column_width() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-picker-cols");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    let long = "X".repeat(80);
+    fake.events_json(&events_envelope(vec![guest_event(
+        "wide",
+        &long,
+        "2026-10-30T13:00:00-04:00",
+        "2026-10-30T13:30:00-04:00",
+    )]));
+    let visual = family_visual(&env);
+    let mut command = env.command();
+    fake.install(&mut command);
+    let mut child = command
+        .args(["gcal", "note", "-e"])
+        .env("BOB_GCAL_ASSUME_TTY", "1")
+        .env("VISUAL", &visual)
+        .env_remove("EDITOR")
+        .env("COLUMNS", "48")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn narrow picker");
+    let _ = child.stdin.take().expect("stdin").write_all(b"q\n");
+    let output = child.wait_with_output().expect("wait narrow picker");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let picker = stderr(&output);
+    for line in picker.lines() {
+        if line.contains('X') {
+            assert!(
+                line.chars().count() <= 48,
+                "row wider than COLUMNS=48:\n{line}"
+            );
+            assert!(line.contains('\u{2026}'), "{line}");
+        }
+    }
+}
+
+#[test]
+fn edit_empty_existing_note_declines_clear_on_eof() {
+    let env = GcalEnv::new("bob-cli-gcal-note-edit-empty-decline");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    let event = guest_event(
+        "edit-empty-no",
+        "Deerwood",
+        "2026-10-30T09:00:00-04:00",
+        "2026-10-30T10:00:00-04:00",
+    );
+    install_lookup(&fake, &event);
+    let mut command = env.command();
+    let saved = fake
+        .install(&mut command)
+        .args(["gcal", "note", "-i", "edit-empty-no", "--", "@family"])
+        .output()
+        .expect("seed a note");
+    assert_eq!(saved.status.code(), Some(0), "{}", stderr(&saved));
+    let visual = env.root().join("visual.sh");
+    write_script(&visual, "#!/bin/sh\n: > \"$1\"\n");
+    let declined = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e", "-i", "edit-empty-no"],
+        "",
+    );
+    assert_eq!(declined.status.code(), Some(0), "{}", stderr(&declined));
     assert_eq!(journal_note_count(&env), 1);
 }
 
@@ -3365,7 +3800,7 @@ fn edit_series_scope_is_resolved_once_and_carried() {
 }
 
 #[test]
-fn edit_empty_series_reports_unchanged_and_keeps_event_note() {
+fn edit_empty_series_cancels_and_keeps_event_note() {
     let env = GcalEnv::new("bob-cli-gcal-note-edit-empty-series");
     prepare(&env);
     let occurrence = |id: &str| {
@@ -3396,7 +3831,8 @@ fn edit_empty_series_reports_unchanged_and_keeps_event_note() {
     let visual = env.root().join("visual.sh");
     write_script(&visual, "#!/bin/sh\n: > \"$1\"\n");
 
-    // Empty series edit with only an event note: the event note survives.
+    // Empty series edit with only an event note: emptying a new series
+    // note cancels silently and the event note survives.
     let output = run_note_edit(
         &env,
         &fake,
@@ -3406,8 +3842,8 @@ fn edit_empty_series_reports_unchanged_and_keeps_event_note() {
     );
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     assert!(
-        stdout(&output).contains("✓ Unchanged"),
-        "{}",
+        !stdout(&output).contains("✓"),
+        "emptying a new series note cancels silently:\n{}",
         stdout(&output)
     );
     assert_eq!(journal_note_count(&env), 1);
@@ -3419,7 +3855,7 @@ fn edit_empty_series_reports_unchanged_and_keeps_event_note() {
         .expect("event note survives");
     assert_eq!(json_stdout(&shown)["event"]["note"]["text"], "@body");
 
-    // Both scopes empty: either scope reports unchanged without an append.
+    // Both scopes empty: either scope cancels silently without an append.
     let env2 = GcalEnv::new("bob-cli-gcal-note-edit-both-empty");
     prepare(&env2);
     let fake2 = FakeGog::new(&env2, "fake-gog");
@@ -3445,8 +3881,8 @@ fn edit_empty_series_reports_unchanged_and_keeps_event_note() {
             stderr(&output)
         );
         assert!(
-            stdout(&output).contains("✓ Unchanged"),
-            "{label}: {}",
+            !stdout(&output).contains("✓"),
+            "{label}: emptying a new note cancels silently:\n{}",
             stdout(&output)
         );
     }

@@ -23,6 +23,7 @@ use super::{
     model::{EventDateTime, GcalEvent, MyAnswer, ParsedNote},
     root, snapshot, ui, GcalError, NoteArgs,
 };
+mod picker;
 pub(super) mod write;
 use crate::native::{
     env as bob_env,
@@ -366,6 +367,7 @@ pub(crate) fn is_directive_token(token: &str) -> bool {
 pub(crate) fn run(args: &NoteArgs) -> i32 {
     match inner(args) {
         Ok(()) => 0,
+        Err(error) if error.kind() == "interrupted" => 130,
         Err(error)
             if error.kind() == "ambiguous_printed"
                 || error.kind() == "printed_exit_2" =>
@@ -401,7 +403,14 @@ fn inner(args: &NoteArgs) -> Result<(), GcalError> {
             "`-e` cannot be combined with note text".to_string(),
         ));
     }
-    if args.edit && !is_tty() {
+    if args.edit && args.list {
+        return Err(GcalError::setup(
+            "bad_arguments",
+            "`-e` cannot be combined with `-l`".to_string(),
+        ));
+    }
+    let has_selector = args.event_id.is_some() || !args.query.is_empty();
+    if args.edit && !is_tty() && has_selector {
         return Err(GcalError::setup(
             "needs_tty",
             "editing a private event note needs a TTY".to_string(),
@@ -451,12 +460,35 @@ fn inner(args: &NoteArgs) -> Result<(), GcalError> {
         || args.adopt
         || args.edit
         || !args.text.is_empty();
+    if args.edit
+        && !has_selector
+        && !args.adopt
+        && !args.clear
+        && !args.dry_run
+        && !args.format.is_json()
+        && is_tty()
+    {
+        return picker::run_edit_picker(
+            args,
+            &config,
+            &vault,
+            &mut resolver,
+            &gog,
+            &account,
+            &calendars,
+        );
+    }
     if writing && !has_id && url_event.is_none() && args.query.is_empty() {
+        let hint = if args.edit && !is_tty() {
+            "use a title query or `-i <event-id>`, or run bob gcal note -e in a terminal to pick one"
+        } else {
+            "use a title query or `-i <event-id>`"
+        };
         return Err(GcalError::setup(
             "missing_event",
             "choose an event before writing a private note".to_string(),
         )
-        .with_hint("use a title query or `-i <event-id>`"));
+        .with_hint(hint));
     }
     let is_list = args.list
         || args.all
@@ -1062,6 +1094,9 @@ fn read_line() -> Result<Option<String>, GcalError> {
     match io::stdin().lock().read_line(&mut line) {
         Ok(0) => Ok(None),
         Ok(_) => Ok(Some(line)),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+            Err(GcalError::interrupt())
+        }
         Err(error) => Err(GcalError::setup(
             "needs_tty",
             format!("read the picker: {error}"),
@@ -1909,7 +1944,8 @@ fn show_from_query<S: HomeSource>(
         let _ = &mut display;
         let chosen = pick_group_owned(&candidates, &ranked_groups)?;
         let group = ranked_groups[chosen];
-        let candidate = select_from_group(&candidates, group, day_filter)?;
+        let candidate =
+            select_from_group(&candidates, group, day_filter, &args.query)?;
         let related_days = series_days(
             &candidates,
             &candidate.event.key.calendar_id,
@@ -1927,7 +1963,8 @@ fn show_from_query<S: HomeSource>(
         );
     }
     let group = ranked_groups[0];
-    let candidate = select_from_group(&candidates, group, day_filter)?;
+    let candidate =
+        select_from_group(&candidates, group, day_filter, &args.query)?;
     let related_days = series_days(
         &candidates,
         &candidate.event.key.calendar_id,
@@ -2007,7 +2044,12 @@ pub(crate) fn pick_group_owned(
     }
     eprint!("Which? [1] › ");
     let _ = io::stderr().flush();
-    let line = read_line()?.unwrap_or_default();
+    let Some(line) = read_line()? else {
+        return Err(GcalError::setup(
+            "cancelled",
+            "selection cancelled".to_string(),
+        ));
+    };
     let trimmed = line.trim();
     if trimmed.is_empty() {
         return Ok(0);
@@ -2064,15 +2106,29 @@ pub(crate) fn select_from_group(
     candidates: &[NoteCandidate],
     group: &SeriesGroup,
     day_filter: Option<NaiveDate>,
+    query: &[String],
 ) -> Result<NoteCandidate, GcalError> {
-    if let Some(filter) = day_filter {
-        for index in &group.indices {
-            if candidates[*index].day == filter {
-                return Ok(clone_candidate(&candidates[*index]));
-            }
-        }
+    let matching: Vec<usize> = group
+        .indices
+        .iter()
+        .copied()
+        .filter(|index| {
+            query.is_empty()
+                || matches_query(&candidates[*index].event.title, query)
+        })
+        .collect();
+    let pool = if matching.is_empty() {
+        group.indices.as_slice()
+    } else {
+        matching.as_slice()
+    };
+    if let Some(filter) = day_filter
+        && let Some(index) =
+            pool.iter().find(|index| candidates[**index].day == filter)
+    {
+        return Ok(clone_candidate(&candidates[*index]));
     }
-    Ok(clone_candidate(&candidates[group.soonest]))
+    Ok(clone_candidate(&candidates[pool[0]]))
 }
 
 pub(crate) fn clone_candidate(candidate: &NoteCandidate) -> NoteCandidate {
@@ -2146,7 +2202,12 @@ pub(crate) fn pick_scope(
     eprintln!("  2  All events   every {}", candidate.display_title());
     eprint!("Which? [1] › ");
     let _ = io::stderr().flush();
-    let line = read_line()?.unwrap_or_default();
+    let Some(line) = read_line()? else {
+        return Err(GcalError::setup(
+            "cancelled",
+            "selection cancelled".to_string(),
+        ));
+    };
     let trimmed = line.trim();
     if trimmed.is_empty() || trimmed == "1" {
         Ok(NoteScope::Event)
@@ -2249,12 +2310,28 @@ fn present_candidate<S: HomeSource>(
                 "add @route, #off/#on, or -N/+M lines in Google, or write a note with TEXT",
             ));
         }
-        let mut seed = if args.adopt { adopted } else { existing };
+        let mut seed = if args.adopt {
+            adopted
+        } else {
+            existing.clone()
+        };
         if args.edit {
+            let existing_trim = existing.trim().to_string();
             loop {
                 let edited = edit_text(&seed, &candidate)?;
                 let trimmed = edited.trim().to_string();
+                if trimmed.is_empty() && existing_trim.is_empty() {
+                    return Ok(());
+                }
+                if trimmed == existing_trim {
+                    println!("✓ Unchanged · nothing was saved");
+                    ui::flush_stdout();
+                    return Ok(());
+                }
                 if trimmed.is_empty() {
+                    if !confirm_clear_note()? {
+                        return Ok(());
+                    }
                     prepared.clear = true;
                     prepared.text.clear();
                     break;
@@ -2409,6 +2486,19 @@ pub(crate) fn ask_edit_again() -> Result<bool, GcalError> {
             let trimmed = line.trim();
             Ok(trimmed.is_empty()
                 || trimmed.eq_ignore_ascii_case("y")
+                || trimmed.eq_ignore_ascii_case("yes"))
+        }
+    }
+}
+
+fn confirm_clear_note() -> Result<bool, GcalError> {
+    eprint!("Clear this event's private note? [y/N] ");
+    let _ = io::stderr().flush();
+    match read_line()? {
+        None => Ok(false),
+        Some(line) => {
+            let trimmed = line.trim();
+            Ok(trimmed.eq_ignore_ascii_case("y")
                 || trimmed.eq_ignore_ascii_case("yes"))
         }
     }
@@ -2905,6 +2995,9 @@ fn print_list_human(
     }
     for warning in warnings.iter() {
         ui::warn(warning);
+    }
+    if is_tty() {
+        println!("{}", styler.dim("edit: bob gcal note -e"));
     }
     ui::flush_stdout();
     Ok(())

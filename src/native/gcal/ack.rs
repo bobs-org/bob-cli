@@ -69,6 +69,7 @@ struct Queue {
 pub(crate) fn run(args: &AckArgs) -> i32 {
     match execute(args) {
         Ok(code) => code,
+        Err(error) if error.kind() == "interrupted" => 130,
         Err(error) => ui::report_error("ack", &error, args.error_format()),
     }
 }
@@ -596,7 +597,9 @@ fn print_queue_human(
         window.last,
     );
     if queue.rows.is_empty() {
-        output.push_str("✓ no unacked external Event Tasks in this window\n");
+        output.push_str(
+            "Nothing to review · change any event's note: bob gcal note -e\n",
+        );
     }
     for row in &queue.rows {
         let candidate = &row.candidate;
@@ -1210,9 +1213,15 @@ fn select_query(
             &candidates,
             ranked_groups[chosen],
             day_filter,
+            &args.query,
         );
     }
-    note::select_from_group(&candidates, ranked_groups[0], day_filter)
+    note::select_from_group(
+        &candidates,
+        ranked_groups[0],
+        day_filter,
+        &args.query,
+    )
 }
 
 fn note_args(args: &AckArgs) -> NoteArgs {

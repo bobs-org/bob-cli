@@ -31,6 +31,17 @@ impl GoogleError {
         }
     }
 
+    /// A keyboard interrupt (exit 130).
+    pub(crate) fn interrupt() -> Self {
+        Self {
+            kind: "interrupted".to_string(),
+            message: "interrupted".to_string(),
+            hint: None,
+            warnings: Vec::new(),
+            exit_code: 130,
+        }
+    }
+
     /// Attach a `hint: …` line to the report.
     pub(crate) fn with_hint(mut self, hint: &str) -> Self {
         self.hint = Some(hint.to_string());
@@ -81,5 +92,9 @@ mod tests {
             .with_hint("run `bob gcal login`");
         assert_eq!(error.exit_code(), 2);
         assert_eq!(error.hint(), Some("run `bob gcal login`"));
+
+        let error = GoogleError::interrupt();
+        assert_eq!(error.exit_code(), 130);
+        assert_eq!(error.kind(), "interrupted");
     }
 }
