@@ -22,7 +22,7 @@ use super::{
     diagnostics,
     gog::Gog,
     journal::{self, OccurrenceState},
-    lifecycle::{row_has_unacked, AbsentVerdict, LifecycleItem},
+    lifecycle::{row_has_unacked, AbsentVerdict, KeptNotice, LifecycleItem},
     model::{EventDateTime, GcalEvent},
     plan::{self, LinkPhase, MeetPomodoroEntry, PlannedOccurrence},
     render, replaced,
@@ -119,6 +119,7 @@ fn record_last_error(
         day,
         "error",
         &SyncReport {
+            kept: Vec::new(),
             day,
             path: String::new(),
             status: "error",
@@ -219,6 +220,9 @@ fn human_row_title(row: &ReportRow) -> String {
 }
 
 struct SyncReport {
+    // Keep structured notices for the note receipt. Ordinary sync output
+    // still reports the existing warning strings.
+    kept: Vec<KeptNotice>,
     day: NaiveDate,
     path: String,
     status: &'static str,
@@ -490,6 +494,7 @@ fn sync_day(
         }
         skipped.sort_by(|a, b| a.time.cmp(&b.time));
         let report = SyncReport {
+            kept: Vec::new(),
             day,
             path: display_path,
             status: "held",
@@ -573,6 +578,7 @@ fn sync_day(
         let diff = unified_diff(&contents, &plan.contents, &display_path);
         let skips = day_skips(&snapshot, active_journal, &plan, is_today);
         return Ok(SyncReport {
+            kept: Vec::new(),
             day,
             path: display_path,
             status: "dry_run",
@@ -604,6 +610,7 @@ fn sync_day(
     if !plan.changed && !reset_record {
         let skips = day_skips(&snapshot, active_journal, &plan, is_today);
         let report = SyncReport {
+            kept: Vec::new(),
             day,
             path: display_path.clone(),
             status: "unchanged",
@@ -750,6 +757,7 @@ fn sync_day(
                     let skips =
                         day_skips(&snapshot, active_journal, &plan, is_today);
                     let report = SyncReport {
+                        kept: Vec::new(),
                         day,
                         path: display_path.clone(),
                         status: "unchanged",
@@ -837,13 +845,12 @@ fn sync_day(
         in_sync: skips.in_sync,
         held: None,
         unacked: count_unacked(&plan.contents),
+        kept: plan.kept,
     };
     record_status(host, day, "written", &report, None);
     Ok(report)
 }
 
-/// Apply a just-saved private note through the same sync planner used by
-/// `bob gcal sync`, without printing a second command report.
 /// Agents cannot request agents: an event title or note that would add an
 /// `#agent` family tag to the daily note refuses the day while
 /// `agent.name_env` names an agent, dry runs included. `gcal note` writes
@@ -859,10 +866,20 @@ fn refuse_agent_requests(before: &str, after: &str) -> Result<(), GcalError> {
         })
 }
 
+pub(super) struct NoteDay {
+    pub state: &'static str,
+    pub path: String,
+    pub warnings: Vec<String>,
+    pub waiting: Option<String>,
+    pub kept: Vec<KeptNotice>,
+}
+
+/// Apply a just-saved private note through the same sync planner used by
+/// `bob gcal sync`, without printing a second command report.
 pub(super) fn apply_note_day(
     vault: &std::path::Path,
     day: NaiveDate,
-) -> Result<(String, String, Vec<String>, Option<String>), GcalError> {
+) -> Result<NoteDay, GcalError> {
     let args = SyncArgs {
         bob_dir: Some(vault.to_path_buf()),
         days: vec![day.to_string()],
@@ -881,12 +898,13 @@ pub(super) fn apply_note_day(
         .pop()
         .expect("single-day private note sync returns a report");
     let waiting = report.waiting.as_ref().map(WaitingReason::detail);
-    Ok((
-        report.status.to_string(),
-        report.path,
-        report.warnings,
+    Ok(NoteDay {
+        state: report.status,
+        path: report.path,
+        warnings: report.warnings,
         waiting,
-    ))
+        kept: report.kept,
+    })
 }
 
 /// Piggyback empty gap bullets onto a note rewrite for today or
@@ -937,6 +955,7 @@ fn waiting(
     deprecations: Vec<diagnostics::Deprecation>,
 ) -> Result<SyncReport, GcalError> {
     let report = SyncReport {
+        kept: Vec::new(),
         day,
         path: display_path.to_string(),
         status: "waiting",

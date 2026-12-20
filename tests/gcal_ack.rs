@@ -1340,6 +1340,7 @@ fn session_note_line_saves_and_answers() {
     );
     let notes = note_records(&journal_text(&env));
     assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["via"], "ack");
     assert!(notes[0]["text"].as_str().unwrap().contains("Bring snacks"));
 }
 
@@ -1468,6 +1469,7 @@ fn session_editor_appends_valid_text() {
     );
     let notes = note_records(&journal_text(&env));
     assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["via"], "ack");
     assert!(notes[0]["text"].as_str().unwrap().contains("Bring snacks"));
 }
 
@@ -1694,4 +1696,100 @@ fn session_write_failure_keeps_earlier_answers() {
     assert_eq!(receipts.len(), 1, "the failed answer was not appended");
     assert_eq!(receipts[0]["key"]["event_id"], "task-1");
     assert!(note_records(&journal_text(&env)).is_empty());
+}
+
+#[test]
+fn session_editor_keeps_the_draft_when_a_competing_note_wins() {
+    let env = GcalEnv::new("bob-cli-gcal-ack-stale-editor");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let competing = json!({
+        "v": 1, "ts": "2026-10-30T11:00:00-04:00", "host": "test-host",
+        "kind": "gcal.note", "account": ACCOUNT, "scope": "event",
+        "key": {"calendar_id": "primary", "event_id": "task-1"},
+        "text": "Competing writer",
+    });
+    let dir = env.vault().join(".bob/gcal");
+    fs::create_dir_all(&dir).unwrap();
+    let script = write_exec_script(&env, "racing-editor.sh",
+        &format!("#!/bin/sh\nprintf '%s\\n' '{competing}' >> '{}/test-host.jsonl'\nprintf '%s\\n' 'Ack draft' > \"$1\"\n", dir.display()));
+    let output = run_gcal_script(
+        &env,
+        &fake,
+        &["ack"],
+        &[("VISUAL", &script)],
+        &[("en\nq", 0)],
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let prompts = stderr(&output);
+    assert!(
+        prompts.contains("this note changed since you opened it"),
+        "{prompts}"
+    );
+    assert!(prompts.contains("Ack draft"), "{prompts}");
+    let records = note_records(&journal_text(&env));
+    assert_eq!(records, [competing]);
+}
+
+#[test]
+fn session_one_line_guards_the_record_from_before_typing() {
+    use std::{io::Read, process::Stdio};
+
+    let env = GcalEnv::new("bob-cli-gcal-ack-stale-line");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&session_events());
+    let mut command = env.command();
+    let mut child = fake
+        .install(&mut command)
+        .args(["gcal", "ack"])
+        .env("BOB_GCAL_ASSUME_TTY", "1")
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"n").unwrap();
+    // Wait for the prompt itself so the competing clear happens while
+    // the user is typing, even on a slow machine.
+    let (send, recv) = std::sync::mpsc::channel();
+    let mut stream = child.stderr.take().unwrap();
+    std::thread::spawn(move || {
+        let mut prompt = Vec::new();
+        let mut byte = [0u8];
+        while !prompt.ends_with("Note › ".as_bytes()) {
+            if stream.read_exact(&mut byte).is_err() {
+                return;
+            }
+            prompt.push(byte[0]);
+        }
+        let _ = send.send(stream);
+    });
+    child.stderr = Some(
+        recv.recv_timeout(std::time::Duration::from_secs(15))
+            .unwrap_or_else(|error| {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("waiting for the note prompt failed: {error}");
+            }),
+    );
+    let clear = json!({
+        "v": 1, "ts": "2026-10-30T11:00:00-04:00", "host": "test-host",
+        "kind": "gcal.note", "account": ACCOUNT, "scope": "event",
+        "key": {"calendar_id": "primary", "event_id": "task-1"},
+        "text": "",
+    });
+    append_record(&env, &clear);
+    input.write_all(b"One-line draft\nn\nq").unwrap();
+    drop(input);
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let prompts = stderr(&output);
+    assert!(
+        prompts.contains("this note changed since you opened it"),
+        "{prompts}"
+    );
+    assert!(prompts.contains("One-line draft"), "{prompts}");
+    assert_eq!(note_records(&journal_text(&env)), [clear]);
 }

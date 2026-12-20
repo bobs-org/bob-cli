@@ -23,7 +23,9 @@ use super::{
     model::{EventDateTime, GcalEvent, MyAnswer, ParsedNote},
     root, snapshot, ui, GcalError, NoteArgs,
 };
+mod editor;
 mod picker;
+use editor::{context, sanitize_context};
 pub(super) mod write;
 use crate::native::{
     env as bob_env,
@@ -1562,7 +1564,7 @@ fn clear_live_series_by_master<S: HomeSource>(
             }) {
                 let occurrence = clone_candidate(&occurrences[index]);
                 let related = series_days(&occurrences, &calendar_id, Some(id));
-                return write::write_one(
+                return present_candidate(
                     args,
                     config,
                     vault,
@@ -1571,8 +1573,7 @@ fn clear_live_series_by_master<S: HomeSource>(
                     occurrence,
                     occurrence_warnings,
                     related,
-                )
-                .map(|_| ());
+                );
             }
             clear_live_series_no_occurrence(
                 args,
@@ -1641,17 +1642,11 @@ fn clear_live_series_no_occurrence(
         event_id: None,
         series: Some(id.to_string()),
         scope: NoteScope::Series,
+        via: write::note_via(args),
         text: String::new(),
         seen: existing.seen.clone(),
     };
-    journal::append_note(vault, &journal::host_label(), &record).map_err(
-        |error| {
-            GcalError::runtime(
-                "journal",
-                format!("clear private event note: {error}"),
-            )
-        },
-    )?;
+    write::append_guarded(vault, &record, Some(existing), "")?;
     print_cleared_live_series(args, calendar_id, id, &title, &all_warnings)
 }
 
@@ -1698,7 +1693,7 @@ fn print_cleared_live_series(
     }
     println!("✎ {title}");
     println!("  All events · cleared");
-    println!("✓ Cleared · Google's description decides again");
+    println!("✓ Cleared · all events · no occurrence in the window to sync");
     for warning in warnings {
         ui::warn(warning);
     }
@@ -1809,17 +1804,11 @@ fn clear_by_key(
         event_id: (scope == NoteScope::Event).then(|| id.to_string()),
         series: (scope == NoteScope::Series).then(|| id.to_string()),
         scope,
+        via: write::note_via(args),
         text: String::new(),
         seen: existing.and_then(|record| record.seen.clone()),
     };
-    journal::append_note(vault, &journal::host_label(), &record).map_err(
-        |error| {
-            GcalError::runtime(
-                "journal",
-                format!("clear private event note: {error}"),
-            )
-        },
-    )?;
+    write::append_guarded(vault, &record, existing, "")?;
     print_cleared_by_key(args, &calendar_id, scope, id, &title, &warnings)
 }
 
@@ -1873,7 +1862,7 @@ fn print_cleared_by_key(
             NoteScope::Series => "All events",
         }
     );
-    println!("✓ Cleared · Google's description decides again");
+    println!("✓ Cleared · {} · no event to sync", scope.label());
     for warning in warnings {
         ui::warn(warning);
     }
@@ -2278,68 +2267,79 @@ fn present_candidate<S: HomeSource>(
     warnings: Vec<String>,
     related_days: Vec<NaiveDate>,
 ) -> Result<(), GcalError> {
-    let mut prepared;
-    let args = if args.adopt || args.edit {
-        prepared = args.clone();
-        let (resolved_scope, existing) =
-            current_scope_text(args, &candidate, vault, account)?;
-        // Carry the once-resolved scope through seed, validation, preview,
-        // save, and clear so a second prompt cannot seed from one scope
-        // and save into the other.
-        prepared.scope = Some(resolved_scope.as_str().to_string());
-        let has_note = !existing.trim().is_empty();
-        if args.adopt && !args.edit && has_note {
+    let writing = args.adopt
+        || args.edit
+        || args.clear
+        || args.dry_run
+        || !args.text.is_empty();
+    if !writing {
+        return show_one(args, vault, account, candidate, warnings);
+    }
+    let (book, _) = load_notes_for_write(vault)?;
+    let scope = if args.clear {
+        write::choose_clear_scope(args, &candidate, &book, account)?
+    } else {
+        write::choose_write_scope(args, &candidate)?
+    };
+    let mut seed = write::NoteSeed::capture(
+        &candidate, config, vault, resolver, account, &book, scope,
+    )?;
+    let mut draft = if args.adopt {
+        if !args.edit && !seed.text().trim().is_empty() {
             return Err(GcalError::setup(
                 "note_exists",
                 "this event already has a private note · edit it with `-e`"
                     .to_string(),
             ));
         }
-        let adopted = if args.adopt {
-            adopted_google_text(&candidate.google_event)
-        } else {
-            String::new()
-        };
-        if args.adopt && adopted.trim().is_empty() {
+        let adopted = adopted_google_text(&candidate.google_event);
+        if adopted.trim().is_empty() {
             return Err(GcalError::setup(
                 "nothing_to_adopt",
-                "this event's Google description has no directive or reason lines to adopt"
-                    .to_string(),
+                "this event's Google description has no directive or reason lines to adopt".to_string(),
             )
             .with_hint(
                 "add @route, #off/#on, or -N/+M lines in Google, or write a note with TEXT",
             ));
         }
-        let mut seed = if args.adopt {
-            adopted
-        } else {
-            existing.clone()
-        };
-        if args.edit {
-            let existing_trim = existing.trim().to_string();
+        adopted
+    } else if args.clear {
+        String::new()
+    } else if args.text.is_empty() {
+        seed.text().to_string()
+    } else {
+        args.text.join(" ")
+    };
+
+    // Keep the identity and scope pinned across every edit and retry.
+    let mut prepared = args.clone();
+    let mut conflict = false;
+    loop {
+        if args.edit || conflict {
             loop {
-                let edited = edit_text(&seed, &candidate)?;
-                let trimmed = edited.trim().to_string();
-                if trimmed.is_empty() && existing_trim.is_empty() {
+                draft = edit_text(&draft, &seed, vault, conflict)?;
+                if draft.is_empty() && seed.text().trim().is_empty() {
                     return Ok(());
                 }
-                if trimmed == existing_trim {
+                if draft == seed.text().trim() {
                     println!("✓ Unchanged · nothing was saved");
                     ui::flush_stdout();
                     return Ok(());
                 }
-                if trimmed.is_empty() {
-                    if !confirm_clear_note()? {
+                prepared.clear = draft.is_empty();
+                if prepared.clear {
+                    if args.format.is_json() || !confirm_clear_note(scope)? {
                         return Ok(());
                     }
-                    prepared.clear = true;
-                    prepared.text.clear();
+                    break;
+                }
+                if args.format.is_json() {
+                    // Let the writer emit the usual structured validation errors.
                     break;
                 }
                 let errors =
-                    write::validation_errors(vault, candidate.day, &trimmed);
+                    write::validation_errors(vault, candidate.day, &draft);
                 if errors.is_empty() {
-                    prepared.text = vec![trimmed];
                     break;
                 }
                 for error in &errors {
@@ -2351,42 +2351,51 @@ fn present_candidate<S: HomeSource>(
                         "invalid private note".to_string(),
                     ));
                 }
-                seed = trimmed;
             }
-        } else {
-            prepared.text = vec![seed];
         }
-        &prepared
-    } else {
-        args
-    };
-    if args.clear || args.dry_run || !args.text.is_empty() {
-        write::write_one(
-            args,
+        match write::write_one(
+            &prepared,
             config,
             vault,
             resolver,
             account,
-            candidate,
-            warnings,
-            related_days,
-        )
-        .map(|_| ())
-    } else {
-        show_one(args, vault, account, candidate, warnings)
+            &seed,
+            &mut draft,
+            warnings.clone(),
+            &related_days,
+        ) {
+            Err(error)
+                if error.kind() == "stale_note"
+                    && !args.format.is_json()
+                    && is_tty() =>
+            {
+                eprintln!("{}", error.message());
+                if !confirm_yes(REOPEN_PROMPT)? {
+                    return Ok(());
+                }
+                let (fresh, _) = load_notes_for_write(vault)?;
+                seed = write::NoteSeed::capture(
+                    &candidate, config, vault, resolver, account, &fresh, scope,
+                )?;
+                conflict = true;
+            }
+            result => return result.map(|_| ()),
+        }
     }
 }
+
+pub(crate) const REOPEN_PROMPT: &str =
+    "Reopen the editor with your draft and the latest note? [y/N] ";
 
 const EDITOR_SCISSORS: &str =
     "------------------------ >8 ------------------------";
 
-/// Reopen the editor with an invalid one-line draft intact.
-///
-/// Returns the edited text without making the caller parse stdout: the
-/// ack session uses this after `validation_errors` keeps a draft.
+/// Only the draft above the scissors is editable note text.
 pub(crate) fn edit_text(
     seed: &str,
-    candidate: &NoteCandidate,
+    snapshot: &write::NoteSeed,
+    vault: &std::path::Path,
+    conflict: bool,
 ) -> Result<String, GcalError> {
     let editor = std::env::var_os("VISUAL")
         .filter(|value| !value.is_empty())
@@ -2409,8 +2418,7 @@ pub(crate) fn edit_text(
     initial.push_str(
         "Do not modify or remove the line above; everything below it is ignored.\n",
     );
-    initial
-        .push_str(&format!("Private note for {}\n", identity_line(candidate)));
+    initial.push_str(&context(snapshot, vault, conflict));
     initial.push_str(
         "  @route  #off  #on  -30  +15        directives: root, clock, buffers\n",
     );
@@ -2491,51 +2499,25 @@ pub(crate) fn ask_edit_again() -> Result<bool, GcalError> {
     }
 }
 
-fn confirm_clear_note() -> Result<bool, GcalError> {
-    eprint!("Clear this event's private note? [y/N] ");
+fn confirm_clear_note(scope: NoteScope) -> Result<bool, GcalError> {
+    confirm_yes(match scope {
+        NoteScope::Event => "Clear this event's private note? [y/N] ",
+        NoteScope::Series => "Clear the private note for all events? [y/N] ",
+    })
+}
+
+fn confirm_yes(prompt: &str) -> Result<bool, GcalError> {
+    eprint!("{prompt}");
     let _ = io::stderr().flush();
     match read_line()? {
         None => Ok(false),
-        Some(line) => {
-            let trimmed = line.trim();
-            Ok(trimmed.eq_ignore_ascii_case("y")
-                || trimmed.eq_ignore_ascii_case("yes"))
-        }
+        Some(line) => Ok(is_yes(&line)),
     }
 }
 
-pub(crate) fn current_scope_text(
-    args: &NoteArgs,
-    candidate: &NoteCandidate,
-    vault: &std::path::Path,
-    account: &str,
-) -> Result<(NoteScope, String), GcalError> {
-    let scope =
-        resolve_show_scope(args, candidate)?.unwrap_or(NoteScope::Event);
-    let (book, _) = load_notes_for_write(vault)?;
-    let record = match scope {
-        NoteScope::Event => book.event_record(
-            account,
-            &candidate.event.key.calendar_id,
-            &candidate.event.key.event_id,
-        ),
-        NoteScope::Series => {
-            candidate.event.series_id.as_deref().and_then(|series| {
-                book.series_record(
-                    account,
-                    &candidate.event.key.calendar_id,
-                    series,
-                )
-            })
-        }
-    };
-    Ok((
-        scope,
-        record
-            .filter(|note| !note.cleared)
-            .map(|note| note.text.clone())
-            .unwrap_or_default(),
-    ))
+pub(crate) fn is_yes(answer: &str) -> bool {
+    let trimmed = answer.trim();
+    trimmed.eq_ignore_ascii_case("y") || trimmed.eq_ignore_ascii_case("yes")
 }
 
 pub(crate) fn adopted_google_text(event: &GcalEvent) -> String {

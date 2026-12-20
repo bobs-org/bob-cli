@@ -148,6 +148,7 @@ a note does not append a separate ack record. See
   "account": "you@example.com",
   "key": { "calendar_id": "primary", "event_id": "st49ogf0k0jiciob1ebgj1aupo" },
   "scope": "event",
+  "via": "note",
   "text": "@family\n-30 Drive to Deerwood\n+15 Drive home",
   "seen": {
     "title": "Deerwood. Christmas breakfast",
@@ -161,6 +162,11 @@ a note does not append a separate ack record. See
 - **Fold.** Last writer wins, ordered by `(ts, host, path, line)` exactly like
   series roots. `text: ""` is a clear. The fold remembers that a key was
   cleared, as opposed to never noted. Records are append-only.
+- **Write source.** New records, including clears, carry `via`. Human
+  `bob gcal note` writes use `note`, including the picker. Notes written
+  during `bob gcal ack` use `ack`. Any `-f json` write uses `json`. Readers
+  ignore this field, so earlier records work unchanged. The source stays
+  in the journal.
 - **Malformed.** Text larger than 2048 bytes, an unknown scope, or a missing
   key part makes the record malformed.
 - **Account guard.** A note whose `account` differs from the snapshot's
@@ -262,12 +268,23 @@ Modes:
   counts); off a TTY the command exits 2 and hints to pass TEXT instead. The
   git-style scissors line
   `------------------------ >8 ------------------------` and everything below
-  it (identity, grammar cheat sheet, "An empty note clears it.") are dropped
-  before validation and save. An edit equal to the saved note writes nothing
+  it are dropped before validation and save. Only the selected scope's text
+  appears above the line. Below it, check the event identity, the other
+  scope on repeats, inherited directives, effective root, clock and buffers,
+  Google's description summary, valid routes for the day, and syntax help.
+  An edit equal to the saved note writes nothing
   (`✓ Unchanged · nothing was saved`). Emptying a new note cancels. Emptying
-  an existing note asks `Clear this event's private note? [y/N]` (EOF is no).
+  an existing note asks you to confirm the selected scope (EOF is no).
   Validation errors print and ask `Edit again? [Y/n]`; `n` exits 2 and saves
   nothing.
+
+Bob checks the selected scope again before appending. If a local writer
+changed it while you were editing, Bob shows your unsaved draft and asks
+whether to reopen it. Answer `y` to see the draft above the scissors and the
+latest saved text below. Edit the draft to include the changes you want.
+Return, `n`, or EOF leaves the newer note alone. Off a TTY and in JSON, a
+conflict exits 1 with the draft in the error. Changes to the other scope
+do not block a save. Cross-host merges still use last writer wins.
 
 When a note has no `@route` and a prose line starts with a valid route name
 alone or followed by a directive (for example, `love`, `love -30 Drive`, or
@@ -280,7 +297,10 @@ or rewrite the note; the warning is returned and the text remains prose.
 After a save or clear, the human receipt names the scope, resulting root, and
 day the note lands. A changed root shows the previous root; an unchanged root
 shows the prose bullet count and root source. The receipt also reports the
-sync result, including when another writer host must apply it later.
+sync result, including when another writer host must apply it later. A
+clear names the cleared scope and any fields the other note still supplies.
+If sync keeps your edited bullets for that occurrence, the receipt says so.
+Check the row's buffers and clock when sync reports a retained row edit.
 
 Exit status is 0 on success, including `q` or EOF on the `-e` picker with
 no write, 1 on gog or network failure, 2 on usage or setup errors, no match,
@@ -288,8 +308,8 @@ an ambiguous match off a TTY, a missing scope off a TTY, or an invalid note,
 and 130 on Ctrl-C at a cooked prompt. Saving identical canonical text
 reports `unchanged` and appends no journal record. Saving or clearing on the
 writer host immediately syncs an existing rendered day; a sync failure leaves
-the note saved and prints a warning with `bob gcal sync` as the recovery
-command.
+the note saved. The human receipt gives a `bob gcal sync -D DAY` command
+for the affected days.
 
 Selecting the event fetches from today's local midnight to +90 days, per
 configured calendar, with all pages. `-D DAY` narrows the window to one day,

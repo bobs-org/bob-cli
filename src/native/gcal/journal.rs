@@ -112,7 +112,20 @@ pub(crate) enum NoteScope {
 }
 
 impl NoteScope {
-    #[allow(dead_code)] // The write command serializes this in a later phase.
+    pub(crate) fn other(self) -> Self {
+        match self {
+            Self::Event => Self::Series,
+            Self::Series => Self::Event,
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Event => "this event",
+            Self::Series => "all events",
+        }
+    }
+
     pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Event => "event",
@@ -151,6 +164,10 @@ pub(crate) struct FoldedNote {
     pub seen: Option<NoteSeen>,
     pub host: String,
     pub ts: DateTime<FixedOffset>,
+    // Timestamps have second precision. The final two writer-order keys
+    // distinguish even a same-host, same-second rewrite of identical text.
+    path: String,
+    line: u32,
 }
 
 /// `(account, calendar_id, event_id | series)`.
@@ -555,8 +572,18 @@ fn note_key(account: &str, calendar_id: &str, part: &str) -> NoteKey {
     )
 }
 
+/// Write provenance only. It never participates in the note fold or CLI JSON.
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum NoteVia {
+    Note,
+    Ack,
+    Json,
+    #[allow(dead_code)] // The browse walk supplies this on its own writes.
+    Browse,
+}
+
 /// A new `gcal.note` to append.
-#[allow(dead_code)] // The write command constructs this in a later phase.
 #[derive(Debug, Clone)]
 pub(crate) struct NewNote {
     pub account: String,
@@ -564,6 +591,7 @@ pub(crate) struct NewNote {
     pub event_id: Option<String>,
     pub series: Option<String>,
     pub scope: NoteScope,
+    pub via: NoteVia,
     pub text: String,
     pub seen: Option<NoteSeen>,
 }
@@ -1007,7 +1035,6 @@ pub(crate) fn load_acks(
 }
 
 /// Append one `gcal.note` record with a single `O_APPEND` write.
-#[allow(dead_code)] // The write command appends through this in a later phase.
 pub(crate) fn append_note(
     vault: &Path,
     host: &str,
@@ -1031,6 +1058,7 @@ pub(crate) fn append_note(
         "account": note.account,
         "key": key,
         "scope": note.scope.as_str(),
+        "via": note.via,
         "text": note.text,
     });
     if let Some(seen) = &note.seen {
@@ -1252,6 +1280,8 @@ fn parse_note_record(event: &StoredEvent) -> Option<FoldedNote> {
         seen,
         host: event.host.clone(),
         ts: event.ts,
+        path: event.path.clone(),
+        line: event.line,
     })
 }
 
@@ -2427,6 +2457,7 @@ mod tests {
             event_id: Some("e1".to_string()),
             series: None,
             scope: NoteScope::Event,
+            via: NoteVia::Note,
             text: text.to_string(),
             seen: None,
         };

@@ -4,9 +4,10 @@ use super::*;
 use crate::native::{
     gcal::{
         journal::{NewNote, NoteSeen},
-        model::ParsedNote,
+        model::{NoteField, ParsedNote},
         plan,
         snapshot::{DaySnapshot, SnapshotEvent, SyncedCalendar},
+        sync::NoteDay,
     },
     parent_notes,
 };
@@ -106,79 +107,87 @@ struct Token {
     end: usize,
 }
 
+/// The selected scope's winning record (including a tombstone) stays fixed
+/// through prompts and validation retries. The sibling is context only.
+pub(crate) struct NoteSeed {
+    pub(crate) scope: NoteScope,
+    record: Option<FoldedNote>,
+    pub(super) sibling: String,
+    pub(crate) candidate: NoteCandidate,
+}
+
+impl NoteSeed {
+    pub(crate) fn capture<S: HomeSource>(
+        candidate: &NoteCandidate,
+        config: &GcalConfig,
+        vault: &std::path::Path,
+        resolver: &mut HomeResolver<S>,
+        account: &str,
+        book: &journal::NoteBook,
+        scope: NoteScope,
+    ) -> Result<Self, GcalError> {
+        let record = note_for_scope(candidate, book, account, scope);
+        let sibling = note_for_scope(candidate, book, account, scope.other())
+            .map(|note| note.text.clone())
+            .unwrap_or_default();
+        // A card can outlive the fetch, especially after a conflict. Seed
+        // the effective fields from the same fold as the editable text.
+        let candidate = rebuild_candidate(
+            candidate,
+            config,
+            vault,
+            resolver,
+            account,
+            book,
+            scope,
+            record
+                .filter(|note| !note.cleared)
+                .map(|note| note.text.as_str()),
+        )?;
+        Ok(Self {
+            scope,
+            record: record.cloned(),
+            sibling,
+            candidate,
+        })
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        self.record.as_ref().map_or("", |note| note.text.as_str())
+    }
+}
+
 pub(super) fn write_one<S: HomeSource>(
     args: &NoteArgs,
     config: &GcalConfig,
     vault: &std::path::Path,
     resolver: &mut HomeResolver<S>,
     account: &str,
-    candidate: NoteCandidate,
+    seed: &NoteSeed,
+    draft: &mut String,
     mut warnings: Vec<String>,
-    related_days: Vec<NaiveDate>,
+    related_days: &[NaiveDate],
 ) -> Result<WriteOutcome, GcalError> {
     let (book, journal_warnings) = super::load_notes_for_write(vault)?;
     warnings.extend(journal_warnings);
-    let scope = if args.clear {
-        if args.edit {
-            // An empty editor result carries the scope resolved once in
-            // `present_candidate`. Reuse it verbatim: never re-prompt and
-            // never fail on a missing note here — the unchanged branch
-            // below reports a noteless empty edit. Direct `-c` keeps the
-            // existing `choose_clear_scope` errors.
-            match args.scope.as_deref() {
-                Some("series") => NoteScope::Series,
-                Some("event") => NoteScope::Event,
-                _ => choose_write_scope(args, &candidate)?,
-            }
-        } else {
-            choose_clear_scope(args, &candidate, &book, account)?
-        }
-    } else {
-        choose_write_scope(args, &candidate)?
-    };
+    let candidate = &seed.candidate;
+    let scope = seed.scope;
     let affected_days = if scope == NoteScope::Series {
-        let mut days = related_days;
+        let mut days = related_days.to_vec();
         days.push(candidate.day);
         unique_days(days)
     } else {
         vec![candidate.day]
     };
-    let current = note_for_scope(&candidate, &book, account, scope)
-        .filter(|note| !note.cleared)
-        .map(|note| note.text.clone());
-
     if args.clear {
-        if current.is_none() {
-            if args.edit {
-                let rendered = preview(&candidate, vault, false)?;
-                print_result(
-                    args,
-                    &candidate,
-                    scope,
-                    "unchanged",
-                    "",
-                    None,
-                    "unchanged",
-                    "there is no private note",
-                    None,
-                    &warnings,
-                    &rendered,
-                    false,
-                    false,
-                    None,
-                )?;
-                return Ok(WriteOutcome {
-                    action: WriteAction::Unchanged,
-                    newly_acked: false,
-                });
-            }
+        if seed.text().is_empty() {
             return Err(GcalError::setup(
                 "no_note",
                 "there is no private note in that scope to clear".to_string(),
             ));
         }
         let clear_candidate = rebuild_candidate(
-            &candidate, config, vault, resolver, account, &book, scope, None,
+            candidate, config, vault, resolver, account, &book, scope, None,
         )?;
         let rendered = preview(&clear_candidate, vault, false)?;
         if args.dry_run {
@@ -205,19 +214,22 @@ pub(super) fn write_one<S: HomeSource>(
                 newly_acked: false,
             });
         }
-        append(&clear_candidate, vault, account, scope, String::new())?;
-        let (status, status_detail, status_path, sync_warnings) =
-            apply_if_possible(
-                config,
-                vault,
-                &clear_candidate,
-                &affected_days,
-                scope == NoteScope::Series,
-            );
-        warnings.extend(sync_warnings);
-        let detail = effect_status_detail(config, &status, &status_detail);
+        append(seed, vault, account, note_via(args), String::new(), "")?;
+        let receipt = apply_if_possible(
+            config,
+            vault,
+            &clear_candidate,
+            &affected_days,
+            scope == NoteScope::Series,
+        );
+        warnings.extend(receipt.warnings);
+        let detail = format!(
+            "{} · {}",
+            clear_effect(&clear_candidate, scope),
+            receipt.effect
+        );
         let effect = effect_line(
-            &candidate,
+            candidate,
             &clear_candidate,
             scope,
             affected_days
@@ -235,9 +247,9 @@ pub(super) fn write_one<S: HomeSource>(
             "cleared",
             "",
             None,
-            &status,
-            &status_detail,
-            status_path.as_deref(),
+            &receipt.status,
+            &receipt.detail,
+            receipt.path.as_deref(),
             &warnings,
             &rendered,
             true,
@@ -250,11 +262,7 @@ pub(super) fn write_one<S: HomeSource>(
         });
     }
 
-    let mut input = if args.text.is_empty() {
-        current.clone().unwrap_or_default()
-    } else {
-        args.text.join(" ")
-    };
+    let mut input = draft.clone();
     let mut note = normalize(&input);
     validate(&mut note, vault, candidate.day);
     if !note.errors.is_empty() {
@@ -262,14 +270,13 @@ pub(super) fn write_one<S: HomeSource>(
         warnings.extend(
             note.warnings.iter().map(|warning| warning.message.clone()),
         );
-        return invalid_output(
-            args, &candidate, scope, &input, &note, warnings,
-        );
+        return invalid_output(args, candidate, scope, &input, &note, warnings);
     }
     let lookalike_prompted =
         !args.dry_run && !args.format.is_json() && is_tty();
     if lookalike_prompted {
-        (input, note) = confirm_route_lookalikes(input, &candidate, vault)?;
+        (input, note) = confirm_route_lookalikes(input, seed, vault)?;
+        draft.clone_from(&input);
     }
     if note.canonical.is_empty() {
         note.errors.push(NoteIssue {
@@ -290,13 +297,11 @@ pub(super) fn write_one<S: HomeSource>(
             .map(|warning| warning.message.clone()),
     );
     if !note.errors.is_empty() {
-        return invalid_output(
-            args, &candidate, scope, &input, &note, warnings,
-        );
+        return invalid_output(args, candidate, scope, &input, &note, warnings);
     }
-    let before_candidate = candidate.clone();
+    let before_candidate = candidate;
     let candidate = rebuild_candidate(
-        &candidate,
+        candidate,
         config,
         vault,
         resolver,
@@ -308,7 +313,7 @@ pub(super) fn write_one<S: HomeSource>(
     // Compute the preview before saving or syncing. In particular, a new
     // row must use the same freshly minted block id that sync will write.
     // A save acks the event, so its preview already omits the tag.
-    let unchanged = current.as_deref() == Some(note.canonical.as_str());
+    let unchanged = seed.text() == note.canonical;
     let rendered = preview(&candidate, vault, !args.dry_run && !unchanged)?;
     // Capture the ack transition before the append: a successful nonempty
     // save that newly answers an external event claims `· acked`. Failed
@@ -324,38 +329,34 @@ pub(super) fn write_one<S: HomeSource>(
     } else if unchanged {
         "unchanged"
     } else {
-        append(&candidate, vault, account, scope, note.canonical.clone())?;
+        append(
+            seed,
+            vault,
+            account,
+            note_via(args),
+            note.canonical.clone(),
+            &input,
+        )?;
         "saved"
     };
     let newly_acked = action == "saved" && pending_acked;
-    let (status, status_detail, status_path, sync_warnings) =
-        if action == "preview" {
-            (
-                "preview".to_string(),
-                "nothing was saved".to_string(),
-                None,
-                Vec::new(),
-            )
-        } else if action == "unchanged" {
-            (
-                "unchanged".to_string(),
-                "the canonical note is already saved".to_string(),
-                None,
-                Vec::new(),
-            )
-        } else {
-            apply_if_possible(
-                config,
-                vault,
-                &candidate,
-                &affected_days,
-                scope == NoteScope::Series,
-            )
-        };
-    warnings.extend(sync_warnings);
+    let receipt = if action == "preview" {
+        Receipt::no_write("preview", "nothing was saved")
+    } else if action == "unchanged" {
+        Receipt::no_write("unchanged", "the canonical note is already saved")
+    } else {
+        apply_if_possible(
+            config,
+            vault,
+            &candidate,
+            &affected_days,
+            scope == NoteScope::Series,
+        )
+    };
+    warnings.extend(receipt.warnings);
     let effect = (action == "saved").then(|| {
         effect_line(
-            &before_candidate,
+            before_candidate,
             &candidate,
             scope,
             if scope == NoteScope::Series {
@@ -368,7 +369,7 @@ pub(super) fn write_one<S: HomeSource>(
             } else {
                 candidate.day
             },
-            &effect_status_detail(config, &status, &status_detail),
+            &receipt.effect,
         )
     });
     print_result(
@@ -378,9 +379,9 @@ pub(super) fn write_one<S: HomeSource>(
         action,
         &input,
         Some(&note),
-        &status,
-        &status_detail,
-        status_path.as_deref(),
+        &receipt.status,
+        &receipt.detail,
+        receipt.path.as_deref(),
         &warnings,
         &rendered,
         false,
@@ -416,17 +417,15 @@ pub(crate) struct SessionNoteSave {
     pub(crate) effect_line: String,
 }
 
-/// Saved private-note text in one scope, ignoring cleared records.
-pub(crate) fn note_text_for(
-    candidate: &NoteCandidate,
-    book: &journal::NoteBook,
-    account: &str,
-    scope: NoteScope,
-) -> String {
-    note_for_scope(candidate, book, account, scope)
-        .filter(|note| !note.cleared)
-        .map(|note| note.text.clone())
-        .unwrap_or_default()
+pub(crate) fn load_session_notes(
+    vault: &std::path::Path,
+) -> Result<(journal::NoteBook, Vec<String>), GcalError> {
+    journal::load_notes(vault).map_err(|error| {
+        GcalError::runtime(
+            "journal",
+            format!("read private-note evidence: {error}"),
+        )
+    })
 }
 
 /// Persist session-entered note `text` through the shared write path.
@@ -435,22 +434,18 @@ pub(crate) fn note_text_for(
 /// failures surface as `Err` with kind `invalid_note` carrying the joined
 /// messages, so the session can keep the draft and offer its editor.
 pub(crate) fn save_session_note<S: HomeSource>(
-    candidate: &NoteCandidate,
+    seed: &NoteSeed,
     vault: &std::path::Path,
     config: &GcalConfig,
     account: &str,
-    scope: NoteScope,
+    via: journal::NoteVia,
     text: &str,
     resolver: &mut HomeResolver<S>,
     related_days: &[chrono::NaiveDate],
 ) -> Result<SessionNoteSave, GcalError> {
-    let (book, mut warnings) = journal::load_notes(vault).map_err(|error| {
-        GcalError::runtime(
-            "journal",
-            format!("read private-note evidence: {error}"),
-        )
-    })?;
-    let current = note_text_for(candidate, &book, account, scope);
+    let (book, mut warnings) = load_session_notes(vault)?;
+    let candidate = &seed.candidate;
+    let scope = seed.scope;
     let mut note = normalize(text);
     validate(&mut note, vault, candidate.day);
     refresh_invalid_spans(&mut note);
@@ -474,7 +469,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
         )
         .with_hint("write a note, or leave the card with `s`"));
     }
-    if current == note.canonical {
+    if seed.text() == note.canonical {
         return Ok(SessionNoteSave {
             unchanged: true,
             warnings,
@@ -496,20 +491,19 @@ pub(crate) fn save_session_note<S: HomeSource>(
     let (newly_acked, review_warnings) =
         was_unacked(config, vault, account, &rebuilt)?;
     warnings.extend(review_warnings);
-    append(&rebuilt, vault, account, scope, note.canonical)?;
+    append(seed, vault, account, via, note.canonical, text)?;
     let mut affected = related_days.to_vec();
     affected.push(candidate.day);
     affected.sort_unstable();
     affected.dedup();
-    let (status, status_detail, _status_path, sync_warnings) =
-        apply_if_possible(
-            config,
-            vault,
-            &rebuilt,
-            &affected,
-            scope == NoteScope::Series,
-        );
-    warnings.extend(sync_warnings);
+    let receipt = apply_if_possible(
+        config,
+        vault,
+        &rebuilt,
+        &affected,
+        scope == NoteScope::Series,
+    );
+    warnings.extend(receipt.warnings);
     let lands_day = if scope == NoteScope::Series {
         affected
             .iter()
@@ -520,24 +514,16 @@ pub(crate) fn save_session_note<S: HomeSource>(
     } else {
         candidate.day
     };
-    let effect_detail = if status == "saved_elsewhere" {
-        format!(
-            "saved · applies on the next sync on {}",
-            config.writer().unwrap_or("the writer")
-        )
-    } else {
-        status_detail.clone()
-    };
     let mut effect_line =
-        effect_line(candidate, &rebuilt, scope, lands_day, &effect_detail);
+        effect_line(candidate, &rebuilt, scope, lands_day, &receipt.effect);
     if newly_acked {
         effect_line.push_str(" · acked");
     }
     Ok(SessionNoteSave {
         unchanged: false,
         warnings,
-        status,
-        status_detail,
+        status: receipt.status,
+        status_detail: receipt.detail,
         effect_line,
     })
 }
@@ -714,14 +700,24 @@ fn unique_days(mut days: Vec<NaiveDate>) -> Vec<NaiveDate> {
     days
 }
 
+pub(super) fn note_via(args: &NoteArgs) -> journal::NoteVia {
+    if args.format.is_json() {
+        journal::NoteVia::Json
+    } else {
+        journal::NoteVia::Note
+    }
+}
+
 fn append(
-    candidate: &NoteCandidate,
+    seed: &NoteSeed,
     vault: &std::path::Path,
     account: &str,
-    scope: NoteScope,
+    via: journal::NoteVia,
     text: String,
+    draft: &str,
 ) -> Result<(), GcalError> {
-    let event = &candidate.google_event;
+    let scope = seed.scope;
+    let event = &seed.candidate.google_event;
     let seen = NoteSeen {
         title: Some(event.title.clone()),
         start: Some(match &event.start {
@@ -745,10 +741,53 @@ fn append(
             .then(|| event.series_id.clone())
             .flatten(),
         scope,
+        via,
         text,
         seen: Some(seen),
     };
-    journal::append_note(vault, &journal::host_label(), &record).map_err(
+    append_guarded(vault, &record, seed.record.as_ref(), draft)
+}
+
+/// Serialize local note writers with the existing vault maintenance lock.
+/// No prompt, editor, Google call or day sync runs inside this section.
+pub(super) fn append_guarded(
+    vault: &std::path::Path,
+    record: &NewNote,
+    expected: Option<&FoldedNote>,
+    draft: &str,
+) -> Result<(), GcalError> {
+    let _lock = crate::native::ob::acquire_lock_waiting(
+        std::time::Duration::from_secs(30),
+        || {},
+    )
+    .map_err(|error| {
+        GcalError::runtime("lock", format!("acquire the vault lock: {error}"))
+    })?;
+    let (book, _) = super::load_notes_for_write(vault)?;
+    let current = match record.scope {
+        NoteScope::Event => book.event(
+            &record.account,
+            &record.calendar_id,
+            record.event_id.as_deref().unwrap_or_default(),
+        ),
+        NoteScope::Series => book.series(
+            &record.account,
+            &record.calendar_id,
+            record.series.as_deref().unwrap_or_default(),
+        ),
+    };
+    if current != expected {
+        let draft = if draft.is_empty() {
+            "(clear)".to_string()
+        } else {
+            sanitize_context(draft)
+        };
+        return Err(GcalError::runtime(
+            "stale_note",
+            format!("this note changed since you opened it · nothing was saved\nYour draft\n{draft}"),
+        ));
+    }
+    journal::append_note(vault, &journal::host_label(), record).map_err(
         |error| {
             GcalError::runtime(
                 "journal",
@@ -851,18 +890,40 @@ pub(crate) fn rebuild_candidate<S: HomeSource>(
     })
 }
 
+struct Receipt {
+    status: String,
+    detail: String,
+    path: Option<String>,
+    warnings: Vec<String>,
+    // Human-only detail. Keep schema 1 status and warnings stable.
+    effect: String,
+}
+
+impl Receipt {
+    fn no_write(status: &str, detail: &str) -> Self {
+        Self {
+            status: status.to_string(),
+            detail: detail.to_string(),
+            path: None,
+            warnings: Vec::new(),
+            effect: String::new(),
+        }
+    }
+}
+
 fn apply_if_possible(
     config: &GcalConfig,
     vault: &std::path::Path,
     candidate: &NoteCandidate,
     affected_days: &[NaiveDate],
     series_scope: bool,
-) -> (String, String, Option<String>, Vec<String>) {
+) -> Receipt {
     let writer_here = config
         .writer()
         .is_none_or(|writer| writer == journal::host_label());
     let mut warnings = Vec::new();
     let mut failures = Vec::new();
+    let mut retry_days = Vec::new();
     let mut additional_waits = Vec::new();
     if series_scope && writer_here {
         for day in affected_days
@@ -875,7 +936,13 @@ fn apply_if_possible(
                 continue;
             }
             match super::super::sync::apply_note_day(vault, day) {
-                Ok((state, path, day_warnings, waiting)) => {
+                Ok(NoteDay {
+                    state,
+                    path,
+                    warnings: day_warnings,
+                    waiting,
+                    ..
+                }) => {
                     warnings.extend(day_warnings);
                     if state == "waiting" {
                         additional_waits.push(waiting.unwrap_or_else(|| {
@@ -884,6 +951,7 @@ fn apply_if_possible(
                     }
                 }
                 Err(error) => {
+                    retry_days.push(day);
                     failures.push(format!(
                         "{}: {}",
                         snapshot::daily_relative_path(day).display(),
@@ -893,35 +961,68 @@ fn apply_if_possible(
             }
         }
     }
-    let mut result = apply_one_if_possible(config, vault, candidate);
-    result.3.extend(warnings);
+    let mut kept = Vec::new();
+    let (mut status, mut detail, path, mut day_warnings) =
+        apply_one_if_possible(config, vault, candidate, &mut kept);
+    day_warnings.extend(warnings);
+    if status == "sync_failed" {
+        retry_days.push(candidate.day);
+    }
     if !failures.is_empty() {
         let details = failures.join("; ");
-        result.0 = "sync_failed".to_string();
-        result.1 = format!(
+        status = "sync_failed".to_string();
+        detail = format!(
             "saved · immediate sync failed: {details} · run `bob gcal sync`"
         );
-        result.3.push(format!("immediate sync failed: {details}"));
+        day_warnings.push(format!("immediate sync failed: {details}"));
     } else if !additional_waits.is_empty() {
-        result.1 = format!(
-            "{} · other series days: {}",
-            result.1,
+        detail = format!(
+            "{detail} · other series days: {}",
             additional_waits.join("; ")
         );
     }
     if series_scope {
-        result.1 = format!(
-            "applies to every {} · {}",
-            candidate.event.title, result.1
-        );
+        detail =
+            format!("applies to every {} · {detail}", candidate.event.title);
     }
-    result
+    let mut effect = if !retry_days.is_empty() {
+        let days = retry_days
+            .iter()
+            .map(|day| format!(" -D {day}"))
+            .collect::<String>();
+        format!(
+            "saved · immediate sync failed · retry with `bob gcal sync{days}`"
+        )
+    } else if status == "saved_elsewhere"
+        && config
+            .writer()
+            .is_some_and(|writer| writer != journal::host_label())
+    {
+        format!(
+            "saved · applies on the next sync on {}",
+            config.writer().unwrap_or("the writer")
+        )
+    } else {
+        detail.clone()
+    };
+    for notice in kept {
+        effect.push_str(" · ");
+        effect.push_str(notice);
+    }
+    Receipt {
+        status,
+        detail,
+        path,
+        warnings: day_warnings,
+        effect,
+    }
 }
 
 fn apply_one_if_possible(
     config: &GcalConfig,
     vault: &std::path::Path,
     candidate: &NoteCandidate,
+    kept: &mut Vec<&'static str>,
 ) -> (String, String, Option<String>, Vec<String>) {
     let path = vault.join(snapshot::daily_relative_path(candidate.day));
     let shown_path = snapshot::daily_relative_path(candidate.day)
@@ -974,7 +1075,13 @@ fn apply_one_if_possible(
         );
     }
     match super::super::sync::apply_note_day(vault, candidate.day) {
-        Ok((state, path, warnings, waiting)) if state == "waiting" => (
+        Ok(NoteDay {
+            state: "waiting",
+            path,
+            warnings,
+            waiting,
+            ..
+        }) => (
             "waiting_note".to_string(),
             waiting.unwrap_or_else(|| {
                 format!("saved · {path} is not ready to sync")
@@ -982,9 +1089,33 @@ fn apply_one_if_possible(
             Some(path),
             warnings,
         ),
-        Ok((state, path, warnings, _))
-            if state == "written" || state == "unchanged" =>
-        {
+        Ok(NoteDay {
+            state: "written" | "unchanged",
+            path,
+            warnings,
+            kept: notices,
+            ..
+        }) => {
+            let key = &candidate.event.key;
+            for notice in notices {
+                if notice.calendar_id == key.calendar_id
+                    && notice.event_id == key.event_id
+                {
+                    match notice.flag.as_str() {
+                        "kept_description" => {
+                            kept.push("kept your edited bullets")
+                        }
+                        "kept_root" => kept.push("kept your edited root"),
+                        "kept_off_clock" => {
+                            kept.push("kept the row's clock setting")
+                        }
+                        "kept_edit" => kept.push(
+                            "kept your row edits · check buffers and clock",
+                        ),
+                        _ => {}
+                    }
+                }
+            }
             (
                 "applied".to_string(),
                 format!("↻ applied to {path}"),
@@ -992,7 +1123,12 @@ fn apply_one_if_possible(
                 warnings,
             )
         }
-        Ok((state, path, warnings, _)) => (
+        Ok(NoteDay {
+            state,
+            path,
+            warnings,
+            ..
+        }) => (
             "saved_elsewhere".to_string(),
             format!("saved · {path} ({state})"),
             Some(path),
@@ -1010,19 +1146,49 @@ fn apply_one_if_possible(
     }
 }
 
-fn effect_status_detail(
-    config: &GcalConfig,
-    status: &str,
-    status_detail: &str,
-) -> String {
-    if status == "saved_elsewhere" {
-        format!(
-            "saved · applies on the next sync on {}",
-            config.writer().unwrap_or("the writer")
-        )
-    } else {
-        status_detail.to_string()
+fn clear_effect(candidate: &NoteCandidate, scope: NoteScope) -> String {
+    let mut effect = format!("cleared {}", scope.label());
+    let Some(note) = &candidate.event.note else {
+        effect.push_str(" · no private note remains");
+        return effect;
+    };
+    // The other scope is now the sole possible private source. Name only
+    // the fields it actually won, never a Google buffer or fallback root.
+    let mut values = Vec::new();
+    for field in &note.fields {
+        match field {
+            NoteField::Root => {
+                if let Some(value) = candidate
+                    .root
+                    .as_ref()
+                    .and_then(|root| root.value.as_deref())
+                {
+                    values.push(format!("● {value}"));
+                }
+            }
+            NoteField::Before => {
+                values.push(format!("−{}m", candidate.event.buffer.before_min))
+            }
+            NoteField::After => {
+                values.push(format!("+{}m", candidate.event.buffer.after_min))
+            }
+            NoteField::Clock => {
+                if let Some(label) =
+                    clock::explicit_clock_label(&candidate.event.clock_tag)
+                {
+                    values.push(format!("#{label}"));
+                }
+            }
+            NoteField::Bullets => values.push("bullets".to_string()),
+        }
     }
+    let other = scope.other().label();
+    if values.is_empty() {
+        effect.push_str(&format!(" · {other} note remains"));
+    } else {
+        effect.push_str(&format!(" · {other} still sets {}", values.join(" ")));
+    }
+    effect
 }
 
 fn effect_line(
@@ -1073,10 +1239,7 @@ fn effect_line(
             root_label(after, after_root),
         )
     };
-    let scope_label = match scope {
-        NoteScope::Event => "this event",
-        NoteScope::Series => "all events",
-    };
+    let scope_label = scope.label();
     let mut line = format!(
         "✓ {} · {scope_label} · {root_effect} · lands {}",
         after.display_title(),
@@ -1870,9 +2033,10 @@ pub(crate) fn parse_route_lookalike_choice(
 
 fn confirm_route_lookalikes(
     mut text: String,
-    candidate: &NoteCandidate,
+    seed: &NoteSeed,
     vault: &std::path::Path,
 ) -> Result<(String, NormalizedNote), GcalError> {
+    let candidate = &seed.candidate;
     let mut declined = Vec::<(usize, String)>::new();
     loop {
         let mut note = normalize(&text);
@@ -1909,7 +2073,9 @@ fn confirm_route_lookalikes(
                 declined.push((lookalike.start, lookalike.route));
             }
             RouteLookalikeChoice::Edit => {
-                text = super::edit_text(&text, candidate)?.trim().to_string();
+                text = super::edit_text(&text, seed, vault, false)?
+                    .trim()
+                    .to_string();
                 declined.clear();
             }
             RouteLookalikeChoice::Cancel => {
@@ -2100,7 +2266,7 @@ fn print_result(
                 println!("{effect}");
             }
         } else if cleared {
-            println!("✓ Cleared · Google's description decides again");
+            println!("✓ {}", clear_effect(candidate, scope));
         } else if action == "preview" {
             println!("Preview · {human_status_detail}");
         } else if action == "unchanged" {

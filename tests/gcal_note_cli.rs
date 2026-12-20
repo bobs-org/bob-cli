@@ -278,6 +278,12 @@ fn preview_save_unchanged_clear_and_invalid_json() {
     assert_eq!(saved["action"], "saved");
     assert_eq!(saved["status"]["state"], "waiting_note");
     assert_golden("saved", &saved);
+    let journal =
+        fs::read_to_string(env.vault().join(".bob/gcal/test-host.jsonl"))
+            .unwrap();
+    let record: Value = serde_json::from_str(journal.trim()).unwrap();
+    assert_eq!(record["via"], "json");
+    assert!(saved.get("via").is_none());
     // The dry run saves nothing, so its row keeps the warning tag; the
     // save acks the event, so its preview already omits it. Otherwise
     // the two previews agree.
@@ -337,6 +343,10 @@ fn preview_save_unchanged_clear_and_invalid_json() {
         0
     );
     assert_golden("cleared", &cleared);
+    let records = fs::read_to_string(&journal_path).unwrap();
+    let record: Value =
+        serde_json::from_str(records.lines().last().unwrap()).unwrap();
+    assert_eq!(record["via"], "json");
     assert_eq!(
         fs::read_to_string(&journal_path).unwrap().lines().count(),
         2,
@@ -1257,6 +1267,13 @@ fn off_writer_and_sync_failure_keep_the_saved_note() {
     assert_eq!(result["action"], "saved");
     assert_eq!(result["status"]["state"], "sync_failed");
     assert_golden("saved_sync_failed", &result);
+    let human = fake
+        .install(&mut env.command())
+        .args(["gcal", "note", "-i", "sync-fails", "--", "@body"])
+        .output()
+        .unwrap();
+    assert_eq!(human.status.code(), Some(0), "{}", stderr(&human));
+    assert!(stdout(&human).contains("saved · immediate sync failed · retry with `bob gcal sync -D 2026-10-30`"), "{}", stdout(&human));
     assert!(result["warnings"]
         .as_array()
         .unwrap()
@@ -3071,6 +3088,17 @@ fn edit_picker_lists_membership_and_edits_by_event_id() {
         stdout(&saved)
     );
     assert_eq!(last_note_event_id(&env).as_deref(), Some("a2"));
+    let records =
+        fs::read_to_string(env.vault().join(".bob/gcal/test-host.jsonl"))
+            .unwrap();
+    let record: Value = records
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|record| {
+            record["kind"] == "gcal.note" && record["key"]["event_id"] == "a2"
+        })
+        .unwrap();
+    assert_eq!(record["via"], "note");
 }
 
 #[test]
@@ -4263,4 +4291,321 @@ fn clear_live_series_by_master_off_writer_and_lookup_failure() {
             .contains("could not inspect other occurrences")),
         "{cleared}"
     );
+}
+
+#[test]
+fn concurrent_editor_rewrite_detects_same_second_and_preserves_the_draft() {
+    let env = GcalEnv::new("bob-cli-gcal-stale-editor");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_lookup(
+        &fake,
+        &guest_event(
+            "race",
+            "Lunch",
+            "2026-11-03T12:00:00-05:00",
+            "2026-11-03T13:00:00-05:00",
+        ),
+    );
+    // Even an identical replacement can be a new winning record. The
+    // writer-order line number is the only difference here.
+    let competing = event_note(
+        "test-host",
+        "2026-10-29T12:00:00-04:00",
+        "race",
+        "Other draft",
+    );
+    append_journal(&env, "test-host", competing.clone());
+    let journal = env.vault().join(".bob/gcal/test-host.jsonl");
+    let visual = env.root().join("visual.sh");
+    write_script(&visual, &format!(
+        "#!/bin/sh\nprintf '%s\\n' '{competing}' >> '{}'\nprintf '%s\\n' 'My draft' > \"$1\"\n",
+        journal.display(),
+    ));
+    let output =
+        run_note_edit(&env, &fake, &visual, &["note", "-i", "race", "-e"], "");
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let prompts = stderr(&output);
+    assert!(
+        prompts.contains("this note changed since you opened it"),
+        "{prompts}"
+    );
+    assert!(prompts.contains("My draft"), "{prompts}");
+    assert!(prompts.contains("Reopen the editor"), "{prompts}");
+    assert_eq!(journal_note_count(&env), 2);
+    assert!(!fs::read_to_string(&journal).unwrap().contains("My draft"));
+
+    let json = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-i", "race", "-e", "-f", "json"],
+        "y\n",
+    );
+    assert_eq!(json.status.code(), Some(1), "{}", stderr(&json));
+    assert!(stdout(&json).contains("My draft"), "{}", stdout(&json));
+    assert!(!stderr(&json).contains("Reopen the editor"));
+    assert_eq!(journal_note_count(&env), 3);
+}
+
+#[test]
+fn conflict_retry_separates_the_draft_from_fresh_context_and_rechecks_the_seed()
+{
+    let env = GcalEnv::new("bob-cli-gcal-note-conflict-retry");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_lookup(
+        &fake,
+        &guest_event(
+            "race",
+            "Lunch",
+            "2026-11-03T12:00:00-05:00",
+            "2026-11-03T13:00:00-05:00",
+        ),
+    );
+    let competing = event_note(
+        "test-host",
+        "2026-10-29T12:00:00-04:00",
+        "race",
+        "@job\nFresh text",
+    );
+    let dir = env.vault().join(".bob/gcal");
+    fs::create_dir_all(&dir).unwrap();
+    let journal = dir.join("test-host.jsonl");
+    let dump = env.root().join("retry");
+    let visual = env.root().join("visual.sh");
+    write_script(
+        &visual,
+        &format!(
+            r#"#!/bin/sh
+if [ ! -s '{journal}' ]; then
+    printf '%s\n' '{competing}' >> '{journal}'
+    printf '%s\n' 'My draft' > "$1"
+else
+    cp "$1" '{dump}'
+    printf '%s\n' 'Resolved draft' > "$1"
+fi
+"#,
+            journal = journal.display(),
+            dump = dump.display()
+        ),
+    );
+    let output = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e", "-i", "race"],
+        "y\n",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let template = fs::read_to_string(dump).expect("reopened");
+    let (draft, context) = template
+        .split_once("------------------------ >8 ------------------------\n")
+        .unwrap();
+    assert_eq!(draft, "My draft\n");
+    assert!(
+        context.contains(
+            "Latest saved note · THIS EVENT (read only)\n@job\nFresh text"
+        ),
+        "{context}"
+    );
+    assert!(context.contains("Effective · ● job"), "{context}");
+    let records = fs::read_to_string(journal).unwrap();
+    assert_eq!(records.lines().count(), 2);
+    let saved: Value =
+        serde_json::from_str(records.lines().last().unwrap()).unwrap();
+    assert_eq!(saved["text"], "Resolved draft");
+    assert_eq!(saved["via"], "note");
+}
+
+#[test]
+fn editor_context_is_scope_specific_and_clear_reports_surviving_fields() {
+    let env = GcalEnv::new("bob-cli-gcal-note-context");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    let mut event = recurring_event(
+        "gym-1",
+        "gym",
+        "Little\u{7}Gym",
+        "2026-11-03T12:00:00-05:00",
+        "2026-11-03T13:00:00-05:00",
+    );
+    event["description"] = json!("+10\nRoom 4");
+    event["organizer"]["displayName"] = json!("Kelly\u{1b}[31m");
+    install_lookup(&fake, &event);
+    fake.events_json(&events_envelope(vec![event]));
+    let ts = "2026-10-29T12:00:00-04:00";
+    append_journal(
+        &env,
+        "test-host",
+        event_note("test-host", ts, "gym-1", "Bring socks"),
+    );
+    append_journal(
+        &env,
+        "test-host",
+        series_note("test-host", ts, "gym", "@job\n-15\n#off"),
+    );
+    let dump = env.root().join("editor");
+    let visual = env.root().join("visual.sh");
+    write_script(
+        &visual,
+        &format!("#!/bin/sh\ncp \"$1\" '{}'\n", dump.display()),
+    );
+    let output = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e", "-i", "gym-1", "-s", "event"],
+        "",
+    );
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let template = fs::read_to_string(dump).unwrap();
+    let (draft, context) = template
+        .split_once("------------------------ >8 ------------------------\n")
+        .unwrap();
+    assert_eq!(draft, "Bring socks\n");
+    for needle in [
+        "THIS EVENT",
+        "Private note for",
+        "ALL EVENTS (read only)\n@job\n-15\n#off",
+        "Inherited directives · @job #off -15 +10",
+        "Effective · ● job · off-clock · −15m +10m",
+        "Google · +10 · Room 4",
+        "Valid routes",
+        "@family",
+        "@route  #off  #on",
+    ] {
+        assert!(context.contains(needle), "missing {needle} in {context}");
+    }
+    assert!(!context.contains(['\u{7}', '\u{1b}']), "{context}");
+    assert_eq!(journal_note_count(&env), 2);
+    let output = fake
+        .install(&mut env.command())
+        .args(["gcal", "note", "-i", "gym-1", "-s", "event", "-c"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+    let cleared = stdout(&output);
+    assert!(
+        cleared.contains(
+            "cleared this event · all events still sets ● job #off −15m"
+        ),
+        "{cleared}"
+    );
+    assert!(
+        !cleared.contains("still sets ● job #off −15m +10m"),
+        "{cleared}"
+    );
+}
+
+#[test]
+fn receipt_only_claims_kept_bullets_for_the_selected_occurrence() {
+    for selected in ["a", "b"] {
+        let env = GcalEnv::new("bob-cli-gcal-kept-bullets");
+        prepare(&env);
+        let fake = FakeGog::new(&env, "fake-gog");
+        let event = |id| {
+            guest_event(
+                id,
+                "Lunch",
+                "2026-10-30T13:00:00-04:00",
+                "2026-10-30T14:00:00-04:00",
+            )
+        };
+        install_lookup(&fake, &event("a"));
+        install_lookup(&fake, &event("b"));
+        fake.events_json(&events_envelope(vec![event("a"), event("b")]));
+        let save = |id, text| {
+            fake.install(&mut env.command())
+                .args(["gcal", "note", "-i", id, "--", text])
+                .output()
+                .unwrap()
+        };
+        let first = save("a", "Original");
+        assert_eq!(first.status.code(), Some(0), "{}", stderr(&first));
+        let path = env.vault().join("2026/20261030.md");
+        let daily = fs::read_to_string(&path).unwrap();
+        assert!(daily.contains("Original"), "{daily}");
+        fs::write(&path, daily.replace("Original", "Edited by hand")).unwrap();
+        if selected == "b" {
+            append_journal(
+                &env,
+                "test-host",
+                event_note(
+                    "test-host",
+                    "2026-10-30T12:00:00-04:00",
+                    "a",
+                    "Another save",
+                ),
+            );
+        }
+        let output = save(selected, "New bullet");
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        assert!(
+            stderr(&output).contains("kept your edited description bullets"),
+            "{}",
+            stderr(&output)
+        );
+        assert_eq!(
+            stdout(&output).contains("kept your edited bullets"),
+            selected == "a",
+            "{}",
+            stdout(&output)
+        );
+        assert!(fs::read_to_string(&path)
+            .unwrap()
+            .contains("Edited by hand"));
+    }
+}
+
+#[test]
+fn an_editor_clear_checks_only_the_selected_scope() {
+    for same_scope in [true, false] {
+        let env = GcalEnv::new("bob-cli-gcal-note-clear-race");
+        prepare(&env);
+        let fake = FakeGog::new(&env, "fake-gog");
+        let event = recurring_event(
+            "gym-1",
+            "gym",
+            "Gym",
+            "2026-11-03T12:00:00-05:00",
+            "2026-11-03T13:00:00-05:00",
+        );
+        install_lookup(&fake, &event);
+        fake.events_json(&events_envelope(vec![event]));
+        let ts = "2026-10-29T12:00:00-04:00";
+        append_journal(
+            &env,
+            "test-host",
+            event_note("test-host", ts, "gym-1", "First note"),
+        );
+        let competing = if same_scope {
+            event_note("test-host", ts, "gym-1", "Someone else's edit")
+        } else {
+            series_note("test-host", ts, "gym", "@job\n-15")
+        };
+        let visual = env.root().join("visual.sh");
+        let journal = env.vault().join(".bob/gcal/test-host.jsonl");
+        write_script(&visual, &format!("#!/bin/sh\ncat >> '{}' <<'END'\n{competing}\nEND\n: > \"$1\"\n", journal.display()));
+        let output = run_note_edit(
+            &env,
+            &fake,
+            &visual,
+            &["note", "-e", "-i", "gym-1", "-s", "event"],
+            "y\nn\n",
+        );
+        assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
+        if same_scope {
+            assert!(stderr(&output)
+                .contains("this note changed since you opened it"));
+            assert_eq!(journal_note_count(&env), 2);
+        } else {
+            assert!(
+                stdout(&output).contains("all events still sets ● job −15m"),
+                "{}",
+                stdout(&output)
+            );
+            assert_eq!(journal_note_count(&env), 3);
+        }
+    }
 }

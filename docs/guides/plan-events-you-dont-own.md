@@ -61,6 +61,11 @@ events so you can edit a private note without typing a title. `-D tomorrow`
 narrows to that day; `-a` lists the 90-day window. A number opens the
 chosen event; `q` or EOF leaves without writing.
 
+Edit above the scissors line. Check the scope and inherited settings below
+it, especially when you want a buffer for just one occurrence. Clearing
+that occurrence's note can bring back a series buffer. The receipt tells
+you which settings remain.
+
 ## 3. Adopt Bob lines that live in someone else's description
 
 If an external invite already carries `@route`, `#off`/`#on`, or `-30`
@@ -126,6 +131,8 @@ status. Your vault edit of the row still wins; sync reports that once.
 | Several matches off a TTY | Pass `-i ID` and `-C` if the id exists on two calendars. |
 | Recurring event, no TTY | Pass `-s event` or `-s series`. |
 | Unknown `@route` | The error lists close routes. Use an area or root project that resolves from that day's note. |
+| `this note changed since you opened it` | Answer `y` to reopen your draft. Copy any changes you want from the latest note below the scissors into the draft above it. |
+| Immediate sync failed | Your note is saved. Run the retry command in the receipt on the writer host. |
 | Note saved, row unchanged | The daily note may not exist yet, you have not answered Yes, or you are not on the writer host. Re-run `bob gcal sync` there when the day exists. |
 | `held … private note could not be read` | Fix malformed `.bob/gcal/*.jsonl` lines, then `bob gcal doctor` and `bob gcal sync`. |
 

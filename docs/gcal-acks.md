@@ -87,6 +87,13 @@ the route: Return/`y` rewrites it to `@route`, `n` keeps the prose, `e` opens
 the editor, and `q` or EOF cancels. After a note save, the receipt names its
 scope, resulting root, landing day, and sync result.
 
+The editor shows the other scope, inherited settings, Google description
+summary, and valid routes below the scissors. If another local writer
+changes the selected note while you type or edit, Bob shows your draft
+and offers to reopen it with the latest saved text below the scissors.
+Answer `y` to combine the edits. Return or EOF leaves the saved note alone.
+If immediate sync fails after saving, retry with the command in the receipt.
+
 Each answer is written as soon as it is given. Repeated keys are drained at
 card boundaries so a held key does not answer the following event. The
 terminal is restored on quit, error, interrupt, or panic.

@@ -120,7 +120,10 @@ fn note_after_help() -> &'static str {
      `-a` lists the window. A number opens that event; words filter titles; \
      empty Return reprompts; `q` or EOF quits without writing. `-e` with a \
      selector edits the selected scope in `$VISUAL`, then `$EDITOR`, then \
-     `vi` on a TTY; a git-style scissors block is dropped on save. An \
+     `vi` on a TTY; a git-style scissors block shows read-only context, \
+     including inherited settings and valid routes. If this scope changes \
+     while you edit, Bob offers to reopen your draft beside the latest \
+     saved text. A clear names what still applies. An \
      unchanged edit writes nothing; emptying a new note cancels; emptying an \
      existing note asks before clearing. Validation errors ask \
      `Edit again? [Y/n]`. `-A` adopts Google description directive and \
@@ -154,7 +157,7 @@ fn ack_command() -> ClapCommand {
 }
 
 fn ack_after_help() -> &'static str {
-    "Window: today through today+(N−1) in Bob's timezone; `-n` looks forward (default 7, range 1..=366). `-D` sets the anchor. `-a` also queues eligible unanswered and Maybe events. `-l` always lists without writing. QUERY and `-i` select one event with the same title matching, `eid=` URL decoding, calendar disambiguation, and recurring scope rules as `bob gcal note`; explicit IDs may be outside the queue window. Recurring one-shot writes need `-s event|series` off a TTY. Clearing one scope leaves note or other-scope evidence intact.\n\nExit codes: 0 for list, empty queue, or a completed action; 1 for Google or journal failures; 2 for usage, setup, ambiguity, or a non-TTY walk request; 130 for Ctrl-C after saving session answers. JSON preview reports the proposed action separately from persisted state and never includes note text.\n\nExamples:\n  bob gcal ack\n  bob gcal ack -l -f json\n  bob gcal ack -n 14\n  bob gcal ack -a\n  bob gcal ack -i event-id -s event\n  bob gcal ack -c -i event-id -s series\n  bob gcal ack screening -d\n  bob gcal ack 'https://calendar.google.com/event?eid=...'\n\nEnvironment:\n  BOB_DIR              Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE      gcal config; defaults to ~/.config/bob/config.yml\n  BOB_GCAL_GOG         overrides gcal.gog and gog on PATH\n  BOB_GCAL_ASSUME_TTY  Set to 1 to force interactive prompts in tests\n  BOB_NOW              Local datetime override for default day selection\n  VISUAL, EDITOR       Editor executable used for note review in the session"
+    "Window: today through today+(N−1) in Bob's timezone; `-n` looks forward (default 7, range 1..=366). `-D` sets the anchor. `-a` also queues eligible unanswered and Maybe events. `-l` always lists without writing. QUERY and `-i` select one event with the same title matching, `eid=` URL decoding, calendar disambiguation, and recurring scope rules as `bob gcal note`; explicit IDs may be outside the queue window. Recurring one-shot writes need `-s event|series` off a TTY. Clearing one scope leaves note or other-scope evidence intact. If a private note changes while you type or edit, Bob offers to reopen your draft with the latest saved text.\n\nExit codes: 0 for list, empty queue, or a completed action; 1 for Google or journal failures; 2 for usage, setup, ambiguity, or a non-TTY walk request; 130 for Ctrl-C after saving session answers. JSON preview reports the proposed action separately from persisted state and never includes note text.\n\nExamples:\n  bob gcal ack\n  bob gcal ack -l -f json\n  bob gcal ack -n 14\n  bob gcal ack -a\n  bob gcal ack -i event-id -s event\n  bob gcal ack -c -i event-id -s series\n  bob gcal ack screening -d\n  bob gcal ack 'https://calendar.google.com/event?eid=...'\n\nEnvironment:\n  BOB_DIR              Bob vault root; defaults to ~/bob\n  BOB_CONFIG_FILE      gcal config; defaults to ~/.config/bob/config.yml\n  BOB_GCAL_GOG         overrides gcal.gog and gog on PATH\n  BOB_GCAL_ASSUME_TTY  Set to 1 to force interactive prompts in tests\n  BOB_NOW              Local datetime override for default day selection\n  VISUAL, EDITOR       Editor executable used for note review in the session"
 }
 
 fn ack_all_arg() -> Arg {

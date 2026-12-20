@@ -21,7 +21,7 @@ use super::{
     config::GcalConfig,
     journal::{self, AckScope, AckVia, NewAck},
     model::{GcalEvent, MyAnswer},
-    note::{self, NoteCandidate},
+    note::{self, write::NoteSeed, NoteCandidate},
     ui, GcalError,
 };
 use crate::native::pomodoro_homes::{DiskHomeSource, HomeResolver};
@@ -1066,95 +1066,142 @@ impl<'a> Session<'a> {
         Ok(())
     }
 
+    fn note_book(&mut self) -> Result<journal::NoteBook, GcalError> {
+        let (book, warnings) = note::write::load_session_notes(&self.vault)?;
+        for warning in &warnings {
+            self.warn_once(warning);
+        }
+        Ok(book)
+    }
+
+    fn note_seed(
+        &mut self,
+        index: usize,
+        book: &journal::NoteBook,
+        scope: journal::NoteScope,
+    ) -> Result<NoteSeed, GcalError> {
+        NoteSeed::capture(
+            &self.cards[index].candidate,
+            self.config,
+            &self.vault,
+            &mut self.resolver,
+            &self.account,
+            book,
+            scope,
+        )
+    }
+
     pub(crate) fn persist_note(
         &mut self,
         index: usize,
-        scope: journal::NoteScope,
+        seed: &mut NoteSeed,
         text: &str,
     ) -> Result<PersistNoteOutcome, GcalError> {
-        let candidate = note::clone_candidate(&self.cards[index].candidate);
         let related = self.related_days(index);
         let mut text = text.to_string();
-        let mut declined = Vec::<(usize, String)>::new();
-        let mut prompted_messages = Vec::<String>::new();
+        let mut conflict = false;
         loop {
-            let Some(lookalike) = note::write::route_lookalikes(
+            let mut declined = Vec::<(usize, String)>::new();
+            let mut prompted_messages = Vec::<String>::new();
+            while let Some(lookalike) = note::write::route_lookalikes(
                 &text,
                 &self.vault,
-                candidate.day,
+                seed.candidate.day,
             )
             .into_iter()
             .find(|lookalike| {
                 !declined.iter().any(|(start, route)| {
                     *start == lookalike.start && route == &lookalike.route
                 })
-            }) else {
-                break;
-            };
-            prompted_messages
-                .push(note::write::route_lookalike_message(&lookalike));
-            match self.confirm_route_lookalike(&lookalike) {
-                note::write::RouteLookalikeChoice::SaveAsRoute => {
-                    let Some((_, rewritten)) =
-                        note::write::lookalike_fix(&text, &lookalike)
-                    else {
-                        return Err(GcalError::runtime(
-                            "route_lookalike",
-                            "could not rewrite the route-looking line"
-                                .to_string(),
-                        ));
-                    };
-                    text = rewritten;
-                    declined.clear();
-                }
-                note::write::RouteLookalikeChoice::KeepProse => {
-                    declined.push((lookalike.start, lookalike.route));
-                }
-                note::write::RouteLookalikeChoice::Edit => {
-                    match self.run_editor(&candidate, text.clone()) {
-                        Ok(Some(edited)) => {
-                            text = edited;
-                            declined.clear();
-                        }
-                        Ok(None) => return Ok(PersistNoteOutcome::Done),
-                        Err(code) => {
-                            return Ok(PersistNoteOutcome::Abort(code));
+            }) {
+                prompted_messages
+                    .push(note::write::route_lookalike_message(&lookalike));
+                match self.confirm_route_lookalike(&lookalike) {
+                    note::write::RouteLookalikeChoice::SaveAsRoute => {
+                        let Some((_, rewritten)) =
+                            note::write::lookalike_fix(&text, &lookalike)
+                        else {
+                            return Err(GcalError::runtime(
+                                "route_lookalike",
+                                "could not rewrite the route-looking line"
+                                    .to_string(),
+                            ));
+                        };
+                        text = rewritten;
+                        declined.clear();
+                    }
+                    note::write::RouteLookalikeChoice::KeepProse => {
+                        declined.push((lookalike.start, lookalike.route));
+                    }
+                    note::write::RouteLookalikeChoice::Edit => {
+                        match self.run_editor(seed, text, conflict) {
+                            Ok(Some(edited)) => {
+                                text = edited;
+                                declined.clear();
+                            }
+                            Ok(None) => return Ok(PersistNoteOutcome::Done),
+                            Err(code) => {
+                                return Ok(PersistNoteOutcome::Abort(code));
+                            }
                         }
                     }
+                    note::write::RouteLookalikeChoice::Cancel => {
+                        eprintln!("cancelled · nothing was saved");
+                        return Ok(PersistNoteOutcome::Done);
+                    }
+                    note::write::RouteLookalikeChoice::Invalid => {
+                        unreachable!("the prompt retries invalid input")
+                    }
                 }
-                note::write::RouteLookalikeChoice::Cancel => {
-                    eprintln!("cancelled · nothing was saved");
-                    return Ok(PersistNoteOutcome::Done);
+            }
+            let saved = match note::write::save_session_note(
+                seed,
+                &self.vault,
+                self.config,
+                &self.account,
+                journal::NoteVia::Ack,
+                &text,
+                &mut self.resolver,
+                &related,
+            ) {
+                Err(error) if error.kind() == "stale_note" => {
+                    eprintln!("{}", error.message());
+                    match self.cooked_line(note::REOPEN_PROMPT) {
+                        LineRead::Interrupted => {
+                            return Ok(PersistNoteOutcome::Abort(130))
+                        }
+                        LineRead::Text(answer) if note::is_yes(&answer) => {}
+                        _ => return Ok(PersistNoteOutcome::Done),
+                    }
+                    let book = self.note_book()?;
+                    *seed = self.note_seed(index, &book, seed.scope)?;
+                    conflict = true;
+                    match self.run_editor(seed, text, conflict) {
+                        Ok(Some(edited)) => text = edited,
+                        Ok(None) => return Ok(PersistNoteOutcome::Done),
+                        Err(code) => {
+                            return Ok(PersistNoteOutcome::Abort(code))
+                        }
+                    }
+                    continue;
                 }
-                note::write::RouteLookalikeChoice::Invalid => unreachable!(
-                    "the shared route-lookalike prompt retries invalid input"
-                ),
+                result => result?,
+            };
+            for warning in &saved.warnings {
+                if !prompted_messages.iter().any(|message| message == warning) {
+                    self.warn_once(warning);
+                }
             }
-        }
-        let saved = note::write::save_session_note(
-            &candidate,
-            &self.vault,
-            self.config,
-            &self.account,
-            scope,
-            &text,
-            &mut self.resolver,
-            &related,
-        )?;
-        for warning in &saved.warnings {
-            if !prompted_messages.iter().any(|message| message == warning) {
-                self.warn_once(warning);
+            if saved.unchanged {
+                eprintln!("unchanged · nothing was saved");
+                return Ok(PersistNoteOutcome::Done);
             }
-        }
-        if saved.unchanged {
-            eprintln!("unchanged · nothing was saved");
+            self.cards[index].state = CardState::Done;
+            self.totals.noted += 1;
+            self.refold()?;
+            eprintln!("{}", saved.effect_line);
             return Ok(PersistNoteOutcome::Done);
         }
-        self.cards[index].state = CardState::Done;
-        self.totals.noted += 1;
-        self.refold()?;
-        eprintln!("{}", saved.effect_line);
-        Ok(PersistNoteOutcome::Done)
     }
 
     pub(crate) fn do_ack(&mut self, index: usize) -> CardOutcome {
@@ -1186,12 +1233,14 @@ impl<'a> Session<'a> {
     /// another round, while cancel or invalid text never answers the card.
     pub(crate) fn run_editor(
         &mut self,
-        candidate: &NoteCandidate,
+        snapshot: &NoteSeed,
         mut seed: String,
+        conflict: bool,
     ) -> Result<Option<String>, i32> {
         loop {
             self.guard.suspend();
-            let edited = note::edit_text(&seed, candidate);
+            let edited =
+                note::edit_text(&seed, snapshot, &self.vault, conflict);
             self.guard.resume();
             #[cfg(unix)]
             if session_interrupted() {
@@ -1210,7 +1259,7 @@ impl<'a> Session<'a> {
             }
             let errors = note::write::validation_errors(
                 &self.vault,
-                candidate.day,
+                snapshot.candidate.day,
                 &trimmed,
             );
             if errors.is_empty() {
@@ -1232,19 +1281,20 @@ impl<'a> Session<'a> {
     pub(crate) fn save_after_editor(
         &mut self,
         index: usize,
-        scope: journal::NoteScope,
+        mut snapshot: NoteSeed,
         seed: String,
     ) -> CardOutcome {
-        let candidate = note::clone_candidate(&self.cards[index].candidate);
-        match self.run_editor(&candidate, seed) {
-            Ok(Some(text)) => match self.persist_note(index, scope, &text) {
-                Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
-                Ok(PersistNoteOutcome::Abort(code)) => {
-                    self.print_summary();
-                    CardOutcome::Abort(code)
+        match self.run_editor(&snapshot, seed, false) {
+            Ok(Some(text)) => {
+                match self.persist_note(index, &mut snapshot, &text) {
+                    Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
+                    Ok(PersistNoteOutcome::Abort(code)) => {
+                        self.print_summary();
+                        CardOutcome::Abort(code)
+                    }
+                    Err(error) => self.fail(error),
                 }
-                Err(error) => self.fail(error),
-            },
+            }
             Ok(None) => CardOutcome::Stay,
             Err(code) => {
                 self.print_summary();
@@ -1254,6 +1304,11 @@ impl<'a> Session<'a> {
     }
 
     pub(crate) fn do_note_line(&mut self, index: usize) -> CardOutcome {
+        // Scope is chosen after typing. Freeze both possible records first.
+        let book = match self.note_book() {
+            Ok(book) => book,
+            Err(error) => return self.fail(error),
+        };
         eprintln!("Note text: prose or note directives; prefix route names with @ to set a root.");
         let draft = match self.cooked_line("Note › ") {
             LineRead::Interrupted => {
@@ -1279,7 +1334,11 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        match self.persist_note(index, scope, &draft) {
+        let mut seed = match self.note_seed(index, &book, scope) {
+            Ok(seed) => seed,
+            Err(error) => return self.fail(error),
+        };
+        match self.persist_note(index, &mut seed, &draft) {
             Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
             Ok(PersistNoteOutcome::Abort(code)) => {
                 self.print_summary();
@@ -1288,7 +1347,7 @@ impl<'a> Session<'a> {
             Err(error) if error.kind() == "invalid_note" => {
                 eprintln!("{}", error.message());
                 match self.confirm("Open the editor with this draft? [Y/n] ") {
-                    Confirm::Yes => self.save_after_editor(index, scope, draft),
+                    Confirm::Yes => self.save_after_editor(index, seed, draft),
                     Confirm::No => CardOutcome::Stay,
                     Confirm::Quit(code) => {
                         self.print_summary();
@@ -1310,21 +1369,16 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        let (book, warnings) = match journal::load_notes(&self.vault) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                return self.fail(GcalError::runtime(
-                    "journal",
-                    format!("read private-note evidence: {error}"),
-                ));
-            }
+        let book = match self.note_book() {
+            Ok(book) => book,
+            Err(error) => return self.fail(error),
         };
-        for warning in &warnings {
-            self.warn_once(warning);
-        }
-        let seed =
-            note::write::note_text_for(&candidate, &book, &self.account, scope);
-        self.save_after_editor(index, scope, seed)
+        let seed = match self.note_seed(index, &book, scope) {
+            Ok(seed) => seed,
+            Err(error) => return self.fail(error),
+        };
+        let text = seed.text().to_string();
+        self.save_after_editor(index, seed, text)
     }
 
     pub(crate) fn do_adopt(&mut self, index: usize) -> CardOutcome {
@@ -1348,22 +1402,15 @@ impl<'a> Session<'a> {
                 return CardOutcome::Abort(code);
             }
         };
-        let (book, warnings) = match journal::load_notes(&self.vault) {
-            Ok(loaded) => loaded,
-            Err(error) => {
-                return self.fail(GcalError::runtime(
-                    "journal",
-                    format!("read private-note evidence: {error}"),
-                ));
-            }
+        let book = match self.note_book() {
+            Ok(book) => book,
+            Err(error) => return self.fail(error),
         };
-        for warning in &warnings {
-            self.warn_once(warning);
-        }
-        if !note::write::note_text_for(&candidate, &book, &self.account, scope)
-            .trim()
-            .is_empty()
-        {
+        let mut seed = match self.note_seed(index, &book, scope) {
+            Ok(seed) => seed,
+            Err(error) => return self.fail(error),
+        };
+        if !seed.text().trim().is_empty() {
             eprintln!(
                 "this event already has a private note · edit it with `e`"
             );
@@ -1382,7 +1429,7 @@ impl<'a> Session<'a> {
                 Confirm::Yes => {
                     return self.save_after_editor(
                         index,
-                        scope,
+                        seed,
                         adopted.trim().to_string(),
                     );
                 }
@@ -1393,7 +1440,7 @@ impl<'a> Session<'a> {
                 }
             }
         }
-        match self.persist_note(index, scope, adopted.trim()) {
+        match self.persist_note(index, &mut seed, adopted.trim()) {
             Ok(PersistNoteOutcome::Done) => CardOutcome::Stay,
             Ok(PersistNoteOutcome::Abort(code)) => {
                 self.print_summary();
