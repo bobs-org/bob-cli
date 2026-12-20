@@ -2147,6 +2147,7 @@ fn parse_capture_item_members_inner<'a>(
                     &sase_scan,
                     options.forced_task,
                     options.forced_drawer,
+                    options.allow_empty_sase_preload,
                 )
                 .map_err(|(code, msg)| {
                     CaptureItemParseError::coded(code, msg)

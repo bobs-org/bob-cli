@@ -558,6 +558,335 @@ impl CaptureBatchPlanner {
             .map(|index| files[index].take().expect("ordered file exists"))
             .collect())
     }
+
+    /// Look up an explicit open `@route+id` task through the batch overlay,
+    /// enforcing unique task identity and open status before any tag or SASE edit.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn lookup_open_plus_task(
+        &mut self,
+        bob_dir: &Path,
+        route: &str,
+        block_id: &str,
+        task_settings: &note_tasks::NoteTaskSettings,
+        closed_verb: &str,
+        closed_code: &'static str,
+        usage_lookup_error: bool,
+    ) -> Result<ExistingOpenTask, CaptureError> {
+        let relative = super::plan::relative_target(Some(route));
+        let target = bob_dir.join(&relative);
+        let contents = self.read_existing(&target)?;
+        let scan = note_tasks::scan(&contents, task_settings);
+        let task =
+            scan.lookup_capture_task(route, block_id).map_err(|msg| {
+                if usage_lookup_error {
+                    CaptureError::usage(msg)
+                } else {
+                    CaptureError::io(msg)
+                }
+            })?;
+        if !task.status_type.is_open() {
+            return Err(CaptureError::usage_code(
+                format!(
+                    "cannot {closed_verb} `@{route}+{block_id}` because it is closed ({})",
+                    task.status_name
+                ),
+                closed_code,
+            ));
+        }
+        let (_, _, previous_task_line) =
+            task_line_slice(&contents, task.line_index, "task")?;
+        Ok(ExistingOpenTask {
+            target,
+            relative,
+            line_index: task.line_index,
+            status_symbol: task.status_symbol,
+            previous_task_line: strip_line_ending(previous_task_line)
+                .to_string(),
+        })
+    }
+
+    /// Apply guarded `%o:<tag>` additions onto an existing task line read via
+    /// [`Self::read_existing`], preserving group conflicts and project `#hide`
+    /// ownership.
+    pub(super) fn apply_guarded_task_line_tags(
+        &mut self,
+        target: &Path,
+        route: &str,
+        block_id: &str,
+        task_settings: &note_tasks::NoteTaskSettings,
+        task_tags: &[capture_language::TaskTagIntent],
+        catalog: &crate::native::task_tags::TaskTagCatalog,
+    ) -> Result<ExistingTaskTagOutcome, CaptureError> {
+        let contents = self.read_existing(target)?;
+        let scan = note_tasks::scan(&contents, task_settings);
+        let task = scan
+            .lookup_capture_task(route, block_id)
+            .map_err(CaptureError::io)?;
+        let (line_start, line_end, physical) =
+            task_line_slice(&contents, task.line_index, "task tag")?;
+        let old_line = strip_line_ending(physical);
+        if task_tags.is_empty() {
+            return Ok(ExistingTaskTagOutcome {
+                changed: false,
+                current_task_line: old_line.to_string(),
+                changed_tags: Vec::new(),
+                added_hide: false,
+            });
+        }
+        let mut updated_line = old_line.to_string();
+        let target_label = format!("@{route}+{block_id}");
+        let mut changed_tags = Vec::new();
+        let mut added_hide = false;
+
+        for intent in task_tags {
+            let token = intent.token();
+            let entry = intent.entry(catalog).ok_or_else(|| {
+                CaptureError::usage(format!(
+                    "`{token}` names no task tag Bob can write"
+                ))
+            })?;
+            let tags =
+                crate::native::task_line_tags::read(&updated_line, catalog);
+            let should_add = if let Some(group) = entry.group {
+                let members = tags
+                    .group_members
+                    .iter()
+                    .filter(|member| member.group == Some(group))
+                    .collect::<Vec<_>>();
+                if let Some(member) = members.iter().find(|member| {
+                    !member.name.eq_ignore_ascii_case(&entry.name)
+                }) {
+                    return Err(CaptureError::usage_code(
+                        format!(
+                            "cannot add `{}` to `{target_label}` while `{}` is in the same {} group; use Task Card Tags to swap it",
+                            entry.tag,
+                            format!("#{}", member.name),
+                            group.as_str(),
+                        ),
+                        crate::native::capture_language::TAG_CONFLICT_CODE,
+                    ));
+                }
+                members.len() != 1
+            } else {
+                !tags.present.iter().any(|present| {
+                    present.name.eq_ignore_ascii_case(&entry.name)
+                })
+            };
+            if !should_add {
+                continue;
+            }
+            if entry.name.eq_ignore_ascii_case("hide") {
+                if let Some(owner) = crate::native::task_line_tags::hide_owner(
+                    &contents,
+                    task.line_index,
+                ) {
+                    let ownership = match owner {
+                        crate::native::task_line_tags::HideOwner::Prj => {
+                            "the open project task owns `#hide`"
+                        }
+                        crate::native::task_line_tags::HideOwner::DatedProject => {
+                            "the scheduled task in this dated project owns `#hide`"
+                        }
+                    };
+                    return Err(CaptureError::usage_code(
+                        format!(
+                            "cannot add `#hide` to `{target_label}` because {ownership}; change the project schedule first"
+                        ),
+                        "tag_owned_by_project_sync",
+                    ));
+                }
+                added_hide = true;
+            }
+            updated_line = crate::native::task_line_tags::apply(
+                &updated_line,
+                catalog,
+                &[crate::native::task_line_tags::TagEdit::add(
+                    entry.name.clone(),
+                )],
+            )
+            .map_err(|refusal| {
+                CaptureError::usage_code(
+                    format!(
+                        "cannot add `{}` to `{target_label}`: {} — edit the task line directly",
+                        entry.tag, refusal.message
+                    ),
+                    refusal.code,
+                )
+            })?;
+            changed_tags.push(entry.tag.clone());
+        }
+
+        let changed = updated_line != old_line;
+        if changed {
+            let ending = &physical[old_line.len()..];
+            let mut updated_contents = String::with_capacity(
+                contents.len()
+                    + updated_line.len().saturating_sub(old_line.len()),
+            );
+            updated_contents.push_str(&contents[..line_start]);
+            updated_contents.push_str(&updated_line);
+            updated_contents.push_str(ending);
+            updated_contents.push_str(&contents[line_end..]);
+            self.stage(target, updated_contents)?;
+        }
+        let current_task_line = strip_line_ending(&updated_line).to_string();
+        Ok(ExistingTaskTagOutcome {
+            changed,
+            current_task_line,
+            changed_tags,
+            added_hide,
+        })
+    }
+
+    /// Apply optional `%o:agent` tag edit and Zone 3 SASE block edit in order
+    /// against `read_existing`, re-resolving current offsets after the tag edit
+    /// and rolling back staged tag changes if the SASE write refuses.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn apply_existing_task_tag_and_sase(
+        &mut self,
+        target: &Path,
+        route: &str,
+        block_id: &str,
+        dry_run: bool,
+        task_settings: &note_tasks::NoteTaskSettings,
+        task_tags: &[capture_language::TaskTagIntent],
+        catalog: &crate::native::task_tags::TaskTagCatalog,
+        sase_intent: &capture_language::SaseBlockIntent,
+    ) -> Result<(ExistingTaskTagOutcome, bool, String, usize, bool), CaptureError>
+    {
+        let checkpoint = self.read_existing(target)?;
+        let tag_outcome = self.apply_guarded_task_line_tags(
+            target,
+            route,
+            block_id,
+            task_settings,
+            task_tags,
+            catalog,
+        )?;
+        let post_tag = self.read_existing(target)?;
+        let sase_result: Result<(String, bool), CaptureError> = (|| {
+            let scan = note_tasks::scan(&post_tag, task_settings);
+            let task = scan
+                .lookup_capture_task(route, block_id)
+                .map_err(CaptureError::usage)?;
+            match sase_intent {
+                capture_language::SaseBlockIntent::Clear(_) => {
+                    let write = crate::native::task_block_layout::clear_sase_block(
+                        &post_tag,
+                        task,
+                        task_settings,
+                    )
+                    .map_err(|refusal| {
+                        CaptureError::usage_code(refusal.message, refusal.code)
+                    })?;
+                    Ok((write.updated, false))
+                }
+                capture_language::SaseBlockIntent::Set(set) => {
+                    if set.payload.trim().is_empty() {
+                        if dry_run
+                            && set.syntax
+                                == capture_language::SaseBlockSyntax::InlineTail
+                            && set.closed
+                        {
+                            return Ok((post_tag.clone(), true));
+                        }
+                        return Err(CaptureError::usage_code(
+                            capture_language::empty_sase_block_error(set.syntax),
+                            capture_language::INCOMPLETE_SASE_BLOCK_CODE,
+                        ));
+                    }
+                    let write = crate::native::task_block_layout::set_sase_block(
+                        &post_tag,
+                        task,
+                        &set.payload,
+                        task_settings,
+                    )
+                    .map_err(|refusal| {
+                        CaptureError::usage_code(refusal.message, refusal.code)
+                    })?;
+                    Ok((write.updated, false))
+                }
+                capture_language::SaseBlockIntent::NoEdit => {
+                    Err(CaptureError::io(
+                        "sase block capture invariant failed: missing SASE edit intent",
+                    ))
+                }
+            }
+        })();
+        let (updated, preloaded) = match sase_result {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                if tag_outcome.changed {
+                    self.stage(target, checkpoint)?;
+                }
+                return Err(error);
+            }
+        };
+        let sase_changed = updated != post_tag;
+        if sase_changed {
+            self.stage(target, updated)?;
+        }
+        let final_contents = self.read_existing(target)?;
+        let final_scan = note_tasks::scan(&final_contents, task_settings);
+        let final_task = final_scan
+            .lookup_capture_task(route, block_id)
+            .map_err(CaptureError::usage)?;
+        let (_, _, final_physical) =
+            task_line_slice(&final_contents, final_task.line_index, "task")?;
+        let final_line = strip_line_ending(final_physical).to_string();
+        Ok((
+            tag_outcome,
+            sase_changed,
+            final_line,
+            final_task.line_index,
+            preloaded,
+        ))
+    }
+}
+
+pub(super) struct ExistingOpenTask {
+    pub(super) target: PathBuf,
+    pub(super) relative: PathBuf,
+    pub(super) line_index: usize,
+    pub(super) status_symbol: char,
+    pub(super) previous_task_line: String,
+}
+
+pub(super) struct ExistingTaskTagOutcome {
+    pub(super) changed: bool,
+    pub(super) current_task_line: String,
+    pub(super) changed_tags: Vec<String>,
+    pub(super) added_hide: bool,
+}
+
+fn strip_line_ending(line: &str) -> &str {
+    let line = line.strip_suffix('\n').unwrap_or(line);
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+fn task_line_slice<'a>(
+    contents: &'a str,
+    line_index: usize,
+    context: &str,
+) -> Result<(usize, usize, &'a str), CaptureError> {
+    let lines = line_spans(contents);
+    let line_span = lines.get(line_index).ok_or_else(|| {
+        CaptureError::io(format!(
+            "{context} capture invariant failed: line is missing"
+        ))
+    })?;
+    let line_start = if line_index == 0 {
+        0
+    } else {
+        lines[line_index - 1].end
+    };
+    let physical =
+        contents.get(line_start..line_span.end).ok_or_else(|| {
+            CaptureError::io(format!(
+                "{context} capture invariant failed: line range is invalid"
+            ))
+        })?;
+    Ok((line_start, line_span.end, physical))
 }
 
 fn stable_move_write_order(
@@ -691,8 +1020,8 @@ pub(super) fn plan_capture_to_target(
             ));
         }
         CaptureKind::TaskSaseBlock { .. } => {
-            return Err(CaptureError::usage(
-                "SASE block capture writes are not enabled in grammar 51",
+            return Err(CaptureError::io(
+                "sase block capture invariant failed: wrong write planner",
             ));
         }
         CaptureKind::Transfer { .. } => {

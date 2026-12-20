@@ -55,7 +55,7 @@ fn capture_json_env(
     let dry: serde_json::Value = run(true);
     assert_eq!(dry["dry_run"], true);
     assert_eq!(markdown_snapshot(vault), before, "dry run writes no notes");
-    let real: serde_json::Value = run(false);
+    let mut real: serde_json::Value = run(false);
     assert_eq!(real["dry_run"], false);
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
@@ -64,6 +64,8 @@ fn capture_json_env(
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
+    strip_dry_run_only_fields(&mut masked);
+    strip_dry_run_only_fields(&mut real);
     assert_eq!(
         masked, real,
         "dry-run JSON must equal real-run JSON except for dry_run"

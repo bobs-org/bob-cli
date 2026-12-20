@@ -102,6 +102,7 @@ fn capture_json_with_day(
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
+    strip_dry_run_only_fields(&mut masked);
     let masked_text = serde_json::to_string(&masked).expect("dry JSON");
     let masked_text = masked_text
         .replace("would cancel", "cancelled")
@@ -114,6 +115,7 @@ fn capture_json_with_day(
         object.remove("project_cascades");
         object.remove("warnings");
     }
+    strip_dry_run_only_fields(&mut normalized_real);
     assert_eq!(
         masked, normalized_real,
         "dry-run JSON must equal real-run JSON except for would-forms"

@@ -64,6 +64,8 @@ fn assert_requirement(
 fn normalize_dry_run(value: &mut Value) {
     match value {
         Value::Object(object) => {
+            object.remove("existing_sase_block");
+            object.remove("inferred_route");
             for (key, child) in object.iter_mut() {
                 if key == "dry_run" {
                     *child = Value::Bool(false);

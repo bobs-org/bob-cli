@@ -2292,6 +2292,8 @@ pub(super) fn record_one_member(
     let past_name = past_json.name.clone();
     Ok(super::plan::PlannedCaptureItem {
         result: super::output::CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

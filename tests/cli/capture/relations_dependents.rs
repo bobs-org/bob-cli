@@ -156,6 +156,8 @@ fn capture_json_with(
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
+    strip_dry_run_only_fields(&mut masked);
+    strip_dry_run_only_fields(&mut comparable);
     let masked_text = serde_json::to_string(&masked).expect("dry JSON");
     let masked_text = masked_text
         .replace("would cancel", "cancelled")

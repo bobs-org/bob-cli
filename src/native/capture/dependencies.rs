@@ -3819,6 +3819,8 @@ pub(super) fn plan_dependency_only_item(
     )?;
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

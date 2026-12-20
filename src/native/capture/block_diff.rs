@@ -220,6 +220,8 @@ pub(crate) fn block_depths(
 ) -> Vec<usize> {
     let joined = lines.join("\n");
     let spans = line_spans(&joined);
+    let fenced =
+        crate::native::markdown::MarkdownIndex::parse(&joined).fenced_lines();
     let mut cache = BTreeMap::new();
     cache.insert(headline, 0);
     let mut depths = Vec::with_capacity(range.len());
@@ -233,7 +235,7 @@ pub(crate) fn block_depths(
             depths.push(0);
             continue;
         }
-        if list_item_body(text).is_some() {
+        if !fenced.contains(&index) && list_item_body(text).is_some() {
             let mut depth = 0;
             let mut cursor = index;
             while let Some(parent) =

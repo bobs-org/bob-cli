@@ -67,6 +67,7 @@ fn strict_options(
         route_scopes: None,
         task_tags: None,
         sase_blocks: false,
+        allow_empty_sase_preload: false,
     }
 }
 

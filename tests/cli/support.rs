@@ -931,6 +931,24 @@ pub(crate) fn stdout(output: &Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+/// Strip additive dry-run-only metadata (`past_record`, `existing_sase_block`,
+/// `inferred_route`) at top level and in `captures[]` before dry/real diffs.
+pub(crate) fn strip_dry_run_only_fields(value: &mut serde_json::Value) {
+    for key in ["past_record", "existing_sase_block", "inferred_route"] {
+        if let Some(object) = value.as_object_mut() {
+            object.remove(key);
+        }
+        if let Some(serde_json::Value::Array(items)) = value.get_mut("captures")
+        {
+            for item in items {
+                if let Some(object) = item.as_object_mut() {
+                    object.remove(key);
+                }
+            }
+        }
+    }
+}
+
 /// Run a `bob capture -f json` batch as a dry run and for real against the
 /// same vault, then assert both JSON results are identical except for
 /// `dry_run` and additive `gap_note` (real captures only). Returns the
@@ -1024,28 +1042,11 @@ fn capture_json_dry_run_matches_real_with_config(
             }
         }
     }
-    // Dry runs attach the additive `past_record` offer on whole-item `!`
-    // closes; commits omit it. Strip it from both sides before comparing.
-    if let Some(object) = masked.as_object_mut() {
-        object.remove("past_record");
-    }
-    if let Some(serde_json::Value::Array(items)) = masked.get_mut("captures") {
-        for item in items {
-            if let Some(object) = item.as_object_mut() {
-                object.remove("past_record");
-            }
-        }
-    }
-    if let Some(object) = real.as_object_mut() {
-        object.remove("past_record");
-    }
-    if let Some(serde_json::Value::Array(items)) = real.get_mut("captures") {
-        for item in items {
-            if let Some(object) = item.as_object_mut() {
-                object.remove("past_record");
-            }
-        }
-    }
+    // Dry runs attach additive `past_record`, `existing_sase_block`, and
+    // `inferred_route` metadata; commits omit them. Strip them from both sides
+    // before comparing.
+    strip_dry_run_only_fields(&mut masked);
+    strip_dry_run_only_fields(&mut real);
     assert_eq!(
         masked, real,
         "dry-run JSON must equal real-run JSON except for dry_run, gap_note, and past_record"

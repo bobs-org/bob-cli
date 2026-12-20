@@ -622,9 +622,20 @@ pub(crate) fn existing_target_sase_eligible(
 /// scan result. Checks orphan fences, collisions (`duplicate_sase_block`),
 /// malformed/incomplete submissions, child-line SASE tokens, misplaced clear,
 /// and ineligible item kinds before any result can return.
+fn is_allowed_empty_sase_preload(
+    set: &SaseBlockSet,
+    allow_empty_sase_preload: bool,
+) -> bool {
+    allow_empty_sase_preload
+        && set.syntax == SaseBlockSyntax::InlineTail
+        && set.closed
+        && set.payload.trim().is_empty()
+}
+
 pub(crate) fn pre_check_strict_sase_item(
     scan: &CollectedSaseItem,
     parent_normalized_empty: bool,
+    allow_empty_sase_preload: bool,
 ) -> Result<(), (&'static str, String)> {
     if scan.is_empty() {
         return Ok(());
@@ -662,7 +673,9 @@ pub(crate) fn pre_check_strict_sase_item(
                     unclosed_sase_block_error(),
                 ));
             }
-            if set.payload.trim().is_empty() {
+            if set.payload.trim().is_empty()
+                && !is_allowed_empty_sase_preload(set, allow_empty_sase_preload)
+            {
                 return Err((
                     INCOMPLETE_SASE_BLOCK_CODE,
                     empty_sase_block_error(set.syntax),
@@ -685,6 +698,7 @@ pub(crate) fn finalize_strict_sase_block(
     scan: &CollectedSaseItem,
     forced_task: Option<&str>,
     forced_drawer: Option<&str>,
+    allow_empty_sase_preload: bool,
 ) -> Result<(), (&'static str, String)> {
     if scan.is_empty() {
         return Ok(());
@@ -743,7 +757,13 @@ pub(crate) fn finalize_strict_sase_block(
                     unclosed_sase_block_error(),
                 ));
             }
-            if set.payload.trim().is_empty() {
+            if set.payload.trim().is_empty()
+                && !(matches!(&parsed.kind, CaptureKind::TaskSaseBlock { .. })
+                    && is_allowed_empty_sase_preload(
+                        set,
+                        allow_empty_sase_preload,
+                    ))
+            {
                 return Err((
                     INCOMPLETE_SASE_BLOCK_CODE,
                     empty_sase_block_error(set.syntax),

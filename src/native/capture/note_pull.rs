@@ -367,6 +367,8 @@ pub(super) fn plan_note_pull_item(
                 let kind_label = capture_kind_label(&parsed.kind);
                 return Ok(PlannedCaptureItem {
                     result: CaptureItemResult {
+                        existing_sase_block: None,
+                        inferred_route: None,
                         snooze: None,
                         ok: true,
                         dry_run: request.dry_run,
@@ -643,6 +645,8 @@ pub(super) fn plan_note_pull_item(
         let kind_label = capture_kind_label(&parsed.kind);
         return Ok(PlannedCaptureItem {
             result: CaptureItemResult {
+                existing_sase_block: None,
+                inferred_route: None,
                 snooze: None,
                 ok: true,
                 dry_run: request.dry_run,
@@ -1135,6 +1139,8 @@ pub(super) fn plan_note_pull_item(
     let kind_label = capture_kind_label(&parsed.kind);
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             ok: true,
             dry_run: request.dry_run,

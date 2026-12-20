@@ -761,7 +761,7 @@ fn st15_kill_switch_still_mints() {
             .expect("json")
     };
     let dry = run(true);
-    let json = run(false);
+    let mut json = run(false);
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
     if let Some(serde_json::Value::Array(items)) = masked.get_mut("captures") {
@@ -769,6 +769,8 @@ fn st15_kill_switch_still_mints() {
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
+    strip_dry_run_only_fields(&mut masked);
+    strip_dry_run_only_fields(&mut json);
     assert_eq!(masked, json, "ST15 dry-run JSON must match live");
     let minted = json["minted_blocker_block_id"]["block_id"]
         .as_str()

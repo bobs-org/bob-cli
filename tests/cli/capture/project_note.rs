@@ -2802,6 +2802,8 @@ fn capture_move_landing_repairs_tracker_forwards_moved_roots() {
     fn mask_dry_run(value: &mut serde_json::Value) {
         match value {
             serde_json::Value::Object(map) => {
+                map.remove("existing_sase_block");
+                map.remove("inferred_route");
                 for (key, val) in map.iter_mut() {
                     if key == "dry_run" {
                         *val = serde_json::json!(false);

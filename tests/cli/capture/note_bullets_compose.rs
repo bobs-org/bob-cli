@@ -123,10 +123,12 @@ fn capture_pair(
         "dry run must create and write nothing"
     );
     assert_eq!(dry["dry_run"], true);
-    let real = json_of(&run(scene, draft, false, false, extra));
+    let mut real = json_of(&run(scene, draft, false, false, extra));
     assert_eq!(real["dry_run"], false);
     let mut masked = dry.clone();
     masked["dry_run"] = serde_json::Value::Bool(false);
+    strip_dry_run_only_fields(&mut masked);
+    strip_dry_run_only_fields(&mut real);
     let text = serde_json::to_string(&masked)
         .expect("dry JSON")
         .replace("would complete", "completed")

@@ -647,3 +647,46 @@ fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_throu
         .iter()
         .any(|s| s.kind == SpanKind::RouteScope));
 }
+
+#[test]
+fn empty_sase_preload_option_permits_only_inline_task_sase_block() {
+    let preload_opts = CaptureParseOptions {
+        allow_empty_sase_preload: true,
+        ..sase_strict_options()
+    };
+    let parsed = parse_capture_text_with_options(
+        "@work+preview %sase:",
+        None,
+        None,
+        &preload_opts,
+    )
+    .expect("empty inline preload parses when option set");
+    assert_eq!(
+        parsed.kind,
+        CaptureKind::TaskSaseBlock {
+            block_id: "preview".to_string()
+        }
+    );
+    let set = parsed.sase_block.set().expect("set intent");
+    assert_eq!(set.syntax, SaseBlockSyntax::InlineTail);
+    assert!(set.payload.is_empty());
+
+    for disallowed in [
+        "@work Fix %sase:",
+        "@work+preview\n```sase\n   \n```",
+        "@work+preview %sase",
+        "@work+preview Extra %sase:",
+        "@work+preview %o:off %sase:",
+    ] {
+        assert!(
+            parse_capture_text_with_options(
+                disallowed,
+                None,
+                None,
+                &preload_opts,
+            )
+            .is_err(),
+            "preload option must still refuse {disallowed:?}"
+        );
+    }
+}

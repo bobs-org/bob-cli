@@ -949,6 +949,11 @@ pub(super) struct ClipSiteJson {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
 pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) existing_sase_block:
+        Option<crate::native::agents::requests::SaseBlockRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) inferred_route: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) snooze: Option<super::snooze::SnoozeJson>,
     pub(super) ok: bool,
     pub(super) dry_run: bool,
@@ -4825,6 +4830,23 @@ pub(super) fn print_human_item_success(
             "would tag"
         } else {
             "tagged"
+        };
+        println!("{prefix} {verb}  {ordinal}{target_label}");
+        println!("  {}", result.text);
+        if !result.task_line.is_empty() {
+            println!("  {}", styler.dim(&result.task_line));
+        }
+        print_req_card(reqs.take(), result.dry_run, &styler);
+        print_consumed_links(result, &styler);
+        return;
+    }
+    if result.kind == "task_sase_block" {
+        let verb = if result.placement == Placement::Unchanged {
+            "unchanged"
+        } else if result.dry_run {
+            "would update"
+        } else {
+            "updated"
         };
         println!("{prefix} {verb}  {ordinal}{target_label}");
         println!("  {}", result.text);
@@ -9644,6 +9666,8 @@ mod tests {
 
     fn minimal_result() -> CaptureItemResult {
         CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

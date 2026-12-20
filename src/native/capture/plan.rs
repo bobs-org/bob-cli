@@ -264,13 +264,21 @@ pub(super) fn plan_capture_batch(
     plan_capture_batch_with_config_path(request, routing, None)
 }
 
+#[cfg(test)]
+pub(super) fn plan_capture_batch_with_sase_blocks(
+    request: &CaptureRequest,
+    routing: Option<&UrlRoutingPolicy>,
+) -> Result<PlannedCaptureBatch, CaptureError> {
+    plan_capture_batch_inner(request, routing, None, None, true)
+}
+
 /// Plan a batch from crate-internal typed items, skipping capture draft parse.
 /// Relate uses this so locator identities never masquerade as route tokens.
 pub(super) fn plan_capture_batch_from_items(
     request: &CaptureRequest,
     items: Vec<ParsedCaptureItem>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
-    plan_capture_batch_inner(request, None, None, Some(items))
+    plan_capture_batch_inner(request, None, None, Some(items), false)
 }
 
 pub(super) fn plan_capture_batch_with_config_path(
@@ -278,7 +286,7 @@ pub(super) fn plan_capture_batch_with_config_path(
     routing: Option<&UrlRoutingPolicy>,
     config_path: Option<&Path>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
-    plan_capture_batch_inner(request, routing, config_path, None)
+    plan_capture_batch_inner(request, routing, config_path, None, false)
 }
 
 fn plan_capture_batch_inner(
@@ -286,6 +294,7 @@ fn plan_capture_batch_inner(
     routing: Option<&UrlRoutingPolicy>,
     config_path: Option<&Path>,
     typed_items: Option<Vec<ParsedCaptureItem>>,
+    sase_blocks: bool,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
     // One shared lazy request context per dry-run: a single settings read,
     // a single theme Catalog, and a single resolver index across the
@@ -360,7 +369,8 @@ fn plan_capture_batch_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(task_tag_catalog),
-        sase_blocks: false,
+        sase_blocks,
+        allow_empty_sase_preload: request.dry_run && sase_blocks,
     };
     let mut parsed_draft = if let Some(items) = typed_items {
         capture_language::ParsedCaptureDraft {
@@ -3090,6 +3100,8 @@ fn plan_ref_item(
     };
     let planned = PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -3436,6 +3448,8 @@ pub(super) fn plan_capture_item(
             parsed_item.parsed.kind,
             CaptureKind::PomodoroLink { close: None, .. }
         );
+    let sase_plus_target =
+        resolved_plus_target_identity(request, &parsed_item.parsed);
     let mut planned = plan_capture_item_inner(
         request,
         parsed_item,
@@ -3476,7 +3490,90 @@ pub(super) fn plan_capture_item(
             dependency_ctx,
         )?;
     }
+    if request.dry_run
+        && let Some((route, block_id)) = sase_plus_target.as_ref()
+        && planned.result.ok
+    {
+        let resolved_route = planned
+            .result
+            .route
+            .as_deref()
+            .unwrap_or(route.as_str())
+            .to_string();
+        let target =
+            request.bob_dir.join(relative_target(Some(&resolved_route)));
+        attach_dry_run_sase_context(
+            planner,
+            &target,
+            &resolved_route,
+            block_id,
+            task_settings,
+            &mut planned.result,
+        );
+    }
     Ok(planned)
+}
+
+fn resolved_plus_target_identity(
+    request: &CaptureRequest,
+    parsed: &ParsedCaptureText,
+) -> Option<(String, String)> {
+    let route = parsed.route.as_deref()?;
+    match &parsed.kind {
+        CaptureKind::TaskToggle {
+            block_id,
+            intent: capture_language::TaskToggleIntent::EnsureNext,
+        }
+        | CaptureKind::TaskTag { block_id }
+        | CaptureKind::TaskSaseBlock { block_id } => {
+            Some((route.to_string(), block_id.clone()))
+        }
+        CaptureKind::SubBullet {
+            target: SubBulletTarget::BlockId(block_id),
+            ..
+        } if request.forced_sub_bullet_target.is_none() => {
+            Some((route.to_string(), block_id.clone()))
+        }
+        _ => {
+            let target = relationship_only_existing_owner(parsed)?;
+            match (target.route.as_deref(), target.block_id.as_deref()) {
+                (Some(r), Some(b)) => Some((r.to_string(), b.to_string())),
+                _ => None,
+            }
+        }
+    }
+}
+
+fn attach_dry_run_sase_context(
+    planner: &CaptureBatchPlanner,
+    target: &Path,
+    route: &str,
+    block_id: &str,
+    task_settings: &note_tasks::NoteTaskSettings,
+    result: &mut CaptureItemResult,
+) {
+    let record = planner
+        .loaded_texts(target)
+        .map(|(original, _)| {
+            let scan = note_tasks::scan(&original, task_settings);
+            match scan.by_block_id(block_id) {
+                note_tasks::BlockIdLookup::Found(task) => {
+                    crate::native::agents::requests::SaseBlockRecord::from(
+                        scan.sase_block(task.line_index),
+                    )
+                }
+                _ => crate::native::agents::requests::SaseBlockRecord::from(
+                    &crate::native::note_tasks::sase_blocks::SaseBlock::Absent,
+                ),
+            }
+        })
+        .unwrap_or_else(|| {
+            crate::native::agents::requests::SaseBlockRecord::from(
+                &crate::native::note_tasks::sase_blocks::SaseBlock::Absent,
+            )
+        });
+    result.existing_sase_block = Some(record);
+    result.inferred_route = Some(route.to_string());
 }
 
 fn plan_existing_task_tag_item(
@@ -3500,155 +3597,41 @@ fn plan_existing_task_tag_item(
             ));
         }
     };
-    let relative = relative_target(Some(route));
-    let target = request.bob_dir.join(&relative);
-    let contents = planner.read_existing(&target)?;
-    let scan = note_tasks::scan(&contents, task_settings);
-    let task = scan
-        .lookup_capture_task(route, block_id)
-        .map_err(CaptureError::io)?;
-    if !task.status_type.is_open() {
-        return Err(CaptureError::usage_code(
-            format!(
-                "cannot tag `@{route}+{block_id}` because it is closed ({})",
-                task.status_name
-            ),
-            "task_tag_closed",
-        ));
-    }
-
-    let lines = line_spans(&contents);
-    let line_span = lines.get(task.line_index).ok_or_else(|| {
-        CaptureError::io("task tag capture invariant failed: line is missing")
-    })?;
-    let line_start = if task.line_index == 0 {
-        0
-    } else {
-        lines[task.line_index - 1].end
-    };
-    let physical =
-        contents.get(line_start..line_span.end).ok_or_else(|| {
-            CaptureError::io(
-                "task tag capture invariant failed: line range is invalid",
-            )
-        })?;
-    let old_line = physical.strip_suffix('\n').unwrap_or(physical);
-    let previous_task_line =
-        old_line.strip_suffix('\r').unwrap_or(old_line).to_string();
-    let mut updated_line = old_line.to_string();
+    let open = planner.lookup_open_plus_task(
+        &request.bob_dir,
+        route,
+        block_id,
+        task_settings,
+        "tag",
+        "task_tag_closed",
+        false,
+    )?;
+    let tag_edit = planner.apply_guarded_task_line_tags(
+        &open.target,
+        route,
+        block_id,
+        task_settings,
+        &parsed.task_tags,
+        catalog,
+    )?;
     let target_label = format!("@{route}+{block_id}");
-    let mut changed_tags = Vec::new();
-    let mut added_hide = false;
-
-    for intent in &parsed.task_tags {
-        let token = intent.token();
-        let entry = intent.entry(catalog).ok_or_else(|| {
-            CaptureError::usage(format!(
-                "`{token}` names no task tag Bob can write"
-            ))
-        })?;
-        let tags = crate::native::task_line_tags::read(&updated_line, catalog);
-        let should_add = if let Some(group) = entry.group {
-            let members = tags
-                .group_members
-                .iter()
-                .filter(|member| member.group == Some(group))
-                .collect::<Vec<_>>();
-            if let Some(member) = members
-                .iter()
-                .find(|member| !member.name.eq_ignore_ascii_case(&entry.name))
-            {
-                return Err(CaptureError::usage_code(
-                    format!(
-                        "cannot add `{}` to `{target_label}` while `{}` is in the same {} group; use Task Card Tags to swap it",
-                        entry.tag,
-                        format!("#{}", member.name),
-                        group.as_str(),
-                    ),
-                    crate::native::capture_language::TAG_CONFLICT_CODE,
-                ));
-            }
-            // `TagEdit::add` collapses duplicate copies of the same member;
-            // one existing copy is an idempotent success.
-            members.len() != 1
-        } else {
-            !tags
-                .present
-                .iter()
-                .any(|present| present.name.eq_ignore_ascii_case(&entry.name))
-        };
-        if !should_add {
-            continue;
-        }
-        if entry.name.eq_ignore_ascii_case("hide") {
-            if let Some(owner) = crate::native::task_line_tags::hide_owner(
-                &contents,
-                task.line_index,
-            ) {
-                let ownership = match owner {
-                    crate::native::task_line_tags::HideOwner::Prj => {
-                        "the open project task owns `#hide`"
-                    }
-                    crate::native::task_line_tags::HideOwner::DatedProject => {
-                        "the scheduled task in this dated project owns `#hide`"
-                    }
-                };
-                return Err(CaptureError::usage_code(
-                    format!(
-                        "cannot add `#hide` to `{target_label}` because {ownership}; change the project schedule first"
-                    ),
-                    "tag_owned_by_project_sync",
-                ));
-            }
-            added_hide = true;
-        }
-        updated_line = crate::native::task_line_tags::apply(
-            &updated_line,
-            catalog,
-            &[crate::native::task_line_tags::TagEdit::add(
-                entry.name.clone(),
-            )],
-        )
-        .map_err(|refusal| {
-            CaptureError::usage_code(
-                format!(
-                    "cannot add `{}` to `{target_label}`: {} — edit the task line directly",
-                    entry.tag, refusal.message
-                ),
-                refusal.code,
-            )
-        })?;
-        changed_tags.push(entry.tag.clone());
-    }
-
-    let changed = updated_line != old_line;
-    if changed {
-        let ending = &physical[old_line.len()..];
-        let mut updated_contents = String::with_capacity(
-            contents.len() + updated_line.len().saturating_sub(old_line.len()),
-        );
-        updated_contents.push_str(&contents[..line_start]);
-        updated_contents.push_str(&updated_line);
-        updated_contents.push_str(ending);
-        updated_contents.push_str(&contents[line_span.end..]);
-        planner.stage(&target, updated_contents)?;
-    }
-    if added_hide && matches!(task.status_symbol, '*' | '/') {
+    if tag_edit.added_hide && matches!(open.status_symbol, '*' | '/') {
         warnings.push(CaptureWarning::Text(format!(
             "`#hide` on `{target_label}` skips daily lane review"
         )));
     }
-
-    let current_task_line = updated_line
-        .strip_suffix('\r')
-        .unwrap_or(&updated_line)
-        .to_string();
-    let summary = if changed_tags.is_empty() {
+    let summary = if tag_edit.changed_tags.is_empty() {
         format!("`{target_label}` already has the requested task tags")
     } else if request.dry_run {
-        format!("would add {} to `{target_label}`", changed_tags.join(", "))
+        format!(
+            "would add {} to `{target_label}`",
+            tag_edit.changed_tags.join(", ")
+        )
     } else {
-        format!("added {} to `{target_label}`", changed_tags.join(", "))
+        format!(
+            "added {} to `{target_label}`",
+            tag_edit.changed_tags.join(", ")
+        )
     };
     let mut result = CaptureItemResult::default();
     result.ok = true;
@@ -3656,11 +3639,233 @@ fn plan_existing_task_tag_item(
     result.routed = true;
     result.route = Some(route.to_string());
     result.route_label = route_label(route);
-    result.relative_target = relative.to_string_lossy().into_owned();
-    result.target = target.display().to_string();
+    result.relative_target = open.relative.to_string_lossy().into_owned();
+    result.target = open.target.display().to_string();
     result.text = summary;
-    result.task_line = current_task_line;
+    result.task_line = tag_edit.current_task_line;
     result.kind = "task_tag";
+    result.fanout = parsed_item.fanout.clone();
+    result.created = date_string(today);
+    result.placement = if tag_edit.changed {
+        Placement::Updated
+    } else {
+        Placement::Unchanged
+    };
+    result.block_id = Some(block_id.to_string());
+    result.previous_task_line = Some(open.previous_task_line);
+
+    Ok(PlannedCaptureItem {
+        result,
+        clip_plans: Vec::new(),
+        pomodoro_refs: Vec::new(),
+        task_block_refs: vec![TaskBlockRef {
+            target: open.target,
+            relative_target: open.relative.to_string_lossy().into_owned(),
+            route: route.to_string(),
+            line: open.line_index,
+            block_id: Some(block_id.to_string()),
+            role: TaskBlockRole::TagEdited,
+        }],
+        project_move_landings: Vec::new(),
+        req_owners: Vec::new(),
+        req_closing: None,
+    })
+}
+
+fn reject_existing_sase_mix(
+    request: &CaptureRequest,
+    parsed: &ParsedCaptureText,
+) -> Result<(), CaptureError> {
+    let tags_ok = parsed.task_tags.len() <= 1
+        && parsed.task_tags.iter().all(|tag| {
+            tag.name
+                .as_str()
+                .eq_ignore_ascii_case(crate::native::task_tags::AGENT)
+        });
+    if request.forced_sub_bullet_target.is_some()
+        || request.forced_drawer.is_some()
+        || request.forced_clip.is_some()
+        || parsed.type_marker.is_some()
+        || parsed.merge_in.is_some()
+        || parsed.snooze.is_some()
+        || !parsed.body.trim().is_empty()
+        || !parsed.sub_bullets.is_empty()
+        || !parsed.dependencies.is_empty()
+        || !parsed.blocked_tasks.is_empty()
+        || !parsed.relations.is_empty()
+        || parsed.scheduled_offset.is_some()
+        || parsed.priority_level.is_some()
+        || parsed.fresh.is_some()
+        || !tags_ok
+    {
+        return Err(CaptureError::usage_code(
+            capture_language::existing_task_sase_mix_error(),
+            capture_language::UNSUPPORTED_SASE_BLOCK_CODE,
+        ));
+    }
+    Ok(())
+}
+
+fn existing_sase_summary(
+    dry_run: bool,
+    target_label: &str,
+    changed_tags: &[String],
+    sase_intent: &capture_language::SaseBlockIntent,
+    sase_changed: bool,
+    preloaded: bool,
+) -> String {
+    let tag_part = (!changed_tags.is_empty()).then(|| changed_tags.join(", "));
+    let sase_part = match sase_intent {
+        capture_language::SaseBlockIntent::Clear(_) => {
+            if sase_changed {
+                if dry_run {
+                    "remove SASE block".to_string()
+                } else {
+                    "removed SASE block".to_string()
+                }
+            } else {
+                String::new()
+            }
+        }
+        capture_language::SaseBlockIntent::Set(_) => {
+            if preloaded {
+                "preload SASE block".to_string()
+            } else if sase_changed {
+                if dry_run {
+                    "update SASE block".to_string()
+                } else {
+                    "updated SASE block".to_string()
+                }
+            } else {
+                String::new()
+            }
+        }
+        capture_language::SaseBlockIntent::NoEdit => String::new(),
+    };
+    match (tag_part, !sase_part.is_empty()) {
+        (Some(tags), true) => {
+            if dry_run {
+                format!("would add {tags} and {sase_part} on `{target_label}`")
+            } else {
+                format!("added {tags} and {sase_part} on `{target_label}`")
+            }
+        }
+        (Some(tags), false) => {
+            if dry_run {
+                format!("would add {tags} to `{target_label}`")
+            } else {
+                format!("added {tags} to `{target_label}`")
+            }
+        }
+        (None, true) => {
+            if dry_run {
+                format!("would {sase_part} on `{target_label}`")
+            } else {
+                format!("{sase_part} on `{target_label}`")
+            }
+        }
+        (None, false) => match sase_intent {
+            capture_language::SaseBlockIntent::Clear(_) => {
+                format!("`{target_label}` has no SASE block to remove")
+            }
+            capture_language::SaseBlockIntent::Set(_) => {
+                format!("`{target_label}` already has the requested SASE block")
+            }
+            capture_language::SaseBlockIntent::NoEdit => {
+                format!("`{target_label}` is unchanged")
+            }
+        },
+    }
+}
+
+fn plan_existing_sase_block_item(
+    request: &CaptureRequest,
+    parsed_item: ParsedCaptureItem,
+    today: NaiveDate,
+    planner: &mut CaptureBatchPlanner,
+    task_settings: &note_tasks::NoteTaskSettings,
+    catalog: &crate::native::task_tags::TaskTagCatalog,
+) -> Result<PlannedCaptureItem, CaptureError> {
+    let parsed = &parsed_item.parsed;
+    reject_existing_sase_mix(request, parsed)?;
+    let route = parsed.route.as_deref().ok_or_else(|| {
+        CaptureError::io(
+            "sase block capture invariant failed: route is missing",
+        )
+    })?;
+    let block_id = match &parsed.kind {
+        CaptureKind::TaskSaseBlock { block_id } => block_id.as_str(),
+        _ => {
+            return Err(CaptureError::io(
+                "sase block capture invariant failed: target is missing",
+            ));
+        }
+    };
+    if parsed.sase_block.is_no_edit() {
+        return Err(CaptureError::io(
+            "sase block capture invariant failed: missing SASE edit intent",
+        ));
+    }
+    let open = planner.lookup_open_plus_task(
+        &request.bob_dir,
+        route,
+        block_id,
+        task_settings,
+        "edit SASE block on",
+        "task_sase_block_closed",
+        true,
+    )?;
+    let (tag_edit, sase_changed, final_line, final_line_index, preloaded) =
+        planner.apply_existing_task_tag_and_sase(
+            &open.target,
+            route,
+            block_id,
+            request.dry_run,
+            task_settings,
+            &parsed.task_tags,
+            catalog,
+            &parsed.sase_block,
+        )?;
+    let target_label = format!("@{route}+{block_id}");
+    let changed = tag_edit.changed || sase_changed;
+    let relative_str = open.relative.to_string_lossy().into_owned();
+    let mut task_block_refs = Vec::new();
+    if tag_edit.changed {
+        task_block_refs.push(TaskBlockRef {
+            target: open.target.clone(),
+            relative_target: relative_str.clone(),
+            route: route.to_string(),
+            line: final_line_index,
+            block_id: Some(block_id.to_string()),
+            role: TaskBlockRole::TagEdited,
+        });
+    }
+    task_block_refs.push(TaskBlockRef {
+        target: open.target.clone(),
+        relative_target: relative_str.clone(),
+        route: route.to_string(),
+        line: final_line_index,
+        block_id: Some(block_id.to_string()),
+        role: TaskBlockRole::SaseBlockEdited,
+    });
+    let mut result = CaptureItemResult::default();
+    result.ok = true;
+    result.dry_run = request.dry_run;
+    result.routed = true;
+    result.route = Some(route.to_string());
+    result.route_label = route_label(route);
+    result.relative_target = relative_str;
+    result.target = open.target.display().to_string();
+    result.text = existing_sase_summary(
+        request.dry_run,
+        &target_label,
+        &tag_edit.changed_tags,
+        &parsed.sase_block,
+        sase_changed,
+        preloaded,
+    );
+    result.task_line = final_line;
+    result.kind = "task_sase_block";
     result.fanout = parsed_item.fanout.clone();
     result.created = date_string(today);
     result.placement = if changed {
@@ -3669,20 +3874,13 @@ fn plan_existing_task_tag_item(
         Placement::Unchanged
     };
     result.block_id = Some(block_id.to_string());
-    result.previous_task_line = Some(previous_task_line);
+    result.previous_task_line = Some(open.previous_task_line);
 
     Ok(PlannedCaptureItem {
         result,
         clip_plans: Vec::new(),
         pomodoro_refs: Vec::new(),
-        task_block_refs: vec![TaskBlockRef {
-            target,
-            relative_target: relative.to_string_lossy().into_owned(),
-            route: route.to_string(),
-            line: task.line_index,
-            block_id: Some(block_id.to_string()),
-            role: TaskBlockRole::TagEdited,
-        }],
+        task_block_refs,
         project_move_landings: Vec::new(),
         req_owners: Vec::new(),
         req_closing: None,
@@ -3762,8 +3960,20 @@ fn plan_capture_item_inner(
     // check see the typed-tag text. An agent's own `%o:agent` refuses later
     // with every other added request tag (`agent_tags`).
     let task_tags = parsed_item.parsed.task_tags.clone();
-    let existing_task_tag =
-        matches!(parsed_item.parsed.kind, CaptureKind::TaskTag { .. });
+    let existing_task_tag = matches!(
+        parsed_item.parsed.kind,
+        CaptureKind::TaskTag { .. } | CaptureKind::TaskSaseBlock { .. }
+    );
+    if matches!(parsed_item.parsed.kind, CaptureKind::TaskSaseBlock { .. })
+        && (request.forced_sub_bullet_target.is_some()
+            || request.forced_drawer.is_some()
+            || request.forced_clip.is_some())
+    {
+        return Err(CaptureError::usage_code(
+            capture_language::existing_task_sase_mix_error(),
+            capture_language::UNSUPPORTED_SASE_BLOCK_CODE,
+        ));
+    }
     if !task_tags.is_empty()
         && (request.forced_sub_bullet_target.is_some()
             || request.forced_drawer.is_some())
@@ -3845,6 +4055,16 @@ fn plan_capture_item_inner(
             task_settings,
             task_tag_catalog,
             warnings,
+        );
+    }
+    if matches!(parsed_item.parsed.kind, CaptureKind::TaskSaseBlock { .. }) {
+        return plan_existing_sase_block_item(
+            request,
+            parsed_item,
+            today,
+            planner,
+            task_settings,
+            task_tag_catalog,
         );
     }
     if matches!(
@@ -4278,6 +4498,8 @@ fn plan_capture_item_inner(
         };
         let mut planned = PlannedCaptureItem {
             result: CaptureItemResult {
+                existing_sase_block: None,
+                inferred_route: None,
                 snooze: None,
                 note_pull: None,
                 record_note: None,
@@ -4794,9 +5016,7 @@ fn plan_capture_item_inner(
             unreachable!("task tag capture is planned before task creation")
         }
         CaptureKind::TaskSaseBlock { .. } => {
-            return Err(CaptureError::usage(
-                "SASE block capture writes are not enabled in grammar 51",
-            ));
+            unreachable!("sase block capture is planned before task creation")
         }
         CaptureKind::PomodoroAdjust { .. } => {
             unreachable!(
@@ -4898,11 +5118,16 @@ fn plan_capture_item_inner(
             marker_theme = Some(applied.summary);
         }
     }
+    let has_sase_set = matches!(
+        &parsed.sase_block,
+        capture_language::SaseBlockIntent::Set(_)
+    );
     let child_indent = (parsed.has_clip_site()
         || schedule_log_reason.is_some()
-        || !parsed.sub_bullets.is_empty())
-    .then(|| child_indent_unit(planner, &target))
-    .transpose()?;
+        || !parsed.sub_bullets.is_empty()
+        || has_sase_set)
+        .then(|| child_indent_unit(planner, &target))
+        .transpose()?;
     let indent_unit = child_indent.as_deref().unwrap_or("\t").to_string();
     let is_multi_note = is_multi_note_capture(&parsed, request);
     stamp_child_site_sources(&mut parsed.sub_bullets);
@@ -5236,6 +5461,32 @@ fn plan_capture_item_inner(
             record_context,
             warnings,
         )?;
+    }
+    if matches!(
+        &parsed.kind,
+        CaptureKind::Task
+            | CaptureKind::TaskWithBlockId { .. }
+            | CaptureKind::Pomodoro {
+                start: None,
+                close: None,
+                ..
+            }
+    ) && let capture_language::SaseBlockIntent::Set(set) = &parsed.sase_block
+    {
+        if set.payload.trim().is_empty() {
+            return Err(CaptureError::usage_code(
+                capture_language::empty_sase_block_error(set.syntax),
+                capture_language::INCOMPLETE_SASE_BLOCK_CODE,
+            ));
+        }
+        let fence_lines = task_block_layout::render_sase_fence_lines(
+            &indent_unit,
+            &set.payload,
+        );
+        capture_block_rows.extend(rows_with_role(
+            &fence_lines,
+            output::PreviewRowRole::Authored,
+        ));
     }
     let mut capture_block = block_text(&capture_block_rows);
     let capture_block_roles = capture_block_rows
@@ -5601,6 +5852,8 @@ fn plan_capture_item_inner(
             };
             return Ok(PlannedCaptureItem {
                 result: CaptureItemResult {
+                    existing_sase_block: None,
+                    inferred_route: None,
                     snooze: None,
                     note_pull: None,
                     record_note: None,
@@ -6600,6 +6853,8 @@ fn plan_capture_item_inner(
         };
     let mut planned = PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -8444,6 +8699,8 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     let _ = parsed_index;
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

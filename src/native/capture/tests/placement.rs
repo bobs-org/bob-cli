@@ -298,6 +298,8 @@ fn tasks_heading_at_eof_inserts_after_blank_line() {
 fn json_success_shape_is_stable() {
     let result = CaptureResult::from_items(
         vec![CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

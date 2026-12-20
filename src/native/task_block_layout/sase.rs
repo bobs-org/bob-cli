@@ -84,6 +84,23 @@ fn render_fence(indent: &str, payload: &str) -> Vec<String> {
     lines
 }
 
+/// Canonical Zone 3 SASE fence lines without trailing line terminators.
+pub(crate) fn render_sase_fence_lines(
+    indent: &str,
+    payload: &str,
+) -> Vec<String> {
+    if payload.trim().is_empty() {
+        return Vec::new();
+    }
+    render_fence(indent, payload)
+        .into_iter()
+        .map(|line| {
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            line.strip_suffix('\r').unwrap_or(line).to_string()
+        })
+        .collect()
+}
+
 fn splice(
     contents: &str,
     start: usize,

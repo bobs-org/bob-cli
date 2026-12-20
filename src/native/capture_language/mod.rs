@@ -356,9 +356,10 @@ pub(crate) use self::rewrite::DraftRewrite;
 pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
 pub(crate) use self::rewrite::TextEdit;
-pub(crate) use self::sase_block::SaseBlockIntent;
-#[cfg(test)]
-pub(crate) use self::sase_block::SaseBlockSyntax;
+pub(crate) use self::sase_block::{
+    empty_sase_block_error, existing_task_sase_mix_error, SaseBlockIntent,
+    SaseBlockSyntax, INCOMPLETE_SASE_BLOCK_CODE, UNSUPPORTED_SASE_BLOCK_CODE,
+};
 pub(crate) use self::tokens::is_block_id;
 pub(crate) use self::tokens::is_pomodoro_selector_component;
 pub(crate) use self::type_marker::completion_at_raw as task_type_completion_at;

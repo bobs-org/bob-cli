@@ -17,6 +17,7 @@ use std::path::PathBuf;
 pub(super) enum TaskBlockRole {
     SubBullet,
     TagEdited,
+    SaseBlockEdited,
     Snoozed,
     Dependency,
     DependencyTarget,

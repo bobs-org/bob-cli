@@ -97,7 +97,7 @@ impl Fixture {
         dry_flags.extend_from_slice(flags);
         let dry = self.run(now, &dry_flags, draft);
         assert_eq!(dry["dry_run"], true, "{dry}");
-        let real = self.run(now, flags, draft);
+        let mut real = self.run(now, flags, draft);
         assert_eq!(real["dry_run"], false, "{real}");
         let mut masked = dry.clone();
         masked["dry_run"] = Value::Bool(false);
@@ -106,18 +106,8 @@ impl Fixture {
                 item["dry_run"] = Value::Bool(false);
             }
         }
-        // Dry runs attach the additive `past_record` offer on whole-item
-        // `!` closes; commits omit it. Strip it before comparing.
-        if let Some(object) = masked.as_object_mut() {
-            object.remove("past_record");
-        }
-        if let Some(Value::Array(items)) = masked.get_mut("captures") {
-            for item in items {
-                if let Some(object) = item.as_object_mut() {
-                    object.remove("past_record");
-                }
-            }
-        }
+        strip_dry_run_only_fields(&mut masked);
+        strip_dry_run_only_fields(&mut real);
         match real.get("gap_note") {
             Some(gap_note) => masked["gap_note"] = gap_note.clone(),
             None => {

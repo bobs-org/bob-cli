@@ -39,6 +39,7 @@ mod note_stamp_gate;
 mod placement;
 mod preview_context;
 mod req_birth_gate;
+mod sase_blocks;
 mod started;
 mod template;
 mod type_marker;

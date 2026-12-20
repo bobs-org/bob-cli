@@ -709,8 +709,12 @@ pub(super) fn parse_capture_item_with_sase<'a>(
     {
         let sase_scan =
             super::sase_block::collect_sase_item(original_item, sase_pre, &[]);
-        super::sase_block::pre_check_strict_sase_item(&sase_scan, true)
-            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        super::sase_block::pre_check_strict_sase_item(
+            &sase_scan,
+            true,
+            options.allow_empty_sase_preload,
+        )
+        .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
     }
     // Whole-draft Go To claims read the raw item, before type-marker and
     // directive masking, so execution, the editor parse, and completion see
@@ -743,6 +747,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 &sase_scan,
                 options.forced_task,
                 options.forced_drawer,
+                options.allow_empty_sase_preload,
             )
             .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
         }
@@ -767,6 +772,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 &sase_scan,
                 options.forced_task,
                 options.forced_drawer,
+                options.allow_empty_sase_preload,
             )
             .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
         }
@@ -848,8 +854,12 @@ pub(super) fn parse_capture_item_with_sase<'a>(
         let parent_empty = masked_item.lines.first().is_none_or(|parent| {
             normalize_task_text(parent.raw.text).is_empty()
         });
-        super::sase_block::pre_check_strict_sase_item(sase_scan, parent_empty)
-            .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
+        super::sase_block::pre_check_strict_sase_item(
+            sase_scan,
+            parent_empty,
+            options.allow_empty_sase_preload,
+        )
+        .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
     }
     if let Some(parent) = masked_item.lines.first()
         && normalize_task_text(parent.raw.text).is_empty()
@@ -897,6 +907,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 sase_scan,
                 options.forced_task,
                 options.forced_drawer,
+                options.allow_empty_sase_preload,
             )
             .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
         }
@@ -1176,6 +1187,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
                 sase_scan,
                 options.forced_task,
                 options.forced_drawer,
+                options.allow_empty_sase_preload,
             )
             .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
         }
@@ -1257,6 +1269,7 @@ pub(super) fn parse_capture_item_with_sase<'a>(
             sase_scan,
             options.forced_task,
             options.forced_drawer,
+            options.allow_empty_sase_preload,
         )
         .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
     }

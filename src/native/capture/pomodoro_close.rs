@@ -1616,6 +1616,8 @@ fn plan_reset_link_item(
     let _ = today;
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -1792,6 +1794,8 @@ fn plan_reset_task_item(
     );
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -1940,6 +1944,8 @@ fn plan_reset_whole_item(
     let _ = parsed;
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -2716,6 +2722,8 @@ pub(super) fn plan_pomodoro_close_item(
             .unwrap_or_else(|_| day_file.clone());
         return Ok(PlannedCaptureItem {
             result: CaptureItemResult {
+                existing_sase_block: None,
+                inferred_route: None,
                 snooze: None,
                 note_pull: None,
                 record_note: None,
@@ -2917,6 +2925,8 @@ pub(super) fn plan_pomodoro_close_item(
         .unwrap_or_else(|_| day_file.clone());
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -3817,6 +3827,8 @@ pub(super) fn plan_pomodoro_close_link_item(
         Some(format!("{}-{}", summary.closed.start, summary.closed.end));
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,
@@ -4242,6 +4254,8 @@ pub(super) fn plan_pomodoro_close_task_item(
         );
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

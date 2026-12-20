@@ -548,6 +548,8 @@ fn existing_result(
     today: NaiveDate,
 ) -> CaptureItemResult {
     CaptureItemResult {
+        existing_sase_block: None,
+        inferred_route: None,
         snooze: None,
         note_pull: None,
         record_note: None,

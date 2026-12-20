@@ -1431,6 +1431,8 @@ fn record_item_result(
     placement: Placement,
 ) -> CaptureItemResult {
     CaptureItemResult {
+        existing_sase_block: None,
+        inferred_route: None,
         snooze: None,
         note_pull: None,
         record_note: Some(summary),

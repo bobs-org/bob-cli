@@ -1008,6 +1008,8 @@ pub(super) fn notebook_item_result(
     kind: &'static str,
 ) -> crate::native::capture::output::CaptureItemResult {
     crate::native::capture::output::CaptureItemResult {
+        existing_sase_block: None,
+        inferred_route: None,
         snooze: None,
         ok: true,
         dry_run: request.dry_run,

@@ -1984,6 +1984,8 @@ pub(super) fn plan_project_note_item(
     let prj_text = parsed.body.trim().to_string();
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

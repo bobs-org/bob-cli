@@ -151,6 +151,9 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
     /// ```` ```sase ```` fences). Gated off until grammar 52 activates.
     pub(crate) sase_blocks: bool,
+    /// Allow empty inline `%sase:` tails on strict dry-run preload items
+    /// resolving to `TaskSaseBlock`, without treating them as deletions.
+    pub(crate) allow_empty_sase_preload: bool,
 }
 
 impl<'a> CaptureParseOptions<'a> {
@@ -172,6 +175,7 @@ impl<'a> CaptureParseOptions<'a> {
             route_scopes: None,
             task_tags: None,
             sase_blocks: false,
+            allow_empty_sase_preload: false,
         }
     }
 

@@ -115,6 +115,7 @@ fn capture_task_blocks_real_run_equals_dry_run_except_dry_run() {
     // Targets and open_notes.path name the vault directory, so
     // normalize those before comparing. relative_path still has to match.
     for value in [&mut dry_json, &mut real_json] {
+        strip_dry_run_only_fields(value);
         value["target"] = serde_json::Value::Null;
         value["relative_target"] = serde_json::Value::Null;
         if let Some(blocks) = value["task_blocks"].as_array_mut() {

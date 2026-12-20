@@ -80,21 +80,6 @@ fn snapshot_all(vault: &Path) -> Vec<(String, Vec<u8>)> {
     entries
 }
 
-/// Strip the dry-run-only additive `past_record` offer (top level and
-/// per item) before dry-run/real comparisons.
-fn strip_past_record(value: &mut serde_json::Value) {
-    if let Some(object) = value.as_object_mut() {
-        object.remove("past_record");
-    }
-    if let Some(serde_json::Value::Array(items)) = value.get_mut("captures") {
-        for item in items {
-            if let Some(object) = item.as_object_mut() {
-                object.remove("past_record");
-            }
-        }
-    }
-}
-
 fn capture_json_with(
     vault: &Path,
     day: &Path,
@@ -140,11 +125,11 @@ fn capture_json_with(
             item["dry_run"] = serde_json::Value::Bool(false);
         }
     }
-    // Dry runs attach the additive `past_record` offer on whole-item `!`
-    // closes; commits omit it. Strip it before comparing.
-    strip_past_record(&mut masked);
+    // Dry runs attach additive dry-run-only metadata (`past_record`,
+    // `existing_sase_block`, `inferred_route`); commits omit it. Strip it before comparing.
+    strip_dry_run_only_fields(&mut masked);
     let mut real = real;
-    strip_past_record(&mut real);
+    strip_dry_run_only_fields(&mut real);
     let masked_text = serde_json::to_string(&masked).expect("dry JSON");
     let masked_text = masked_text
         .replace("would complete", "completed")

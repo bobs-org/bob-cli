@@ -772,6 +772,8 @@ pub(super) fn plan_pomodoro_split_item(
     }
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
+            existing_sase_block: None,
+            inferred_route: None,
             snooze: None,
             note_pull: None,
             record_note: None,

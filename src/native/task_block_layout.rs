@@ -64,6 +64,8 @@ mod tests;
 // The public surface later epic phases import; nothing outside the module
 // names every type yet.
 #[allow(unused_imports)]
+pub(crate) use sase::render_sase_fence_lines;
+#[allow(unused_imports)]
 pub(crate) use tidy::{
     canonicalize_new_task_block, plan_tidy, CanonicalReqBlock,
     CanonicalTaskBlock, TidyPlan, TidyPolicy,

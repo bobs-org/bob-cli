@@ -452,8 +452,29 @@ fn capture(
     // so a later resolve on this thread cannot reuse them.
     let _request_scope = request_context::RequestScope::enter();
     let routing = load_capture_routing(request.no_ref);
-    let (mut batch, pull_in) =
-        plan_with_pull_in(&mut request, routing.as_ref())?;
+    let (batch, pull_in) = plan_with_pull_in(&mut request, routing.as_ref())?;
+    capture_finish(request, expected_clip_sha256, batch, pull_in)
+}
+
+#[cfg(test)]
+fn capture_with_sase_blocks(
+    mut request: CaptureRequest,
+) -> Result<CaptureResult, CaptureError> {
+    let _request_scope = request_context::RequestScope::enter();
+    let routing = load_capture_routing(request.no_ref);
+    let (batch, pull_in) =
+        pull_in::plan_with_pull_in_using(&mut request, |req| {
+            plan_capture_batch_with_sase_blocks(req, routing.as_ref())
+        })?;
+    capture_finish(request, None, batch, pull_in)
+}
+
+fn capture_finish(
+    request: CaptureRequest,
+    expected_clip_sha256: Option<&str>,
+    mut batch: PlannedCaptureBatch,
+    pull_in: PullInJson,
+) -> Result<CaptureResult, CaptureError> {
     if let Some(expected) = expected_clip_sha256 {
         let actual = batch.clip_sha256.as_deref();
         if actual.is_none_or(|actual| !expected.eq_ignore_ascii_case(actual)) {
