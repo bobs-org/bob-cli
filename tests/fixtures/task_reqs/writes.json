@@ -2323,6 +2323,191 @@
         "notes_created": false,
         "scooped": 1
       }
+    },
+    {
+      "id": "RW100",
+      "title": "set inserts a bare sase fence after managed links",
+      "op": "set-sase",
+      "task": 1,
+      "payload": "+demo %m:@xlarge #plan",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- [ ] First requirement",
+        "\t- loose note"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+          "\t```sase",
+          "\t+demo %m:@xlarge #plan",
+          "\t```",
+          "\t- [ ] First requirement",
+          "\t- loose note"
+        ]
+      }
+    },
+    {
+      "id": "RW101",
+      "title": "set replaces an existing sase fence and keeps siblings",
+      "op": "set-sase",
+      "task": 1,
+      "payload": "next recipe",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\told recipe",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase",
+          "\tnext recipe",
+          "\t```",
+          "\t- [ ] First requirement"
+        ]
+      }
+    },
+    {
+      "id": "RW102",
+      "title": "clear removes the owned sase fence and leaves the rest",
+      "op": "clear-sase",
+      "task": 1,
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- [ ] First requirement"
+        ]
+      }
+    },
+    {
+      "id": "RW103",
+      "title": "clear of an absent sase fence is a no-op",
+      "op": "clear-sase",
+      "task": 1,
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- [ ] First requirement"
+        ]
+      }
+    },
+    {
+      "id": "RW104",
+      "title": "set refuses an unclosed sase fence instead of guessing",
+      "op": "set-sase",
+      "task": 1,
+      "payload": "other",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\trecipe"
+      ],
+      "expect": {
+        "refused": "sase_invalid"
+      }
+    },
+    {
+      "id": "RW105",
+      "title": "set empty payload omits the existing fence",
+      "op": "set-sase",
+      "task": 1,
+      "payload": "",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- **Notes**",
+        "\t\t- keep"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- **Notes**",
+          "\t\t- keep"
+        ]
+      }
+    },
+    {
+      "id": "RW106",
+      "title": "insert first req scoops the loose note and leaves the sase fence",
+      "op": "insert",
+      "blocks": [
+        "- [ ] First requirement"
+      ],
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- loose note"
+      ],
+      "task": 1,
+      "expect": {
+        "first_line": 5,
+        "line_count": 1,
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "notes_created": true,
+        "scooped": 1
+      }
+    },
+    {
+      "id": "RW107",
+      "title": "toggle refuses a bullet sase opener as not a note",
+      "op": "toggle",
+      "line": 2,
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ```sase",
+        "\t  recipe",
+        "\t  ```"
+      ],
+      "expect": {
+        "refused": "not_a_note"
+      }
+    },
+    {
+      "id": "RW108",
+      "title": "set lengthens the fence so an embedded backtick run stays payload",
+      "op": "set-sase",
+      "task": 1,
+      "payload": "```inner\ncode\n```",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship"
+      ],
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t````sase",
+          "\t```inner",
+          "\tcode",
+          "\t```",
+          "\t````"
+        ]
+      }
     }
   ],
   "stamp": "2026-11-21 14:32"

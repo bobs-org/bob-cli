@@ -16,6 +16,7 @@
 //! source task so its watch remains intact. The SASE block keeps its exact
 //! fence extent (not the generic through-next-sibling extent) and never
 //! counts as authored prose, a note home, or scoopable content.
+//! `set_sase_block` and `clear_sase_block` write that zone.
 //!
 //! Order inside a zone is authored order and is never re-sorted. Order is a
 //! writer rule plus `bob task tidy`, which runs on request and from bob tick's
@@ -53,6 +54,7 @@ use super::{
 };
 
 mod edit;
+mod sase;
 mod tidy;
 mod writers;
 
@@ -68,8 +70,9 @@ pub(crate) use tidy::{
 };
 #[allow(unused_imports)]
 pub(crate) use writers::{
-    drop_req, insert_reqs, restore_req, toggle_note_req, InsertWrite,
-    ReqTarget, ReqWrite, ToggleDirection, ToggleWrite, WriteRefusal,
+    clear_sase_block, drop_req, insert_reqs, restore_req, set_sase_block,
+    toggle_note_req, InsertWrite, ReqTarget, ReqWrite, SaseWrite,
+    ToggleDirection, ToggleWrite, WriteRefusal,
 };
 
 /// Drawer key of the notes drawer a req-owning task keeps.
@@ -248,30 +251,23 @@ impl TaskBlock {
                 // not the generic through-next-sibling extent: separators
                 // and unclassified text around it stay unowned so guards
                 // and writers copy byte-preserving ranges.
-                let end = if matches!(
-                    child.kind,
-                    TaskChildKind::SaseBlock
-                ) {
+                let end = if matches!(child.kind, TaskChildKind::SaseBlock) {
                     index
                         .fences
                         .iter()
-                        .find(|fence| {
-                            fence.open_line == child.line_index
-                        })
+                        .find(|fence| fence.open_line == child.line_index)
                         .map_or(
-                            classified.get(position + 1).map_or(
-                                last_line,
-                                |next| next.line_index - 1,
-                            ),
+                            classified
+                                .get(position + 1)
+                                .map_or(last_line, |next| next.line_index - 1),
                             |fence| {
                                 fence.end_line.saturating_sub(1).min(last_line)
                             },
                         )
                 } else {
-                    classified.get(position + 1).map_or(
-                        last_line,
-                        |next| next.line_index - 1,
-                    )
+                    classified
+                        .get(position + 1)
+                        .map_or(last_line, |next| next.line_index - 1)
                 };
                 BlockChild {
                     line: child.line_index,
@@ -628,28 +624,44 @@ fn sort_key(child: &BlockChild) -> (u8, u8) {
 }
 
 /// Child positions (into [`TaskBlock::children`]) in canonical order: a
-/// stable sort, so authored order survives inside each zone.
-pub(crate) fn desired_order(block: &TaskBlock) -> Vec<usize> {
+/// stable sort, so authored order survives inside each zone. Gmail wires
+/// and unclosed SASE fences keep their authored slot.
+pub(crate) fn desired_order(
+    block: &TaskBlock,
+    index: &MarkdownIndex,
+) -> Vec<usize> {
+    desired_order_with(block, |child| {
+        matches!(child.kind, TaskChildKind::Wire)
+            || (matches!(child.kind, TaskChildKind::SaseBlock)
+                && index.fences.iter().any(|fence| {
+                    fence.open_line == child.line && fence.close_line.is_none()
+                }))
+    })
+}
+
+/// [`desired_order`] with extra pinned children, which keep their authored
+/// slot the way a Gmail wire does.
+pub(crate) fn desired_order_with(
+    block: &TaskBlock,
+    pinned: impl Fn(&BlockChild) -> bool,
+) -> Vec<usize> {
     let mut movable: Vec<usize> = (0..block.children.len())
-        .filter(|&index| {
-            !matches!(block.children[index].kind, TaskChildKind::Wire)
-        })
+        .filter(|&index| !pinned(&block.children[index]))
         .collect();
     movable.sort_by_key(|&index| sort_key(&block.children[index]));
     let mut movable = movable.into_iter();
-    let order: Vec<usize> = block
+    block
         .children
         .iter()
         .enumerate()
         .map(|(index, child)| {
-            if matches!(child.kind, TaskChildKind::Wire) {
+            if pinned(child) {
                 index
             } else {
                 movable.next().expect("one movable child per open slot")
             }
         })
-        .collect();
-    order
+        .collect()
 }
 
 /// Every way the block drifts from the canonical layout.

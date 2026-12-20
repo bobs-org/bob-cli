@@ -3,9 +3,10 @@
 //!
 //! [`tidy_note`] is the pure per-note pass. It walks a note's tasks top to
 //! bottom and asks `task_block_layout::plan_tidy` for each **open** task:
-//! whole child subtrees move into their zones, and a req-owning task's loose
+//! whole child subtrees move into their zones, a req-owning task's loose
 //! notes are filed into `NOTES` (the project `## Notes` section on a `^prj`
-//! owner). A repair rewrites that task's block, and on a `^prj` owner may
+//! owner), and a valid owned SASE fence is rewritten into canonical bare
+//! form. A repair rewrites that task's block, and on a `^prj` owner may
 //! also write the note's `## Notes` section; every task above it keeps its
 //! line. The pass rescans after each repair and resumes just below the
 //! repaired task line, which keeps nested subtasks (moved with their parent)
@@ -30,6 +31,7 @@ use std::collections::BTreeMap;
 
 use super::{
     capture::line_spans,
+    markdown::MarkdownIndex,
     note_tasks::{self, NoteTask, NoteTaskSettings},
     projects::edits::remove_all_inline_fields,
     req_instants::{repair_req_birth, ReqBirthFix},
@@ -398,7 +400,9 @@ fn tidy_line_tokens(line: &str) -> Vec<String> {
 /// a `^prj` owner, `## Notes`). A repaired twin may differ from its
 /// line only in `created_at` / `closed_at` fields, leaked recurring
 /// `fresh` / `keeps` / `unblocked` / `created_at` fields, and the
-/// spacing around them. Blank separator lines are ignored.
+/// spacing around them. Direct `sase` opener and closer lines may
+/// canonicalize (bare lowercase backticks) or an empty well-formed
+/// fence may disappear. Blank separator lines are ignored.
 pub(crate) fn content_preserved(
     before: &str,
     after: &str,
@@ -426,6 +430,12 @@ pub(crate) fn content_preserved(
         *balance.entry(repair.before.trim()).or_default() -= 1;
         *balance.entry(repair.after.trim()).or_default() += 1;
     }
+    for marker in sase_fence_markers(before) {
+        *balance.entry(marker).or_default() -= 1;
+    }
+    for marker in sase_fence_markers(after) {
+        *balance.entry(marker).or_default() += 1;
+    }
     let mut headers_added = 0isize;
     for (line, count) in balance {
         if is_created_notes_header(line) {
@@ -452,6 +462,38 @@ pub(crate) fn content_preserved(
         return Err("it reports a NOTES drawer it never wrote".to_string());
     }
     Ok(())
+}
+
+fn sase_fence_markers(contents: &str) -> Vec<&str> {
+    let index = MarkdownIndex::parse(contents);
+    let lines: Vec<&str> = contents.split_inclusive('\n').collect();
+    let mut markers = Vec::new();
+    for fence in &index.fences {
+        if !fence.info.trim().eq_ignore_ascii_case("sase") {
+            continue;
+        }
+        let Some(close) = fence.close_line else {
+            continue;
+        };
+        let trim = |index: usize| {
+            lines.get(index).map_or("", |line| {
+                line.strip_suffix('\n')
+                    .unwrap_or(line)
+                    .strip_suffix('\r')
+                    .unwrap_or(line)
+                    .trim()
+            })
+        };
+        let open = trim(fence.open_line);
+        let close = trim(close);
+        if !open.is_empty() {
+            markers.push(open);
+        }
+        if !close.is_empty() {
+            markers.push(close);
+        }
+    }
+    markers
 }
 
 /// Whether `text` is a settled tidy result: no open block plans a repair.

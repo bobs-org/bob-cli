@@ -1402,6 +1402,147 @@
         "notes_filed": 0,
         "notes_created": false
       }
+    },
+    {
+      "id": "RL81",
+      "title": "tidy normalizes a bullet mixed-case sase fence already in zone",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+        "\t- ```SASE",
+        "\t  recipe",
+        "\t  ```",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- ⛓️ **DEPENDS ON:** [[#^parser]]",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- [ ] First requirement"
+        ],
+        "moves": 0,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL82",
+      "title": "tidy omits a well-formed empty sase fence",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\t```",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t- [ ] First requirement"
+        ],
+        "moves": 0,
+        "notes_filed": 0,
+        "notes_created": false
+      }
+    },
+    {
+      "id": "RL83",
+      "title": "tidy leaves an unclosed sase fence after a req unchanged",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t- [ ] First requirement",
+        "\t```sase",
+        "\trecipe"
+      ],
+      "task": 1,
+      "expect": null
+    },
+    {
+      "id": "RL84",
+      "title": "first-req scoop files the loose note and leaves the sase fence",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- loose note",
+        "\t- [ ] First requirement"
+      ],
+      "task": 1,
+      "expect": {
+        "lines": [
+          "- [ ] #task Ship it ^ship",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- [ ] First requirement",
+          "\t- **Notes**",
+          "\t\t- loose note"
+        ],
+        "moves": 0,
+        "notes_filed": 1,
+        "notes_created": true
+      }
+    },
+    {
+      "id": "RL85",
+      "title": "a ^prj scoop files the loose note into ## Notes and leaves the sase fence",
+      "source_lines": [
+        "---",
+        "type: \"[[project]]\"",
+        "---",
+        "- [ ] #task #prj Pk root ^prj",
+        "\t```sase",
+        "\trecipe",
+        "\t```",
+        "\t- [ ] hand req",
+        "\t- loose",
+        "",
+        "## Tasks",
+        "- [ ] #task Row a"
+      ],
+      "task": 4,
+      "expect": {
+        "lines": [
+          "---",
+          "type: \"[[project]]\"",
+          "---",
+          "- [ ] #task #prj Pk root ^prj",
+          "\t```sase",
+          "\trecipe",
+          "\t```",
+          "\t- [ ] hand req",
+          "",
+          "## Tasks",
+          "- [ ] #task Row a",
+          "",
+          "## Notes",
+          "",
+          "- loose"
+        ],
+        "moves": 0,
+        "notes_filed": 1,
+        "notes_created": true
+      }
+    },
+    {
+      "id": "RL86",
+      "title": "duplicate sase fences stay byte-identical when already in zone",
+      "source_lines": [
+        "- [ ] #task Ship it ^ship",
+        "\t```sase",
+        "\tone",
+        "\t```",
+        "\t```sase",
+        "\ttwo",
+        "\t```"
+      ],
+      "task": 1,
+      "expect": null
     }
   ],
   "note_homes": [

@@ -329,6 +329,49 @@ fn content_check_refuses_dropped_or_invented_lines() {
     ]);
     assert!(content_preserved(&before_prj, &with_section, 1, &[]).is_ok());
     assert!(content_preserved(&before_prj, &with_section, 0, &[]).is_err());
+    let bullet =
+        note(&["- [ ] #task T", "\t- ```sase", "\t  recipe", "\t  ```"]);
+    let bare = note(&["- [ ] #task T", "\t```sase", "\trecipe", "\t```"]);
+    assert!(content_preserved(&bullet, &bare, 0, &[]).is_ok());
+    let empty = note(&["- [ ] #task T", "\t```sase", "\t```"]);
+    let omitted = note(&["- [ ] #task T"]);
+    assert!(content_preserved(&empty, &omitted, 0, &[]).is_ok());
+}
+
+#[test]
+fn tidy_normalizes_bullet_sase_and_omits_empty_fences() {
+    let contents = note(&[
+        "- [ ] #task Draft ^draft",
+        "\t- ```SASE",
+        "\t  recipe",
+        "\t  ```",
+        "- [ ] #task Empty ^empty",
+        "\t```sase",
+        "\t```",
+        "- [ ] #task Keep ^keep",
+        "\t```sase",
+        "\talready canonical",
+        "\t```",
+    ]);
+    let pass = tidied(&contents);
+    assert_eq!(
+        pass.updated.as_deref(),
+        Some(
+            note(&[
+                "- [ ] #task Draft ^draft",
+                "\t```sase",
+                "\trecipe",
+                "\t```",
+                "- [ ] #task Empty ^empty",
+                "- [ ] #task Keep ^keep",
+                "\t```sase",
+                "\talready canonical",
+                "\t```",
+            ])
+            .as_str()
+        )
+    );
+    assert_eq!(pass.repairs.len(), 2);
 }
 
 #[test]

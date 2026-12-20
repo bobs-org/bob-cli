@@ -193,6 +193,27 @@ fn run_write(case: &Value, date: NaiveDate, stamp: &str) -> Value {
                 Err(refusal) => refused(&refusal),
             }
         }
+        "set-sase" => {
+            let task =
+                find_task(&contents, line("task"), &settings).expect("task");
+            match set_sase_block(
+                &contents,
+                &task,
+                case["payload"].as_str().unwrap_or(""),
+                &settings,
+            ) {
+                Ok(write) => json!({ "lines": rejoined(&write.updated) }),
+                Err(refusal) => refused(&refusal),
+            }
+        }
+        "clear-sase" => {
+            let task =
+                find_task(&contents, line("task"), &settings).expect("task");
+            match clear_sase_block(&contents, &task, &settings) {
+                Ok(write) => json!({ "lines": rejoined(&write.updated) }),
+                Err(refusal) => refused(&refusal),
+            }
+        }
         other => panic!("unknown op {other}"),
     }
 }
@@ -716,4 +737,31 @@ fn canonicalize_new_task_block_reorders_zero_req_and_keeps_closed_blocks() {
     assert_eq!(requirements.added, 1);
     assert_eq!(requirements.notes_filed, 0);
     assert!(!requirements.notes_created);
+}
+
+#[test]
+fn canonicalize_new_task_block_normalizes_a_bullet_sase_fence() {
+    let settings = settings();
+    let block = concat!(
+        "- [ ] #task Draft [created::2026-06-15]\n",
+        "\t- ```SASE\n",
+        "\t  recipe\n",
+        "\t  ```",
+    );
+    let canonical = canonicalize_new_task_block(block, &settings)
+        .expect("bullet sase becomes bare");
+    assert_eq!(canonical.requirements, None);
+    assert_eq!(
+        canonical.updated,
+        concat!(
+            "- [ ] #task Draft [created::2026-06-15]\n",
+            "\t```sase\n",
+            "\trecipe\n",
+            "\t```",
+        )
+    );
+    assert_eq!(
+        canonicalize_new_task_block(&canonical.updated, &settings),
+        None
+    );
 }

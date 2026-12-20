@@ -213,7 +213,9 @@ fn physical_fences_hide_rows_and_never_parent_a_later_sibling() {
                         ..
                     },
                     ClassifiedTaskChild {
-                        kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
+                        kind: TaskChildKind::ManagedLink(
+                            ManagedLinkKind::Links
+                        ),
                         ..
                     },
                 ]
@@ -231,7 +233,9 @@ fn physical_fences_hide_rows_and_never_parent_a_later_sibling() {
                         ..
                     },
                     ClassifiedTaskChild {
-                        kind: TaskChildKind::ManagedLink(ManagedLinkKind::Links),
+                        kind: TaskChildKind::ManagedLink(
+                            ManagedLinkKind::Links
+                        ),
                         ..
                     },
                 ]

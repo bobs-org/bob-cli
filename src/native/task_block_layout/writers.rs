@@ -1,5 +1,7 @@
 //! Pure requirement line writers: drop, restore, the Ctrl+] note/req toggle,
 //! and first-requirement insertion (`docs/task-requirements.md` §2, §3, §5).
+//! Zone 3 SASE set/replace/clear lives in [`super::sase`] and is re-exported
+//! here so later writers share one refusal type.
 //!
 //! Each writer takes the whole note, a [`ReqTarget`] naming the line and the
 //! exact text it expects there (the preimage), and the vault settings. It
@@ -37,6 +39,9 @@ use super::{
     ChildKind, TaskBlock,
 };
 
+#[allow(unused_imports)]
+pub(crate) use super::sase::{clear_sase_block, set_sase_block, SaseWrite};
+
 /// Written when a task that already keeps a Cancel Log is dropped with no
 /// reason: a kept history has no gaps.
 const NO_REASON_GIVEN: &str = "🤷 no reason given";
@@ -50,7 +55,7 @@ pub(crate) struct WriteRefusal {
 }
 
 impl WriteRefusal {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(super) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

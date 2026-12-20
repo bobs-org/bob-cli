@@ -261,16 +261,33 @@ block; a done or cancelled task is never tidied, because history is never
 rewritten. It:
 
 1. files a req-owning task's loose direct notes into `NOTES` (creating it
-   only when a note moves), rebasing their indentation under the drawer;
+   only when a note moves), rebasing their indentation under the drawer.
+   A direct `sase` fence is never a loose note, including on a `^prj` owner;
 2. moves whole child subtrees into their zones, with a stable sort so authored
    order survives inside each zone and `NOTES` leads the drawers on every
    task. Zero-req notes stay loose. Gmail wires keep their existing
-   direct-child slot and do not participate in zone order.
+   direct-child slot and do not participate in zone order. An unclosed
+   SASE fence is pinned the same way, so moving it cannot swallow a later
+   sibling;
+3. rewrites a valid owned SASE fence into canonical form even when zone order
+   was already correct: bare child-indented backticks, lowercase `sase`, a
+   run of at least three backticks longer than every payload line that could
+   close it. A well-formed empty fence is omitted. Duplicate, unclosed, or
+   ambiguously indented candidates are left byte for byte.
 
 It returns `None` when the block is already canonical, so a second run
 reports nothing. The plan carries `moves` (the fewest subtrees that changed
 place), `notes_filed`, and whether `NOTES` was created. A repair shifts the
 lines below it, so a caller applies one task at a time and rescans.
+`canonicalize_new_task_block` uses the same plan.
+
+`set_sase_block(contents, task, payload)` and `clear_sase_block` are the
+shared Zone 3 writers later capture and transfer paths call. They insert or
+replace exactly the owned fence at the `sase-block` slot, indent every line
+structurally, and preserve the payload's logical bytes (blank lines, tabs,
+trailing spaces, internal endings). An empty payload omits the fence. Clearing
+an absent fence is a no-op. A conflicting or malformed structure refuses as
+`sase_invalid` and writes nothing.
 
 ### 3.3 Requirement line writers
 
@@ -422,7 +439,9 @@ no `bob task reconcile` reorders an existing block.
   committed.
 - **Safety.** A planned note must keep every nonblank line exactly once,
   indentation aside, and may only add the `- **Notes**` headers it reports
-  (or `## Notes` on a `^prj` owner). A task line it repairs may differ only in
+  (or `## Notes` on a `^prj` owner). Direct `sase` opener and closer lines
+  may canonicalize to a bare lowercase backtick fence, and a well-formed
+  empty fence may disappear. A task line it repairs may differ only in
   its minute companions, leaked recurring per-occurrence fields, and
   the spacing around them. A note
   that fails the check, or that a second pass would still change, is left
@@ -854,7 +873,10 @@ and `vault-migration` phases.)
   violations, tidy before/after, and note homes (§3.1–§3.2): Cancel Log,
   nested tasks, mixed indentation, drawers, fenced lookalikes, and a
   req-owning `^prj` task's `## Notes` home (`RL53`–`RL61`), including bold
-  `**Notes**` drawer reuse (`RL61`).
+  `**Notes**` drawer reuse (`RL61`), and SASE zone-3 tidy
+  (`RL76`–`RL86`): bullet and mixed-case canonicalization, empty omission,
+  unclosed pinning, first-req and `^prj` scoops that leave the recipe, and
+  duplicate-fence byte identity.
 - **RW** (`tests/fixtures/task_reqs/writes.json`): drop, restore, toggle,
   insert, the first-req scoop, the `with_first_note` NOTES birth (created
   headers are `- **Notes**`; pre-existing `- NOTES` headers are reused
@@ -865,7 +887,9 @@ and `vault-migration` phases.)
   new note at the tail, with the existing-drawer and `^prj` exceptions; and the
   drawer-lift boundary rules (`RW35`, `RW58`–`RW68`, `RW94`–`RW99`), including
   headings, column-0 prose/rules, same-indent non-list lines, internal blank
-  lines in nested subtrees, and CRLF zero-req scoops.
+  lines in nested subtrees, and CRLF zero-req scoops. Zone 3 SASE set, replace,
+  clear, empty omission, `sase_invalid`, first-req insert around a recipe, and
+  a bullet-opener toggle refusal are `RW100`–`RW108`.
 - **SP32–SP50, SP75–SP77** (`tests/fixtures/task_split/vectors.json`):
   carry — `[>]` stubs (keeping a valid req birth minute), whole-branch moves
   with rebased depth, the NOTES rule on the new task, move maps, daily-note

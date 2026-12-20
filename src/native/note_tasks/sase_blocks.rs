@@ -41,7 +41,6 @@ pub(super) struct OwnerBlocks {
 }
 
 impl NoteTaskScan {
-    #[cfg_attr(not(test), allow(dead_code))] // Read by requests v2.
     pub(crate) fn sase_block(&self, task_line: usize) -> &SaseBlock {
         self.sase
             .get(&task_line)
@@ -49,7 +48,6 @@ impl NoteTaskScan {
     }
 
     /// Includes empty, duplicate and malformed candidates in source order.
-    #[cfg_attr(not(test), allow(dead_code))] // Read by signed-write guards.
     pub(crate) fn sase_fences(
         &self,
         task_line: usize,

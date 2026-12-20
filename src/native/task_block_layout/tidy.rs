@@ -1,8 +1,11 @@
 //! Tidy planning and the NOTES filing both tidy and the req writers share.
+//! After scoop and reorder, a valid owned SASE fence is rewritten into
+//! canonical bare form (or omitted when empty).
 
 use super::{
     super::{
         capture_drawers::{self, Drawer},
+        markdown::MarkdownIndex,
         note_tasks::{NoteTask, NoteTaskSettings},
         task_reqs,
     },
@@ -12,6 +15,7 @@ use super::{
         restore_final_newline, with_ending, Pulled,
     },
     ensure_notes_drawer, find_task, notes_drawer,
+    sase::normalize_sase_block,
     task_children::TaskChildKind,
     TaskBlock,
 };
@@ -37,10 +41,11 @@ pub(crate) struct TidyPlan {
 }
 
 /// Plan the canonical order for one open task block: move whole subtrees
-/// into their zones (authored order survives inside a zone) and, for a task
-/// that owns reqs, file its loose notes into `NOTES`. Returns `None` when
-/// the block is already canonical, and for a task that is not open: history
-/// is never rewritten.
+/// into their zones (authored order survives inside a zone), file a
+/// req-owning task's loose notes into `NOTES`, and rewrite a valid owned
+/// SASE fence into canonical bare form. Returns `None` when the block is
+/// already canonical, and for a task that is not open: history is never
+/// rewritten.
 ///
 /// Callers apply one task at a time and rescan, because a repair shifts the
 /// lines (and byte extents) of everything below it.
@@ -81,6 +86,12 @@ pub(crate) fn plan_tidy(
     if let Some((reordered, count)) = reorder(&updated, &block) {
         updated = reordered;
         moves = count;
+    }
+    if let Some(refreshed) = find_task(&updated, task.line_index, settings)
+        && let Some(normalized) =
+            normalize_sase_block(&updated, &refreshed, settings)
+    {
+        updated = normalized;
     }
     let updated = restore_final_newline(contents, updated);
     (updated != contents).then_some(TidyPlan {
@@ -126,13 +137,14 @@ pub(crate) fn canonicalize_new_task_block(
     settings: &NoteTaskSettings,
 ) -> Option<CanonicalTaskBlock> {
     let task = find_task(block, 0, settings)?;
-    let read = TaskBlock::read(
+    let owns_reqs = TaskBlock::read(
         block,
         &task,
         &settings.global_filter,
         &settings.gmail_folder,
-    );
-    if read.owns_reqs() {
+    )
+    .owns_reqs();
+    if owns_reqs {
         let (updated, notes_filed, notes_created) =
             if task.status_type.is_open() {
                 match plan_tidy(block, &task, &TidyPolicy { settings }) {
@@ -160,10 +172,9 @@ pub(crate) fn canonicalize_new_task_block(
     if !task.status_type.is_open() {
         return None;
     }
-    let (updated, _) = reorder(block, &read)?;
-    let updated = restore_final_newline(block, updated);
-    (updated != block).then_some(CanonicalTaskBlock {
-        updated,
+    let plan = plan_tidy(block, &task, &TidyPolicy { settings })?;
+    Some(CanonicalTaskBlock {
+        updated: plan.updated,
         requirements: None,
     })
 }
@@ -171,17 +182,11 @@ pub(crate) fn canonicalize_new_task_block(
 /// Reorder the children into canonical order, returning the new note and
 /// the number of subtrees that moved.
 fn reorder(contents: &str, block: &TaskBlock) -> Option<(String, usize)> {
-    if block
-        .children
-        .iter()
-        .filter(|child| !matches!(child.kind, TaskChildKind::Wire))
-        .count()
-        < 2
+    let index = MarkdownIndex::parse(contents);
+    let order = desired_order(block, &index);
+    if order.len() < 2
+        || order.iter().enumerate().all(|(slot, &index)| slot == index)
     {
-        return None;
-    }
-    let order = desired_order(block);
-    if order.iter().enumerate().all(|(slot, &index)| slot == index) {
         return None;
     }
     // `position[i]` is where the i-th current child belongs; the children on
