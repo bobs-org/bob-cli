@@ -462,31 +462,6 @@ fn frontmatter_byte_end(markdown: &str) -> Option<usize> {
     None
 }
 
-fn fence_marker(line: &str) -> Option<(u8, usize)> {
-    let indentation = line.bytes().take_while(|byte| *byte == b' ').count();
-    if indentation > 3 {
-        return None;
-    }
-    let rest = &line[indentation..];
-    let character = *rest.as_bytes().first()?;
-    if !matches!(character, b'`' | b'~') {
-        return None;
-    }
-    let length = rest.bytes().take_while(|byte| *byte == character).count();
-    (length >= 3).then_some((character, length))
-}
-
-fn closes_fence(line: &str, open: (u8, usize)) -> bool {
-    let Some((character, length)) = fence_marker(line) else {
-        return false;
-    };
-    if character != open.0 || length < open.1 {
-        return false;
-    }
-    let trimmed = line.trim_start();
-    trimmed[length..].trim().is_empty()
-}
-
 fn inline_code_ranges(line: &str, offset: usize) -> Vec<(usize, usize)> {
     let bytes = line.as_bytes();
     let mut ranges = Vec::new();
@@ -539,24 +514,21 @@ fn is_escaped(text: &str, index: usize) -> bool {
 }
 
 fn code_ranges(markdown: &str) -> Vec<(usize, usize)> {
-    let mut ranges = Vec::new();
+    let index = crate::native::markdown::MarkdownIndex::parse(markdown);
+    let mut ranges: Vec<(usize, usize)> = index
+        .fences
+        .iter()
+        .map(|fence| (fence.bytes.start, fence.bytes.end))
+        .collect();
     let mut offset = 0;
-    let mut fence: Option<(u8, usize)> = None;
-    for line in markdown.split_inclusive('\n') {
-        let content = line.trim_end_matches(['\r', '\n']);
-        let length = line.len();
-        if let Some(open) = fence {
-            ranges.push((offset, offset + length));
-            if closes_fence(content, open) {
-                fence = None;
-            }
-        } else if let Some(open) = fence_marker(content) {
-            ranges.push((offset, offset + length));
-            fence = Some(open);
-        } else {
-            ranges.extend(inline_code_ranges(content, offset));
+    for (i, line) in markdown.split_inclusive('\n').enumerate() {
+        if index.lines.get(i).is_none_or(|info| info.fence.is_none()) {
+            ranges.extend(inline_code_ranges(
+                line.trim_end_matches(['\r', '\n']),
+                offset,
+            ));
         }
-        offset += length;
+        offset += line.len();
     }
     ranges
 }
@@ -652,6 +624,9 @@ fn trim_bare_end(candidate: &str) -> &str {
 /// Trailing sentence punctuation (`.,;:!?`) is not part of a bare URL
 /// unless it is balanced; an unbalanced closing `)` or `]` is trimmed.
 pub(crate) fn find_gmail_urls(markdown: &str) -> Vec<GmailUrlMatch> {
+    if !markdown.contains("https://") && !markdown.contains("http://") {
+        return Vec::new();
+    }
     let mut excluded: Vec<(usize, usize)> = Vec::new();
     if let Some(end) = frontmatter_byte_end(markdown) {
         excluded.push((0, end));
@@ -1104,6 +1079,49 @@ mod tests {
         assert!(
             front.iter().all(|item| item.start > 15),
             "no match inside frontmatter: {front:?}"
+        );
+    }
+
+    #[test]
+    fn scanner_skips_container_sase_fences_and_keeps_live_urls() {
+        let url = "https://mail.google.com/mail/u/0/#inbox/FMfcgzQhWTsNRgxMhQNwhZDfgqwXpPsx";
+        let tabbed =
+            format!("- [ ] #task Live {url}\n\t```sase\n\t{url}\n\t```\n");
+        let found = find_gmail_urls(&tabbed);
+        assert_eq!(found.len(), 1, "tab sase: {found:?}");
+        assert_eq!(&tabbed[found[0].start..found[0].end], url);
+        assert!(found[0].start < tabbed.find("```sase").unwrap());
+
+        let bullet =
+            format!("- [ ] #task Live {url}\n- ```sase\n  {url}\n  ```\n");
+        let found = find_gmail_urls(&bullet);
+        assert_eq!(found.len(), 1, "bullet sase: {found:?}");
+        assert_eq!(&bullet[found[0].start..found[0].end], url);
+        assert!(found[0].start < bullet.find("```sase").unwrap());
+
+        let unclosed = format!(
+            "- [ ] #task Live {url}\n\t```sase\n\t{url}\n- [ ] #task Sibling {url}\n"
+        );
+        let found = find_gmail_urls(&unclosed);
+        assert_eq!(found.len(), 2, "unclosed sase: {found:?}");
+        assert_eq!(&unclosed[found[0].start..found[0].end], url);
+        assert_eq!(&unclosed[found[1].start..found[1].end], url);
+        let sibling = unclosed.rfind("- [ ] #task Sibling").unwrap();
+        assert!(found[1].start >= sibling, "{found:?}");
+        let fence = unclosed.find("```sase").unwrap();
+        assert!(found[0].start < fence);
+        assert!(
+            !found
+                .iter()
+                .any(|item| { item.start > fence && item.start < sibling }),
+            "payload url leaked: {found:?}"
+        );
+    }
+
+    #[test]
+    fn scanner_returns_immediately_when_no_http_scheme_is_present() {
+        assert!(
+            find_gmail_urls("# Notes\n\t```sase\n\t#plan\n\t```\n").is_empty()
         );
     }
 }

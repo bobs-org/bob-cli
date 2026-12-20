@@ -251,3 +251,62 @@ fn public_capture_dry_run_previews_a_grammar_52_recipe() {
         "dry-run must not write the recipe"
     );
 }
+
+const SASE_GMAIL_URL: &str =
+    "https://mail.google.com/mail/u/0/#inbox/FMfcgzGtvsZLkJmbwVjqQlxLrkRdfRqj";
+
+fn gmail_spans(value: &Value) -> Vec<&Value> {
+    value["spans"]
+        .as_array()
+        .expect("spans")
+        .iter()
+        .filter(|span| span["kind"] == "gmail_url")
+        .collect()
+}
+
+#[test]
+fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
+    let inline = format!("@work Fix %sase: check {SASE_GMAIL_URL}");
+    let value = parse(&inline);
+    let payloads = payload_spans(&value);
+    assert_eq!(payloads.len(), 1, "{value}");
+    assert_eq!(
+        &inline[payloads[0]["start"].as_u64().unwrap() as usize
+            ..payloads[0]["end"].as_u64().unwrap() as usize],
+        format!("check {SASE_GMAIL_URL}")
+    );
+    assert!(gmail_spans(&value).is_empty(), "{value}");
+    assert!(value.get("relation_grammar").is_none(), "{value}");
+
+    let fenced =
+        format!("@work Fix\n\t```sase\n\tcheck {SASE_GMAIL_URL}\n\t``` ");
+    let value = parse(&fenced);
+    let payloads = payload_spans(&value);
+    assert_eq!(payloads.len(), 1, "{value}");
+    assert_eq!(
+        &fenced[payloads[0]["start"].as_u64().unwrap() as usize
+            ..payloads[0]["end"].as_u64().unwrap() as usize],
+        format!("check {SASE_GMAIL_URL}")
+    );
+    assert!(gmail_spans(&value).is_empty(), "{value}");
+
+    let tilde = parse("@work Fix %sase: check ~/foo");
+    assert!(tilde.get("relation_grammar").is_none(), "{tilde}");
+    let fence = parse("@work Fix\n~~~sase\n#plan\n~~~");
+    assert!(fence.get("relation_grammar").is_none(), "{fence}");
+}
+
+#[test]
+fn template_sase_payloads_do_not_emit_gmail_spans() {
+    let raw =
+        format!("%t @work Fix {{0}} %sase: #agent {SASE_GMAIL_URL}\n\nitem");
+    let value = parse(&raw);
+    assert!(gmail_spans(&value).is_empty(), "{value}");
+    let payloads = payload_spans(&value);
+    assert_eq!(payloads.len(), 1, "{value}");
+    assert_eq!(
+        &raw[payloads[0]["start"].as_u64().unwrap() as usize
+            ..payloads[0]["end"].as_u64().unwrap() as usize],
+        format!("#agent {SASE_GMAIL_URL}")
+    );
+}

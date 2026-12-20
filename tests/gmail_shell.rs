@@ -2231,6 +2231,34 @@ fn link_keeps_a_user_written_label() {
 }
 
 #[test]
+fn link_dry_run_skips_gmail_urls_inside_sase_fences() {
+    let env = GmailEnv::new("bob-cli-gmail-link-sase");
+    let text =
+        format!("- [ ] #task Recipe\n\t```sase\n\tcheck {LINK_URL}\n\t```\n");
+    write_note(&env, "tasks.md", &text);
+    let fake = FakeGog::new(&env, "gog").scenario("thread_nonempty");
+    let output = run_gmail(
+        &env,
+        &fake,
+        &["link", "tasks.md", "--dry-run", "-f", "json"],
+    );
+    assert_success(&output, "link sase dry-run");
+    let doc = json_stdout(&output);
+    assert_eq!(doc["urls"], 0, "{doc}");
+    assert_eq!(doc["failures"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(doc["swaps"].as_array().unwrap().len(), 0, "{doc}");
+    assert_eq!(
+        fs::read_to_string(env.vault().join("tasks.md")).unwrap(),
+        text
+    );
+    assert!(
+        !fake.called_with(&["gmail", "thread", "get"]),
+        "SASE URLs must make no Gmail calls:\n{:?}",
+        fake.calls()
+    );
+}
+
+#[test]
 fn link_leaves_code_urls_untouched_and_saves_nothing() {
     let env = GmailEnv::new("bob-cli-gmail-link-code");
     let text = format!("```\n{LINK_URL}\n```\n\nInline `{LINK_URL}` stays.\n");

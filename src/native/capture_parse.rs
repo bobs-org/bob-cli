@@ -1317,14 +1317,15 @@ fn attach_caret_goto(
 }
 
 fn attach_gmail_spans(result: &mut CaptureParseResult) {
-    let matches = super::gmail::ids::find_gmail_urls(&result.input);
+    let masked =
+        capture_language::sase_block::mask_sase_blocks_in_raw(&result.input);
+    let matches = super::gmail::ids::find_gmail_urls(&masked);
     if matches.is_empty() {
         return;
     }
-    // Record regions stay opaque: a URL inside a record field value (or
-    // any other record span) is validated by its schema kind, never by
-    // Gmail rewriting.
-    let record_ranges: Vec<(usize, usize)> = result
+    // Record regions and SASE payloads stay opaque: a URL inside a
+    // record field or a SASE block is never rewritten as Gmail.
+    let opaque_ranges: Vec<(usize, usize)> = result
         .spans
         .iter()
         .filter(|span| {
@@ -1333,6 +1334,7 @@ fn attach_gmail_spans(result: &mut CaptureParseResult) {
                 capture_language::SpanKind::RecordRoute
                     | capture_language::SpanKind::RecordFieldKey
                     | capture_language::SpanKind::RecordFieldValue
+                    | capture_language::SpanKind::SaseBlockPayload
             )
         })
         .map(|span| (span.start, span.end))
@@ -1347,7 +1349,7 @@ fn attach_gmail_spans(result: &mut CaptureParseResult) {
                 .find(&found.url)
                 .unwrap_or(0);
         let end = start + found.url.len();
-        if record_ranges
+        if opaque_ranges
             .iter()
             .any(|range| range.0 < end && start < range.1)
         {
@@ -1735,7 +1737,7 @@ impl CaptureParseResult {
                 })
             },
         ));
-        let relation_grammar = relation_grammar_for(&input);
+        let relation_grammar = relation_grammar_for(&masked_sase);
         let relations = parse_relations(&parse.relations);
         let top_list = items.first().and_then(|item| item.list.clone());
         let top_header_range = top_list.as_ref().map(|list| SourceRange {
@@ -2131,6 +2133,10 @@ impl CaptureParseResult {
         // is data and must never be interpreted as editor syntax.
         let visible =
             capture_language::sase_block::mask_sase_blocks_in_raw(&masked);
+        // Preserve `%t` (template::masked blanks it) while still hiding
+        // SASE payloads from directive and tag stamping.
+        let sase_on_input =
+            capture_language::sase_block::mask_sase_blocks_in_raw(&input);
         let wikilinks = capture_links::wikilink_spans(&visible);
         let mut spans = template_spans(
             &parsed.spans,
@@ -2140,14 +2146,18 @@ impl CaptureParseResult {
         );
         spans.extend(wire_spans(row_record_spans));
         stamp_req_marker_depths(&mut spans, &parsed.items);
-        stamp_task_tag_spans(&mut spans, &input, options.task_tag_catalog());
+        stamp_task_tag_spans(
+            &mut spans,
+            &sase_on_input,
+            options.task_tag_catalog(),
+        );
         spans.sort_by_key(|span| (span.start, span.end, span.kind.label()));
         spans.dedup_by(|left, right| {
             left.start == right.start
                 && left.end == right.end
                 && left.kind == right.kind
         });
-        stamp_directive_spans(&mut spans, &input);
+        stamp_directive_spans(&mut spans, &sase_on_input);
         stamp_clip_span_anchors(&mut spans, &parsed.items);
         stamp_record_ref_spans(&mut spans, &mapped_record_entries);
         fill_span_gaps(
@@ -2155,11 +2165,11 @@ impl CaptureParseResult {
             capture_task_wikilinks::wikilink_task_spans(&visible),
         );
         let close_policy = load_close_policy();
-        stamp_cancel_spans(&mut spans, &masked, &close_policy);
-        stamp_complete_spans(&mut spans, &masked, &close_policy);
-        stamp_moves_dependents_spans(&mut spans, &masked, &close_policy);
-        stamp_merge_spans(&mut spans, &masked, &close_policy);
-        stamp_successor_spans(&mut spans, &masked, &close_policy);
+        stamp_cancel_spans(&mut spans, &visible, &close_policy);
+        stamp_complete_spans(&mut spans, &visible, &close_policy);
+        stamp_moves_dependents_spans(&mut spans, &visible, &close_policy);
+        stamp_merge_spans(&mut spans, &visible, &close_policy);
+        stamp_successor_spans(&mut spans, &visible, &close_policy);
         stamp_sase_payload_sources(&mut spans, &input);
 
         // A header in the template body is refused in execution
@@ -2314,7 +2324,7 @@ impl CaptureParseResult {
         let sub_bullet_moves = sub_bullet_moves(&sub_bullets);
         let sub_bullet_move_choices = sub_bullet_move_choices(&sub_bullets);
 
-        let relation_grammar = relation_grammar_for(&input);
+        let relation_grammar = relation_grammar_for(&visible);
         let relations = parse_relations(&parsed.relations);
         Self {
             ok: true,
@@ -6962,5 +6972,79 @@ record:
             0
         );
         assert!(reparsed.get("merge_in").is_some());
+    }
+
+    const SASE_GMAIL_URL: &str =
+        "https://mail.google.com/mail/u/0/#inbox/FMfcgzGtvsZLkJmbwVjqQlxLrkRdfRqj";
+
+    fn parse_with_gmail(input: &str) -> CaptureParseResult {
+        let mut result = parse(input);
+        attach_gmail_spans(&mut result);
+        result
+    }
+
+    fn kind_spans(
+        result: &CaptureParseResult,
+        kind: capture_language::SpanKind,
+    ) -> Vec<&CaptureParseSpan> {
+        result
+            .spans
+            .iter()
+            .filter(|span| span.kind == kind)
+            .collect()
+    }
+
+    #[test]
+    fn sase_payloads_stay_opaque_to_gmail_and_relation_grammar() {
+        let inline = format!("@work Fix %sase: check {SASE_GMAIL_URL}");
+        let result = parse_with_gmail(&inline);
+        let payloads =
+            kind_spans(&result, capture_language::SpanKind::SaseBlockPayload);
+        assert_eq!(payloads.len(), 1, "{result:?}");
+        assert_eq!(
+            &inline[payloads[0].start..payloads[0].end],
+            format!("check {SASE_GMAIL_URL}")
+        );
+        assert!(kind_spans(&result, capture_language::SpanKind::GmailUrl)
+            .is_empty());
+        assert!(json(&inline).get("relation_grammar").is_none());
+
+        let fenced =
+            format!("@work Fix\n\t```sase\n\tcheck {SASE_GMAIL_URL}\n\t``` ");
+        let result = parse_with_gmail(&fenced);
+        let payloads =
+            kind_spans(&result, capture_language::SpanKind::SaseBlockPayload);
+        assert_eq!(payloads.len(), 1, "{result:?}");
+        assert_eq!(
+            &fenced[payloads[0].start..payloads[0].end],
+            format!("check {SASE_GMAIL_URL}")
+        );
+        assert!(kind_spans(&result, capture_language::SpanKind::GmailUrl)
+            .is_empty());
+
+        let tilde = json("@work Fix %sase: check ~/foo");
+        assert!(tilde.get("relation_grammar").is_none(), "{tilde}");
+        let fence = json("@work Fix\n~~~sase\n#plan\n~~~");
+        assert!(fence.get("relation_grammar").is_none(), "{fence}");
+    }
+
+    #[test]
+    fn template_sase_payloads_stay_opaque_to_gmail_spans() {
+        let raw = format!(
+            "%t @work Fix {{0}} %sase: #agent {SASE_GMAIL_URL}\n\nitem"
+        );
+        let result = parse_with_gmail(&raw);
+        assert!(
+            kind_spans(&result, capture_language::SpanKind::GmailUrl)
+                .is_empty(),
+            "{result:?}"
+        );
+        let payloads =
+            kind_spans(&result, capture_language::SpanKind::SaseBlockPayload);
+        assert_eq!(payloads.len(), 1, "{result:?}");
+        assert_eq!(
+            &raw[payloads[0].start..payloads[0].end],
+            format!("#agent {SASE_GMAIL_URL}")
+        );
     }
 }

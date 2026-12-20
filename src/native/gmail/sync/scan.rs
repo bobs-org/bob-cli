@@ -488,21 +488,7 @@ pub(crate) fn scan_note_tasks(
 /// Fenced-code line indexes from `start`, including fences nested in list
 /// items at any indentation, so code examples under a task never watch.
 pub(crate) fn fenced_lines(lines: &[&str], start: usize) -> BTreeSet<usize> {
-    let mut fenced = BTreeSet::new();
-    let mut open = None;
-    for (index, line) in lines.iter().enumerate().skip(start) {
-        let line = line.trim_start();
-        if let Some(marker) = open {
-            fenced.insert(index);
-            if markdown::closes_fence(line, marker) {
-                open = None;
-            }
-        } else if let Some(marker) = markdown::fence_marker(line) {
-            fenced.insert(index);
-            open = Some(marker);
-        }
-    }
-    fenced
+    markdown::fenced_lines(lines, start.min(lines.len())..lines.len())
 }
 
 pub(crate) struct TaskRow {
@@ -809,6 +795,54 @@ mod tests {
         );
         let scan = vault.scan();
         assert!(scan.tasks().is_empty(), "{:#?}", scan.tasks());
+    }
+
+    #[test]
+    fn indented_closer_inside_tab_sase_does_not_expose_decoy_watchers() {
+        let vault = standard_vault();
+        let text = "\
+- [ ] #task Recipe\n\
+\t```sase\n\
+\tpayload\n\
+\t ```\n\
+\t- [?] #task #awaiting_reply [[mail/2026/lease]]\n\
+\t```\n\
+- [ ] #task Real sibling\n\
+\t- [[mail/2026/quote]]\n";
+        vault.write("job.md", text);
+        let lines: Vec<&str> = text
+            .split_inclusive('\n')
+            .map(|line| markdown::split_line_ending(line).0)
+            .collect();
+        let fenced = fenced_lines(&lines, 0);
+        assert!(fenced.contains(&4), "decoy stayed fenced: {fenced:?}");
+        assert!(!fenced.contains(&6), "sibling stayed live: {fenced:?}");
+        let scan = vault.scan();
+        assert_eq!(scan.tasks().len(), 1, "{:#?}", scan.tasks());
+        assert_eq!(scan.tasks()[0].line, 7);
+        assert_eq!(scan.tasks()[0].targets[0].key, key("bb02"));
+    }
+
+    #[test]
+    fn unclosed_tab_sase_recovers_a_watching_sibling() {
+        let vault = standard_vault();
+        let text = "\
+- [ ] #task Recipe\n\
+\t```sase\n\
+\t- [?] #task #awaiting_reply [[mail/2026/lease]]\n\
+- [ ] #task Real sibling [[mail/2026/quote]]\n";
+        vault.write("job.md", text);
+        let lines: Vec<&str> = text
+            .split_inclusive('\n')
+            .map(|line| markdown::split_line_ending(line).0)
+            .collect();
+        let fenced = fenced_lines(&lines, 0);
+        assert!(fenced.contains(&2), "decoy stayed fenced: {fenced:?}");
+        assert!(!fenced.contains(&3), "sibling stayed live: {fenced:?}");
+        let scan = vault.scan();
+        assert_eq!(scan.tasks().len(), 1, "{:#?}", scan.tasks());
+        assert_eq!(scan.tasks()[0].line, 4);
+        assert_eq!(scan.tasks()[0].targets[0].key, key("bb02"));
     }
 
     #[test]
