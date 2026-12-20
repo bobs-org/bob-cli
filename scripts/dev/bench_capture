@@ -607,13 +607,19 @@ def discover_drafts(
     selected: Sequence[CaptureLane],
     *,
     expected_status: Optional[str] = None,
+    link_draft: Optional[str] = None,
 ) -> DiscoveredDrafts:
-    needed = {field for lane in selected for field in lane_needs(lane)}
+    needed = {
+        field
+        for lane in selected
+        if not (lane.draft_attr == "link" and link_draft)
+        for field in lane_needs(lane)
+    }
     route = ""
     block_id = ""
     type_name = ""
     pomodoro_name = ""
-    link = ""
+    link = link_draft or ""
     goto = ""
     field_key = ""
     record_comma = ""
@@ -813,6 +819,7 @@ def build_parser() -> argparse.ArgumentParser:
             "Optional URL lanes: dry-run-article (base-compatible) and "
             "dry-run-video (requires YouTube support). "
             "Vault-specific ids are taken from capture-complete before timing. "
+            "--link-draft supplies a controlled draft for the dry-run-link lane. "
             "complete-slash uses `/` or `\\` depending on which still opens "
             "task_goto. complete-star uses 'buy milk *' because a bare `*` is "
             "not completable. complete-record-ref times `+` on a record note "
@@ -861,6 +868,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         metavar="LANE[,LANE...]",
         help="run selected lane names; repeat or give a comma-separated list",
+    )
+    parser.add_argument(
+        "--link-draft",
+        metavar="DRAFT",
+        help=(
+            "use this controlled draft for dry-run-link instead of discovering a "
+            "vault-specific task id"
+        ),
     )
     parser.add_argument(
         "-r",
@@ -1033,6 +1048,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     run_env,
                     selected,
                     expected_status=initial_status,
+                    link_draft=args.link_draft,
                 )
                 if drafts is None:
                     drafts = binary_drafts
