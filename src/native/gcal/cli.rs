@@ -121,7 +121,9 @@ fn note_after_help() -> &'static str {
      number to open a card. On a card, Return or `e` edits, `n` adds a line, \
      `c` clears with confirmation, and `S` switches scope on repeats. Use \
      `j`/`k` or Down/Up to move, `?` for keys, and `q` or Esc to go back. \
-     Saving returns to the list. At the list, `q` or EOF quits. `-e` with a \
+     Orphans appear last with clear-only cards. Saving returns to the list. \
+     Enter `u` there to undo the last note save or clear in this walk. \
+     Note history keeps the event reviewed. At the list, `q` or EOF quits. `-e` with a \
      selector edits the selected scope in `$VISUAL`, then `$EDITOR`, then \
      `vi` on a TTY; a git-style scissors block shows read-only context, \
      including inherited settings and valid routes. If this scope changes \

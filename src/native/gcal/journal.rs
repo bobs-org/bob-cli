@@ -187,6 +187,19 @@ pub(crate) struct NoteBook {
 }
 
 impl NoteBook {
+    pub(crate) fn by_key(
+        &self,
+        account: &str,
+        calendar_id: &str,
+        scope: NoteScope,
+        key: &str,
+    ) -> Option<&FoldedNote> {
+        match scope {
+            NoteScope::Event => self.event(account, calendar_id, key),
+            NoteScope::Series => self.series(account, calendar_id, key),
+        }
+    }
+
     pub(crate) fn event(
         &self,
         account: &str,

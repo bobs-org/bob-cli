@@ -162,8 +162,8 @@ a note does not append a separate ack record. See
 - **Fold.** Last writer wins, ordered by `(ts, host, path, line)` exactly like
   series roots. `text: ""` is a clear. The fold remembers that a key was
   cleared, as opposed to never noted. Records are append-only.
-- **Write source.** New records, including clears, carry `via`. Writes from
-  a `bob gcal note -e` event card use `browse`. Other human `bob gcal note`
+- **Write source.** New records, including clears, carry `via`. Card writes
+  and undos in the `bob gcal note -e` walk use `browse`. Other human `bob gcal note`
   writes use `note`. Notes written during `bob gcal ack` use `ack`.
   Any `-f json` write uses `json`. Readers
   ignore this field, so earlier records work unchanged. The source stays
@@ -255,8 +255,9 @@ Modes:
 - `-e` with no QUERY, `-i`, or URL on a TTY: open a day-grouped numbered
   picker of today's events (ended ones dimmed) and the next 6 days, then a
   `Later notes` group of later noted events in the 90-day window. `-D DAY`
-  lists that day; `-a` lists every eligible event in the window; `-C`
-  narrows by calendar. Type words to filter titles and renumber the list.
+  limits events to that day and `-a` lists every eligible event in the window.
+  Orphan notes appear last. `-C` narrows both events and orphans by calendar.
+  Type words to filter titles and renumber the list.
   Enter a number to [open that occurrence's card](#browse-event-cards).
   Empty Return repeats the prompt. At the list, `q` or EOF quits (exit 0).
   Off a TTY, supply a selector and TEXT to write a note. The picker needs a
@@ -341,6 +342,26 @@ from the refreshed list. Bob keeps your title filter and reapplies local
 notes and acknowledgements to the same calendar results. A series change
 can add or remove rows under **Later notes**. The list refresh makes no
 new Google request. The usual writer-host sync still applies.
+
+**Undo from the list.** When the prompt offers `u undo`, type `u` and
+press Return. Bob restores the previous text for the exact event or series
+you changed, even if the row disappeared or you changed the filter. Undo
+uses the same guarded write and appends a journal record. If another writer
+has changed that scope, Bob leaves the newer note alone. Only the last
+note save or clear in this walk can be undone. Quitting forgets the undo.
+
+Undoing a first note clears its text. The event
+[stays reviewed](gcal-acks.md) because the journal still records the earlier
+note. An explicit `a` acknowledgement is a separate action and stays in place.
+
+**Orphan notes.** The final **Orphans** group holds notes for missing,
+cancelled, declined, or otherwise ineligible events. Bob checks for them
+once when the walk opens, using the [same lookup limit as the list](#event-selection).
+The walk can open with only orphans. Use the same title filter, row numbers,
+and navigation keys. The card shows the saved text, scope, calendar, key,
+and reason. There is no time rail or editor. Press `c` and confirm to clear
+the note by its stored key. Enter `u` at the list to restore it, even after
+clearing the last row. Neither action has an event to sync.
 
 ### Event selection
 

@@ -1117,6 +1117,9 @@ fn answer_chip(answer: MyAnswer) -> &'static str {
 }
 
 struct Orphan {
+    // Use the journal key even when an ineligible Google result carries
+    // different event/series ids for display in schema 1.
+    key: String,
     calendar_id: String,
     event_id: Option<String>,
     series: Option<String>,
@@ -1140,23 +1143,14 @@ fn run_list<S: HomeSource>(
         config, vault, resolver, gog, account, calendars, &from, &to,
         day_filter,
     )?;
-    // Orphans: notes whose event is outside the window.
-    let (extra, orphans, orphan_warnings) = lookup_orphans(
-        config,
-        vault,
-        resolver,
-        gog,
-        account,
-        calendars,
-        &candidates,
-        day_filter,
-    )?;
+    let (book, _) = load_notes_for_read(vault);
+    let (orphans, orphan_warnings) =
+        lookup_orphans(&book, gog, account, &candidates, OrphanLookup::List);
     for warning in orphan_warnings {
         if !warnings.contains(&warning) {
             warnings.push(warning);
         }
     }
-    candidates.extend(extra);
     candidates.sort_by(|left, right| {
         left.sort_at
             .cmp(&right.sort_at)
@@ -1208,22 +1202,21 @@ fn run_list<S: HomeSource>(
     }
 }
 
-fn lookup_orphans<S: HomeSource>(
-    _config: &GcalConfig,
-    vault: &std::path::Path,
-    _resolver: &mut HomeResolver<S>,
+enum OrphanLookup<'a> {
+    List,
+    Browse { calendar: Option<&'a str> },
+}
+
+fn lookup_orphans(
+    book: &journal::NoteBook,
     gog: &Gog,
     account: &str,
-    _calendars: &[super::gog::GogCalendar],
     candidates: &[NoteCandidate],
-    _day_filter: Option<NaiveDate>,
-) -> Result<(Vec<NoteCandidate>, Vec<Orphan>, Vec<String>), GcalError> {
-    // Read-only: the folded book is already latest-record-wins, so a
-    // note re-created after a clear is live and cleared keys stay out.
-    // `fetch_candidates` already warned on an unreadable journal, so a
-    // second load failure here stays silent and yields no orphans.
-    let Ok((book, _)) = journal::load_notes(vault) else {
-        return Ok((Vec::new(), Vec::new(), Vec::new()));
+    lookup: OrphanLookup<'_>,
+) -> (Vec<Orphan>, Vec<String>) {
+    let calendar = match lookup {
+        OrphanLookup::List => None,
+        OrphanLookup::Browse { calendar } => calendar,
     };
     let present_events: BTreeSet<(String, String)> = candidates
         .iter()
@@ -1247,7 +1240,11 @@ fn lookup_orphans<S: HomeSource>(
     // newest first so the 25-lookup cap keeps the freshest orphans.
     let mut live: Vec<&FoldedNote> = book
         .iter()
-        .filter(|record| record.account == account && !record.cleared)
+        .filter(|record| {
+            record.account == account
+                && !record.cleared
+                && calendar.is_none_or(|pin| pin == record.calendar_id)
+        })
         .collect();
     live.sort_by(|left, right| {
         right
@@ -1256,30 +1253,16 @@ fn lookup_orphans<S: HomeSource>(
             .then_with(|| left.calendar_id.cmp(&right.calendar_id))
             .then_with(|| left.key.cmp(&right.key))
     });
-    let mut keys: Vec<(String, String, NoteScope, String, String)> = Vec::new();
-    for record in live {
-        let title = record
-            .seen
-            .as_ref()
-            .and_then(|seen| seen.title.clone())
-            .filter(|title| !title.trim().is_empty())
-            .unwrap_or_else(|| "(untitled event)".to_string());
-        keys.push((
-            record.calendar_id.clone(),
-            record.key.clone(),
-            record.scope,
-            record.text.clone(),
-            title,
-        ));
-    }
-    let extra: Vec<NoteCandidate> = Vec::new();
     let mut orphans: Vec<Orphan> = Vec::new();
     let mut warnings: Vec<String> = Vec::new();
     let mut lookups = 0usize;
     let mut skipped = 0usize;
     let mut unchecked: Vec<String> = Vec::new();
     let today_midnight = today();
-    for (calendar_id, key_part, scope, _text, seen_title) in keys {
+    for record in live {
+        let calendar_id = &record.calendar_id;
+        let key_part = &record.key;
+        let scope = record.scope;
         let already_present = match scope {
             NoteScope::Event => present_events
                 .contains(&(calendar_id.clone(), key_part.clone())),
@@ -1294,24 +1277,31 @@ fn lookup_orphans<S: HomeSource>(
             continue;
         }
         lookups += 1;
-        let lookup_id = key_part.clone();
-        let raw = match gog.event(&calendar_id, &lookup_id, account) {
+        let seen_title = record
+            .seen
+            .as_ref()
+            .and_then(|seen| seen.title.as_deref())
+            .filter(|title| !title.trim().is_empty())
+            .unwrap_or("(untitled event)");
+        let orphan = |title: &str, reason: &str| Orphan {
+            calendar_id: calendar_id.clone(),
+            key: key_part.clone(),
+            event_id: (scope == NoteScope::Event).then(|| key_part.clone()),
+            series: (scope == NoteScope::Series).then(|| key_part.clone()),
+            scope,
+            title: title.to_string(),
+            reason: reason.to_string(),
+        };
+        let raw = match gog.event(calendar_id, key_part, account) {
             Ok(value) => value,
-            Err(error) if is_not_found_error(&error) => {
-                orphans.push(Orphan {
-                    calendar_id: calendar_id.clone(),
-                    event_id: match scope {
-                        NoteScope::Event => Some(key_part.clone()),
-                        NoteScope::Series => None,
-                    },
-                    series: match scope {
-                        NoteScope::Series => Some(key_part.clone()),
-                        NoteScope::Event => None,
-                    },
-                    scope,
-                    title: seen_title,
-                    reason: "not_found".to_string(),
-                });
+            // Preserve the static schema-1 listing. A malformed reply
+            // cannot establish absence for a clear-only browse card.
+            Err(error)
+                if is_not_found_error(&error)
+                    && (matches!(lookup, OrphanLookup::List)
+                        || error.kind() != "bad_json") =>
+            {
+                orphans.push(orphan(seen_title, "not_found"));
                 continue;
             }
             Err(error) => {
@@ -1321,7 +1311,7 @@ fn lookup_orphans<S: HomeSource>(
                 continue;
             }
         };
-        let event = match GcalEvent::from_google(&calendar_id, raw) {
+        let event = match GcalEvent::from_google(calendar_id, raw) {
             Ok(event) => event,
             Err(error) => {
                 unchecked.push(format!("{seen_title}: {}", error.message()));
@@ -1339,20 +1329,7 @@ fn lookup_orphans<S: HomeSource>(
             } else {
                 "declined"
             };
-            orphans.push(Orphan {
-                calendar_id: calendar_id.clone(),
-                event_id: match scope {
-                    NoteScope::Event => Some(key_part.clone()),
-                    NoteScope::Series => None,
-                },
-                series: match scope {
-                    NoteScope::Series => Some(key_part.clone()),
-                    NoteScope::Event => None,
-                },
-                scope,
-                title: event.title.clone(),
-                reason: reason.to_string(),
-            });
+            orphans.push(orphan(&event.title, reason));
             continue;
         }
         // A series is judged by its master's status, never the master's
@@ -1373,20 +1350,11 @@ fn lookup_orphans<S: HomeSource>(
                 continue;
             }
         }
-        // A valid future event outside the 90-day window joins the list.
-        // Reuse the candidate builder by re-layering notes is complex;
-        // for the select phase, surface it as an orphan with a still-on-calendar
-        // reason only when it is ineligible; otherwise skip (it will be
-        // listed once the window reaches it). To keep the list honest,
-        // treat ineligible survivors as orphans.
         if !is_eligible(&event) {
             orphans.push(Orphan {
-                calendar_id: calendar_id.clone(),
                 event_id: Some(event.key.event_id.clone()),
                 series: event.series_id.clone(),
-                scope,
-                title: event.title.clone(),
-                reason: "out_of_scope".to_string(),
+                ..orphan(&event.title, "out_of_scope")
             });
             continue;
         }
@@ -1410,7 +1378,7 @@ fn lookup_orphans<S: HomeSource>(
             unchecked.len()
         ));
     }
-    Ok((extra, orphans, warnings))
+    (orphans, warnings)
 }
 
 fn run_show<S: HomeSource>(
@@ -1635,17 +1603,7 @@ fn clear_live_series_no_occurrence(
         .and_then(|seen| seen.title.clone())
         .filter(|title| !title.trim().is_empty())
         .unwrap_or_else(|| master.event.title.clone());
-    let record = journal::NewNote {
-        account: account.to_string(),
-        calendar_id: calendar_id.to_string(),
-        event_id: None,
-        series: Some(id.to_string()),
-        scope: NoteScope::Series,
-        via: write::note_via(args),
-        text: String::new(),
-        seen: existing.seen.clone(),
-    };
-    write::append_guarded(vault, &record, Some(existing), "")?;
+    write_by_key(vault, existing, write::note_via(args), "")?;
     print_cleared_live_series(args, calendar_id, id, &title, &all_warnings)
 }
 
@@ -1726,31 +1684,28 @@ fn clear_by_key(
             .collect(),
     };
     let (book, warnings) = load_notes_for_write(vault)?;
-    let mut hits: Vec<(String, NoteScope)> = Vec::new();
+    let mut hits = Vec::new();
     let mut any_record = false;
     for calendar_id in &calendars {
         for scope in [NoteScope::Event, NoteScope::Series] {
             if requested.is_some_and(|want| want != scope) {
                 continue;
             }
-            let record = match scope {
-                NoteScope::Event => book.event(account, calendar_id, id),
-                NoteScope::Series => book.series(account, calendar_id, id),
-            };
+            let record = book.by_key(account, calendar_id, scope, id);
             let Some(record) = record else {
                 continue;
             };
             any_record = true;
             if !record.cleared {
-                hits.push((calendar_id.clone(), scope));
+                hits.push(record);
             }
         }
     }
     if hits.len() > 1 {
-        let same_scope = hits.iter().all(|(_, scope)| *scope == hits[0].1);
+        let same_scope = hits.iter().all(|note| note.scope == hits[0].scope);
         if same_scope {
             let ids: Vec<String> =
-                hits.iter().map(|(cal, _)| cal.clone()).collect();
+                hits.iter().map(|note| note.calendar_id.clone()).collect();
             return Err(GcalError::setup(
                 "ambiguous_calendar",
                 format!(
@@ -1767,7 +1722,7 @@ fn clear_by_key(
         )
         .with_hint("rerun with `-s event` or `-s series`"));
     }
-    let Some((calendar_id, scope)) = hits.into_iter().next() else {
+    let Some(existing) = hits.into_iter().next() else {
         if any_record {
             // A tombstone (or a note under another scope) already covers
             // the key: there is nothing left to clear.
@@ -1788,27 +1743,43 @@ fn clear_by_key(
         )
         .with_hint("run `bob gcal list -D <day>` to find the event id"));
     };
-    let existing = match scope {
-        NoteScope::Event => book.event(account, &calendar_id, id),
-        NoteScope::Series => book.series(account, &calendar_id, id),
-    };
     let title = existing
-        .and_then(|record| record.seen.as_ref())
-        .and_then(|seen| seen.title.clone())
+        .seen
+        .as_ref()
+        .and_then(|seen| seen.title.as_deref())
         .filter(|title| !title.trim().is_empty())
-        .unwrap_or_else(|| "(untitled event)".to_string());
+        .unwrap_or("(untitled event)");
+    write_by_key(vault, existing, write::note_via(args), "")?;
+    print_cleared_by_key(
+        args,
+        &existing.calendar_id,
+        existing.scope,
+        id,
+        title,
+        &warnings,
+    )
+}
+
+/// A clear or its inverse has no live occurrence to preview or sync.
+/// Keep the exact account, calendar, scope, key and display metadata.
+fn write_by_key(
+    vault: &std::path::Path,
+    existing: &FoldedNote,
+    via: journal::NoteVia,
+    text: &str,
+) -> Result<Option<FoldedNote>, GcalError> {
+    let scope = existing.scope;
     let record = journal::NewNote {
-        account: account.to_string(),
-        calendar_id: calendar_id.clone(),
-        event_id: (scope == NoteScope::Event).then(|| id.to_string()),
-        series: (scope == NoteScope::Series).then(|| id.to_string()),
+        account: existing.account.clone(),
+        calendar_id: existing.calendar_id.clone(),
+        event_id: (scope == NoteScope::Event).then(|| existing.key.clone()),
+        series: (scope == NoteScope::Series).then(|| existing.key.clone()),
         scope,
-        via: write::note_via(args),
-        text: String::new(),
-        seen: existing.and_then(|record| record.seen.clone()),
+        via,
+        text: text.to_string(),
+        seen: existing.seen.clone(),
     };
-    write::append_guarded(vault, &record, existing, "")?;
-    print_cleared_by_key(args, &calendar_id, scope, id, &title, &warnings)
+    write::append_guarded(vault, &record, Some(existing), text)
 }
 
 /// Report a by-key clear: the event itself is gone, so there is no

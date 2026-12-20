@@ -950,7 +950,7 @@ impl<'a> Interaction<'a> {
         related: &[chrono::NaiveDate],
         seed: &mut NoteSeed,
         text: &str,
-    ) -> Result<Option<String>, GcalError> {
+    ) -> Result<Option<note::write::SessionNoteSave>, GcalError> {
         let mut text = text.to_string();
         let mut conflict = false;
         loop {
@@ -1045,7 +1045,7 @@ impl<'a> Interaction<'a> {
                 eprintln!("unchanged · nothing was saved");
                 return Ok(None);
             }
-            return Ok(Some(saved.effect_line));
+            return Ok(Some(saved));
         }
     }
 
@@ -1358,11 +1358,11 @@ impl Session<'_> {
         text: &str,
     ) -> Result<(), GcalError> {
         let related = self.related_days(index);
-        if let Some(effect) = self.ui.save_draft(&related, seed, text)? {
+        if let Some(saved) = self.ui.save_draft(&related, seed, text)? {
             self.cards[index].state = CardState::Done;
             self.totals.noted += 1;
             self.refold()?;
-            eprintln!("{effect}");
+            eprintln!("{}", saved.effect_line);
         }
         Ok(())
     }

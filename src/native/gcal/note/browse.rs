@@ -4,19 +4,178 @@
 use super::{picker::Evidence, write::NoteSeed, *};
 use crate::native::{
     gcal::{
-        journal::AckScope,
+        journal::{AckScope, NoteVia},
         session::{
-            render_card, session_fragile, session_wrap, session_writer_hint,
-            Confirm, Interaction, KeyRead, LineRead,
+            render_card, session_fragile, session_progress, session_wrap,
+            session_writer_hint, Confirm, Interaction, KeyRead, LineRead,
         },
     },
     style::{self, Styler},
 };
 
+pub(super) enum Row<'a> {
+    Event(&'a NoteCandidate),
+    Orphan(&'a Orphan),
+}
+
 pub(super) enum Outcome {
+    Changed(Option<Box<Undo>>),
     Back,
     Refresh,
     Quit,
+}
+
+/// Keep the original occurrence even when its last note disappears from
+/// Later notes. Orphans have no occurrence and can only be restored by key.
+pub(super) struct Undo {
+    written: FoldedNote,
+    previous: String,
+    target: Target,
+}
+
+enum Target {
+    Event(Box<NoteCandidate>),
+    Orphan(String),
+}
+
+impl Undo {
+    fn arm(
+        written: Option<FoldedNote>,
+        previous: &str,
+        target: Target,
+    ) -> Outcome {
+        let Some(written) = written else {
+            ui::warn("the saved record is not current · undo unavailable");
+            return Outcome::Changed(None);
+        };
+        Outcome::Changed(Some(Box::new(Self {
+            written,
+            previous: previous.to_string(),
+            target,
+        })))
+    }
+
+    pub(super) fn apply(
+        &self,
+        ui: &mut Interaction<'_>,
+        fetched: &[NoteCandidate],
+    ) -> Result<(), GcalError> {
+        let written = &self.written;
+        let book = ui.note_book()?;
+        // A fresh seed alone would authorize undoing somebody else's edit.
+        // Check identity here, then append_guarded checks it again under lock.
+        if book.by_key(
+            &ui.account,
+            &written.calendar_id,
+            written.scope,
+            &written.key,
+        ) != Some(written)
+        {
+            eprintln!(
+                "this note changed since you saved it · nothing was undone"
+            );
+            return Ok(());
+        }
+        match &self.target {
+            Target::Event(candidate) => {
+                let mut seed = ui.note_seed(candidate, &book, written.scope)?;
+                let related = series_days(
+                    fetched,
+                    &written.calendar_id,
+                    candidate.event.series_id.as_deref(),
+                );
+                if let Some(saved) =
+                    ui.save_draft(&related, &mut seed, &self.previous)?
+                {
+                    println!("{}", saved.effect_line);
+                    if self.previous.is_empty() {
+                        println!("this event stays reviewed (note history)");
+                    }
+                }
+            }
+            Target::Orphan(title) => {
+                write_by_key(
+                    &ui.vault,
+                    written,
+                    NoteVia::Browse,
+                    &self.previous,
+                )?;
+                println!(
+                    "✓ Restored {title} · {} · no event to sync",
+                    written.scope.label()
+                );
+            }
+        }
+        ui::flush_stdout();
+        Ok(())
+    }
+}
+
+impl Orphan {
+    pub(super) fn live_note<'a>(
+        &self,
+        book: &'a journal::NoteBook,
+        account: &str,
+    ) -> Option<&'a FoldedNote> {
+        book.by_key(account, &self.calendar_id, self.scope, &self.key)
+            .filter(|note| !note.cleared)
+    }
+
+    pub(super) fn reason_label(&self) -> &str {
+        match self.reason.as_str() {
+            "not_found" => "event not found",
+            "out_of_scope" => "no longer eligible",
+            reason => reason,
+        }
+    }
+
+    fn render(
+        &self,
+        note: &FoldedNote,
+        styler: &Styler,
+        number: usize,
+        total: usize,
+    ) {
+        eprintln!("{}", session_progress(number, total));
+        for line in session_wrap(&self.title, "  ", "  ") {
+            eprintln!("{}", styler.bold(&line));
+        }
+        for line in session_wrap(
+            &format!(
+                "Orphan · {} · {} · {}",
+                self.reason_label(),
+                self.calendar_id,
+                self.key
+            ),
+            "  ",
+            "  ",
+        ) {
+            eprintln!("{}", styler.dim(&line));
+        }
+        eprintln!("{}", styler.bold(&format!("✎ {}", self.scope.label())));
+        for line in note
+            .text
+            .lines()
+            .flat_map(|line| session_wrap(line, "  ", "  "))
+        {
+            eprintln!("{line}");
+        }
+    }
+
+    fn clear(
+        &self,
+        ui: &mut Interaction<'_>,
+        note: &FoldedNote,
+    ) -> Result<Outcome, GcalError> {
+        let written = write_by_key(&ui.vault, note, NoteVia::Browse, "")?;
+        let title = self.title.replace(char::is_control, " ");
+        println!(
+            "✓ Cleared {title} · {} · no event to sync",
+            self.scope.label()
+        );
+        ui::flush_stdout();
+        Ok(Undo::arm(written, &note.text, Target::Orphan(title)))
+    }
 }
 
 /// Resolve each occurrence independently, including when arriving by arrow.
@@ -65,44 +224,107 @@ fn initial_scope(
     }
 }
 
+enum Card<'a> {
+    Event(Box<NoteSeed>),
+    Orphan(&'a Orphan, &'a FoldedNote),
+}
+
+impl Card<'_> {
+    fn render(
+        &self,
+        evidence: &Evidence,
+        styler: &Styler,
+        vault: &std::path::Path,
+        number: usize,
+        total: usize,
+    ) -> Result<Actions, GcalError> {
+        let actions = match self {
+            Card::Event(seed) => {
+                let card = &seed.candidate;
+                render_card(styler, card, number, total, vault)?;
+                render_note(styler, seed);
+                Actions {
+                    edit: true,
+                    ack: evidence.unreviewed(card),
+                    adopt: seed.text().is_empty() && session_fragile(card),
+                    clear: !seed.text().is_empty(),
+                    scope: card.recurring(),
+                    open: card.event.html_link.is_some(),
+                    move_rows: total > 1,
+                }
+            }
+            Card::Orphan(orphan, note) => {
+                orphan.render(note, styler, number, total);
+                Actions {
+                    clear: true,
+                    move_rows: total > 1,
+                    ..Actions::default()
+                }
+            }
+        };
+        Ok(actions)
+    }
+}
+
 pub(super) fn open(
     ui: &mut Interaction<'_>,
     args: &NoteArgs,
     fetched: &[NoteCandidate],
-    rows: &[&NoteCandidate],
+    rows: &[Row<'_>],
     mut index: usize,
     styler: &Styler,
 ) -> Result<Outcome, GcalError> {
     'rows: loop {
-        let candidate = rows[index];
         let evidence = Evidence::load(ui)?;
-        let Some(mut scope) =
-            initial_scope(ui, args, candidate, &evidence, styler)?
-        else {
-            return Ok(Outcome::Back);
+        let mut current = match rows[index] {
+            Row::Event(candidate) => {
+                let Some(scope) =
+                    initial_scope(ui, args, candidate, &evidence, styler)?
+                else {
+                    return Ok(Outcome::Back);
+                };
+                Card::Event(Box::new(ui.note_seed(
+                    candidate,
+                    &evidence.notes,
+                    scope,
+                )?))
+            }
+            Row::Orphan(orphan) => {
+                let Some(note) = orphan.live_note(&evidence.notes, &ui.account)
+                else {
+                    eprintln!("this private note was already cleared");
+                    return Ok(Outcome::Refresh);
+                };
+                Card::Orphan(orphan, note)
+            }
         };
-        let mut seed = ui.note_seed(candidate, &evidence.notes, scope)?;
         loop {
-            let card = &seed.candidate;
-            let actions = Actions {
-                ack: evidence.unreviewed(card),
-                adopt: seed.text().is_empty() && session_fragile(card),
-                clear: !seed.text().is_empty(),
-                scope: card.recurring(),
-                open: card.event.html_link.is_some(),
-                move_rows: rows.len() > 1,
-            };
-            render_card(styler, card, index + 1, rows.len(), &ui.vault)?;
-            render_note(styler, &seed);
+            let actions = current.render(
+                &evidence,
+                styler,
+                &ui.vault,
+                index + 1,
+                rows.len(),
+            )?;
             actions.render(false);
             let key = loop {
-                match ui.input.read_session_key() {
-                    KeyRead::Byte(b'?') => actions.render(true),
-                    KeyRead::Byte(b'o') if actions.open => ui.open(card),
-                    key => break key,
+                match (ui.input.read_session_key(), &current) {
+                    (KeyRead::Byte(b'?'), _) => actions.render(true),
+                    (KeyRead::Byte(b'o'), Card::Event(seed))
+                        if actions.open =>
+                    {
+                        ui.open(&seed.candidate)
+                    }
+                    (
+                        KeyRead::Byte(b'e' | b'n' | b'\r' | b'\n'),
+                        Card::Orphan(..),
+                    ) => eprintln!(
+                        "orphan notes are clear-only · press c to clear"
+                    ),
+                    (key, _) => break key,
                 }
             };
-            let text = match key {
+            match key {
                 KeyRead::Interrupted | KeyRead::Byte(0x03) => {
                     return Err(GcalError::interrupt())
                 }
@@ -118,96 +340,128 @@ pub(super) fn open(
                     index -= 1;
                     continue 'rows;
                 }
-                KeyRead::Byte(b'S') if actions.scope => {
-                    scope = scope.other();
-                    seed = ui.note_seed(candidate, &evidence.notes, scope)?;
-                    continue;
-                }
-                KeyRead::Byte(b'a') if actions.ack => {
-                    // Another local session may have answered this card.
-                    if Evidence::load(ui)?.unreviewed(card) {
-                        let ack_scope = match scope {
-                            NoteScope::Event => AckScope::Event,
-                            NoteScope::Series => AckScope::Series,
-                        };
-                        ui.append_ack(card, ack_scope)?;
-                        println!(
-                            "✓ Acked {} · {} · {}",
-                            card.display_title().replace(char::is_control, " "),
-                            scope.label(),
-                            session_writer_hint(ui.config)
-                        );
-                        ui::flush_stdout();
-                    } else {
-                        eprintln!("this event was already answered during the session");
+                _ => {}
+            }
+            match &mut current {
+                Card::Event(seed) => {
+                    if let Some(outcome) = event_action(
+                        ui, &evidence, fetched, seed, &actions, key,
+                    )? {
+                        return Ok(outcome);
                     }
-                    return Ok(Outcome::Refresh);
                 }
-                KeyRead::Byte(b'e' | b'\r' | b'\n') => {
-                    ui.run_editor(&seed, seed.text().to_string(), false)?
-                }
-                KeyRead::Byte(b'n') => {
-                    let line = match ui.cooked_line("Note › ") {
-                        LineRead::Text(line) => line,
-                        LineRead::Eof => return Ok(Outcome::Quit),
-                        LineRead::Interrupted => {
-                            return Err(GcalError::interrupt())
+                Card::Orphan(orphan, note) => {
+                    if matches!(key, KeyRead::Byte(b'c')) {
+                        if ui.confirm_clear(note.scope)? {
+                            return orphan.clear(ui, note);
                         }
-                    };
-                    let line = line.trim();
-                    if line.is_empty() {
-                        continue;
-                    }
-                    Some(if seed.text().is_empty() {
-                        line.to_string()
                     } else {
-                        format!("{}\n{line}", seed.text())
-                    })
-                }
-                KeyRead::Byte(b'c') if actions.clear => {
-                    ui.confirm_clear(scope)?.then(String::new)
-                }
-                KeyRead::Byte(b'A') if actions.adopt => {
-                    Some(adopted_google_text(&card.google_event))
-                }
-                _ => {
-                    eprintln!("press ? for the card keys");
-                    continue;
-                }
-            };
-            let Some(draft) = text else { continue };
-            let related = series_days(
-                fetched,
-                &card.event.key.calendar_id,
-                card.event.series_id.as_deref(),
-            );
-            let effect = match ui.save_draft(&related, &mut seed, &draft) {
-                Err(error) if error.kind() == "invalid_note" => {
-                    // Includes two different routes, after resolving aliases.
-                    ui::warn(error.message());
-                    match ui.confirm("Open the editor with this draft? [Y/n] ")
-                    {
-                        Confirm::Yes => {
-                            let Some(edited) =
-                                ui.run_editor(&seed, draft, false)?
-                            else {
-                                continue;
-                            };
-                            ui.save_draft(&related, &mut seed, &edited)?
-                        }
-                        Confirm::No => continue,
-                        Confirm::Quit(_) => return Err(GcalError::interrupt()),
+                        eprintln!("press ? for the card keys");
                     }
                 }
-                result => result?,
-            };
-            if let Some(effect) = effect {
-                println!("{effect}");
-                ui::flush_stdout();
-                return Ok(Outcome::Refresh);
             }
         }
     }
+}
+
+fn event_action(
+    ui: &mut Interaction<'_>,
+    evidence: &Evidence,
+    fetched: &[NoteCandidate],
+    seed: &mut NoteSeed,
+    actions: &Actions,
+    key: KeyRead,
+) -> Result<Option<Outcome>, GcalError> {
+    let card = &seed.candidate;
+    let scope = seed.scope;
+    let text = match key {
+        KeyRead::Byte(b'S') if actions.scope => {
+            *seed = ui.note_seed(card, &evidence.notes, scope.other())?;
+            return Ok(None);
+        }
+        KeyRead::Byte(b'a') if actions.ack => {
+            // Another local session may have answered this card.
+            if Evidence::load(ui)?.unreviewed(card) {
+                let ack_scope = match scope {
+                    NoteScope::Event => AckScope::Event,
+                    NoteScope::Series => AckScope::Series,
+                };
+                ui.append_ack(card, ack_scope)?;
+                println!(
+                    "✓ Acked {} · {} · {}",
+                    card.display_title().replace(char::is_control, " "),
+                    scope.label(),
+                    session_writer_hint(ui.config)
+                );
+                ui::flush_stdout();
+            } else {
+                eprintln!("this event was already answered during the session");
+            }
+            return Ok(Some(Outcome::Refresh));
+        }
+        KeyRead::Byte(b'e' | b'\r' | b'\n') => {
+            ui.run_editor(seed, seed.text().to_string(), false)?
+        }
+        KeyRead::Byte(b'n') => {
+            let line = match ui.cooked_line("Note › ") {
+                LineRead::Text(line) => line,
+                LineRead::Eof => return Ok(Some(Outcome::Quit)),
+                LineRead::Interrupted => return Err(GcalError::interrupt()),
+            };
+            let line = line.trim();
+            if line.is_empty() {
+                return Ok(None);
+            }
+            Some(if seed.text().is_empty() {
+                line.to_string()
+            } else {
+                format!("{}\n{line}", seed.text())
+            })
+        }
+        KeyRead::Byte(b'c') if actions.clear => {
+            ui.confirm_clear(scope)?.then(String::new)
+        }
+        KeyRead::Byte(b'A') if actions.adopt => {
+            Some(adopted_google_text(&card.google_event))
+        }
+        _ => {
+            eprintln!("press ? for the card keys");
+            return Ok(None);
+        }
+    };
+    let Some(draft) = text else { return Ok(None) };
+    let related = series_days(
+        fetched,
+        &card.event.key.calendar_id,
+        card.event.series_id.as_deref(),
+    );
+    let saved = match ui.save_draft(&related, seed, &draft) {
+        Err(error) if error.kind() == "invalid_note" => {
+            // Includes two different routes, after resolving aliases.
+            ui::warn(error.message());
+            match ui.confirm("Open the editor with this draft? [Y/n] ") {
+                Confirm::Yes => {
+                    let Some(edited) = ui.run_editor(seed, draft, false)?
+                    else {
+                        return Ok(None);
+                    };
+                    ui.save_draft(&related, seed, &edited)?
+                }
+                Confirm::No => return Ok(None),
+                Confirm::Quit(_) => return Err(GcalError::interrupt()),
+            }
+        }
+        result => result?,
+    };
+    Ok(saved.map(|saved| {
+        println!("{}", saved.effect_line);
+        ui::flush_stdout();
+        Undo::arm(
+            saved.written,
+            seed.text(),
+            Target::Event(Box::new(seed.candidate.clone())),
+        )
+    }))
 }
 
 fn render_note(styler: &Styler, seed: &NoteSeed) {
@@ -245,7 +499,9 @@ fn render_note(styler: &Styler, seed: &NoteSeed) {
     eprintln!();
 }
 
+#[derive(Default)]
 struct Actions {
+    edit: bool,
     ack: bool,
     adopt: bool,
     clear: bool,
@@ -267,14 +523,16 @@ impl Actions {
                 keys.push(short.to_string());
             }
         };
-        key(
-            "e edit",
-            "e or Return  edit the selected scope in $VISUAL or $EDITOR",
-        );
-        key(
-            "n add a line",
-            "n  append one line to this scope · @route sets the root",
-        );
+        if self.edit {
+            key(
+                "e edit",
+                "e or Return  edit the selected scope in $VISUAL or $EDITOR",
+            );
+            key(
+                "n add a line",
+                "n  append one line to this scope · @route sets the root",
+            );
+        }
         if self.clear {
             key("c clear", "c  clear this scope after confirmation");
         }

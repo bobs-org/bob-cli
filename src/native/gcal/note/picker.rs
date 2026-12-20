@@ -1,6 +1,6 @@
 //! Day-grouped cooked-input picker for `bob gcal note -e` with no selector.
 
-use super::*;
+use super::{browse::Row, *};
 use crate::native::{
     config::GcalAckMode,
     gcal::{
@@ -26,9 +26,9 @@ pub(super) fn run_edit_picker(
     let _interrupts = InterruptGuard::install();
     let day_filter = resolve_day_filter(args.day.as_deref())?;
     let (from, to, _, _) = window_range(day_filter)?;
-    let (mut candidates, warnings) = {
+    let (mut candidates, orphans, warnings) = {
         let _spinner = Spinner::start("events");
-        fetch_candidates(
+        let (candidates, mut warnings) = fetch_candidates(
             config,
             vault,
             &mut resolver,
@@ -38,13 +38,24 @@ pub(super) fn run_edit_picker(
             &from,
             &to,
             day_filter,
-        )?
+        )?;
+        let (book, _) = load_notes_for_write(vault)?;
+        let (orphans, orphan_warnings) = lookup_orphans(
+            &book,
+            gog,
+            account,
+            &candidates,
+            OrphanLookup::Browse {
+                calendar: args.calendar.as_deref(),
+            },
+        );
+        warnings.extend(
+            orphan_warnings
+                .into_iter()
+                .map(|warning| warning.replace(char::is_control, " ")),
+        );
+        (candidates, orphans, warnings)
     };
-    let mut ui =
-        Interaction::new(config, vault, account, resolver, NoteVia::Browse);
-    for warning in &warnings {
-        ui.warn_once(warning);
-    }
     if let Some(pin) = args.calendar.as_deref() {
         candidates.retain(|candidate| candidate.event.key.calendar_id == pin);
     }
@@ -53,7 +64,7 @@ pub(super) fn run_edit_picker(
     let member = |candidate: &NoteCandidate| {
         in_membership(candidate, today, horizon, args.all, day_filter)
     };
-    if !candidates.iter().any(member) {
+    if orphans.is_empty() && !candidates.iter().any(member) {
         return Err(GcalError::setup(
             "no_match",
             "no events to edit in this window".to_string(),
@@ -61,24 +72,46 @@ pub(super) fn run_edit_picker(
         .with_hint("try `-a` for the next 90 days or `-D DAY` for one day")
         .with_warnings(warnings));
     }
+    let mut ui =
+        Interaction::new(config, vault, account, resolver, NoteVia::Browse);
+    for warning in &warnings {
+        ui.warn_once(warning);
+    }
     let styler = Styler::detect_stderr();
     let mut filter: Vec<String> = Vec::new();
     let mut evidence = Evidence::load(&mut ui)?;
+    let mut undo: Option<Box<browse::Undo>> = None;
     loop {
-        let visible: Vec<&NoteCandidate> = candidates
+        let visible: Vec<Row> = candidates
             .iter()
             .filter(|candidate| {
                 member(candidate)
                     && (filter.is_empty()
                         || matches_query(&candidate.event.title, &filter))
             })
+            .map(Row::Event)
+            .chain(
+                orphans
+                    .iter()
+                    .filter(|orphan| {
+                        (filter.is_empty()
+                            || matches_query(&orphan.title, &filter))
+                            && orphan
+                                .live_note(&evidence.notes, account)
+                                .is_some()
+                    })
+                    .map(Row::Orphan),
+            )
             .collect();
         print_picker(
             &visible, today, horizon, args.all, day_filter, &evidence, &styler,
         );
-        let line = match ui
-            .cooked_line("Open which? number · words filter · q quits › ")
-        {
+        let prompt = if undo.is_some() {
+            "Open which? number · words filter · u undo · q quits › "
+        } else {
+            "Open which? number · words filter · q quits › "
+        };
+        let line = match ui.cooked_line(prompt) {
             LineRead::Text(line) => line,
             LineRead::Eof => return Ok(()),
             LineRead::Interrupted => return Err(GcalError::interrupt()),
@@ -92,52 +125,55 @@ pub(super) fn run_edit_picker(
         {
             return Ok(());
         }
-        if let Ok(number) = trimmed.parse::<usize>() {
-            if number >= 1 && number <= visible.len() {
-                match browse::open(
-                    &mut ui,
-                    args,
-                    &candidates,
-                    &visible,
-                    number - 1,
-                    &styler,
-                )? {
-                    browse::Outcome::Quit => return Ok(()),
-                    browse::Outcome::Back => continue,
-                    browse::Outcome::Refresh => {
-                        evidence = Evidence::load(&mut ui)?;
-                        let roots = load_series_roots_for_write(vault)?;
-                        for candidate in &mut candidates {
-                            *candidate = write::layer_candidate(
-                                candidate,
-                                config,
-                                vault,
-                                &mut ui.resolver,
-                                account,
-                                &evidence.notes,
-                                &roots,
-                                None,
-                            )?;
-                        }
-                        sort_candidates(&mut candidates);
-                        continue;
-                    }
-                }
+        if trimmed == "u" {
+            let Some(change) = undo.take() else {
+                eprintln!("nothing to undo");
+                continue;
+            };
+            change.apply(&mut ui, &candidates)?;
+        } else if let Ok(number) = trimmed.parse::<usize>() {
+            if number == 0 || number > visible.len() {
+                eprintln!(
+                    "{}",
+                    styler.dim(&format!(
+                        "invalid choice {trimmed:?}; enter 1-{}",
+                        visible.len().max(1)
+                    ))
+                );
+                continue;
             }
-            eprintln!(
-                "{}",
-                styler.dim(&format!(
-                    "invalid choice {trimmed:?}; enter 1-{}",
-                    visible.len().max(1)
-                ))
-            );
+            match browse::open(
+                &mut ui,
+                args,
+                &candidates,
+                &visible,
+                number - 1,
+                &styler,
+            )? {
+                browse::Outcome::Quit => return Ok(()),
+                browse::Outcome::Back => continue,
+                browse::Outcome::Refresh => {}
+                browse::Outcome::Changed(change) => undo = change,
+            }
+        } else {
+            filter = trimmed.split_whitespace().map(str::to_string).collect();
             continue;
         }
-        filter = trimmed
-            .split_whitespace()
-            .map(str::to_string)
-            .filter(|word| !word.is_empty())
-            .collect();
+        evidence = Evidence::load(&mut ui)?;
+        let roots = load_series_roots_for_write(vault)?;
+        for candidate in &mut candidates {
+            *candidate = write::layer_candidate(
+                candidate,
+                config,
+                vault,
+                &mut ui.resolver,
+                account,
+                &evidence.notes,
+                &roots,
+                None,
+            )?;
+        }
+        sort_candidates(&mut candidates);
     }
 }
 
@@ -167,7 +203,7 @@ fn later_bucket(
 }
 
 fn print_picker(
-    rows: &[&NoteCandidate],
+    rows: &[Row<'_>],
     today: NaiveDate,
     horizon: NaiveDate,
     all: bool,
@@ -181,11 +217,38 @@ fn print_picker(
     }
     let width = style::terminal_width();
     let mut last_header: Option<String> = None;
-    for (index, candidate) in rows.iter().enumerate() {
-        let header = if later_bucket(all, day_filter, horizon, candidate.day) {
-            "Later notes".to_string()
-        } else {
-            day_header(candidate.day, today)
+    for (index, entry) in rows.iter().enumerate() {
+        let (header, row, ended) = match entry {
+            Row::Event(candidate) => {
+                let header =
+                    if later_bucket(all, day_filter, horizon, candidate.day) {
+                        "Later notes".to_string()
+                    } else {
+                        day_header(candidate.day, today)
+                    };
+                (
+                    header,
+                    format_row(
+                        index + 1,
+                        rows.len(),
+                        candidate,
+                        evidence,
+                        styler,
+                    ),
+                    event_has_ended(candidate),
+                )
+            }
+            Row::Orphan(orphan) => {
+                let width = rows.len().to_string().len();
+                let row = format!(
+                    "  {:>width$}  {} · {} · {}",
+                    index + 1,
+                    sanitize_title(&orphan.title),
+                    orphan.scope.label(),
+                    orphan.reason_label()
+                );
+                ("Orphans".to_string(), row, false)
+            }
         };
         if last_header.as_ref() != Some(&header) {
             if last_header.is_some() {
@@ -194,8 +257,6 @@ fn print_picker(
             eprintln!("{}", styler.bold(&header));
             last_header = Some(header);
         }
-        let row =
-            format_row(index + 1, rows.len(), candidate, evidence, styler);
         let truncated = if styled_prefix(&row, width).len() < row.len() {
             let prefix = styled_prefix(&row, width - 1);
             let reset = if prefix.contains('\x1b') {
@@ -207,7 +268,7 @@ fn print_picker(
         } else {
             row
         };
-        if event_has_ended(candidate) {
+        if ended {
             eprintln!("{}", styler.dim(&truncated));
         } else {
             eprintln!("{truncated}");

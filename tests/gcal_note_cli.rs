@@ -198,6 +198,8 @@ fn note_help_pins_sorted_options_and_examples() {
         "BOB_GCAL_ASSUME_TTY",
         "VISUAL",
         "git-style scissors",
+        "Orphans",
+        "undo the last note",
         "Edit again? [Y/n]",
         "QUERY",
         "TEXT",
@@ -4875,4 +4877,296 @@ fn browse_card_opens_link_and_ignores_skip_without_answering() {
     assert_eq!(cards.matches("Open which?").count(), 2);
     assert!(stdout(&out).is_empty());
     assert_eq!(browse_records(&env).len(), 1);
+}
+
+#[test]
+fn browse_undo_restores_only_the_last_edit_and_keeps_the_filter() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-undo-edit");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "Later\n1\nnBring a mug\n1\neu\nu\n1\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(cards.contains("u undo"), "{cards}");
+    assert!(cards.contains("nothing to undo"), "{cards}");
+    let last = cards.rsplit_once("nothing to undo").unwrap().1;
+    assert!(last.contains("Later Coffee"), "{last}");
+    assert!(last.contains("Bring a mug"), "{last}");
+    assert!(!last.contains("Lenny"), "{last}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 4, "{records:?}");
+    assert_eq!(records[1]["text"], "@family\nBring a mug");
+    assert_eq!(records[2]["text"], "@family");
+    assert_eq!(records[3]["text"], records[1]["text"]);
+    assert_eq!(records[3]["key"], records[1]["key"]);
+    assert_eq!(records[3]["via"], "browse");
+    assert!(!stdout(&out).contains("stays reviewed"));
+}
+
+#[test]
+fn browse_undo_first_note_clears_the_scope_but_keeps_review_history() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-undo-first");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "Birthday\n1\nnBring cake\nu\n1\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    let effects = stdout(&out);
+    assert!(effects.contains("cleared this event"), "{effects}");
+    assert!(
+        effects.contains("this event stays reviewed (note history)"),
+        "{effects}"
+    );
+    let last = cards.rsplit_once("─ 1 of 1 ─").unwrap().1;
+    assert!(last.contains("(empty)"), "{last}");
+    assert!(!last.contains("a ack"), "{last}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!(records[1]["text"], "Bring cake");
+    assert_eq!(records[2]["text"], "");
+    assert_eq!(records[2]["key"]["event_id"], "birthday");
+    assert_eq!(records[2]["via"], "browse");
+}
+
+#[test]
+fn browse_undo_refuses_a_newer_record_even_with_identical_text() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-undo-stale");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    // Simulate a second writer during a subsequent, unchanged edit.
+    // Host and timestamp match too. Only the journal line has changed.
+    let visual = env.root().join("rewrite.sh");
+    let journal = env.vault().join(".bob/gcal/test-host.jsonl");
+    write_script(&visual, &format!(
+        "#!/bin/sh\njournal='{}'\nrecord=$(tail -n 1 \"$journal\")\nprintf '%s\\n' \"$record\" >> \"$journal\"\n",
+        journal.display()
+    ));
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &visual,
+        &["note", "-e"],
+        "Alpha\n1\nnMy draft\n1\nequ\nq\n",
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(
+        stderr(&out).contains("nothing was undone"),
+        "{}",
+        stderr(&out)
+    );
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!(records[1], records[2]);
+}
+
+#[test]
+fn browse_orphan_only_walk_refuses_edits_clears_and_restores_by_key() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-orphan");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![]));
+    let mut gone = series_note(
+        "test-host",
+        "2026-10-29T12:00:00-04:00",
+        "gone-series",
+        "@family\nBring coffee",
+    );
+    gone["seen"] = json!({"title": "Missing\u{07} Series"});
+    append_journal(&env, "test-host", gone);
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &env.root().join("must-not-open"),
+        &["note", "-e"],
+        "1\n?encn\ncy\nu\n1\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert_eq!(
+        cards.matches("orphan notes are clear-only").count(),
+        2,
+        "{cards}"
+    );
+    assert!(cards.contains("Orphans"), "{cards}");
+    assert!(cards.contains("event not found"), "{cards}");
+    assert!(!cards.contains('\u{07}'), "{cards}");
+    for hidden in ["e edit", "n add a line", "S scope", "lands as", "Note ›"]
+    {
+        assert!(!cards.contains(hidden), "{cards}");
+    }
+    assert!(cards.contains("c clear"), "{cards}");
+    let (cleared, restored) = cards.split_once("u undo").unwrap();
+    assert!(cleared.contains("No matching events"), "{cleared}");
+    assert!(restored.contains("Orphans"), "{restored}");
+    assert!(restored.contains("Bring coffee"), "{restored}");
+    assert_eq!(stdout(&out).matches("no event to sync").count(), 2);
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 3, "{records:?}");
+    assert_eq!(records[1]["text"], "");
+    assert_eq!(records[2]["text"], records[0]["text"]);
+    for record in &records[1..] {
+        assert_eq!(record["key"], records[0]["key"]);
+        assert_eq!(record["scope"], "series");
+        assert_eq!(record["via"], "browse");
+        assert_eq!(record["seen"]["title"], records[0]["seen"]["title"]);
+    }
+    let calls = fake.calls();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.iter().any(|arg| arg == "gone-series"))
+            .count(),
+        1,
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn browse_orphans_follow_later_notes_and_share_navigation_and_filtering() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-orphan-order");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    let mut gone =
+        event_note("test-host", "2026-10-29T12:00:00-04:00", "gone", "@job");
+    gone["seen"] = json!({"title": "Coffee break"});
+    append_journal(&env, "test-host", gone);
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e"],
+        "Coffee\n1\njkjcy\nu\nq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert_text_order(
+        &cards,
+        &["Later notes", "Later Coffee", "Orphans", "Coffee break"],
+    );
+    assert_eq!(cards.matches("─ 1 of 2 ─").count(), 2, "{cards}");
+    assert_eq!(cards.matches("─ 2 of 2 ─").count(), 2, "{cards}");
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 4, "{records:?}");
+    assert_eq!(records[2]["key"]["event_id"], "gone");
+    assert_eq!(records[2]["text"], "");
+    assert_eq!(records[3]["key"], records[1]["key"]);
+    assert_eq!(records[3]["text"], "@job");
+}
+
+#[test]
+fn browse_undo_series_clear_restores_the_series_and_preserves_the_occurrence() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-undo-series");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    install_edit_picker_calendar(&env, &fake);
+    append_journal(
+        &env,
+        "test-host",
+        series_note(
+            "test-host",
+            "2026-10-29T12:01:00-04:00",
+            "standup-series",
+            "@family -15",
+        ),
+    );
+    append_journal(
+        &env,
+        "test-host",
+        event_note(
+            "test-host",
+            "2026-10-29T12:02:00-04:00",
+            "s-moved",
+            "Local only",
+        ),
+    );
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e", "-s", "series"],
+        "moved\n1\ncy\nAlpha\nu\nmoved\n1\nqq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    let last = cards.rsplit_once("─ 1 of 1 ─").unwrap().1;
+    assert!(last.contains("✎ all events\n  @family -15"), "{last}");
+    assert!(
+        last.contains("this event (read only)\n  Local only"),
+        "{last}"
+    );
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert_eq!(records[3]["key"]["series"], "standup-series");
+    assert_eq!(records[3]["text"], "");
+    assert_eq!(records[4]["key"], records[1]["key"]);
+    assert_eq!(records[4]["text"], records[1]["text"]);
+}
+
+#[test]
+fn browse_only_offers_confirmed_orphans_on_the_pinned_calendar() {
+    let env = GcalEnv::new("bob-cli-gcal-browse-orphan-check");
+    prepare(&env);
+    let fake = FakeGog::new(&env, "fake-gog");
+    fake.events_json(&events_envelope(vec![]));
+    let ts = "2026-10-29T12:00:00-04:00";
+    let mut other = event_note("test-host", ts, "elsewhere", "@body");
+    other["key"]["calendar_id"] = json!("other");
+    append_journal(&env, "test-host", other);
+    fake.event_lookup("broken", "{}");
+    append_journal(
+        &env,
+        "test-host",
+        event_note("test-host", ts, "broken", "@job"),
+    );
+    // A transparent series master has an event id but no recurringEventId.
+    // Use the journal's series key for both the clear and undo.
+    let mut master = guest_event(
+        "ser",
+        "Thursday tea",
+        "2026-11-12T10:00:00-05:00",
+        "2026-11-12T11:00:00-05:00",
+    );
+    master["transparency"] = json!("transparent");
+    install_lookup(&fake, &master);
+    append_journal(
+        &env,
+        "test-host",
+        series_note("test-host", ts, "ser", "Bring tea"),
+    );
+    let out = run_note_edit(
+        &env,
+        &fake,
+        &family_visual(&env),
+        &["note", "-e", "-C", "primary"],
+        "1\ncy\nu\nq\n",
+    );
+    let cards = stderr(&out);
+    assert_eq!(out.status.code(), Some(0), "{cards}");
+    assert!(cards.contains("could not check 1 note"), "{cards}");
+    assert!(!cards.contains("event not found"), "{cards}");
+    assert!(cards.contains("─ 1 of 1 ─"), "{cards}");
+    assert!(cards.contains("no longer eligible"), "{cards}");
+    assert!(!fake.calls().iter().flatten().any(|arg| arg == "elsewhere"));
+    let records = browse_records(&env);
+    assert_eq!(records.len(), 5, "{records:?}");
+    assert_eq!(records[3]["key"]["series"], "ser");
+    assert_eq!(records[3]["text"], "");
+    assert_eq!(records[4]["key"], records[2]["key"]);
+    assert_eq!(records[4]["text"], "Bring tea");
 }

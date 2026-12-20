@@ -214,7 +214,7 @@ pub(super) fn write_one<S: HomeSource>(
                 newly_acked: false,
             });
         }
-        let (receipt, effect) = commit_clear(
+        let (receipt, effect, _) = commit_clear(
             seed,
             vault,
             config,
@@ -392,10 +392,10 @@ fn commit_clear(
     via: journal::NoteVia,
     cleared: &NoteCandidate,
     affected_days: &[NaiveDate],
-) -> Result<(Receipt, String), GcalError> {
+) -> Result<(Receipt, String, Option<FoldedNote>), GcalError> {
     let candidate = &seed.candidate;
     let scope = seed.scope;
-    append(seed, vault, account, via, String::new(), "")?;
+    let written = append(seed, vault, account, via, String::new(), "")?;
     let receipt = apply_if_possible(
         config,
         vault,
@@ -417,7 +417,7 @@ fn commit_clear(
             .unwrap_or(candidate.day),
         &detail,
     );
-    Ok((receipt, effect))
+    Ok((receipt, effect, written))
 }
 
 /// What an interactive session saved, without the note command's printing.
@@ -427,6 +427,8 @@ fn commit_clear(
 /// append, and guarded application run byte-for-byte, but nothing is printed
 /// and interactive scope/editor prompts stay with the caller.
 pub(crate) struct SessionNoteSave {
+    /// The guarded post-write identity, needed only for browse undo.
+    pub(super) written: Option<FoldedNote>,
     pub(crate) unchanged: bool,
     pub(crate) warnings: Vec<String>,
     #[allow(dead_code)]
@@ -469,7 +471,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
     let mut affected = related_days.to_vec();
     affected.push(candidate.day);
     let affected = unique_days(affected);
-    // Empty input reaches this path only after a confirmed card clear.
+    // A confirmed card clear or undo of a first note.
     if text.is_empty()
         && matches!(via, journal::NoteVia::Browse)
         && !seed.text().is_empty()
@@ -477,11 +479,12 @@ pub(crate) fn save_session_note<S: HomeSource>(
         let cleared = rebuild_candidate(
             candidate, config, vault, resolver, account, &book, scope, None,
         )?;
-        let (receipt, effect_line) = commit_clear(
+        let (receipt, effect_line, written) = commit_clear(
             seed, vault, config, account, via, &cleared, &affected,
         )?;
         warnings.extend(receipt.warnings);
         return Ok(SessionNoteSave {
+            written,
             unchanged: false,
             warnings,
             status: receipt.status,
@@ -514,6 +517,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
     }
     if seed.text() == note.canonical {
         return Ok(SessionNoteSave {
+            written: None,
             unchanged: true,
             warnings,
             status: "unchanged".to_string(),
@@ -534,7 +538,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
     let (newly_acked, review_warnings) =
         was_unacked(config, vault, account, &rebuilt)?;
     warnings.extend(review_warnings);
-    append(seed, vault, account, via, note.canonical, text)?;
+    let written = append(seed, vault, account, via, note.canonical, text)?;
     let receipt = apply_if_possible(
         config,
         vault,
@@ -559,6 +563,7 @@ pub(crate) fn save_session_note<S: HomeSource>(
         effect_line.push_str(" · acked");
     }
     Ok(SessionNoteSave {
+        written,
         unchanged: false,
         warnings,
         status: receipt.status,
@@ -754,7 +759,7 @@ fn append(
     via: journal::NoteVia,
     text: String,
     draft: &str,
-) -> Result<(), GcalError> {
+) -> Result<Option<FoldedNote>, GcalError> {
     let scope = seed.scope;
     let event = &seed.candidate.google_event;
     let seen = NoteSeen {
@@ -794,7 +799,7 @@ pub(super) fn append_guarded(
     record: &NewNote,
     expected: Option<&FoldedNote>,
     draft: &str,
-) -> Result<(), GcalError> {
+) -> Result<Option<FoldedNote>, GcalError> {
     let _lock = crate::native::ob::acquire_lock_waiting(
         std::time::Duration::from_secs(30),
         || {},
@@ -803,18 +808,13 @@ pub(super) fn append_guarded(
         GcalError::runtime("lock", format!("acquire the vault lock: {error}"))
     })?;
     let (book, _) = super::load_notes_for_write(vault)?;
-    let current = match record.scope {
-        NoteScope::Event => book.event(
-            &record.account,
-            &record.calendar_id,
-            record.event_id.as_deref().unwrap_or_default(),
-        ),
-        NoteScope::Series => book.series(
-            &record.account,
-            &record.calendar_id,
-            record.series.as_deref().unwrap_or_default(),
-        ),
-    };
+    let key = match record.scope {
+        NoteScope::Event => record.event_id.as_deref(),
+        NoteScope::Series => record.series.as_deref(),
+    }
+    .unwrap_or_default();
+    let current =
+        book.by_key(&record.account, &record.calendar_id, record.scope, key);
     if current != expected {
         let draft = if draft.is_empty() {
             "(clear)".to_string()
@@ -826,15 +826,27 @@ pub(super) fn append_guarded(
             format!("this note changed since you opened it · nothing was saved\nYour draft\n{draft}"),
         ));
     }
-    journal::append_note(vault, &journal::host_label(), record).map_err(
-        |error| {
-            GcalError::runtime(
-                "journal",
-                format!("append private event note: {error}"),
-            )
-        },
-    )?;
-    Ok(())
+    let host = journal::host_label();
+    journal::append_note(vault, &host, record).map_err(|error| {
+        GcalError::runtime(
+            "journal",
+            format!("append private event note: {error}"),
+        )
+    })?;
+    if !matches!(record.via, journal::NoteVia::Browse) {
+        return Ok(None);
+    }
+    // Capture the winner while still holding the lock. Waiting until the
+    // list refresh could arm undo against a later local writer's record.
+    let (after, _) = super::load_notes_for_write(vault)?;
+    Ok(after
+        .by_key(&record.account, &record.calendar_id, record.scope, key)
+        .filter(|note| {
+            Some(*note) != expected
+                && note.host == host
+                && note.text == record.text
+        })
+        .cloned())
 }
 
 pub(crate) fn rebuild_candidate<S: HomeSource>(

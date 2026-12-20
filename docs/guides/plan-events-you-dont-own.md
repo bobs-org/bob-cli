@@ -62,8 +62,10 @@ narrows to that day and `-a` lists the 90-day window. Type a number and
 press Return to open the [event card](../gcal-notes.md#browse-event-cards).
 Check the scope, then press `e` to edit or `n` to append a line. On a
 repeat, `S` switches between this occurrence and the series. Saving brings
-you back to the list. Press `q` on a card to go back or enter `q` at the
-list to quit.
+you back to the list. Enter `u` there to undo the last note save or clear.
+If an invitation disappeared, look under **Orphans** and press `c` on its
+card to clear the saved note. Press `q` on a card to go back or enter `q`
+at the list to quit.
 
 Edit above the scissors line. Check the scope and inherited settings below
 it, especially when you want a buffer for just one occurrence. Clearing

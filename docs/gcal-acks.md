@@ -83,6 +83,8 @@ The review session ignores arrow keys. Esc by itself quits.
 
 To revisit a reviewed event, run [`bob gcal note -e`](gcal-notes.md#browse-event-cards).
 The event cards there use the arrows to browse and `n` to append a line.
+Enter `u` at the list to undo your last note save or clear. Undoing the
+first note leaves its review history intact.
 In the review session, `n` writes a complete one-line note.
 
 When `n`, `e`, or `A` produces prose beginning with a valid route name and
