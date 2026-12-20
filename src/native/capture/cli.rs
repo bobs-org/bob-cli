@@ -179,6 +179,13 @@ teach the `%o:<tag>` they meant. The exact edge tags `#agent`, \
 types, like the clock tags; capture refuses them on items that select an \
 existing task. While `agent.name_env` names an agent, any capture that would \
 add one of these tags refuses: agents cannot request agents.\n\n\
+Grammar 52 adds opaque SASE recipes: `%sase: <tail>` consumes the remainder \
+of its physical line, and a standalone child `sase` fence carries a \
+multiline payload without interpreting its markers. New tasks may store one; \
+an explicit open `@route+id` may set, replace, or clear it with `%sase!` \
+without changing the task's other fields. Dry-run JSON shows the existing \
+block and exact before/after task rows. `capture-parse` publishes byte-accurate \
+`sase_block_payload` spans; completion and rewrites leave their contents inert.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \
 new task (#fix, #\"DEEP WORK\") or retype the existing task an item targets \
 (whole-item links, Ensure Next, explicit toggle, relationship owners). A \

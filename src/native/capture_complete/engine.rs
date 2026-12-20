@@ -86,6 +86,12 @@ pub(super) fn build_result_for(
     // those loads, and drop clears so a later resolve on this thread
     // cannot reuse them.
     let _request_scope = capture::request_context::RequestScope::enter();
+    if capture_language::sase_block::cursor_in_sase_block(
+        request.raw_text,
+        request.cursor,
+    ) {
+        return Ok(CaptureCompleteResult::empty(request.cursor));
+    }
     if request.links_only {
         let mut result = links_only_result(request)?;
         result.initial_selection = initial_selection(request.raw_text, &result);
@@ -384,7 +390,7 @@ fn build_result_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let current_route = capture_language::editor_item_at_with(
         raw_text,

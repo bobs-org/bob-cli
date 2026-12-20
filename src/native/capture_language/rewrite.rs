@@ -142,6 +142,34 @@ pub(crate) fn rewrite_draft_with(
     cursor: Option<usize>,
     policies: RewritePolicies<'_>,
 ) -> DraftRewrite {
+    if !super::sase_block::may_contain_sase(raw_text) {
+        return rewrite_masked_draft_with(raw_text, cursor, policies);
+    }
+    if cursor.is_some_and(|position| {
+        super::sase_block::cursor_in_sase_block(raw_text, position)
+    }) {
+        return unchanged_rewrite(raw_text, cursor, Vec::new());
+    }
+
+    // Run ordinary capture assists on an offset-preserving source in which
+    // recipe markers, fences, and their payload bytes are inert. Then apply
+    // the same edit ranges to the original bytes so opaque recipe contents
+    // survive unchanged.
+    let masked = super::sase_block::mask_sase_blocks_in_raw(raw_text);
+    let mut rewrite = rewrite_masked_draft_with(&masked, cursor, policies);
+    rewrite.text = if rewrite.edits.is_empty() {
+        raw_text.to_string()
+    } else {
+        apply_text_edits(raw_text, &rewrite.edits)
+    };
+    rewrite
+}
+
+fn rewrite_masked_draft_with(
+    raw_text: &str,
+    cursor: Option<usize>,
+    policies: RewritePolicies<'_>,
+) -> DraftRewrite {
     if super::template::analyze(raw_text).directive.is_some() {
         return unchanged_rewrite(raw_text, cursor, Vec::new());
     }

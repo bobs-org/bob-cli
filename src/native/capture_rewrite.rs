@@ -337,7 +337,10 @@ A typed '#' at an empty item start teaches '\\'; after body text it teaches \
 '/'. A typed '@' at an empty item start teaches '.'. Human output keeps 'no rewrite' \
 and adds one dim 'tip' line.\n\n\
 These assists are editor-only: 'bob capture' and 'bob capture-parse' keep \
-the literal TEXT, so '@file:id^' is not silently rewritten there. Only a \
+the literal TEXT, so '@file:id^' is not silently rewritten there. SASE \
+recipe payloads are opaque: a cursor inside `%sase:` or a child `sase` fence \
+gets no ordinary rewrite, and payload markers cannot participate in a rewrite \
+elsewhere in the draft. Only a \
 missing TEXT or a bad flag is an error; every other input succeeds with \
 'changed: false' when nothing needed to change. If TEXT is omitted and \
 stdin is piped, it reads the complete piped stdin stream.",

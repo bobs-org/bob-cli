@@ -72,7 +72,7 @@ enum DraftElement<'a> {
 }
 
 pub(crate) fn split_capture_draft(raw: &str) -> CaptureDraft<'_> {
-    split_capture_draft_inner(raw, true, false)
+    split_capture_draft_inner(raw, true, true)
 }
 
 /// Split a draft without recognizing capture lists: headers stay ordinary

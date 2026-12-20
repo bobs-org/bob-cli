@@ -286,7 +286,7 @@ pub(super) fn plan_capture_batch_with_config_path(
     routing: Option<&UrlRoutingPolicy>,
     config_path: Option<&Path>,
 ) -> Result<PlannedCaptureBatch, CaptureError> {
-    plan_capture_batch_inner(request, routing, config_path, None, false)
+    plan_capture_batch_inner(request, routing, config_path, None, true)
 }
 
 fn plan_capture_batch_inner(

@@ -44,7 +44,7 @@ pub(crate) mod record_ref;
 mod relations;
 pub(crate) mod req_bullets;
 mod rewrite;
-mod sase_block;
+pub(crate) mod sase_block;
 pub(crate) mod section_bullet;
 pub(crate) mod snooze;
 mod start_selection;
@@ -135,7 +135,10 @@ mod type_marker;
 /// kinds become `task_tag_sigil` plus `task_tag`.
 /// Grammar 51 admits marker-only `@route+id %o:<tag>` as a guarded,
 /// tag-only edit of an open existing task; its parse mode is `task_tag`.
-pub(crate) const GRAMMAR_REVISION: u32 = 51;
+/// Grammar 52 adds opaque SASE recipe payloads to new tasks and explicit
+/// `@route+id` edits, reports byte-accurate `sase_block_payload` spans, and
+/// keeps those spans out of completion, rewrite, and route interpretation.
+pub(crate) const GRAMMAR_REVISION: u32 = 52;
 
 #[cfg(test)]
 mod tests;

@@ -1582,6 +1582,14 @@ bob capture 'Triage the inbox rules @work %o:agent'
 
 Contract: [Tags (`%o:`)](../capture.md#tags).
 
+## SASE block recipes {#sase-block}
+
+Grammar 52 treats `%sase:` tails and standalone `sase` child fences as opaque
+recipe payloads. Explicit `@route+id` targets support set, replace, and clear.
+
+Contract: [Capture](../capture.md#bob-capture-parse),
+[JSON capture](json-capture.md#sase-block-recipes).
+
 ### Bare `%` {#percent-picker}
 
 The `%` menu lists item and task directives. `%c` names its destination.

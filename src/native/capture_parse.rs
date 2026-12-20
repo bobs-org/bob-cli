@@ -60,7 +60,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let parsed = CaptureParseResult::new(draft, &options);
     let route = parsed.items.first().and_then(|item| item.route.clone());
@@ -68,31 +68,45 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         .spans
         .into_iter()
         .filter(|span| span.start >= text_start && span.end <= text_end)
-        .map(|span| CaptureParseSpan {
-            start: span.start - text_start,
-            end: span.end - text_start,
-            kind: span.kind,
-            notebook: span.kind.is_notebook(),
-            field: span.field,
-            themes: span.themes,
-            cancels_source: span.cancels_source,
-            completes_source: span.completes_source,
-            moves_dependents: span.moves_dependents,
-            merges_source: span.merges_source,
-            offers_source: span.offers_source,
-            project_note: span.project_note,
-            title: span.title.clone(),
-            key: span.key.clone(),
-            section_action: span.section_action,
-            directive: span.directive,
-            count: span.count,
-            gmail: None,
-            depth: span.depth,
-            anchor: span.anchor,
-            state: span.state,
-            path: span.path.clone(),
-            hue: span.hue,
-            tag: span.tag.clone(),
+        .map(|span| {
+            let span_end = span.end;
+            CaptureParseSpan {
+                start: span.start - text_start,
+                end: span_end - text_start,
+                kind: span.kind,
+                notebook: span.kind.is_notebook(),
+                field: span.field,
+                themes: span.themes,
+                cancels_source: span.cancels_source,
+                completes_source: span.completes_source,
+                moves_dependents: span.moves_dependents,
+                merges_source: span.merges_source,
+                offers_source: span.offers_source,
+                project_note: span.project_note,
+                title: span.title.clone(),
+                key: span.key.clone(),
+                section_action: span.section_action,
+                directive: span.directive,
+                count: span.count,
+                gmail: None,
+                depth: span.depth,
+                anchor: span.anchor,
+                state: span.state,
+                path: span.path.clone(),
+                hue: span.hue,
+                tag: span.tag.clone(),
+                sase_payload_source: span.sase_payload_source.map(
+                    |mut source| {
+                        source.line_start =
+                            source.line_start.saturating_sub(text_start);
+                        let available = text_end.saturating_sub(span_end);
+                        source
+                            .line_ending
+                            .truncate(available.min(source.line_ending.len()));
+                        source
+                    },
+                ),
+            }
         })
         .collect();
     TemplateProtocolParse { route, spans }
@@ -173,7 +187,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scopes.scopes),
         task_tags: Some(&task_tags.catalog),
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let mut result =
         CaptureParseResult::with_bob_dir(raw_text, &options, Some(&bob_dir));
@@ -239,14 +253,19 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 51` for the capture-language revision while \
+Success JSON reports `grammar: 52` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
 span over `%o:` and a `task_tag` span over the name, which adds the \
 canonical `tag` and its `hue` when the name is a catalog tag; bare `%o` and \
 `%o:` report `needs: [\"task_tag\"]`, and bare `%o` adds an info \
-`incomplete_task_tag` diagnostic rewriting to `%o:off`. A first-level record `- #selector` with nested \
+`incomplete_task_tag` diagnostic rewriting to `%o:off`. Grammar 52 also accepts \
+`%sase: <opaque tail>` and standalone child `sase` fences on new tasks, plus \
+set/clear edits on an explicit open `@route+id` target. Their raw payloads get \
+`sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
+mapping for structural indentation and line endings; completion and rewrites \
+stay inert inside those spans. A first-level record `- #selector` with nested \
 bullets selects or creates that record's matching H2 and reports a \
 `record_section` span; `- #hide` remains a hidden-note root. Whole-draft `/` \
 opens Go To Tasks, and `//` opens Go To Notes; \
@@ -1272,6 +1291,12 @@ pub(crate) struct CaptureParseSpan {
     /// resolves. Omitted on every other span.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) tag: Option<String>,
+    /// Source mapping for an opaque payload line. Present only on
+    /// `sase_block_payload` spans so clients can remove structural indentation
+    /// while preserving exact line endings.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) sase_payload_source:
+        Option<capture_language::sase_block::SasePayloadSourceInfo>,
 }
 
 fn attach_caret_goto(
@@ -1622,26 +1647,33 @@ impl CaptureParseResult {
             &parse.record_intents,
             options.record_policy,
         );
+        let masked_sase =
+            capture_language::sase_block::mask_sase_blocks_in_raw(&input);
         let mut spans = wire_spans(merge_spans(
             parse.spans,
-            capture_links::wikilink_spans(&input),
+            capture_links::wikilink_spans(&masked_sase),
         ));
         stamp_req_marker_depths(&mut spans, &parse.items);
-        stamp_directive_spans(&mut spans, &input);
-        stamp_task_tag_spans(&mut spans, &input, options.task_tag_catalog());
+        stamp_directive_spans(&mut spans, &masked_sase);
+        stamp_task_tag_spans(
+            &mut spans,
+            &masked_sase,
+            options.task_tag_catalog(),
+        );
         stamp_clip_span_anchors(&mut spans, &parse.items);
         stamp_record_ref_spans(&mut spans, &record_plans);
         stamp_record_ref_from_diagnostics(&mut spans, &parse.diagnostics);
         fill_span_gaps(
             &mut spans,
-            capture_task_wikilinks::wikilink_task_spans(&input),
+            capture_task_wikilinks::wikilink_task_spans(&masked_sase),
         );
         let close_policy = load_close_policy();
-        stamp_cancel_spans(&mut spans, &input, &close_policy);
-        stamp_complete_spans(&mut spans, &input, &close_policy);
-        stamp_moves_dependents_spans(&mut spans, &input, &close_policy);
-        stamp_merge_spans(&mut spans, &input, &close_policy);
-        stamp_successor_spans(&mut spans, &input, &close_policy);
+        stamp_cancel_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_complete_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_moves_dependents_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_merge_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_successor_spans(&mut spans, &masked_sase, &close_policy);
+        stamp_sase_payload_sources(&mut spans, &input);
         let items = parse_items(&parse.items, &parse.transfers, &record_plans);
         let record = parse
             .items
@@ -2126,6 +2158,7 @@ impl CaptureParseResult {
         stamp_moves_dependents_spans(&mut spans, &masked, &close_policy);
         stamp_merge_spans(&mut spans, &masked, &close_policy);
         stamp_successor_spans(&mut spans, &masked, &close_policy);
+        stamp_sase_payload_sources(&mut spans, &input);
 
         // A header in the template body is refused in execution
         // (`template_list`); surface the same code here so the template
@@ -2665,8 +2698,20 @@ fn wire_spans(spans: Vec<Span>) -> Vec<CaptureParseSpan> {
             path: None,
             hue: None,
             tag: None,
+            sase_payload_source: None,
         })
         .collect()
+}
+
+fn stamp_sase_payload_sources(spans: &mut [CaptureParseSpan], input: &str) {
+    let source_infos =
+        capture_language::sase_block::payload_source_infos(input);
+    for span in spans.iter_mut().filter(|span| {
+        span.kind == capture_language::SpanKind::SaseBlockPayload
+    }) {
+        span.sase_payload_source =
+            source_infos.get(&(span.start, span.end)).cloned();
+    }
 }
 
 /// Add task-wikilink spans only where the already-resolved capture and
@@ -2715,6 +2760,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                     path: None,
                     hue: None,
                     tag: None,
+                    sase_payload_source: None,
                 });
             }
             cursor = cursor.max(end);
@@ -2748,6 +2794,7 @@ fn fill_span_gaps(spans: &mut Vec<CaptureParseSpan>, candidates: Vec<Span>) {
                 path: None,
                 hue: None,
                 tag: None,
+                sase_payload_source: None,
             });
         }
         spans.append(&mut additions);
@@ -2860,6 +2907,7 @@ fn template_spans(
                     path: None,
                     hue: None,
                     tag: None,
+                    sase_payload_source: None,
                 });
             }
             cursor = cursor.max(placeholder.range.end);
@@ -2890,6 +2938,7 @@ fn template_spans(
                 path: None,
                 hue: None,
                 tag: None,
+                sase_payload_source: None,
             });
         }
     }
@@ -2920,6 +2969,7 @@ fn template_spans(
             path: None,
             hue: None,
             tag: None,
+            sase_payload_source: None,
         });
     }
     result.extend(analysis.placeholders.iter().map(|placeholder| {
@@ -2948,6 +2998,7 @@ fn template_spans(
             path: None,
             hue: None,
             tag: None,
+            sase_payload_source: None,
         }
     }));
     result.extend(rows.iter().flat_map(|row| {
@@ -2976,6 +3027,7 @@ fn template_spans(
             path: None,
             hue: None,
             tag: None,
+            sase_payload_source: None,
         })
     }));
     result.sort_by_key(|span| (span.start, span.end));
@@ -5020,6 +5072,28 @@ mod tests {
     }
 
     #[test]
+    fn template_protocol_sase_mapping_drops_wrapper_line_ending() {
+        let text = "Draft %sase: 🧪 #plan";
+        let parsed = parse_template_protocol(text);
+        let span = parsed
+            .spans
+            .iter()
+            .find(|span| {
+                span.kind == capture_language::SpanKind::SaseBlockPayload
+            })
+            .expect("SASE payload span");
+        assert_eq!(&text[span.start..span.end], "🧪 #plan");
+        assert_eq!(
+            span.sase_payload_source,
+            Some(capture_language::sase_block::SasePayloadSourceInfo {
+                line_start: 0,
+                structural_prefix: String::new(),
+                line_ending: String::new(),
+            })
+        );
+    }
+
+    #[test]
     fn task_tag_spans_stamp_a_configured_nested_tag() {
         use crate::native::task_tags::{
             TaskTagCatalog, TaskTagEntry, TaskTagOrigin,
@@ -5882,7 +5956,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 51);
+        assert_eq!(value["grammar"], 52);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -5954,7 +6028,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 51);
+        assert_eq!(value["grammar"], 52);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6813,7 +6887,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 51);
+        assert_eq!(value["grammar"], 52);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

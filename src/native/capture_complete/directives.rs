@@ -61,7 +61,7 @@ pub(super) fn candidates(
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
@@ -137,7 +137,7 @@ pub(super) fn snooze_refusal(
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let item_index = item.map_or(0, |item| item.index);
     let resolved_item =
@@ -204,7 +204,7 @@ pub(super) fn task_tag_rows(
         priority_level_count: config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(catalog),
-        sase_blocks: false,
+        sase_blocks: true,
     };
     let template = capture_language::template::analyze_for_capture(
         raw_text,

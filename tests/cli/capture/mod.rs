@@ -139,6 +139,7 @@ mod rewrite;
 mod root_home;
 mod route_scopes;
 mod routing;
+mod sase_blocks;
 mod sections;
 mod snooze;
 mod start_now;

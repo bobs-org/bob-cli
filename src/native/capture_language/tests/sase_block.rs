@@ -56,26 +56,28 @@ fn sase_payload_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 }
 
 #[test]
-fn public_grammar_stays_gated_at_revision_51() {
-    assert_eq!(GRAMMAR_REVISION, 51);
-    assert!(parse_capture_text_with_options(
+fn public_grammar_52_enables_sase_blocks_and_keeps_fences_in_one_item() {
+    assert_eq!(GRAMMAR_REVISION, 52);
+    let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,
         None,
         &CaptureParseOptions::routing_off(),
     )
-    .is_err());
+    .expect("public grammar accepts an opaque SASE tail");
+    assert_eq!(strict.sase_block.set().unwrap().payload, "#plan");
 
     let parsed = parse_for_editor("@work Fix %sase: #plan");
-    assert!(parsed.items[0].sase_block.is_no_edit());
-    assert!(sase_payload_spans(&parsed).is_empty());
+    assert_eq!(parsed.items[0].sase_block.set().unwrap().payload, "#plan");
+    assert_eq!(sase_payload_spans(&parsed), vec![(17, 22)]);
 
-    let gated_split = split_capture_draft("@work Fix\n```sase\n\n@@decl\n```");
+    let split = split_capture_draft("@work Fix\n```sase\n\n@@decl\n```");
     assert_eq!(
-        gated_split.items.len(),
-        2,
-        "default split keeps grammar-51 blank splitting until grammar 52"
+        split.items.len(),
+        1,
+        "grammar 52 binds the child fence to its item before blank splitting"
     );
+    assert_eq!(split.items[0].sase_fences[0].payload, "\n@@decl");
 }
 
 #[test]
@@ -313,15 +315,16 @@ fn child_fences_isolate_multibyte_crlf_blanks_and_following_items_in_both_splits
     let ed_spans = sase_payload_spans(&ed);
     assert_eq!(
         ed_spans.len(),
-        5,
-        "blank body line emits no non-empty highlight span"
+        6,
+        "one payload span is emitted for each body line, including blanks"
     );
+    assert_eq!(ed_spans[1].0, ed_spans[1].1, "blank line is zero-width");
     assert_eq!(
         &raw[ed_spans[0].0..ed_spans[0].1],
         "@research:topic +project %m:@xlarge #plan %o:agent  "
     );
     assert_eq!(
-        &raw[ed_spans[4].0..ed_spans[4].1],
+        &raw[ed_spans[5].0..ed_spans[5].1],
         "Check {{ bead_id }} and $(cmd) and %c %t \\#keep \\%k  "
     );
     assert_eq!(ed.items[1].route.as_deref(), Some("cash"));

@@ -1,0 +1,212 @@
+//! Public grammar 52 SASE payload ranges and client isolation contract.
+
+use crate::support::*;
+use serde_json::Value;
+use std::fs;
+
+fn parse(raw: &str) -> Value {
+    let output = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .output()
+        .expect("run capture-parse");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("parse JSON")
+}
+
+fn complete(raw: &str, cursor: usize) -> Value {
+    let output = bob_command()
+        .arg("capture-complete")
+        .arg("-c")
+        .arg(cursor.to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .output()
+        .expect("run capture-complete");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
+}
+
+fn rewrite(raw: &str, cursor: usize) -> Value {
+    let output = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg(cursor.to_string())
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .output()
+        .expect("run capture-rewrite");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("rewrite JSON")
+}
+
+fn capture_dry_run(
+    vault: &std::path::Path,
+    config: &std::path::Path,
+    raw: &str,
+) -> Value {
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(vault)
+        .arg("--dry-run")
+        .args(["-f", "json", "--", raw])
+        .env("BOB_NOW", "2026-10-07 13:40:00")
+        .env("BOB_CONFIG_FILE", config)
+        .env_remove("BOB_TEST_AGENT_NAME")
+        .env("TZ", "UTC0")
+        .output()
+        .expect("run capture dry-run");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("capture JSON")
+}
+
+fn payload_spans(value: &Value) -> Vec<&Value> {
+    value["spans"]
+        .as_array()
+        .expect("spans")
+        .iter()
+        .filter(|span| span["kind"] == "sase_block_payload")
+        .collect()
+}
+
+#[test]
+fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
+    let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
+    let value = parse(raw);
+    assert_eq!(value["grammar"], 52);
+    let spans = payload_spans(&value);
+    assert_eq!(spans.len(), 1, "{value}");
+    let start = raw.find('🚲').expect("payload emoji");
+    let end = raw.trim_end_matches("\r\n").len();
+    assert_eq!(spans[0]["start"], start);
+    assert_eq!(spans[0]["end"], end);
+    assert_eq!(
+        spans[0]["sase_payload_source"],
+        serde_json::json!({
+            "line_start": 0,
+            "structural_prefix": "",
+            "line_ending": "\r\n"
+        })
+    );
+    assert!(value["spans"].as_array().unwrap().iter().all(|span| {
+        span["kind"] == "sase_block_payload"
+            || (span["end"].as_u64().unwrap() <= start as u64
+                || span["start"].as_u64().unwrap() >= end as u64)
+    }));
+    assert!(
+        value["diagnostics"].as_array().unwrap().is_empty(),
+        "{value}"
+    );
+}
+
+#[test]
+fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
+    let raw = concat!(
+        "@work 🚀 Fix\r\n",
+        "\t```sase\r\n",
+        "\t+demo #plan\r\n",
+        "\t\r\n",
+        "\tCheck {{ bead_id }}\r\n",
+        "\t```\r\n",
+    );
+    let value = parse(raw);
+    assert_eq!(value["grammar"], 52);
+    let spans = payload_spans(&value);
+    assert_eq!(spans.len(), 3, "{value}");
+    assert_eq!(
+        &raw[spans[0]["start"].as_u64().unwrap() as usize
+            ..spans[0]["end"].as_u64().unwrap() as usize],
+        "+demo #plan"
+    );
+    assert_eq!(
+        spans[0]["sase_payload_source"],
+        serde_json::json!({
+            "line_start": raw.find("\t+demo").unwrap(),
+            "structural_prefix": "\t",
+            "line_ending": "\r\n"
+        })
+    );
+    assert_eq!(spans[1]["start"], spans[1]["end"]);
+    assert_eq!(spans[1]["sase_payload_source"]["structural_prefix"], "\t");
+    assert_eq!(spans[1]["sase_payload_source"]["line_ending"], "\r\n");
+    assert_eq!(
+        &raw[spans[2]["start"].as_u64().unwrap() as usize
+            ..spans[2]["end"].as_u64().unwrap() as usize],
+        "Check {{ bead_id }}"
+    );
+    let payload_ranges: Vec<(u64, u64)> = spans
+        .iter()
+        .map(|span| {
+            (
+                span["start"].as_u64().unwrap(),
+                span["end"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert!(value["spans"].as_array().unwrap().iter().all(|span| {
+        span["kind"] == "sase_block_payload"
+            || payload_ranges.iter().all(|(start, end)| {
+                span["end"].as_u64().unwrap() <= *start
+                    || span["start"].as_u64().unwrap() >= *end
+            })
+    }));
+}
+
+#[test]
+fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
+    for raw in [
+        "@work Draft %sase: #plan @fake+task",
+        "@work Draft\n```sase\n#plan @fake+task\n```",
+    ] {
+        let cursor = raw.find("#plan").unwrap() + "#plan".len();
+        let completion = complete(raw, cursor);
+        assert_eq!(completion["grammar"], 52, "{completion}");
+        assert!(completion["context"].is_null(), "{completion}");
+        assert!(completion["auto_apply"].is_null(), "{completion}");
+        assert!(completion["candidates"].as_array().unwrap().is_empty());
+
+        let rewrite = rewrite(raw, cursor);
+        assert_eq!(rewrite["changed"], false, "{rewrite}");
+        assert_eq!(rewrite["text"], raw, "{rewrite}");
+        assert!(rewrite["rule"].is_null(), "{rewrite}");
+    }
+
+    let raw = "\\ %sase: @fake+task #agent";
+    let rewrite = rewrite(raw, 1);
+    assert_eq!(rewrite["changed"], true, "{rewrite}");
+    assert_eq!(rewrite["text"], "# %sase: @fake+task #agent", "{rewrite}");
+}
+
+#[test]
+fn public_capture_dry_run_previews_a_grammar_52_recipe() {
+    let temp = TempDir::new("bob-cli-capture-sase-block-preview");
+    let vault = temp.path().join("vault");
+    fs::create_dir_all(&vault).expect("create vault");
+    fs::write(vault.join("cash.md"), "# Tasks\n").expect("write route note");
+    let config = temp.path().join("config.yml");
+    fs::write(&config, "").expect("write empty config");
+
+    let value = capture_dry_run(&vault, &config, "@cash Draft %sase: #plan");
+    assert_eq!(value["ok"], true, "{value}");
+    assert_eq!(value["dry_run"], true, "{value}");
+    let rows = value["preview_rows"].as_array().expect("preview rows");
+    assert!(
+        rows.iter().any(|row| row["text"] == "\t```sase"),
+        "{rows:?}"
+    );
+    assert!(rows.iter().any(|row| row["text"] == "\t#plan"), "{rows:?}");
+    assert!(rows.iter().any(|row| row["text"] == "\t```"), "{rows:?}");
+    assert_eq!(
+        fs::read_to_string(vault.join("cash.md")).expect("read route note"),
+        "# Tasks\n",
+        "dry-run must not write the recipe"
+    );
+}

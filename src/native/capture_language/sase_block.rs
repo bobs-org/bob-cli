@@ -49,6 +49,71 @@ pub(crate) struct SasePayloadLine {
     pub(crate) end: usize,
 }
 
+/// Source mapping for one `sase_block_payload` span. `structural_prefix`
+/// is removed when constructing the opaque payload, and `line_ending`
+/// preserves the exact separator after this physical line.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct SasePayloadSourceInfo {
+    pub(crate) line_start: usize,
+    pub(crate) structural_prefix: String,
+    pub(crate) line_ending: String,
+}
+
+pub(crate) fn payload_source_infos(
+    raw: &str,
+) -> std::collections::HashMap<(usize, usize), SasePayloadSourceInfo> {
+    if !may_contain_sase(raw) {
+        return std::collections::HashMap::new();
+    }
+    let lines = super::draft::split_physical_lines(raw);
+    let line_endings: std::collections::HashMap<usize, String> = lines
+        .iter()
+        .enumerate()
+        .map(|(index, line)| {
+            let next =
+                lines.get(index + 1).map_or(raw.len(), |next| next.start);
+            (line.start, raw[line.end..next].to_string())
+        })
+        .collect();
+    let mut source_infos = std::collections::HashMap::new();
+
+    for fence in scan_child_fences(raw, &lines) {
+        for line in &fence.body_lines {
+            source_infos.insert(
+                (line.start, line.end),
+                SasePayloadSourceInfo {
+                    line_start: line.raw_start,
+                    structural_prefix: raw
+                        .get(line.raw_start..line.start)
+                        .unwrap_or_default()
+                        .to_string(),
+                    line_ending: line_endings
+                        .get(&line.raw_start)
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
+
+    for line in &lines {
+        if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
+            source_infos.insert(
+                (tail.payload_start, tail.line_end),
+                SasePayloadSourceInfo {
+                    line_start: line.start,
+                    structural_prefix: String::new(),
+                    line_ending: line_endings
+                        .get(&line.start)
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+            );
+        }
+    }
+    source_infos
+}
+
 /// Typed `Set` SASE block recipe with original UTF-8 source ranges.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SaseBlockSet {
@@ -207,6 +272,17 @@ pub(crate) fn scan_child_fences(
                     .push_str(&raw[body_line.end..lines[body_idx + 1].start]);
             }
         }
+        if body_lines.is_empty() && closed {
+            // Keep an addressable empty body point so editor clients can
+            // place the caret in an empty fenced recipe without parsing the
+            // fence structure themselves.
+            let empty_at = lines[index + 1].start;
+            body_lines.push(SasePayloadLine {
+                raw_start: empty_at,
+                start: empty_at,
+                end: empty_at,
+            });
+        }
 
         let opener_range = (open_line.start, open_line.end);
         let closer_range = close_line_index
@@ -229,11 +305,42 @@ pub(crate) fn scan_child_fences(
     fences
 }
 
+/// Cheap test used by editor paths to avoid scanning ordinary capture text.
+pub(crate) fn may_contain_sase(raw: &str) -> bool {
+    raw.contains("%sase") || raw.contains("```") || raw.contains("~~~")
+}
+
+/// Whether the cursor is inside a SASE fence or after an inline `%sase:` /
+/// `%sase!` marker. The full marker range is protected so a completion or
+/// rewrite cannot reinterpret recipe bytes as ordinary capture input.
+pub(crate) fn cursor_in_sase_block(raw: &str, cursor: usize) -> bool {
+    if cursor > raw.len() || !raw.is_char_boundary(cursor) {
+        return false;
+    }
+    if !may_contain_sase(raw) {
+        return false;
+    }
+    let lines = super::draft::split_physical_lines(raw);
+    for fence in scan_child_fences(raw, &lines) {
+        if fence.block_range.0 <= cursor && cursor <= fence.block_range.1 {
+            return true;
+        }
+    }
+    lines.iter().any(|line| {
+        scan_sase_tail_in_line(line.text, line.start).is_some_and(|tail| {
+            tail.delimiter_start <= cursor && cursor <= tail.line_end
+        })
+    })
+}
+
 /// Mask all standalone `sase` child fences and `%sase:` raw tails on a draft
 /// string while preserving every byte offset and line terminator. Used by
 /// template analysis and global `@@` collection so SASE payload bytes never
 /// reach them.
 pub(crate) fn mask_sase_blocks_in_raw(raw: &str) -> String {
+    if !may_contain_sase(raw) {
+        return raw.to_string();
+    }
     let lines = super::draft::split_physical_lines(raw);
     let fences = scan_child_fences(raw, &lines);
     let mut bytes = raw.as_bytes().to_vec();
@@ -274,15 +381,11 @@ impl RawSaseTailHit {
         } else {
             Vec::new()
         };
-        let payload_lines = if self.payload_range.0 < self.payload_range.1 {
-            vec![SasePayloadLine {
-                raw_start: self.line_start,
-                start: self.payload_range.0,
-                end: self.payload_range.1,
-            }]
-        } else {
-            Vec::new()
-        };
+        let payload_lines = vec![SasePayloadLine {
+            raw_start: self.line_start,
+            start: self.payload_range.0,
+            end: self.payload_range.1,
+        }];
         SaseBlockSet {
             syntax: SaseBlockSyntax::InlineTail,
             payload: self.payload,
@@ -845,7 +948,7 @@ pub(crate) fn finalize_strict_sase_block(
 
 /// Editor-side validation & span emission for one parsed item carrying a SASE
 /// scan result. Attaches `item.sase_block`, emits `SpanKind::SaseBlockPayload`
-/// for non-empty payload ranges (including incomplete/open fences when present),
+/// for payload lines (including empty lines and incomplete/open fences when present),
 /// and adds exact diagnostics or editor `Need`s for collisions, incomplete
 /// input, open fences, misplaced clear, and ineligible item shapes.
 pub(crate) fn finalize_editor_sase_block(
@@ -944,18 +1047,16 @@ pub(crate) fn finalize_editor_sase_block(
         }
         SaseGesture::Set(set) => {
             if emit_payload_spans {
-                for &(start, end) in &set.payload_ranges {
-                    if start < end {
-                        parsed.spans.push(Span {
-                            start,
-                            end,
-                            kind: SpanKind::SaseBlockPayload,
-                            project_note: None,
-                            title: None,
-                            key: None,
-                            section_action: None,
-                        });
-                    }
+                for line in &set.payload_lines {
+                    parsed.spans.push(Span {
+                        start: line.start,
+                        end: line.end,
+                        kind: SpanKind::SaseBlockPayload,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
                 }
             }
             // Carry the typed `Set` intent even on unclosed fences or empty

@@ -370,7 +370,7 @@ fn existing_task_set_arm_replace_clear_noop_and_preserves_state_and_missing_eof_
     // 1. Bare lookup before editing retains Ensure Next + exposes existing_sase_block + inferred_route.
     let lookup_preview =
         capture(make_request(&vault, "@work+preview", true), None)
-            .expect("grammar 51 lookup dry run");
+            .expect("grammar 52 lookup dry run");
     let lookup_json = serde_json::to_value(&lookup_preview).unwrap();
     assert_eq!(lookup_json["kind"], "task_toggle", "{lookup_json}");
     assert_eq!(lookup_json["inferred_route"], "work", "{lookup_json}");
@@ -382,21 +382,21 @@ fn existing_task_set_arm_replace_clear_noop_and_preserves_state_and_missing_eof_
     // 2. Grammar 51 tag edit retained and exposes existing_sase_block + inferred_route on dry run.
     let tag_preview =
         capture(make_request(&vault, "@work+preview %o:off", true), None)
-            .expect("grammar 51 tag edit dry run");
+            .expect("grammar 52 tag edit dry run");
     let tag_json = serde_json::to_value(&tag_preview).unwrap();
     assert_eq!(tag_json["kind"], "task_tag");
     assert_eq!(tag_json["inferred_route"], "work");
     assert_eq!(tag_json["existing_sase_block"]["state"], "absent");
 
-    // 3. Public grammar 51 writer STILL treats `%sase:` literally (not enabled yet).
-    let g51_capture = capture(
+    // 3. Public grammar 52 writes a single-line recipe through the same preview contract.
+    let g52_capture = capture(
         make_request(&vault, "@work+preview %sase: #plan", true),
         None,
-    );
-    if let Ok(res) = g51_capture {
-        let val = serde_json::to_value(&res).unwrap();
-        assert_ne!(val["kind"], "task_sase_block");
-    }
+    )
+    .expect("public grammar 52 recipe edit dry run");
+    let g52_json = serde_json::to_value(&g52_capture).unwrap();
+    assert_eq!(g52_json["kind"], "task_sase_block");
+    assert_eq!(g52_json["existing_sase_block"]["state"], "absent");
 
     // 4. Child fence + `%o:agent` arms and sets recipe in one transaction, preserving missing EOF newline.
     let set_and_arm =

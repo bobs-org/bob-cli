@@ -149,7 +149,7 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
-    /// ```` ```sase ```` fences). Gated off until grammar 52 activates.
+    /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
     /// Allow empty inline `%sase:` tails on strict dry-run preload items
     /// resolving to `TaskSaseBlock`, without treating them as deletions.
@@ -174,7 +174,7 @@ impl<'a> CaptureParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            sase_blocks: false,
+            sase_blocks: true,
             allow_empty_sase_preload: false,
         }
     }
@@ -242,7 +242,7 @@ pub(crate) struct EditorParseOptions<'a> {
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
-    /// ```` ```sase ```` fences). Gated off until grammar 52 activates.
+    /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
 }
 
@@ -259,7 +259,7 @@ impl<'a> EditorParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
-            sase_blocks: false,
+            sase_blocks: true,
         }
     }
 
