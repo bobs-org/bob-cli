@@ -186,6 +186,59 @@ fn merge_into_task_writes_payload_and_retires_source() {
 }
 
 #[test]
+fn merge_into_task_adopts_sase_recipe_without_copying_it_under_the_req() {
+    let temp = TempDir::new("bob-task-merge-sase-adoption");
+    let vault = merge_vault(&temp);
+    write_file(
+        &vault.join("inbox.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Bench task ^bench\n",
+            "\t```sase\n",
+            "\t#plan\n",
+            "\t```\n",
+            "\t- Source note\n",
+        ),
+    );
+    write_file(
+        &vault.join("db.md"),
+        concat!(
+            "---\ntype: [[area]]\n---\n\n## Tasks\n\n",
+            "- [ ] #task Upgrade Postgres ^upgrade\n",
+            "\t- 🪢 **LINKS:** [[other#^task]]\n",
+            "\t- [ ] Existing requirement\n",
+        ),
+    );
+
+    let output = run_merge(
+        &temp,
+        &vault,
+        &["-o", "-f", "json", "-i", "db:upgrade", "inbox:bench"],
+        None,
+    );
+    assert_exit(&output, 0);
+    let target = fs::read_to_string(vault.join("db.md")).expect("read target");
+    let link = target.find("LINKS:").expect("link");
+    let recipe = target.find("\t```sase\n\t#plan\n\t```\n").expect("recipe");
+    let old_req = target.find("Existing requirement").expect("old req");
+    let copied_req = target.find("- [ ] Bench task").expect("new req");
+    assert!(
+        link < recipe && recipe < old_req && old_req < copied_req,
+        "{target}"
+    );
+    assert_eq!(target.matches("```sase").count(), 1, "{target}");
+    assert_eq!(target.matches("#plan").count(), 1, "{target}");
+    assert!(target.contains("Source note"), "{target}");
+    let source =
+        fs::read_to_string(vault.join("inbox.md")).expect("read source");
+    assert!(source.contains("[-] #task Bench task"), "{source}");
+    assert!(
+        source.contains("#plan"),
+        "source history lost recipe: {source}"
+    );
+}
+
+#[test]
 fn merge_into_req_owning_task_leaves_task_tidy_with_no_changes() {
     let temp = TempDir::new("bob-task-merge-req-owner");
     let vault = temp.path().join("vault");

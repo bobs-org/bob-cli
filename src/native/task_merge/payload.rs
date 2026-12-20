@@ -10,6 +10,7 @@ use super::{
             split_line_ending, vault_relative_link_target, MovedBlockTargets,
         },
         markdown, note_tasks,
+        note_tasks::sase_blocks::SaseBlock,
         note_tasks::NoteTaskSettings,
         project_dependencies, projects,
         req_instants::OwnerReqGate,
@@ -169,6 +170,82 @@ pub(crate) fn open_subtasks_refusal(
     })
 }
 
+/// Read the usable recipe owned by one task. Empty, well-formed fences are
+/// semantically absent, while malformed ownership fails closed.
+fn task_sase_recipe(
+    contents: &str,
+    task: &note_tasks::NoteTask,
+    context: &MergeContext<'_>,
+) -> Result<Option<String>, MergeError> {
+    let scan = note_tasks::scan(contents, context.task_settings);
+    match scan.sase_block(task.line_index) {
+        SaseBlock::Absent => Ok(None),
+        SaseBlock::Present { text, .. } => Ok(Some(text.clone())),
+        SaseBlock::Invalid { diagnostics, .. } => {
+            let detail = diagnostics
+                .first()
+                .map(|diagnostic| diagnostic.message)
+                .unwrap_or("the block has invalid ownership");
+            let block_id = task.block_id.as_deref().unwrap_or("?");
+            Err(MergeError::new(
+                "merge_sase_block_invalid",
+                format!(
+                    "^{block_id} has an invalid SASE block ({detail}); fix it before merging"
+                ),
+            ))
+        }
+    }
+}
+
+/// Resolve the one recipe that a task destination should retain after this
+/// merge. The target's recipe wins when present; otherwise a source adopts
+/// its recipe. Every other nonempty recipe must match byte for byte.
+fn task_merge_sase_recipe(
+    snapshot: &VaultSnapshot,
+    target: &LocatedTask,
+    sources: &[SourceWork],
+    context: &MergeContext<'_>,
+) -> Result<(Option<String>, Option<String>), MergeError> {
+    let target_recipe = task_sase_recipe(
+        note_contents(snapshot, &target.path)?,
+        &target.task,
+        context,
+    )?;
+    let target_id = target.task.block_id.as_deref().unwrap_or("target");
+    let mut selected = target_recipe
+        .as_ref()
+        .map(|recipe| (recipe.clone(), target_id.to_string()));
+
+    for source in sources
+        .iter()
+        .filter(|source| source.prepared.disposition == SourceDisposition::Open)
+    {
+        let Some(recipe) = task_sase_recipe(
+            note_contents(snapshot, &source.prepared.path)?,
+            &source.located.task,
+            context,
+        )?
+        else {
+            continue;
+        };
+        if let Some((existing, existing_id)) = &selected {
+            if existing != &recipe {
+                return Err(MergeError::new(
+                    "merge_sase_block_conflict",
+                    format!(
+                        "^{existing_id} and ^{} have different SASE recipes; make the blocks byte-identical or clear one before merging",
+                        source.prepared.block_id
+                    ),
+                ));
+            }
+        } else {
+            selected = Some((recipe, source.prepared.block_id.clone()));
+        }
+    }
+
+    Ok((target_recipe, selected.map(|(recipe, _)| recipe)))
+}
+
 /// Validate source identities and structural relationships for the complete
 /// request, including sources that are already closed. This deliberately does
 /// not resolve or create the destination container, so an unchanged retry can
@@ -284,6 +361,14 @@ pub(crate) fn validate_merge_request(
         &sources,
         target_task.as_ref(),
     )?;
+    if matches!(request.target, super::types::MergeContainer::Task(_))
+        && sources.iter().any(|source| {
+            source.prepared.disposition == SourceDisposition::Open
+        })
+        && let Some(target) = target_task.as_ref()
+    {
+        task_merge_sase_recipe(snapshot, target, &sources, context)?;
+    }
     for source in &sources {
         source_payload(
             note_contents(snapshot, &source.located.path)?,
@@ -440,7 +525,7 @@ pub(crate) fn prepare_task_merge(
         source.child_fragments = child_fragments;
     }
 
-    let destination = initial_destination;
+    let mut destination = initial_destination;
     let note_index = context
         .note_index
         .with_additional(snapshot.notes.keys().cloned());
@@ -448,6 +533,25 @@ pub(crate) fn prepare_task_merge(
         &destination.container.kind,
         super::types::PreparedContainerKind::Task
     );
+    if task_destination {
+        let target = target_task.as_ref().ok_or_else(|| {
+            MergeError::new("merge_container_failed", "task target is missing")
+        })?;
+        let (target_recipe, merged_recipe) =
+            task_merge_sase_recipe(snapshot, target, &sources, context)?;
+        if target_recipe.is_none()
+            && let Some(recipe) = merged_recipe
+        {
+            destination.contents = task_block_layout::set_sase_block(
+                &destination.contents,
+                &target.task,
+                &recipe,
+                context.task_settings,
+            )
+            .map_err(|refusal| MergeError::new(refusal.code, refusal.message))?
+            .updated;
+        }
+    }
     let raw_payloads = if task_destination {
         build_req_payloads(&sources, &destination)
     } else {
@@ -659,10 +763,13 @@ fn source_payload(
         return Err(refusal);
     }
 
-    let children = task_children::classify_direct_children(
-        contents,
+    let children = task_children::classify_direct_children_with(
+        &lines,
+        &tasks.markdown,
         &source.task,
-        context.task_settings,
+        &context.task_settings.global_filter,
+        &context.task_settings.gmail_folder,
+        |index| tasks.task_at(index).map(|task| task.status_type.is_open()),
     );
     let end_line = lines
         .iter()
@@ -688,18 +795,29 @@ fn source_payload(
     // Direct list roots define the boundaries of managed child blocks, but
     // authored bytes also include continuations before the first root and
     // paragraphs, tables, or fences with no wrapper bullet. Copy the whole
-    // task body, skipping only direct managed roots and their nested bodies.
+    // task body, skipping direct managed roots and owned SASE fence ranges.
     let body_start = source.task.line_index + 1;
     let mut ranges = Vec::new();
     let mut cursor = body_start;
     for (offset, child) in children.iter().enumerate() {
-        if !child.kind.is_managed() {
+        let is_sase_block =
+            matches!(child.kind, task_children::TaskChildKind::SaseBlock);
+        if !child.kind.is_managed() && !is_sase_block {
             continue;
         }
-        let end = children
-            .get(offset + 1)
-            .map(|next| next.line_index)
-            .unwrap_or(end_line);
+        let end = if is_sase_block {
+            tasks
+                .markdown
+                .fences
+                .iter()
+                .find(|fence| fence.open_line == child.line_index)
+                .map_or(child.line_index + 1, |fence| fence.end_line)
+        } else {
+            children
+                .get(offset + 1)
+                .map(|next| next.line_index)
+                .unwrap_or(end_line)
+        };
         if cursor < child.line_index {
             ranges.push(LineRange {
                 start: cursor,
@@ -731,7 +849,13 @@ fn source_payload(
     }
     let authored_roots = children
         .iter()
-        .filter(|child| !child.kind.is_managed())
+        .filter(|child| {
+            !child.kind.is_managed()
+                && !matches!(
+                    child.kind,
+                    task_children::TaskChildKind::SaseBlock
+                )
+        })
         .count();
     let moved_notes = if authored_roots > 0 {
         authored_roots

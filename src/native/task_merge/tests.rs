@@ -504,6 +504,245 @@ fn mg1_title_only_source_lands_as_one_requirement() {
     assert_eq!(plan.sources[0].moved_notes, 0);
 }
 
+#[test]
+fn merge_sase_recipe_adopts_once_in_zone_three_and_stays_out_of_req_copy() {
+    let snapshot = snapshot(&[
+        (
+            "src.md",
+            concat!(
+                "- [ ] #task Source ^src\n",
+                "\t```sase\n",
+                "\t#plan\n",
+                "\tCheck [[#^recipe-link]]\n",
+                "\t- [ ] #task Literal example #agent ^trap\n",
+                "\t```\n",
+                "\t- Authored note\n",
+            ),
+        ),
+        (
+            "dest.md",
+            concat!(
+                "- [ ] #task Target ^dest\n",
+                "\t- 🪢 **LINKS:** [[other#^task]]\n",
+                "\t- [ ] Existing requirement\n",
+            ),
+        ),
+    ]);
+    let plan = prepare(
+        &snapshot,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:dest"))),
+    )
+    .expect("adopt the source recipe");
+    let destination = post(&plan, "dest.md");
+    let link = destination.find("LINKS:").expect("managed link");
+    let recipe = destination.find("\t```sase\n").expect("recipe");
+    let existing_req = destination
+        .find("Existing requirement")
+        .expect("existing req");
+    let source_req = destination.find("- [ ] Source").expect("source req");
+    assert!(
+        link < recipe && recipe < existing_req && existing_req < source_req
+    );
+    assert_eq!(destination.matches("```sase").count(), 1, "{destination}");
+    assert_eq!(destination.matches("#plan").count(), 1, "{destination}");
+    assert!(
+        destination.contains("#task Literal example #agent ^trap"),
+        "the recipe payload stays opaque: {destination}"
+    );
+    assert!(
+        destination.contains("Check [[#^recipe-link]]"),
+        "{destination}"
+    );
+    let settings = note_tasks::read_settings(Path::new("/no-bob-vault"));
+    assert_eq!(note_tasks::scan(destination, &settings).tasks().len(), 1);
+    assert!(destination.contains("Authored note"), "{destination}");
+    assert_eq!(plan.sources[0].moved_notes, 1);
+}
+
+#[test]
+fn merge_sase_recipe_keeps_target_and_coalesces_identical_sources() {
+    let target_recipe = "\t```sase\n\t#plan\n\t```\n";
+    let snapshot = snapshot(&[
+        (
+            "first.md",
+            "- [ ] #task First ^first\n\t```sase\n\t#plan\n\t```\n",
+        ),
+        (
+            "second.md",
+            "- [ ] #task Second ^second\n\t```sase\n\t#plan\n\t```\n",
+        ),
+        (
+            "dest.md",
+            &format!("- [ ] #task Target ^dest\n{target_recipe}"),
+        ),
+    ]);
+    let plan = prepare(
+        &snapshot,
+        &request(
+            &["first:first", "second:second"],
+            MergeContainer::Task(locator("dest:dest")),
+        ),
+    )
+    .expect("coalesce byte-identical source recipes");
+    let destination = post(&plan, "dest.md");
+    assert!(destination.contains(target_recipe), "{destination}");
+    assert_eq!(destination.matches("```sase").count(), 1, "{destination}");
+    assert_eq!(destination.matches("#plan").count(), 1, "{destination}");
+}
+
+#[test]
+fn merge_sase_recipe_conflicts_and_invalid_ownership_refuse() {
+    let conflicting = snapshot(&[
+        (
+            "first.md",
+            "- [ ] #task First ^first\n\t```sase\n\t#plan\n\t```\n",
+        ),
+        (
+            "second.md",
+            "- [ ] #task Second ^second\n\t```sase\n\t#plan \n\t```\n",
+        ),
+        ("dest.md", "- [ ] #task Target ^dest\n"),
+    ]);
+    let error = prepare(
+        &conflicting,
+        &request(
+            &["first:first", "second:second"],
+            MergeContainer::Task(locator("dest:dest")),
+        ),
+    )
+    .expect_err("whitespace differences are recipe conflicts");
+    assert_eq!(error.code, "merge_sase_block_conflict");
+
+    for source in [
+        "- [ ] #task Source ^src\n\t```sase\n\tone\n\t```\n\t```sase\n\ttwo\n\t```\n",
+        "- [ ] #task Source ^src\n\t```sase\n\tunfinished",
+    ] {
+        let invalid = snapshot(&[
+            ("src.md", source),
+            ("dest.md", "- [ ] #task Target ^dest\n"),
+        ]);
+        let error = prepare(
+            &invalid,
+            &request(&["src:src"], MergeContainer::Task(locator("dest:dest"))),
+        )
+        .expect_err("invalid direct ownership refuses before writing");
+        assert_eq!(error.code, "merge_sase_block_invalid");
+    }
+
+    let invalid_target = snapshot(&[
+        ("src.md", "- [ ] #task Source ^src\n"),
+        (
+            "dest.md",
+            "- [ ] #task Target ^dest\n\t```sase\n\tone\n\t```\n\t```sase\n\ttwo\n\t```\n",
+        ),
+    ]);
+    let error = prepare(
+        &invalid_target,
+        &request(&["src:src"], MergeContainer::Task(locator("dest:dest"))),
+    )
+    .expect_err("invalid target ownership refuses too");
+    assert_eq!(error.code, "merge_sase_block_invalid");
+}
+
+#[test]
+fn merge_sase_recipe_stays_on_source_for_drawer_destination() {
+    let original = concat!(
+        "- [ ] #task Source ^src\n",
+        "\t```sase\n",
+        "\t#plan\n",
+        "\t```\n",
+        "\t- Authored note\n",
+    );
+    let before = snapshot(&[
+        ("src.md", original),
+        ("dest.md", "- [ ] #task Target ^dest\n"),
+    ]);
+    let drawer_plan = plan(
+        &before,
+        &request(
+            &["src:src"],
+            MergeContainer::Drawer(
+                locator("dest:dest"),
+                DrawerSelector {
+                    text: "Notes".to_string(),
+                    exact: true,
+                },
+            ),
+        ),
+    )
+    .expect("merge authored note into drawer");
+    let destination = drawer_plan
+        .postimages
+        .get(Path::new("dest.md"))
+        .expect("destination postimage");
+    assert!(!destination.contains("#plan"), "{destination}");
+    let source = drawer_plan
+        .postimages
+        .get(Path::new("src.md"))
+        .expect("retained source tombstone");
+    assert!(source.contains("[-] #task Source"), "{source}");
+    assert!(source.contains("#plan"), "{source}");
+    assert!(source.contains("Authored note"), "{source}");
+
+    let section_before = snapshot(&[
+        ("src.md", original),
+        (
+            "areas/work.md",
+            "---\ntype: [[area]]\n---\n## Future Work\n",
+        ),
+    ]);
+    let section_plan = plan(
+        &section_before,
+        &request(
+            &["src:src"],
+            MergeContainer::Section {
+                note: "areas/work".to_string(),
+                selector: DrawerSelector {
+                    text: "Future Work".to_string(),
+                    exact: true,
+                },
+            },
+        ),
+    )
+    .expect("merge into section");
+    let section = section_plan
+        .postimages
+        .get(Path::new("areas/work.md"))
+        .expect("section postimage");
+    assert!(!section.contains("#plan"), "{section}");
+    let source = section_plan
+        .postimages
+        .get(Path::new("src.md"))
+        .expect("section source history");
+    assert!(source.contains("#plan"), "{source}");
+}
+
+#[test]
+fn merge_sase_recipe_adoption_works_with_source_and_target_in_same_note() {
+    let contents = concat!(
+        "- [ ] #task Source ^src\n",
+        "\t```sase\n",
+        "\t#plan\n",
+        "\t```\n",
+        "- [ ] #task Target ^dest\n",
+        "\t- [ ] Existing requirement\n",
+    );
+    let before = snapshot(&[("tasks.md", contents)]);
+    let plan = plan(
+        &before,
+        &request(&["tasks:src"], MergeContainer::Task(locator("tasks:dest"))),
+    )
+    .expect("same-note merge");
+    let after = plan
+        .postimages
+        .get(Path::new("tasks.md"))
+        .expect("same-note postimage");
+    assert_eq!(after.matches("```sase").count(), 2, "{after}");
+    assert_eq!(after.matches("#plan").count(), 2, "{after}");
+    assert!(after.contains("[-] #task Source"), "{after}");
+    assert!(after.contains("- [ ] #task Target"), "{after}");
+}
+
 fn merge_minute() -> chrono::NaiveDateTime {
     NaiveDate::from_ymd_opt(2026, 11, 3)
         .and_then(|date| date.and_hms_opt(14, 32, 0))

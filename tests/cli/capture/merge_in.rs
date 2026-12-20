@@ -348,6 +348,40 @@ fn merge_in_creates_target_and_appends_sources_after_authored_notes() {
 }
 
 #[test]
+fn merge_in_adopts_source_recipe_into_the_draft_created_target() {
+    let (_temp, vault, day_file) = setup_merge_vault("merge_in_sase_adoption");
+    write_file(
+        &vault.join("a.md"),
+        &area_with_tasks(concat!(
+            "- [ ] #task Source recipe ^f\n",
+            "\t```sase\n",
+            "\t#research_swarm(gemini=true)\n",
+            "\t```\n",
+            "\t- Keep this note\n",
+        )),
+    );
+    let draft = "New target @inbox < @a+f";
+    let before = snapshot(&vault);
+    let preview = capture_json(&vault, &day_file, draft, true);
+    assert_success(&preview);
+    assert_eq!(snapshot(&vault), before, "dry run stays write-free");
+
+    let output = capture_json(&vault, &day_file, draft, false);
+    assert_success(&output);
+    let inbox = fs::read_to_string(vault.join("inbox.md")).expect("inbox");
+    assert_eq!(inbox.matches("```sase").count(), 1, "{inbox}");
+    assert_eq!(
+        inbox.matches("#research_swarm(gemini=true)").count(),
+        1,
+        "{inbox}"
+    );
+    assert!(inbox.contains("Keep this note"), "{inbox}");
+    let source = fs::read_to_string(vault.join("a.md")).expect("source");
+    assert!(source.contains("[-] #task Source recipe"), "{source}");
+    assert!(source.contains("#research_swarm(gemini=true)"), "{source}");
+}
+
+#[test]
 fn merge_in_bytes_match_the_equivalent_two_item_transfer() {
     let (_temp_left, left_vault, left_day) =
         setup_merge_vault("merge_in_equiv_left");

@@ -900,6 +900,69 @@ fn transfer_merge_task_copies_retires_and_keeps_source_notes() {
 }
 
 #[test]
+fn transfer_merge_adopts_sase_recipe_and_retains_source_history() {
+    let (_temp, vault, day) = setup_merge_vault("transfer-merge-sase-adoption");
+    write_file(
+        &vault.join("inbox.md"),
+        &area_with_tasks(concat!(
+            "- [ ] #task Bench task ^bench\n",
+            "\t```sase\n",
+            "\t#plan\n",
+            "\t```\n",
+            "\t- Source note\n",
+        )),
+    );
+    let output =
+        capture_json(&vault, &day, "@inbox+bench > @db+upgrade", false);
+    assert_success(&output);
+    let target = fs::read_to_string(vault.join("db.md")).expect("target");
+    assert_eq!(target.matches("```sase").count(), 1, "{target}");
+    assert_eq!(target.matches("#plan").count(), 1, "{target}");
+    assert!(target.contains("Source note"), "{target}");
+    let source = fs::read_to_string(vault.join("inbox.md")).expect("source");
+    assert!(source.contains("[-] #task Bench task"), "{source}");
+    assert!(
+        source.contains("#plan"),
+        "source history lost recipe: {source}"
+    );
+}
+
+#[test]
+fn signed_capture_merge_refuses_sase_recipe_adoption_atomically() {
+    let (temp, vault, day) =
+        setup_merge_vault("transfer-merge-sase-signed-refusal");
+    write_file(
+        &vault.join("inbox.md"),
+        &area_with_tasks(concat!(
+            "- [ ] #task Bench task ^bench\n",
+            "\t```sase\n",
+            "\t#plan\n",
+            "\t```\n",
+        )),
+    );
+    let config = temp.path().join("bob-config.yml");
+    write_file(&config, "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n");
+    let before = markdown_snapshot(&vault);
+    let output = bob_command()
+        .arg("capture")
+        .arg("-b")
+        .arg(&vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("@inbox+bench > @db+upgrade")
+        .env("BOB_DAY_FILE", &day)
+        .env("BOB_NOW", NOW)
+        .env("BOB_CONFIG_FILE", &config)
+        .env("BOB_TEST_AGENT_NAME", "merge-worker")
+        .output()
+        .expect("run signed merge capture");
+    assert!(!output.status.success(), "{}", format_output(&output));
+    assert_eq!(json_body(&output)["code"], "agent_request_refused");
+    assert_eq!(markdown_snapshot(&vault), before, "refusal must be atomic");
+}
+
+#[test]
 fn transfer_merge_reports_target_and_tombstone_in_same_note() {
     let (_temp, vault, day) = setup_merge_vault("transfer-merge-same-note");
     write_file(
