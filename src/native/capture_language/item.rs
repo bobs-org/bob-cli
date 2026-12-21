@@ -716,6 +716,14 @@ pub(super) fn parse_capture_item_with_sase<'a>(
         )
         .map_err(|(code, msg)| CaptureItemParseError::coded(code, msg))?;
     }
+    if let Some(retired) = item.lines.iter().find_map(|line| {
+        crate::native::agent_tags::first_retired_tag(line.raw.text)
+    }) {
+        return Err(CaptureItemParseError::coded(
+            crate::native::agent_tags::RETIRED_AGENT_TAG,
+            crate::native::agent_tags::retired_capture_message(retired),
+        ));
+    }
     // Whole-draft Go To claims read the raw item, before type-marker and
     // directive masking, so execution, the editor parse, and completion see
     // the same query token. Keep these refusals ahead of every other item

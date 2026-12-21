@@ -178,7 +178,7 @@ fn unlisted_builtins_still_parse_and_unlisted_seeds_drop_out() {
         "bob-cli-task-tag-config-unlisted",
         "capture:\n  tags:\n    - waiting\n",
     );
-    for draft in ["Walk %o:off", "Triage %o:agent_plan"] {
+    for draft in ["Walk %o:off", "Triage %o:agent"] {
         let output = capture(&fixture, draft, true);
         assert_success(&output);
     }

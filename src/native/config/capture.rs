@@ -762,6 +762,16 @@ fn parse_task_tag_entry(
         );
         return None;
     }
+    if let Some(retired) = task_tags::retired_agent_tag(&name) {
+        push_task_tag_warning(
+            warnings,
+            format!(
+                "capture.tags entry {position} (`{name}`) is a retired agent request tag; {}; skipping it",
+                crate::native::agent_tags::retired_capture_message(retired)
+            ),
+        );
+        return None;
+    }
     let mut candidate = TaskTagCandidate {
         position,
         name,
@@ -2057,8 +2067,6 @@ mod tests {
                 ("on", true),
                 ("area/sub-tag", true),
                 ("agent", false),
-                ("agent_plan", false),
-                ("agent_research", false),
                 ("off", false),
             ]
         );
@@ -2087,15 +2095,13 @@ mod tests {
 
     #[test]
     fn task_tags_seed_list_matches_the_builtin_catalog() {
-        // The chezmoi seed (`seed_catalog = six_agent_a`) and the key-absent
+        // The managed current catalog seed and the key-absent
         // default agree entry for entry.
         let config = parse_tags(concat!(
             "capture:\n",
             "  tags:\n",
             "    - tag: agent\n",
             "      accelerator: a\n",
-            "    - agent_plan\n",
-            "    - agent_research\n",
             "    - \"off\"\n",
             "    - \"on\"\n",
             "    - hide\n",
@@ -2146,13 +2152,7 @@ mod tests {
         assert!(config.warnings.is_empty());
         assert_eq!(
             names(&config),
-            [
-                ("agent", false),
-                ("agent_plan", false),
-                ("agent_research", false),
-                ("off", false),
-                ("on", false),
-            ]
+            [("agent", false), ("off", false), ("on", false),]
         );
         assert_eq!(config.catalog.lookup("hide"), None);
     }
@@ -2216,6 +2216,36 @@ mod tests {
         assert!(has_warning(&config, &["entry 11 needs a `tag` name"]));
         assert!(has_warning(&config, &["entry 12 needs a `tag` name"]));
         assert_eq!(config.warnings.len(), 11, "{:?}", config.warnings);
+    }
+
+    #[test]
+    fn task_tags_skip_retired_names_without_dropping_other_configured_tags() {
+        let config = parse_tags(concat!(
+            "capture:\n",
+            "  tags:\n",
+            "    - agent_plan\n",
+            "    - AGENT_RESEARCH\n",
+            "    - waiting\n",
+        ));
+        assert_eq!(
+            names(&config),
+            [
+                ("waiting", true),
+                ("agent", false),
+                ("off", false),
+                ("on", false)
+            ]
+        );
+        assert_eq!(config.catalog.lookup("agent_plan"), None);
+        assert_eq!(config.catalog.lookup("agent_research"), None);
+        assert!(has_warning(
+            &config,
+            &["entry 1", "agent_plan", "retired agent request tag"]
+        ));
+        assert!(has_warning(
+            &config,
+            &["entry 2", "AGENT_RESEARCH", "retired agent request tag"]
+        ));
     }
 
     #[test]

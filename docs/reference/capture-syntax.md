@@ -1632,9 +1632,9 @@ Contract: [Typing tasks with `#<type>`](../capture.md#typing-tasks-with-type).
 
 ### `#<type>` {#hash-type}
 
-[Clock tags](vault-format.md#task-clock-tags-and-note-defaults) and
-`#agent`, `#agent_plan`, `#agent_research` remain literal tags on new tasks.
-They never appear as types.
+[Clock tags](vault-format.md#task-clock-tags-and-note-defaults) and `#agent`
+remain literal tags, never types. Capture rejects retired `#agent_plan` and
+`#agent_research` with recipe hints.
 
 An edge `#type` types or retypes its target. Slugs start with an ASCII letter
 and use letters, digits, or hyphens; quote other names (`#"DEEP WORK"`).

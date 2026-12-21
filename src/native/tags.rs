@@ -353,22 +353,6 @@ mod tests {
                     Some("agent"),
                     Some("violet")
                 ),
-                (
-                    "agent_plan",
-                    Some("p"),
-                    true,
-                    true,
-                    Some("agent"),
-                    Some("violet"),
-                ),
-                (
-                    "agent_research",
-                    Some("r"),
-                    true,
-                    true,
-                    Some("agent"),
-                    Some("violet"),
-                ),
                 ("off", Some("of"), true, true, Some("clock"), None),
                 ("on", None, true, true, Some("clock"), Some("green")),
                 ("hide", Some("h"), true, false, None, None),
@@ -421,13 +405,7 @@ mod tests {
                 .iter()
                 .map(|row| (row.name.as_str(), row.accelerator.as_deref()))
                 .collect::<Vec<_>>(),
-            [
-                ("agent", None),
-                ("agent_plan", None),
-                ("agent_research", None),
-                ("off", None),
-                ("on", None),
-            ]
+            [("agent", None), ("off", None), ("on", None),]
         );
         assert_eq!(report.warnings[0].message, "capture.tags: demo");
     }

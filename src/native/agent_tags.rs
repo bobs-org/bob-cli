@@ -178,6 +178,27 @@ pub(crate) fn first_retired_tag(
     line_tags(line).into_iter().find(|entry| entry.is_retired())
 }
 
+/// The retired request tag named without its leading `#`, if any.
+pub(crate) fn retired_request_tag(
+    name: &str,
+) -> Option<&'static AgentRequestTag> {
+    AGENT_REQUEST_TAGS.iter().find(|entry| {
+        entry.is_retired() && entry.tag[1..].eq_ignore_ascii_case(name)
+    })
+}
+
+/// Capture teaching for a retired request tag. The recipe payload follows
+/// the active `#agent` tag and is deliberately not synthesized as an edit.
+pub(crate) fn retired_capture_message(entry: &AgentRequestTag) -> String {
+    match entry.replacement_recipe() {
+        Some(recipe) => format!(
+            "`{}` is retired — write `%o:agent %sase: {recipe}`",
+            entry.tag
+        ),
+        None => format!("`{}` is retired", entry.tag),
+    }
+}
+
 /// Teaching refusal when bind would consume or infer a retired tag.
 pub(crate) fn retired_bind_message(entry: &AgentRequestTag) -> String {
     match entry.replacement_recipe() {

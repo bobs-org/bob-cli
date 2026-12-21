@@ -253,7 +253,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 52` for the capture-language revision while \
+Success JSON reports `grammar: 53` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -1737,6 +1737,7 @@ impl CaptureParseResult {
                 })
             },
         ));
+        diagnostics.extend(retired_agent_tag_diagnostics(&masked_sase));
         let relation_grammar = relation_grammar_for(&masked_sase);
         let relations = parse_relations(&parse.relations);
         let top_list = items.first().and_then(|item| item.list.clone());
@@ -3480,6 +3481,27 @@ fn refusal_diagnostic(
         range: Some(range),
         rewrite: None,
     })
+}
+
+fn retired_agent_tag_diagnostics(text: &str) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
+    let mut line_start = 0;
+    for line in text.split_inclusive('\n') {
+        for (start, end, entry) in super::agent_tags::line_tag_spans(line)
+            .into_iter()
+            .filter(|(_, _, entry)| entry.is_retired())
+        {
+            diagnostics.push(Diagnostic {
+                severity: Severity::Error,
+                code: super::agent_tags::RETIRED_AGENT_TAG,
+                message: super::agent_tags::retired_capture_message(entry),
+                range: Some((line_start + start, line_start + end)),
+                rewrite: None,
+            });
+        }
+        line_start += line.len();
+    }
+    diagnostics
 }
 
 fn deduplicate_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
@@ -5974,7 +5996,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 52);
+        assert_eq!(value["grammar"], 53);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6046,7 +6068,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 52);
+        assert_eq!(value["grammar"], 53);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6905,7 +6927,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 52);
+        assert_eq!(value["grammar"], 53);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

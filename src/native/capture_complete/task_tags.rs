@@ -186,10 +186,10 @@ mod tests {
         assert_eq!(tag_match(&agent, "gen"), Some(TagMatch::Substring));
         assert_eq!(tag_match(&agent, "x"), None);
 
-        let plan = entry("agent_plan", None);
-        assert_eq!(tag_match(&plan, "a"), Some(TagMatch::Prefix));
+        let plan = entry("work_plan", None);
+        assert_eq!(tag_match(&plan, "w"), Some(TagMatch::Prefix));
         assert_eq!(tag_match(&plan, "plan"), Some(TagMatch::Segment));
-        assert_eq!(tag_match(&plan, "agent_p"), Some(TagMatch::Prefix));
+        assert_eq!(tag_match(&plan, "work_p"), Some(TagMatch::Prefix));
         assert_eq!(tag_match(&plan, "lan"), Some(TagMatch::Substring));
 
         for name in ["work-deep", "work/deep"] {
@@ -227,21 +227,15 @@ mod tests {
                 .map(|row| row.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(
-            names(""),
-            ["agent", "agent_plan", "agent_research", "off", "on", "hide"]
-        );
-        assert_eq!(names("a"), ["agent", "agent_plan", "agent_research"]);
+        assert_eq!(names(""), ["agent", "off", "on", "hide"]);
+        assert_eq!(names("a"), ["agent"]);
         assert_eq!(names("o"), ["off", "on"]);
-        assert_eq!(names("p"), ["agent_plan"]);
-        assert_eq!(names("r"), ["agent_research"]);
+        assert_eq!(names("p"), Vec::<String>::new());
+        assert_eq!(names("r"), Vec::<String>::new());
         // An exact name drops the tags it does not match.
         assert_eq!(names("on"), ["on"]);
         // Substring rows list after every stronger rank.
-        assert_eq!(
-            names("e"),
-            ["agent", "agent_plan", "agent_research", "hide"]
-        );
+        assert_eq!(names("e"), ["agent", "hide"]);
         assert_eq!(names("zz"), Vec::<String>::new());
     }
 

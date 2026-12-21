@@ -537,19 +537,11 @@ mod tests {
         );
         assert_eq!(
             not_configured_error("%o:zzz", &[], catalog),
-            "`%o:zzz` is not a configured tag — the tags are #agent, #agent_plan, #agent_research, #off, #on, #hide"
+            "`%o:zzz` is not a configured tag — the tags are #agent, #off, #on, #hide"
         );
         assert_eq!(
             group_conflict_error("%o:on", "%o:off", TaskTagGroup::Clock),
             "`%o:on` and `%o:off` are both clock tags — keep one"
-        );
-        assert_eq!(
-            group_conflict_error(
-                "%o:agent_plan",
-                "%o:agent",
-                TaskTagGroup::Agent
-            ),
-            "`%o:agent_plan` and `%o:agent` are both agent tags — keep one"
         );
     }
 

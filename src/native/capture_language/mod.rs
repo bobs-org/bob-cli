@@ -126,7 +126,8 @@ mod type_marker;
 /// Grammar 49 adds the `%a` agent request task directive, which writes
 /// `#agent` onto the new task its line creates (previously `%a` was an
 /// unknown directive), and reserves the exact `#agent`, `#agent_plan`, and
-/// `#agent_research` edge tags as task tags, never type markers.
+/// `#agent_research` edge tags as task tags, never type markers. Capture
+/// refuses the two retired spellings when they appear in a writable draft.
 /// Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` directive over the
 /// task-tag catalog, written after the title in typed order. Bare `%o` and
 /// `%o:` are incomplete (the editor needs `task_tag`; strict capture
@@ -138,7 +139,9 @@ mod type_marker;
 /// Grammar 52 adds opaque SASE recipe payloads to new tasks and explicit
 /// `@route+id` edits, reports byte-accurate `sase_block_payload` spans, and
 /// keeps those spans out of completion, rewrite, and route interpretation.
-pub(crate) const GRAMMAR_REVISION: u32 = 52;
+/// Grammar 53 retires the two legacy agent request tags and reserves them from
+/// configuration and capture rewrites.
+pub(crate) const GRAMMAR_REVISION: u32 = 53;
 
 #[cfg(test)]
 mod tests;

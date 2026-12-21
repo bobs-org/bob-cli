@@ -645,6 +645,16 @@ impl CaptureBatchPlanner {
                     "`{token}` names no task tag Bob can write"
                 ))
             })?;
+            if entry.group
+                == Some(crate::native::task_tags::TaskTagGroup::Agent)
+                && let Some(retired) =
+                    crate::native::agent_tags::first_retired_tag(&updated_line)
+            {
+                return Err(CaptureError::usage_code(
+                    crate::native::agent_tags::retired_capture_message(retired),
+                    crate::native::agent_tags::RETIRED_AGENT_TAG,
+                ));
+            }
             let tags =
                 crate::native::task_line_tags::read(&updated_line, catalog);
             let should_add = if let Some(group) = entry.group {

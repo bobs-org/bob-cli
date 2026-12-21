@@ -519,8 +519,8 @@ fn tag_spec() -> &'static capture_language::DirectiveSpec {
         .expect("registered tag directive")
 }
 
-/// "Writes a tag after the task text — #agent, #agent_plan,
-/// #agent_research, …": the first few listed catalog tags.
+/// "Writes a tag after the task text — #agent, #off, #on, …": the first
+/// few listed catalog tags.
 fn tag_row_detail(request: &DirectiveRequest<'_>) -> String {
     let listed = request
         .options

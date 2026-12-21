@@ -56,8 +56,8 @@ fn sase_payload_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 }
 
 #[test]
-fn public_grammar_52_enables_sase_blocks_and_keeps_fences_in_one_item() {
-    assert_eq!(GRAMMAR_REVISION, 52);
+fn public_grammar_53_keeps_sase_blocks_compatible() {
+    assert_eq!(GRAMMAR_REVISION, 53);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,

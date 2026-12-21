@@ -1,14 +1,15 @@
 //! The task tags a capture directive can write.
 //!
-//! Five tags are reserved and always parse: the clock pair (`#off`, `#on`)
-//! and the agent request family (`#agent`, `#agent_plan`,
-//! `#agent_research`). Each carries a conflict group: a task holds at most
-//! one clock tag and at most one agent mode. The vault readers stay in
-//! `clock_tags` and `agent_tags`; this table names their spellings instead
-//! of repeating them.
+//! Three tags are reserved and always parse: the clock pair (`#off`, `#on`)
+//! and the active agent request tag (`#agent`). Each carries a conflict
+//! group: a task holds at most one clock tag and one agent request tag. The
+//! retired agent spellings stay reserved against user configuration, but
+//! are not writable catalog entries. The vault readers stay in `clock_tags`
+//! and `agent_tags`; this table names their spellings instead of repeating
+//! them.
 //!
 //! [`TaskTagCatalog`] is the ordered vocabulary capture resolves task-tag
-//! names against: the five reserved built-ins plus `#hide` by default, or
+//! names against: the three reserved built-ins plus `#hide` by default, or
 //! the `capture.tags` list ([`TaskTagCatalog::configured`]) when the key is
 //! present. Each process builds one catalog at its capture entry point and
 //! threads it through the parse options; a `None` options field means
@@ -21,9 +22,7 @@
 
 use std::sync::LazyLock;
 
-use crate::native::agent_tags::{
-    AGENT_PLAN_TAG, AGENT_RESEARCH_TAG, AGENT_TAG,
-};
+use crate::native::agent_tags::AGENT_TAG;
 use crate::native::clock_tags::{OFF_TAG, ON_TAG};
 use crate::native::note_tasks::bounded_levenshtein;
 use crate::native::pomodoro_homes::Hue;
@@ -42,7 +41,7 @@ pub(crate) const AGENT: &str = "agent";
 pub(crate) enum TaskTagGroup {
     /// `#off` / `#on`: at most one per task.
     Clock,
-    /// `#agent`, `#agent_plan`, `#agent_research`: at most one agent mode.
+    /// `#agent`: at most one agent request tag.
     Agent,
 }
 
@@ -70,28 +69,14 @@ pub(crate) struct BuiltinTaskTag {
     pub(crate) description: &'static str,
 }
 
-/// The five reserved built-ins, in default menu order.
-pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
+/// The three reserved writable built-ins, in default menu order.
+pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 3] = [
     BuiltinTaskTag {
         name: AGENT,
         tag: AGENT_TAG,
         group: TaskTagGroup::Agent,
         hue: Some(Hue::Violet),
         description: "Ask Bob to hand this task to a SASE agent",
-    },
-    BuiltinTaskTag {
-        name: "agent_plan",
-        tag: AGENT_PLAN_TAG,
-        group: TaskTagGroup::Agent,
-        hue: Some(Hue::Violet),
-        description: "Ask Bob to hand this task to a SASE planning agent",
-    },
-    BuiltinTaskTag {
-        name: "agent_research",
-        tag: AGENT_RESEARCH_TAG,
-        group: TaskTagGroup::Agent,
-        hue: Some(Hue::Violet),
-        description: "Ask Bob to hand this task to a SASE research agent",
     },
     BuiltinTaskTag {
         name: OFF,
@@ -110,12 +95,19 @@ pub(crate) const BUILTIN_TASK_TAGS: [BuiltinTaskTag; 5] = [
     },
 ];
 
-/// Whether `name` (no `#`) is one of the five reserved built-ins, which
-/// always parse whatever the configured catalog lists. Membership in
-/// [`BUILTIN_TASK_TAGS`], matched ignoring ASCII case like catalog lookup;
-/// never inferred from a catalog entry's [`TaskTagOrigin`].
+/// Whether `name` (no `#`) is reserved against task-type or personal-tag
+/// reuse. Current built-ins always parse whatever the configured catalog
+/// lists; retired agent names remain reserved but never enter the catalog.
+/// Matching ignores ASCII case like catalog lookup.
 pub(crate) fn is_reserved(name: &str) -> bool {
-    reserved_builtin(name).is_some()
+    reserved_builtin(name).is_some() || retired_agent_tag(name).is_some()
+}
+
+/// Retired request-tag spelling reserved from capture configuration.
+pub(crate) fn retired_agent_tag(
+    name: &str,
+) -> Option<&'static crate::native::agent_tags::AgentRequestTag> {
+    crate::native::agent_tags::retired_request_tag(name)
 }
 
 /// The reserved built-in named `name`, ignoring ASCII case.
@@ -126,7 +118,7 @@ fn reserved_builtin(name: &str) -> Option<&'static BuiltinTaskTag> {
 }
 
 /// `#hide` keeps a task out of walks, plan counts, and pull-in offers;
-/// the built-in catalog seeds it ungrouped after the reserved five.
+/// the built-in catalog seeds it ungrouped after the reserved three.
 const HIDE: &str = "hide";
 
 /// The one built-in letter accelerator: `agent` claims `a`.
@@ -202,8 +194,7 @@ static BUILTIN_CATALOG: LazyLock<TaskTagCatalog> =
 
 impl TaskTagCatalog {
     /// The key-absent default, in menu order: `agent` (accelerator `a`),
-    /// `agent_plan`, `agent_research`, `off`, `on`, `hide`. Every entry is
-    /// listed with origin `builtin`.
+    /// `off`, `on`, `hide`. Every entry is listed with origin `builtin`.
     pub(crate) fn builtin() -> Self {
         let mut entries = BUILTIN_TASK_TAGS
             .iter()
@@ -227,7 +218,7 @@ impl TaskTagCatalog {
     /// The catalog a present `capture.tags` key yields. `listed` is
     /// authoritative for menu membership, order, descriptions, and
     /// accelerators: every entry is listed, in the given order, with only
-    /// the accelerator it configures. A name Bob seeds (the reserved five
+    /// the accelerator it configures. A name Bob seeds (the reserved three
     /// and `hide`) keeps Bob's spelling, group, hue, and, unless the entry
     /// sets one, description, with origin `builtin`; any other name is a
     /// personal tag with origin `config`, its configured spelling, no group,
@@ -596,7 +587,7 @@ mod tests {
     use crate::native::{agent_tags, clock_tags, reserved_tags};
 
     #[test]
-    fn names_match_the_vault_readers_spellings() {
+    fn active_catalog_names_match_the_vault_readers_spellings() {
         for entry in &BUILTIN_TASK_TAGS {
             assert_eq!(entry.tag, format!("#{}", entry.name));
             assert!(reserved_tags::is_reserved_type_name(entry.name));
@@ -607,13 +598,12 @@ mod tests {
             .filter(|entry| entry.group == TaskTagGroup::Agent)
             .map(|entry| entry.tag)
             .collect::<Vec<_>>();
-        assert_eq!(
-            agent_family,
-            agent_tags::AGENT_REQUEST_TAGS
-                .iter()
-                .map(|entry| entry.tag)
-                .collect::<Vec<_>>()
-        );
+        assert_eq!(agent_family, [agent_tags::AGENT_TAG]);
+        for retired in
+            [agent_tags::AGENT_PLAN_TAG, agent_tags::AGENT_RESEARCH_TAG]
+        {
+            assert!(agent_tags::retired_request_tag(&retired[1..]).is_some());
+        }
         let clock = BUILTIN_TASK_TAGS
             .iter()
             .filter(|entry| entry.group == TaskTagGroup::Clock)
@@ -633,25 +623,25 @@ mod tests {
         assert_eq!(hue(OFF), None);
         assert_eq!(hue("hide"), None);
         assert_eq!(hue(ON), Some(Hue::Green));
-        for name in [AGENT, "agent_plan", "agent_research"] {
-            assert_eq!(hue(name), Some(Hue::Violet));
-        }
+        assert_eq!(hue(AGENT), Some(Hue::Violet));
+        assert_eq!(TaskTagCatalog::builtin_ref().lookup("agent_plan"), None);
+        assert_eq!(
+            TaskTagCatalog::builtin_ref().lookup("agent_research"),
+            None
+        );
         assert_eq!(TaskTagGroup::Clock.as_str(), "clock");
         assert_eq!(TaskTagGroup::Agent.as_str(), "agent");
     }
 
     #[test]
-    fn builtin_catalog_seeds_six_listed_tags_in_menu_order() {
+    fn builtin_catalog_seeds_four_listed_tags_in_menu_order() {
         let catalog = TaskTagCatalog::builtin();
         let names = catalog
             .entries()
             .iter()
             .map(|entry| entry.name.as_str())
             .collect::<Vec<_>>();
-        assert_eq!(
-            names,
-            ["agent", "agent_plan", "agent_research", "off", "on", "hide"]
-        );
+        assert_eq!(names, ["agent", "off", "on", "hide"]);
         let accelerators = catalog
             .entries()
             .iter()
@@ -691,10 +681,8 @@ mod tests {
             (agent.name.as_str(), agent.tag.as_str()),
             ("agent", "#agent")
         );
-        assert_eq!(
-            catalog.lookup("Agent_Plan").map(|entry| entry.tag.as_str()),
-            Some("#agent_plan")
-        );
+        assert_eq!(catalog.lookup("Agent_Plan"), None);
+        assert_eq!(catalog.lookup("agent_research"), None);
         assert_eq!(catalog.lookup("#agent"), None);
         assert_eq!(catalog.lookup("agen"), None);
         assert_eq!(catalog.lookup(""), None);
@@ -763,12 +751,18 @@ mod tests {
     }
 
     #[test]
-    fn reserved_names_are_exactly_the_five_builtins() {
-        let reserved = ["agent", "agent_plan", "agent_research", "off", "on"];
-        for name in reserved {
+    fn builtins_and_retired_names_are_reserved_without_relisting_retired_tags()
+    {
+        let builtins = ["agent", "off", "on"];
+        for name in builtins {
             assert!(is_reserved(name), "{name}");
         }
         assert!(is_reserved("AGENT"));
+        for retired in ["agent_plan", "agent_research"] {
+            assert!(is_reserved(retired), "{retired}");
+            assert!(retired_agent_tag(retired).is_some());
+            assert!(TaskTagCatalog::builtin_ref().lookup(retired).is_none());
+        }
         for name in ["hide", "#agent", "agents", "offclock", "", "task"] {
             assert!(!is_reserved(name), "{name}");
         }
@@ -778,7 +772,7 @@ mod tests {
                 .iter()
                 .filter(|entry| is_reserved(&entry.name))
                 .count(),
-            reserved.len()
+            builtins.len()
         );
     }
 
@@ -794,8 +788,6 @@ mod tests {
             accelerators,
             [
                 ("agent", Some("a".into())),
-                ("agent_plan", Some("p".into())),
-                ("agent_research", Some("r".into())),
                 ("off", Some("of".into())),
                 ("on", None),
                 ("hide", Some("h".into())),

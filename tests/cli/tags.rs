@@ -198,28 +198,6 @@ fn builtin_json_snapshot() {
                     "reserved": true
                 },
                 {
-                    "name": "agent_plan",
-                    "tag": "#agent_plan",
-                    "description": "Ask Bob to hand this task to a SASE planning agent",
-                    "accelerator": "p",
-                    "origin": "builtin",
-                    "group": "agent",
-                    "hue": "violet",
-                    "listed": true,
-                    "reserved": true
-                },
-                {
-                    "name": "agent_research",
-                    "tag": "#agent_research",
-                    "description": "Ask Bob to hand this task to a SASE research agent",
-                    "accelerator": "r",
-                    "origin": "builtin",
-                    "group": "agent",
-                    "hue": "violet",
-                    "listed": true,
-                    "reserved": true
-                },
-                {
                     "name": "off",
                     "tag": "#off",
                     "description": "Keep Pomodoros linked only to this task off the work clock",
@@ -350,7 +328,7 @@ fn config_matrix_sets_source_listed_rows_and_warnings() {
         let (output, report) = tags_json(&fixture.config);
         assert_success(&output);
         assert_eq!(report["source"], *source, "{name}: {report}");
-        assert_eq!(listed_accelerators(&report).len(), 6, "{name}: {report}");
+        assert_eq!(listed_accelerators(&report).len(), 4, "{name}: {report}");
         assert!(
             report["tags"]
                 .as_array()
@@ -371,7 +349,7 @@ fn config_matrix_sets_source_listed_rows_and_warnings() {
         Vec::<(String, Option<String>)>::new()
     );
     let tags = report["tags"].as_array().unwrap();
-    assert_eq!(tags.len(), 5, "{report}");
+    assert_eq!(tags.len(), 3, "{report}");
     assert!(tags.iter().all(|row| {
         row["listed"] == false
             && row["reserved"] == true
@@ -390,7 +368,7 @@ fn config_matrix_sets_source_listed_rows_and_warnings() {
     let (output, report) = tags_json(&malformed.config);
     assert_success(&output);
     assert_eq!(report["source"], "config");
-    assert_eq!(listed_accelerators(&report).len(), 6);
+    assert_eq!(listed_accelerators(&report).len(), 4);
     assert_eq!(
         report["warnings"],
         json!([{
@@ -401,6 +379,45 @@ fn config_matrix_sets_source_listed_rows_and_warnings() {
     assert!(
         printed.contains("capture.tags must be a list of tags"),
         "{printed}"
+    );
+
+    let stale = fixture(
+        "bob-cli-tags-stale-agent-requests",
+        concat!(
+            "capture:\n",
+            "  tags:\n",
+            "    - agent_plan\n",
+            "    - AGENT_RESEARCH\n",
+            "    - waiting\n",
+        ),
+    );
+    let (output, report) = tags_json(&stale.config);
+    assert_success(&output);
+    assert_eq!(report["source"], "config");
+    assert_eq!(
+        listed_accelerators(&report),
+        vec![("waiting".to_string(), Some("w".to_string()))]
+    );
+    assert!(report["tags"].as_array().unwrap().iter().all(|row| {
+        row["name"] != "agent_plan" && row["name"] != "agent_research"
+    }));
+    let warnings: Vec<&str> = report["warnings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["message"].as_str().expect("message"))
+        .collect();
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("agent_plan")),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|warning| warning.contains("AGENT_RESEARCH")),
+        "{warnings:?}"
     );
 
     let mixed = fixture(

@@ -705,6 +705,10 @@ pub(crate) fn duplicate_task_family_message(family: &str) -> Option<String> {
 pub(crate) fn task_tag_code_for_message(message: &str) -> Option<&'static str> {
     if message.starts_with(&format!("`{RETIRED_AGENT_TOKEN}` is now ")) {
         Some(RETIRED_AGENT_MARKER_CODE)
+    } else if message.starts_with("`#agent_plan` is retired —")
+        || message.starts_with("`#agent_research` is retired —")
+    {
+        Some(crate::native::agent_tags::RETIRED_AGENT_TAG)
     } else if message.contains(" needs a tag — write `%o:<tag>`") {
         Some(INCOMPLETE_TASK_TAG_CODE)
     } else if message.contains(" is not a configured tag — ") {
@@ -820,7 +824,7 @@ pub(crate) fn malformed_task_tag_teaching(
 }
 
 /// Teaching copy and rewrite for an unclaimed `%<word>` whose word names a
-/// catalog tag (`%hide`, `%agent_plan`): the tag directive is `%o:<tag>`.
+/// catalog tag (`%hide`, `%agent`): the tag directive is `%o:<tag>`.
 pub(crate) fn unknown_task_tag_teaching(
     raw: &str,
     catalog: &task_tags::TaskTagCatalog,
@@ -1256,6 +1260,16 @@ pub(crate) fn resolve_task_tag<'c>(
             code: TAG_BOB_OWNED_CODE,
             span: span.clone(),
             rewrite: owned.rewrite.map(task_tag_token),
+        });
+    }
+    if let Some(retired) = task_tags::retired_agent_tag(name) {
+        return Err(LineTaskError {
+            message: crate::native::agent_tags::retired_capture_message(
+                retired,
+            ),
+            code: crate::native::agent_tags::RETIRED_AGENT_TAG,
+            span: span.clone(),
+            rewrite: None,
         });
     }
     let near = catalog.near_names(name, 2);
@@ -2568,10 +2582,10 @@ mod registry_tests {
         );
         assert_eq!(malformed_task_tag_teaching("%oapple", catalog), None);
         assert_eq!(
-            unknown_task_tag_teaching("%agent_plan", catalog),
+            unknown_task_tag_teaching("%agent", catalog),
             Some((
-                "`%agent_plan` is not a capture directive — write `%o:agent_plan` to tag this task".to_string(),
-                "%o:agent_plan".to_string()
+                "`%agent` is not a capture directive — write `%o:agent` to tag this task".to_string(),
+                "%o:agent".to_string()
             ))
         );
         assert_eq!(
@@ -2641,10 +2655,9 @@ mod registry_tests {
         let (names, _, errors) = resolve("Fix %o:on %o:off", false);
         assert_eq!(names, ["on"]);
         assert_eq!(errors, [(TAG_CONFLICT_CODE, None)]);
-        let (names, _, errors) =
-            resolve("Fix %o:agent_research %o:agent %o:hide", false);
-        assert_eq!(names, ["agent_research", "hide"]);
-        assert_eq!(errors, [(TAG_CONFLICT_CODE, None)]);
+        let (names, _, errors) = resolve("Fix %o:agent %o:hide", false);
+        assert_eq!(names, ["agent", "hide"]);
+        assert!(errors.is_empty());
         // Child lines refuse a resolved tag; an unresolved name reports
         // its catalog refusal first.
         let (_, _, errors) = resolve("note %o:off", true);

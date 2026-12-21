@@ -475,7 +475,7 @@ pub(super) fn decorate_task_tag(
 
 /// The rest of `name` after the place `query_lower` matched it: after the
 /// name's start, else after the leftmost `_`/`-`/`/` segment that starts
-/// with it (`p` on `agent_plan` leaves `lan`). `None` when nothing is left
+/// with it (`p` on `work_plan` leaves `lan`). `None` when nothing is left
 /// or the query (a claimed letter inside a word) matched at no boundary.
 fn tag_letters_after(name: &str, query_lower: &str) -> Option<String> {
     let name_lower = name.to_ascii_lowercase();

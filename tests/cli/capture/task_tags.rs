@@ -166,9 +166,9 @@ fn task_tags_keep_grammar_49_bytes_and_write_in_typed_order() {
         ("Fix the build %o:AGENT", "#agent", "Fix the build #agent"),
         ("Fix the build %o:hide", "#hide", "Fix the build #hide"),
         (
-            "Fix the build %o:hide %o:on %o:agent_plan",
-            "#hide #on #agent_plan",
-            "Fix the build #hide #on #agent_plan",
+            "Fix the build %o:hide %o:on %o:agent",
+            "#hide #on #agent",
+            "Fix the build #hide #on #agent",
         ),
     ] {
         let (file, dry) = written(draft);
@@ -190,7 +190,7 @@ fn existing_task_tag_edit_is_atomic_tag_only_and_needs_no_day_file() {
     fs::write(&target, original).expect("write existing target");
     let day = fixture.vault.join("2026/20261130.md");
     fs::remove_file(&day).expect("remove day file");
-    let draft = "@cash+ctrl-shift-p-to-space %o:agent_plan";
+    let draft = "@cash+ctrl-shift-p-to-space %o:agent";
 
     let parsed = parse(draft);
     assert_eq!(parsed["mode"], "task_tag", "{parsed}");
@@ -215,7 +215,7 @@ fn existing_task_tag_edit_is_atomic_tag_only_and_needs_no_day_file() {
         dry_json["task_line"],
         concat!(
             "- [/] #task Migrate keymap [fresh:: 2026-12-16] ",
-            "[created_at:: 2026-12-16T12:26] #agent_plan ",
+            "[created_at:: 2026-12-16T12:26] #agent ",
             "[created::2026-12-16] [id:: bob__ctrl-shift-p-to-space] ",
             "^ctrl-shift-p-to-space"
         )
@@ -253,7 +253,7 @@ fn existing_task_tag_edit_is_atomic_tag_only_and_needs_no_day_file() {
     assert_success(&human);
     let human = stdout(&human);
     assert!(human.contains("already tagged"), "{human}");
-    assert!(human.contains("#agent_plan"), "{human}");
+    assert!(human.contains("#agent"), "{human}");
     assert!(!human.contains("Ensure Next"), "{human}");
     assert!(!human.contains("Pomodoro"), "{human}");
 
@@ -274,7 +274,7 @@ fn existing_task_tag_accepts_reversed_order_and_trailing_space_on_ready() {
     fs::write(&target, original).expect("write Ready target");
     let day = fixture.vault.join("2026/20261130.md");
     fs::remove_file(&day).expect("remove day file");
-    let draft = "%o:agent_plan @cash+ready  \t";
+    let draft = "%o:agent @cash+ready  \t";
 
     let parsed = parse(draft);
     assert_eq!(parsed["mode"], "task_tag", "{parsed}");
@@ -284,7 +284,7 @@ fn existing_task_tag_accepts_reversed_order_and_trailing_space_on_ready() {
     assert_eq!(dry_json["kind"], "task_tag");
     assert_eq!(
         dry_json["task_line"],
-        "- [ ] #task Ready task #agent_plan ^ready"
+        "- [ ] #task Ready task #agent ^ready"
     );
     assert_eq!(fs::read_to_string(&target).unwrap(), original);
 
@@ -292,7 +292,7 @@ fn existing_task_tag_accepts_reversed_order_and_trailing_space_on_ready() {
     assert_success(&committed);
     assert_eq!(
         fs::read_to_string(&target).unwrap(),
-        "- [ ] #task Ready task #agent_plan ^ready\n"
+        "- [ ] #task Ready task #agent ^ready\n"
     );
     assert!(!day.exists());
 }
@@ -356,15 +356,18 @@ fn existing_task_tag_edit_refuses_group_replacement_and_closed_tasks() {
     let target = fixture.vault.join("cash.md");
     fs::write(&target, "- [ ] #task Existing #agent ^bench\n")
         .expect("write open target");
-    let conflict = capture(&fixture, "@cash+bench %o:agent_plan", true);
-    assert!(!conflict.status.success(), "{}", format_output(&conflict));
-    let conflict_json = json(&conflict);
-    assert_eq!(conflict_json["code"], "tag_conflict");
-    let message = conflict_json["error"].as_str().unwrap();
-    assert!(message.contains("#agent_plan"), "{message}");
-    assert!(message.contains("#agent"), "{message}");
-    assert!(message.contains("@cash+bench"), "{message}");
-    assert!(message.contains("Task Card Tags"), "{message}");
+    let retired = capture(&fixture, "@cash+bench %o:agent_plan", true);
+    assert!(!retired.status.success(), "{}", format_output(&retired));
+    let retired_json = json(&retired);
+    assert_eq!(retired_json["code"], "retired_agent_tag");
+    assert!(retired_json["error"]
+        .as_str()
+        .unwrap()
+        .contains("%o:agent %sase: #plan"));
+    assert_eq!(
+        fs::read_to_string(&target).unwrap(),
+        "- [ ] #task Existing #agent ^bench\n"
+    );
 
     fs::write(&target, "- [x] #task Closed ^bench\n")
         .expect("write closed target");
@@ -478,10 +481,10 @@ fn every_token_table_form_refuses_with_its_code_and_rewrite() {
             "`%a` is now `%o:agent` — write `%o:agent` to tag this task #agent",
         ),
         (
-            "%agent_plan",
+            "%agent",
             "unknown_directive",
-            Some("%o:agent_plan"),
-            "`%agent_plan` is not a capture directive — write `%o:agent_plan` to tag this task",
+            Some("%o:agent"),
+            "`%agent` is not a capture directive — write `%o:agent` to tag this task",
         ),
         (
             "%hide",
@@ -533,14 +536,6 @@ fn tag_conflicts_cover_directives_and_typed_line_tags() {
         (
             "Fix it #on %o:off",
             "`%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one",
-        ),
-        (
-            "Fix it %o:agent_plan %o:agent",
-            "`%o:agent` and `%o:agent_plan` are both agent tags — keep one",
-        ),
-        (
-            "Fix #agent_research it %o:agent",
-            "`%o:agent` writes `#agent`, but this line already has the agent tag `#agent_research` — keep one",
         ),
     ] {
         let value = parse(draft);
@@ -605,7 +600,7 @@ fn capture_parse_pins_task_tag_spans_hue_and_tag() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 52,
+            "grammar": 53,
             "input": "Fix it %o:agent %o:OFF %o:on",
             "body": "Fix it",
             "mode": "task",
@@ -679,6 +674,86 @@ fn vault_files(root: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     files
 }
 
+#[test]
+fn retired_agent_tags_refuse_without_rewriting_or_writing_any_capture() {
+    for (draft, message) in [
+        (
+            "Plan the move %o:agent_plan",
+            "`#agent_plan` is retired — write `%o:agent %sase: #plan`",
+        ),
+        (
+            "Research the issue %o:agent_research",
+            "`#agent_research` is retired — write `%o:agent %sase: #research_swarm`",
+        ),
+        (
+            "Plan the move #agent_plan",
+            "`#agent_plan` is retired — write `%o:agent %sase: #plan`",
+        ),
+        (
+            "Research the issue #agent_research",
+            "`#agent_research` is retired — write `%o:agent %sase: #research_swarm`",
+        ),
+    ] {
+        let parsed = parse(draft);
+        assert_eq!(parsed["diagnostics"][0]["code"], "retired_agent_tag", "{draft}: {parsed}");
+        assert_eq!(parsed["diagnostics"][0]["message"], message, "{draft}: {parsed}");
+        let (code, strict_message) = strict(draft);
+        assert_eq!(code, "retired_agent_tag", "{draft}");
+        assert_eq!(strict_message, message, "{draft}");
+
+        let capture_fixture = fixture("bob-cli-retired-agent-capture");
+        let before = vault_files(&capture_fixture.vault);
+        for dry_run in [true, false] {
+            let output = capture(&capture_fixture, draft, dry_run);
+            assert!(!output.status.success(), "{draft}: {}", format_output(&output));
+            let value = json(&output);
+            assert_eq!(value["code"], "retired_agent_tag", "{draft}: {value}");
+            assert!(
+                value["error"].as_str().unwrap().ends_with(message),
+                "{draft}: {value}"
+            );
+            assert_eq!(vault_files(&capture_fixture.vault), before, "{draft}: dry_run={dry_run}");
+        }
+    }
+
+    let existing_fixture = fixture("bob-cli-retired-agent-existing");
+    let target = existing_fixture.vault.join("cash.md");
+    let original = "- [ ] #task Existing #agent_plan ^bench\n";
+    fs::write(&target, original).expect("write existing task");
+    for draft in [
+        "@cash+bench %o:agent_plan",
+        "@cash+bench #agent_research",
+        "@cash+bench %o:agent",
+    ] {
+        let output = capture(&existing_fixture, draft, false);
+        assert!(!output.status.success(), "{draft}");
+        assert_eq!(json(&output)["code"], "retired_agent_tag", "{draft}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), original, "{draft}");
+    }
+
+    let batch = fixture("bob-cli-retired-agent-batch");
+    let before = vault_files(&batch.vault);
+    let output =
+        capture(&batch, "Safe task %o:agent\n\nPlan task #agent_plan", false);
+    assert!(!output.status.success(), "{}", format_output(&output));
+    assert_eq!(json(&output)["code"], "retired_agent_tag");
+    assert_eq!(
+        vault_files(&batch.vault),
+        before,
+        "batch writes were not atomic"
+    );
+
+    // Protected prose and opaque recipe payloads keep their authored bytes.
+    let prose = fixture("bob-cli-retired-agent-prose");
+    assert_success(&capture(&prose, "Discuss `#agent_plan`", false));
+    let recipe = fixture("bob-cli-retired-agent-recipe");
+    assert_success(&capture(
+        &recipe,
+        "Keep a recipe %sase: #agent_research",
+        false,
+    ));
+}
+
 /// Splice a `capture-parse` rewrite into `draft`.
 fn apply_rewrite(draft: &str, rewrite: &Value) -> String {
     let start = rewrite["start"].as_u64().expect("rewrite start") as usize;
@@ -724,7 +799,7 @@ fn capture_parse_snapshots_every_token_table_row() {
             "`{token}` is not a capture directive; write `%c`, `%n`, `%t`, `%l`, `%s`, `%z`, `%p`, `%f`, `%o:<tag>`, or `\\{token}` to keep the text"
         )
     };
-    let listed = "#agent, #agent_plan, #agent_research, #off, #on, #hide";
+    let listed = "#agent, #off, #on, #hide";
     let rows: Vec<(&str, &str, Value, Value)> = vec![
         // Complete names: canonical tag, plus the hue when the tag has one.
         ("%o:off", "task", json!([sigil(10), {"start": 10, "end": 13, "kind": "task_tag", "tag": "#off"}]), json!([])),
@@ -759,7 +834,7 @@ fn capture_parse_snapshots_every_token_table_row() {
         ("%o:nope", "task", json!([sigil(10), name(14)]), json!([error("tag_not_configured", &format!("`%o:nope` is not a configured tag — the tags are {listed}"), 14, None)])),
         // Retired and unclaimed `%<word>` spellings.
         ("%a", "task", json!([directive(9)]), json!([error("retired_agent_marker", "`%a` is now `%o:agent` — write `%o:agent` to tag this task #agent", 9, Some("%o:agent"))])),
-        ("%agent_plan", "task", json!([directive(18)]), json!([error("unknown_directive", "`%agent_plan` is not a capture directive — write `%o:agent_plan` to tag this task", 18, Some("%o:agent_plan"))])),
+        ("%agent", "task", json!([directive(13)]), json!([error("unknown_directive", "`%agent` is not a capture directive — write `%o:agent` to tag this task", 13, Some("%o:agent"))])),
         ("%hide", "task", json!([directive(12)]), json!([error("unknown_directive", "`%hide` is not a capture directive — write `%o:hide` to tag this task", 12, Some("%o:hide"))])),
         ("%apple", "task", json!([directive(13)]), json!([error("unknown_directive", &unknown("%apple"), 13, None)])),
         ("%A", "task", json!([directive(9)]), json!([error("unknown_directive", &unknown("%A"), 9, None)])),
@@ -767,7 +842,7 @@ fn capture_parse_snapshots_every_token_table_row() {
     for (token, mode, spans, diagnostics) in rows {
         let draft = format!("Fix it {token}");
         let value = parse(&draft);
-        assert_eq!(value["grammar"], 52, "{draft}");
+        assert_eq!(value["grammar"], 53, "{draft}");
         assert_eq!(value["body"], "Fix it", "{draft}");
         assert_eq!(value["mode"], mode, "{draft}: {value}");
         assert_eq!(value["spans"], spans, "{draft}: {value}");
@@ -912,7 +987,7 @@ fn a_refused_template_row_leaves_the_whole_batch_unwritten() {
         (
             "\"Fix the door %o:nope\"",
             "tag_not_configured",
-            "template row 2 (line 4): `%o:nope` is not a configured tag — the tags are #agent, #agent_plan, #agent_research, #off, #on, #hide",
+            "template row 2 (line 4): `%o:nope` is not a configured tag — the tags are #agent, #off, #on, #hide",
         ),
         (
             "\"Fix the door %o:on #off\"",
@@ -965,8 +1040,6 @@ fn conflict_matrix_against_typed_line_tags() {
         // Agent group.
         ("Fix #agent it %o:agent", Some("duplicate_capture_marker")),
         ("Fix #agent. it %o:agent", Some("duplicate_capture_marker")),
-        ("Fix #agent_plan it %o:agent", Some("tag_conflict")),
-        ("Fix #agent it %o:agent_research", Some("tag_conflict")),
         // Ungrouped `#hide`: only an exact repeat.
         ("Fix #hide it %o:hide", Some("duplicate_capture_marker")),
         ("Fix #Hide it %o:hide", Some("duplicate_capture_marker")),
@@ -1075,7 +1148,7 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
         serde_json::json!({
             "ok": true,
             "schema_version": 1,
-            "grammar": 52,
+            "grammar": 53,
             "input": "Review %o:agent #off",
             "body": "Review %o:agent #off",
             "mode": "task",
@@ -1130,10 +1203,10 @@ fn mixed_order_guard_moves_the_tag_directive_last() {
             "Review #off #agent",
         ),
         (
-            "Review %o:hide #Agent_Plan.",
+            "Review %o:hide #on.",
             vec![[7, 14]],
-            "Review #Agent_Plan. %o:hide",
-            "Review #Agent_Plan. #hide",
+            "Review #on. %o:hide",
+            "Review #on. #hide",
         ),
         (
             "Review %o:on #off-clock",

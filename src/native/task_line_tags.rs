@@ -655,15 +655,16 @@ mod tests {
     }
 
     #[test]
-    fn apply_swaps_group_member_in_place_and_removes_off_conflicts() {
+    fn apply_refuses_retired_agent_tags_and_removes_off_conflicts() {
         assert_eq!(
             apply(
                 "- [ ] #task Draft #agent ^d",
                 builtin(),
                 &[TagEdit::add("agent_plan")]
             )
-            .unwrap(),
-            "- [ ] #task Draft #agent_plan ^d"
+            .unwrap_err()
+            .code,
+            "unknown_tag"
         );
         assert_eq!(
             apply(

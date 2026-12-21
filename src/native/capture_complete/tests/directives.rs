@@ -628,9 +628,7 @@ fn tag_row_inserts_the_directive_prefix_and_chains_into_the_tags_menu() {
     assert!(row.disabled_reason.is_none());
     assert_eq!(
         row.detail.as_deref(),
-        Some(
-            "Writes a tag after the task text — #agent, #agent_plan, #agent_research, …"
-        )
+        Some("Writes a tag after the task text — #agent, #off, #on, …")
     );
     // Accepting it continues at the end of `%o:`, where the next
     // completion call opens the TAGS menu.
@@ -647,14 +645,7 @@ fn tag_row_inserts_the_directive_prefix_and_chains_into_the_tags_menu() {
     };
     assert_eq!(
         tags.iter().map(|tag| tag.tag.as_str()).collect::<Vec<_>>(),
-        [
-            "#agent",
-            "#agent_plan",
-            "#agent_research",
-            "#off",
-            "#on",
-            "#hide"
-        ]
+        ["#agent", "#off", "#on", "#hide"]
     );
 
     // A malformed spelling keeps the Tag row, disabled with its teaching.

@@ -859,16 +859,16 @@ history. `%o:off` writes the same `#off` without typing it (see
 spellings are reserved in `types:` and rejected by
 `bob types rename` and `bob types split`.
 
-The agent request tags `#agent`, `#agent_plan`, and `#agent_research` are
-reserved the same way. Only these exact spellings are reserved: `#agents` or
-`#agent-x` is still an ordinary type marker, and unique-prefix expansion and
-one-letter accelerators for other `a…` types keep working. Typed at either
-item edge, a family tag stays in the new task's text and is never a type. An
-item that names an existing task (`^block`, `@route+block`) still refuses a
-typed edge tag with `agent_tag_on_existing_task`; use `%o:agent` on a
-marker-only `@route+id` line or press `g` on its Task Card to add the tag.
-`%o:agent` writes the same `#agent` on new tasks and eligible open existing
-tasks. When the agent
+The active agent request tag is `#agent`. The exact retired spellings
+`#agent_plan` and `#agent_research` remain reserved as task tags, never task
+types, so history keeps its meaning. Bob capture refuses either spelling in a
+new task and teaches its recipe replacement. An escaped or code-form mention
+stays ordinary text. `#agents` and `#agent-x` remain ordinary type markers,
+and unique-prefix expansion for other `a…` types keeps working. An item that
+names an existing task (`^block`, `@route+block`) still refuses a typed active
+`#agent` tag with `agent_tag_on_existing_task`; use `%o:agent` on a marker-only
+`@route+id` line or press `g` on its Task Card to add the tag. `%o:agent`
+writes `#agent` on new tasks and eligible open existing tasks. When the agent
 signature resolves (`agent.name_env`; see [Agent-signed
 notes](records.md#agent-signed-notes)), every Bob writer refuses a write that
 would add a family tag the file did not already have, or reopen a closed task
@@ -976,7 +976,8 @@ explicit, marker-only plus target:
 bob capture 'Walk the dog %o:off'
 bob capture '%o:hide Renew the passport @home'
 bob capture 'Triage the inbox rules @work %o:agent'
-bob capture '@bob+ctrl-shift-p-to-space %o:agent_plan'
+bob capture 'Plan the move @work %o:agent %sase: #plan'
+bob capture 'Research the issue @work %o:agent %sase: #research_swarm'
 ```
 
 Tagging an existing task skips Ensure Next and leaves the daily ledger alone.
@@ -995,14 +996,14 @@ uses its built-in catalog, in menu order:
 | Tag | Group | Meaning |
 | --- | --- | --- |
 | `#agent` | agent | Ask Bob to hand this task to a SASE agent |
-| `#agent_plan` | agent | Ask Bob to hand this task to a SASE planning agent |
-| `#agent_research` | agent | Ask Bob to hand this task to a SASE research agent |
 | `#off` | clock | Keep Pomodoros linked only to this task off the work clock (see [Which clock a session is on](#which-clock-a-session-is-on)) |
 | `#on` | clock | Keep this task on the work clock where its note or type defaults off |
 | `#hide` | — | Hide this task from Bob's walks, plan counts, and pull-in offers |
 
-The five agent and clock tags are reserved: they always parse, and they are
-never task types (see [Typing tasks with `#<type>`](#typing-tasks-with-type)).
+The three active agent and clock tags are reserved: they always parse, and
+they are never task types (see [Typing tasks with `#<type>`](#typing-tasks-with-type)).
+The two retired agent spellings remain reserved from type and personal-tag
+reuse, but are absent from the writable catalog.
 
 **The TAGS menu.** `%o`, `%o:`, and a partial `%o:<name>` open a menu of
 the catalog's tags, so you never need to remember a spelling. The bare `%`
@@ -1016,10 +1017,10 @@ right after `%o` becomes `:` (Bob shows the typing tip when you type `:` the
 hard way), so `\o;` reaches the menu without Shift. With nothing typed after
 `%o:`, the rows list the catalog in order and none is selected; a typed
 name ranks a claimed accelerator letter (`a` for `#agent`), then an exact
-name, a name prefix, a `_`/`-`/`/` segment prefix (`plan` finds
-`#agent_plan`), and finally a substring. Choosing a row writes the whole
+name, a name prefix, a `_`/`-`/`/` segment prefix, and finally a substring.
+Choosing a row writes the whole
 `%o:<tag>` with no trailing space. As soon as the typed name identifies one
-tag, the editor expands it (`\o;p` becomes `%o:agent_plan`; see
+tag, the editor expands it (`\o;a` becomes `%o:agent`; see
 [Tag expansion](#tag-expansion)). When the typed name is already a
 complete tag, nothing is selected, so Return submits. Tags capture would
 refuse stay in the menu, greyed with the reason: a child line or an item
@@ -1038,8 +1039,6 @@ capture:
   tags:
     - tag: agent
       accelerator: a
-    - agent_plan
-    - agent_research
     - "off"
     - "on"
     - hide
@@ -1055,9 +1054,10 @@ Inspect the effective catalog with `bob tags` (`bob tags -f json` for the
 machine report: `source`, `tags`, `deprecated`, `bob_owned`, and
 `warnings`; hue is lowercase, matching capture-complete, and unlisted
 reserved rows carry `accelerator: null`).
-The five reserved tags always parse: one the list leaves out still writes,
-but it is not a menu row and never an expansion target. `hide` is not
-reserved, so a list without it makes `%o:hide` refuse with
+The three active reserved tags always parse: one the list leaves out still
+writes, but it is not a menu row and never an expansion target. The retired
+agent names are skipped with a warning even if a stale list contains them.
+`hide` is not reserved, so a list without it makes `%o:hide` refuse with
 `tag_not_configured`. Tag names use ASCII letters, digits, `_`, and `-`,
 with optional `/`-separated segments (`area/sub-tag`) and at least one
 non-digit.
@@ -1102,8 +1102,7 @@ the tag to a task in the note.
 - **clock** (`#off`, `#on`): `%o:off %o:on` refuses with `tag_conflict`, and
   so does `%o:off` on a line that already has a typed `#on` (or `%o:on`
   against a typed `#off`, `#offclock`, `#off-clock`, or `#untracked`).
-- **agent** (`#agent`, `#agent_plan`, `#agent_research`): one agent mode per
-  task; `%o:agent` beside a typed `#agent_plan` refuses with `tag_conflict`.
+- **agent** (`#agent`): one active agent request per task.
 - Ungrouped tags conflict only with themselves: `%o:hide` on a line that
   already has `#hide`, or the same tag typed twice, refuses with
   `duplicate_capture_marker`.
@@ -1123,9 +1122,10 @@ written, and the editor offers a one-click rewrite where one is clear:
 | Typed | Result |
 | --- | --- |
 | `%o` / `%o:` | Incomplete: `capture-parse` reports `needs: ["task_tag"]`; `bob capture` refuses with `incomplete_task_tag`. Bare `%o` no longer writes `#off`, and the editor offers the rewrite `%o:off` |
+| `%o:agent_plan`, `%o:agent_research`, `#agent_plan`, `#agent_research` | `retired_agent_tag`: write `%o:agent %sase: #plan` or `%o:agent %sase: #research_swarm`; no draft rewrite is offered |
 | `%a` | Retired (`retired_agent_marker`): rewrites to `%o:agent` |
 | `%oagent`, `%o:#agent`, `%o;agent` | `unknown_directive`; rewrites to `%o:agent` |
-| `%off`, `%on`, `%agent_plan`, `%hide` | `unknown_directive` ("not a capture directive"); rewrites to `%o:off`, `%o:on`, `%o:agent_plan`, `%o:hide` |
+| `%off`, `%on`, `%agent`, `%hide` | `unknown_directive` ("not a capture directive"); rewrites to `%o:off`, `%o:on`, `%o:agent`, `%o:hide` |
 | `%o:agnet` | `tag_not_configured`; suggests near names and rewrites to `%o:agent` when exactly one is near |
 | `%o:offclock`, `%o:off-clock`, `%o:untracked` | `tag_bob_owned` (deprecated spellings of `#off`); rewrites to `%o:off` |
 | `%o:task`, `%o:prj`, `%o:ref`, … | `tag_bob_owned`, naming the writer that owns the tag |
@@ -1137,7 +1137,8 @@ note's `^prj` task), `#prj_is_blocked` (project dependencies), `#ref`
 (reference tasks), `#chapter` (book project chapter tasks),
 `#awaiting_reply` (Gmail reply holds), `#unacked` (calendar event tasks),
 the retired `#now`, and the deprecated `#off` spellings `#offclock`,
-`#off-clock`, and `#untracked`.
+`#off-clock`, and `#untracked`. The retired request spellings `#agent_plan`
+and `#agent_research` are reserved and skipped from `capture.tags`.
 
 `gtd`, `pre`, and `post` pass the tag-name rule, but the built-in catalog
 does not seed them: PRE and POST checklist rows carry them in the lead slot
@@ -1154,13 +1155,12 @@ it, through the same additive `auto_apply` proposal that
 this order, counting the reserved tags a `capture.tags` list leaves out and
 the rows the menu shows disabled:
 
-1. A claimed accelerator letter wins outright: `a` is `#agent` even though
-   `#agent_plan` and `#agent_research` also start with `a`. A claimed letter
-   never reaches another tag, even while its own tag is disabled.
+1. A claimed accelerator letter wins outright: `a` is `#agent`. A claimed
+   letter never reaches another tag, even while its own tag is disabled.
 2. Otherwise, the one tag whose name starts with the typed name.
 3. Otherwise, when no name starts with it, the one tag with a `_`-, `-`-, or
-   `/`-delimited segment that starts with it: `p` is `#agent_plan`, and
-   `deep` is `#work/deep-focus`.
+   `/`-delimited segment that starts with it, such as `deep` for
+   `#work/deep-focus`.
 
 Two names that start with the typed name keep the menu, and a substring
 match never counts. Bob proposes the tag only when all of these hold:
@@ -1180,12 +1180,10 @@ The proposal's `peel` restores the token minus its last character (`%o:of`
 peels to `%o:o`). Tags have no lead and get no trailing space. `overtype`
 holds the rest of the name after the matched prefix or segment, so the
 letters you keep typing are absorbed: `%o:a` expands to `%o:agent` with
-`overtype: "gent"`, typing `_p` after it expands to `%o:agent_plan`, and
-typing `%o:agent_plan` in full also needs no Backspace. `overtype` is `null`
+`overtype: "gent"`. `overtype` is `null`
 when nothing is left, or when a claimed letter sits inside a word.
 Expansion never submits. `bob capture` still checks the exact name, so a
-stale or pasted `%o:r` refuses with `tag_not_configured` instead of writing
-`#agent_research`.
+stale or pasted `%o:r` refuses with `tag_not_configured`.
 
 Each enabled row carries `accelerator`: its claimed letter, or else the
 shortest typed name that expands to it (shorter first, then the name's
@@ -1199,8 +1197,6 @@ editor:
 | Tag | Keys | Why |
 | --- | --- | --- |
 | `#agent` | `\o;a` | `agent` claims the accelerator `a` |
-| `#agent_plan` | `\o;p` | `plan` is the only segment that starts with `p` |
-| `#agent_research` | `\o;r` | `research` is the only segment that starts with `r` |
 | `#off` | `\o;of` | `o` starts both `off` and `on`; `of` starts only `off` |
 | `#on` | `\o;on` | The exact name; Return submits |
 | `#hide` | `\o;h` | The only name that starts with `h` |
@@ -2069,7 +2065,7 @@ invalid (`unknown_directive`). The malformed task forms `%f1`–`%f9`, `%s01`,
 `%p01`, `%s:3`, `%p:2`, `%z:1530`, `%sx`, `%px`, `%p0`, `%o1`, `%ox`, and
 `%offclock` refuse with teaching copy. A misspelled tag directive that
 names a catalog tag — `%oagent`, `%o:#agent`, `%o;agent`, `%off`, `%on`,
-`%agent_plan`, `%hide` — refuses with a rewrite to the `%o:<tag>` it meant
+`%agent`, `%hide` — refuses with a rewrite to the `%o:<tag>` it meant
 (see [Tags](#tags)). `\%` keeps literal text and a mid-line `%` stays
 prose. Each `%c` appears at most once per physical line
 (`duplicate_capture_marker`, "`%c` may appear once per line"). Letters
@@ -9091,7 +9087,7 @@ merge hand-off offer rows, omitted when empty) and `repaired_files[]`;
 ordinary items omit the empty fields. Merge-only offers get their own Pull-In
 copy (`Link “T” in place of “S”` / `Link “T” in place of N merged tasks`), and
 the CLI's dependent rows print titles from `consequences`.
-`capture-parse` and `capture-complete` report grammar revision 52. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
+`capture-parse` and `capture-complete` report grammar revision 53. Grammar 53 retires `#agent_plan` and `#agent_research` from capture, refuses their `%o:` directives with `retired_agent_tag`, and teaches the recipe replacement without rewriting the draft. Grammar 52 accepts `%sase: <tail>` and standalone child ```` ```sase ```` fences as opaque SASE recipe payloads on new tasks, and set/replace/clear edits on an explicit open `@route+id` target. The writer places recipes in Zone 3; dry-run previews include the prior block state and exact changed task rows. `capture-parse` exposes `sase_block_payload` spans over payload bytes only, with zero-based half-open UTF-8 offsets and a `sase_payload_source` mapping for structural indentation and line endings. Completion and rewrites stay inert inside recipe payloads. Grammar 51 admits marker-only `@route+id %o:<tag>` as mode `task_tag`, a guarded tag-only edit of one open existing task. It preserves task status and all other task data; bare `@route+id` remains Ensure Next. Grammar 50 replaces `%o` and `%a` with one `%o:<tag>` task directive (see [Tags](#tags)), which writes a catalog tag onto the new task its line creates in typed order. Bare `%o` no longer writes `#off`: it and an empty `%o:` are incomplete (`needs: ["task_tag"]`; `incomplete_task_tag`, with a `%o:off` rewrite on bare `%o`). `%a` refuses with `retired_agent_marker` and rewrites to `%o:agent`. The `off_clock` and `agent_request` spans become `task_tag_sigil` plus `task_tag`, and the new codes are `tag_not_configured`, `tag_bob_owned`, `incomplete_task_tag`, `retired_agent_marker`, `retired_agent_tag`, `tag_conflict`, and `misplaced_task_tag`. Grammar 49 adds the `%a` agent request task directive, which writes `#agent` onto the new task its line creates (previously `%a` was an unknown directive), and reserves the exact `#agent`, `#agent_plan`, and `#agent_research` tags at the item edge so they are never task types. Grammar 48 makes an exact `+stem` at the token end open with no row selected and returns record-ref `group` as a label with a separate `group_key`. Grammar 47 claims first-level record `- #selector` section groups, reports their `record_section` spans and needs, and resolves or creates the matching record H2; `/` aliases this menu at the bullet start. Grammar 46 recognizes configured single-digit route scopes at ordinary local route slots, reports `route_scope` spans needing a route, and refuses unresolved scopes before capture writes. Grammar 45 claims `record_ref` for `+` on record note text before `task_parent`, gives `,` its own `record_ref` alias id, and stops the task-type, `/`, and `=` relation menus from opening on record note text. Grammar 44 admits `+stem` record refs in record note text; previously a `+` token there was `record_marker_unsupported`. Grammar 43 restores whole-draft `/query` and `//query` as Go To and makes `\query` and `\\query` ordinary capture text. The item-start alias keys are rewrite-only: an empty task-item start's `\` types `#` and `.` types `@`; `/` is not an alias at an empty task-item start (see the Sigil alias section below). Grammar 42 moved Go To Tasks to a whole-draft `\` and Go To Notes to `\\`, retired slash queries, and made an empty-item-start `/` type `#`. Grammar 41 scopes `%c` to its physical line: every line's clipboard request files beneath its own anchor, and a bullet holding only `%c` is a slot the clipboard rows replace; previously `%c` was item-wide and every child site folded onto the parent line. Grammar 40 admits the inline Work Log star `x * <text>` (and the incomplete `x *`) on close and past lines; previously a leading `*` was a stray-marker error and a lone trailing one opened the Blocks picker. Grammar 39 admits all-link tails (`@route:id` or `^route:id`) on past recording parent lines, with route and block-ID spans in the editor. Link-local session modifiers are refused; Work Log text stays in authored child bullets. Grammar 38 admits four-digit clock pins (`x=~HHMM` / `x=~HHMM+`) on past recordings; three-or-more-digit suffixes were previously reserved. Grammar 37 adds the `%o` off-clock task directive, which writes `#off` onto the new task its line creates; previously `%o` was an unknown directive. Grammar 36 adds the fresh `%f` / `%f0` task directives, which previously were unknown. Grammar 35 moves schedule, priority, and snooze to line-owned `%s` / `%p` / `%z` task directives, retiring trailing `s:<N>`, `$<N>`, and `z:<when>` with rewrites. Grammar 34 admits authored child bullets under note-less existing-task links as notes, drawers, and requirements. Grammar 33 adds the terminal `%z<when>` task snooze marker. Grammar 32 retires ALL-CAPS drawer structure: plain uppercase bullets remain ordinary content, while `capture-parse` can report the nonblocking `caps_drawer_retired` warning for a catalog-key match. Grammar 31 claims a whole-draft `@route^id` as mode `task_goto` with an additive `goto` payload. Grammar 30 admits whole-bold container drafts for task drawers, project-note sections, `%n` notebook seeds, and record groups; it adds `drawer_marker` and title-only `drawer_bullet` spans. Grammar 29 admits [requirement bullets](#requirement-bullets) with `req_marker` spans and the `req_in_drawer`, `req_parent`, `req_state`, and `req_depth` refusals. Grammar 28 claims whole-draft `//query` as Go To Notes. Grammar 19
 refuses an operator-only first-line body after an existing-task link start,
 teaching a glued later-start `+` for a single `++[N]` operator. Grammar 18
 treats trailing `+` after a bare start name as later-start timing (`=fix2+`,

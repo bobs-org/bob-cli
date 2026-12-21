@@ -340,7 +340,7 @@ unclaimed positions inside a claimed record item remain empty successes. \
 Record parse objects and record completion metadata advertise \
 `assist_version: 1` when this named-field contract is present.\n\n\
 Every success response reports \
-`grammar: 52` while `schema_version` stays 1. Completion stays empty inside \
+`grammar: 53` while `schema_version` stays 1. Completion stays empty inside \
 an inline `%sase:` tail or child `sase` fence, where recipe tokens are opaque. \
 A marker-only `@route+id \
 %o:<tag>` is an existing-task tag edit; menu rows remain catalog-only, and \

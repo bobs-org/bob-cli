@@ -662,10 +662,11 @@ fn rejects_bad_targets_tag_conflicts_invalid_blocks_and_legacy_mixes() {
     let forced_err = capture_with_sase_blocks(forced).unwrap_err();
     assert_eq!(forced_err.code.as_deref(), Some("unsupported_sase_block"));
 
-    // tag_conflict keeps #agent_plan rather than swapping groups.
+    // A retired agent request on the stored task refuses before an active
+    // agent tag or recipe edit can be staged.
     let conflict =
         run_sase_err(&vault, "@work+planned %o:agent %sase: #new", false);
-    assert_eq!(conflict.code.as_deref(), Some("tag_conflict"));
+    assert_eq!(conflict.code.as_deref(), Some("retired_agent_tag"));
 
     // Never overwrite an invalid existing block; paired %o:agent rolls back atomically too.
     for edit in [

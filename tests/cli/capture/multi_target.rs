@@ -246,7 +246,7 @@ fn task_tag_target_runs_edit_each_task_and_roll_back_later_conflicts() {
     let note = vault.join("cash.md");
     let original = concat!(
         "- [ ] #task Parent ^parent\n",
-        "- [ ] #task Child #agent ^child\n",
+        "- [ ] #task Child #off ^child\n",
     );
     write_file(&note, original);
     let day_contents = concat!(
@@ -265,7 +265,7 @@ fn task_tag_target_runs_edit_each_task_and_roll_back_later_conflicts() {
     let failed = capture_output(
         &vault,
         &day,
-        "@cash+parent %o:hide\n\n@cash+child %o:agent_plan",
+        "@cash+parent %o:on\n\n@cash+child %o:on",
         true,
         &env,
     );
@@ -301,7 +301,7 @@ fn task_tag_target_runs_edit_each_task_and_roll_back_later_conflicts() {
         fs::read_to_string(&note).unwrap(),
         concat!(
             "- [ ] #task Parent #hide ^parent\n",
-            "- [ ] #task Child #agent #hide ^child\n",
+            "- [ ] #task Child #off #hide ^child\n",
         )
     );
     assert_eq!(fs::read_to_string(&day).unwrap(), day_contents);

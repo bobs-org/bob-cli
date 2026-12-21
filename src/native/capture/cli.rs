@@ -151,7 +151,7 @@ the new task it creates with a tag from the task-tag catalog, byte-identical \
 to typing that tag at the end of the task text. A marker-only `@route+id \
 %o:<tag>` instead adds the tag to that open existing task without changing \
 its status, dates, prerequisites, children, or ledger. The built-in catalog is \
-`#agent`, `#agent_plan`, `#agent_research`, `#off`, `#on`, and `#hide`; the \
+`#agent`, `#off`, `#on`, and `#hide`; the \
 name matches ignoring case and Bob writes the catalog spelling (`%o:AGENT` \
 writes `#agent`). Tags land after the task text (trailing whitespace \
 trimmed), in the order typed, and before `[created::]`, priority, \
@@ -161,12 +161,11 @@ requires one explicit `@route+id` target, no task text, child lines, or other \
 operations; bare `@route+id` still means Ensure Next. Closed, missing, \
 ambiguous, or project-owned targets refuse. Other forms that edit an existing \
 task, write no task, or create a project refuse (set `offclock: true` in the \
-new project note to default its tasks off-clock). A different existing agent \
-or clock tag refuses with `tag_conflict`; use Task Card Tags to swap it. It \
-refuses a tag repeated on its line and a second tag \
-from the same group: one clock tag (`#off` or `#on`, including a typed \
-`#on`, `#offclock`, `#off-clock`, or `#untracked`) and one agent mode \
-(`#agent`, `#agent_plan`, or `#agent_research`) per task (`tag_conflict`). \
+new project note to default its tasks off-clock). A different existing clock \
+tag refuses with `tag_conflict`; use Task Card Tags to swap it. It refuses a \
+tag repeated on its line and a second clock tag (`#off` or `#on`, including \
+a typed `#on`, `#offclock`, `#off-clock`, or `#untracked`) with \
+`tag_conflict`. \
 A name outside the catalog refuses `tag_not_configured` with near names; \
 tags Bob writes itself (`#task`, `#prj`, `#ref`, `#chapter`, \
 `#awaiting_reply`, `#unacked`, …) refuse `tag_bob_owned`, and the \
@@ -174,11 +173,12 @@ deprecated clock spellings rewrite to `%o:off`. Bare `%o` and `%o:` are \
 incomplete (`incomplete_task_tag`; `%o:off` keeps a task off the clock). \
 `%a` is retired (`retired_agent_marker`): write `%o:agent`. Malformed \
 spellings (`%oagent`, `%o:#agent`, `%o;agent`, `%off`, `%hide`) refuse and \
-teach the `%o:<tag>` they meant. The exact edge tags `#agent`, \
-`#agent_plan`, and `#agent_research` are reserved agent request tags, never \
-types, like the clock tags; capture refuses them on items that select an \
-existing task. While `agent.name_env` names an agent, any capture that would \
-add one of these tags refuses: agents cannot request agents.\n\n\
+teach the `%o:<tag>` they meant. The retired request tags `#agent_plan` and \
+`#agent_research` are reserved from type and personal-tag reuse. Capture \
+refuses either spelling and teaches `%o:agent %sase: #plan` or \
+`%o:agent %sase: #research_swarm`; it never rewrites the draft. While \
+`agent.name_env` names an agent, any capture that would add `#agent` refuses: \
+agents cannot request agents.\n\n\
 Grammar 52 adds opaque SASE recipes: `%sase: <tail>` consumes the remainder \
 of its physical line, and a standalone child `sase` fence carries a \
 multiline payload without interpreting its markers. New tasks may store one; \

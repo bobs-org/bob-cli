@@ -109,7 +109,7 @@ See [priority and schedule rolls](../plan.md#config) and
 | `capture.copy_template` | Copy-card template string | Unset | Text for `bob capture -y` ([copying text](../capture.md#copying-new-tasks-text-with-copy-text)). |
 | `capture.route_scopes` | Mapping of digits `1`–`9` to kinds below | Unset | Restrict `@<digit>` route menus; integer and quoted keys match; invalid entries warn and are skipped. |
 | `capture.route_scope_expand` | `off` or `unique` | `off` | Expand a unique filename-stem or `_`/`-` segment prefix in configured scopes. |
-| `capture.tags` | Ordered list below | Six built-ins | [Catalog](../capture.md#tags) for `bob tags`, `%o:`, and Task Card Tags. |
+| `capture.tags` | Ordered list below | Four built-ins | [Catalog](../capture.md#tags) for `bob tags`, `%o:`, and Task Card Tags. |
 
 Scope kinds: `album`, `notebook`, `prose`, `leaf`, `root`, `project`, `area`.
 Unresolved scopes refuse capture ([route scopes](../capture.md#route-scopes)).
@@ -119,14 +119,13 @@ capture:
   # The %o:<tag> catalog in menu order; the key-absent default is shown.
   # Entries are names (no '#') or {tag, description, accelerator} maps; an
   # accelerator is one letter of the name. The list sets membership, order,
-  # descriptions, and accelerators, but agent, agent_plan, agent_research,
-  # off, and on always parse. Bad entries warn and are skipped. Quote "off"
+  # descriptions, and accelerators, but agent, off, and on always parse.
+  # Retired agent_plan and agent_research entries warn and are skipped.
+  # Bad entries warn and are skipped. Quote "off"
   # and "on" for YAML 1.1 readers.
   tags:
     - tag: agent
       accelerator: a
-    - agent_plan
-    - agent_research
     - "off"
     - "on"
     - hide

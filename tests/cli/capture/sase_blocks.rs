@@ -122,7 +122,7 @@ fn payload_templates_are_literal_during_parse_and_expansion() {
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 52);
+    assert_eq!(value["grammar"], 53);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 1, "{value}");
     let start = raw.find('🚲').expect("payload emoji");
@@ -159,7 +159,7 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         "\t```\r\n",
     );
     let value = parse(raw);
-    assert_eq!(value["grammar"], 52);
+    assert_eq!(value["grammar"], 53);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 3, "{value}");
     assert_eq!(
@@ -209,7 +209,7 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
     ] {
         let cursor = raw.find("#plan").unwrap() + "#plan".len();
         let completion = complete(raw, cursor);
-        assert_eq!(completion["grammar"], 52, "{completion}");
+        assert_eq!(completion["grammar"], 53, "{completion}");
         assert!(completion["context"].is_null(), "{completion}");
         assert!(completion["auto_apply"].is_null(), "{completion}");
         assert!(completion["candidates"].as_array().unwrap().is_empty());

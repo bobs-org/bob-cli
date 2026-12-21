@@ -137,16 +137,6 @@ fn family_tags_stay_task_text_at_either_edge() {
                  #agent [created::2026-11-30]",
             ),
             (
-                "Draft the plan #agent_plan",
-                "- [ ] #task Draft the plan [created_at:: 2026-11-30T10:00] \
-                 #agent_plan [created::2026-11-30]",
-            ),
-            (
-                "Survey options #AGENT_RESEARCH.",
-                "- [ ] #task Survey options #AGENT_RESEARCH. \
-                 [created_at:: 2026-11-30T10:00] [created::2026-11-30]",
-            ),
-            (
                 "#agent Fix the build",
                 "- [ ] #task #agent Fix the build \
                  [created_at:: 2026-11-30T10:00] [created::2026-11-30]",
@@ -181,7 +171,7 @@ fn a_prefix_types_still_expand_and_exact_family_names_never_do() {
         "types:\n  AGENDA: blue\n  AGENTS: red\n",
     );
     // `#agent` is the unique prefix of AGENTS, yet it is a reserved tag.
-    for draft in ["#agent", "Fix it #agent", "Fix it #agent_plan"] {
+    for draft in ["#agent", "Fix it #agent"] {
         let result = complete_end(&exact, draft);
         assert!(result.get("auto_apply").is_none(), "{draft}: {result}");
     }
@@ -222,13 +212,12 @@ fn type_config_rejects_family_names() {
 #[test]
 fn existing_task_items_refuse_family_tags() {
     let fixture = fixture("bob-cli-agent-tags-existing", "");
-    for draft in ["^cash:bench #agent", "@cash+bench #agent_plan"] {
-        let out = fail(&fixture, draft);
-        assert!(
-            out.contains("agent request tags only on new tasks"),
-            "{draft}: {out}"
-        );
-    }
+    let draft = "^cash:bench #agent";
+    let out = fail(&fixture, draft);
+    assert!(
+        out.contains("agent request tags only on new tasks"),
+        "{draft}: {out}"
+    );
 }
 
 fn assert_parity(with_directive: &str, typed: &str) {
@@ -263,11 +252,6 @@ fn percent_o_agent_writes_agent_like_a_typed_tag() {
     assert_parity("Fix the build %o:agent @work", "Fix the build #agent @work");
     assert_parity("Fix the build %o:off %o:agent", "Fix the build #off #agent");
     assert_parity("Fix the build %o:agent %s3", "Fix the build #agent %s3");
-    assert_parity("Plan it %o:agent_plan", "Plan it #agent_plan");
-    assert_parity(
-        "Research it %o:AGENT_RESEARCH",
-        "Research it #agent_research",
-    );
 }
 
 #[test]
@@ -284,13 +268,7 @@ fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
     assert!(out.contains("task's line"), "{out}");
     let out = fail(&fixture, "Fix it %o:agent %o:agent");
     assert!(out.contains("directive (%o:agent)"), "{out}");
-    let out = fail(&fixture, "Fix it %o:agent %o:agent_plan");
-    assert!(out.contains("are both agent tags — keep one"), "{out}");
-    for draft in [
-        "Fix it #agent %o:agent",
-        "%o:agent Fix it #agent",
-        "Fix it #agent_plan %o:agent",
-    ] {
+    for draft in ["Fix it #agent %o:agent", "%o:agent Fix it #agent"] {
         let out = fail(&fixture, draft);
         assert!(out.contains("keep one"), "{draft}: {out}");
     }
@@ -299,7 +277,7 @@ fn percent_o_agent_refuses_ineligible_shapes_and_duplicates() {
 #[test]
 fn percent_o_agent_grammar_spans_rewrites_and_menu() {
     let value = parse_json("Fix the build %o:agent");
-    assert_eq!(value["grammar"], 52);
+    assert_eq!(value["grammar"], 53);
     assert_eq!(
         value["spans"],
         serde_json::json!([
@@ -316,12 +294,12 @@ fn percent_o_agent_grammar_spans_rewrites_and_menu() {
     );
     assert_eq!(value["body"], "Fix the build");
 
-    // The retired `%a` and spellings that name an agent tag teach
-    // `%o:<tag>`; other `%a…` words are unknown directives.
+    // The retired `%a` and malformed spellings that name the active agent
+    // tag teach `%o:agent`; other `%a…` words are unknown directives.
     for (token, code, replacement) in [
         ("%a", "retired_agent_marker", "%o:agent"),
         ("%agent", "unknown_directive", "%o:agent"),
-        ("%agent_plan", "unknown_directive", "%o:agent_plan"),
+        ("%agent", "unknown_directive", "%o:agent"),
         ("%oagent", "unknown_directive", "%o:agent"),
         ("%o:#agent", "unknown_directive", "%o:agent"),
         ("%o;agent", "unknown_directive", "%o:agent"),
@@ -349,8 +327,11 @@ fn percent_o_agent_grammar_spans_rewrites_and_menu() {
             .any(|d| d["code"] == "duplicate_capture_marker"),
         "{value}"
     );
-    let value = parse_json("Fix it #agent_plan %o:agent");
-    assert_eq!(value["diagnostics"][0]["code"], "tag_conflict", "{value}");
+    let value = parse_json("Fix it #agent %o:agent");
+    assert_eq!(
+        value["diagnostics"][0]["code"], "duplicate_capture_marker",
+        "{value}"
+    );
 
     // One Tag row replaces the Agent row.
     let fixture = fixture("bob-cli-agent-tags-menu", "");
@@ -385,10 +366,7 @@ fn agents_cannot_request_agents_through_capture() {
     for draft in [
         "Fix the build #agent",
         "Fix the build %o:agent",
-        "Plan the move %o:agent_plan",
         "@cash+bench %o:agent",
-        "Plan the move #agent_plan",
-        "@work\n- first\n- second #agent_research",
     ] {
         for dry_run in [true, false] {
             let output = capture(&fixture, draft, dry_run, Some("worker.7"));

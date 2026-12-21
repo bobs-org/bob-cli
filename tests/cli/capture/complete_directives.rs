@@ -50,7 +50,7 @@ fn task_directive_menu_keeps_the_v1_json_contract_and_human_rows() {
         serde_json::from_str(stdout(&json_output).trim())
             .expect("completion JSON");
     assert_eq!(json["schema_version"], 1);
-    assert_eq!(json["grammar"], 52);
+    assert_eq!(json["grammar"], 53);
     assert_eq!(json["context"], "directive");
     assert_eq!(json["initial_selection"], "none");
     let rows = json["candidates"].as_array().expect("candidate rows");
@@ -261,11 +261,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
         assert_eq!(json["query"], "", "{raw}");
         assert_eq!(json["replacement"]["start"], 13, "{raw}");
         assert_eq!(json["replacement"]["end"], raw.len(), "{raw}");
-        assert_eq!(
-            names(&json),
-            ["agent", "agent_plan", "agent_research", "off", "on", "hide"],
-            "{raw}"
-        );
+        assert_eq!(names(&json), ["agent", "off", "on", "hide"], "{raw}");
     }
     let json = complete_json(&vault, &config, "Walk the dog %o", 15);
     let agent = &json["candidates"][0];
@@ -286,7 +282,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
     // `#off` and `#hide` paint the muted tag ink: no hue on the wire. A
     // row without a claimed letter underlines its shortest proving query;
     // `#on` has none, since only its whole name identifies it.
-    let off = &json["candidates"][3];
+    let off = &json["candidates"][1];
     assert_eq!(off["tag"], "#off");
     assert!(off.get("hue").is_none(), "{off}");
     assert_eq!(off["accelerator"], "of", "{off}");
@@ -297,20 +293,19 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
     // and preselects the best row.
     let raw = "Walk the dog %o:a";
     let json = complete_json(&vault, &config, raw, raw.len());
-    assert_eq!(names(&json), ["agent", "agent_plan", "agent_research"]);
+    assert_eq!(names(&json), ["agent"]);
     assert!(json.get("initial_selection").is_none(), "{json}");
     assert_eq!(json["query"], "a");
     let raw = "Walk the dog %o:res";
     let json = complete_json(&vault, &config, raw, raw.len());
-    assert_eq!(names(&json), ["agent_research"]);
-    assert_eq!(json["candidates"][0]["replacement"], "%o:agent_research");
+    assert_eq!(names(&json), Vec::<String>::new());
+    assert!(json.get("auto_apply").is_none());
 
     // A typed name that identifies one tag adds the additive `auto_apply`
     // proposal: the row to accept, the token minus its last character to
     // peel back to, and the rest of the name to absorb as it is typed.
     for (raw, index, peel, overtype) in [
         ("Walk the dog %o:a", 0, "%o:", "gent"),
-        ("Walk the dog %o:res", 0, "%o:re", "earch"),
         ("Walk the dog %o:of", 0, "%o:o", "f"),
     ] {
         let json = complete_json(&vault, &config, raw, raw.len());
@@ -362,7 +357,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
 
     let raw = "Walk the dog #on %o:";
     let json = complete_json(&vault, &config, raw, raw.len());
-    let off = &json["candidates"][3];
+    let off = &json["candidates"][1];
     assert_eq!(
         off["disabled_reason"],
         "`%o:off` makes this task off-clock, but `#on` keeps it on the clock — keep one"
@@ -372,7 +367,7 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
     let raw = "@jobs:later %o:";
     let json = complete_json(&vault, &config, raw, raw.len());
     let rows = json["candidates"].as_array().expect("rows");
-    assert_eq!(rows.len(), 6);
+    assert_eq!(rows.len(), 4);
     assert!(rows.iter().all(|row| row["disabled_reason"]
         .as_str()
         .is_some_and(
@@ -394,23 +389,21 @@ fn tags_menu_lists_the_catalog_ranks_queries_and_explains_disabled_rows() {
     assert!(row.get("disabled_reason").is_none(), "{row}");
     assert_eq!(row["replacement"], "%o:");
 
-    for (raw, expected_name) in [
-        ("@jobs+later %o:", "agent"),
-        ("@jobs+later %o:agent_p", "agent_plan"),
-    ] {
-        let json = complete_json(&vault, &config, raw, raw.len());
-        assert_eq!(json["context"], "task_tag", "{raw}: {json}");
-        let candidate = json["candidates"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["name"] == expected_name)
-            .unwrap_or_else(|| panic!("missing {expected_name}: {json}"));
-        assert!(candidate.get("disabled_reason").is_none(), "{candidate}");
-        if raw.ends_with("%o:agent_p") {
-            assert_eq!(candidate["replacement"], "%o:agent_plan");
-        }
-    }
+    let raw = "@jobs+later %o:";
+    let json = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(json["context"], "task_tag", "{raw}: {json}");
+    let candidate = json["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "agent")
+        .unwrap_or_else(|| panic!("missing agent: {json}"));
+    assert!(candidate.get("disabled_reason").is_none(), "{candidate}");
+    let raw = "@jobs+later %o:agent_p";
+    let retired = complete_json(&vault, &config, raw, raw.len());
+    assert_eq!(retired["context"], "task_tag");
+    assert_eq!(names(&retired), Vec::<String>::new());
+    assert!(retired.get("auto_apply").is_none());
 
     // Malformed spellings keep the directive menu's teaching row.
     let raw = "Walk the dog %oagent";
@@ -462,8 +455,11 @@ fn existing_task_tags_expand_unique_matches_in_cli_json() {
         );
     };
     auto_apply("@jobs+later %o:a", "%o:", "gent");
-    auto_apply("@jobs+later %o:p", "%o:", "lan");
-    auto_apply("@jobs+later %o:agent_p", "%o:agent_", "lan");
+    auto_apply("@jobs+later %o:ag", "%o:a", "ent");
+    for raw in ["@jobs+later %o:p", "@jobs+later %o:agent_p"] {
+        let json = complete_json(&vault, &config, raw, raw.len());
+        assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
+    }
     auto_apply("@jobs+later %o:h", "%o:", "ide");
     auto_apply("@jobs+a @jobs+b %o:h", "%o:", "ide");
 
@@ -512,22 +508,20 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
     let json: serde_json::Value =
         serde_json::from_str(stdout(&output).trim()).expect("completion JSON");
     let rows = json["candidates"].as_array().expect("rows");
-    for row in &rows[..3] {
-        assert_eq!(
-            row["disabled_reason"],
-            format!(
-                "agents cannot request agents — ask Bryan to add `{}`",
-                row["tag"].as_str().unwrap()
-            ),
-            "{row}"
-        );
-    }
-    assert!(rows[3..]
+    assert_eq!(
+        rows[0]["name"], "agent",
+        "the active agent tag is the first row"
+    );
+    assert_eq!(
+        rows[0]["disabled_reason"],
+        "agents cannot request agents — ask Bryan to add `#agent`"
+    );
+    assert!(rows[1..]
         .iter()
         .all(|row| row.get("disabled_reason").is_none()));
     // Refused agent rows lose their underline and never expand; `a` stays
     // claimed by `#agent`, so it reaches no other tag either.
-    assert!(rows[..3].iter().all(|row| row.get("accelerator").is_none()));
+    assert!(rows[0].get("accelerator").is_none());
     let signed = |raw: &str| {
         let output = bob_command()
             .arg("capture-complete")
@@ -548,12 +542,7 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
         serde_json::from_str::<serde_json::Value>(stdout(&output).trim())
             .expect("completion JSON")
     };
-    for raw in [
-        "Walk the dog %o:a",
-        "Walk the dog %o:p",
-        "@jobs+later %o:a",
-        "@jobs+later %o:p",
-    ] {
+    for raw in ["Walk the dog %o:a", "@jobs+later %o:a", "@jobs+later %o:p"] {
         let json = signed(raw);
         assert!(json.get("auto_apply").is_none(), "{raw}: {json}");
     }
@@ -563,15 +552,15 @@ fn tags_menu_refuses_agent_tags_while_an_agent_signs() {
     assert_eq!(existing["context"], "task_tag", "{existing}");
     let existing_rows = existing["candidates"].as_array().unwrap();
     assert!(
-        existing_rows[..3].iter().all(|row| row["disabled_reason"]
+        existing_rows[0]["disabled_reason"]
             .as_str()
             .is_some_and(|reason| {
                 reason.contains("agents cannot request agents")
-            })),
+            }),
         "{existing}"
     );
     assert!(
-        existing_rows[3..]
+        existing_rows[1..]
             .iter()
             .all(|row| row.get("disabled_reason").is_none()),
         "{existing}"
@@ -620,5 +609,5 @@ fn tags_shell_group_completes_whole_tag_tokens() {
             fields[0].to_string()
         })
         .collect::<Vec<_>>();
-    assert_eq!(tokens, ["%o:agent", "%o:agent_plan", "%o:agent_research"]);
+    assert_eq!(tokens, ["%o:agent"]);
 }

@@ -163,27 +163,15 @@ fn disabled_rows_explain_shape_and_conflict_refusals() {
         assert_eq!(reason(rows, "hide"), None, "{raw:?}");
         assert_eq!(reason(rows, "agent"), None, "{raw:?}");
     }
-    let value = tags_at("Fix sink %o:agent_plan %o:", 26);
-    assert_eq!(
-        reason(rows_of(&value), "agent_research"),
-        Some(
-            "`%o:agent_research` and `%o:agent_plan` are both agent tags — keep one"
-        )
-    );
-
     // Tags the line's text already carries.
-    let value = tags_at("Fix #hide sink #agent_plan %o:", 30);
+    let raw = "Fix #hide sink %o:";
+    let value = tags_at(raw, raw.len());
     let rows = rows_of(&value);
     assert_eq!(
         reason(rows, "hide"),
         Some("`%o:hide` writes `#hide`, but this line already has `#hide` — keep one")
     );
-    assert_eq!(
-        reason(rows, "agent"),
-        Some(
-            "`%o:agent` writes `#agent`, but this line already has the agent tag `#agent_plan` — keep one"
-        )
-    );
+    assert_eq!(reason(rows, "agent"), None);
     assert_eq!(reason(rows, "off"), None);
     // Code spans do not count, the way the vault reads the line.
     let value = tags_at("Fix `#hide` sink %o:", 20);
@@ -315,22 +303,17 @@ fn seed_catalog_expands_each_tag_as_soon_as_it_is_unique() {
         // `agent` claims `a`, beating the two longer names it prefixes.
         ("a", expected("agent", Some("gent"))),
         ("A", expected("agent", Some("gent"))),
-        // Unique `_` segments.
-        ("p", expected("agent_plan", Some("lan"))),
-        ("pl", expected("agent_plan", Some("an"))),
-        ("r", expected("agent_research", Some("esearch"))),
         // `o` starts both clock tags; `of` is unique.
         ("o", None),
         ("of", expected("off", Some("f"))),
         ("h", expected("hide", Some("ide"))),
         ("HI", expected("hide", Some("de"))),
-        // Continued letters reach the longer names with no Backspace.
-        ("ag", None),
+        // Continued letters do not reach retired agent spellings.
+        ("ag", expected("agent", Some("ent"))),
         ("agent_", None),
-        ("agent_p", expected("agent_plan", Some("lan"))),
-        ("agent_r", expected("agent_research", Some("esearch"))),
-        // An exact name is complete: nothing to expand, whatever its case,
-        // and `agent` also prefixes two longer names.
+        ("agent_p", None),
+        ("agent_r", None),
+        // An exact name is complete: nothing to expand, whatever its case.
         ("on", None),
         ("ON", None),
         ("agent", None),
@@ -358,8 +341,6 @@ fn rows_underline_the_claimed_letter_or_shortest_proving_query() {
         accelerators,
         [
             ("agent", Some("a")),
-            ("agent_plan", Some("p")),
-            ("agent_research", Some("r")),
             ("off", Some("of")),
             // Only the whole name identifies `on`, and an exact name never
             // expands.
@@ -422,11 +403,11 @@ fn leading_edge_and_colon_typo_tokens_expand_over_the_whole_token() {
 
 #[test]
 fn disabled_rows_never_expand_but_still_compete() {
-    // The target is disabled: a second agent mode on the line.
-    let raw = "Fix sink %o:agent %o:p";
+    // The target is disabled: a second active agent tag on the line.
+    let raw = "Fix sink %o:agent %o:a";
     let value = tags_at(raw, raw.len());
     let rows = rows_of(&value);
-    assert!(reason(rows, "agent_plan").is_some(), "{value:?}");
+    assert!(reason(rows, "agent").is_some(), "{value:?}");
     assert!(value.auto_apply.is_none(), "{value:?}");
     assert!(
         rows.iter().all(|row| row.accelerator.is_none()),
@@ -537,14 +518,9 @@ fn existing_task_seed_catalog_expands_each_unique_match() {
     for (query, want) in [
         ("a", expected("agent", Some("gent"))),
         ("A", expected("agent", Some("gent"))),
-        ("p", expected("agent_plan", Some("lan"))),
-        ("pl", expected("agent_plan", Some("an"))),
-        ("r", expected("agent_research", Some("esearch"))),
         ("of", expected("off", Some("f"))),
         ("h", expected("hide", Some("ide"))),
         ("HI", expected("hide", Some("de"))),
-        ("agent_p", expected("agent_plan", Some("lan"))),
-        ("agent_r", expected("agent_research", Some("esearch"))),
     ] {
         let raw = format!("@jobs+later %o:{query}");
         let value = tags_at(&raw, raw.len());
