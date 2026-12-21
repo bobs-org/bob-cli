@@ -1257,6 +1257,7 @@ pub(super) fn plan_pomodoro_start_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
@@ -1529,6 +1530,7 @@ fn plan_override_restart_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
@@ -2162,6 +2164,7 @@ fn plan_override_swap_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
@@ -2981,6 +2984,7 @@ fn plan_named_pomodoro_start_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,

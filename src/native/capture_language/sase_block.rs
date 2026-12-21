@@ -30,6 +30,9 @@ pub(crate) const INCOMPLETE_SASE_BLOCK_CODE: &str = "incomplete_sase_block";
 pub(crate) const INVALID_SASE_BLOCK_CODE: &str = "invalid_sase_block";
 pub(crate) const INVALID_SASE_OPENER_CODE: &str =
     sase_opener::INVALID_SASE_OPENER;
+pub(crate) const UNKNOWN_SASE_MACHINE_CODE: &str = "unknown_sase_machine";
+pub(crate) const SASE_MACHINE_CLEAR_CODE: &str =
+    "sase_machine_clear_would_unroute";
 pub(crate) const MISPLACED_SASE_CLEAR_CODE: &str = "misplaced_sase_clear";
 pub(crate) const UNSUPPORTED_SASE_BLOCK_CODE: &str = "unsupported_sase_block";
 
@@ -60,6 +63,8 @@ pub(crate) struct SasePayloadLine {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub(crate) struct SasePayloadSourceInfo {
     pub(crate) line_start: usize,
+    pub(crate) marker_start: usize,
+    pub(crate) marker_end: usize,
     pub(crate) structural_prefix: String,
     pub(crate) line_ending: String,
 }
@@ -88,6 +93,8 @@ pub(crate) fn payload_source_infos(
                 (line.start, line.end),
                 SasePayloadSourceInfo {
                     line_start: line.raw_start,
+                    marker_start: fence.opener_range.0,
+                    marker_end: fence.opener_range.1,
                     structural_prefix: raw
                         .get(line.raw_start..line.start)
                         .unwrap_or_default()
@@ -103,17 +110,41 @@ pub(crate) fn payload_source_infos(
 
     for line in &lines {
         if let Some(tail) = scan_sase_tail_in_line(line.text, line.start) {
+            let source_info = SasePayloadSourceInfo {
+                line_start: line.start,
+                marker_start: tail.delimiter_start,
+                marker_end: tail.delimiter_end,
+                structural_prefix: String::new(),
+                line_ending: line_endings
+                    .get(&line.start)
+                    .cloned()
+                    .unwrap_or_default(),
+            };
             source_infos.insert(
                 (tail.payload_start, tail.line_end),
-                SasePayloadSourceInfo {
-                    line_start: line.start,
-                    structural_prefix: String::new(),
-                    line_ending: line_endings
-                        .get(&line.start)
-                        .cloned()
-                        .unwrap_or_default(),
-                },
+                source_info.clone(),
             );
+
+            // With a configured machine list, grammar 54 can remove a leading
+            // machine slug and its one separator from the payload span. Keep a
+            // source-map entry for that shifted range too. The original range
+            // remains available for grammar-53 clients and non-machine text.
+            let tail_text = raw
+                .get(tail.payload_start..tail.line_end)
+                .unwrap_or_default();
+            let token_end = tail_text
+                .find(char::is_whitespace)
+                .unwrap_or(tail_text.len());
+            let token = &tail_text[..token_end];
+            if crate::native::sase_opener::machine_slug(token).is_some() {
+                let payload_offset = token_end
+                    + usize::from(
+                        tail_text.as_bytes().get(token_end) == Some(&b' '),
+                    );
+                let payload_start = tail.payload_start + payload_offset;
+                source_infos
+                    .insert((payload_start, tail.line_end), source_info);
+            }
         }
     }
     source_infos
@@ -126,6 +157,10 @@ pub(crate) struct SaseBlockSet {
     pub(crate) payload: String,
     /// Canonical machine slug parsed from a child fence opener.
     pub(crate) machine: Option<String>,
+    /// Source range for the typed machine token, when present.
+    pub(crate) machine_range: Option<(usize, usize)>,
+    /// A named machine failed the configured-machine lookup.
+    pub(crate) machine_error: Option<(&'static str, String)>,
     /// `false` when the opener starts with `sase` but is not `sase` or
     /// `sase @machine`.
     pub(crate) opener_valid: bool,
@@ -195,6 +230,7 @@ pub(crate) struct RawSaseFence {
     pub(crate) payload: String,
     pub(crate) closed: bool,
     pub(crate) machine: Option<String>,
+    pub(crate) machine_range: Option<(usize, usize)>,
     pub(crate) opener_valid: bool,
 }
 
@@ -211,6 +247,8 @@ impl RawSaseFence {
             syntax: SaseBlockSyntax::ChildFence,
             payload: self.payload,
             machine: self.machine,
+            machine_range: self.machine_range,
+            machine_error: None,
             opener_valid: self.opener_valid,
             marker_range: self.opener_range,
             block_range: self.block_range,
@@ -259,6 +297,14 @@ pub(crate) fn scan_child_fences(
                 continue;
             }
         };
+        let machine_range = machine.as_ref().and_then(|_| {
+            let token_start =
+                info_start + open_line.text[info_start..].find('@')?;
+            let token_end = open_line.text[token_start..]
+                .find(char::is_whitespace)
+                .map_or(open_line.text.len(), |offset| token_start + offset);
+            Some((open_line.start + token_start, open_line.start + token_end))
+        });
 
         let mut close_line_index = None;
         let mut look = index + 1;
@@ -321,6 +367,7 @@ pub(crate) fn scan_child_fences(
             payload,
             closed,
             machine,
+            machine_range,
             opener_valid,
         });
         index = end_line_index + 1;
@@ -415,6 +462,8 @@ impl RawSaseTailHit {
             syntax: SaseBlockSyntax::InlineTail,
             payload: self.payload,
             machine: None,
+            machine_range: None,
+            machine_error: None,
             opener_valid: true,
             marker_range: self.delimiter_range,
             block_range: self.block_range,
@@ -575,14 +624,16 @@ pub(crate) fn collect_sase_item(
     item: &CaptureItem<'_>,
     pre: &SasePreScan,
     directives: &[DirectiveOccurrence],
+    machines: Option<&crate::native::config::MachinesPin>,
 ) -> CollectedSaseItem {
     let mut gestures: Vec<(SaseGesture, bool)> = Vec::new();
     let header_line_number = item.lines.first().map(|line| line.line_number);
     let mut orphan_fence = None;
 
     for tail in &pre.tails {
-        gestures
-            .push((SaseGesture::Set(tail.clone().into_set()), tail.is_child));
+        let mut set = tail.clone().into_set();
+        resolve_set_machine(&mut set, machines);
+        gestures.push((SaseGesture::Set(set), tail.is_child));
     }
 
     for fence in &item.sase_fences {
@@ -594,7 +645,9 @@ pub(crate) fn collect_sase_item(
         if is_orphan && orphan_fence.is_none() {
             orphan_fence = Some(fence.opener_range);
         }
-        gestures.push((SaseGesture::Set(fence.clone().into_set()), false));
+        let mut set = fence.clone().into_set();
+        resolve_set_machine(&mut set, machines);
+        gestures.push((SaseGesture::Set(set), false));
     }
 
     let first_line_start = item
@@ -652,6 +705,148 @@ pub(crate) fn collect_sase_item(
         gestures,
         orphan_fence,
     }
+}
+
+fn resolve_set_machine(
+    set: &mut SaseBlockSet,
+    machines: Option<&crate::native::config::MachinesPin>,
+) {
+    let Some(machine_pin) = machines else {
+        return;
+    };
+    let machines = match machine_pin {
+        crate::native::config::MachinesPin::Unset => return,
+        crate::native::config::MachinesPin::Configured(machines) => {
+            machines.as_slice()
+        }
+        crate::native::config::MachinesPin::Invalid(message) => {
+            let candidate = if set.syntax == SaseBlockSyntax::InlineTail {
+                set.payload.chars().next().is_some_and(|first| {
+                    !first.is_whitespace()
+                        && !matches!(first, '#' | '%' | '+' | '{')
+                })
+            } else {
+                set.machine.is_some()
+            };
+            if candidate {
+                if set.syntax == SaseBlockSyntax::InlineTail
+                    && let Some(line) = set.payload_lines.first()
+                {
+                    let token_end = set
+                        .payload
+                        .find(char::is_whitespace)
+                        .unwrap_or(set.payload.len());
+                    set.machine_range =
+                        Some((line.start, line.start + token_end));
+                }
+                set.machine_error = Some(("config_invalid", message.clone()));
+            }
+            return;
+        }
+    };
+    if set.syntax == SaseBlockSyntax::InlineTail {
+        let Some(first) = set.payload.chars().next() else {
+            return;
+        };
+        if first.is_whitespace() || matches!(first, '#' | '%' | '+' | '{') {
+            return;
+        }
+        let token_end = set
+            .payload
+            .find(char::is_whitespace)
+            .unwrap_or(set.payload.len());
+        let token = &set.payload[..token_end];
+        if token.is_empty() {
+            return;
+        }
+        let Some(line) = set.payload_lines.first_mut() else {
+            return;
+        };
+        let token_start = line.start;
+        let token_finish = token_start + token_end;
+        set.machine_range = Some((token_start, token_finish));
+        let matched = machines
+            .iter()
+            .find(|machine| machine.name.eq_ignore_ascii_case(token));
+        if let Some(machine) = matched {
+            set.machine = Some(machine.name.clone());
+            let payload_offset = token_end
+                + usize::from(
+                    set.payload.as_bytes().get(token_end) == Some(&b' '),
+                );
+            set.payload = set.payload[payload_offset..].to_owned();
+            line.start = token_start + payload_offset;
+            set.payload_ranges = (line.start < line.end)
+                .then_some(vec![(line.start, line.end)])
+                .unwrap_or_default();
+        } else if crate::native::sase_opener::machine_slug(token).is_some() {
+            set.machine_error = Some((
+                UNKNOWN_SASE_MACHINE_CODE,
+                unknown_sase_machine_error(
+                    token,
+                    machines,
+                    Some(&set.payload[token_end..]),
+                ),
+            ));
+        }
+    } else if let Some(name) = set.machine.as_deref() {
+        if let Some(machine) = machines
+            .iter()
+            .find(|machine| machine.name.eq_ignore_ascii_case(name))
+        {
+            set.machine = Some(machine.name.clone());
+        } else {
+            set.machine_error = Some((
+                UNKNOWN_SASE_MACHINE_CODE,
+                unknown_sase_machine_error(name, machines, None),
+            ));
+        }
+    }
+}
+
+fn unknown_sase_machine_error(
+    name: &str,
+    machines: &[crate::native::config::AgentMachine],
+    suffix: Option<&str>,
+) -> String {
+    if let Some(suffix) = suffix
+        && let Some(suggestion) = machines
+            .iter()
+            .map(|machine| machine.name.as_str())
+            .min_by_key(|candidate| edit_distance(name, candidate))
+        && edit_distance(name, suggestion) <= 2
+    {
+        return format!(
+            "unknown SASE machine `{name}`; try `%sase:{suggestion}{suffix}`"
+        );
+    }
+    let configured = machines
+        .iter()
+        .map(|machine| machine.name.as_str())
+        .collect::<Vec<_>>();
+    let choices = if configured.is_empty() {
+        "no machines are configured".to_string()
+    } else {
+        format!("configured machines are {}", configured.join(", "))
+    };
+    format!("unknown SASE machine `{name}`; {choices}")
+}
+
+fn edit_distance(left: &str, right: &str) -> usize {
+    let mut previous = (0..=right.chars().count()).collect::<Vec<_>>();
+    for (row, left_char) in left.chars().enumerate() {
+        let mut current = Vec::with_capacity(previous.len());
+        current.push(row + 1);
+        for (column, right_char) in right.chars().enumerate() {
+            current.push(
+                (previous[column + 1] + 1).min(current[column] + 1).min(
+                    previous[column] + usize::from(left_char != right_char),
+                ),
+            );
+        }
+        previous = current;
+    }
+    *previous.last().unwrap_or(&left.len())
 }
 
 fn sase_tags_allow(task_tags: &[TaskTagIntent]) -> bool {
@@ -727,6 +922,12 @@ pub(crate) fn child_line_sase_error() -> String {
 
 pub(crate) fn misplaced_sase_clear_error() -> String {
     "`%sase!` clears an existing task's SASE block and requires a marker-only `@route+id` target (optionally with `%o:agent`)".to_string()
+}
+
+pub(crate) fn sase_machine_clear_error(machine: &str, default: &str) -> String {
+    format!(
+        "`%sase!` would remove machine `{machine}` from this `#agent` task and route it to the default machine `{default}`; re-address the task first"
+    )
 }
 
 pub(crate) fn existing_task_sase_mix_error() -> String {
@@ -822,6 +1023,9 @@ pub(crate) fn pre_check_strict_sase_item(
                     INVALID_SASE_OPENER_CODE,
                     invalid_sase_opener_error(),
                 ));
+            }
+            if let Some((code, message)) = &set.machine_error {
+                return Err((code, message.clone()));
             }
             if !set.closed {
                 return Err((
@@ -1113,6 +1317,7 @@ pub(crate) fn finalize_editor_sase_block(
             push_sase_directive_marker_span(parsed, gesture);
         }
         SaseGesture::Set(set) => {
+            push_sase_machine_span(parsed, set);
             if !set.opener_valid {
                 push_unique_diag(
                     &mut parsed.diagnostics,
@@ -1121,6 +1326,20 @@ pub(crate) fn finalize_editor_sase_block(
                         code: INVALID_SASE_OPENER_CODE,
                         message: invalid_sase_opener_error(),
                         range: Some(set.marker_range),
+                        rewrite: None,
+                    },
+                );
+                push_sase_directive_marker_span(parsed, gesture);
+                return;
+            }
+            if let Some((code, message)) = &set.machine_error {
+                push_unique_diag(
+                    &mut parsed.diagnostics,
+                    Diagnostic {
+                        severity: Severity::Error,
+                        code,
+                        message: message.clone(),
+                        range: set.machine_range,
                         rewrite: None,
                     },
                 );
@@ -1250,6 +1469,20 @@ fn push_sase_directive_marker_span(
         section_action: None,
     });
     parsed.spans.sort_by_key(|span| (span.start, span.end));
+}
+
+fn push_sase_machine_span(parsed: &mut EditorItemParse, set: &SaseBlockSet) {
+    if let Some((start, end)) = set.machine_range {
+        parsed.spans.push(Span {
+            start,
+            end,
+            kind: SpanKind::SaseMachine,
+            project_note: None,
+            title: None,
+            key: None,
+            section_action: None,
+        });
+    }
 }
 
 fn editor_shape_allows_sase_set(

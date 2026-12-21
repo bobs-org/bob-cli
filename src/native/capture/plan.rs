@@ -315,6 +315,9 @@ fn plan_capture_batch_inner(
     let (route_scope_config, task_tags_config) =
         config::load_route_scopes_and_task_tags(&route_scope_config_path);
     let task_tag_catalog = &task_tags_config.catalog;
+    let agents_config =
+        config::load_agents_config(&route_scope_config_path).ok();
+    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     // A forced `-r` route is an allowed explicit ref parent; every other
     // forced destination or clip flag keeps the item a task.
     // Forced `--route/--section/--task/--task-ref/--drawer` modes keep
@@ -373,6 +376,7 @@ fn plan_capture_batch_inner(
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(task_tag_catalog),
+        machines,
         sase_blocks,
         allow_empty_sase_preload: request.dry_run && sase_blocks,
     };
@@ -1185,6 +1189,11 @@ fn plan_capture_batch_inner(
                 );
                 continue;
             }
+            let requested_machine = parsed_item
+                .parsed
+                .sase_block
+                .set()
+                .and_then(|set| set.machine.clone());
             let mut planned = plan_capture_item(
                 request,
                 parsed_item,
@@ -1212,6 +1221,7 @@ fn plan_capture_batch_inner(
                 error.message = format!("{error_context}: {}", error.message);
                 error
             })?;
+            planned.result.machine = requested_machine;
             // Record this item's staged identity for later backward
             // edges. Only tasks this batch created qualify; the
             // planner's birth set is the proof.
@@ -4316,6 +4326,7 @@ fn plan_ref_item(
     let planned = PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
@@ -5035,6 +5046,42 @@ fn plan_existing_sase_block_item(
         "task_sase_block_closed",
         true,
     )?;
+    if parsed.sase_block.clear().is_some() {
+        let has_agent_tag = parsed.task_tags.iter().any(|tag| {
+            tag.name
+                .as_str()
+                .eq_ignore_ascii_case(crate::native::task_tags::AGENT)
+        }) || open
+            .previous_task_line
+            .split_whitespace()
+            .any(|word| word.eq_ignore_ascii_case("#agent"));
+        if has_agent_tag {
+            let contents = planner.read_existing(&open.target)?;
+            let scan = note_tasks::scan(&contents, task_settings);
+            let existing_machine = scan
+                .lookup_capture_task(route, block_id)
+                .ok()
+                .and_then(|task| scan.sase_block(task.line_index).machine());
+            let default_machine = crate::native::config::load_agents_config(
+                &crate::native::config::config_path(),
+            )
+            .ok()
+            .and_then(|agents| agents.writer.host().map(str::to_owned));
+            if let Some(machine) = existing_machine
+                && !default_machine.as_deref().is_some_and(|default| {
+                    default.eq_ignore_ascii_case(machine)
+                })
+            {
+                let default = default_machine.as_deref().unwrap_or("unset");
+                return Err(CaptureError::usage_code(
+                    capture_language::sase_machine_clear_error(
+                        machine, default,
+                    ),
+                    capture_language::SASE_MACHINE_CLEAR_CODE,
+                ));
+            }
+        }
+    }
     let (tag_edit, sase_changed, final_line, final_line_index, preloaded) =
         planner.apply_existing_task_tag_and_sase(
             &open.target,
@@ -5722,6 +5769,7 @@ fn plan_capture_item_inner(
         let mut planned = PlannedCaptureItem {
             result: CaptureItemResult {
                 existing_sase_block: None,
+                machine: None,
                 inferred_route: None,
                 snooze: None,
                 note_pull: None,
@@ -7081,6 +7129,7 @@ fn plan_capture_item_inner(
             return Ok(PlannedCaptureItem {
                 result: CaptureItemResult {
                     existing_sase_block: None,
+                    machine: None,
                     inferred_route: None,
                     snooze: None,
                     note_pull: None,
@@ -8090,6 +8139,7 @@ fn plan_capture_item_inner(
     let mut planned = PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
@@ -9936,6 +9986,7 @@ pub(super) fn plan_multi_note_sub_bullet_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,

@@ -807,6 +807,12 @@ impl CaptureBatchPlanner {
                     }
                     let existing_machine =
                         scan.sase_block(task.line_index).machine();
+                    let existing_payload = match scan.sase_block(task.line_index) {
+                        note_tasks::sase_blocks::SaseBlock::Present {
+                            text, ..
+                        } => text.as_str(),
+                        _ => "",
+                    };
                     let machine = match set.syntax {
                         capture_language::SaseBlockSyntax::ChildFence => {
                             set.machine.as_deref()
@@ -815,11 +821,20 @@ impl CaptureBatchPlanner {
                             set.machine.as_deref().or(existing_machine)
                         }
                     };
+                    let payload = if set.syntax
+                        == capture_language::SaseBlockSyntax::InlineTail
+                        && set.machine.is_some()
+                        && set.payload.trim().is_empty()
+                    {
+                        existing_payload
+                    } else {
+                        &set.payload
+                    };
                     let write = crate::native::task_block_layout::set_sase_block(
                         &post_tag,
                         task,
                         machine,
-                        &set.payload,
+                        payload,
                         task_settings,
                     )
                     .map_err(|refusal| {

@@ -1985,6 +1985,7 @@ pub(super) fn plan_project_note_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,

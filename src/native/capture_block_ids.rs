@@ -194,6 +194,7 @@ pub(crate) fn build_block_id_field_with_notebooks(
                     priority_level_count: None,
                     route_scopes: None,
                     task_tags: None,
+                    machines: None,
                     sase_blocks: false,
                 },
             )

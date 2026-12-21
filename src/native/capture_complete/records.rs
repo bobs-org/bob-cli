@@ -132,6 +132,7 @@ impl<'a> Session<'a> {
                 priority_level_count: None,
                 route_scopes: None,
                 task_tags: None,
+                machines: None,
                 sase_blocks: true,
             },
         );

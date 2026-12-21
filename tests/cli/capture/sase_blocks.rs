@@ -1,4 +1,4 @@
-//! Public grammar 53 SASE payload ranges and client isolation contract.
+//! Public grammar 54 SASE payload ranges and client isolation contract.
 
 use crate::support::*;
 use serde_json::Value;
@@ -13,6 +13,23 @@ fn parse(raw: &str) -> Value {
         .arg(raw)
         .output()
         .expect("run capture-parse");
+    assert_success(&output);
+    serde_json::from_str(stdout(&output).trim()).expect("parse JSON")
+}
+
+fn parse_with_config(raw: &str, config_text: &str) -> Value {
+    let temp = tempfile::tempdir().expect("config tempdir");
+    let config = temp.path().join("config.yaml");
+    fs::write(&config, config_text).expect("write config");
+    let output = bob_command()
+        .arg("capture-parse")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .env("BOB_CONFIG_FILE", config)
+        .output()
+        .expect("run configured capture-parse");
     assert_success(&output);
     serde_json::from_str(stdout(&output).trim()).expect("parse JSON")
 }
@@ -122,7 +139,7 @@ fn payload_templates_are_literal_during_parse_and_expansion() {
 fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
     let raw = "@work 🚀 Fix %sase: 🚲 #plan @fake+task [[decoy]] %o:agent @fake^block x=~1200\r\n";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 53);
+    assert_eq!(value["grammar"], 54);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 1, "{value}");
     let start = raw.find('🚲').expect("payload emoji");
@@ -133,6 +150,8 @@ fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
         spans[0]["sase_payload_source"],
         serde_json::json!({
             "line_start": 0,
+            "marker_start": raw.find("%sase:").unwrap(),
+            "marker_end": raw.find("%sase:").unwrap() + "%sase:".len(),
             "structural_prefix": "",
             "line_ending": "\r\n"
         })
@@ -149,6 +168,54 @@ fn inline_payload_has_utf8_ranges_and_opaque_marker_contents() {
 }
 
 #[test]
+fn configured_inline_machine_has_a_colored_span_and_unknowns_get_a_fix() {
+    let config = concat!(
+        "agents:\n",
+        "  writer: athena\n",
+        "  machines:\n",
+        "    - name: athena\n      label: home\n      color: blue\n",
+        "    - name: apollo\n      label: rendezvous\n      color: orange\n",
+    );
+    let raw = "@work Fix %sase:apollo #plan";
+    let value = parse_with_config(raw, config);
+    assert_eq!(value["grammar"], 54, "{value}");
+    let machine = value["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| span["kind"] == "sase_machine")
+        .expect("machine span");
+    assert_eq!(machine["hue"], "orange", "{value}");
+    assert_eq!(
+        &raw[machine["start"].as_u64().unwrap() as usize
+            ..machine["end"].as_u64().unwrap() as usize],
+        "apollo"
+    );
+    assert_eq!(
+        &raw[payload_spans(&value)[0]["start"].as_u64().unwrap() as usize
+            ..payload_spans(&value)[0]["end"].as_u64().unwrap() as usize],
+        "#plan"
+    );
+    assert_eq!(
+        payload_spans(&value)[0]["sase_payload_source"]["marker_start"],
+        raw.find("%sase:").unwrap()
+    );
+
+    let unknown = parse_with_config("@work Fix %sase:apolo #plan", config);
+    assert_eq!(
+        unknown["diagnostics"][0]["code"], "unknown_sase_machine",
+        "{unknown}"
+    );
+    assert!(
+        unknown["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("%sase:apollo #plan"),
+        "{unknown}"
+    );
+}
+
+#[test]
 fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
     let raw = concat!(
         "@work 🚀 Fix\r\n",
@@ -159,7 +226,7 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         "\t```\r\n",
     );
     let value = parse(raw);
-    assert_eq!(value["grammar"], 53);
+    assert_eq!(value["grammar"], 54);
     let spans = payload_spans(&value);
     assert_eq!(spans.len(), 3, "{value}");
     assert_eq!(
@@ -171,6 +238,8 @@ fn fenced_payload_maps_indentation_and_crlf_including_empty_lines() {
         spans[0]["sase_payload_source"],
         serde_json::json!({
             "line_start": raw.find("\t+demo").unwrap(),
+            "marker_start": raw.find("\t```sase").unwrap(),
+            "marker_end": raw.find("\t```sase").unwrap() + "\t```sase".len(),
             "structural_prefix": "\t",
             "line_ending": "\r\n"
         })
@@ -209,7 +278,7 @@ fn completion_and_rewrite_do_not_interpret_recipe_payloads() {
     ] {
         let cursor = raw.find("#plan").unwrap() + "#plan".len();
         let completion = complete(raw, cursor);
-        assert_eq!(completion["grammar"], 53, "{completion}");
+        assert_eq!(completion["grammar"], 54, "{completion}");
         assert!(completion["context"].is_null(), "{completion}");
         assert!(completion["auto_apply"].is_null(), "{completion}");
         assert!(completion["candidates"].as_array().unwrap().is_empty());
@@ -300,7 +369,7 @@ fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
 fn marker_directive_span_covers_the_sase_token_only() {
     let raw = "Fix @work:demo %o:agent %sase: ";
     let value = parse(raw);
-    assert_eq!(value["grammar"], 53);
+    assert_eq!(value["grammar"], 54);
     let spans = value["spans"].as_array().expect("spans");
     let marker = spans
         .iter()
@@ -329,7 +398,7 @@ fn marker_directive_span_covers_the_sase_token_only() {
 
     let pictured = "Fix @work:demo %o:agent %sa";
     let completion = complete(pictured, pictured.len());
-    assert_eq!(completion["grammar"], 53);
+    assert_eq!(completion["grammar"], 54);
     let rows = completion["candidates"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{completion}");
     assert_eq!(rows[0]["token"], "%sase:");

@@ -299,6 +299,7 @@ fn json_success_shape_is_stable() {
     let result = CaptureResult::from_items(
         vec![CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,

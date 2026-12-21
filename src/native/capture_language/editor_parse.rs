@@ -3058,8 +3058,12 @@ pub(super) fn parse_editor_item_top_inner<'a>(
             super::sase_block::masked_item_view(&view, &type_masked_src);
         let directives =
             super::directive::collect_item_with_sase(&type_masked_view, true);
-        let sase_scan =
-            super::sase_block::collect_sase_item(item, &sase_pre, &directives);
+        let sase_scan = super::sase_block::collect_sase_item(
+            item,
+            &sase_pre,
+            &directives,
+            options.machines,
+        );
         let tag_names = outcome
             .item
             .spans

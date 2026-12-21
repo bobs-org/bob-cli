@@ -1432,6 +1432,7 @@ fn record_item_result(
 ) -> CaptureItemResult {
     CaptureItemResult {
         existing_sase_block: None,
+        machine: None,
         inferred_route: None,
         snooze: None,
         note_pull: None,

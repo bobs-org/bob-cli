@@ -368,6 +368,7 @@ pub(super) fn plan_note_pull_item(
                 return Ok(PlannedCaptureItem {
                     result: CaptureItemResult {
                         existing_sase_block: None,
+                        machine: None,
                         inferred_route: None,
                         snooze: None,
                         ok: true,
@@ -646,6 +647,7 @@ pub(super) fn plan_note_pull_item(
         return Ok(PlannedCaptureItem {
             result: CaptureItemResult {
                 existing_sase_block: None,
+                machine: None,
                 inferred_route: None,
                 snooze: None,
                 ok: true,
@@ -1140,6 +1142,7 @@ pub(super) fn plan_note_pull_item(
     Ok(PlannedCaptureItem {
         result: CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             ok: true,

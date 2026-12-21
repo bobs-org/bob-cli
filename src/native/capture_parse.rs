@@ -60,6 +60,7 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        machines: None,
         sase_blocks: true,
     };
     let parsed = CaptureParseResult::new(draft, &options);
@@ -99,6 +100,10 @@ pub(crate) fn parse_template_protocol(text: &str) -> TemplateProtocolParse {
                     |mut source| {
                         source.line_start =
                             source.line_start.saturating_sub(text_start);
+                        source.marker_start =
+                            source.marker_start.saturating_sub(text_start);
+                        source.marker_end =
+                            source.marker_end.saturating_sub(text_start);
                         let available = text_end.saturating_sub(span_end);
                         source
                             .line_ending
@@ -163,6 +168,11 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         crate::native::config::load_route_scopes_and_task_tags(
             &crate::native::config::config_path(),
         );
+    let agents_config = crate::native::config::load_agents_config(
+        &crate::native::config::config_path(),
+    )
+    .ok();
+    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     // One memoized record route policy per invocation; ordinary drafts
     // skip config and filesystem reads via lexical preflight.
     let record_policy = super::capture_record::record_policy_for_draft(
@@ -187,6 +197,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
             crate::native::config::loaded_priority_level_count(),
         route_scopes: Some(&route_scopes.scopes),
         task_tags: Some(&task_tags.catalog),
+        machines,
         sase_blocks: true,
     };
     let mut result =
@@ -253,7 +264,7 @@ command also best-effort reads the configured vault's theme catalog and adds \
 theme refs; if the catalog is unavailable, parsing still succeeds without \
 those refs. It never writes to the vault or reads the clipboard, and takes no \
 --bob-dir. A '%c' directive still succeeds without reading the clipboard.\n\n\
-Success JSON reports `grammar: 53` for the capture-language revision while \
+Success JSON reports `grammar: 54` for the capture-language revision while \
 `schema_version` stays 1. A marker-only `@route+id %o:<tag>` reports \
 `mode: \"task_tag\"` for a tag-only edit of one open existing task; bare \
 `@route+id` remains Ensure Next. A `%o:<tag>` directive reports a `task_tag_sigil` \
@@ -264,7 +275,7 @@ canonical `tag` and its `hue` when the name is a catalog tag; bare `%o` and \
 `%sase: <opaque tail>` and standalone child `sase` fences on new tasks, plus \
 set/clear edits on an explicit open `@route+id` target. Their raw payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
-mapping for structural indentation and line endings; the `%sase:`, `%sase!`, \
+mapping for marker offsets, structural indentation, and line endings; the `%sase:`, `%sase!`, \
 and unfinished `%sase` markers also get `directive` spans over the marker \
 bytes only. Completion and rewrites stay inert inside those spans. A first-level record `- #selector` with nested \
 bullets selects or creates that record's matching H2 and reports a \
@@ -1686,6 +1697,7 @@ impl CaptureParseResult {
             &masked_sase,
             options.task_tag_catalog(),
         );
+        stamp_sase_machine_spans(&mut spans, &input, options.machines);
         stamp_clip_span_anchors(&mut spans, &parse.items);
         stamp_record_ref_spans(&mut spans, &record_plans);
         stamp_record_ref_from_diagnostics(&mut spans, &parse.diagnostics);
@@ -2176,6 +2188,7 @@ impl CaptureParseResult {
             &sase_on_input,
             options.task_tag_catalog(),
         );
+        stamp_sase_machine_spans(&mut spans, &input, options.machines);
         spans.sort_by_key(|span| (span.start, span.end, span.kind.label()));
         spans.dedup_by(|left, right| {
             left.start == right.start
@@ -2704,6 +2717,34 @@ fn stamp_task_tag_spans(
         };
         span.hue = entry.hue;
         span.tag = Some(entry.tag.clone());
+    }
+}
+
+fn stamp_sase_machine_spans(
+    spans: &mut [CaptureParseSpan],
+    input: &str,
+    machines: Option<&crate::native::config::MachinesPin>,
+) {
+    let Some(crate::native::config::MachinesPin::Configured(machines)) =
+        machines
+    else {
+        return;
+    };
+    for span in spans.iter_mut().filter(|span| {
+        span.kind == super::capture_language::SpanKind::SaseMachine
+    }) {
+        let Some(name) = input
+            .get(span.start..span.end)
+            .map(|text| text.trim_start_matches('@'))
+        else {
+            continue;
+        };
+        if let Some(machine) = machines
+            .iter()
+            .find(|machine| machine.name.eq_ignore_ascii_case(name))
+        {
+            span.hue = Some(machine.color);
+        }
     }
 }
 
@@ -5167,6 +5208,8 @@ mod tests {
             span.sase_payload_source,
             Some(capture_language::sase_block::SasePayloadSourceInfo {
                 line_start: 0,
+                marker_start: text.find("%sase:").unwrap(),
+                marker_end: text.find("%sase:").unwrap() + "%sase:".len(),
                 structural_prefix: String::new(),
                 line_ending: String::new(),
             })
@@ -5348,6 +5391,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: false,
         };
         CaptureParseResult::new(input.to_string(), &options)
@@ -5550,6 +5594,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
@@ -5594,6 +5639,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: false,
         };
         let parsed = CaptureParseResult::new(input.to_string(), &options);
@@ -6036,7 +6082,7 @@ record:
         let value = json("Call bank @Cash+");
         assert_eq!(value["ok"], true);
         assert_eq!(value["schema_version"], 1);
-        assert_eq!(value["grammar"], 53);
+        assert_eq!(value["grammar"], 54);
         assert_eq!(value["input"], "Call bank @Cash+");
         assert_eq!(value["body"], "Call bank");
         assert_eq!(value["mode"], "incomplete");
@@ -6075,6 +6121,7 @@ record:
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: false,
         };
         let result = CaptureParseResult::new(raw.to_string(), &options);
@@ -6108,7 +6155,7 @@ record:
         // "start a list" from it.
         let value = json("@sase");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 53);
+        assert_eq!(value["grammar"], 54);
         assert_eq!(value["mode"], "note_pull");
         assert_eq!(value["route"], "sase");
         assert!(value["section"].is_null());
@@ -6967,7 +7014,7 @@ record:
     fn json_reports_merge_in_wire_shape_and_grammar_34() {
         let value = json("New task < @a+x @b+y");
         assert_eq!(value["ok"], true);
-        assert_eq!(value["grammar"], 53);
+        assert_eq!(value["grammar"], 54);
         assert_eq!(value["schema_version"], 1);
         assert_eq!(value["mode"], "task");
         let merge_in = value.get("merge_in").expect("merge_in");

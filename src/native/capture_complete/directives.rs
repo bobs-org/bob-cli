@@ -49,6 +49,8 @@ pub(super) fn candidates(
     let freshness = freshness_result.ok();
     let (route_scope_config, task_tags) =
         config::load_route_scopes_and_task_tags(&config::config_path());
+    let agents_config = config::load_agents_config(&config::config_path()).ok();
+    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -61,6 +63,7 @@ pub(super) fn candidates(
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
+        machines,
         sase_blocks: true,
     };
     let item_index = item.map_or(0, |item| item.index);
@@ -125,6 +128,8 @@ pub(super) fn snooze_refusal(
     let priority = config::load_priority_property(&config::config_path()).ok();
     let (route_scope_config, task_tags) =
         config::load_route_scopes_and_task_tags(&config::config_path());
+    let agents_config = config::load_agents_config(&config::config_path()).ok();
+    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -137,6 +142,7 @@ pub(super) fn snooze_refusal(
             .map(|property| property.level_count() as u32),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(&task_tags.catalog),
+        machines,
         sase_blocks: true,
     };
     let item_index = item.map_or(0, |item| item.index);
@@ -194,6 +200,8 @@ pub(super) fn task_tag_rows(
         );
     let route_scope_config =
         config::load_route_scopes_config(&config::config_path());
+    let agents_config = config::load_agents_config(&config::config_path()).ok();
+    let machines = agents_config.as_ref().map(|agents| &agents.machines);
     let options = capture_language::EditorParseOptions {
         url_routing: reference_policy.as_ref(),
         has_global_destination: false,
@@ -204,6 +212,7 @@ pub(super) fn task_tag_rows(
         priority_level_count: config::loaded_priority_level_count(),
         route_scopes: Some(&route_scope_config.scopes),
         task_tags: Some(catalog),
+        machines,
         sase_blocks: true,
     };
     let template = capture_language::template::analyze_for_capture(

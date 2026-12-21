@@ -147,7 +147,9 @@ mod type_marker;
 /// blank-line tasks with a trailing `^id`, and reports `draft_ref` spans plus
 /// the draft target table diagnostics; execution keeps refusing valid draft
 /// refs until the planner phases land.
-pub(crate) const GRAMMAR_REVISION: u32 = 53;
+/// Grammar 54 lets configured machines own a SASE recipe through `%sase:name`;
+/// machine spans and dry-run facts are emitted while payload bytes stay opaque.
+pub(crate) const GRAMMAR_REVISION: u32 = 54;
 
 #[cfg(test)]
 mod tests;
@@ -369,8 +371,10 @@ pub(crate) use self::rewrite::RewritePolicies;
 pub(crate) use self::rewrite::RewriteRule;
 pub(crate) use self::rewrite::TextEdit;
 pub(crate) use self::sase_block::{
-    empty_sase_block_error, existing_task_sase_mix_error, SaseBlockIntent,
-    SaseBlockSyntax, INCOMPLETE_SASE_BLOCK_CODE, UNSUPPORTED_SASE_BLOCK_CODE,
+    empty_sase_block_error, existing_task_sase_mix_error,
+    sase_machine_clear_error, SaseBlockIntent, SaseBlockSyntax,
+    INCOMPLETE_SASE_BLOCK_CODE, SASE_MACHINE_CLEAR_CODE,
+    UNSUPPORTED_SASE_BLOCK_CODE,
 };
 pub(crate) use self::sase_expand::prove_sase_directive_expansion;
 pub(crate) use self::sase_expand::sase_shortcut_preflight;

@@ -370,7 +370,7 @@ fn existing_task_set_arm_replace_clear_noop_and_preserves_state_and_missing_eof_
     // 1. Bare lookup before editing retains Ensure Next + exposes existing_sase_block + inferred_route.
     let lookup_preview =
         capture(make_request(&vault, "@work+preview", true), None)
-            .expect("grammar 53 lookup dry run");
+            .expect("grammar 54 lookup dry run");
     let lookup_json = serde_json::to_value(&lookup_preview).unwrap();
     assert_eq!(lookup_json["kind"], "task_toggle", "{lookup_json}");
     assert_eq!(lookup_json["inferred_route"], "work", "{lookup_json}");
@@ -382,18 +382,18 @@ fn existing_task_set_arm_replace_clear_noop_and_preserves_state_and_missing_eof_
     // 2. Grammar 51 tag edit retained and exposes existing_sase_block + inferred_route on dry run.
     let tag_preview =
         capture(make_request(&vault, "@work+preview %o:off", true), None)
-            .expect("grammar 53 tag edit dry run");
+            .expect("grammar 54 tag edit dry run");
     let tag_json = serde_json::to_value(&tag_preview).unwrap();
     assert_eq!(tag_json["kind"], "task_tag");
     assert_eq!(tag_json["inferred_route"], "work");
     assert_eq!(tag_json["existing_sase_block"]["state"], "absent");
 
-    // 3. Public grammar 53 writes a single-line recipe through the same preview contract.
+    // 3. Public grammar 54 writes a single-line recipe through the same preview contract.
     let g52_capture = capture(
         make_request(&vault, "@work+preview %sase: #plan", true),
         None,
     )
-    .expect("public grammar 53 recipe edit dry run");
+    .expect("public grammar 54 recipe edit dry run");
     let g52_json = serde_json::to_value(&g52_capture).unwrap();
     assert_eq!(g52_json["kind"], "task_sase_block");
     assert_eq!(g52_json["existing_sase_block"]["state"], "absent");
@@ -949,4 +949,70 @@ fn a_child_fence_writes_a_canonical_named_machine() {
         true,
     );
     assert_eq!(err.code.as_deref(), Some("invalid_sase_opener"), "{err:?}");
+}
+
+#[test]
+fn inline_machine_marker_readdresses_and_machine_clear_is_safe() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let work = concat!(
+        "# Tasks\n",
+        "- [ ] #task #agent Existing ^ex\n",
+        "\t```sase @athena\n",
+        "\t#plan\n",
+        "\t```\n",
+    );
+    let (vault, cfg) = setup_vault(&dir, &[("work.md", work)]);
+    std::fs::write(
+        &cfg,
+        concat!(
+            "agent:\n  name_env:\n    - BOB_TEST_AGENT_NAME\n",
+            "agents:\n",
+            "  writer: athena\n",
+            "  machines:\n",
+            "    - name: athena\n      label: home\n      color: blue\n",
+            "    - name: apollo\n      label: rendezvous\n      color: orange\n",
+        ),
+    )
+    .expect("write machine config");
+    let _env = base_env(&cfg, None);
+
+    let preview = run_sase(&vault, "@work+ex %sase:apollo", true);
+    let preview_json = serde_json::to_value(&preview).unwrap();
+    assert_eq!(preview_json["machine"], "apollo", "{preview_json}");
+    assert_eq!(
+        preview_json["existing_sase_block"]["machine"], "athena",
+        "{preview_json}"
+    );
+
+    let (_preview, _commit, after) =
+        preview_matches_commit(&vault, "work.md", "@work+ex %sase:apollo");
+    assert!(
+        after.contains("\t```sase @apollo\n\t#plan\n\t```"),
+        "re-addressing keeps the recipe: {after:?}"
+    );
+
+    let before_clear = std::fs::read_to_string(vault.join("work.md")).unwrap();
+    let error = run_sase_err(&vault, "@work+ex %sase!", false);
+    assert_eq!(
+        error.code.as_deref(),
+        Some("sase_machine_clear_would_unroute"),
+        "{error:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(vault.join("work.md")).unwrap(),
+        before_clear,
+        "a refused clear never rewrites the task"
+    );
+
+    let (preview, _commit, after_new) = preview_matches_commit(
+        &vault,
+        "work.md",
+        "@work New task #agent %sase:apollo",
+    );
+    let preview_json = serde_json::to_value(preview).unwrap();
+    assert_eq!(preview_json["machine"], "apollo", "{preview_json}");
+    assert!(
+        after_new.contains("\t```sase @apollo\n\t```"),
+        "machine-only new task keeps the default empty recipe: {after_new:?}"
+    );
 }

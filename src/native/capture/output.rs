@@ -951,6 +951,9 @@ pub(crate) struct CaptureItemResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) existing_sase_block:
         Option<crate::native::agents::requests::SaseBlockRecord>,
+    /// Machine explicitly selected by this draft's SASE marker.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) machine: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) inferred_route: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -9703,6 +9706,7 @@ mod tests {
     fn minimal_result() -> CaptureItemResult {
         CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,

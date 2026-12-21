@@ -68,9 +68,15 @@ Old top-level spellings remain as hidden aliases. See
 ## Capture-language revision
 
 `capture-parse` and `capture-complete` keep `schema_version: 1` and report the
-additive top-level `grammar: 53` revision. Clients can use it to distinguish
+additive top-level `grammar: 54` revision. Clients can use it to distinguish
 capture-language updates while continuing to read the same versioned JSON
-envelope. Grammar 53 is a breaking change: a trailing `^id` on a standalone
+envelope. Grammar 54 is a breaking change: when `agents.machines` is
+configured, `%sase:<machine>` selects an exact configured machine and leaves
+the opaque recipe payload after its one separating space. `%sase:#`, `%sase:%`,
+`%sase:+`, and `%sase:{` still begin payloads directly. `capture-parse` adds a
+colored `sase_machine` span; capture dry runs report `machine` and
+`existing_sase_block.machine`. A machine-only `%sase:<machine>` on an existing
+task changes its machine and keeps the recipe. Grammar 53 is a breaking change: a trailing `^id` on a standalone
 task item without an inline `@route` names the new task (previously prose;
 `^prj` stays reserved). `&`, `*`, `~`, and `~~` accept draft-local targets
 (`-` for the previous task item, `^id` for a named draft task), reported as

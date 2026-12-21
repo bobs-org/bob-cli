@@ -65,8 +65,8 @@ fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
 }
 
 #[test]
-fn public_grammar_53_keeps_sase_blocks_compatible() {
-    assert_eq!(GRAMMAR_REVISION, 53);
+fn public_grammar_54_keeps_sase_blocks_compatible() {
+    assert_eq!(GRAMMAR_REVISION, 54);
     let strict = parse_capture_text_with_options(
         "@work Fix %sase: #plan",
         None,
@@ -89,6 +89,123 @@ fn public_grammar_53_keeps_sase_blocks_compatible() {
         "grammar 53 binds the child fence to its item before blank splitting"
     );
     assert_eq!(split.items[0].sase_fences[0].payload, "\n@@decl");
+}
+
+#[test]
+fn configured_machine_marker_is_separate_from_the_opaque_recipe() {
+    use crate::native::{
+        config::{AgentMachine, MachinesPin},
+        pomodoro_homes::Hue,
+    };
+
+    let machines = vec![
+        AgentMachine {
+            name: "athena".into(),
+            label: "home server".into(),
+            color: Hue::Blue,
+            key: Some('t'),
+            gateway_url: None,
+        },
+        AgentMachine {
+            name: "apollo".into(),
+            label: "rendezvous server".into(),
+            color: Hue::Orange,
+            key: Some('p'),
+            gateway_url: None,
+        },
+    ];
+    let machine_pin = MachinesPin::Configured(machines);
+    let strict_options = CaptureParseOptions {
+        machines: Some(&machine_pin),
+        ..CaptureParseOptions::routing_off()
+    };
+    let editor_options = EditorParseOptions {
+        machines: Some(&machine_pin),
+        ..EditorParseOptions::routing_off()
+    };
+
+    let parsed = parse_capture_text_with_options(
+        "@work Fix %sase:apollo #plan",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect("configured machine marker parses");
+    let set = parsed.sase_block.set().expect("SASE set");
+    assert_eq!(set.machine.as_deref(), Some("apollo"));
+    assert_eq!(set.payload, "#plan");
+
+    let machine_only = parse_capture_text_with_options(
+        "@work Delegate %sase:apollo",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect("machine-only marker is a valid empty recipe");
+    let machine_only_set = machine_only.sase_block.set().expect("SASE set");
+    assert_eq!(machine_only_set.machine.as_deref(), Some("apollo"));
+    assert!(machine_only_set.payload.is_empty());
+
+    let child = parse_capture_text_with_options(
+        "@work Delegate\n```sase @apollo\n#plan\n```",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect("configured child fence machine parses");
+    let child_set = child.sase_block.set().expect("SASE set");
+    assert_eq!(child_set.machine.as_deref(), Some("apollo"));
+    assert_eq!(child_set.payload, "#plan");
+
+    let editor =
+        parse_for_editor_with("@work Fix %sase:apollo #plan", &editor_options);
+    assert_eq!(
+        editor
+            .spans
+            .iter()
+            .filter(|span| span.kind == SpanKind::SaseMachine)
+            .map(|span| (span.start, span.end))
+            .collect::<Vec<_>>(),
+        vec![(16, 22)]
+    );
+    assert_eq!(sase_payload_spans(&editor), vec![(23, 28)]);
+
+    // Without the feature config, the exact same bytes keep the old opaque
+    // tail meaning. Recipe sigils after the colon never name a machine.
+    let legacy = exec_sase_item("@work Fix %sase:apollo #plan").unwrap();
+    assert_eq!(legacy.sase_block.set().unwrap().payload, "apollo #plan");
+    for (raw, payload) in [
+        ("@work Fix %sase:#plan", "#plan"),
+        ("@work Fix %sase:%m:opus", "%m:opus"),
+        ("@work Fix %sase:+demo", "+demo"),
+        ("@work Fix %sase:{template}", "{template}"),
+    ] {
+        let parsed =
+            parse_capture_text_with_options(raw, None, None, &strict_options)
+                .unwrap();
+        assert_eq!(parsed.sase_block.set().unwrap().machine, None, "{raw}");
+        assert_eq!(parsed.sase_block.set().unwrap().payload, payload, "{raw}");
+    }
+
+    let schedule = parse_capture_text_with_options(
+        "@work Pay %s3 %sase:apollo #plan",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect("schedule and machine marker parse together");
+    assert_eq!(schedule.scheduled_offset, Some(3));
+    assert_eq!(schedule.sase_block.set().unwrap().payload, "#plan");
+
+    let error = parse_capture_draft_with_options_coded(
+        "@work Fix %sase:apolo #plan",
+        None,
+        None,
+        &strict_options,
+    )
+    .expect_err("unknown machine refuses");
+    assert_eq!(error.code, Some("unknown_sase_machine"));
+    assert!(error.message.contains("%sase:apollo #plan"), "{error:?}");
 }
 
 #[test]

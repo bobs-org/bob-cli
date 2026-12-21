@@ -151,6 +151,7 @@ fn editor_options_from_policies<'a>(
         priority_level_count: None,
         route_scopes: None,
         task_tags: policies.task_tags,
+        machines: None,
         sase_blocks: true,
     }
 }

@@ -186,7 +186,14 @@ an explicit open `@route+id` may set, replace, or clear it with `%sase!` \
 without changing the task's other fields. Dry-run JSON shows the existing \
 block and exact before/after task rows. `capture-parse` publishes byte-accurate \
 `sase_block_payload` spans; completion and rewrites leave their contents inert.\n\n\
-Grammar 53 admits draft-local targets on `&`, `*`, `~`, and `~~`: `-` names \
+Grammar 54 recognizes `%sase:<machine>` when `agents.machines` is configured. \
+The glued name must exactly match a configured machine, followed by a space \
+before the opaque recipe payload; `#`, `%`, `+`, and `{` directly after the \
+colon begin payload. A machine-only marker gives a new task the default recipe, \
+and a machine-only marker on `@route+id` re-addresses it while keeping its \
+recipe. `%sase!` clears recipe and machine together, but refuses if a `#agent` \
+task would fall back from a non-default machine. Unknown names refuse with \
+`unknown_sase_machine`. Grammar 53 admits draft-local targets on `&`, `*`, `~`, and `~~`: `-` names \
 the previous task item in the same capture and `^id` names a draft task \
 carrying that `^id` (`:id` on a list bullet), reported as `draft_ref` with \
 the resolved item, text, and span. A trailing `^id` on a standalone task \
@@ -1264,6 +1271,7 @@ pub(super) fn parse_took_answer(
         priority_level_count: None,
         route_scopes: None,
         task_tags: None,
+        machines: None,
         sase_blocks: false,
         allow_empty_sase_preload: false,
     };

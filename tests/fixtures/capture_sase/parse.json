@@ -1,7 +1,7 @@
 [
   {
     "schema_version": 1,
-    "grammar": 53,
+    "grammar": 54,
     "input": "@work Draft %sase: 🧪 #plan",
     "mode": "task",
     "needs": [],
@@ -13,14 +13,16 @@
         "sase_payload_source": {
           "line_start": 0,
           "structural_prefix": "",
-          "line_ending": ""
+          "line_ending": "",
+          "marker_start": 12,
+          "marker_end": 18
         }
       }
     ]
   },
   {
     "schema_version": 1,
-    "grammar": 53,
+    "grammar": 54,
     "input": "@work 🚀 Fix\r\n\t```sase\r\n\t+demo #plan\r\n\t\r\n\tCheck {{ bead_id }}\r\n\t```\r\n",
     "mode": "task",
     "needs": [],
@@ -32,7 +34,9 @@
         "sase_payload_source": {
           "line_start": 26,
           "structural_prefix": "\t",
-          "line_ending": "\r\n"
+          "line_ending": "\r\n",
+          "marker_start": 16,
+          "marker_end": 24
         }
       },
       {
@@ -42,7 +46,9 @@
         "sase_payload_source": {
           "line_start": 40,
           "structural_prefix": "\t",
-          "line_ending": "\r\n"
+          "line_ending": "\r\n",
+          "marker_start": 16,
+          "marker_end": 24
         }
       },
       {
@@ -52,14 +58,16 @@
         "sase_payload_source": {
           "line_start": 43,
           "structural_prefix": "\t",
-          "line_ending": "\r\n"
+          "line_ending": "\r\n",
+          "marker_start": 16,
+          "marker_end": 24
         }
       }
     ]
   },
   {
     "schema_version": 1,
-    "grammar": 53,
+    "grammar": 54,
     "input": "@work Fix\n```sase\n#plan\n+demo",
     "mode": "incomplete",
     "needs": [
@@ -73,7 +81,9 @@
         "sase_payload_source": {
           "line_start": 18,
           "structural_prefix": "",
-          "line_ending": "\n"
+          "line_ending": "\n",
+          "marker_start": 10,
+          "marker_end": 17
         }
       },
       {
@@ -83,7 +93,72 @@
         "sase_payload_source": {
           "line_start": 24,
           "structural_prefix": "",
-          "line_ending": ""
+          "line_ending": "",
+          "marker_start": 10,
+          "marker_end": 17
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "grammar": 54,
+    "input": "@work 🚀 Fix %sase: 🧪 #plan\r\n",
+    "mode": "task",
+    "needs": [],
+    "spans": [
+      {
+        "start": 22,
+        "end": 32,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 0,
+          "structural_prefix": "",
+          "line_ending": "\r\n",
+          "marker_start": 15,
+          "marker_end": 21
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "grammar": 54,
+    "input": "@work Pay %s3 %sase: 🧪 #plan",
+    "mode": "task",
+    "needs": [],
+    "spans": [
+      {
+        "start": 21,
+        "end": 31,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 0,
+          "structural_prefix": "",
+          "line_ending": "",
+          "marker_start": 14,
+          "marker_end": 20
+        }
+      }
+    ]
+  },
+  {
+    "schema_version": 1,
+    "grammar": 54,
+    "input": "@work First ^first\n\n@work Second &^first %sase: 🚀 #plan",
+    "mode": "task",
+    "needs": [],
+    "spans": [
+      {
+        "start": 48,
+        "end": 58,
+        "kind": "sase_block_payload",
+        "sase_payload_source": {
+          "line_start": 20,
+          "structural_prefix": "",
+          "line_ending": "",
+          "marker_start": 41,
+          "marker_end": 47
         }
       }
     ]

@@ -148,6 +148,9 @@ pub(crate) struct CaptureParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
+    /// Ordered launch targets from `agents.machines`. `None` preserves the
+    /// grammar-53 meaning of bytes after `%sase:`.
+    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
     /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
@@ -174,6 +177,7 @@ impl<'a> CaptureParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: true,
             allow_empty_sase_preload: false,
         }
@@ -241,6 +245,9 @@ pub(crate) struct EditorParseOptions<'a> {
     /// built-in default (`TaskTagCatalog::builtin_ref`); production entry
     /// points build one catalog per process and pass it.
     pub(crate) task_tags: Option<&'a crate::native::task_tags::TaskTagCatalog>,
+    /// Ordered launch targets from `agents.machines`. `None` preserves the
+    /// grammar-53 meaning of bytes after `%sase:`.
+    pub(crate) machines: Option<&'a crate::native::config::MachinesPin>,
     /// Enable isolated SASE block syntax (`%sase:`, `%sase!`, child
     /// ```` ```sase ```` fences).
     pub(crate) sase_blocks: bool,
@@ -259,6 +266,7 @@ impl<'a> EditorParseOptions<'a> {
             priority_level_count: None,
             route_scopes: None,
             task_tags: None,
+            machines: None,
             sase_blocks: true,
         }
     }

@@ -74,6 +74,8 @@ pub(crate) enum SpanKind {
     TaskTag,
     /// A SASE block raw payload (remainder after `%sase:` or fenced body).
     SaseBlockPayload,
+    /// A configured machine named on a SASE recipe marker or fence opener.
+    SaseMachine,
     /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, `%sase:` /
     /// `%sase!` / unfinished `%sase`, bare `%`).
     Directive,
@@ -241,6 +243,7 @@ impl SpanKind {
             Self::RecordRef => "record_ref",
             Self::RecordSection => "record_section",
             Self::SaseBlockPayload => "sase_block_payload",
+            Self::SaseMachine => "sase_machine",
         }
     }
 

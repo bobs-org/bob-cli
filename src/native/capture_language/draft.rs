@@ -2191,6 +2191,7 @@ fn parse_capture_item_members_inner<'a>(
                 original_item,
                 sase_pre,
                 &directives,
+                options.machines,
             );
             for outcome in &mut outcomes {
                 super::sase_block::finalize_strict_sase_block(

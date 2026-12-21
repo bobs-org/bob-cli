@@ -2293,6 +2293,7 @@ pub(super) fn record_one_member(
     Ok(super::plan::PlannedCaptureItem {
         result: super::output::CaptureItemResult {
             existing_sase_block: None,
+            machine: None,
             inferred_route: None,
             snooze: None,
             note_pull: None,
