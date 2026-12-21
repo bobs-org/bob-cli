@@ -8,7 +8,8 @@
 //! 2. Create the agent note (`<agents.folder>/<YYYY>/<stem>.md`, state
 //!    `running`, origin `bind`). A stem already used by another run gets a
 //!    numeric suffix.
-//! 3. Rewrite the task line once: consume the `#agent` family tags, put
+//! 3. Rewrite the task line once: consume live `#agent` tags (a retired
+//!    `#agent_plan` or `#agent_research` tag refuses before any write), put
 //!    `[[<folder>/<YYYY>/<stem>|🤖 <name>]]` before the trailing fields and
 //!    block ID (replacing a link to a different agent note), mint a block ID
 //!    when the task has none, and raise Ready or Next to In Progress
@@ -326,11 +327,20 @@ pub(crate) fn plan_bind(
             after = replace_line(&after, resolved.task.line_index, &new_line);
         }
     } else {
+        if let Some(retired) =
+            crate::native::agent_tags::first_retired_tag(line)
+        {
+            return Err(AgentsError::refused(
+                crate::native::agent_tags::RETIRED_AGENT_TAG,
+                crate::native::agent_tags::retired_bind_message(retired),
+            ));
+        }
         let tags = crate::native::agent_tags::line_tag_spans(line);
         consumed = tags.iter().map(|(_, _, entry)| entry.tag).collect();
-        mode = input.mode.unwrap_or_else(|| {
-            tags.first()
-                .map_or(AgentMode::Manual, |(_, _, entry)| mode_for(entry.mode))
+        mode = input.mode.unwrap_or(if consumed.is_empty() {
+            AgentMode::Manual
+        } else {
+            AgentMode::Direct
         });
         replaced = existing_links
             .iter()
@@ -591,14 +601,6 @@ pub(super) fn request_error(error: RequestError) -> AgentsError {
         code: error.code,
         message: error.message,
         exit_code: error.exit_code,
-    }
-}
-
-fn mode_for(request_mode: &str) -> AgentMode {
-    match request_mode {
-        "agent_plan" => AgentMode::Plan,
-        "agent_research" => AgentMode::Research,
-        _ => AgentMode::Direct,
     }
 }
 

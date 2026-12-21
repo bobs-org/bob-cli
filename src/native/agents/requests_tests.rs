@@ -116,6 +116,78 @@ fn lanes_pick_live_tagged_tasks_and_list_blocked_as_ineligible() {
 }
 
 #[test]
+fn mixed_tag_order_reports_the_retired_mode_and_keeps_the_recipe() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Agent then plan #agent #agent_plan ^ap\n\
+         \t```sase\n\
+         \t#plan\n\
+         \t```\n\
+         - [ ] #task Plan then agent #agent_plan #agent ^pa\n\
+         - [ ] #task Agent then research #agent #agent_research ^ar\n\
+         - [ ] #task Research then agent #agent_research #agent ^ra\n\
+         - [?] #task Blocked mixed #agent #agent_plan [scheduled:: 2027-01-05] ^held\n\
+         - [ ] #task Both retired #agent_plan #agent_research ^both\n\
+         - [ ] #task Mixed case #AGENT #AGENT_PLAN ^case\n\
+         - [ ] #task Code decoy `#agent_plan` #agent ^code\n\
+         - [ ] #task Near miss #agents #agent-plan ^near\n\
+         - [x] #task Closed mixed #agent #agent_plan ^done\n",
+    );
+    let requests = vault.scan();
+    assert_eq!(
+        titles(&requests),
+        [
+            "Agent then plan",
+            "Plan then agent",
+            "Agent then research",
+            "Research then agent",
+            "Blocked mixed",
+            "Both retired",
+            "Mixed case",
+            "Code decoy `#agent_plan`",
+        ]
+    );
+    let modes: Vec<(&str, Option<&str>, &str)> = requests
+        .iter()
+        .map(|request| {
+            (
+                request.snapshot.title.as_str(),
+                request.mode,
+                request.sase_block.state,
+            )
+        })
+        .collect();
+    assert_eq!(
+        modes,
+        [
+            ("Agent then plan", Some("agent_plan"), "present"),
+            ("Plan then agent", Some("agent_plan"), "absent"),
+            ("Agent then research", Some("agent_research"), "absent"),
+            ("Research then agent", Some("agent_research"), "absent"),
+            ("Blocked mixed", Some("agent_plan"), "absent"),
+            ("Both retired", Some("agent_plan"), "absent"),
+            ("Mixed case", Some("agent_plan"), "absent"),
+            ("Code decoy `#agent_plan`", Some("agent"), "absent"),
+        ]
+    );
+    let recipe = find(&requests, "Agent then plan");
+    assert_eq!(recipe.sase_block.text.as_deref(), Some("#plan"));
+    assert!(recipe.eligible);
+    let blocked = find(&requests, "Blocked mixed");
+    assert!(!blocked.eligible);
+    assert_eq!(blocked.lane, "blocked");
+
+    let closed = vault.one("work:done");
+    assert_eq!(
+        (closed.lane, closed.mode, closed.eligible),
+        ("done", Some("agent_plan"), false)
+    );
+    let near = vault.one("work:near");
+    assert_eq!((near.lane, near.mode), ("ready", None));
+}
+
+#[test]
 fn hidden_excluded_and_archive_folders_are_not_scanned() {
     let vault = Fixture::new();
     vault.write("work.md", "- [ ] #task Live #agent ^live\n");

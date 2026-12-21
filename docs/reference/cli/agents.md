@@ -161,7 +161,7 @@ See docs/agents.md.
 Bind an agent run to its task: one guarded task-line write
 
 ```text title="bob agents bind --help"
-Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, #agent_plan, and #agent_research, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A stale --expect digest or a closed task writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
+Bind one agent run to a Bob task in one guarded write under the vault lock. bind creates the agent note (<agents.folder>/<YYYY>/<stem>.md, state running), then rewrites the task line once: it consumes #agent, puts [[<folder>/<YYYY>/<stem>|🤖 <name>]] before the trailing fields and block ID (replacing a link to a different agent note), mints a block ID when the task has none, raises Ready [ ] or Next [*] to In Progress [/] (Blocked [?] keeps its checkbox), and stamps one Work Log entry. A retired #agent_plan or #agent_research tag, even beside #agent, refuses (retired_agent_tag) and writes nothing. A stale --expect digest or a closed task also writes nothing. Rebinding the same agent and run is a no-op. Later state changes go to the agent note through bob agents update. Claim mode (--state claimed --origin dispatch --request ID --bead ID, only valid together) is the dispatch bridge's bind: pinned to agents.writer, it writes a claimed note with the request and bead, run set to the request, and no host; the same request replays byte-identically, a later manual bind of that agent to the same task adopts the claimed note, and another request for the same task and agent refuses unless --supersedes names the prior stem, which swaps the one agent link, stamps one Work Log line, and sets next: on the prior note. See docs/agents.md.
 
 Usage: bob agents bind [OPTIONS] --agent <NAME> --task <LOCATOR>
 
@@ -191,7 +191,7 @@ Options:
           Host the agent runs on; defaults to this host (never set by a claim)
 
   -m, --mode <MODE>
-          Launch mode; defaults to the consumed tag's, else manual
+          Launch mode; defaults to direct when consuming #agent, else manual
 
           [possible values: direct, plan, research, manual]
 
@@ -250,7 +250,7 @@ Environment:
 Exit codes:
   0  bound, already bound, or claimed
   1  vault I/O failure, lock busy, or the note changed mid-write
-  2  usage or configuration error, not the agents.writer host, bad locator, missing or closed task, invalid agent, damaged note, a run already bound to another task, or a conflicting request
+  2  usage or configuration error, not the agents.writer host, bad locator, missing or closed task, a retired request tag, invalid agent, damaged note, a run already bound to another task, or a conflicting request
   3  --expect does not match the task block's digest
 
 See docs/agents.md.
@@ -460,7 +460,7 @@ See docs/agents.md.
 List live agent requests or read one task attachment
 
 ```text title="bob agents requests --help"
-List live tasks tagged #agent, #agent_plan, or #agent_research. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, flags, and agent links. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
+List live tasks tagged #agent, or a retired #agent_plan or #agent_research tag. Retired tags stay listed so the dispatch bridge can refuse them; mode reports the retired spelling even when #agent comes first. Each record includes a locator, task block digest, lane, mode, residence and parent chain, ordered task content, attachments, relations, metadata, opaque SASE recipe state, flags, and agent links. Ready, Next, and In Progress tasks are eligible. Blocked tasks include a reason. The list excludes Done and Cancelled tasks.
 
 Use --task or --note with --line to report one task, even if untagged or closed. On the configured dispatch writer, combine --task, --format json, and --expect with either --attachment-index or --image-index to read one file up to 16 MiB. This command never writes to the vault or executes a SASE recipe.
 

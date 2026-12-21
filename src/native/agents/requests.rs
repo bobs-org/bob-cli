@@ -1,11 +1,13 @@
 //! The read-only request contract behind `bob agents requests`.
 //!
 //! A request is a live `#task` whose own line carries one of the reserved
-//! family tags ([`agent_tags::AGENT_REQUEST_TAGS`]). Each request becomes one versioned
+//! family tags ([`agent_tags::AGENT_REQUEST_TAGS`]). Retired spellings stay
+//! listed so the bridge can refuse them. Each request becomes one versioned
 //! record: a stable locator, a digest of the whole task block, the lane, the
-//! request mode, the residence note and its `parent` chain, a quoted
-//! snapshot (ordered rows, attachments, relations, metadata), dispatch flags, and
-//! the agent links already on the line.
+//! request mode (a retired tag wins over `#agent` even when it comes second),
+//! the residence note and its `parent` chain, a quoted snapshot (ordered rows,
+//! attachments, relations, metadata), dispatch flags, and the agent links
+//! already on the line.
 //!
 //! Bob knows nothing about SASE here. Routing a request to a project,
 //! deciding privacy, and refusing ineligible work belong to the bridge; this
@@ -129,7 +131,8 @@ pub(crate) struct Request {
     pub(crate) blocked_reason: Option<&'static str>,
     /// The lane allows dispatch: Ready, Next, or In Progress.
     pub(crate) eligible: bool,
-    /// The request mode of the first family tag on the line, or null.
+    /// The request mode: a retired family tag wins over `#agent` even when
+    /// it comes second; otherwise the live `#agent` tag, or null.
     pub(crate) mode: Option<&'static str>,
     pub(crate) parent_chain: Vec<ChainEntry>,
     pub(crate) sase_block: SaseBlockRecord,
@@ -1706,7 +1709,7 @@ impl Vault<'_> {
             status_symbol: task.status_symbol.to_string(),
             blocked_reason,
             eligible: lane.is_eligible(),
-            mode: agent_tags::line_tags(line).first().map(|tag| tag.mode),
+            mode: agent_tags::request_mode(line),
             parent_chain: self.parent_chain(relative, Some(note.contents)),
             sase_block: SaseBlockRecord::from(
                 note.scan.sase_block(task.line_index),

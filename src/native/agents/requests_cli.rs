@@ -36,12 +36,15 @@ pub(crate) fn requests_command() -> ClapCommand {
     ClapCommand::new(COMMAND_REQUESTS)
         .about(REQUESTS_ABOUT)
         .long_about(
-            "List live tasks tagged #agent, #agent_plan, or #agent_research. \
-             Each record includes a locator, task block digest, lane, mode, \
-             residence and parent chain, ordered task content, attachments, \
-             relations, metadata, opaque SASE recipe state, flags, and agent links. \
-             Ready, Next, and In Progress tasks are eligible. Blocked tasks \
-             include a reason. The list excludes Done and Cancelled tasks.\n\n\
+            "List live tasks tagged #agent, or a retired #agent_plan or \
+             #agent_research tag. Retired tags stay listed so the dispatch \
+             bridge can refuse them; mode reports the retired spelling even \
+             when #agent comes first. Each record includes a locator, task \
+             block digest, lane, mode, residence and parent chain, ordered \
+             task content, attachments, relations, metadata, opaque SASE \
+             recipe state, flags, and agent links. Ready, Next, and In \
+             Progress tasks are eligible. Blocked tasks include a reason. \
+             The list excludes Done and Cancelled tasks.\n\n\
              Use --task or --note with --line to report one task, even if \
              untagged or closed. On the configured dispatch writer, combine \
              --task, --format json, and --expect with either --attachment-index \

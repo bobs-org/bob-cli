@@ -270,22 +270,25 @@ creates its note, not `bob agents update`.
 `bob agents bind -t LOCATOR -a NAME` names an agent on its task's own line.
 `-t` takes every [requests](#requests) locator form. Optional flags: `-r RUN`
 (default: the name), `-e DIGEST`, `-H HOST` (default: this host), `-M MODEL`,
-`-p PROJECT`, and `-m MODE` (default: `direct`, `plan`, or `research` from the
-consumed tag, else `manual`). A bind is one guarded transaction, planned under
+`-p PROJECT`, and `-m MODE` (default: `direct` when the line carries `#agent`,
+else `manual`). Explicit `-m plan` or `-m research` still records that mode
+for a valid `#agent` bind. A bind is one guarded transaction, planned under
 the vault lock against bytes read under it:
 
 1. **Resolve and check.** When `-e` differs from the task's
    [digest](#requests), bind exits 3 (`digest_mismatch`). A Done or Cancelled
-   task exits 2 (`task_closed`). Neither writes anything.
+   task exits 2 (`task_closed`). A retired `#agent_plan` or `#agent_research`
+   tag, even beside `#agent`, exits 2 (`retired_agent_tag`). None of these
+   write anything.
 2. **Create the agent note** with state `running` and `origin: bind`. The stem
    is the name made filename-safe (characters outside letters, digits, `-`,
    `_`, and `.` become `-`). A stem a note for another run already uses gets
    `-2`, `-3`, and so on.
-3. **Write the task line once.** Bind consumes `#agent`, `#agent_plan`, and
-   `#agent_research`, puts `[[agents/<YYYY>/<stem>|🤖 <name>]]` before the
-   trailing `[k:: v]` fields and the block ID, and mints a block ID when the
-   task has none, so `task:` gets a stable link. A link to a different agent
-   note is replaced; that note keeps its history.
+3. **Write the task line once.** Bind consumes `#agent` only, puts
+   `[[agents/<YYYY>/<stem>|🤖 <name>]]` before the trailing `[k:: v]` fields
+   and the block ID, and mints a block ID when the task has none, so `task:`
+   gets a stable link. A link to a different agent note is replaced; that note
+   keeps its history. The task's `sase` block is left byte-identical.
 4. **Raise the lane.** Ready `[ ]` and Next `[*]` become In Progress `[/]`.
    Bind never lowers a lane and never touches derived Blocked `[?]`: a Blocked
    task is linked and logged but keeps its checkbox.
@@ -445,10 +448,12 @@ tints.
 ## Requests {#requests}
 
 `bob agents requests` reports every live task whose own line carries a
-reserved [request tag](capture.md#typing-tasks-with-type) (`#agent`, `#agent_plan`,
-`#agent_research`). It reads the vault once (cached per note), writes
-nothing, and treats a direct task-owned `sase` fence as opaque text. Routing
-a request to a project, privacy, and refusals belong to the bridge.
+reserved [request tag](capture.md#typing-tasks-with-type) (`#agent`, or a
+retired `#agent_plan` / `#agent_research` spelling). Retired tags stay
+visible so the bridge can refuse them. It reads the vault once (cached per
+note), writes nothing, and treats a direct task-owned `sase` fence as opaque
+text. Routing a request to a project, privacy, and refusals belong to the
+bridge.
 
 Selection is by lane, never by "not completed" (a cancelled task is not
 completed either):
@@ -487,7 +492,7 @@ Each record carries:
 | `lane`, `status_symbol` | Lane word and the raw checkbox symbol |
 | `blocked_reason` | For `blocked` only, the [blocked-marks](blocked-marks.md) key: `dep`, `prj`, `awaiting`, `repeat`, `priority`, `date`; `stale` when no reason holds; `unknown` when a `dependsOn` id matches no task |
 | `eligible` | The lane allows dispatch |
-| `mode` | `agent`, `agent_plan`, or `agent_research` from the first family tag, or null |
+| `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
 | `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |

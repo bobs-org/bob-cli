@@ -1,12 +1,17 @@
-//! The reserved agent request family (`#agent`, `#agent_plan`,
-//! `#agent_research`) and task-owned `sase` block write protection.
+//! The reserved agent request family: live `#agent`, plus retired
+//! `#agent_plan` and `#agent_research` spellings the v2 reader still
+//! reports so the bridge can refuse them, and task-owned `sase` block
+//! write protection.
 //!
-//! A family tag on a task line asks Bob's dispatch loop to hand that task to
-//! a SASE agent. Capture treats each exact tag as a task tag, never a type
-//! marker, the way it treats clock tags (`clock_tags`). Only the exact names
-//! are reserved: `#agents` and `#agenda` stay ordinary type markers, and
-//! unique-prefix type expansion and one-letter accelerators for other `a…`
-//! types keep working.
+//! `#agent` on a task line asks Bob's dispatch loop to hand that task to
+//! a SASE agent. The retired spellings stay recognizable with the same
+//! matching rules so `bob agents requests` can surface their old `mode` as
+//! a refusal signal, including when they come after `#agent`. Capture
+//! treats each exact tag as a task tag, never a type marker, the way it
+//! treats clock tags (`clock_tags`). Only the exact names are reserved:
+//! `#agents` and `#agenda` stay ordinary type markers, and unique-prefix
+//! type expansion and one-letter accelerators for other `a…` types keep
+//! working.
 //!
 //! Agents cannot request agents or create, modify, delete, promote, demote,
 //! or swap task-owned `sase` blocks (including malformed or empty direct
@@ -51,7 +56,8 @@ pub(crate) const AGENT_PLAN_TAG: &str = "#agent_plan";
 /// The research-agent request tag.
 pub(crate) const AGENT_RESEARCH_TAG: &str = "#agent_research";
 
-/// The whole reserved family, in mode order. Later phases import this.
+/// The whole reserved family, in mode order: the live `#agent` tag, then
+/// retired spellings the v2 reader still reports. Later phases import this.
 pub(crate) const AGENT_REQUEST_TAGS: &[AgentRequestTag] = &[
     AgentRequestTag {
         tag: AGENT_TAG,
@@ -67,9 +73,28 @@ pub(crate) const AGENT_REQUEST_TAGS: &[AgentRequestTag] = &[
     },
 ];
 
+impl AgentRequestTag {
+    /// Retired spellings kept so readers can refuse them.
+    pub(crate) fn is_retired(self) -> bool {
+        self.tag != AGENT_TAG
+    }
+
+    /// The recipe marker that replaces this retired tag.
+    pub(crate) fn replacement_recipe(self) -> Option<&'static str> {
+        match self.mode {
+            "agent_plan" => Some("#plan"),
+            "agent_research" => Some("#research_swarm"),
+            _ => None,
+        }
+    }
+}
+
 /// Machine-readable refusal code for an agent adding a family tag or
 /// modifying a task-owned `sase` block.
 pub(crate) const AGENT_REQUEST_REFUSED: &str = "agent_request_refused";
+
+/// Machine-readable code when bind would consume or infer a retired tag.
+pub(crate) const RETIRED_AGENT_TAG: &str = "retired_agent_tag";
 
 /// Whether a type name is exactly one of the reserved request tags. Config,
 /// type rename/split, and capture all reject these names as task types.
@@ -121,7 +146,7 @@ pub(crate) fn line_tags(line: &str) -> Vec<&'static AgentRequestTag> {
 
 /// [`line_tags`] with each tag's byte span (`#` through the tag's last
 /// character, closing punctuation excluded), in line order. `bob agents
-/// bind` uses the spans to consume the family from a task line.
+/// bind` uses the spans to consume live `#agent` from a task line.
 pub(crate) fn line_tag_spans(
     line: &str,
 ) -> Vec<(usize, usize, &'static AgentRequestTag)> {
@@ -132,6 +157,37 @@ pub(crate) fn line_tag_spans(
                 .map(|entry| (start, start + entry.tag.len(), entry))
         })
         .collect()
+}
+
+/// The v2 `mode` for a task line: any retired family tag wins over
+/// `#agent`, even when it comes second. Among retired tags, the first in
+/// line order is the refusal signal.
+pub(crate) fn request_mode(line: &str) -> Option<&'static str> {
+    let tags = line_tags(line);
+    tags.iter()
+        .copied()
+        .find(|entry| entry.is_retired())
+        .or(tags.first().copied())
+        .map(|entry| entry.mode)
+}
+
+/// The first retired family tag on `line`, in line order.
+pub(crate) fn first_retired_tag(
+    line: &str,
+) -> Option<&'static AgentRequestTag> {
+    line_tags(line).into_iter().find(|entry| entry.is_retired())
+}
+
+/// Teaching refusal when bind would consume or infer a retired tag.
+pub(crate) fn retired_bind_message(entry: &AgentRequestTag) -> String {
+    match entry.replacement_recipe() {
+        Some(recipe) => format!(
+            "{} is retired — bind cannot consume it. Replace it with #agent \
+             and add a bare sase block containing {recipe}",
+            entry.tag
+        ),
+        None => format!("{} is retired — bind cannot consume it", entry.tag),
+    }
 }
 
 /// Family tag counts for one Markdown file, per tag in

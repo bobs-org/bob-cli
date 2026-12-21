@@ -72,6 +72,46 @@ fn line_tags_skip_code_links_and_glued_hashes() {
 }
 
 #[test]
+fn request_mode_prefers_a_retired_tag_in_either_order() {
+    assert_eq!(request_mode("- [ ] #task Fix it #agent"), Some("agent"));
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #agent #agent_plan"),
+        Some("agent_plan")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #agent_plan #agent"),
+        Some("agent_plan")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #agent #agent_research"),
+        Some("agent_research")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #agent_research #agent"),
+        Some("agent_research")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #agent_plan #agent_research"),
+        Some("agent_plan")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it #AGENT_PLAN"),
+        Some("agent_plan")
+    );
+    assert_eq!(
+        request_mode("- [ ] #task Fix it `#agent_plan` #agent"),
+        Some("agent")
+    );
+    assert_eq!(request_mode("- [ ] #task Fix it #agents #agent-plan"), None);
+    assert_eq!(request_mode("- [ ] #task Plain"), None);
+    assert_eq!(
+        first_retired_tag("- [ ] #task Fix it #agent #agent_plan")
+            .map(|entry| entry.tag),
+        Some("#agent_plan")
+    );
+}
+
+#[test]
 fn counts_skip_frontmatter_and_fences() {
     let text = concat!(
         "---\n",

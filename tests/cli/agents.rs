@@ -965,9 +965,49 @@ fn requests_help_lists_options_alphabetically_with_short_aliases() {
         "{help}"
     );
     assert!(help.contains("#agent_research"), "{help}");
+    assert!(help.contains("retired"), "{help}");
     assert!(help.contains("-a, --attachment-index"), "{help}");
     assert!(help.contains("-i, --image-index"), "{help}");
     assert!(help.contains("-e, --expect"), "{help}");
+}
+
+#[test]
+fn requests_report_a_second_place_retired_tag_as_the_mode() {
+    let vault = requests_vault("mixed");
+    write_note(
+        vault.path(),
+        "mixed.md",
+        "---\ntype: \"[[area]]\"\n---\n\
+- [ ] #task Agent then plan #agent #agent_plan ^ap\n\
+\t```sase\n\
+\t#plan\n\
+\t```\n\
+- [ ] #task Plan then agent #agent_plan #agent ^pa\n\
+- [ ] #task Agent then research #agent #agent_research ^ar\n\
+- [ ] #task Research then agent #agent_research #agent ^ra\n",
+    );
+    let output =
+        agents(vault.path(), &["requests", "-t", "mixed:ap", "-f", "json"]);
+    assert_success(&output);
+    let value = json(&output);
+    assert_eq!(value["request"]["mode"], "agent_plan");
+    assert_eq!(value["request"]["sase_block"]["state"], "present");
+    assert_eq!(value["request"]["sase_block"]["text"], "#plan");
+
+    let plan_first =
+        agents(vault.path(), &["requests", "-t", "mixed:pa", "-f", "json"]);
+    assert_success(&plan_first);
+    assert_eq!(json(&plan_first)["request"]["mode"], "agent_plan");
+
+    let research_second =
+        agents(vault.path(), &["requests", "-t", "mixed:ar", "-f", "json"]);
+    assert_success(&research_second);
+    assert_eq!(json(&research_second)["request"]["mode"], "agent_research");
+
+    let research_first =
+        agents(vault.path(), &["requests", "-t", "mixed:ra", "-f", "json"]);
+    assert_success(&research_first);
+    assert_eq!(json(&research_first)["request"]["mode"], "agent_research");
 }
 
 // ---------------------------------------------------------------- bind
@@ -1496,6 +1536,61 @@ fn bind_help_lists_options_alphabetically_with_short_aliases() {
     }
     assert!(help.contains("Exit codes:"), "{help}");
     assert!(help.contains("3  --expect"), "{help}");
+    assert!(
+        help.contains("retired_agent_tag") || help.contains("retired"),
+        "{help}"
+    );
+    assert!(help.contains("consumes #agent"), "{help}");
+}
+
+#[test]
+fn bind_refuses_a_retired_tag_in_either_order_and_writes_nothing() {
+    for (line, tag) in [
+        (
+            "- [ ] #task Legacy plan #agent_plan ^mix\n\t```sase\n\t#plan\n\t```\n",
+            "plan",
+        ),
+        (
+            "- [ ] #task Mixed #agent #agent_research ^mix\n",
+            "research-second",
+        ),
+        (
+            "- [ ] #task Mixed #agent_plan #agent ^mix\n",
+            "plan-first",
+        ),
+    ] {
+        let vault = TempDir::new(&format!("bob-cli-agents-bind-retired-{tag}"));
+        write_note(vault.path(), "work.md", line);
+        let before = fs::read_to_string(vault.path().join("work.md")).expect("read");
+        let output = agents(
+            vault.path(),
+            &[
+                "bind",
+                "-t",
+                "work:mix",
+                "-a",
+                "k3",
+                "-r",
+                "r1",
+                "-m",
+                "direct",
+                "-f",
+                "json",
+            ],
+        );
+        assert_eq!(output.status.code(), Some(2), "{tag}: {}", format_output(&output));
+        let payload = json(&output);
+        assert_eq!(payload["error"]["code"], "retired_agent_tag", "{tag}");
+        let message = payload["error"]["message"].as_str().unwrap_or("");
+        assert!(message.contains("retired"), "{tag}: {message}");
+        assert!(!message.contains("Legacy"), "{tag}: leaked title: {message}");
+        assert_eq!(
+            fs::read_to_string(vault.path().join("work.md")).expect("reread"),
+            before,
+            "{tag}"
+        );
+        assert!(!vault.path().join("agents").exists(), "{tag}");
+    }
 }
 
 // -------------------------------------------------------------- anchor

@@ -179,7 +179,7 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 
 | Command | Result |
 | --- | --- |
-| `bob agents requests` | Schema 2: open tasks tagged `#agent`, `#agent_plan`, or `#agent_research` in `requests[]`, plus `warnings[]`. Each request includes structured `sase_block` state. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
+| `bob agents requests` | Schema 2: open tasks tagged `#agent`, or a retired `#agent_plan` / `#agent_research` tag, in `requests[]`, plus `warnings[]`. `mode` reports a retired spelling even when `#agent` comes first. Each request includes structured `sase_block` state. `count` includes Blocked tasks. `eligible` counts only Ready, Next, and In Progress tasks. |
 | `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 2: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 2 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 2. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 2: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 2. |

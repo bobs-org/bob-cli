@@ -255,7 +255,7 @@ fn next_raises_and_in_progress_stays() {
 #[test]
 fn recurring_agent_anchor_avoids_the_archived_occurrence() {
     let vault = Fixture::new();
-    vault.write("work.md", "- [ ] #task Sort the garage shelves #agent_research [repeat:: every month] [due:: 2026-12-20]\n");
+    vault.write("work.md", "- [ ] #task Sort the garage shelves #agent [repeat:: every month] [due:: 2026-12-20]\n");
     vault.write(
         "done/work_done.md",
         "- [x] #task Earlier ^sort-garage-shelves-20261220\n",
@@ -274,7 +274,7 @@ fn a_task_without_a_block_id_gets_one_minted_from_its_title() {
     let vault = Fixture::new();
     vault.write(
         "work.md",
-        "- [ ] #task Sort the garage shelves #agent_research [due:: 2026-12-20]\n",
+        "- [ ] #task Sort the garage shelves #agent [due:: 2026-12-20]\n",
     );
     let key = super::requests::scan_requests(&vault.root(), "agents")
         .expect("scan")
@@ -284,7 +284,7 @@ fn a_task_without_a_block_id_gets_one_minted_from_its_title() {
     let plan = vault.bind(&input(&key, "k3", "r1"));
     assert!(plan.report.block_id_minted);
     assert_eq!(plan.report.block_id, "sort-garage-shelves");
-    assert_eq!(plan.report.mode, "research");
+    assert_eq!(plan.report.mode, "direct");
     assert_eq!(
         vault.read("work.md").lines().next(),
         Some(
@@ -431,16 +431,115 @@ fn the_mode_flag_wins_and_an_untagged_task_binds_manual() {
     let vault = Fixture::new();
     vault.write(
         "work.md",
-        "- [ ] #task Plain ^plain\n- [ ] #task Planned #agent_plan ^planned\n",
+        "- [ ] #task Plain ^plain\n- [ ] #task Armed #agent ^armed\n",
     );
     let plain = vault.bind(&input("work:plain", "a1", "r1"));
     assert_eq!(plain.report.mode, "manual");
     assert!(plain.report.consumed_tags.is_empty());
-    let mut planned = input("work:planned", "a2", "r2");
-    planned.mode = Some(AgentMode::Direct);
+    let mut planned = input("work:armed", "a2", "r2");
+    planned.mode = Some(AgentMode::Plan);
     let planned = vault.bind(&planned);
-    assert_eq!(planned.report.mode, "direct");
-    assert_eq!(planned.report.consumed_tags, vec!["#agent_plan"]);
+    assert_eq!(planned.report.mode, "plan");
+    assert_eq!(planned.report.consumed_tags, vec!["#agent"]);
+}
+
+#[test]
+fn retired_tags_refuse_bind_in_either_order_and_keep_bytes() {
+    let recipe = concat!(
+        "- [ ] #task Mixed tags {tags} ^mix\n",
+        "\t```sase\n",
+        "\t#plan\n",
+        "\t```\n",
+    );
+    for (tags, stem) in [
+        ("#agent_plan", "plan"),
+        ("#agent_research", "research"),
+        ("#agent #agent_plan", "plan-second"),
+        ("#agent_plan #agent", "plan-first"),
+        ("#agent #agent_research", "research-second"),
+        ("#agent_research #agent", "research-first"),
+        ("#AGENT_PLAN", "plan-case"),
+        ("#agent_plan #agent_research", "both"),
+    ] {
+        let vault = Fixture::new();
+        let before = recipe.replace("{tags}", tags);
+        vault.write("work.md", &before);
+        let mut request = input("work:mix", "k3", "r1");
+        request.mode = Some(AgentMode::Direct);
+        let error = vault.plan(&request).expect_err(stem);
+        assert_eq!(
+            (error.code, error.exit_code),
+            ("retired_agent_tag", 2),
+            "{stem}"
+        );
+        assert!(
+            error.message.contains("retired"),
+            "{stem}: {}",
+            error.message
+        );
+        if tags.to_ascii_lowercase().contains("agent_plan") {
+            assert!(
+                error.message.contains("#plan"),
+                "{stem}: {}",
+                error.message
+            );
+        } else {
+            assert!(
+                error.message.contains("#research_swarm"),
+                "{stem}: {}",
+                error.message
+            );
+        }
+        assert!(
+            !error.message.contains("Mixed tags"),
+            "{stem}: leaked task text: {}",
+            error.message
+        );
+        assert_eq!(vault.read("work.md"), before, "{stem}");
+        assert!(!vault.exists("agents"), "{stem}");
+    }
+}
+
+#[test]
+fn already_linked_replay_leaves_a_retired_tag_untouched() {
+    let vault = Fixture::new();
+    vault.write("work.md", "- [ ] #task Mixed #agent ^mix\n");
+    let request = input("work:mix", "k3", "r1");
+    vault.bind(&request);
+    let with_retired =
+        vault.read("work.md").replace(" ^mix", " #agent_plan ^mix");
+    vault.write("work.md", &with_retired);
+    let replay = vault.bind(&request);
+    assert!(!replay.report.changed);
+    assert!(replay.report.consumed_tags.is_empty());
+    assert_eq!(vault.read("work.md"), with_retired);
+    assert!(vault.read("work.md").contains("#agent_plan"));
+}
+
+#[test]
+fn near_miss_and_code_decoy_tags_do_not_count_as_retired() {
+    let vault = Fixture::new();
+    vault.write(
+        "work.md",
+        "- [ ] #task Near #agents #agent-plan ^near\n\
+         - [ ] #task Decoy `#agent_plan` #agent ^decoy\n\
+         - [ ] #task Link [x #agent_plan](https://example.com) #agent ^link\n",
+    );
+    let near = vault.bind(&input("work:near", "n1", "r1"));
+    assert_eq!(near.report.mode, "manual");
+    assert!(near.report.consumed_tags.is_empty());
+    assert!(vault.read("work.md").contains("#agents"));
+    assert!(vault.read("work.md").contains("#agent-plan"));
+
+    let decoy = vault.bind(&input("work:decoy", "n2", "r2"));
+    assert_eq!(decoy.report.mode, "direct");
+    assert_eq!(decoy.report.consumed_tags, vec!["#agent"]);
+    assert!(vault.read("work.md").contains("`#agent_plan`"));
+
+    let linked = vault.bind(&input("work:link", "n3", "r3"));
+    assert_eq!(linked.report.mode, "direct");
+    assert_eq!(linked.report.consumed_tags, vec!["#agent"]);
+    assert!(vault.read("work.md").contains("[x #agent_plan]"));
 }
 
 #[test]
