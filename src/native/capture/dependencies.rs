@@ -63,6 +63,10 @@ pub(super) struct DependencyContext {
     catalog: OnceLock<NoteCatalog>,
     previous_daily: OnceLock<Option<PathBuf>>,
     note_bytes: OnceLock<SharedNoteBytes>,
+    /// Original note bytes consumed by dependency graph builds in this
+    /// capture. Later builds overlay the current batch staging, so each
+    /// vault note is loaded once even when several items write edges.
+    graph_note_snapshot: OnceLock<BTreeMap<PathBuf, String>>,
     /// Event `^id` tokens for the current close, set before the shared
     /// byte pass so relation workers retain only notes that can match.
     /// Unset keeps the broad LINKS prefilter (tests and non-event paths).
@@ -120,6 +124,7 @@ impl DependencyContext {
             catalog: OnceLock::new(),
             previous_daily: OnceLock::new(),
             note_bytes: OnceLock::new(),
+            graph_note_snapshot: OnceLock::new(),
             relation_event_tokens: OnceLock::new(),
             link_unblocked: OnceLock::new(),
             keep_moving: OnceLock::new(),
@@ -438,6 +443,14 @@ impl DependencyContext {
             .lock()
             .expect("snapshot read counter poisoned")
             .clone()
+    }
+
+    fn graph_note_snapshot(&self) -> Option<&BTreeMap<PathBuf, String>> {
+        self.graph_note_snapshot.get()
+    }
+
+    fn set_graph_note_snapshot(&self, snapshot: BTreeMap<PathBuf, String>) {
+        let _ = self.graph_note_snapshot.set(snapshot);
     }
 
     #[cfg(test)]
@@ -1773,19 +1786,44 @@ impl DependencyGraph {
             never_raise: BTreeSet::new(),
             project_residents: BTreeMap::new(),
         };
-        let mut rels: BTreeSet<PathBuf> = ctx
-            .catalog()
-            .index
-            .relative_paths()
-            .map(Path::to_path_buf)
-            .collect();
-        for (path, _) in planner.staged_snapshot() {
+        // Cache each vault note's original bytes once, then overlay the
+        // current batch staging on every graph build. Rebuilding graph
+        // state still sees earlier dependency writes in this draft without
+        // rereading every unchanged vault note for each dependency item.
+        if ctx.graph_note_snapshot().is_none() {
+            let mut snapshot = BTreeMap::new();
+            let relatives: Vec<PathBuf> = ctx
+                .catalog()
+                .index
+                .relative_paths()
+                .map(Path::to_path_buf)
+                .collect();
+            for relative in relatives {
+                let absolute = absolute_note(bob_dir, &relative);
+                if planner.current_contents(&absolute)?.is_some()
+                    && let Some((original, _)) = planner.loaded_texts(&absolute)
+                {
+                    snapshot.insert(relative, original);
+                }
+            }
+            ctx.set_graph_note_snapshot(snapshot);
+        }
+        let mut note_contents =
+            ctx.graph_note_snapshot().cloned().unwrap_or_default();
+        for (path, contents) in planner.staged_snapshot() {
             if let Ok(relative) = path.strip_prefix(bob_dir)
                 && relative.extension().is_some_and(|extension| {
                     extension.eq_ignore_ascii_case("md")
                 })
             {
-                rels.insert(relative.to_path_buf());
+                match contents {
+                    Some(contents) => {
+                        note_contents.insert(relative.to_path_buf(), contents);
+                    }
+                    None => {
+                        note_contents.remove(relative);
+                    }
+                }
             }
         }
         // One staged scan per note; unreadable notes are skipped like
@@ -1795,18 +1833,10 @@ impl DependencyGraph {
             PathBuf,
             (String, Vec<String>, note_tasks::NoteTaskScan),
         > = BTreeMap::new();
-        for relative in &rels {
-            let absolute = absolute_note(bob_dir, relative);
-            let contents = match planner.current_contents(&absolute)? {
-                Some(staged) => staged,
-                None => match std::fs::read_to_string(&absolute) {
-                    Ok(disk) => disk,
-                    Err(_) => continue,
-                },
-            };
+        for (relative, contents) in note_contents {
             let scan = note_tasks::scan(&contents, ctx.settings());
             scans.insert(
-                relative.clone(),
+                relative,
                 (
                     contents.clone(),
                     contents.lines().map(str::to_string).collect(),
@@ -3069,7 +3099,11 @@ pub(super) fn plan_existing_task_dependencies(
         &kept_field,
     );
     let fields_changed = uncommitted_fields != current_line;
-    let stamped_base = if child_changed || fields_changed || status_changed {
+    let dependent_was_born_here =
+        planner.task_was_created(&dep_abs, dependent_block_id);
+    let stamped_base = if !dependent_was_born_here
+        && (child_changed || fields_changed || status_changed)
+    {
         let stamped = stamp_fresh(&current_line, ctx.today);
         if stamped.refused.is_none() {
             stamped.line
@@ -3598,6 +3632,91 @@ pub(super) fn locate_task_by_block_id(
         line: task.line_index,
         block_id: Some(block_id.to_string()),
         role: TaskBlockRole::Dependency,
+    })
+}
+
+/// Reconcile dependency summaries with the final staged note contents.
+/// Later capture items can change a prerequisite's lane or a dependent's
+/// status after an earlier item's summary was produced; previews show the
+/// settled batch state while keeping each item's historical delta fields.
+pub(super) fn finalize_dependency_previews(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    items: &mut [super::plan::PlannedCaptureItem],
+) {
+    for item in items {
+        if let Some(update) = item.result.dependency_update.as_mut() {
+            refresh_dependency_update(update, planner, bob_dir, ctx);
+        }
+        for update in &mut item.result.dependency_updates {
+            refresh_dependency_update(update, planner, bob_dir, ctx);
+        }
+    }
+}
+
+fn refresh_dependency_update(
+    update: &mut DependencyUpdateJson,
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+) {
+    if let Some(block_id) = update.dependent_block_id.as_deref()
+        && let Some(task) = final_task_state(
+            planner,
+            bob_dir,
+            ctx,
+            &update.dependent_note,
+            block_id,
+        )
+    {
+        update.dependent_text = task.description;
+        update.dependent_status = task.status_symbol;
+        update.dependent_status_name = task.status_name;
+        update.status_changed = update.previous_status != task.status_symbol;
+    }
+    for prerequisite in &mut update.prerequisites {
+        if let Some(task) = final_task_state(
+            planner,
+            bob_dir,
+            ctx,
+            &prerequisite.note,
+            &prerequisite.block_id,
+        ) {
+            prerequisite.text = task.description;
+            prerequisite.status_symbol = task.status_symbol;
+            prerequisite.status_name = task.status_name;
+            prerequisite.open = task.open;
+        }
+    }
+}
+
+struct FinalDependencyTaskState {
+    description: String,
+    status_symbol: char,
+    status_name: String,
+    open: bool,
+}
+
+fn final_task_state(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    relative: &str,
+    block_id: &str,
+) -> Option<FinalDependencyTaskState> {
+    let absolute = absolute_note(bob_dir, Path::new(relative));
+    let contents = current_note_text(planner, &absolute).ok()?;
+    let scan = note_tasks::scan(&contents, ctx.settings());
+    let note_tasks::BlockIdLookup::Found(task) = scan.by_block_id(block_id)
+    else {
+        return None;
+    };
+    Some(FinalDependencyTaskState {
+        description: task.description.clone(),
+        status_symbol: task.status_symbol,
+        status_name: task.status_name.clone(),
+        open: task.status_type.is_open(),
     })
 }
 

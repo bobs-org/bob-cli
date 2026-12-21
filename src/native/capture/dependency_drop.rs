@@ -203,12 +203,17 @@ fn plan_dependency_drop(
         metadata.task_id.as_deref(),
         &kept_field_ids,
     );
-    let stamp = stamp_fresh(&without_dropped_fields, ctx.today);
-    note_lines[task.line_index] = if stamp.refused.is_none() {
-        stamp.line
-    } else {
-        without_dropped_fields
-    };
+    note_lines[task.line_index] =
+        if planner.task_was_created(&absolute, block_id) {
+            without_dropped_fields
+        } else {
+            let stamp = stamp_fresh(&without_dropped_fields, ctx.today);
+            if stamp.refused.is_none() {
+                stamp.line
+            } else {
+                without_dropped_fields
+            }
+        };
 
     let ending = dependency_format::note_line_ending(&contents);
     let final_newline = dependency_format::has_final_newline(&contents);

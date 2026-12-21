@@ -1554,6 +1554,12 @@ fn plan_capture_batch_inner(
         &request.bob_dir,
         &task_settings,
     )?;
+    super::dependencies::finalize_dependency_previews(
+        &mut planner,
+        &request.bob_dir,
+        &dependency_ctx,
+        &mut items,
+    );
     Ok(PlannedCaptureBatch {
         clip_sha256: clip_snapshot.digest(),
         items,
