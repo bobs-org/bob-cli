@@ -15,6 +15,7 @@ use crate::native::env::TestEnvGuard;
 mod active_tasks;
 mod blocked_tasks;
 mod directives;
+mod draft_candidates;
 mod drawers;
 mod home_expand;
 mod home_scopes;
@@ -71,6 +72,32 @@ fn result_all(
     build_result(bob_dir, raw, cursor, true, false).expect("build result")
 }
 
+fn result_with_draft_candidates(
+    bob_dir: &Path,
+    raw: &str,
+    cursor: usize,
+    draft_candidates: bool,
+) -> CaptureCompleteResult {
+    let _guard = isolate_missing_config();
+    build_result_for(&CompleteRequest {
+        bob_dir,
+        raw_text: raw,
+        cursor,
+        all_tasks: false,
+        archived_notes: false,
+        closed_tasks: false,
+        open_first: false,
+        links_only: false,
+        next_missing_field: false,
+        record_field: None,
+        source_note: None,
+        task_links: false,
+        draft_candidates,
+        draft_splices_allowed: true,
+    })
+    .expect("build draft-aware completion")
+}
+
 fn result_with_modes(
     bob_dir: &Path,
     raw: &str,
@@ -94,6 +121,8 @@ fn result_with_modes(
         record_field: None,
         source_note: None,
         task_links,
+        draft_candidates: false,
+        draft_splices_allowed: false,
     })
     .expect("build result with picker modes")
 }

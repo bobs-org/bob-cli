@@ -3338,6 +3338,30 @@ and no insertable replacement, and self/already-selected/duplicate-ID rows
 stay visible with their guard reason. Refetching at `replacement.start`
 returns the unfiltered snapshot.
 
+Pass `-D`/`--draft-candidates` to prepend an `in_draft` group to the
+`task_dependency`, `blocked_task`, `relation_to`, and `relation_from`
+pickers. The immediately previous task appears first; earlier tasks follow
+nearest-first, then later tasks in draft order. A named task inserts the
+matching `&^id`, `*^id`, `~^id`, or `~~^id` token. An unnamed previous task
+inserts the `-` form. An unnamed non-adjacent task gets one row with
+`draft_edits` that names that task and inserts the reference together; the
+row also carries `final_cursor` and an `action_summary`. Bob reparses this
+two-edit draft before offering the row. The suggested ID avoids IDs already
+used in the destination note, IDs named elsewhere in the draft, and dangling
+`^id` references. Self references, duplicate relationships, and dependency
+cycles stay visible as disabled rows with a reason. Multi-edit rows are
+omitted while a `%t` template is still unexpanded.
+
+Without `-D`, a bare `&`, `*`, `~`, or `~~` keeps the existing vault-only
+candidate list. Typing `&^`, `*^`, `~^`, or `~~^` opens only draft rows and
+does not scan the vault; these rows use one edit, such as `&-` or `&^id`.
+Shell completion also offers single-edit draft rows and omits the two-edit
+splice rows. `--draft-candidates` conflicts with `--links-only`.
+
+```bash
+bob capture-complete -D -c 14 -f json -- $'First\n\nOwner &'
+```
+
 Pass `-O`/`--open-first` for the `&`, `~`/`~~`, or `((` picker to return
 open tasks outside `done/`. The response adds the top-level
 `omitted_closed_tasks` count for all omitted closed or archived task rows;
@@ -12056,7 +12080,7 @@ See [Going to a task with `/`](#going-to-a-task-with),
 ## `bob capture-complete`
 
 ```bash
-bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-f|--format human|json] [-L|--links-only] [-n|--next-missing-field] [-O|--open-first] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
+bob capture-complete --cursor BYTE [-a|--all-tasks] [-A|--archived-notes] [-b|--bob-dir DIR] [-C|--closed-tasks] [-D|--draft-candidates] [-f|--format human|json] [-L|--links-only] [-n|--next-missing-field] [-O|--open-first] [-F|--record-field KEY] [-S|--source-note PATH] [-T|--task-links] [--] [TEXT]...
 ```
 
 In a `<` source slot, `< +` / `< +query` opens the

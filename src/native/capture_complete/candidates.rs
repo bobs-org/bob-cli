@@ -2635,6 +2635,26 @@ pub(super) fn dependency_candidates(
     closed_tasks: bool,
 ) -> (Candidates, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
+    dependency_candidates_with_discovered(
+        bob_dir,
+        &discovered,
+        query,
+        owner,
+        typed,
+        open_first,
+        closed_tasks,
+    )
+}
+
+pub(super) fn dependency_candidates_with_discovered(
+    bob_dir: &Path,
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+    query: &str,
+    owner: Option<&DependencyTarget>,
+    typed: &[(String, String)],
+    open_first: bool,
+    closed_tasks: bool,
+) -> (Candidates, Vec<String>, Option<usize>) {
     let owner_note = owner
         .as_ref()
         .and_then(|target| target.route.as_deref())
@@ -2649,7 +2669,7 @@ pub(super) fn dependency_candidates(
     let dependent_note = owner_note.as_deref().map(Path::new);
     let present = capture_dependency_tasks::already_present_prerequisites(
         bob_dir,
-        &discovered,
+        discovered,
         dependent_note,
         owner_block_id,
         typed,
@@ -2660,11 +2680,11 @@ pub(super) fn dependency_candidates(
         }
         let route = target.route.as_deref()?;
         let block_id = target.block_id.as_deref()?;
-        task_identity_for_route(bob_dir, &discovered, route, block_id)
+        task_identity_for_route(bob_dir, discovered, route, block_id)
     });
     // Vault LINKS only: one catalog build per request, shared by every
     // `plain_link` row below.
-    let (links, _, _) = task_links_catalog(&discovered);
+    let (links, _, _) = task_links_catalog(discovered);
     let mut ordered = capture_dependency_tasks::order_for_picker(
         &discovered.tasks,
         query,
@@ -2760,7 +2780,7 @@ pub(super) fn dependency_candidates(
         .collect();
     (
         Candidates::Dependency(candidates),
-        discovered.warnings,
+        discovered.warnings.clone(),
         omitted_closed_tasks,
     )
 }
@@ -2778,8 +2798,27 @@ pub(super) fn blocked_task_candidates(
     typed_blocked: &[(String, String)],
 ) -> (Candidates, Vec<String>) {
     let discovered = capture_dependency_tasks::discover_open_only(bob_dir);
-    let graph =
-        capture_dependency_tasks::dependency_graph(bob_dir, &discovered);
+    blocked_task_candidates_with_discovered(
+        bob_dir,
+        &discovered,
+        query,
+        owner,
+        owner_note,
+        typed_dependencies,
+        typed_blocked,
+    )
+}
+
+pub(super) fn blocked_task_candidates_with_discovered(
+    bob_dir: &Path,
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+    query: &str,
+    owner: Option<&DependencyTarget>,
+    owner_note: &str,
+    typed_dependencies: &[(String, String)],
+    typed_blocked: &[(String, String)],
+) -> (Candidates, Vec<String>) {
+    let graph = capture_dependency_tasks::dependency_graph(bob_dir, discovered);
     let day_file = pomodoro::day_file_for(bob_dir);
     let mut ledger_warnings = Vec::new();
     let ledger =
@@ -2805,9 +2844,7 @@ pub(super) fn blocked_task_candidates(
     let mut typed_blocked_identities = HashSet::new();
     for (note, block_id) in typed_blocked {
         if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
-            bob_dir,
-            &discovered,
-            note,
+            bob_dir, discovered, note,
         ) {
             typed_blocked_identities.insert((
                 capture_dependency_tasks::display_path(&path),
@@ -2822,9 +2859,7 @@ pub(super) fn blocked_task_candidates(
     }
     for (note, block_id) in typed_dependencies {
         if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
-            bob_dir,
-            &discovered,
-            note,
+            bob_dir, discovered, note,
         ) {
             cycle_roots.push((
                 capture_dependency_tasks::display_path(&path),
@@ -2838,10 +2873,10 @@ pub(super) fn blocked_task_candidates(
 
     let settings = &discovered.settings;
     let mut note_cache: HashMap<PathBuf, String> = HashMap::new();
-    let recognized_projects = recognized_project_paths(bob_dir, &discovered);
+    let recognized_projects = recognized_project_paths(bob_dir, discovered);
     // Vault LINKS only: one catalog build per request, shared by every
     // `plain_link` row below.
-    let (links, _, _) = task_links_catalog(&discovered);
+    let (links, _, _) = task_links_catalog(discovered);
 
     let mut ordered: Vec<(&capture_dependency_tasks::DependencyTask, u32)> =
         discovered
@@ -2885,7 +2920,7 @@ pub(super) fn blocked_task_candidates(
             let internal_project = key.as_ref().is_some_and(|identity| {
                 project_cannot_wait_on_resident(
                     bob_dir,
-                    &discovered,
+                    discovered,
                     &recognized_projects,
                     settings,
                     &mut note_cache,
@@ -2968,9 +3003,36 @@ pub(super) fn relation_candidates(
     closed_tasks: bool,
 ) -> (Candidates, Vec<String>, Option<usize>) {
     let discovered = capture_dependency_tasks::discover(bob_dir);
-    let (links, mut warnings, _) = task_links_catalog(&discovered);
-    let graph =
-        capture_dependency_tasks::dependency_graph(bob_dir, &discovered);
+    relation_candidates_with_discovered(
+        bob_dir,
+        &discovered,
+        query,
+        direction,
+        owner,
+        owner_note,
+        typed_relations,
+        typed_dependencies,
+        typed_blocked,
+        open_first,
+        closed_tasks,
+    )
+}
+
+pub(super) fn relation_candidates_with_discovered(
+    bob_dir: &Path,
+    discovered: &capture_dependency_tasks::DependencyTaskResult,
+    query: &str,
+    direction: RelationDirection,
+    owner: Option<&DependencyTarget>,
+    owner_note: &str,
+    typed_relations: &[RelationEntry],
+    typed_dependencies: &[DependencyEntry],
+    typed_blocked: &[DependencyEntry],
+    open_first: bool,
+    closed_tasks: bool,
+) -> (Candidates, Vec<String>, Option<usize>) {
+    let (links, mut warnings, _) = task_links_catalog(discovered);
+    let graph = capture_dependency_tasks::dependency_graph(bob_dir, discovered);
     let mut ledger_warnings = Vec::new();
     let ledger = capture_active_tasks::read_ledger(
         &pomodoro::day_file_for(bob_dir),
@@ -2983,7 +3045,7 @@ pub(super) fn relation_candidates(
         }
         let route = target.route.as_deref()?;
         let block_id = target.block_id.as_deref()?;
-        task_identity_for_route(bob_dir, &discovered, route, block_id)
+        task_identity_for_route(bob_dir, discovered, route, block_id)
     });
 
     let mut prerequisites = HashSet::new();
@@ -2995,7 +3057,7 @@ pub(super) fn relation_candidates(
     for entry in typed_dependencies {
         if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
             bob_dir,
-            &discovered,
+            discovered,
             &entry.note,
         ) {
             prerequisites.insert((
@@ -3018,7 +3080,7 @@ pub(super) fn relation_candidates(
     for entry in typed_blocked {
         if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
             bob_dir,
-            &discovered,
+            discovered,
             &entry.note,
         ) {
             dependents.insert((
@@ -3035,7 +3097,7 @@ pub(super) fn relation_candidates(
     {
         if let Ok(path) = capture_dependency_tasks::resolve_dependency_note(
             bob_dir,
-            &discovered,
+            discovered,
             &entry.note,
         ) {
             typed

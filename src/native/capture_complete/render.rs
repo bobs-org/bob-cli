@@ -2,7 +2,7 @@ use serde_json::json;
 
 use super::model::{
     BlockedTaskCandidate, Candidates, CaptureCompleteResult, CompleteError,
-    DependencyCandidate, NoteGotoCandidate, OutputFormat,
+    DependencyCandidate, DraftAwareCandidate, NoteGotoCandidate, OutputFormat,
     PomodoroNameCandidate, ProjectTaskMoveCandidate, RelationCandidate,
     RelationLabelSuggestion, TaskCompleteCandidate, TaskGotoCandidate,
     TaskLinkCandidate, TaskParentCandidate, TaskTypeCandidate,
@@ -698,6 +698,27 @@ pub(super) fn candidate_lines(
         Candidates::Relation(items) => {
             items.iter().map(relation_line).collect()
         }
+        Candidates::DraftAware(items) => items
+            .iter()
+            .map(|item| match item {
+                DraftAwareCandidate::Draft(item) => {
+                    let detail = item
+                        .disabled_reason
+                        .as_deref()
+                        .or(item.action_summary.as_deref())
+                        .unwrap_or("task from this capture");
+                    (
+                        item.replacement.clone(),
+                        format!("{} · {detail}", item.text),
+                    )
+                }
+                DraftAwareCandidate::Dependency(item) => dependency_line(item),
+                DraftAwareCandidate::BlockedTask(item) => {
+                    blocked_task_line(item)
+                }
+                DraftAwareCandidate::Relation(item) => relation_line(item),
+            })
+            .collect(),
         Candidates::RelationLabel(items) => {
             items.iter().map(relation_label_line).collect()
         }

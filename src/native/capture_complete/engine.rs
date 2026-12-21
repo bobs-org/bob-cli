@@ -52,6 +52,8 @@ pub(super) struct CompleteRequest<'a> {
     pub(super) record_field: Option<&'a str>,
     pub(super) source_note: Option<&'a str>,
     pub(super) task_links: bool,
+    pub(super) draft_candidates: bool,
+    pub(super) draft_splices_allowed: bool,
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -75,6 +77,8 @@ pub(super) fn build_result(
         record_field: None,
         source_note: None,
         task_links: false,
+        draft_candidates: false,
+        draft_splices_allowed: true,
     })
 }
 
@@ -974,18 +978,60 @@ fn build_result_inner(
                         .collect()
                 })
                 .unwrap_or_default();
-            let (candidates, warnings, omitted) = dependency_candidates(
-                bob_dir,
-                &field.query,
-                editor_item
-                    .as_ref()
-                    .and_then(|found| found.dependency_target.as_ref()),
-                &typed,
-                request.open_first,
-                closed_tasks,
-            );
-            omitted_closed_tasks = omitted;
-            (candidates, warnings)
+            let explicit_draft_query =
+                super::draft_candidates::is_explicit_draft_query(&field);
+            if request.draft_candidates || explicit_draft_query {
+                let discovered = (!explicit_draft_query)
+                    .then(|| capture_dependency_tasks::discover(bob_dir));
+                let draft_rows = super::draft_candidates::rows(
+                    raw_text,
+                    cursor,
+                    &field,
+                    &editor_options,
+                    discovered.as_ref().map(|found| &found.used_block_ids),
+                    request.draft_candidates && request.draft_splices_allowed,
+                );
+                if let Some(discovered) = discovered.as_ref() {
+                    let (vault_candidates, warnings, omitted) =
+                        super::candidates::dependency_candidates_with_discovered(
+                            bob_dir,
+                            discovered,
+                            &field.query,
+                            editor_item
+                                .as_ref()
+                                .and_then(|found| found.dependency_target.as_ref()),
+                            &typed,
+                            request.open_first,
+                            closed_tasks,
+                        );
+                    omitted_closed_tasks = omitted;
+                    (
+                        super::draft_candidates::prepend(
+                            vault_candidates,
+                            draft_rows,
+                        ),
+                        warnings,
+                    )
+                } else {
+                    (
+                        super::draft_candidates::only_draft(draft_rows),
+                        Vec::new(),
+                    )
+                }
+            } else {
+                let (candidates, warnings, omitted) = dependency_candidates(
+                    bob_dir,
+                    &field.query,
+                    editor_item
+                        .as_ref()
+                        .and_then(|found| found.dependency_target.as_ref()),
+                    &typed,
+                    request.open_first,
+                    closed_tasks,
+                );
+                omitted_closed_tasks = omitted;
+                (candidates, warnings)
+            }
         }
         CompletionContext::BlockedTask => {
             let typed_dependencies: Vec<(String, String)> = editor_item
@@ -1022,16 +1068,58 @@ fn build_result_inner(
                         .and_then(|target| target.route.as_deref())
                 })
                 .unwrap_or_else(|| capture::inbox_route());
-            blocked_task_candidates(
-                bob_dir,
-                &field.query,
-                editor_item
-                    .as_ref()
-                    .and_then(|found| found.dependency_target.as_ref()),
-                owner_note,
-                &typed_dependencies,
-                &typed_blocked,
-            )
+            let explicit_draft_query =
+                super::draft_candidates::is_explicit_draft_query(&field);
+            if request.draft_candidates || explicit_draft_query {
+                let discovered = (!explicit_draft_query).then(|| {
+                    capture_dependency_tasks::discover_open_only(bob_dir)
+                });
+                let draft_rows = super::draft_candidates::rows(
+                    raw_text,
+                    cursor,
+                    &field,
+                    &editor_options,
+                    discovered.as_ref().map(|found| &found.used_block_ids),
+                    request.draft_candidates && request.draft_splices_allowed,
+                );
+                if let Some(discovered) = discovered.as_ref() {
+                    let (vault_candidates, warnings) =
+                        super::candidates::blocked_task_candidates_with_discovered(
+                            bob_dir,
+                            discovered,
+                            &field.query,
+                            editor_item
+                                .as_ref()
+                                .and_then(|found| found.dependency_target.as_ref()),
+                            owner_note,
+                            &typed_dependencies,
+                            &typed_blocked,
+                        );
+                    (
+                        super::draft_candidates::prepend(
+                            vault_candidates,
+                            draft_rows,
+                        ),
+                        warnings,
+                    )
+                } else {
+                    (
+                        super::draft_candidates::only_draft(draft_rows),
+                        Vec::new(),
+                    )
+                }
+            } else {
+                blocked_task_candidates(
+                    bob_dir,
+                    &field.query,
+                    editor_item
+                        .as_ref()
+                        .and_then(|found| found.dependency_target.as_ref()),
+                    owner_note,
+                    &typed_dependencies,
+                    &typed_blocked,
+                )
+            }
         }
         CompletionContext::RelationTo | CompletionContext::RelationFrom => {
             let item = editor_item.as_ref();
@@ -1042,26 +1130,76 @@ fn build_result_inner(
                         .and_then(|target| target.route.as_deref())
                 })
                 .unwrap_or_else(|| capture::inbox_route());
-            let (candidates, warnings, omitted) = relation_candidates(
-                bob_dir,
-                &field.query,
-                if field.context == CompletionContext::RelationTo {
-                    RelationDirection::To
+            let direction = if field.context == CompletionContext::RelationTo {
+                RelationDirection::To
+            } else {
+                RelationDirection::From
+            };
+            let explicit_draft_query =
+                super::draft_candidates::is_explicit_draft_query(&field);
+            if request.draft_candidates || explicit_draft_query {
+                let discovered = (!explicit_draft_query)
+                    .then(|| capture_dependency_tasks::discover(bob_dir));
+                let draft_rows = super::draft_candidates::rows(
+                    raw_text,
+                    cursor,
+                    &field,
+                    &editor_options,
+                    discovered.as_ref().map(|found| &found.used_block_ids),
+                    request.draft_candidates && request.draft_splices_allowed,
+                );
+                if let Some(discovered) = discovered.as_ref() {
+                    let (vault_candidates, warnings, omitted) =
+                        super::candidates::relation_candidates_with_discovered(
+                            bob_dir,
+                            discovered,
+                            &field.query,
+                            direction,
+                            item.and_then(|found| {
+                                found.dependency_target.as_ref()
+                            }),
+                            &capture::route_label(owner_note),
+                            item.map(|found| found.relations.as_slice())
+                                .unwrap_or(&[]),
+                            item.map(|found| found.dependencies.as_slice())
+                                .unwrap_or(&[]),
+                            item.map(|found| found.blocked_tasks.as_slice())
+                                .unwrap_or(&[]),
+                            request.open_first,
+                            closed_tasks,
+                        );
+                    omitted_closed_tasks = omitted;
+                    (
+                        super::draft_candidates::prepend(
+                            vault_candidates,
+                            draft_rows,
+                        ),
+                        warnings,
+                    )
                 } else {
-                    RelationDirection::From
-                },
-                item.and_then(|found| found.dependency_target.as_ref()),
-                &capture::route_label(owner_note),
-                item.map(|found| found.relations.as_slice()).unwrap_or(&[]),
-                item.map(|found| found.dependencies.as_slice())
-                    .unwrap_or(&[]),
-                item.map(|found| found.blocked_tasks.as_slice())
-                    .unwrap_or(&[]),
-                request.open_first,
-                closed_tasks,
-            );
-            omitted_closed_tasks = omitted;
-            (candidates, warnings)
+                    (
+                        super::draft_candidates::only_draft(draft_rows),
+                        Vec::new(),
+                    )
+                }
+            } else {
+                let (candidates, warnings, omitted) = relation_candidates(
+                    bob_dir,
+                    &field.query,
+                    direction,
+                    item.and_then(|found| found.dependency_target.as_ref()),
+                    &capture::route_label(owner_note),
+                    item.map(|found| found.relations.as_slice()).unwrap_or(&[]),
+                    item.map(|found| found.dependencies.as_slice())
+                        .unwrap_or(&[]),
+                    item.map(|found| found.blocked_tasks.as_slice())
+                        .unwrap_or(&[]),
+                    request.open_first,
+                    closed_tasks,
+                );
+                omitted_closed_tasks = omitted;
+                (candidates, warnings)
+            }
         }
         CompletionContext::RelationLabel => {
             let policy = super::cancel::load_policy();
@@ -1749,6 +1887,7 @@ fn template_completion_gate(
     let masked = crate::native::capture_language::template::masked(raw_text);
     let masked_request = CompleteRequest {
         raw_text: &masked,
+        draft_splices_allowed: false,
         ..*request
     };
     let mut result = build_result_inner(&masked_request)?;

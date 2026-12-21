@@ -51,6 +51,9 @@ Options:
   -c, --cursor <BYTE>
           UTF-8 byte offset of the cursor within TEXT
 
+  -D, --draft-candidates
+          Include tasks from this capture in dependency and relation pickers
+
   -f, --format <FORMAT>
           Output format: human or json
 

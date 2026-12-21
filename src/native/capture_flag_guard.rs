@@ -113,6 +113,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
         BOB_DIR,
         long("closed-tasks", false),
         long("cursor", true),
+        long("draft-candidates", false),
         FORMAT,
         HELP,
         long("links-only", false),
@@ -125,7 +126,7 @@ pub(crate) fn capture_complete_spec() -> GuardSpec {
     GuardSpec {
         longs: LONGS,
         short_values: "bcfFS",
-        short_flags: "aAChLnOT",
+        short_flags: "aACDhLnOT",
         equals_only_shorts: "",
     }
 }

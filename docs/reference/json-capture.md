@@ -21,7 +21,7 @@ Template save/delete/clear mutate the shelf. Moving labels expose `moves_depende
 | `bob clipboard` | `-f json` | Read-only selection and provider diagnostics; `would_succeed`, ages, or refusal `code` and message. Clipboard text is omitted | `schema_version: 1` | [Capture](../capture.md#clipboard) |
 | `bob capture` | `-f json` | Item previews, block changes, `copy_text`, optional `clip_sha256` and `gap_note` | Unversioned (`ok`, no `schema_version`) | [Capture JSON](../capture.md#input-stdin-and-json-output), [Gap Notes](../gap-notes.md#capture), [capture snooze](#capture-snooze), [task requirements](../task-requirements.md#5-authoring), [Mail-close results](#mail-close-results) |
 | `bob capture-parse` | `-f json` | Modes, spans, needs, diagnostics; `grammar: 53`, including byte ranges and source mapping for SASE payload spans. | `schema_version: 1` | [Capture parse](../capture.md#bob-capture-parse) |
-| `bob capture-complete` | `-f json` | `grammar: 53`, contexts, candidates, ranges, effects; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
+| `bob capture-complete` | `-f json` | `grammar: 53`, contexts, candidates, ranges, effects; `-D` prepends `in_draft` rows to dependency and relation pickers, with optional `draft_edits`, `final_cursor`, and `action_summary`; completion is empty inside opaque SASE payloads; optional `route_scope` (`description`, `broader`, `legend`), `auto_apply`, and row `role`/`accelerator`/[`closed_at`](../task-instants.md#json); `-O` adds `omitted_closed_tasks`; `-C` adds row `closed` / `closed_at` on `task_goto`, `relation_to`, `relation_from`, and `wikilink_task` | `schema_version: 1` | [Capture completion](../capture.md#bob-capture-complete) |
 | `bob capture-pomodoro-name` | `-f json` | Name write (or `-d` plan) for one open Pomodoro, plus optional `warnings` | `schema_version: 1` | [Capture](../capture.md) |
 | `bob capture-pomodoros` | `-f json` | Ledger, warnings, `max_task_link_count`, optional `start_token`; `--tasks` adds agendas and `day_span`, including `start_now` during today's open gap | `schema_version: 1` | [Discovery](../capture.md#discovery-commands), [Gap Time](../gap-time.md), [Snoozed tasks](../snooze.md), [Pomodoro homes](../pomodoro-homes.md) |
 | `bob capture-related` | `-f json` | Similar tasks or same-folder records, UTF-8 draft anchors, actions, already-linked tasks; `--query` ranks titles | `schema_version: 1` | [Capture](../capture.md#bob-capture-related) |
@@ -393,6 +393,33 @@ before any write; valid draft refs refuse with `local_ref_unsupported`
 until the planner phases land.
 
 Contract: [Task with a requested block ID](../capture.md#task-with-a-requested-block-id).
+
+### Draft-aware capture completion {#draft-aware-completion}
+
+Pass `-D`/`--draft-candidates` to `capture-complete` to prepend rows from
+the current capture draft to `task_dependency`, `blocked_task`, `relation_to`,
+and `relation_from` results. These rows have `group: "in_draft"`, a
+`task_ref` such as `draft:2`, `requires_block_id: false`, and
+`in_draft: {item, relation}`. `item` is one-based; `relation` is
+`previous`, `above`, or `below`. Rows are ordered previous, nearest earlier,
+then later draft items. Named targets insert `&^id`, `*^id`, `~^id`, or
+`~~^id`; an unnamed previous target inserts the `-` spelling.
+
+An unnamed non-adjacent task carries two `draft_edits` with byte offsets into
+the original draft: one adds a suggested `^id` to the target line, and the
+other inserts the reference. The row also has `final_cursor` and
+`action_summary`. Bob reparses the edited draft and verifies that the
+reference still resolves to the intended target before returning the row.
+IDs are chosen around used IDs in the destination note, explicit IDs in the
+draft, and dangling `^id` references. Rows that would add a duplicate
+relationship or create a dependency cycle have an empty `replacement` and a
+`disabled_reason`.
+
+Without `-D`, bare sigils keep the existing vault candidate list. A typed
+`&^`, `*^`, `~^`, or `~~^` query returns single-edit draft rows only and skips
+vault discovery; this also serves clients that have not started sending
+`-D`. Shell completion offers single-edit draft rows and omits splices.
+Unexpanded `%t` templates never receive two-edit rows.
 
 ### Bank reports {#bank-reports}
 

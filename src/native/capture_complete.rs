@@ -7,6 +7,7 @@ mod cli;
 mod complete;
 mod dependents_estimate;
 mod directives;
+mod draft_candidates;
 mod drawers;
 mod engine;
 mod merge;

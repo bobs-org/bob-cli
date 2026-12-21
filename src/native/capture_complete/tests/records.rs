@@ -138,6 +138,8 @@ impl RecordVault {
                 record_field,
                 source_note: None,
                 task_links: false,
+                draft_candidates: false,
+                draft_splices_allowed: false,
             })
             .expect("targeted complete")
         } else {

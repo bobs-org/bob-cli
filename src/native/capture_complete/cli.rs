@@ -47,6 +47,7 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
     let all_tasks = matches.get_flag("all-tasks");
     let archived_notes = matches.get_flag("archived-notes");
     let closed_tasks = matches.get_flag("closed-tasks");
+    let draft_candidates = matches.get_flag("draft-candidates");
     let open_first = matches.get_flag("open-first");
     let links_only = matches.get_flag("links-only");
     let next_missing_field = matches.get_flag("next-missing-field");
@@ -87,6 +88,8 @@ pub(crate) fn run(args: Vec<OsString>) -> i32 {
         record_field,
         source_note,
         task_links,
+        draft_candidates,
+        draft_splices_allowed: true,
     }) {
         Ok(result) => {
             print_success(&result, output_format);
@@ -444,6 +447,7 @@ this-note group without it).",
         .arg(bob_dir_arg())
         .arg(closed_tasks_arg())
         .arg(cursor_arg())
+        .arg(draft_candidates_arg())
         .arg(format_arg())
         .arg(help_arg())
         .arg(links_only_arg())
@@ -453,6 +457,17 @@ this-note group without it).",
         .arg(source_note_arg())
         .arg(task_links_arg())
         .arg(text_arg())
+}
+
+pub(super) fn draft_candidates_arg() -> Arg {
+    Arg::new("draft-candidates")
+        .long("draft-candidates")
+        .short('D')
+        .action(ArgAction::SetTrue)
+        .conflicts_with("links-only")
+        .help(
+            "Include tasks from this capture in dependency and relation pickers",
+        )
 }
 
 pub(super) fn all_tasks_arg() -> Arg {

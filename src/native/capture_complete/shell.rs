@@ -57,10 +57,16 @@ pub(crate) fn shell_completion(
     let template = crate::native::capture_language::template::analyze(raw_text)
         .directive
         .is_some();
-    if raw_text.contains(['\n', '\r']) {
+    if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
         return Ok(None);
     }
-    if cursor > raw_text.len() || !raw_text.is_char_boundary(cursor) {
+    let draft_relation_field =
+        capture_language::completion_field_at(raw_text, cursor);
+    let has_draft_relation_field = draft_relation_field
+        .as_ref()
+        .and_then(|field| super::draft_candidates::context(field.context))
+        .is_some();
+    if raw_text.contains(['\n', '\r']) && !has_draft_relation_field {
         return Ok(None);
     }
     let directive_owns_cursor = capture_language::completion_field_at(
@@ -88,6 +94,8 @@ pub(crate) fn shell_completion(
         record_field: None,
         source_note: None,
         task_links: false,
+        draft_candidates: false,
+        draft_splices_allowed: false,
     };
     if let Some(result) = super::records::try_complete(&record_request)
         .map_err(|error| error.message)?
@@ -140,7 +148,7 @@ pub(crate) fn shell_completion(
         return Ok(None);
     };
     let marker_start = prefix
-        .rfind([' ', '\t'])
+        .rfind(char::is_whitespace)
         .map(|index| index + 1)
         .unwrap_or(0);
     if !raw_text.is_char_boundary(marker_start) {
@@ -155,6 +163,22 @@ pub(crate) fn shell_completion(
     // Pomodoro names use PT7 query-aware caps and lossless replacements.
     let route_for_group = field.route.clone().unwrap_or_default();
     let mut rows = Vec::new();
+    if super::draft_candidates::context(field.context).is_some() {
+        let local_rows =
+            super::draft_candidates::shell_rows(raw_text, cursor, &field);
+        for item in local_rows {
+            let full = format!("{marker_prefix}{}", item.replacement);
+            rows.push(ShellRow {
+                nospace: ends_in_continuation(&full),
+                full,
+                description: item.text,
+                group: "In this capture".to_string(),
+            });
+        }
+        if super::draft_candidates::is_explicit_draft_query(&field) {
+            return Ok(Some(ShellCompletion { marker_start, rows }));
+        }
+    }
     match field.context {
         CompletionContext::Route => {
             let candidates = route_candidates(bob_dir, "", false)

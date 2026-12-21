@@ -609,6 +609,62 @@ pub(super) struct RelationCandidate {
     pub(super) closed_at: Option<String>,
 }
 
+/// One row from another task in the unsaved capture draft. A single-edit
+/// row inserts `replacement`; an unnamed non-adjacent row carries both
+/// edits and the caret position for one native undo operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DraftTaskCandidate {
+    pub(super) replacement: String,
+    pub(super) task_ref: String,
+    pub(super) group: &'static str,
+    pub(super) requires_block_id: bool,
+    pub(super) in_draft: DraftTaskPosition,
+    pub(super) text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) route: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) disabled_reason: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) draft_edits: Vec<DraftEdit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) final_cursor: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) action_summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(super) struct DraftTaskPosition {
+    /// One-based capture item number.
+    pub(super) item: usize,
+    pub(super) relation: DraftTaskRelation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DraftTaskRelation {
+    Previous,
+    Above,
+    Below,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(super) struct DraftEdit {
+    pub(super) start: usize,
+    pub(super) end: usize,
+    pub(super) replacement: String,
+}
+
+/// The draft picker prepends local rows to one of the existing vault
+/// candidate families without changing the legacy row shapes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub(super) enum DraftAwareCandidate {
+    Draft(DraftTaskCandidate),
+    Dependency(DependencyCandidate),
+    BlockedTask(BlockedTaskCandidate),
+    Relation(RelationCandidate),
+}
+
 /// One canonical relation label suggestion. Corpus rows carry an occurrence
 /// count; a typed row is first and has `typed: true` instead.
 /// `replacement` keeps the probe's pipe count (`|` or `||`);
@@ -1353,6 +1409,7 @@ pub(super) enum Candidates {
     Dependency(Vec<DependencyCandidate>),
     BlockedTask(Vec<BlockedTaskCandidate>),
     Relation(Vec<RelationCandidate>),
+    DraftAware(Vec<DraftAwareCandidate>),
     RelationLabel(Vec<RelationLabelSuggestion>),
     TaskComplete(Vec<TaskCompleteCandidate>),
     TaskType(Vec<TaskTypeCandidate>),
@@ -1445,6 +1502,7 @@ impl Candidates {
             Self::Dependency(items) => items.len(),
             Self::BlockedTask(items) => items.len(),
             Self::Relation(items) => items.len(),
+            Self::DraftAware(items) => items.len(),
             Self::RelationLabel(items) => items.len(),
             Self::TaskComplete(items) => items.len(),
             Self::TaskType(items) => items.len(),
