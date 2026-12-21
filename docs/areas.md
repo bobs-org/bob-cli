@@ -28,8 +28,8 @@ and it is never a catalog row, even when a fixture types it
 - Bob never creates the root file. `type.md` and other type notes never
   host.
 
-Today's vault uses untyped `root.md` with the six top-level areas
-parented to `[[root]]`.
+Today's vault uses untyped `root.md`, and every top-level area is parented to
+`[[root]]`.
 
 ## Hosts and membership
 
