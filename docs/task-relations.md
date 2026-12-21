@@ -3,8 +3,11 @@
 A task can relate to any other task with an optional label, from Bob
 Mac Capture (`~` / `~~`) and from the Obsidian Task Card (`l` /
 `⇧L`). In either client's relation picker, typing `~` anywhere in the
-task filter flips Links to ↔ Linked from in place and keeps the filter
-text. In Bob Mac Capture, `~` / `=` also flip direction in the relation
+task filter flips Links to ↔ Linked from in place and keeps the filter,
+caret, and Open / Closed scope. These stages start Open and use `⌘X` on
+macOS or `Ctrl+X` elsewhere to toggle Closed history. Linked from Closed
+offers editable closed tasks in living notes; it omits read-only archives
+and daily-note sources. In Bob Mac Capture, `~` / `=` also flip direction in the relation
 label card (keeping the query and selection), and a `~` / `=` typed glued
 to a completed relation token flips that token's direction. The relation is authored once on the source's
 `🪢 **LINKS:**` line, and a generated `🪢 **LINKED FROM:**` line on
@@ -17,6 +20,9 @@ priority, or freshness. The exceptions are the commit-time cancel of
 rewrites in [§23](#23-moving-dependents), and the successor offers
 from configured labels in [§20](#20-successor-labels); successor
 labels never act at commit time.
+
+See the [Task picker scope contract](capture.md#task-picker-scope) for the
+shared Open / Closed partition, exact toggle chord, and Closed ordering.
 
 This file is the contract every implementation cites. The Rust side is
 `src/native/task_relations/` (LINKS and LINKED FROM parsers, label
@@ -893,7 +899,7 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 | LG21 | Ctrl+Shift+L / Ctrl+Shift+Alt+L on a Depends-On or BLOCKS line | opens the owner's Links / Linked-from stage |
 | LG22 | Ctrl+Shift+B / Ctrl+Shift+Alt+B on a LINKS / LINKED FROM line | opens the owner's Depends on / Blocks stage |
 | LG23 | ⇧↵ in a Links / Linked-from stage | no-op: nothing links, unlinks, or opens |
-| LG24 | Links stage query that a closed task matches best | the closed row ranks by score inside RESULTS; CLOSED appears only on an empty filter |
+| LG24 | Links stage query whose best match is closed | Open shows only open RESULTS or the zero-match copy; `⌘X` / `Ctrl+X` shows the closed match without merging it into Open |
 | LG25 | a Links query matches an Event Task in a daily note | it ranks in RESULTS as `HHMM-HHMM Title`, and ↵ links it with the cross-note mirror follow-up |
 | LG26 | a daily-note task that is not an Event Task (`^gtd`, ledger rows) | never listed |
 | LG27 | ↵ on an Event Task in the previous daily note | linked with no mirror, plus the suffix `· previous daily note: 🪢 LINKED FROM follows after rollover`; an id-less row is disabled |
@@ -905,6 +911,12 @@ The executable cases live in `tests/fixtures/relation_labels/vectors.json`
 | LG33 | Links to, Linked from, labelled ⌃↵, Tab-marked, counted `N<Ctrl+Shift+L>`, merge/move, or `⌃L`/`⌃⇧L` on an id-less source | New block ID stage pre-filled with the SB mint; subtitle names the 🪢 LINKED FROM link and the source's note/line; input starts selected |
 | LG34 | ↵ on that pre-filled prompt | the chosen id, LINKS edit, and same-note mirror land in one transaction; one Ctrl+Z restores all of it (LG1) |
 | LG35 | Esc, q, or Ctrl+[ at the mint-confirm prompt, or closing the modal | nothing written: no LINKS edit, no target preparation, no mirror, no stamp; no error notice |
+| LG36 | Fresh `l` / `⇧L` stage or direction flip | each fresh stage starts Open; `~` / `=` keeps Closed, the filter, and caret across a direction flip |
+| LG37 | CURRENT already links to a closed task | it stays in CURRENT in both scopes; toggling selects the first RESULTS candidate and never lands on CURRENT |
+| LG38 | Highlight filter text, then press `⌘X` / `Ctrl+X`; repeat with a collapsed caret | a selection uses native Cut and does not toggle; a collapsed caret toggles Open ⇄ Closed; repeat and IME events do nothing |
+| LG39 | Mark an Open result, toggle Closed, mark a closed result, press `↵` | both marks apply in one batch and toggling disarms any armed single-row `⇄` confirm |
+| LG40 | Linked from Closed | only editable closed tasks in living notes appear; `done/` archives and daily-note sources are omitted |
+| LG41 | Empty filter in Closed scope | newest close date and minute lead, undated rows trail, hidden rows come last, and LG28 still omits external closed Event Tasks |
 
 ### LC — chips
 
