@@ -388,16 +388,17 @@ lone `^` stays prose and `\^id` stays literal; `^prj` is reserved.
 `capture-parse` resolves every reference to its target item and reports
 `draft_ref`, `resolved_item`, `resolved_text`, and `resolved_span`, plus
 a `draft_ref` span over the `-` / `^id` tail and one diagnostic per
-refusal. `bob capture` and `--dry-run` wire backward draft refs (the
-target item comes first): referenced tasks mint their `^id` at birth,
-and the committed files are byte-identical to the matching explicit
-locators. Forward refs refuse before any write with
-`local_ref_forward_unsupported`. On a wired edge, the prerequisite or
-relation-update entry gains `in_draft: true` with the zero-based
-`draft_item`, and the human preview reads `· this capture` instead of
-the note locator.
+refusal. `bob capture` and `--dry-run` wire draft refs in both
+directions: referenced tasks mint their `^id` at birth, and the
+committed files are byte-identical to the matching explicit locators.
+On a wired edge, the prerequisite or relation-update entry gains
+`in_draft: true` with the zero-based `draft_item`, and the human
+preview reads `· this capture` instead of the note locator. A
+forward-blocked `:id` item reports `link_guard` with reason
+`local_dependency`, no `pomodoro_link_destination`, and any Ready
+prerequisite that rose in `link_guard.promoted`.
 
-Contract: [Task with a requested block ID](../capture.md#task-with-a-requested-block-id).
+Contract: [Dependencies within one capture](../capture.md#dependencies-within-one-capture).
 
 ### Draft-aware capture completion {#draft-aware-completion}
 

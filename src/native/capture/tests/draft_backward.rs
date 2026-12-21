@@ -147,19 +147,6 @@ fn backward_anchors_and_star_match_explicit_locators() {
 }
 
 #[test]
-fn forward_anchor_refuses_without_staging() {
-    let fixture = fixture();
-    match plan(&fixture, "@bob\n- A &^b\n- B ^b\n") {
-        Ok(_) => panic!("forward refs refuse"),
-        Err(error) => assert_eq!(
-            error.code.as_deref(),
-            Some("local_ref_forward_unsupported"),
-            "{error:?}"
-        ),
-    }
-}
-
-#[test]
 fn backward_cycle_refuses() {
     let fixture = fixture();
     match plan(&fixture, "@bob\n- A ^a &^b\n- B ^b &^a\n") {

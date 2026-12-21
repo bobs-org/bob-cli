@@ -533,6 +533,21 @@ same-run A/B, the control binary measured 5.260 / 5.751 ms p50 / p95;
 the accepted `4aeec603` baseline above remains the specified verdict
 denominator.
 
+### Same-capture forward edges (bob-cli-11x.6)
+
+Athena release A/B, 2026-12-21: installed `bob` (`0.10.0+126.g3a27186`)
+versus this phase's release binary. `BOB_DIR=~/bob`, DATE and BOB_NOW
+unset, 5 runs, 1 warmup, warm private per-binary cache. The lane is
+`capture --dry-run` of `buy milk` (`dry-run-plain`). Budget ≤ 150 ms.
+
+| Lane | Binary | p50 (ms) | p95 (ms) | stdout bytes |
+| --- | --- | ---: | ---: | ---: |
+| `dry-run-plain` | installed `bob` | 12.554 | 15.381 | 989 |
+| `dry-run-plain` | forward-edges release | 12.529 | 14.031 | 989 |
+
+p50 is unchanged within noise (−0.2%); p95 is −8.8%. JSON stdout is
+byte-identical. Both sit well under the 150 ms dry-run budget.
+
 ## Related
 
 - [Vault fact cache](vault-cache.md)

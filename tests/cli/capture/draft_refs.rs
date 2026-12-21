@@ -1,6 +1,6 @@
 //! Same-capture draft-local references (`&-`, `&^id` and the `*` / `~`
-//! / `~~` forms): `capture-parse` JSON, fail-closed `bob capture`
-//! refusals, and standalone trailing `^id` naming (grammar 53).
+//! / `~~` forms): `capture-parse` JSON, wired `bob capture` edges,
+//! and standalone trailing `^id` naming (grammar 53).
 
 use crate::support::*;
 use std::fs;
@@ -87,6 +87,7 @@ fn capture_output(
 ) -> std::process::Output {
     bob_command()
         .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
         .arg("capture")
         .arg("-b")
         .arg(vault)
@@ -96,6 +97,32 @@ fn capture_output(
         .arg(draft)
         .output()
         .expect("run bob capture")
+}
+
+fn capture_output_with_day(
+    vault: &std::path::Path,
+    day: &std::path::Path,
+    draft: &str,
+) -> std::process::Output {
+    bob_command()
+        .env("BOB_NOW", NOW)
+        .env("TZ", "UTC0")
+        .env("BOB_DAY_FILE", day)
+        .arg("capture")
+        .arg("-b")
+        .arg(vault)
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(draft)
+        .output()
+        .expect("run bob capture")
+}
+
+fn write_day(vault: &std::path::Path) -> std::path::PathBuf {
+    let day = vault.join("day.md");
+    write_file(&day, "## Pomodoros\n- [ ] (1000-1030) Work\n");
+    day
 }
 
 fn capture_json(vault: &std::path::Path, draft: &str) -> serde_json::Value {
@@ -199,20 +226,10 @@ fn parse_colon_shorthand_rewrites_to_draft_id() {
 }
 
 #[test]
-fn capture_refuses_forward_draft_ref_fail_closed() {
-    let (_temp, vault) = setup();
-    let before = read_bob(&vault);
-    let json = capture_json(&vault, "@bob\n- A &^b\n- B ^b\n");
-    assert_eq!(json["ok"], false, "{json}");
-    assert_eq!(json["code"], "local_ref_forward_unsupported", "{json}");
-    assert!(
-        json["error"].as_str().unwrap_or_default().contains("&^b"),
-        "{json}"
-    );
-    assert_eq!(
-        read_bob(&vault),
-        before,
-        "fail-closed capture must not touch the vault"
+fn capture_forward_anchor_matches_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Ship &^impl\n- Implement ^impl",
+        "@bob\n- Ship ^ship\n- Implement ^impl *bob:ship",
     );
 }
 
@@ -294,27 +311,113 @@ fn capture_backward_relations_match_explicit_locators() {
 }
 
 #[test]
-fn capture_forward_refs_refuse_before_any_write() {
-    for draft in [
-        "@bob\n- A &^later\n- Later ^later\n",
-        "@bob\n- A *^later\n- Later ^later\n",
-        "@bob\n- A ~^later\n- Later ^later\n",
-        "@bob\n- A ~~^later\n- Later ^later\n",
-    ] {
-        let (_temp, vault) = setup();
-        let before = read_bob(&vault);
-        let json = capture_json(&vault, draft);
-        assert_eq!(json["ok"], false, "{draft}: {json}");
-        assert_eq!(
-            json["code"], "local_ref_forward_unsupported",
-            "{draft}: {json}"
-        );
-        assert_eq!(
-            read_bob(&vault),
-            before,
-            "{draft}: a refused capture must not touch the vault"
-        );
-    }
+fn capture_forward_star_and_relations_match_explicit_locators() {
+    assert_oracle(
+        "@bob\n- Blocker *^later\n- Later ^later",
+        "@bob\n- Blocker ^blocker\n- Later ^later &bob:blocker",
+    );
+    assert_oracle(
+        "@bob\n- Alpha ~^beta\n- Beta ^beta",
+        "@bob\n- Alpha ^alpha\n- Beta ^beta ~~bob:alpha",
+    );
+    assert_oracle(
+        "@bob\n- Alpha ~~^beta\n- Beta ^beta",
+        "@bob\n- Alpha ^alpha\n- Beta ^beta ~bob:alpha",
+    );
+}
+
+#[test]
+fn capture_forward_colon_id_stays_unlinked() {
+    let (_temp, vault) = setup();
+    let day = write_day(&vault);
+    let output = capture_output_with_day(
+        &vault,
+        &day,
+        "@bob\n- Next work :next &^ready\n- Ready work ^ready",
+    );
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| {
+            panic!("stdout should be JSON: {error}\n{}", format_output(&output))
+        });
+    assert_eq!(json["ok"], true, "{json}");
+    let captures = json["captures"].as_array().expect("captures");
+    let next = captures
+        .iter()
+        .find(|item| item["block_id"] == "next")
+        .expect(":next capture");
+    assert!(
+        next["link_guard"]["reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons
+                .iter()
+                .any(|reason| reason == "local_dependency")),
+        "{next}"
+    );
+    assert!(next.get("pomodoro_link_destination").is_none(), "{next}");
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        !day_after.contains("[[bob#^next]]"),
+        "forward-blocked :id must not write a Task Link:\n{day_after}"
+    );
+    assert!(
+        day_after.contains("Work"),
+        "the Pomodoro entry must remain:\n{day_after}"
+    );
+    let bob = read_bob(&vault);
+    assert!(
+        bob.contains("- [*] #task Ready work"),
+        "the Ready prerequisite rises to Next:\n{bob}"
+    );
+}
+
+#[test]
+fn capture_forward_star_onto_later_colon_id() {
+    let (_temp, vault) = setup();
+    let day = write_day(&vault);
+    let output = capture_output_with_day(
+        &vault,
+        &day,
+        "@bob\n- Blocker *^next\n- Next work :next",
+    );
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .unwrap_or_else(|error| {
+            panic!("stdout should be JSON: {error}\n{}", format_output(&output))
+        });
+    assert_eq!(json["ok"], true, "{json}");
+    let captures = json["captures"].as_array().expect("captures");
+    let next = captures
+        .iter()
+        .find(|item| item["block_id"] == "next")
+        .expect(":next capture");
+    assert!(
+        next["link_guard"]["reasons"]
+            .as_array()
+            .is_some_and(|reasons| reasons
+                .iter()
+                .any(|reason| reason == "local_dependency")),
+        "{next}"
+    );
+    let day_after = fs::read_to_string(&day).expect("read day");
+    assert!(
+        !day_after.contains("[[bob#^next]]"),
+        "forward * onto :id must not write a Task Link:\n{day_after}"
+    );
+    let bob = read_bob(&vault);
+    assert!(bob.contains("DEPENDS ON"), "{bob}");
+}
+
+#[test]
+fn capture_forward_cycle_refuses_before_any_write() {
+    let (_temp, vault) = setup();
+    let before = read_bob(&vault);
+    let json = capture_json(&vault, "@bob\n- A &^b\n- B ^b &-\n");
+    assert_eq!(json["ok"], false, "{json}");
+    assert_eq!(json["code"], "local_dependency_cycle", "{json}");
+    assert_eq!(
+        read_bob(&vault),
+        before,
+        "a refused capture must not touch the vault"
+    );
 }
 
 #[test]

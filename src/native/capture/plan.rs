@@ -428,7 +428,7 @@ fn plan_capture_batch_inner(
     // Draft-local pre-pass (grammar 53): standalone trailing `^id`
     // naming and the `DraftTargetTable` with every refusal. Backward
     // references resolve to staged identities in Pass 1; forward
-    // references still refuse until `forward-edges` lands. The
+    // references wait for Pass 2 once both endpoints exist. The
     // parse-time diagnostics are final and shared with `capture-parse`.
     let draft_plan = draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
     // Albums never host tasks: an explicit `--route`, a draft-wide
@@ -591,9 +591,13 @@ fn plan_capture_batch_inner(
     }
     // Staged identity per draft position: the canonical note path and
     // block ID of each task this capture created. Backward edges
-    // rewrite against it as their targets stage.
+    // rewrite against it as their targets stage; Pass 2 uses it for
+    // forward edges. `draft_item_at` maps a draft position to the
+    // planned-item index, which can diverge from draft order when a
+    // group or ref item skips the ordinary writer.
     let mut draft_identities: HashMap<usize, (PathBuf, String)> =
         HashMap::new();
+    let mut draft_item_at: HashMap<usize, usize> = HashMap::new();
     let mut task_theme_context =
         CaptureTaskThemeContext::new(&request.bob_dir, today, now, config_path);
     let mut all_project_moves: Vec<ProjectMoveLanding> = Vec::new();
@@ -1087,9 +1091,12 @@ fn plan_capture_batch_inner(
         {
             let draft_position = item_start + offset;
             // Pass 1: rewrite this item's backward draft edges to
-            // pre-resolved vault locators. Forward edges cannot reach
-            // here; the pre-pass refused them before anything staged.
-            rewrite_backward_draft_refs(
+            // pre-resolved vault locators and strip forward edges so
+            // the ordinary writers never see an unstaged target.
+            let defer_pomodoro_link =
+                draft_plan.forward_blocked.contains(&draft_position)
+                    && is_new_pomodoro_link_item(&parsed_item.parsed);
+            rewrite_pass1_draft_refs(
                 &draft_plan.table,
                 &draft_identities,
                 draft_position,
@@ -1199,6 +1206,7 @@ fn plan_capture_batch_inner(
                 task_tag_catalog,
                 &recorded_past_windows,
                 draft_mint,
+                defer_pomodoro_link,
             )
             .map_err(|mut error| {
                 error.message = format!("{error_context}: {}", error.message);
@@ -1340,6 +1348,7 @@ fn plan_capture_batch_inner(
             );
             planned.result.gmail = gmail_previews[items.len()].clone();
             items.push(planned);
+            draft_item_at.insert(draft_position, items.len() - 1);
             settle_latest_idless_offer_ordinals(
                 &mut items,
                 &mut planner,
@@ -1369,6 +1378,33 @@ fn plan_capture_batch_inner(
             "your timeline changed since the preview".to_string(),
         ));
     }
+
+    // Pass 2: write forward draft edges against staged identities,
+    // then settle deferred `:id` Pomodoro links through §13.5
+    // (`not_linked`, open Ready prerequisites rising to Next).
+    let pre_pass2 = task_tracker.snapshot_pre(&planner);
+    apply_forward_draft_edges(
+        &draft_plan.forward_edges,
+        &draft_identities,
+        &draft_item_at,
+        &mut items,
+        &mut planner,
+        &mut dependency_ctx,
+        &request.bob_dir,
+        now,
+        &mut warnings,
+    )?;
+    settle_deferred_pomodoro_links(
+        &draft_plan.forward_blocked,
+        &parsed_items,
+        &draft_identities,
+        &draft_item_at,
+        &mut items,
+        &mut planner,
+        &mut dependency_ctx,
+        &request.bob_dir,
+    )?;
+    task_tracker.track_item(&planner, &pre_pass2, Vec::new());
 
     // Net successor reporting (SL20): drop linked rows whose bullet or
     // open status a later item took back, before blocks resolve reasons.
@@ -1629,6 +1665,14 @@ fn plan_capture_batch_inner(
         &request.bob_dir,
         &task_settings,
     )?;
+    refresh_settled_created_task_previews(
+        &mut planner,
+        &request.bob_dir,
+        &dependency_ctx,
+        &draft_identities,
+        &draft_item_at,
+        &mut items,
+    );
     super::dependencies::finalize_dependency_previews(
         &mut planner,
         &request.bob_dir,
@@ -1676,24 +1720,58 @@ fn plan_capture_batch_inner(
     })
 }
 
-/// What Pass 1 needs from the lexical draft-local pre-pass: the
-/// target table for rewriting backward edges, the item positions that
-/// must mint an ID at birth, and the explicit IDs to reserve before
-/// any mint runs.
+/// One resolved draft edge: the owning item, its raw text, the sigil
+/// kind, and the target item.
+#[derive(Clone)]
+struct DraftEdge {
+    raw: String,
+    owner: usize,
+    kind: DraftEdgeKind,
+    target: usize,
+}
+
+#[derive(Clone)]
+enum DraftEdgeKind {
+    Ampersand,
+    Star,
+    Relation {
+        direction: RelationDirection,
+        hidden: bool,
+        label: Option<String>,
+        quoted: bool,
+    },
+}
+
+impl DraftEdgeKind {
+    fn is_star(&self) -> bool {
+        matches!(self, Self::Star)
+    }
+
+    fn is_relation(&self) -> bool {
+        matches!(self, Self::Relation { .. })
+    }
+}
+
+/// What Pass 1 and Pass 2 need from the lexical draft-local pre-pass:
+/// the target table for rewriting backward edges, the item positions
+/// that must mint an ID at birth, the explicit IDs to reserve before
+/// any mint runs, forward-blocked dependents, and the forward edges
+/// Pass 2 writes once both endpoints exist.
 struct DraftExecutionPlan {
     table: capture_language::draft_refs::DraftTargetTable,
     locally_referenced: BTreeSet<usize>,
     explicit_reserves: Vec<(PathBuf, String)>,
+    forward_blocked: BTreeSet<usize>,
+    forward_edges: Vec<DraftEdge>,
 }
 
 /// Draft-local pre-pass (grammar 53): resolve every `&-` / `&^id`
 /// (and `*` / `~` / `~~` form) against the `DraftTargetTable`, refuse
-/// invalid refs with their diagnostics, refuse cycles, then refuse
-/// forward refs (their targets stage later) with
-/// `local_ref_forward_unsupported`. Backward refs resolve to staged
-/// identities in Pass 1. Runs on the expanded items before anything
-/// stages, so `bob capture` and `--dry-run` refuse without touching
-/// the vault.
+/// invalid refs with their diagnostics, refuse cycles, then classify
+/// forward-blocked dependents and forward edges for Pass 2. Backward
+/// refs resolve to staged identities in Pass 1; forward refs wait for
+/// Pass 2. Runs on the expanded items before anything stages, so
+/// `bob capture` and `--dry-run` refuse without touching the vault.
 fn draft_local_pre_pass(
     bob_dir: &Path,
     items: &[capture_language::ParsedCaptureItem],
@@ -1709,16 +1787,6 @@ fn draft_local_pre_pass(
         .collect();
     let table = DraftTargetTable::build(targets);
     let mut locally_referenced: BTreeSet<usize> = BTreeSet::new();
-    /// One resolved draft edge: the owning item, its raw text, whether
-    /// it is a `*` blocked-task edge or a `~` / `~~` relation edge, and
-    /// the target item.
-    struct DraftEdge {
-        raw: String,
-        owner: usize,
-        blocked: bool,
-        relation: bool,
-        target: usize,
-    }
     let mut draft_edges: Vec<DraftEdge> = Vec::new();
     // Duplicate IDs stay on the established execution path (item/line
     // `block ID ... already exists` refusals); the table's duplicate
@@ -1784,8 +1852,8 @@ fn draft_local_pre_pass(
             ));
         }
         // Collect every valid edge first: the cycle check below runs
-        // over all of them (forward and backward alike), and the
-        // forward refusal after it sees only cycle-free drafts.
+        // over all of them (forward and backward alike) before Pass 2
+        // classifies forward-blocked dependents.
         for (sigil, dependency, result) in &resolved_at {
             let draft_ref = dependency
                 .draft_ref
@@ -1795,8 +1863,11 @@ fn draft_local_pre_pass(
                 Ok(resolved) => draft_edges.push(DraftEdge {
                     raw: dependency.raw.clone(),
                     owner: index,
-                    blocked: *sigil == "*",
-                    relation: false,
+                    kind: if *sigil == "*" {
+                        DraftEdgeKind::Star
+                    } else {
+                        DraftEdgeKind::Ampersand
+                    },
                     target: resolved.item,
                 }),
                 Err(diagnostic) => {
@@ -1827,8 +1898,12 @@ fn draft_local_pre_pass(
                 Ok(resolved) => draft_edges.push(DraftEdge {
                     raw: relation.raw.clone(),
                     owner: index,
-                    blocked: false,
-                    relation: true,
+                    kind: DraftEdgeKind::Relation {
+                        direction: relation.direction,
+                        hidden: relation.hidden,
+                        label: relation.label.clone(),
+                        quoted: relation.quoted,
+                    },
                     target: resolved.item,
                 }),
                 Err(diagnostic) => {
@@ -1844,15 +1919,15 @@ fn draft_local_pre_pass(
     // edges are not dependencies.
     let mut edges: Vec<(usize, usize)> = Vec::new();
     for edge in &draft_edges {
-        if edge.relation {
+        if edge.kind.is_relation() {
             continue;
         }
-        let dependent = if edge.blocked {
+        let dependent = if edge.kind.is_star() {
             edge.target
         } else {
             edge.owner
         };
-        let prerequisite = if edge.blocked {
+        let prerequisite = if edge.kind.is_star() {
             edge.owner
         } else {
             edge.target
@@ -1865,24 +1940,32 @@ fn draft_local_pre_pass(
             diagnostic.code,
         ));
     }
-    // Backward edges resolve to an already-staged target and run
-    // through the unchanged writers; forward edges (the target stages
-    // later in the draft) still refuse until `forward-edges` lands.
+    // An item is forward-blocked when it is the dependent of an edge
+    // written after the item itself was staged: a forward `&`, a later
+    // `*` targeting it, or an earlier forward `*` targeting it.
+    let mut forward_blocked: BTreeSet<usize> = BTreeSet::new();
+    let mut forward_edges: Vec<DraftEdge> = Vec::new();
     for edge in &draft_edges {
-        if edge.target > edge.owner {
-            return Err(CaptureError::usage_code(
-                format!(
-                    "`{}` refers to item {} later in this capture, which \
-                     `bob capture` cannot wire yet \
-                     (`local_ref_forward_unsupported`); reorder the draft \
-                     so the target comes first, then capture again",
-                    edge.raw,
-                    edge.target + 1,
-                ),
-                "local_ref_forward_unsupported",
-            ));
-        }
         locally_referenced.insert(edge.target);
+        if edge.target > edge.owner {
+            // The owner of a forward edge is staged before the target
+            // exists; mint its ID so Pass 2 can name it.
+            locally_referenced.insert(edge.owner);
+            forward_edges.push(edge.clone());
+        }
+        if edge.kind.is_relation() {
+            continue;
+        }
+        let dependent = if edge.kind.is_star() {
+            edge.target
+        } else {
+            edge.owner
+        };
+        let written_after_dependent = edge.kind.is_star()
+            || (!edge.kind.is_star() && edge.target > edge.owner);
+        if written_after_dependent {
+            forward_blocked.insert(dependent);
+        }
     }
     // Reserve every explicit draft ID on its destination note before
     // any mint runs, so an earlier minted ID can never take a later
@@ -1908,6 +1991,8 @@ fn draft_local_pre_pass(
         table,
         locally_referenced,
         explicit_reserves,
+        forward_blocked,
+        forward_edges,
     })
 }
 
@@ -1972,22 +2057,26 @@ fn mark_draft_identities_in_summaries(
 
 /// Rewrite one item's backward draft edges to pre-resolved vault
 /// locators, so the unchanged writers plan them like typed
-/// `&note:id` modifiers. Forward edges cannot reach here: the
-/// pre-pass refuses them before anything stages.
-fn rewrite_backward_draft_refs(
+/// `&note:id` modifiers. Strip forward edges: Pass 2 writes them
+/// after the target has staged.
+fn rewrite_pass1_draft_refs(
     table: &capture_language::draft_refs::DraftTargetTable,
     identities: &HashMap<usize, (PathBuf, String)>,
     position: usize,
     parsed: &mut capture_language::ParsedCaptureText,
 ) -> Result<(), CaptureError> {
     use capture_language::draft_refs::DraftRef;
-    let rewrite_one = |raw: &str,
-                       draft_ref: &DraftRef,
-                       sigil: &str,
-                       span: Option<(usize, usize)>,
-                       note: &mut String,
-                       block_id: &mut String|
-     -> Result<(), CaptureError> {
+    fn rewrite_or_strip(
+        table: &capture_language::draft_refs::DraftTargetTable,
+        identities: &HashMap<usize, (PathBuf, String)>,
+        position: usize,
+        raw: &str,
+        draft_ref: &DraftRef,
+        sigil: &str,
+        span: Option<(usize, usize)>,
+        note: &mut String,
+        block_id: &mut String,
+    ) -> Result<bool, CaptureError> {
         let range = span.unwrap_or((0, 0));
         let resolved = table
             .resolve(position, draft_ref, sigil, range)
@@ -1997,17 +2086,8 @@ fn rewrite_backward_draft_refs(
                     diagnostic.code,
                 )
             })?;
-        if resolved.item >= position {
-            return Err(CaptureError::usage_code(
-                format!(
-                    "`{raw}` refers to item {} later in this capture, \
-                     which `bob capture` cannot wire yet \
-                     (`local_ref_forward_unsupported`); reorder the draft \
-                     so the target comes first, then capture again",
-                    resolved.item + 1,
-                ),
-                "local_ref_forward_unsupported",
-            ));
+        if resolved.item > position {
+            return Ok(false);
         }
         let Some((relative, staged_block_id)) = identities.get(&resolved.item)
         else {
@@ -2019,11 +2099,15 @@ fn rewrite_backward_draft_refs(
         };
         *note = super::dependencies::route_without_extension(relative);
         *block_id = staged_block_id.clone();
-        Ok(())
-    };
-    for dependency in &mut parsed.dependencies {
+        Ok(true)
+    }
+    let mut kept_deps = Vec::new();
+    for mut dependency in parsed.dependencies.drain(..) {
         if let Some(draft_ref) = dependency.draft_ref.clone() {
-            rewrite_one(
+            let keep = rewrite_or_strip(
+                table,
+                identities,
+                position,
                 &dependency.raw.clone(),
                 &draft_ref,
                 "&",
@@ -2031,12 +2115,21 @@ fn rewrite_backward_draft_refs(
                 &mut dependency.note,
                 &mut dependency.block_id,
             )?;
+            if !keep {
+                continue;
+            }
             dependency.draft_ref = None;
         }
+        kept_deps.push(dependency);
     }
-    for blocked in &mut parsed.blocked_tasks {
+    parsed.dependencies = kept_deps;
+    let mut kept_blocked = Vec::new();
+    for mut blocked in parsed.blocked_tasks.drain(..) {
         if let Some(draft_ref) = blocked.draft_ref.clone() {
-            rewrite_one(
+            let keep = rewrite_or_strip(
+                table,
+                identities,
+                position,
                 &blocked.raw.clone(),
                 &draft_ref,
                 "*",
@@ -2044,16 +2137,25 @@ fn rewrite_backward_draft_refs(
                 &mut blocked.note,
                 &mut blocked.block_id,
             )?;
+            if !keep {
+                continue;
+            }
             blocked.draft_ref = None;
         }
+        kept_blocked.push(blocked);
     }
-    for relation in &mut parsed.relations {
+    parsed.blocked_tasks = kept_blocked;
+    let mut kept_relations = Vec::new();
+    for mut relation in parsed.relations.drain(..) {
         if let Some(draft_ref) = relation.draft_ref.clone() {
             let sigil = match relation.direction {
                 capture_language::RelationDirection::To => "~",
                 capture_language::RelationDirection::From => "~~",
             };
-            rewrite_one(
+            let keep = rewrite_or_strip(
+                table,
+                identities,
+                position,
                 &relation.raw.clone(),
                 &draft_ref,
                 sigil,
@@ -2061,10 +2163,450 @@ fn rewrite_backward_draft_refs(
                 &mut relation.note,
                 &mut relation.block_id,
             )?;
+            if !keep {
+                continue;
+            }
             relation.draft_ref = None;
         }
+        kept_relations.push(relation);
+    }
+    parsed.relations = kept_relations;
+    Ok(())
+}
+
+fn draft_identity_missing(raw: &str) -> CaptureError {
+    CaptureError::io(format!(
+        "`{raw}` names a task in this capture whose staged \
+         identity cannot be proven; capture the tasks first, \
+         then add the link"
+    ))
+}
+
+fn locator_dependency(
+    raw: &str,
+    identity: &(PathBuf, String),
+) -> capture_language::ParsedDependency {
+    capture_language::ParsedDependency {
+        raw: raw.to_string(),
+        note: super::dependencies::route_without_extension(&identity.0),
+        block_id: identity.1.clone(),
+        quoted: false,
+        draft_ref: None,
+        span: None,
+    }
+}
+
+fn absorb_pass2_dependency_write(
+    planned: &mut PlannedCaptureItem,
+    update: PlannedDependencyUpdate,
+) {
+    let mut summaries = if planned.result.dependency_updates.is_empty() {
+        planned
+            .result
+            .dependency_update
+            .take()
+            .into_iter()
+            .collect()
+    } else {
+        planned.result.dependency_update = None;
+        std::mem::take(&mut planned.result.dependency_updates)
+    };
+    let mut refs = Vec::new();
+    let mut pomodoro_refs = std::mem::take(&mut planned.pomodoro_refs);
+    let mut blocks_line_updates =
+        std::mem::take(&mut planned.result.blocks_line_updates);
+    let mut absorbed = std::mem::take(
+        &mut planned
+            .result
+            .transfer_move_output
+            .absorbed_plain_link_output
+            .absorbed_plain_links,
+    );
+    let mut linked_from =
+        std::mem::take(&mut planned.result.linked_from_line_updates);
+    absorb_dependency_write(
+        update,
+        &mut summaries,
+        &mut refs,
+        &mut pomodoro_refs,
+        &mut blocks_line_updates,
+        &mut absorbed,
+        &mut linked_from,
+    );
+    let (singular, array) = fold_dependency_updates(summaries);
+    planned.result.dependency_update = singular;
+    planned.result.dependency_updates = array;
+    planned.task_block_refs.extend(refs);
+    planned.pomodoro_refs = pomodoro_refs;
+    planned.result.blocks_line_updates = blocks_line_updates;
+    planned
+        .result
+        .transfer_move_output
+        .absorbed_plain_link_output
+        .absorbed_plain_links = absorbed;
+    planned.result.linked_from_line_updates = linked_from;
+}
+
+/// Pass 2: write each forward draft edge against the staged endpoints
+/// through the existing-task writers.
+#[allow(clippy::too_many_arguments)]
+fn apply_forward_draft_edges(
+    edges: &[DraftEdge],
+    identities: &HashMap<usize, (PathBuf, String)>,
+    draft_item_at: &HashMap<usize, usize>,
+    items: &mut [PlannedCaptureItem],
+    planner: &mut CaptureBatchPlanner,
+    dependency_ctx: &mut DependencyContext,
+    bob_dir: &Path,
+    now: chrono::NaiveDateTime,
+    warnings: &mut Vec<CaptureWarning>,
+) -> Result<(), CaptureError> {
+    if edges.is_empty() {
+        return Ok(());
+    }
+    for edge in edges {
+        let owner_id = identities
+            .get(&edge.owner)
+            .ok_or_else(|| draft_identity_missing(&edge.raw))?;
+        let target_id = identities
+            .get(&edge.target)
+            .ok_or_else(|| draft_identity_missing(&edge.raw))?;
+        let item_idx = draft_item_at
+            .get(&edge.owner)
+            .copied()
+            .ok_or_else(|| draft_identity_missing(&edge.raw))?;
+        match &edge.kind {
+            DraftEdgeKind::Ampersand => {
+                let dep = locator_dependency(&edge.raw, target_id);
+                let update = plan_existing_task_dependencies(
+                    dependency_ctx,
+                    planner,
+                    bob_dir,
+                    now,
+                    &DependentRef {
+                        relative: owner_id.0.clone(),
+                        block_id: owner_id.1.clone(),
+                    },
+                    &[dep],
+                    warnings,
+                    ExistingDependencyOptions::ampersand(),
+                )?;
+                absorb_pass2_dependency_write(&mut items[item_idx], update);
+            }
+            DraftEdgeKind::Star => {
+                let blocked = locator_dependency(&edge.raw, target_id);
+                let writes = plan_blocked_task_writes(
+                    dependency_ctx,
+                    planner,
+                    bob_dir,
+                    now,
+                    &DependentRef {
+                        relative: owner_id.0.clone(),
+                        block_id: owner_id.1.clone(),
+                    },
+                    &[blocked],
+                    warnings,
+                    ExistingDependencyOptions::star_new_blocker(),
+                )?;
+                for write in writes {
+                    absorb_pass2_dependency_write(&mut items[item_idx], write);
+                }
+            }
+            DraftEdgeKind::Relation {
+                direction,
+                hidden,
+                label,
+                quoted,
+            } => {
+                let owner = RelationOwner::from_dependent(
+                    dependency_ctx,
+                    planner,
+                    bob_dir,
+                    &DependentRef {
+                        relative: owner_id.0.clone(),
+                        block_id: owner_id.1.clone(),
+                    },
+                )?;
+                let relation = ParsedRelation {
+                    raw: edge.raw.clone(),
+                    direction: *direction,
+                    note: super::dependencies::route_without_extension(
+                        &target_id.0,
+                    ),
+                    block_id: target_id.1.clone(),
+                    quoted: *quoted,
+                    hidden: *hidden,
+                    label: label.clone(),
+                    draft_ref: None,
+                    span: None,
+                };
+                let reports = plan_relation_writes(
+                    dependency_ctx,
+                    planner,
+                    bob_dir,
+                    &owner,
+                    &[relation],
+                    warnings,
+                    true,
+                )?;
+                let planned = &mut items[item_idx];
+                planned.result.relation_updates.extend(reports.updates);
+                planned
+                    .result
+                    .linked_from_line_updates
+                    .extend(reports.linked_from);
+                planned
+                    .result
+                    .minted_relation_block_ids
+                    .extend(reports.minted);
+                planned.result.mirror_skipped.extend(reports.skipped);
+                planned.task_block_refs.extend(reports.source_refs);
+            }
+        }
+        mark_draft_identities_in_summaries(
+            &mut items[item_idx],
+            identities,
+            edge.owner,
+        );
+        items[item_idx].result.normalize_dependency_updates();
     }
     Ok(())
+}
+
+fn is_new_pomodoro_link_item(
+    parsed: &capture_language::ParsedCaptureText,
+) -> bool {
+    matches!(
+        parsed.kind,
+        CaptureKind::Pomodoro {
+            start: None,
+            close: None,
+            ..
+        }
+    ) && !parsed.body.trim().is_empty()
+}
+
+fn draft_link_matches_identity(
+    relative: &Path,
+    block_id: &str,
+    owner_relative: &Path,
+    link: &crate::native::task_dependencies::parse::DependencyLink,
+) -> bool {
+    if block_id != link.block_id {
+        return false;
+    }
+    if link.target.is_empty() {
+        return relative == owner_relative;
+    }
+    super::dependencies::route_without_extension(relative) == link.target
+}
+
+/// After Pass 2, a forward-blocked `:id` item stays unlinked: report
+/// `link_guard.not_linked` and raise any remaining Ready prerequisites
+/// to Next. Never create a Task Link and never empty a Pomodoro entry.
+#[allow(clippy::too_many_arguments)]
+fn settle_deferred_pomodoro_links(
+    forward_blocked: &BTreeSet<usize>,
+    parsed_items: &[capture_language::ParsedCaptureItem],
+    identities: &HashMap<usize, (PathBuf, String)>,
+    draft_item_at: &HashMap<usize, usize>,
+    items: &mut [PlannedCaptureItem],
+    planner: &mut CaptureBatchPlanner,
+    dependency_ctx: &mut DependencyContext,
+    bob_dir: &Path,
+) -> Result<(), CaptureError> {
+    if forward_blocked.is_empty() {
+        return Ok(());
+    }
+    for position in forward_blocked {
+        let Some(parsed) = parsed_items.get(*position) else {
+            continue;
+        };
+        if !is_new_pomodoro_link_item(&parsed.parsed) {
+            continue;
+        }
+        let Some((relative, block_id)) = identities.get(position) else {
+            continue;
+        };
+        let Some(&item_idx) = draft_item_at.get(position) else {
+            continue;
+        };
+        let absolute = absolute_note(bob_dir, relative);
+        let contents = current_note_text(planner, &absolute)?;
+        let scan = note_tasks::scan(&contents, dependency_ctx.settings());
+        let label = display_relative(relative);
+        let task = lookup_staged_task(&scan, &label, block_id)?;
+        let lines: Vec<&str> = contents.lines().collect();
+        let fenced = crate::native::task_status_hooks::fenced_lines(
+            &lines,
+            0..lines.len(),
+        );
+        let open_links = match crate::native::task_dependencies::parse::dependency_child_of(
+            &lines,
+            &fenced,
+            task.line_index,
+        ) {
+            Some(child) => match child.parsed {
+                crate::native::task_dependencies::parse::DependencyLine::Accepted {
+                    links,
+                    ..
+                } => links
+                    .into_iter()
+                    .filter(|link| !link.struck)
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            },
+            None => Vec::new(),
+        };
+        let mut promoted = Vec::new();
+        let mut open_labels = Vec::new();
+        for link in &open_links {
+            let note = if link.target.is_empty() {
+                super::dependencies::route_without_extension(relative)
+            } else {
+                link.target.clone()
+            };
+            open_labels.push(format!("[[{note}#^{}]]", link.block_id));
+            let Some((prereq_rel, prereq_id)) =
+                identities.iter().find_map(|(_, identity)| {
+                    draft_link_matches_identity(
+                        &identity.0,
+                        &identity.1,
+                        relative,
+                        link,
+                    )
+                    .then_some(identity)
+                })
+            else {
+                continue;
+            };
+            let prereq_abs = absolute_note(bob_dir, prereq_rel);
+            let prereq_contents = current_note_text(planner, &prereq_abs)?;
+            let prereq_scan =
+                note_tasks::scan(&prereq_contents, dependency_ctx.settings());
+            let prereq_label = display_relative(prereq_rel);
+            let prereq_task =
+                lookup_staged_task(&prereq_scan, &prereq_label, prereq_id)?;
+            if lane_for_status(prereq_task.status_symbol) != Some(0) {
+                continue;
+            }
+            let Some(rebuilt) = replace_status_char(
+                prereq_contents
+                    .lines()
+                    .nth(prereq_task.line_index)
+                    .unwrap_or(""),
+                '*',
+            ) else {
+                continue;
+            };
+            let ending =
+                crate::native::task_dependencies::format::note_line_ending(
+                    &prereq_contents,
+                );
+            let final_newline =
+                crate::native::task_dependencies::format::has_final_newline(
+                    &prereq_contents,
+                );
+            let mut next_lines: Vec<String> =
+                prereq_contents.lines().map(str::to_string).collect();
+            if let Some(line) = next_lines.get_mut(prereq_task.line_index) {
+                *line = rebuilt;
+            }
+            let mut updated = next_lines.join(ending);
+            if final_newline && !next_lines.is_empty() {
+                updated.push_str(ending);
+            }
+            planner.stage(&prereq_abs, updated)?;
+            promoted.push(format!("{prereq_label}#^{prereq_id}"));
+        }
+        if open_labels.is_empty() {
+            continue;
+        }
+        let reasons = vec![BlockedReason {
+            kind: "local_dependency",
+            label: format!("waits on {}", open_labels.join(", ")),
+        }];
+        items[item_idx].result.link_guard =
+            Some(LinkGuardJson::not_linked(&reasons, promoted, None));
+        debug_assert!(
+            items[item_idx].result.pomodoro_link_destination.is_none(),
+            "forward-blocked :id items must stay unlinked"
+        );
+    }
+    Ok(())
+}
+
+/// Re-derive `task_line` and human preview rows from each created
+/// task's final staged line after Pass 2 and later post-passes.
+fn refresh_settled_created_task_previews(
+    planner: &mut CaptureBatchPlanner,
+    bob_dir: &Path,
+    ctx: &DependencyContext,
+    identities: &HashMap<usize, (PathBuf, String)>,
+    draft_item_at: &HashMap<usize, usize>,
+    items: &mut [PlannedCaptureItem],
+) {
+    for (position, (relative, block_id)) in identities {
+        let Some(&item_idx) = draft_item_at.get(position) else {
+            continue;
+        };
+        let Ok(located) =
+            locate_task_by_block_id(ctx, planner, bob_dir, relative, block_id)
+        else {
+            continue;
+        };
+        let Ok(contents) = current_note_text(planner, &located.target) else {
+            continue;
+        };
+        let Some(line) = contents.lines().nth(located.line) else {
+            continue;
+        };
+        let item = &mut items[item_idx];
+        item.result.task_line = line.to_string();
+        if item.result.preview_rows.is_empty() {
+            continue;
+        }
+        let lines: Vec<&str> = contents.lines().collect();
+        let fenced = crate::native::task_status_hooks::fenced_lines(
+            &lines,
+            0..lines.len(),
+        );
+        let parent_idx = item
+            .result
+            .preview_rows
+            .iter()
+            .position(|row| row.role == output::PreviewRowRole::Parent);
+        let Some(parent_idx) = parent_idx else {
+            continue;
+        };
+        item.result.preview_rows[parent_idx].text = line.to_string();
+        let mut managed = Vec::new();
+        if let Some(child) =
+            crate::native::task_dependencies::parse::dependency_child_of(
+                &lines,
+                &fenced,
+                located.line,
+            )
+            && let Some(text) = lines.get(child.line_index)
+        {
+            managed.push((*text).to_string());
+        }
+        let mut insert_at = parent_idx + 1;
+        for child in managed {
+            if item.result.preview_rows.iter().any(|row| row.text == child) {
+                continue;
+            }
+            item.result.preview_rows.insert(
+                insert_at,
+                output::PreviewRowJson {
+                    text: child,
+                    depth: 1,
+                    role: output::PreviewRowRole::Managed,
+                },
+            );
+            insert_at += 1;
+        }
+    }
 }
 
 /// One parsed execution item as the draft table sees it. Anchors only
@@ -4013,6 +4555,7 @@ fn apply_existing_marker_after_gesture(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn plan_capture_item(
     request: &CaptureRequest,
     mut parsed_item: ParsedCaptureItem,
@@ -4034,6 +4577,7 @@ pub(super) fn plan_capture_item(
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
     recorded_past_windows: &[(i64, i64)],
     draft_locally_referenced: bool,
+    defer_pomodoro_link: bool,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Like `%z`, fresh new-task `:` links reuse ordinary task construction.
     // `%f` has no Today link by design, so `@route:id` becomes `@route^id`.
@@ -4145,6 +4689,7 @@ pub(super) fn plan_capture_item(
         task_tag_catalog,
         recorded_past_windows,
         draft_locally_referenced,
+        defer_pomodoro_link,
     )?;
     if let (Some(clock), Some(when)) = (clock, when.as_ref()) {
         super::snooze::add_to_item(
@@ -4562,6 +5107,7 @@ fn plan_existing_sase_block_item(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn plan_capture_item_inner(
     request: &CaptureRequest,
     mut parsed_item: ParsedCaptureItem,
@@ -4583,6 +5129,7 @@ fn plan_capture_item_inner(
     task_tag_catalog: &crate::native::task_tags::TaskTagCatalog,
     recorded_past_windows: &[(i64, i64)],
     draft_locally_referenced: bool,
+    defer_pomodoro_link: bool,
 ) -> Result<PlannedCaptureItem, CaptureError> {
     // Albums never host tasks: an inline `@route` naming an album refuses
     // before the item stages anything, leaving files unchanged. Record,
@@ -6952,7 +7499,7 @@ fn plan_capture_item_inner(
             if let Some(project) = &new_task_project_block {
                 blocked_reasons.extend(project.reasons.iter().cloned());
             }
-            if blocked_reasons.is_empty() {
+            if blocked_reasons.is_empty() && !defer_pomodoro_link {
                 plan_capture_with_pomodoro_link(
                     planner,
                     &request.bob_dir,
@@ -6968,24 +7515,32 @@ fn plan_capture_item_inner(
                     warnings,
                 )?
             } else {
-                let mut promoted = Vec::new();
-                if let Some(project) = new_task_project_block {
-                    // `&` seeds already rose inside
-                    // `plan_new_task_dependencies`; only the project's
-                    // seeds still need promotion.
-                    promoted = promote_consume_plan(
-                        dependency_ctx,
-                        planner,
-                        &request.bob_dir,
-                        project,
-                        &format!("new task ^{block_id}"),
-                    )?;
+                // Forward-blocked `:id` items skip the Task Link in
+                // Pass 1. Empty `blocked_reasons` here means every
+                // blocking edge is still in Pass 2; settlement fills
+                // `link_guard` after those writes. Keep any Pass 1
+                // reasons (schedule, backward deps, project) so a
+                // later empty Depends-On scan cannot drop them.
+                if !blocked_reasons.is_empty() {
+                    let mut promoted = Vec::new();
+                    if let Some(project) = new_task_project_block {
+                        // `&` seeds already rose inside
+                        // `plan_new_task_dependencies`; only the project's
+                        // seeds still need promotion.
+                        promoted = promote_consume_plan(
+                            dependency_ctx,
+                            planner,
+                            &request.bob_dir,
+                            project,
+                            &format!("new task ^{block_id}"),
+                        )?;
+                    }
+                    new_task_link_guard = Some(LinkGuardJson::not_linked(
+                        &blocked_reasons,
+                        promoted,
+                        None,
+                    ));
                 }
-                new_task_link_guard = Some(LinkGuardJson::not_linked(
-                    &blocked_reasons,
-                    promoted,
-                    None,
-                ));
                 plan_capture_to_target(
                     planner,
                     &target,

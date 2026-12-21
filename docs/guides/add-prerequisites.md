@@ -62,7 +62,24 @@ derived. The prerequisite also gets a generated BLOCKS mirror.
 On a Mac, type the same draft in the capture panel, confirm the live
 preview, and submit. The panel hides only after `bob` reports success.
 
-## 3. Choose `&` or `*` by direction
+## 3. Depend on a task in the same capture
+
+`&-` waits on the previous task in this draft. `&^id` waits on the
+draft task that carries that `^id` or `:id`, including one typed later:
+
+```bash
+bob capture --dry-run '@workshop
+- Ship &^impl
+- Implement ^impl'
+```
+
+The committed files match the all-backward explicit locators
+(`*workshop:ship` on Implement). A `:id` line that waits on a later
+draft task stays out of today's Pomodoro and reports `link_guard`; its
+Ready prerequisite rises to Next. Token rules live in
+[Dependencies within one capture](../capture.md#dependencies-within-one-capture).
+
+## 4. Choose `&` or `*` by direction
 
 `&workshop:prep` means the captured task waits on `^prep`.
 `*workshop:sand` means `^sand` waits on the captured task (quote `*` on the
