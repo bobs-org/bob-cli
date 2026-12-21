@@ -25,8 +25,9 @@ use super::{
         AgentVisibility, HostOutcome, SCHEMA_VERSION,
     },
     note::{
-        apply_update, parse_note, AgentNote, ChangeRequest, Evidence,
-        EvidenceInput, RunFacts, UpdateError, UpdateRequest,
+        apply_update, parse_note, relink_evidence, AgentNote, ChangeRequest,
+        Evidence, EvidenceInput, EvidenceLink, RelinkEntry, RunFacts,
+        UpdateError, UpdateRequest,
     },
     store::{
         atomic_write, clock_now, lock_vault, read_note,
@@ -41,6 +42,7 @@ use crate::native::{
 pub(crate) const COMMAND_LIST: &str = "bob agents list";
 pub(crate) const COMMAND_SHOW: &str = "bob agents show";
 pub(crate) const COMMAND_UPDATE: &str = "bob agents update";
+pub(crate) const COMMAND_RELINK: &str = "bob agents relink";
 
 /// The longest `--reason`, in characters.
 pub(crate) const REASON_MAX_CHARS: usize = 60;
@@ -381,6 +383,42 @@ pub(crate) fn update_command() -> ClapCommand {
         )
 }
 
+/// Build the links-only `bob agents relink` command.
+pub(crate) fn relink_command() -> ClapCommand {
+    ClapCommand::new(COMMAND_RELINK)
+        .about("Rewrite only the evidence links in one agent note")
+        .long_about(
+            "Rewrite renderer-owned evidence suffixes without changing the +             note's state, timeline, generation, or evidence count. Each +             entry carries an item index and exact expected inert text; +             stale or out-of-range entries are skipped. A replay is a +             byte-identical no-op. Link URLs follow +             agents.evidence_link_hosts. See docs/agents.md.",
+        )
+        .after_help(format!(
+            "Examples:\n  \
+             bob agents relink -a bob-cli-k3 -L links.json\n  \
+             bob agents relink -a bob-cli-k3 -L - -f json\n\n\
+             Links JSON (-L FILE or - for stdin):\n  \
+             [{{\"index\":0,\"expect\":\"research:202612/report.md\",\"link\":{{\"status\":\"linked\",\"url\":\"https://github.com/...\"}}}}]\n\n\
+             {ENVIRONMENT_HELP}\n\n\
+             Exit codes:\n  \
+             0  rewritten, or already up to date\n  \
+             1  vault I/O failure or lock busy\n  \
+             2  usage or configuration error, or a missing or damaged note\n\n\
+             See docs/agents.md."
+        ))
+        .disable_help_flag(true)
+        .arg(agent_arg())
+        .arg(bob_dir_arg())
+        .arg(format_arg())
+        .arg(help_arg())
+        .arg(
+            Arg::new("links-json")
+                .long("links-json")
+                .short('L')
+                .value_name("FILE|-")
+                .value_parser(OsStringValueParser::new())
+                .required(true)
+                .help("Guarded evidence links JSON from FILE or stdin"),
+        )
+}
+
 /// Run `bob agents list`.
 pub(crate) fn run_list(args: Vec<OsString>) -> i32 {
     match parse(list_command(), COMMAND_LIST, args) {
@@ -401,6 +439,14 @@ pub(crate) fn run_show(args: Vec<OsString>) -> i32 {
 pub(crate) fn run_update(args: Vec<OsString>) -> i32 {
     match parse(update_command(), COMMAND_UPDATE, args) {
         Ok(matches) => execute_update(&matches),
+        Err(code) => code,
+    }
+}
+
+/// Run `bob agents relink`.
+pub(crate) fn run_relink(args: Vec<OsString>) -> i32 {
+    match parse(relink_command(), COMMAND_RELINK, args) {
+        Ok(matches) => execute_relink(&matches),
         Err(code) => code,
     }
 }
@@ -761,8 +807,28 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
     let facts = &note.facts;
     let (items, no_evidence) = match &note.evidence {
         Evidence::Unreported => (Vec::new(), None),
-        Evidence::Items(items) => (items.clone(), None),
+        Evidence::Items(items) => {
+            (items.iter().map(|item| item.text.clone()).collect(), None)
+        }
         Evidence::Waived(reason) => (Vec::new(), Some(reason.clone())),
+    };
+    let evidence_links: Vec<Value> = match &note.evidence {
+        Evidence::Items(items) => items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                item.link.as_ref().map(|link| {
+                    json!({
+                        "index": index,
+                        "status": link.status,
+                        "url": link.url,
+                        "label": link.label,
+                        "project": link.project,
+                    })
+                })
+            })
+            .collect(),
+        Evidence::Unreported | Evidence::Waived(_) => Vec::new(),
     };
     let timeline: Vec<Value> = note
         .timeline
@@ -806,6 +872,7 @@ pub(super) fn note_json(located: &Located, note: &AgentNote) -> Value {
         "gate_id": facts.gate_id,
         "evidence_reported": !matches!(note.evidence, Evidence::Unreported),
         "evidence_items": items,
+        "evidence_links": evidence_links,
         "no_evidence": no_evidence,
         "timeline": timeline,
     })
@@ -887,7 +954,11 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
                 styler.bold(&format!("Evidence ({})", items.len()))
             ));
             for item in items {
-                out.push_str(&format!("  - {item}\n"));
+                let suffix = item
+                    .link
+                    .as_ref()
+                    .map_or_else(String::new, EvidenceLink::suffix);
+                out.push_str(&format!("  - {}{suffix}\n", item.text));
             }
         }
         Evidence::Waived(reason) => {
@@ -923,24 +994,30 @@ fn show_text(located: &Located, note: &AgentNote, styler: &Styler) -> String {
 fn execute_update(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let stem = agent_stem(matches);
-    let request = match update_request(matches) {
-        Ok(request) => request,
+    let vault = match open_vault(matches) {
+        Ok(vault) => vault,
         Err(error) => {
-            return report_error(COMMAND_UPDATE, format, None, &error)
+            return report_error(COMMAND_UPDATE, format, None, &error);
         }
     };
+    let request =
+        match update_request_with_hosts(matches, &vault.evidence_link_hosts) {
+            Ok(request) => request,
+            Err(error) => {
+                return report_error(COMMAND_UPDATE, format, None, &error)
+            }
+        };
     if request.dispatch
         && let Err(error) = require_dispatch_writer()
     {
         return report_error(COMMAND_UPDATE, format, None, &error);
     }
-    let located =
-        match open_vault(matches).and_then(|vault| vault.locate(&stem)) {
-            Ok(located) => located,
-            Err(error) => {
-                return report_error(COMMAND_UPDATE, format, None, &error)
-            }
-        };
+    let located = match vault.locate(&stem) {
+        Ok(located) => located,
+        Err(error) => {
+            return report_error(COMMAND_UPDATE, format, None, &error)
+        }
+    };
     let path = located.relative.clone();
     let _lock = match lock_vault() {
         Ok(lock) => lock,
@@ -990,6 +1067,10 @@ fn execute_update(matches: &ArgMatches) -> i32 {
                 "state_before": outcome.state_before.as_str(),
                 "state": outcome.note.facts.state.as_str(),
                 "events_added": outcome.events_added,
+                "warnings": request
+                    .evidence
+                    .as_ref()
+                    .map_or_else(Vec::new, |evidence| evidence.warnings.clone()),
                 "agent_note": note_json(&located, &outcome.note),
             })
         );
@@ -1017,7 +1098,178 @@ fn execute_update(matches: &ArgMatches) -> i32 {
     0
 }
 
+fn execute_relink(matches: &ArgMatches) -> i32 {
+    let format = output_format(matches);
+    let stem = agent_stem(matches);
+    let vault = match open_vault(matches) {
+        Ok(vault) => vault,
+        Err(error) => {
+            return report_error(COMMAND_RELINK, format, None, &error);
+        }
+    };
+    let source = matches
+        .get_one::<OsString>("links-json")
+        .expect("required links-json");
+    let (entries, warnings) =
+        match read_relink_entries(source, &vault.evidence_link_hosts) {
+            Ok(entries) => entries,
+            Err(error) => {
+                return report_error(COMMAND_RELINK, format, None, &error)
+            }
+        };
+    let located = match vault.locate(&stem) {
+        Ok(located) => located,
+        Err(error) => {
+            return report_error(COMMAND_RELINK, format, None, &error)
+        }
+    };
+    let path = located.relative.clone();
+    let _lock = match lock_vault() {
+        Ok(lock) => lock,
+        Err(error) => {
+            return report_error(COMMAND_RELINK, format, Some(&path), &error);
+        }
+    };
+    let text = match read_note(&located) {
+        Ok(text) => text,
+        Err(error) => {
+            return report_error(COMMAND_RELINK, format, Some(&path), &error);
+        }
+    };
+    let outcome = match relink_evidence(&text, &entries) {
+        Ok(outcome) => outcome,
+        Err(damage) => {
+            return report_error(
+                COMMAND_RELINK,
+                format,
+                Some(&path),
+                &damaged(&located, &damage.reason),
+            );
+        }
+    };
+    if outcome.changed
+        && let Err(error) = atomic_write(&located.absolute, &outcome.text)
+    {
+        return report_error(
+            COMMAND_RELINK,
+            format,
+            Some(&path),
+            &AgentsError::io(
+                "io_error",
+                format!("write {}: {error}", located.absolute.display()),
+            ),
+        );
+    }
+    if format == OutputFormat::Json {
+        println!(
+            "{}",
+            json!({
+                "ok": true,
+                "schema_version": SCHEMA_VERSION,
+                "path": path,
+                "changed": outcome.changed,
+                "skipped": outcome.skipped,
+                "warnings": warnings,
+            })
+        );
+    } else {
+        let styler = Styler::detect();
+        let action = if outcome.changed {
+            "Updated"
+        } else {
+            "Already up to date"
+        };
+        println!(
+            "{} {action} {path} ({} skipped)",
+            styler.success_prefix(false),
+            outcome.skipped.len()
+        );
+    }
+    0
+}
+
+fn read_relink_entries(
+    source: &OsStr,
+    evidence_link_hosts: &[String],
+) -> Result<(Vec<RelinkEntry>, Vec<String>), AgentsError> {
+    let text = if source == OsStr::new("-") {
+        let mut text = String::new();
+        io::stdin().read_to_string(&mut text).map_err(|error| {
+            AgentsError::io("io_error", format!("read stdin: {error}"))
+        })?;
+        text
+    } else {
+        let raw = source.to_string_lossy();
+        let path = raw.strip_prefix('@').unwrap_or(&raw);
+        fs::read_to_string(path).map_err(|error| {
+            AgentsError::refused(
+                "evidence_invalid",
+                format!("could not read links JSON {path}: {error}"),
+            )
+        })?
+    };
+    let invalid = |detail: &str| {
+        AgentsError::refused(
+            "evidence_invalid",
+            format!(
+                "links JSON {detail}; expected [{{\"index\":0,\"expect\":\"text\",\"link\":null}}]"
+            ),
+        )
+    };
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|error| invalid(&format!("does not parse ({error})")))?;
+    let Value::Array(items) = value else {
+        return Err(invalid("must be an array"));
+    };
+    let mut entries = Vec::with_capacity(items.len());
+    let mut warnings = Vec::new();
+    for (position, item) in items.iter().enumerate() {
+        let Value::Object(object) = item else {
+            return Err(invalid("entries must be objects"));
+        };
+        let Some(index) = object.get("index").and_then(Value::as_u64) else {
+            return Err(invalid("each index must be a nonnegative integer"));
+        };
+        let index = usize::try_from(index)
+            .map_err(|_| invalid("index is too large"))?;
+        let Some(Value::String(expect)) = object.get("expect") else {
+            return Err(invalid("each expect must be a string"));
+        };
+        let Some(link_value) = object.get("link") else {
+            return Err(invalid(
+                "each entry must contain link, including null",
+            ));
+        };
+        let link = match link_value {
+            Value::Null => None,
+            value => match validate_evidence_link(value, evidence_link_hosts) {
+                Ok(link) => link,
+                Err(reason) => {
+                    warnings.push(format!(
+                        "entry {position} (item {index}): link omitted ({reason})"
+                    ));
+                    None
+                }
+            },
+        };
+        entries.push(RelinkEntry {
+            index,
+            expect: expect.clone(),
+            link,
+        });
+    }
+    Ok((entries, warnings))
+}
+
+#[cfg(test)]
 fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
+    update_request_with_hosts(matches, &["github.com".to_owned()])
+}
+
+fn update_request_with_hosts(
+    matches: &ArgMatches,
+    evidence_link_hosts: &[String],
+) -> Result<UpdateRequest, AgentsError> {
     let run = matches
         .get_one::<String>("run")
         .expect("required run")
@@ -1036,7 +1288,7 @@ fn update_request(matches: &ArgMatches) -> Result<UpdateRequest, AgentsError> {
         .get_one::<String>("outcome")
         .map(|word| AgentOutcome::parse(word).expect("clap-validated outcome"));
     let evidence = match matches.get_one::<OsString>("evidence-json") {
-        Some(source) => Some(read_evidence(source)?),
+        Some(source) => Some(read_evidence(source, evidence_link_hosts)?),
         None => None,
     };
     let text = |key: &str| matches.get_one::<String>(key).cloned();
@@ -1157,7 +1409,10 @@ fn instant_arg(
     Ok(Some(instant.to_owned()))
 }
 
-fn read_evidence(source: &OsStr) -> Result<EvidenceInput, AgentsError> {
+fn read_evidence(
+    source: &OsStr,
+    evidence_link_hosts: &[String],
+) -> Result<EvidenceInput, AgentsError> {
     let text = if source == OsStr::new("-") {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text).map_err(|error| {
@@ -1174,58 +1429,227 @@ fn read_evidence(source: &OsStr) -> Result<EvidenceInput, AgentsError> {
             )
         })?
     };
-    parse_evidence_json(&text)
+    parse_evidence_json_with_hosts(&text, evidence_link_hosts)
 }
 
 /// Parse `--evidence-json`: an array of strings, or an object with an
 /// `evidence` (or `items`) array and/or a `no_evidence` reason.
+#[cfg(test)]
 pub(crate) fn parse_evidence_json(
     text: &str,
+) -> Result<EvidenceInput, AgentsError> {
+    parse_evidence_json_with_hosts(text, &["github.com".to_owned()])
+}
+
+pub(crate) fn parse_evidence_json_with_hosts(
+    text: &str,
+    evidence_link_hosts: &[String],
 ) -> Result<EvidenceInput, AgentsError> {
     let invalid = |detail: &str| {
         AgentsError::refused(
             "evidence_invalid",
             format!(
                 "evidence JSON {detail}; expected [\"<item>\", …] or \
-                 {{\"evidence\": [...]}} or {{\"no_evidence\": \"<reason>\"}}"
+                 {{\"evidence\": [\"<item>\"|{{\"text\":\"…\",\"link\":{{…}}}}, …]}} \
+                 or {{\"no_evidence\": \"<reason>\"}}"
             ),
         )
     };
     let value: Value = serde_json::from_str(text)
         .map_err(|error| invalid(&format!("does not parse ({error})")))?;
-    let strings = |value: &Value| -> Result<Vec<String>, AgentsError> {
+    let items_from = |value: &Value| -> Result<EvidenceInput, AgentsError> {
         let Value::Array(items) = value else {
             return Err(invalid("items must be an array"));
         };
-        items
-            .iter()
-            .map(|item| {
-                item.as_str()
-                    .map(str::to_owned)
-                    .ok_or_else(|| invalid("items must be strings"))
-            })
-            .collect()
+        let mut parsed = EvidenceInput::default();
+        for (index, item) in items.iter().enumerate() {
+            match item {
+                Value::String(text) => {
+                    parsed.items.push(text.clone());
+                    parsed.links.push(None);
+                }
+                Value::Object(object) => {
+                    let Some(Value::String(text)) = object.get("text") else {
+                        return Err(invalid(
+                            "object items must have string text",
+                        ));
+                    };
+                    let link = match object.get("link") {
+                        None | Some(Value::Null) => None,
+                        Some(value) => match validate_evidence_link(
+                            value,
+                            evidence_link_hosts,
+                        ) {
+                            Ok(link) => link,
+                            Err(reason) => {
+                                parsed.warnings.push(format!(
+                                    "evidence item {index}: link omitted ({reason})"
+                                ));
+                                None
+                            }
+                        },
+                    };
+                    parsed.items.push(text.clone());
+                    parsed.links.push(link);
+                }
+                _ => {
+                    return Err(invalid(
+                        "items must be strings or objects with string text",
+                    ))
+                }
+            }
+        }
+        Ok(parsed)
     };
     match &value {
-        Value::Array(_) => Ok(EvidenceInput {
-            items: strings(&value)?,
-            no_evidence: None,
-        }),
+        Value::Array(_) => items_from(&value),
         Value::Object(object) => {
-            let items =
+            let mut parsed =
                 match object.get("evidence").or_else(|| object.get("items")) {
-                    None | Some(Value::Null) => Vec::new(),
-                    Some(list) => strings(list)?,
+                    None | Some(Value::Null) => EvidenceInput::default(),
+                    Some(list) => items_from(list)?,
                 };
             let no_evidence = match object.get("no_evidence") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(reason)) => Some(reason.clone()),
                 Some(_) => return Err(invalid("no_evidence must be a string")),
             };
-            Ok(EvidenceInput { items, no_evidence })
+            parsed.no_evidence = no_evidence;
+            Ok(parsed)
         }
         _ => Err(invalid("must be an array or an object")),
     }
+}
+
+fn validate_evidence_link(
+    value: &Value,
+    allowed_hosts: &[String],
+) -> Result<Option<EvidenceLink>, &'static str> {
+    let Value::Object(object) = value else {
+        return Err("link must be an object");
+    };
+    let status = object
+        .get("status")
+        .and_then(Value::as_str)
+        .ok_or("status must be a string")?;
+    let project = match object.get("project") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(project)) if valid_project_label(project) => {
+            Some(project.clone())
+        }
+        Some(_) => return Err("project must be a safe project label"),
+    };
+    let target = object.get("target").and_then(Value::as_str);
+    let raw_url = match object.get("url") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(url)) => Some(url.as_str()),
+        Some(_) => return Err("url must be a string or null"),
+    };
+    let (label, url) =
+        match status {
+            "linked" => (
+                "open ↗".to_owned(),
+                Some(validate_evidence_url(
+                    raw_url.ok_or("linked status needs a url")?,
+                    allowed_hosts,
+                )?),
+            ),
+            "linked_other" => {
+                let project = project
+                    .as_ref()
+                    .ok_or("linked_other needs a project label")?;
+                (
+                    format!("open in {project} ↗"),
+                    Some(validate_evidence_url(
+                        raw_url.ok_or("linked_other status needs a url")?,
+                        allowed_hosts,
+                    )?),
+                )
+            }
+            "unverified" => {
+                let label =
+                    match target {
+                        Some("document") => "current ↗",
+                        Some("commit") => "unverified ↗",
+                        _ => return Err(
+                            "unverified status needs document or commit target",
+                        ),
+                    };
+                (
+                    label.to_owned(),
+                    Some(validate_evidence_url(
+                        raw_url.ok_or("unverified status needs a url")?,
+                        allowed_hosts,
+                    )?),
+                )
+            }
+            "missing" if raw_url.is_none() => ("not found".to_owned(), None),
+            "missing" => return Err("missing status must not have a url"),
+            _ => return Err(
+                "status must be linked, linked_other, unverified, or missing",
+            ),
+        };
+    let project = if status == "linked_other" {
+        project
+    } else {
+        None
+    };
+    Ok(Some(EvidenceLink {
+        status: status.to_owned(),
+        url,
+        label,
+        project,
+    }))
+}
+
+fn validate_evidence_url(
+    raw: &str,
+    allowed_hosts: &[String],
+) -> Result<String, &'static str> {
+    if raw.len() > 2048
+        || raw.chars().any(|character| {
+            character.is_whitespace()
+                || character.is_control()
+                || matches!(
+                    character,
+                    '\u{061c}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{202a}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+    {
+        return Err("url has unsafe characters or exceeds 2048 bytes");
+    }
+    crate::native::agent_producer::validate_url(raw)
+        .map_err(|_| "url is invalid")?;
+    let parsed = url::Url::parse(raw).map_err(|_| "url is invalid")?;
+    if parsed.scheme() != "https" {
+        return Err("url must use https");
+    }
+    let authority = raw
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .ok_or("url is invalid")?;
+    if authority.contains(':') || parsed.port().is_some() {
+        return Err("url must not specify a port");
+    }
+    let host = parsed.host_str().ok_or("url must have a host")?;
+    if !allowed_hosts
+        .iter()
+        .any(|allowed| allowed.eq_ignore_ascii_case(host))
+    {
+        return Err("url host is not allowed");
+    }
+    Ok(raw.replace('(', "%28").replace(')', "%29"))
+}
+
+fn valid_project_label(project: &str) -> bool {
+    (1..=64).contains(&project.len())
+        && project.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+        })
 }
 
 fn update_error(located: &Located, error: UpdateError) -> AgentsError {

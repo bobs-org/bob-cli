@@ -52,7 +52,7 @@ fn validate_name(raw: &str) -> Result<String, &'static str> {
     Ok(name.to_string())
 }
 
-fn validate_url(raw: &str) -> Result<String, &'static str> {
+pub(crate) fn validate_url(raw: &str) -> Result<String, &'static str> {
     let value = raw.trim_matches(' ');
     if value.is_empty()
         || value.contains('\\')

@@ -11,7 +11,7 @@ Bind agents; list requests; list, show, and update agent notes
 ```text title="bob agents --help"
 Bind agents; list requests; list, show, and update agent notes
 
-Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
+Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.
 
 Usage: bob agents [COMMAND]
 
@@ -23,6 +23,7 @@ Commands:
   list      List agent notes with state, task, project, and run (default)
   redo      Request changes on a returned agent run
   refuse    Show or clear why dispatch refused a requested task
+  relink    Rewrite only the evidence links in one agent note
   requests  List live agent requests or read one task attachment
   show      Show one agent note's facts, evidence, and timeline
   update    Record an agent run's state, return, and events
@@ -41,6 +42,7 @@ Examples:
   bob agents list -f json        Print the agent-note list as JSON
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
+  bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
@@ -451,6 +453,54 @@ Exit codes:
   0  the row was written, cleared, or already right
   1  vault I/O failure, lock busy, or the note changed mid-write
   2  usage or configuration error, not the agents.writer host, bad locator, empty text, or a missing or closed task
+
+See docs/agents.md.
+```
+
+## bob agents relink
+
+Rewrite only the evidence links in one agent note
+
+```text title="bob agents relink --help"
+Rewrite renderer-owned evidence suffixes without changing the +             note's state, timeline, generation, or evidence count. Each +             entry carries an item index and exact expected inert text; +             stale or out-of-range entries are skipped. A replay is a +             byte-identical no-op. Link URLs follow +             agents.evidence_link_hosts. See docs/agents.md.
+
+Usage: bob agents relink [OPTIONS] --agent <STEM> --links-json <FILE|->
+
+Options:
+  -a, --agent <STEM>
+          Agent note stem (the agent name)
+
+  -b, --bob-dir <DIR>
+          Bob vault root; defaults to BOB_DIR or ~/bob
+
+  -f, --format <FORMAT>
+          Output format: text or json
+
+          [default: text]
+          [possible values: text, json]
+
+  -h, --help
+          Show help
+
+  -L, --links-json <FILE|->
+          Guarded evidence links JSON from FILE or stdin
+
+Examples:
+  bob agents relink -a bob-cli-k3 -L links.json
+  bob agents relink -a bob-cli-k3 -L - -f json
+
+Links JSON (-L FILE or - for stdin):
+  [{"index":0,"expect":"research:202612/report.md","link":{"status":"linked","url":"https://github.com/..."}}]
+
+Environment:
+  BOB_DIR          Bob vault root when --bob-dir is omitted
+  BOB_CONFIG_FILE  Config file; agents.folder moves the notes (default agents)
+  NO_COLOR         Disable colored output
+
+Exit codes:
+  0  rewritten, or already up to date
+  1  vault I/O failure or lock busy
+  2  usage or configuration error, or a missing or damaged note
 
 See docs/agents.md.
 ```

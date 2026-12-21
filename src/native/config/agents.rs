@@ -18,12 +18,15 @@ use super::ConfigError;
 
 /// Vault folder for agent notes when `agents.folder` is unset.
 pub(crate) const DEFAULT_AGENTS_FOLDER: &str = "agents";
+pub(crate) const DEFAULT_EVIDENCE_LINK_HOSTS: &[&str] = &["github.com"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AgentsConfig {
     /// Vault-relative folder, validated: nonempty, relative, and made only
     /// of ordinary path segments.
     pub(crate) folder: String,
+    /// Exact HTTPS hosts accepted for renderer-owned evidence links.
+    pub(crate) evidence_link_hosts: Vec<String>,
     /// `agents.writer`: the host allowed to make dispatch-origin writes.
     pub(crate) writer: WriterPin,
 }
@@ -56,6 +59,10 @@ impl Default for AgentsConfig {
     fn default() -> Self {
         Self {
             folder: DEFAULT_AGENTS_FOLDER.to_owned(),
+            evidence_link_hosts: DEFAULT_EVIDENCE_LINK_HOSTS
+                .iter()
+                .map(|host| (*host).to_owned())
+                .collect(),
             writer: WriterPin::Unset,
         }
     }
@@ -109,11 +116,13 @@ pub(crate) fn parse_agents_config(
         )));
     };
     let writer = parse_writer(&mapping, path);
+    let evidence_link_hosts = parse_evidence_link_hosts(&mapping, path)?;
     let key = serde_yaml::Value::String("folder".to_owned());
     let folder = match mapping.get(&key) {
         None | Some(serde_yaml::Value::Null) => {
             return Ok(AgentsConfig {
                 writer,
+                evidence_link_hosts,
                 ..AgentsConfig::default()
             });
         }
@@ -140,8 +149,69 @@ pub(crate) fn parse_agents_config(
     }
     Ok(AgentsConfig {
         folder: folder.trim_end_matches('/').to_owned(),
+        evidence_link_hosts,
         writer,
     })
+}
+
+/// `agents.evidence_link_hosts`: exact host names, defaulting to GitHub.
+fn parse_evidence_link_hosts(
+    mapping: &serde_yaml::Mapping,
+    path: &Path,
+) -> Result<Vec<String>, ConfigError> {
+    let key = serde_yaml::Value::String("evidence_link_hosts".to_owned());
+    let Some(value) = mapping.get(&key) else {
+        return Ok(DEFAULT_EVIDENCE_LINK_HOSTS
+            .iter()
+            .map(|host| (*host).to_owned())
+            .collect());
+    };
+    if value.is_null() {
+        return Ok(DEFAULT_EVIDENCE_LINK_HOSTS
+            .iter()
+            .map(|host| (*host).to_owned())
+            .collect());
+    }
+    let serde_yaml::Value::Sequence(hosts) = value else {
+        return Err(ConfigError::Invalid(format!(
+            "agents.evidence_link_hosts in {} must be a sequence of host names",
+            path.display()
+        )));
+    };
+    let mut normalized = Vec::with_capacity(hosts.len());
+    for host in hosts {
+        let serde_yaml::Value::String(host) = host else {
+            return Err(ConfigError::Invalid(format!(
+                "agents.evidence_link_hosts in {} must contain only host names",
+                path.display()
+            )));
+        };
+        let host = host.trim().to_ascii_lowercase();
+        let valid = !host.is_empty()
+            && host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && label.as_bytes()[0].is_ascii_alphanumeric()
+                    && label
+                        .as_bytes()
+                        .last()
+                        .is_some_and(u8::is_ascii_alphanumeric)
+                    && label.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || byte == b'-'
+                    })
+            });
+        if !valid {
+            return Err(ConfigError::Invalid(format!(
+                "agents.evidence_link_hosts in {} contains invalid host {host:?}",
+                path.display()
+            )));
+        }
+        if !normalized.contains(&host) {
+            normalized.push(host);
+        }
+    }
+    Ok(normalized)
 }
 
 /// `agents.writer`: a nonempty host label, or unset (null or absent).
@@ -205,6 +275,40 @@ mod tests {
         let config = parse("agents:\n  folder: ' runs/agents/ '\n")
             .expect("valid folder");
         assert_eq!(config.folder, "runs/agents");
+    }
+
+    #[test]
+    fn evidence_link_hosts_default_to_github_and_accept_exact_hosts() {
+        let defaults = parse("agents: {}\n").expect("defaults");
+        assert_eq!(defaults.evidence_link_hosts, vec!["github.com"]);
+        let configured = parse(
+            "agents:\n  evidence_link_hosts: [GitHub.com, docs.example.test]\n",
+        )
+        .expect("configured hosts");
+        assert_eq!(
+            configured.evidence_link_hosts,
+            vec!["github.com", "docs.example.test"]
+        );
+        assert!(parse("agents:\n  evidence_link_hosts: []\n")
+            .expect("empty allowlist")
+            .evidence_link_hosts
+            .is_empty());
+    }
+
+    #[test]
+    fn evidence_link_hosts_reject_urls_and_malformed_values() {
+        for text in [
+            "agents:\n  evidence_link_hosts: https://github.com\n",
+            "agents:\n  evidence_link_hosts: [github.com:443]\n",
+            "agents:\n  evidence_link_hosts: [bad host]\n",
+            "agents:\n  evidence_link_hosts: [github.com, 3]\n",
+        ] {
+            let error = parse(text).expect_err(text);
+            assert!(
+                error.to_string().contains("evidence_link_hosts"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

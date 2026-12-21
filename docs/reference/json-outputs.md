@@ -183,13 +183,18 @@ accept `-f json` and return `ok`; all use `schema_version: 1` except
 | `bob agents requests -t LOCATOR` or `bob agents requests -n PATH -l N` | Schema 2: one `request` and `warnings[]`. [Targeted lookups](../agents.md#requests) also accept untagged or closed tasks. `PATH` is vault-relative and lines start at 1. |
 | `bob agents requests -t LOCATOR -f json -a N -e DIGEST` | Schema 2 with one `request`, one bounded `attachment`, and `warnings[]`. Errors also use schema 2. |
 | `bob agents requests -t LOCATOR -f json -i N -e DIGEST` | Schema 2: one `request`, one bounded `image`, and `warnings[]`; errors also use schema 2. |
+| `bob agents relink` | `changed`, `path`, `skipped[]`, and `warnings[]`; rewrites evidence suffixes only. |
 | `bob agents list`, `show` | `agents[]` summaries or one `agent_note` with evidence and timeline. Dispatch fields include `progress`, `report_artifact`, and `gate_id`. |
 | `bob agents anchor`, `refuse` | `changed`, locator, path, line, digests, and note revision. `refuse` adds the warning action and row. |
-| `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, and `events_added`. |
+| `bob agents bind`, `update` | `changed` and `agent_note`. Binding reports the task link and lane. Updates report state, `stale_run`, `events_added`, and link-policy `warnings[]`. |
 | `bob agents accept`, `drop`, `redo` | Human-only actions return `changed`, `state`, and `agent_note`. `accept` adds `task_changed`, `redo` adds `change_request`. |
 
 In either form of `requests`, each task has an `eligible` boolean.
 `snapshot.reqs[].created_at` appears only for a valid requirement birth minute.
+
+For `bob agents show` and `agent_note` objects, `evidence_items[]` remains the
+stored inert text. `evidence_links[]` adds `{index, status, url, label,
+project}` entries for items with a Bob-rendered suffix.
 
 ### Agent request snapshots
 

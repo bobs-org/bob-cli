@@ -68,10 +68,38 @@ pub(crate) enum Evidence {
     Unreported,
     /// Inert evidence items: commit SHAs, PR or stitch URLs, artifact refs,
     /// or file paths. Never empty.
-    Items(Vec<String>),
+    Items(Vec<EvidenceItem>),
     /// An explicit `no_evidence` return, with its inert reason (possibly
     /// empty).
     Waived(String),
+}
+
+/// One inert evidence string and its optional Bob-owned renderer suffix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EvidenceItem {
+    pub(crate) text: String,
+    pub(crate) link: Option<EvidenceLink>,
+}
+
+/// Link information recovered from, or rendered into, one evidence suffix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct EvidenceLink {
+    pub(crate) status: String,
+    pub(crate) url: Option<String>,
+    pub(crate) label: String,
+    pub(crate) project: Option<String>,
+}
+
+impl EvidenceLink {
+    pub(crate) fn suffix(&self) -> String {
+        if self.status == "missing" {
+            return format!("{ENTRY_SEPARATOR}`not found`");
+        }
+        let Some(url) = &self.url else {
+            return String::new();
+        };
+        format!("{ENTRY_SEPARATOR}[{}]({url})", self.label)
+    }
 }
 
 impl Evidence {
@@ -498,7 +526,7 @@ fn parse_region(
                 Section::Callout => {}
                 Section::Evidence => {
                     if matches!(evidence, Evidence::Items(_)) {
-                        items.push(body.to_owned());
+                        items.push(parse_evidence_item(body));
                     }
                 }
                 Section::Changes => {
@@ -540,6 +568,86 @@ fn parse_region(
         _ => None,
     };
     (evidence, change_request, timeline)
+}
+
+/// Strip one exact Bob-owned suffix. Agent text has already escaped its own
+/// `[` and backticks, so only this unescaped shared grammar is recognized.
+fn parse_evidence_item(body: &str) -> EvidenceItem {
+    let missing_suffix = format!("{ENTRY_SEPARATOR}`not found`");
+    if let Some(text) = body.strip_suffix(&missing_suffix) {
+        return EvidenceItem {
+            text: text.to_owned(),
+            link: Some(EvidenceLink {
+                status: "missing".to_owned(),
+                url: None,
+                label: "not found".to_owned(),
+                project: None,
+            }),
+        };
+    }
+    let Some((text, suffix)) = body.rsplit_once(&format!("{ENTRY_SEPARATOR}["))
+    else {
+        return EvidenceItem {
+            text: body.to_owned(),
+            link: None,
+        };
+    };
+    let Some(suffix) = suffix.strip_suffix(')') else {
+        return EvidenceItem {
+            text: body.to_owned(),
+            link: None,
+        };
+    };
+    let Some((label, url)) = suffix.split_once("](") else {
+        return EvidenceItem {
+            text: body.to_owned(),
+            link: None,
+        };
+    };
+    if url.is_empty()
+        || url.contains('(')
+        || url.contains(')')
+        || !url.starts_with("https://")
+    {
+        return EvidenceItem {
+            text: body.to_owned(),
+            link: None,
+        };
+    }
+    let (status, project) = match label {
+        "open ↗" => ("linked", None),
+        "current ↗" | "unverified ↗" => ("unverified", None),
+        other => match other
+            .strip_prefix("open in ")
+            .and_then(|project| project.strip_suffix(" ↗"))
+        {
+            Some(project) if valid_project_label(project) => {
+                ("linked_other", Some(project.to_owned()))
+            }
+            _ => {
+                return EvidenceItem {
+                    text: body.to_owned(),
+                    link: None,
+                }
+            }
+        },
+    };
+    EvidenceItem {
+        text: text.to_owned(),
+        link: Some(EvidenceLink {
+            status: status.to_owned(),
+            url: Some(url.to_owned()),
+            label: label.to_owned(),
+            project,
+        }),
+    }
+}
+
+fn valid_project_label(project: &str) -> bool {
+    (1..=64).contains(&project.len())
+        && project.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
+        })
 }
 
 /// Raw `bob agents update` input. Strings are agent-authored and raw;
@@ -596,7 +704,25 @@ pub(crate) struct RunFacts {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct EvidenceInput {
     pub(crate) items: Vec<String>,
+    pub(crate) links: Vec<Option<EvidenceLink>>,
     pub(crate) no_evidence: Option<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// One guarded suffix rewrite requested by `bob agents relink`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RelinkEntry {
+    pub(crate) index: usize,
+    pub(crate) expect: String,
+    pub(crate) link: Option<EvidenceLink>,
+}
+
+/// The result of a links-only rewrite.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RelinkOutcome {
+    pub(crate) text: String,
+    pub(crate) changed: bool,
+    pub(crate) skipped: Vec<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -884,11 +1010,17 @@ pub(crate) fn retarget(
 }
 
 fn evidence_from(input: &EvidenceInput) -> Evidence {
-    let items: Vec<String> = input
+    let items: Vec<EvidenceItem> = input
         .items
         .iter()
-        .map(|item| inert_line_body(item))
-        .filter(|item| !item.is_empty())
+        .enumerate()
+        .filter_map(|(index, item)| {
+            let text = inert_line_body(item);
+            (!text.is_empty()).then(|| EvidenceItem {
+                text,
+                link: input.links.get(index).cloned().flatten(),
+            })
+        })
         .collect();
     if !items.is_empty() {
         return Evidence::Items(items);
@@ -900,6 +1032,42 @@ fn evidence_from(input: &EvidenceInput) -> Evidence {
             .map(inert_single_line)
             .unwrap_or_default(),
     )
+}
+
+/// Rewrite only evidence suffixes whose inert text still matches `expect`.
+pub(crate) fn relink_evidence(
+    text: &str,
+    entries: &[RelinkEntry],
+) -> Result<RelinkOutcome, NoteDamage> {
+    let parsed = parse_note(text)?;
+    let mut note = parsed.note.clone();
+    let Evidence::Items(items) = &mut note.evidence else {
+        return Ok(RelinkOutcome {
+            text: text.to_owned(),
+            changed: false,
+            skipped: entries.iter().map(|entry| entry.index).collect(),
+        });
+    };
+    let mut skipped = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for entry in entries {
+        if !seen.insert(entry.index)
+            || items
+                .get(entry.index)
+                .is_none_or(|item| item.text != entry.expect)
+        {
+            skipped.push(entry.index);
+            continue;
+        }
+        items[entry.index].link.clone_from(&entry.link);
+    }
+    let rendered = splice(&parsed, &note)?;
+    let changed = rendered != text;
+    Ok(RelinkOutcome {
+        text: if changed { rendered } else { text.to_owned() },
+        changed,
+        skipped,
+    })
 }
 
 /// Splice the new facts and region into the parsed source.
@@ -1028,7 +1196,13 @@ fn region_lines(note: &AgentNote) -> Vec<String> {
             lines.push(String::new());
             lines.push(format!("{EVIDENCE_HEADER} ({})**", items.len()));
             lines.push(String::new());
-            lines.extend(items.iter().map(|item| format!("- {item}")));
+            lines.extend(items.iter().map(|item| {
+                let suffix = item
+                    .link
+                    .as_ref()
+                    .map_or_else(String::new, EvidenceLink::suffix);
+                format!("- {}{suffix}", item.text)
+            }));
         }
         Evidence::Waived(reason) => {
             lines.push(String::new());

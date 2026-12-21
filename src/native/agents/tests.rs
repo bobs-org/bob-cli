@@ -3,12 +3,13 @@
 //! markers, and inert rendering of agent-authored text.
 
 use super::{
-    cli::parse_evidence_json,
+    cli::{parse_evidence_json, parse_evidence_json_with_hosts},
     model::{AgentMode, AgentOrigin, AgentOutcome, AgentState},
     note::{
-        apply_update, new_note, parse_note, render_note, Clock, Evidence,
-        EvidenceInput, NewAgentNote, UpdateError, UpdateRequest, REGION_BEGIN,
-        REGION_END,
+        apply_accept, apply_drop, apply_redo, apply_update, new_note,
+        parse_note, relink_evidence, render_note, retarget, set_next, Clock,
+        Evidence, EvidenceInput, EvidenceItem, EvidenceLink, NewAgentNote,
+        RelinkEntry, UpdateError, UpdateRequest, REGION_BEGIN, REGION_END,
     },
     store::{validate_stem, AgentsVault},
 };
@@ -64,7 +65,9 @@ fn review_request() -> UpdateRequest {
                 "abc1234".to_owned(),
                 "https://github.com/bobs-org/bob-cli/pull/7".to_owned(),
             ],
+            links: Vec::new(),
             no_evidence: None,
+            warnings: Vec::new(),
         }),
         ..request()
     }
@@ -186,10 +189,274 @@ fn update_round_trip_writes_the_return_and_replay_is_a_no_op() {
     assert_eq!(
         parsed.note.evidence,
         Evidence::Items(vec![
-            "abc1234".to_owned(),
-            "https://github.com/bobs-org/bob-cli/pull/7".to_owned(),
+            EvidenceItem {
+                text: "abc1234".to_owned(),
+                link: None
+            },
+            EvidenceItem {
+                text: "https://github.com/bobs-org/bob-cli/pull/7".to_owned(),
+                link: None,
+            },
         ])
     );
+}
+
+#[test]
+fn evidence_suffixes_round_trip_all_shared_statuses_and_keep_text_inert() {
+    let input = parse_evidence_json(
+        r#"[
+          {"text":"research:202612/report.md","link":{"status":"linked","url":"https://github.com/org/repo/blob/abc/report.md"}},
+          {"text":"plan:202612/other.md","link":{"status":"linked_other","project":"demo","url":"https://github.com/org/plans/blob/def/other.md"}},
+          {"text":"doc","link":{"status":"unverified","target":"document","url":"https://github.com/org/repo/blob/main/doc.md"}},
+          {"text":"commit","link":{"status":"unverified","target":"commit","url":"https://github.com/org/repo/commit/abc"}},
+          {"text":"missing","link":{"status":"missing"}},
+          {"text":"parentheses","link":{"status":"linked","url":"https://github.com/org/repo/blob/abc/a(b).md"}}
+        ]"#,
+    )
+    .expect("mixed evidence items");
+    let updated = apply_update(
+        CREATED,
+        &UpdateRequest {
+            evidence: Some(input),
+            ..request()
+        },
+        &clock("2026-12-14 19:05"),
+    )
+    .expect("update");
+    assert!(updated.text.contains(
+        "- research:202612/report.md · [open ↗](https://github.com/org/repo/blob/abc/report.md)"
+    ));
+    assert!(updated.text.contains(
+        "- plan:202612/other.md · [open in demo ↗](https://github.com/org/plans/blob/def/other.md)"
+    ));
+    assert!(updated.text.contains(
+        "- doc · [current ↗](https://github.com/org/repo/blob/main/doc.md)"
+    ));
+    assert!(updated.text.contains(
+        "- commit · [unverified ↗](https://github.com/org/repo/commit/abc)"
+    ));
+    assert!(updated.text.contains("- missing · `not found`"));
+    assert!(updated.text.contains(
+        "- parentheses · [open ↗](https://github.com/org/repo/blob/abc/a%28b%29.md)"
+    ));
+
+    let parsed = parse_note(&updated.text).expect("parse linked note");
+    assert_eq!(parsed.note.facts.evidence, 6);
+    let Evidence::Items(items) = parsed.note.evidence else {
+        panic!("evidence items");
+    };
+    assert_eq!(items[0].text, "research:202612/report.md");
+    assert_eq!(items[0].link.as_ref().unwrap().status, "linked");
+    assert_eq!(
+        items[1].link.as_ref().unwrap().project.as_deref(),
+        Some("demo")
+    );
+    assert_eq!(items[2].link.as_ref().unwrap().label, "current ↗");
+    assert_eq!(items[3].link.as_ref().unwrap().label, "unverified ↗");
+    assert_eq!(items[4].link.as_ref().unwrap().url, None);
+    assert_eq!(
+        items[5].link.as_ref().unwrap().url.as_deref(),
+        Some("https://github.com/org/repo/blob/abc/a%28b%29.md")
+    );
+}
+
+#[test]
+fn link_policy_drops_bad_links_without_rejecting_the_evidence_item() {
+    let too_long = format!("https://github.com/{}", "a".repeat(2048));
+    let json = serde_json::json!([
+        {"text":"http", "link":{"status":"linked", "url":"http://github.com/a"}},
+        {"text":"foreign", "link":{"status":"linked", "url":"https://evil.example/a"}},
+        {"text":"userinfo", "link":{"status":"linked", "url":"https://user@github.com/a"}},
+        {"text":"port", "link":{"status":"linked", "url":"https://github.com:443/a"}},
+        {"text":"long", "link":{"status":"linked", "url":too_long}},
+        {"text":"parentheses", "link":{"status":"linked", "url":"https://github.com/a(b)"}}
+    ]);
+    let input = parse_evidence_json(&json.to_string()).expect("items remain");
+    assert_eq!(input.items.len(), 6);
+    assert_eq!(input.warnings.len(), 5);
+    assert!(input.links[..5].iter().all(Option::is_none));
+    assert_eq!(
+        input.links[5].as_ref().unwrap().url.as_deref(),
+        Some("https://github.com/a%28b%29")
+    );
+
+    let custom = parse_evidence_json_with_hosts(
+        r#"[{"text":"custom","link":{"status":"linked","url":"https://docs.example.test/a"}}]"#,
+        &["github.com".to_owned(), "docs.example.test".to_owned()],
+    )
+    .expect("configured host");
+    assert!(custom.links[0].is_some());
+}
+
+#[test]
+fn inert_text_that_looks_like_a_suffix_is_never_parsed_as_a_link() {
+    let items = serde_json::json!([
+        "foo · [open ↗](https://evil.example)",
+        "foo · `not found`",
+        "trailing \\",
+    ]);
+    let input = parse_evidence_json(&items.to_string()).expect("plain items");
+    let updated = apply_update(
+        CREATED,
+        &UpdateRequest {
+            evidence: Some(input),
+            ..request()
+        },
+        &clock("2026-12-14 19:05"),
+    )
+    .expect("update");
+    let parsed = parse_note(&updated.text).expect("parse");
+    let Evidence::Items(items) = parsed.note.evidence else {
+        panic!("evidence items");
+    };
+    assert_eq!(items.len(), 3);
+    assert!(items.iter().all(|item| item.link.is_none()));
+    assert!(items[0].text.contains("\\[open"), "{}", items[0].text);
+}
+
+#[test]
+fn every_shared_region_writer_preserves_evidence_links() {
+    let link = EvidenceLink {
+        status: "linked".to_owned(),
+        url: Some("https://github.com/org/repo/commit/abc".to_owned()),
+        label: "open ↗".to_owned(),
+        project: None,
+    };
+    let with_link = apply_update(
+        CREATED,
+        &UpdateRequest {
+            state: Some(AgentState::Review),
+            evidence: Some(EvidenceInput {
+                items: vec!["abc".to_owned()],
+                links: vec![Some(link)],
+                no_evidence: None,
+                warnings: Vec::new(),
+            }),
+            ..request()
+        },
+        &clock("2026-12-14 19:05"),
+    )
+    .expect("create linked review note")
+    .text;
+    let expected = parse_note(&with_link).expect("parse").note.evidence;
+
+    let mut outputs = vec![
+        apply_update(
+            &with_link,
+            &UpdateRequest {
+                event: Some("follow-up".to_owned()),
+                ..request()
+            },
+            &clock("2026-12-14 19:06"),
+        )
+        .expect("update")
+        .text,
+        retarget(&with_link, "[[new-parent]]", "[[new-task#^id]]")
+            .expect("retarget")
+            .expect("changed"),
+        set_next(&with_link, "next-run")
+            .expect("set next")
+            .expect("changed"),
+        apply_drop(&with_link, &clock("2026-12-14 19:06"))
+            .expect("drop")
+            .text,
+        apply_redo(
+            &with_link,
+            "bob-cli-k3",
+            "Please revise",
+            false,
+            &clock("2026-12-14 19:06"),
+        )
+        .expect("redo")
+        .text,
+        apply_accept(&with_link, &clock("2026-12-14 19:06"))
+            .expect("accept")
+            .text,
+    ];
+    for output in outputs.drain(..) {
+        assert_eq!(
+            parse_note(&output).expect("writer output").note.evidence,
+            expected
+        );
+    }
+}
+
+#[test]
+fn relink_is_guarded_reports_skips_and_is_idempotent() {
+    let note = apply_update(
+        CREATED,
+        &UpdateRequest {
+            evidence: Some(EvidenceInput {
+                items: vec!["first".to_owned(), "second".to_owned()],
+                links: vec![None, None],
+                no_evidence: None,
+                warnings: Vec::new(),
+            }),
+            ..request()
+        },
+        &clock("2026-12-14 19:05"),
+    )
+    .expect("evidence")
+    .text;
+    let link = EvidenceLink {
+        status: "linked_other".to_owned(),
+        url: Some("https://github.com/org/repo/blob/abc/a.md".to_owned()),
+        label: "open in demo ↗".to_owned(),
+        project: Some("demo".to_owned()),
+    };
+    let first = relink_evidence(
+        &note,
+        &[
+            RelinkEntry {
+                index: 0,
+                expect: "first".to_owned(),
+                link: Some(link.clone()),
+            },
+            RelinkEntry {
+                index: 1,
+                expect: "stale".to_owned(),
+                link: None,
+            },
+            RelinkEntry {
+                index: 4,
+                expect: "missing".to_owned(),
+                link: None,
+            },
+        ],
+    )
+    .expect("relink");
+    assert!(first.changed);
+    assert_eq!(first.skipped, vec![1, 4]);
+    assert!(first.text.contains(
+        "first · [open in demo ↗](https://github.com/org/repo/blob/abc/a.md)"
+    ));
+    assert_eq!(
+        parse_note(&first.text).expect("parse").note.facts.evidence,
+        2
+    );
+
+    let replay = relink_evidence(
+        &first.text,
+        &[RelinkEntry {
+            index: 0,
+            expect: "first".to_owned(),
+            link: Some(link),
+        }],
+    )
+    .expect("replay");
+    assert!(!replay.changed);
+    assert_eq!(replay.text, first.text);
+    let clear = relink_evidence(
+        &first.text,
+        &[RelinkEntry {
+            index: 0,
+            expect: "first".to_owned(),
+            link: None,
+        }],
+    )
+    .expect("clear");
+    assert!(clear.changed);
+    assert!(!clear.text.contains("open in demo"));
 }
 
 #[test]
@@ -377,7 +644,9 @@ fn explicit_no_evidence_renders_its_reason_and_reads_back() {
         state: Some(AgentState::ReviewThin),
         evidence: Some(EvidenceInput {
             items: Vec::new(),
+            links: Vec::new(),
             no_evidence: Some("research only".to_owned()),
+            warnings: Vec::new(),
         }),
         ..request()
     };
@@ -412,7 +681,9 @@ fn agent_authored_text_is_inert() {
                 "`code` key:: value".to_owned(),
                 "1. ordered".to_owned(),
             ],
+            links: Vec::new(),
             no_evidence: None,
+            warnings: Vec::new(),
         }),
         event: Some("[[evil]] #task %%hidden%% ^tail".to_owned()),
         ..request()

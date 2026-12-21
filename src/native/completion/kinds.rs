@@ -950,6 +950,17 @@ const TABLE: &[Entry] = &[
         arg: "evidence-json",
         kind: Kind::Files(None),
     },
+    // A renderer-owned link rewrite JSON file, or `-` for stdin.
+    Entry {
+        path: &["agents", "relink"],
+        arg: "agent",
+        kind: Kind::FreeText,
+    },
+    Entry {
+        path: &["agents", "relink"],
+        arg: "links-json",
+        kind: Kind::Files(None),
+    },
     Entry {
         path: &["props", "show"],
         arg: "note",

@@ -19,6 +19,7 @@ year and the stem is the agent's name. `agents.folder` moves the folder:
 | Key | Type and rules | Default |
 | --- | --- | --- |
 | `agents.folder` | Nonempty relative path without parent (`..`) or hidden (`.name`) segments; a trailing `/` is dropped | `agents` |
+| `agents.evidence_link_hosts` | Exact HTTPS host allowlist for evidence links; host names only, without scheme or port | `[github.com]` |
 
 A missing `agents:` block uses the default and unknown keys are ignored. A
 wrong-typed or unsafe value makes every `bob agents` command exit 2 with
@@ -166,6 +167,11 @@ Bob owns exactly the region between `<!-- bob:agent:begin v1 -->` and
    `> **Summary:**`, and `> **Verify:**` lines for the facts that are known.
 2. The evidence list: `**Evidence (N)**` and one `- item` per entry, or
    `**Evidence** — none: <reason>` for an explicit `no_evidence` return.
+   An item can end with one Bob-rendered suffix: `· [open ↗](URL)`,
+   `· [open in PROJECT ↗](URL)`, `· [current ↗](URL)`,
+   `· [unverified ↗](URL)`, or `· \`not found\``. The item text remains
+   inert and unchanged; only validated HTTPS URLs on the configured host
+   allowlist become links.
    Nothing is shown before the agent reports evidence.
 3. The change-request block, when [redo](#redo) has written one:
    `**Requested changes**` with `- **id:**`, `- **requested_at:**`, and
@@ -189,7 +195,8 @@ progress, report artifacts, redo feedback, and identity strings) pass through
 the same inert boundary as Gmail sender text before they are written. A stray `#task` or other tag, a `[k:: v]` field, a
 `[[link]]`, a Templater `<% %>` opener, an HTML comment, `%%`, or a trailing
 `^id` renders as visible escaped text and never becomes a task, field, link,
-tag, or marker. Multi-line text collapses to one line, and a line-start
+tag, or marker. A link suffix must match the unescaped Bob grammar at the end
+of the line; suffix-like agent text stays escaped plain text. Multi-line text collapses to one line, and a line-start
 character that would open a list, heading, or quote is escaped.
 
 ## Commands {#commands}
@@ -206,6 +213,7 @@ character that would open a list, heading, or quote is escaped.
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
 | `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [writer-pinned](#writer-pin) ([refuse](#refuse)) |
+| `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
 | `bob agents requests [-t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
 | `bob agents update -a STEM -r RUN [...]` | Records a state change, return, or event |
@@ -225,7 +233,11 @@ under the vault lock, with an atomic write, and never commits:
   RFC 3339.
 - `-E` takes evidence JSON from `@FILE`, `FILE`, or `-` (stdin): a list of
   strings, `{"evidence": [...]}`, `{"items": [...]}`, or
-  `{"no_evidence": "<reason>"}`.
+  `{"no_evidence": "<reason>"}`. Each item can be a string or
+  `{"text":"<agent text>","link":{"status":"linked","url":"https://github.com/..."}}`.
+  Link fields include `status`, `url`, `target`, and `project`; Bob chooses
+  the suffix label from the status. Invalid links are omitted, their text is
+  kept, and JSON output reports them in `warnings[]`.
 - **Generations.** A note with a `request` (a [claim](#claim)) is ordered by
   it: an update whose `-q REQUEST` names another request is an older
   generation, and the run key no longer matters, so a newer worker run is
@@ -264,6 +276,23 @@ dispatch notes.
 
 A missing note exits 2 with `agent_note_missing`: binding an agent to a task
 creates its note, not `bob agents update`.
+
+## Relink {#relink}
+
+`bob agents relink -a STEM -L FILE|-` changes only renderer-owned evidence
+suffixes. The JSON input is an array of `{index, expect, link}` entries; indexes
+are zero-based, `expect` must equal the stored inert text byte for byte, and
+`link` is a link object or `null` to clear the suffix. Entries whose index is
+out of range or whose expected text no longer matches appear in `skipped[]`.
+Invalid link objects are omitted with a warning. The command never changes
+state, the timeline, generation, or evidence count, and an identical replay is
+a byte-identical no-op. Link URLs follow `agents.evidence_link_hosts`.
+
+The link object uses the same `status`, `url`, `target`, and `project` fields
+as [`-E`](#commands). `linked` produces `open ↗`; `linked_other` produces
+`open in PROJECT ↗`; `unverified` uses `current ↗` for `target: document` and
+`unverified ↗` for `target: commit`; `missing` produces the code label
+`not found`. Parentheses in otherwise valid URLs are percent-encoded.
 
 ## Bind {#bind}
 
@@ -695,8 +724,9 @@ attachment, image, and error envelopes. Other agent commands remain on schema 1.
 | `bob agents requests -t` / `-n -l` | `schema_version: 2`, `request` (including untagged tasks), `warnings[]` |
 | `bob agents requests -t -f json -a -e` | `schema_version: 2`, `request`, `attachment`, `warnings[]` |
 | `bob agents requests -t -f json -i -e` | `schema_version: 2`, `request`, `image`, `warnings[]` |
+| `bob agents relink` | `path`, `changed`, `skipped[]`, `warnings[]` |
 | `bob agents show` | `agent_note` |
-| `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `agent_note` |
+| `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `warnings[]`, `agent_note` |
 
 ```bash
 bob agents list -f json
@@ -715,7 +745,8 @@ A `list` row carries `stem`, `path`, `agent`, `run`, `state`, `state_since`,
 `change_request` is `{id, requested_at, feedback}` when a [redo](#redo)
 block is present. `agent_note` carries every [frontmatter](#frontmatter)
 fact plus `stem`, `path`, `terminal`, `evidence_reported`,
-`evidence_items[]`, `no_evidence` (the reason string, or null), and
+`evidence_items[]`, `evidence_links[]` (`{index, status, url, label, project}`
+for items with a renderer suffix), `no_evidence` (the reason string, or null), and
 `timeline[]` as `{at, text}` with `at` in `YYYY-MM-DD HH:MM`. Unknown facts
 are null. Agent-authored strings come back exactly as stored, already
 inert. `changed: false` means the file was left byte-identical;

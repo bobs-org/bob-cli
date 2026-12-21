@@ -230,6 +230,14 @@ const AGENTS_MEMBERS: &[Member] = &[
         },
     },
     Member {
+        name: "relink",
+        about: "Rewrite only the evidence links in one agent note",
+        leaf: Leaf {
+            native_command: NativeCommand::AgentsRelink,
+            script_command: None,
+        },
+    },
+    Member {
         name: "requests",
         about: crate::native::agents::requests_cli::REQUESTS_ABOUT,
         leaf: Leaf {
@@ -267,6 +275,7 @@ Examples:
   bob agents list -f json        Print the agent-note list as JSON
   bob agents redo -a bob-cli-k3 -F notes.txt  Request changes on a returned run
   bob agents refuse -t 'work.md@1a2b3c4d' -r REASON -F FIX -o dispatch
+  bob agents relink -a bob-cli-k3 -L links.json  Rewrite only evidence links
   bob agents requests -f json    Print every #agent-tagged live task as JSON
   bob agents show -a bob-cli-k3  Show one note's facts, evidence, and timeline
   bob agents update -a bob-cli-k3 -r RUN -s review -o done -S 'Fixed it'
@@ -1529,7 +1538,7 @@ const SUBCOMMANDS: &[Subcommand] = &[
             members: AGENTS_MEMBERS,
             default: Some("list"),
             extra_about: Some(
-                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
+                "Bare `bob agents` runs the read-only list. anchor gives a requested task a block ID for dispatch, pinned to agents.writer. bind links an agent note on its task's line once. relink rewrites only one agent note's evidence links. refuse writes or clears one ⚠️ AGENT refusal row under a task, pinned to agents.writer. requests reports live tasks tagged with the #agent family and supports guarded attachment reads. show reads one agent note. update rewrites only an agent note's Bob-owned frontmatter and managed region, never a task line.",
             ),
             after_help: AGENTS_AFTER_HELP,
             usage: "bob agents [COMMAND]",
@@ -3239,6 +3248,7 @@ mod tests {
             NativeCommand::AgentsList,
             NativeCommand::AgentsRedo,
             NativeCommand::AgentsRefuse,
+            NativeCommand::AgentsRelink,
             NativeCommand::AgentsRequests,
             NativeCommand::AgentsShow,
             NativeCommand::AgentsUpdate,

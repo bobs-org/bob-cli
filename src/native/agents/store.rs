@@ -110,6 +110,7 @@ pub(crate) struct Located {
 pub(crate) struct AgentsVault {
     pub(crate) root: PathBuf,
     pub(crate) folder: String,
+    pub(crate) evidence_link_hosts: Vec<String>,
 }
 
 impl AgentsVault {
@@ -119,11 +120,24 @@ impl AgentsVault {
             .map_err(|error| {
                 AgentsError::refused("config_invalid", error.to_string())
             })?;
-        Ok(Self::with_folder(bob_dir, settings.folder))
+        Ok(Self {
+            root: bob_dir,
+            folder: settings.folder,
+            evidence_link_hosts: settings.evidence_link_hosts,
+        })
     }
 
+    #[cfg(test)]
     pub(crate) fn with_folder(root: PathBuf, folder: String) -> Self {
-        Self { root, folder }
+        Self {
+            root,
+            folder,
+            evidence_link_hosts:
+                crate::native::config::agents::DEFAULT_EVIDENCE_LINK_HOSTS
+                    .iter()
+                    .map(|host| (*host).to_owned())
+                    .collect(),
+        }
     }
 
     fn folder_dir(&self) -> PathBuf {

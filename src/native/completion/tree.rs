@@ -44,6 +44,9 @@ impl NativeCommand {
             NativeCommand::AgentsRequests => {
                 crate::native::agents::requests_cli::requests_command()
             }
+            NativeCommand::AgentsRelink => {
+                crate::native::agents::cli::relink_command()
+            }
             NativeCommand::AgentsShow => {
                 crate::native::agents::cli::show_command()
             }

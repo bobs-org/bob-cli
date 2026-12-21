@@ -213,6 +213,214 @@ fn show_prints_one_note_and_refuses_missing_stems() {
 }
 
 #[test]
+fn evidence_objects_render_links_and_relink_is_guarded_and_idempotent() {
+    let vault = vault("evidence-links");
+    let evidence = vault.path().join("evidence.json");
+    fs::write(
+        &evidence,
+        serde_json::json!([
+            {
+                "text": "research:202612/report.md",
+                "link": {
+                    "status": "linked",
+                    "url": "https://github.com/org/repo/blob/abc/report.md",
+                    "kind": "document",
+                    "project": "demo"
+                }
+            },
+            "plain evidence",
+            {
+                "text": "kept text",
+                "link": {
+                    "status": "linked",
+                    "url": "https://evil.example/report.md"
+                }
+            }
+        ])
+        .to_string(),
+    )
+    .expect("evidence json");
+    let evidence_arg = format!("@{}", evidence.display());
+    let update = agents(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-E",
+            &evidence_arg,
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&update);
+    let report = json(&update);
+    assert_eq!(report["warnings"].as_array().unwrap().len(), 1);
+    assert!(report["warnings"][0]
+        .as_str()
+        .unwrap()
+        .contains("url host is not allowed"));
+    let note = &report["agent_note"];
+    assert_eq!(note["evidence"], 3);
+    assert_eq!(
+        note["evidence_items"],
+        serde_json::json!([
+            "research:202612/report.md",
+            "plain evidence",
+            "kept text"
+        ])
+    );
+    assert_eq!(
+        note["evidence_links"],
+        serde_json::json!([{
+            "index": 0,
+            "status": "linked",
+            "url": "https://github.com/org/repo/blob/abc/report.md",
+            "label": "open ↗",
+            "project": null
+        }])
+    );
+    assert!(read(vault.path()).contains(
+        "- research:202612/report.md · [open ↗](https://github.com/org/repo/blob/abc/report.md)\n"
+    ));
+    let before = note.clone();
+
+    let relink_file = vault.path().join("links.json");
+    fs::write(
+        &relink_file,
+        serde_json::json!([
+            {
+                "index": 0,
+                "expect": "research:202612/report.md",
+                "link": {
+                    "status": "linked_other",
+                    "project": "demo",
+                    "url": "https://github.com/org/repo/blob/def/report.md"
+                }
+            },
+            {"index": 1, "expect": "stale text", "link": null},
+            {"index": 9, "expect": "out of range", "link": null}
+        ])
+        .to_string(),
+    )
+    .expect("relink json");
+    let relink_arg = format!("@{}", relink_file.display());
+    let relink = agents(
+        vault.path(),
+        &[
+            "relink",
+            "-a",
+            "bob-cli-k3",
+            "-L",
+            &relink_arg,
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&relink);
+    let relink_report = json(&relink);
+    assert_eq!(relink_report["changed"], true);
+    assert_eq!(relink_report["skipped"], serde_json::json!([1, 9]));
+    let after = json(&agents(
+        vault.path(),
+        &["show", "-a", "bob-cli-k3", "-f", "json"],
+    ));
+    let after_note = &after["agent_note"];
+    assert_eq!(after_note["state"], before["state"]);
+    assert_eq!(after_note["run"], before["run"]);
+    assert_eq!(after_note["timeline"], before["timeline"]);
+    assert_eq!(after_note["evidence"], before["evidence"]);
+    assert_eq!(after_note["evidence_items"], before["evidence_items"]);
+    assert_eq!(after_note["evidence_links"][0]["status"], "linked_other");
+    assert_eq!(after_note["evidence_links"][0]["label"], "open in demo ↗");
+
+    let stable = read(vault.path());
+    let replay = agents(
+        vault.path(),
+        &[
+            "relink",
+            "-a",
+            "bob-cli-k3",
+            "-L",
+            &relink_arg,
+            "-f",
+            "json",
+        ],
+    );
+    assert_success(&replay);
+    assert_eq!(json(&replay)["changed"], false);
+    assert_eq!(read(vault.path()), stable);
+
+    fs::write(
+        &relink_file,
+        r#"[{"index":0,"expect":"research:202612/report.md","link":null}]"#,
+    )
+    .expect("clear link json");
+    let clear_arg = format!("@{}", relink_file.display());
+    let clear = agents(
+        vault.path(),
+        &["relink", "-a", "bob-cli-k3", "-L", &clear_arg, "-f", "json"],
+    );
+    assert_success(&clear);
+    assert_eq!(
+        json(&agents(
+            vault.path(),
+            &["show", "-a", "bob-cli-k3", "-f", "json"]
+        ))["agent_note"]["evidence_links"],
+        serde_json::json!([])
+    );
+}
+
+#[test]
+fn evidence_link_hosts_are_configurable() {
+    let vault = vault("evidence-hosts");
+    let evidence = vault.path().join("evidence.json");
+    fs::write(
+        &evidence,
+        r#"[{"text":"doc","link":{"status":"linked","url":"https://docs.example.test/a"}}]"#,
+    )
+    .expect("evidence json");
+    let evidence_arg = format!("@{}", evidence.display());
+    let output = agents_with_config(
+        vault.path(),
+        &[
+            "update",
+            "-a",
+            "bob-cli-k3",
+            "-r",
+            "run-7f3a",
+            "-E",
+            &evidence_arg,
+            "-f",
+            "json",
+        ],
+        "agents:\n  evidence_link_hosts: [docs.example.test]\n",
+    );
+    assert_success(&output);
+    assert_eq!(
+        json(&output)["agent_note"]["evidence_links"][0]["url"],
+        "https://docs.example.test/a"
+    );
+}
+
+#[test]
+fn relink_help_lists_sorted_options_with_short_aliases() {
+    let output = bob_command()
+        .args(["agents", "relink", "--help"])
+        .output()
+        .expect("help");
+    assert_success(&output);
+    let help = stdout(&output);
+    assert!(help.contains("-L, --links-json"), "{help}");
+    for option in ["--agent", "--bob-dir", "--format", "--help", "--links-json"]
+    {
+        assert!(help.contains(option), "missing {option}: {help}");
+    }
+}
+
+#[test]
 fn update_records_the_return_and_replays_byte_identically() {
     let vault = vault("update");
     let evidence = vault.path().join("evidence.json");

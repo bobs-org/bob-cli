@@ -243,6 +243,7 @@ pub(crate) enum NativeCommand {
     AgentsRedo,
     AgentsRefuse,
     AgentsRequests,
+    AgentsRelink,
     AgentsShow,
     AgentsUpdate,
     AlbumsCheck,
@@ -391,6 +392,7 @@ pub(crate) fn run(command: NativeCommand, args: Vec<OsString>) -> i32 {
         NativeCommand::AgentsRequests => {
             agents::requests_cli::run_requests(args)
         }
+        NativeCommand::AgentsRelink => agents::cli::run_relink(args),
         NativeCommand::AgentsShow => agents::cli::run_show(args),
         NativeCommand::AgentsUpdate => agents::cli::run_update(args),
         NativeCommand::AlbumsCheck => albums::cli::run_check(args),

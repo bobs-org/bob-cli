@@ -78,6 +78,9 @@ record notes: its **value is written into the vault**
 - `agents.writer` names the [dispatch host](../agents.md#writer-pin). Missing or
   mismatched pins refuse claims, anchors, dispatch updates, and refusal writes
   with `not_writer`. Manual binds need no pin.
+- `agents.evidence_link_hosts` is an exact host allowlist for renderer-owned
+  evidence links. It defaults to `[github.com]`; list host names without a
+  scheme or port. An empty list disables evidence links.
 
 ### `properties` and priority windows
 

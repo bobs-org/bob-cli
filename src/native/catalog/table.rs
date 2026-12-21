@@ -2025,6 +2025,11 @@ pub(crate) const EXCLUDED: &[Excluded] = &[
                  rows, pinned to agents.writer; never a Command Mode gesture",
     },
     Excluded {
+        path: &["agents", "relink"],
+        reason: "Guarded writer for a precomputed evidence-link mapping; \
+                 keep it in a terminal workflow, not Command Mode",
+    },
+    Excluded {
         path: &["agents", "show"],
         reason: "Needs an agent stem; the agent chip and the Agent notes \
                  report cover it, so run it from a terminal",
