@@ -8,7 +8,7 @@ aliases:
 The reference-library window of the `bob-mac-capture` menu-bar app, named **Bob
 Refs** in its menus and docs: a near-full-screen, non-activating glass panel that
 quick-opens any PDF-backed [[reference-note]] while Highlights stays frontmost,
-hiding again when it loses key focus. Control-Shift-Command-O or `Command-]` toggles
+hiding again when it loses key focus. Control-Shift-Command-O or `Command-/` toggles
 it from any app; while Highlights is frontmost, `Command-O` opens it in place of
 Highlights' Open dialog, and `Command-T` and `Command-Y` open it on Highlights' open
 tabs or on the focused PDF's Copy card. A search field filters two-line rows (kind
