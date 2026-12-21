@@ -337,6 +337,49 @@ is reported as `relation_updates[].action: "unchanged"` with
 target with a dependency sigil and a plain relation sigil in one item
 refuses with `dependency_and_plain_link`. These fields are additive.
 
+Draft-local references (`&-` / `&^id` and the `*`, `~`, `~~` forms)
+report `draft_ref` (`{"kind":"previous"}` or
+`{"kind":"anchor","block_id":…}`) on `dependencies[]`,
+`blocked_tasks[]`, and `relations[]`, plus `resolved_item` (zero-based
+item), `resolved_text`, and `resolved_span` (the target's `^id` / `:id`
+token, or its title text for an unnamed `&-` target). The vault
+locator fields are omitted on draft entries, and the sigil's existing
+span kind is joined by a `draft_ref` span over the `-` / `^id` tail.
+Refusals surface as inline diagnostics (`local_ref_no_previous`,
+`local_ref_not_a_task`, `local_ref_ambiguous_previous`,
+`local_ref_unknown`, `local_ref_ambiguous`,
+`duplicate_capture_block_id`, `local_ref_self`,
+`local_dependency_cycle`); `&:id` and `&^note:id` carry a rewrite to
+`&^id` when the draft names it.
+
+### Draft-local references {#draft-local-refs}
+
+All four sigils accept draft-local targets, recognized only where the
+matching vault locators already are (leading and trailing modifier runs
+of parent task lines and eligible child tails), with the same
+`[[wikilink]]`, `` `code` ``, and backslash-escape rules.
+`&-` (plus `*-`, `~-[|label]`, `~~-[|label]`) targets the previous task
+item. `&^id` (plus `*^id`, `~^id[|label]`, `~~^id[|label]`) targets the
+one draft task carrying that explicit `^id` or `:id`, earlier or later in
+the draft. A bare `&^` (`*^`, `~^`, `~~^`) stays an incomplete modifier
+that narrows completion to draft rows and refuses submit. `&-foo` stays
+an ordinary partial search query, and `~/path`, `~5m`, and `~~strike~~`
+keep their literal guards. `!-` and `!^id` refuse: a completion cannot
+target a task created in the same capture.
+
+A standalone task with no inline `@route` may take a trailing `^id`
+(`Sketch the panel ^sketch`), keeping its `@@route` or inbox routing. A
+lone `^` stays prose and `\^id` stays literal; `^prj` is reserved.
+
+`capture-parse` resolves every reference to its target item and reports
+`draft_ref`, `resolved_item`, `resolved_text`, and `resolved_span`, plus
+a `draft_ref` span over the `-` / `^id` tail and one diagnostic per
+refusal. `bob capture` and `--dry-run` report the same refusals
+before any write; valid draft refs refuse with `local_ref_unsupported`
+until the planner phases land.
+
+Contract: [Task with a requested block ID](../capture.md#task-with-a-requested-block-id).
+
 ### Bank reports {#bank-reports}
 
 `schema_version: 1`; [Bank JSON](../bank.md#json) with `day`/`week`/`quarter`/`iso_year`/`all_time` periods, `-s` `days`, `coverage`/`navigation` (including `flagged`)/`balances[]` ([Closing balances](../bank.md#closing-balances)). Bank rows carry `flag_tasks[]`, `subscription`/`bank_recurring`/`subscription_candidate` with charge dates; `suggestion.source` gains `subscription`; `list` supports `-F` (`filter: "flagged"`); `list`/`report` carry at most one bounded `bank_subscription_album_invalid` warning.

@@ -75,7 +75,7 @@ fn public_grammar_53_keeps_sase_blocks_compatible() {
     assert_eq!(
         split.items.len(),
         1,
-        "grammar 52 binds the child fence to its item before blank splitting"
+        "grammar 53 binds the child fence to its item before blank splitting"
     );
     assert_eq!(split.items[0].sase_fences[0].payload, "\n@@decl");
 }

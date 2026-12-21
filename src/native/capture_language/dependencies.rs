@@ -13,6 +13,7 @@
 //! and leaves the visible `&...` in task text. `&` inside `[[wikilinks]]`
 //! and `` `code` `` spans is never a modifier.
 
+use super::draft_refs::DraftRef;
 use super::editor_model::{DependencyEntry, RelationEntry, Span, SpanKind};
 use super::editor_parse::tokenize_line_with_spans;
 use super::markers::{
@@ -26,6 +27,10 @@ use super::model::{
 use super::relations::{scan_line_relations, RelationRef, ScannedRelation};
 
 /// One complete `&note:block-id` modifier with original-draft byte offsets.
+///
+/// A draft-local modifier (`&-`, `&^id` and the `*` forms) carries
+/// `draft_ref` instead of a vault locator: `note` and `block_id` stay
+/// empty and the tail range covers the `-` / `^<id>` text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DependencyRef {
     /// Exact typed text, sigil included (`&projects/foo:bar`).
@@ -37,6 +42,9 @@ pub(crate) struct DependencyRef {
     pub(crate) block_id: String,
     /// Whether the note was a `"quoted component"`.
     pub(crate) quoted: bool,
+    /// Draft-local reference, when the modifier is `&-` / `&^id`
+    /// (`*-` / `*^id` for the blocked-task family).
+    pub(crate) draft_ref: Option<DraftRef>,
     /// Whole-modifier range, sigil included.
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -46,6 +54,10 @@ pub(crate) struct DependencyRef {
     /// Block-ID range.
     pub(crate) block_start: usize,
     pub(crate) block_end: usize,
+    /// Draft-tail range (the `-` / `^<id>` text). Meaningful only when
+    /// `draft_ref` is set; spans emit it as `draft_ref`.
+    pub(crate) draft_start: usize,
+    pub(crate) draft_end: usize,
 }
 
 /// One malformed modifier with its repairable message.
@@ -55,6 +67,20 @@ pub(crate) struct InvalidDependency {
     pub(crate) message: String,
     pub(crate) start: usize,
     pub(crate) end: usize,
+    /// Colon/caret shorthand shape (`&:id`, `&^note:id` and the `*`
+    /// forms) awaiting a draft-aware rewrite from the target table.
+    pub(crate) draft_rewrite: Option<DraftRewriteHint>,
+}
+
+/// A `&:` / `&^note:`-shaped modifier (and the `*` / `~` / `~~`
+/// analogues): a teaching rewrite to `{sigil}^{id}` applies when `^id`
+/// names a draft task.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DraftRewriteHint {
+    /// `&:id`: the block ID after the colon.
+    ColonId(String),
+    /// `&^note:id`: the block ID after the second colon.
+    CaretNoteId(String),
 }
 
 /// One `&` occurrence classified by the line scanner.
@@ -326,6 +352,194 @@ fn scan_line_modifiers(
     found
 }
 
+/// Whether a byte may appear in a draft anchor ID (`^id`): the same
+/// ASCII set as vault block IDs.
+fn is_draft_id_byte(byte: u8) -> bool {
+    matches!(byte, b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-')
+}
+
+/// Scan a draft-local reference after an `&` / `*` sigil at `amp`:
+/// `&-` (bare only; `&-foo` stays an ordinary partial query) and
+/// `&^<id>` (complete anchor; `&^` alone stays partial). Returns `None`
+/// when the text after the sigil is not a draft shape, so the caller
+/// falls through to the vault-locator scan.
+fn scan_draft_ref(
+    line: &str,
+    base: usize,
+    amp: usize,
+    sigil: u8,
+) -> Option<ScannedDependency> {
+    let start = base + amp;
+    let byte = *line.as_bytes().get(amp + 1)?;
+    if byte == b'-' {
+        let after = amp + 2;
+        if after < line.len() && !is_space_at(line, after) {
+            // `&-foo`: an ordinary partial search query.
+            return None;
+        }
+        return Some(ScannedDependency::Complete(DependencyRef {
+            raw: line[amp..after].to_string(),
+            note: String::new(),
+            block_id: String::new(),
+            quoted: false,
+            draft_ref: Some(DraftRef::Previous),
+            start,
+            end: base + after,
+            note_start: start,
+            note_end: start,
+            block_start: start,
+            block_end: start,
+            draft_start: base + amp + 1,
+            draft_end: base + after,
+        }));
+    }
+    if byte != b'^' {
+        return None;
+    }
+    let mut id_end = amp + 2;
+    while line
+        .as_bytes()
+        .get(id_end)
+        .is_some_and(|byte| is_draft_id_byte(*byte))
+    {
+        id_end += 1;
+    }
+    if id_end == amp + 2 {
+        // No ID characters: `&^` stays a partial draft query, while
+        // `&^:id` is the colon shorthand after a caret.
+        if line.as_bytes().get(id_end) != Some(&b':') {
+            return None;
+        }
+        let mut end = id_end + 1;
+        while end < line.len() && !is_space_at(line, end) {
+            end += char_len(line, end);
+        }
+        let block = line[id_end + 1..end].to_string();
+        if block.is_empty() || !super::tokens::is_block_id(&block) {
+            return None;
+        }
+        let sigil_char = sigil as char;
+        return Some(ScannedDependency::Invalid(InvalidDependency {
+            raw: line[amp..end].to_string(),
+            message: format!(
+                "`{sigil_char}^:{block}` does not name a draft task: write \
+                 `{sigil_char}^{block}` for the `^{block}` task in this \
+                 capture, or `{sigil_char}note:{block}` for a vault task"
+            ),
+            start,
+            end: base + end,
+            draft_rewrite: Some(DraftRewriteHint::ColonId(block)),
+        }));
+    }
+    let block_id = line[amp + 2..id_end].to_string();
+    match line.as_bytes().get(id_end) {
+        None => {}
+        Some(byte) if is_space_at(line, id_end) => {
+            let _ = byte;
+        }
+        Some(b':') => {
+            // `&^note:id` mixes a draft caret with a vault locator.
+            let mut end = id_end + 1;
+            while end < line.len() && !is_space_at(line, end) {
+                end += char_len(line, end);
+            }
+            let block = line[id_end + 1..end].to_string();
+            if block.is_empty() {
+                // `&^note:` with no block yet: still typing.
+                return None;
+            }
+            let sigil_char = sigil as char;
+            return Some(ScannedDependency::Invalid(InvalidDependency {
+                raw: line[amp..end].to_string(),
+                message: format!(
+                    "`{raw}` mixes a draft caret with a vault locator: \
+                     write `{sigil_char}^{block}` for the `^{block}` task \
+                     in this capture, or `{sigil_char}note:{block}` for a \
+                     vault task",
+                    raw = line[amp..end].to_string(),
+                ),
+                start,
+                end: base + end,
+                draft_rewrite: Some(DraftRewriteHint::CaretNoteId(block)),
+            }));
+        }
+        // Glued trailing text (`&^id=`, `&^id#`): not a draft shape;
+        // the vault scan reports it as an ordinary partial.
+        _ => return None,
+    }
+    Some(ScannedDependency::Complete(DependencyRef {
+        raw: line[amp..id_end].to_string(),
+        note: String::new(),
+        block_id: String::new(),
+        quoted: false,
+        draft_ref: Some(DraftRef::Anchor { block_id }),
+        start,
+        end: base + id_end,
+        note_start: start,
+        note_end: start,
+        block_start: start,
+        block_end: start,
+        draft_start: base + amp + 1,
+        draft_end: base + id_end,
+    }))
+}
+
+/// Refuse `!-` and `!^id`: a completion cannot target a task created in
+/// the same capture. Returns `None` for every other `!` token, so the
+/// shared vault scan handles it unchanged.
+fn scan_bang_draft_refusal(
+    line: &str,
+    base: usize,
+    amp: usize,
+) -> Option<InvalidDependency> {
+    let start = base + amp;
+    let byte = *line.as_bytes().get(amp + 1)?;
+    if byte == b'-' {
+        let after = amp + 2;
+        if after < line.len() && !is_space_at(line, after) {
+            return None;
+        }
+        return Some(InvalidDependency {
+            raw: line[amp..after].to_string(),
+            message: "it cannot complete a task created in the same \
+                capture (`&-` and `&^id` stay draft-local; complete the \
+                vault task with `!note:block-id`)"
+                .to_string(),
+            start,
+            end: base + after,
+            draft_rewrite: None,
+        });
+    }
+    if byte != b'^' {
+        return None;
+    }
+    let mut id_end = amp + 2;
+    while line
+        .as_bytes()
+        .get(id_end)
+        .is_some_and(|byte| is_draft_id_byte(*byte))
+    {
+        id_end += 1;
+    }
+    if id_end == amp + 2 {
+        return None;
+    }
+    let mut end = id_end;
+    while end < line.len() && !is_space_at(line, end) {
+        end += char_len(line, end);
+    }
+    Some(InvalidDependency {
+        raw: line[amp..end].to_string(),
+        message: "it cannot complete a task created in the same capture \
+            (`&-` and `&^id` stay draft-local; complete the vault task \
+            with `!note:block-id`)"
+            .to_string(),
+        start,
+        end: base + end,
+        draft_rewrite: None,
+    })
+}
+
 /// Classify the modifier starting at `sigil` byte `amp`, generalized over
 /// the `&` dependency and `!` completion sigils.
 fn scan_modifier_with_sigil(
@@ -342,6 +556,18 @@ fn scan_modifier_with_sigil(
             start,
             end: base + cursor,
         };
+    }
+    // Draft-local references (`&-` / `&^id`, `*-` / `*^id`) and the `!`
+    // draft refusal (`!-` / `!^id`) precede the vault-locator scan.
+    if matches!(sigil, b'&' | b'*')
+        && let Some(scan) = scan_draft_ref(line, base, amp, sigil)
+    {
+        return scan;
+    }
+    if sigil == b'!'
+        && let Some(invalid) = scan_bang_draft_refusal(line, base, amp)
+    {
+        return ScannedDependency::Invalid(invalid);
     }
     if line.as_bytes()[cursor] == b'"' {
         return scan_quoted_modifier(line, base, amp, sigil);
@@ -450,12 +676,34 @@ fn scan_block_id(
             end: base + end,
         };
     }
+    // `&:id` shorthand: teach the draft caret before the generic
+    // empty-note error, so the target table can attach a rewrite when
+    // `^id` names a draft task.
+    if note.is_empty() && colon == amp + 1 {
+        let block = line[colon + 1..end].to_string();
+        if !block.is_empty() && super::tokens::is_block_id(&block) {
+            let sigil_char = sigil as char;
+            return ScannedDependency::Invalid(InvalidDependency {
+                raw,
+                message: format!(
+                    "`{sigil_char}:{block}` does not name a draft task: \
+                     write `{sigil_char}^{block}` for the `^{block}` task \
+                     in this capture, or `{sigil_char}note:{block}` for a \
+                     vault task"
+                ),
+                start,
+                end: base + end,
+                draft_rewrite: Some(DraftRewriteHint::ColonId(block)),
+            });
+        }
+    }
     if let Some(message) = validate_note(&note, sigil) {
         return ScannedDependency::Invalid(InvalidDependency {
             raw,
             message,
             start,
             end: base + end,
+            draft_rewrite: None,
         });
     }
     let block_id = line[colon + 1..end].to_string();
@@ -465,6 +713,7 @@ fn scan_block_id(
             message,
             start,
             end: base + end,
+            draft_rewrite: None,
         });
     }
     let (note_start, note_end) = if quoted {
@@ -478,12 +727,15 @@ fn scan_block_id(
         note,
         block_id: block_id.clone(),
         quoted,
+        draft_ref: None,
         start,
         end: base + end,
         note_start,
         note_end,
         block_start: base + colon + 1,
         block_end: base + end,
+        draft_start: start,
+        draft_end: start,
     })
 }
 
@@ -808,6 +1060,23 @@ fn extract_line_relation<'a>(
                     key: None,
                     section_action: None,
                 });
+                if entry.draft_ref.is_some() {
+                    result.spans.push(Span {
+                        start: entry.draft_start,
+                        end: entry.draft_end,
+                        kind: SpanKind::DraftRef,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                    if sigil == b'*' {
+                        result.blocked_entries.push(entry.clone());
+                    } else {
+                        result.entries.push(entry.clone());
+                    }
+                    continue;
+                }
                 result.spans.push(Span {
                     start: entry.note_start,
                     end: entry.note_end,
@@ -1118,6 +1387,43 @@ fn extract_line_relations<'a>(
                     key: None,
                     section_action: None,
                 });
+                if entry.draft_ref.is_some() {
+                    result.spans.push(Span {
+                        start: entry.draft_start,
+                        end: entry.draft_end,
+                        kind: SpanKind::DraftRef,
+                        project_note: None,
+                        title: None,
+                        key: None,
+                        section_action: None,
+                    });
+                    if let Some(separator) = entry.separator {
+                        result.spans.push(Span {
+                            start: separator.0,
+                            end: separator.1,
+                            kind: SpanKind::RelationLabelSeparator,
+                            project_note: None,
+                            title: None,
+                            key: None,
+                            section_action: None,
+                        });
+                    }
+                    if let (Some(label_start), Some(label_end)) =
+                        (entry.label_start, entry.label_end)
+                    {
+                        result.spans.push(Span {
+                            start: label_start,
+                            end: label_end,
+                            kind: SpanKind::RelationLabel,
+                            project_note: None,
+                            title: None,
+                            key: None,
+                            section_action: None,
+                        });
+                    }
+                    result.relation_entries.push(entry.clone());
+                    continue;
+                }
                 result.spans.push(Span {
                     start: entry.note_start,
                     end: entry.note_end,
@@ -1228,6 +1534,7 @@ fn extract_line_relations<'a>(
                     message: invalid.message.clone(),
                     start: invalid.start,
                     end: invalid.end,
+                    draft_rewrite: invalid.draft_rewrite.clone(),
                 });
             }
             ScannedRelation::Escaped { backslash, .. } => {
@@ -1466,6 +1773,8 @@ impl ItemDependencySet {
                 note: entry.note.clone(),
                 block_id: entry.block_id.clone(),
                 quoted: entry.quoted,
+                draft_ref: entry.draft_ref.clone(),
+                draft_resolution: None,
                 start: entry.start,
                 end: entry.end,
             })
@@ -1480,6 +1789,8 @@ impl ItemDependencySet {
                 note: entry.note.clone(),
                 block_id: entry.block_id.clone(),
                 quoted: entry.quoted,
+                draft_ref: entry.draft_ref.clone(),
+                draft_resolution: None,
                 start: entry.start,
                 end: entry.end,
             })
@@ -1495,6 +1806,8 @@ impl ItemDependencySet {
                 note: entry.note.clone(),
                 block_id: entry.block_id.clone(),
                 quoted: entry.quoted,
+                draft_ref: entry.draft_ref.clone(),
+                draft_resolution: None,
                 hidden: entry.hidden,
                 label: entry.label.clone(),
                 start: entry.start,
@@ -1580,6 +1893,7 @@ pub(crate) fn execution_dependencies(
             note: entry.note.clone(),
             block_id: entry.block_id.clone(),
             quoted: entry.quoted,
+            draft_ref: entry.draft_ref.clone(),
             span: Some((entry.start, entry.end)),
         })
         .collect()
@@ -1596,6 +1910,7 @@ pub(crate) fn execution_blocked_tasks(
             note: entry.note.clone(),
             block_id: entry.block_id.clone(),
             quoted: entry.quoted,
+            draft_ref: entry.draft_ref.clone(),
             span: Some((entry.start, entry.end)),
         })
         .collect()
@@ -1615,6 +1930,7 @@ pub(crate) fn execution_relations(
             quoted: entry.quoted,
             hidden: entry.hidden,
             label: entry.label.clone(),
+            draft_ref: entry.draft_ref.clone(),
             span: Some((entry.start, entry.end)),
         })
         .collect()

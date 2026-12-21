@@ -331,6 +331,7 @@ fn typed_relation_item(
                 quoted,
                 hidden: false,
                 label,
+                draft_ref: None,
                 span: None,
             }],
             dependency_target: Some(ParsedDependencyTarget {

@@ -881,7 +881,9 @@ struct CaptureParseResult {
 struct ParseRelation {
     raw: String,
     direction: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     note: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     block_id: String,
     quoted: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -890,16 +892,37 @@ struct ParseRelation {
     label: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     label_range: Option<SourceRange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_ref: Option<capture_language::draft_refs::DraftRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_item: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_span: Option<SourceRange>,
     range: SourceRange,
 }
 
 /// One complete `&note:block-id` modifier with its sigil-inclusive range.
+/// A draft-local modifier carries its `draft_ref` plus the resolved
+/// target (`resolved_item`, `resolved_text`, `resolved_span`), and omits
+/// the vault locator fields.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 struct ParseDependency {
     raw: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     note: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
     block_id: String,
     quoted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    draft_ref: Option<capture_language::draft_refs::DraftRef>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_item: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resolved_span: Option<SourceRange>,
     range: SourceRange,
 }
 
@@ -2390,15 +2413,24 @@ impl CaptureParseResult {
 fn parse_dependencies(entries: &[DependencyEntry]) -> Vec<ParseDependency> {
     entries
         .iter()
-        .map(|entry| ParseDependency {
-            raw: entry.raw.clone(),
-            note: entry.note.clone(),
-            block_id: entry.block_id.clone(),
-            quoted: entry.quoted,
-            range: SourceRange {
-                start: entry.start,
-                end: entry.end,
-            },
+        .map(|entry| {
+            let resolution = entry.draft_resolution.as_ref();
+            ParseDependency {
+                raw: entry.raw.clone(),
+                note: entry.note.clone(),
+                block_id: entry.block_id.clone(),
+                quoted: entry.quoted,
+                draft_ref: entry.draft_ref.clone(),
+                resolved_item: resolution.map(|resolved| resolved.item),
+                resolved_text: resolution.map(|resolved| resolved.text.clone()),
+                resolved_span: resolution.and_then(|resolved| {
+                    resolved.span.map(|(start, end)| SourceRange { start, end })
+                }),
+                range: SourceRange {
+                    start: entry.start,
+                    end: entry.end,
+                },
+            }
         })
         .collect()
 }
@@ -2415,6 +2447,7 @@ fn parse_relations(entries: &[RelationEntry]) -> Vec<ParseRelation> {
                 (Some(start), Some(end)) => Some(SourceRange { start, end }),
                 _ => None,
             };
+            let resolution = entry.draft_resolution.as_ref();
             ParseRelation {
                 raw: entry.raw.clone(),
                 direction,
@@ -2424,6 +2457,12 @@ fn parse_relations(entries: &[RelationEntry]) -> Vec<ParseRelation> {
                 hidden: entry.hidden,
                 label: entry.label.clone(),
                 label_range,
+                draft_ref: entry.draft_ref.clone(),
+                resolved_item: resolution.map(|resolved| resolved.item),
+                resolved_text: resolution.map(|resolved| resolved.text.clone()),
+                resolved_span: resolution.and_then(|resolved| {
+                    resolved.span.map(|(start, end)| SourceRange { start, end })
+                }),
                 range: SourceRange {
                     start: entry.start,
                     end: entry.end,

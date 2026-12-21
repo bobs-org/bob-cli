@@ -82,6 +82,9 @@ pub(crate) enum SpanKind {
     BlockedTaskSigil,
     BlockedTaskNote,
     BlockedTaskBlockId,
+    /// The `-` / `^<id>` tail of a draft-local modifier. The sigil keeps
+    /// its existing kind, so older clients still highlight it.
+    DraftRef,
     RelationSigil,
     RelationNote,
     RelationBlockId,
@@ -201,6 +204,7 @@ impl SpanKind {
             Self::BlockedTaskSigil => "blocked_task_sigil",
             Self::BlockedTaskNote => "blocked_task_note",
             Self::BlockedTaskBlockId => "blocked_task_block_id",
+            Self::DraftRef => "draft_ref",
             Self::RelationSigil => "relation_sigil",
             Self::RelationNote => "relation_note",
             Self::RelationBlockId => "relation_block_id",
@@ -528,19 +532,40 @@ impl Need {
     }
 }
 
+/// A resolved draft-local reference: the target item, its title, and
+/// the target's `^id` / `:id` token (or title text for an unnamed
+/// previous-token target). Set by the draft pre-pass; `None` for vault
+/// locators and unresolved draft refs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct DraftResolution {
+    pub(crate) item: usize,
+    pub(crate) text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) span: Option<(usize, usize)>,
+}
+
 /// One complete `&note:block-id` modifier on an item, in source order.
 /// Additive schema-version-1 data: the discovery and writer phases add
-/// resolution results without changing these lexical fields.
+/// resolution results without changing these lexical fields. A
+/// draft-local modifier (`&-` / `&^id` and the `*` forms) carries
+/// `draft_ref` with empty `note` / `block_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct DependencyEntry {
     /// Exact typed text, sigil included.
     pub(crate) raw: String,
     /// Vault-relative note identity (quotes removed, escapes decoded).
+    /// Empty for draft-local modifiers.
     pub(crate) note: String,
-    /// Prerequisite block ID.
+    /// Prerequisite block ID. Empty for draft-local modifiers.
     pub(crate) block_id: String,
     /// Whether the note was a `"quoted component"`.
     pub(crate) quoted: bool,
+    /// Draft-local reference (`&-` / `&^id`), when the modifier is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
+    /// Resolved target, when the modifier is a resolved draft ref.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) draft_resolution: Option<DraftResolution>,
     /// Whole-modifier range, sigil included.
     pub(crate) start: usize,
     pub(crate) end: usize,
@@ -559,18 +584,27 @@ pub(crate) enum RelationDirection {
 }
 
 /// One complete `~note:block-id[|label]` modifier on an item, in source
-/// order. Additive schema-version-1 data alongside `dependencies`.
+/// order. Additive schema-version-1 data alongside `dependencies`. A
+/// draft-local modifier (`~-` / `~^id` and the `~~` forms) carries
+/// `draft_ref` with empty `note` / `block_id`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct RelationEntry {
     /// Exact typed text, sigil included.
     pub(crate) raw: String,
     pub(crate) direction: RelationDirection,
     /// Vault-relative note identity (quotes removed, escapes decoded).
+    /// Empty for draft-local modifiers.
     pub(crate) note: String,
-    /// Related task block ID.
+    /// Related task block ID. Empty for draft-local modifiers.
     pub(crate) block_id: String,
     /// Whether the note was a `"quoted component"`.
     pub(crate) quoted: bool,
+    /// Draft-local reference (`~-` / `~^id`), when the modifier is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
+    /// Resolved target, when the modifier is a resolved draft ref.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) draft_resolution: Option<DraftResolution>,
     /// True when the label separator was `||`. Omitted when false, so
     /// every older input keeps its exact JSON shape.
     #[serde(skip_serializing_if = "is_false")]

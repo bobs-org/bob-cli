@@ -186,6 +186,14 @@ an explicit open `@route+id` may set, replace, or clear it with `%sase!` \
 without changing the task's other fields. Dry-run JSON shows the existing \
 block and exact before/after task rows. `capture-parse` publishes byte-accurate \
 `sase_block_payload` spans; completion and rewrites leave their contents inert.\n\n\
+Grammar 53 admits draft-local targets on `&`, `*`, `~`, and `~~`: `-` names \
+the previous task item in the same capture and `^id` names a draft task \
+carrying that `^id` (`:id` on a list bullet), reported as `draft_ref` with \
+the resolved item, text, and span. A trailing `^id` on a standalone task \
+item without an inline `@route` names the new task. `capture-parse` reports \
+every `local_ref_*` refusal inline; `bob capture` refuses draft refs before \
+any write, and valid ones fail closed with `local_ref_unsupported` until the \
+planner phases land.\n\n\
 Append a lowercase '#<type>' token at either edge of any line to type the \
 new task (#fix, #\"DEEP WORK\") or retype the existing task an item targets \
 (whole-item links, Ensure Next, explicit toggle, relationship owners). A \

@@ -1816,6 +1816,50 @@ fn parse_ordinary_draft(
         item_outcomes.extend(outcomes);
     }
     recount_list_notes(&mut item_outcomes);
+    // Standalone trailing `^id` naming (grammar 53), phase one: a task
+    // item with no inline `@route` marker (the route is still unset here;
+    // `@@` inheritance runs below) claims a valid trailing `^id`. The
+    // body is stripped now but the kind flips after inheritance, so the
+    // `@@` route and the inheritable dependency target resolve exactly
+    // like an unmarked task. Prose keeps a lone `^`, an invalid charset,
+    // and `\^id`.
+    let mut standalone_ids: Vec<(usize, String)> = Vec::new();
+    for outcome in &mut item_outcomes {
+        if !matches!(outcome.parsed.kind, CaptureKind::Task)
+            || outcome.parsed.route.is_some()
+        {
+            continue;
+        }
+        match super::draft_refs::standalone_caret_id(
+            raw_text,
+            outcome.start,
+            outcome.end,
+            &outcome.parsed.body,
+        ) {
+            None => {}
+            Some(super::draft_refs::StandaloneCaretId::Reserved { .. }) => {
+                return Err(CaptureItemParseError::coded(
+                    "invalid_project_task_id",
+                    format!(
+                        "capture item {} starting on line {}: {}",
+                        outcome.index + 1,
+                        outcome.line_start,
+                        super::project_tasks::reserved_project_task_id_error(
+                            "prj",
+                        ),
+                    ),
+                ));
+            }
+            Some(super::draft_refs::StandaloneCaretId::Named {
+                body,
+                block_id,
+                ..
+            }) => {
+                outcome.parsed.body = body;
+                standalone_ids.push((outcome.index, block_id));
+            }
+        }
+    }
     // A second `- ^^` anywhere in the draft names the first line, across
     // items. Per-item duplicates already refused above.
     {
@@ -1941,6 +1985,14 @@ fn parse_ordinary_draft(
             template_row: None,
             fanout: outcome.fanout,
         });
+    }
+    // Standalone trailing `^id` naming, phase two: flip the claimed
+    // items to `TaskWithBlockId` now that routing settled.
+    for (claimed, block_id) in standalone_ids {
+        if let Some(item) = items.iter_mut().find(|item| item.index == claimed)
+        {
+            item.parsed.kind = CaptureKind::TaskWithBlockId { block_id };
+        }
     }
     // Past stacks: maximal runs of consecutive Past items, across same-line
     // chains and blank-line boundaries. Every other item interrupts runs.

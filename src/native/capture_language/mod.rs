@@ -22,6 +22,7 @@ mod completion;
 mod dependencies;
 mod directive;
 mod draft;
+pub(crate) mod draft_refs;
 mod drawer_bullet;
 mod editor_classify;
 mod editor_model;
@@ -140,7 +141,11 @@ mod type_marker;
 /// `@route+id` edits, reports byte-accurate `sase_block_payload` spans, and
 /// keeps those spans out of completion, rewrite, and route interpretation.
 /// Grammar 53 retires the two legacy agent request tags and reserves them from
-/// configuration and capture rewrites.
+/// configuration and capture rewrites. It also lexes draft-local references
+/// (`&-` / `&^id` plus the `*`, `~`, and `~~` forms), names standalone
+/// blank-line tasks with a trailing `^id`, and reports `draft_ref` spans plus
+/// the draft target table diagnostics; execution keeps refusing valid draft
+/// refs until the planner phases land.
 pub(crate) const GRAMMAR_REVISION: u32 = 53;
 
 #[cfg(test)]

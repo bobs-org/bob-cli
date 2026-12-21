@@ -130,6 +130,7 @@ mod chain;
 mod clip_source_anchors;
 mod completion;
 mod draft;
+mod draft_refs;
 mod drawer_bullet;
 mod editor_modes;
 mod editor_spans;

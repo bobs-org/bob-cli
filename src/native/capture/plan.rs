@@ -421,6 +421,11 @@ fn plan_capture_batch_inner(
         .map(|item| item.template_row.clone())
         .collect();
     let mut parsed_items = parsed_draft.items;
+    // Draft-local pre-pass (grammar 53): standalone trailing `^id`
+    // naming and the `DraftTargetTable` with every refusal. Valid draft
+    // refs fail closed here until the planner phases land; the
+    // parse-time diagnostics are final and shared with `capture-parse`.
+    draft_local_pre_pass(&request.bob_dir, &parsed_items)?;
     // Albums never host tasks: an explicit `--route`, a draft-wide
     // `@@route`, or an inline `@route` naming an album refuses before
     // anything stages, leaving files unchanged.
@@ -1601,6 +1606,406 @@ fn plan_capture_batch_inner(
 
 /// Whether an item may write clipboard rows, so clip provenance tracking
 /// snapshots notes only for items that can need it.
+/// Draft-local pre-pass (grammar 53): standalone trailing `^id` naming,
+/// the `DraftTargetTable` with every refusal, and the temporary
+/// fail-closed refusal for valid draft refs. Runs on the expanded items
+/// before anything stages, so `bob capture` and `--dry-run` refuse
+/// without touching the vault.
+fn draft_local_pre_pass(
+    bob_dir: &Path,
+    items: &[capture_language::ParsedCaptureItem],
+) -> Result<(), CaptureError> {
+    use capture_language::draft_refs::{DraftItemTarget, DraftTargetTable};
+    // Standalone trailing `^id` naming already ran at parse time
+    // (`draft.rs`, before `@@` inheritance), so their anchors resolve
+    // like every other explicit ID here.
+    let targets: Vec<DraftItemTarget> = items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| execution_draft_target(position, item))
+        .collect();
+    let table = DraftTargetTable::build(targets);
+    // Duplicate IDs stay on the established execution path (item/line
+    // `block ID ... already exists` refusals); the table's duplicate
+    // diagnostics surface inline through `capture-parse` only.
+    for (index, item) in items.iter().enumerate() {
+        let mut at: Vec<(&str, &capture_language::ParsedDependency)> =
+            Vec::new();
+        for dependency in &item.parsed.dependencies {
+            if dependency.draft_ref.is_some() {
+                at.push(("&", dependency));
+            }
+        }
+        for blocked in &item.parsed.blocked_tasks {
+            if blocked.draft_ref.is_some() {
+                at.push(("*", blocked));
+            }
+        }
+        // Resolve first so `&- *-` on one item reports the self-loop
+        // (both edges resolve) rather than a two-cycle.
+        let mut resolved_at: Vec<(
+            &str,
+            &capture_language::ParsedDependency,
+            Result<
+                capture_language::draft_refs::ResolvedDraftRef,
+                capture_language::draft_refs::DraftDiagnostic,
+            >,
+        )> = Vec::new();
+        for (sigil, dependency) in at {
+            let draft_ref = dependency
+                .draft_ref
+                .as_ref()
+                .expect("gated on draft_ref above");
+            let range = dependency.span.unwrap_or((item.start, item.end));
+            resolved_at.push((
+                sigil,
+                dependency,
+                table.resolve(index, draft_ref, sigil, range),
+            ));
+        }
+        let self_loop =
+            resolved_at.iter().any(|(sigil, dependency, result)| {
+                *sigil == "&"
+                    && result.is_ok()
+                    && matches!(
+                        dependency.draft_ref.as_ref(),
+                        Some(capture_language::draft_refs::DraftRef::Previous)
+                    )
+            }) && resolved_at.iter().any(|(sigil, dependency, result)| {
+                *sigil == "*"
+                    && result.is_ok()
+                    && matches!(
+                        dependency.draft_ref.as_ref(),
+                        Some(capture_language::draft_refs::DraftRef::Previous)
+                    )
+            });
+        if self_loop {
+            return Err(CaptureError::usage_code(
+                format!(
+                    "\"{}\" cannot depend on itself",
+                    short_target_title(&item.parsed.body),
+                ),
+                "local_ref_self",
+            ));
+        }
+        if let Some((_sigil, dependency, result)) = resolved_at.first() {
+            let draft_ref = dependency
+                .draft_ref
+                .as_ref()
+                .expect("gated on draft_ref above");
+            match result {
+                Ok(_) => {
+                    return Err(CaptureError::usage_code(
+                        format!(
+                            "`{}` refers to a task in this capture, which \
+                             `bob capture` cannot wire yet \
+                             (`local_ref_unsupported`); capture the tasks \
+                             first, then add the link",
+                            dependency.raw,
+                        ),
+                        "local_ref_unsupported",
+                    ));
+                }
+                Err(diagnostic) => {
+                    let mut message = diagnostic.message.clone();
+                    if diagnostic.code == "local_ref_unknown"
+                        && let Some(hint) =
+                            unknown_vault_hint(bob_dir, items, draft_ref)
+                    {
+                        message.push_str(&hint);
+                    }
+                    return Err(CaptureError::usage_code(
+                        message,
+                        diagnostic.code,
+                    ));
+                }
+            }
+        }
+        for relation in &item.parsed.relations {
+            let Some(draft_ref) = relation.draft_ref.as_ref() else {
+                continue;
+            };
+            let sigil = match relation.direction {
+                capture_language::RelationDirection::To => "~",
+                capture_language::RelationDirection::From => "~~",
+            };
+            let range = relation.span.unwrap_or((item.start, item.end));
+            match table.resolve(index, draft_ref, sigil, range) {
+                Ok(_) => {
+                    return Err(CaptureError::usage_code(
+                        format!(
+                            "`{}` refers to a task in this capture, which \
+                             `bob capture` cannot wire yet \
+                             (`local_ref_unsupported`); capture the tasks \
+                             first, then add the link",
+                            relation.raw,
+                        ),
+                        "local_ref_unsupported",
+                    ));
+                }
+                Err(diagnostic) => {
+                    return Err(CaptureError::usage_code(
+                        diagnostic.message.clone(),
+                        diagnostic.code,
+                    ));
+                }
+            }
+        }
+    }
+    // The cycle check runs over resolved `&` / `*` edges only; relation
+    // edges are not dependencies.
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    for (index, item) in items.iter().enumerate() {
+        let mut at: Vec<(bool, &capture_language::ParsedDependency)> =
+            Vec::new();
+        for dependency in &item.parsed.dependencies {
+            if dependency.draft_ref.is_some() {
+                at.push((false, dependency));
+            }
+        }
+        for blocked in &item.parsed.blocked_tasks {
+            if blocked.draft_ref.is_some() {
+                at.push((true, blocked));
+            }
+        }
+        for (is_blocked, dependency) in at {
+            let draft_ref = dependency
+                .draft_ref
+                .as_ref()
+                .expect("gated on draft_ref above");
+            let resolved = table.resolve(
+                index,
+                draft_ref,
+                if is_blocked { "*" } else { "&" },
+                dependency.span.unwrap_or((item.start, item.end)),
+            );
+            let Ok(resolved) = resolved else { continue };
+            match draft_ref {
+                capture_language::draft_refs::DraftRef::Previous => {
+                    if is_blocked {
+                        edges.push((index - 1, index));
+                    } else {
+                        edges.push((index, resolved.item));
+                    }
+                }
+                capture_language::draft_refs::DraftRef::Anchor { .. } => {
+                    if is_blocked {
+                        edges.push((resolved.item, index));
+                    } else {
+                        edges.push((index, resolved.item));
+                    }
+                }
+            }
+        }
+    }
+    if let Some(diagnostic) = table.check_cycles(&edges) {
+        return Err(CaptureError::usage_code(
+            diagnostic.message.clone(),
+            diagnostic.code,
+        ));
+    }
+    Ok(())
+}
+
+/// One parsed execution item as the draft table sees it. Anchors only
+/// name tasks this capture creates; existing-task selections never
+/// anchor, and project-note creations anchor nothing (their slug names
+/// the note, whose task is `^prj`).
+fn execution_draft_target(
+    position: usize,
+    item: &capture_language::ParsedCaptureItem,
+) -> capture_language::draft_refs::DraftItemTarget {
+    use capture_language::CaptureKind;
+    let parsed = &item.parsed;
+    let (can_be_target, project_note, explicit_id, kind_word) = match &parsed
+        .kind
+    {
+        CaptureKind::Task => (true, false, None, "task"),
+        CaptureKind::TaskWithBlockId { block_id } => {
+            (true, false, Some(block_id.clone()), "task")
+        }
+        CaptureKind::Pomodoro {
+            block_id,
+            start,
+            close,
+            ..
+        } => {
+            if start.is_some() {
+                (false, false, None, "Pomodoro start")
+            } else if close.is_some() {
+                (false, false, None, "Pomodoro close")
+            } else if parsed.body.trim().is_empty() {
+                (true, false, None, "task")
+            } else {
+                (true, false, Some(block_id.clone()), "task")
+            }
+        }
+        CaptureKind::ProjectNote { block_id, .. } => {
+            (true, true, Some(block_id.clone()), "project note")
+        }
+        CaptureKind::TaskToggle { .. }
+        | CaptureKind::PomodoroLink { .. }
+        | CaptureKind::SubBullet { .. } => (true, false, None, "task"),
+        CaptureKind::TaskTag { .. } => (false, false, None, "task-tag edit"),
+        CaptureKind::TaskSaseBlock { .. } => {
+            (false, false, None, "SASE block edit")
+        }
+        CaptureKind::Bullet { .. } => (false, false, None, "section bullet"),
+        CaptureKind::Transfer { .. } => (false, false, None, "transfer"),
+        CaptureKind::Ref { .. } => (false, false, None, "reference"),
+        CaptureKind::PomodoroNote => (false, false, None, "Pomodoro note"),
+        CaptureKind::PomodoroAdjust { .. } => {
+            (false, false, None, "Pomodoro session adjustment")
+        }
+        CaptureKind::PomodoroShift { .. } => {
+            (false, false, None, "Pomodoro session shift")
+        }
+        CaptureKind::PomodoroSplit { .. } => {
+            (false, false, None, "Pomodoro split")
+        }
+        CaptureKind::PomodoroMerge { .. } => {
+            (false, false, None, "Pomodoro merge")
+        }
+        CaptureKind::PomodoroClose { .. } => {
+            (false, false, None, "Pomodoro close")
+        }
+        CaptureKind::PomodoroPast { .. } => {
+            (false, false, None, "Pomodoro past")
+        }
+        CaptureKind::PomodoroStart { .. } => {
+            (false, false, None, "Pomodoro start")
+        }
+        CaptureKind::TaskComplete { .. } => {
+            (false, false, None, "task completion")
+        }
+        CaptureKind::NotePull { .. } => (false, false, None, "note pull"),
+        CaptureKind::RecordNote { .. } => (false, false, None, "record note"),
+        CaptureKind::RecordUpdate { .. } => {
+            (false, false, None, "record update")
+        }
+        CaptureKind::NotebookNote { .. }
+        | CaptureKind::NotebookSubNote { .. } => {
+            (false, false, None, "notebook note")
+        }
+        CaptureKind::NotebookCreate { .. } => {
+            (false, false, None, "notebook creation")
+        }
+    };
+    capture_language::draft_refs::DraftItemTarget {
+        index: position,
+        route: parsed.route.clone(),
+        explicit_id,
+        can_be_target,
+        multi_target: item
+            .fanout
+            .as_ref()
+            .is_some_and(|fanout| fanout.count > 1),
+        project_note,
+        title: short_target_title(&parsed.body),
+        kind_word: kind_word.to_string(),
+        id_span: None,
+        title_span: None,
+        list_key: item
+            .list
+            .as_ref()
+            .map(|list| (list.header_start, list.header_end)),
+    }
+}
+
+/// First line of an execution body, trimmed and shortened for messages.
+fn short_target_title(body: &str) -> String {
+    const LIMIT: usize = 60;
+    let first = body.lines().next().unwrap_or_default().trim();
+    if first.len() <= LIMIT {
+        return first.to_string();
+    }
+    let mut end = LIMIT;
+    while !first.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &first[..end])
+}
+
+/// The vault hint for an unknown anchor: when a draft-routed note on
+/// disk already carries the `^id`, teach the vault locator. Bounded to
+/// the draft's own routes, so the refusal itself stays I/O-light.
+fn unknown_vault_hint(
+    bob_dir: &Path,
+    items: &[capture_language::ParsedCaptureItem],
+    draft_ref: &capture_language::draft_refs::DraftRef,
+) -> Option<String> {
+    let block_id = match draft_ref {
+        capture_language::draft_refs::DraftRef::Anchor { block_id } => block_id,
+        capture_language::draft_refs::DraftRef::Previous => return None,
+    };
+    let mut routes: Vec<&str> = Vec::new();
+    for item in items {
+        if let Some(route) = item.parsed.route.as_deref()
+            && !routes.contains(&route)
+        {
+            routes.push(route);
+        }
+    }
+    for route in routes {
+        let path = bob_dir.join(format!("{route}.md"));
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !note_has_block_id(&text, block_id) {
+            continue;
+        }
+        let note = route.rsplit('/').next().unwrap_or(route);
+        return Some(format!(
+            " (`{note}.md` already has `^{block_id}`; write \
+             `&{route}:{block_id}`)"
+        ));
+    }
+    None
+}
+
+/// Whether note text carries the `^id` token outside code spans and
+/// wikilinks.
+fn note_has_block_id(text: &str, block_id: &str) -> bool {
+    let token = format!("^{block_id}");
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if text[index..].starts_with("[[") {
+            if let Some(close) = text[index + 2..].find("]]") {
+                index += 2 + close + 2;
+                continue;
+            }
+            break;
+        }
+        if bytes[index] == b'`' {
+            if let Some(next) = text[index + 1..].find('`') {
+                index += 1 + next + 1;
+                continue;
+            }
+            break;
+        }
+        if text[index..].starts_with(token.as_str())
+            && text[index + token.len()..]
+                .chars()
+                .next()
+                .is_none_or(|next| !is_block_id_char(next))
+        {
+            return true;
+        }
+        index += text[index..]
+            .chars()
+            .next()
+            .map(|character| character.len_utf8())
+            .unwrap_or(1);
+    }
+    false
+}
+
+/// ASCII block-ID bytes, matching the capture grammar.
+fn is_block_id_char(character: char) -> bool {
+    character.is_ascii_alphanumeric() || character == '-'
+}
+
 fn item_may_clip(parsed: &ParsedCaptureText, request: &CaptureRequest) -> bool {
     parsed.has_clip_site() || request.forced_clip.is_some()
 }

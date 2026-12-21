@@ -94,6 +94,8 @@ unknown alphabetic options fail. `--` makes `-o` and `--flag` text.
 | [`%c` / `%c<N>`](#percent-clipboard) | Capture clipboard as child bullets |
 | [`#<type>`](#hash-type) | Type a task or retype its target |
 
+Draft-local targets (`&-` / `&^id`, `*-` / `*^id`, `~-` / `~^id`, `~~-` / `~~^id`) name same-capture tasks; see [draft-local references](json-capture.md#draft-local-refs).
+
 ## Overloaded markers
 
 | Marker | Context | Meaning |
@@ -655,7 +657,7 @@ The source of truth is the managed Depends-On child, not the field:
 ```
 
 A selected `&note:block-id` with no owner is incomplete
-(`dependency_target`): type task text or `+` to choose an existing owner.
+(`dependency_target`).
 
 Contract: [Adding prerequisites with '&'](../capture.md#adding-prerequisites-with).
 
@@ -784,8 +786,7 @@ bob capture 'Fix trip ~work:foo||prompted-by'
 ```
 
 A selected `~note:block-id` with no owner is incomplete
-(`dependency_target`): type task text or `+` to choose an existing
-owner. A bare `~` / `~query` / `~note:` needs `relation_target`; a
+(`dependency_target`). A bare `~` / `~query` / `~note:` needs `relation_target`; a
 label position (`~note:id|`, `~note:id||`) needs `relation_label`.
 
 Contract: [Linking tasks with '~' and '~~'](../capture.md#linking-tasks).

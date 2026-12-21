@@ -1145,7 +1145,8 @@ impl From<super::merge_in::MergeInSource> for MergeInSource {
 /// One complete `~` / `~~` modifier on an execution item, in typed
 /// order. Mirrors [`RelationEntry`](super::editor_model::RelationEntry)
 /// without spans: the writer resolves `note`/`block_id` against staged
-/// vault contents.
+/// vault contents. A draft-local modifier carries `draft_ref` with empty
+/// `note` / `block_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedRelation {
     /// Exact typed text, sigil included.
@@ -1153,8 +1154,9 @@ pub(crate) struct ParsedRelation {
     /// `to` for `~`, `from` for `~~`.
     pub(crate) direction: super::editor_model::RelationDirection,
     /// Vault-relative note identity (quotes removed, escapes decoded).
+    /// Empty for draft-local modifiers.
     pub(crate) note: String,
-    /// Related task block ID.
+    /// Related task block ID. Empty for draft-local modifiers.
     pub(crate) block_id: String,
     /// Whether the note was a `"quoted component"`.
     pub(crate) quoted: bool,
@@ -1162,6 +1164,8 @@ pub(crate) struct ParsedRelation {
     pub(crate) hidden: bool,
     /// Normalised label, when `|label` was typed.
     pub(crate) label: Option<String>,
+    /// Draft-local reference (`~-` / `~^id`), when the modifier is one.
+    pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
     /// Absolute UTF-8 byte range in the original capture draft. Absent for
     /// relations synthesized by internal planning helpers.
     pub(crate) span: Option<(usize, usize)>,
@@ -1170,17 +1174,21 @@ pub(crate) struct ParsedRelation {
 /// One complete `&note:block-id` modifier on an execution item, in typed
 /// order. Mirrors the editor [`DependencyEntry`](super::editor_model::DependencyEntry)
 /// without spans: the writer resolves `note`/`block_id` against staged
-/// vault contents.
+/// vault contents. A draft-local modifier carries `draft_ref` with empty
+/// `note` / `block_id`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedDependency {
     /// Exact typed text, sigil included.
     pub(crate) raw: String,
     /// Vault-relative note identity (quotes removed, escapes decoded).
+    /// Empty for draft-local modifiers.
     pub(crate) note: String,
-    /// Prerequisite block ID.
+    /// Prerequisite block ID. Empty for draft-local modifiers.
     pub(crate) block_id: String,
     /// Whether the note was a `"quoted component"`.
     pub(crate) quoted: bool,
+    /// Draft-local reference (`&-` / `&^id`), when the modifier is one.
+    pub(crate) draft_ref: Option<super::draft_refs::DraftRef>,
     /// Absolute UTF-8 byte range in the original capture draft. Absent for
     /// dependencies synthesized by internal planning helpers.
     pub(crate) span: Option<(usize, usize)>,

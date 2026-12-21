@@ -629,6 +629,7 @@ pub(crate) fn claim_bang_item(item: &CaptureItem<'_>) -> Option<BangClaim> {
                         ),
                         start: dependency.start,
                         end: dependency.end,
+                        draft_rewrite: None,
                     }));
                 }
                 return Some(BangClaim::Complete(dependency));
@@ -646,6 +647,7 @@ pub(crate) fn claim_bang_item(item: &CaptureItem<'_>) -> Option<BangClaim> {
                 message,
                 start: dependency.start,
                 end: base + trimmed.len(),
+                draft_rewrite: None,
             }))
         }
         ScannedDependency::Partial { raw, start, end } => {
@@ -669,6 +671,7 @@ pub(crate) fn claim_bang_item(item: &CaptureItem<'_>) -> Option<BangClaim> {
                 message: bang_invalid_wrapped(&invalid.raw, &message),
                 start: invalid.start,
                 end: invalid.end,
+                draft_rewrite: invalid.draft_rewrite.clone(),
             }))
         }
         ScannedDependency::Escaped { .. } => None,
