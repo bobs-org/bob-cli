@@ -468,6 +468,11 @@ tooltip carries the whole reason. A `running` note with `observed_at` reads
 `◌ Checking · seen 4m ago`. Clicking a dispatch chip opens the view-only
 Agent Card.
 
+A task link whose target carries an active agent also wears a quiet robot mark
+with a state pip after the link, gated by the same **Toggle agent chips**
+switch ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)).
+The pip uses this chip's tones. Clicking the mark opens the Agent Card.
+
 A missing, not-yet-indexed, or damaged note (no `agent`, `run`, `state`, or
 `evidence`), or a state the plugin does not know, shows a neutral
 `⋯ no status` chip instead of a guess. A closed owner line (`[x]` or `[-]`)

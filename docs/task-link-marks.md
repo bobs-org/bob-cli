@@ -28,9 +28,12 @@ after:  Blocked on ⊖ bob > ^gcal-projects, see also dev_tools > ^z-241023-0r
                                                      (non-task block: unchanged)
 ```
 
-The ring is the only change. Link text, link color, underline, hover preview, and
-click behavior stay Obsidian's own. Nothing is written to the vault. Without the
-plugin, the vault looks exactly as it does today.
+This contract owns only the ring. Link text, link color, underline, hover preview, and
+click behavior stay Obsidian's own. An active agent on the target task adds a robot
+mark after the link
+([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)).
+Nothing is written to the vault. Without the plugin, the vault looks exactly as it does
+today.
 
 ## Principles
 
@@ -102,7 +105,11 @@ A link gets a ring only when **all** of these hold:
    ring. A ledger row that links one of the note's Event Tasks wears that event's
    time pill before the link ([Event link times](event-link-times.md)). When the
    linked task is off-clock, the row also wears the off-clock link chip after the
-   link ([Off-clock link chips](off-clock-link-chips.md)). A row can wear both.
+   link ([Off-clock link chips](off-clock-link-chips.md)). A row can wear both. Under
+   `ledger_rows = show`, a ledger row whose task has an active agent also wears the
+   robot mark after the link
+   ([Task link agent marks](reference/plugins/agent-chips.md#task-link-agent-marks)),
+   before the off-clock chip.
 6. **The target is a task.** The link resolves to a file
    (`getFirstLinkpathDest(linkpath, sourcePath)`; an empty linkpath means the source
    note). The block id names exactly one line in that file. That line is a list item
