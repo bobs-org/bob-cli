@@ -22,8 +22,10 @@ impl Fixture {
         let dir = tempfile::tempdir().expect("temp vault");
         fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
         let cache = dir.path().join("cache");
+        let config = dir.path().join("config.yml");
         let env = TestEnvGuard::set(&[
             ("XDG_CACHE_HOME", Some(cache.as_os_str())),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
             ("BOB_NO_CACHE", None),
             ("BOB_NOW", Some(OsStr::new("2026-12-15 09:00"))),
             ("TZ", Some(OsStr::new("UTC"))),
@@ -399,7 +401,7 @@ fn both_request_digests_protect_exact_sase_source_bytes() {
 }
 
 #[test]
-fn a_named_machine_is_invalid_on_schema_two_and_changes_intent_digest() {
+fn a_named_machine_is_present_and_changes_intent_digest() {
     let vault = Fixture::new();
     vault.write(
         "work.md",
@@ -420,12 +422,11 @@ fn a_named_machine_is_invalid_on_schema_two_and_changes_intent_digest() {
          \t```\n",
     );
     let named = vault.one("work:exact");
-    assert_eq!(named.sase_block.state, "invalid");
-    assert_eq!(named.sase_block.text, None);
-    assert_eq!(named.sase_block.revision, None);
+    assert_eq!(named.sase_block.state, "present");
+    assert_eq!(named.sase_block.text.as_deref(), Some("#plan"));
+    assert!(named.sase_block.revision.is_some());
     assert_eq!(named.sase_block.line, Some(2));
-    assert_eq!(named.sase_block.diagnostics.len(), 1);
-    assert_eq!(named.sase_block.diagnostics[0].code, "named_sase_machine");
+    assert!(named.sase_block.diagnostics.is_empty());
     assert_ne!(named.digest, hostless.digest);
     assert_ne!(named.intent_digest, hostless.intent_digest);
 
@@ -436,11 +437,11 @@ fn a_named_machine_is_invalid_on_schema_two_and_changes_intent_digest() {
          \t```\n",
     );
     let machine_only = vault.one("work:exact");
-    assert_eq!(machine_only.sase_block.state, "invalid");
-    assert_eq!(
-        machine_only.sase_block.diagnostics[0].code,
-        "named_sase_machine"
-    );
+    assert_eq!(machine_only.sase_block.state, "present");
+    assert_eq!(machine_only.sase_block.text.as_deref(), Some(""));
+    assert!(machine_only.sase_block.diagnostics.is_empty());
+    assert_ne!(machine_only.digest, hostless.digest);
+    assert_ne!(machine_only.intent_digest, hostless.intent_digest);
 }
 
 #[test]

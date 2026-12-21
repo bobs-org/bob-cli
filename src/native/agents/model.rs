@@ -39,6 +39,7 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
     "evidence",
     "content",
     "request",
+    "dispatch_host",
     "bead",
     "reason",
     "observed_at",
@@ -58,6 +59,7 @@ pub(crate) const FRONTMATTER_KEYS: &[&str] = &[
 /// never appended to a note while empty.
 pub(crate) const DISPATCH_KEYS: &[&str] = &[
     "request",
+    "dispatch_host",
     "bead",
     "reason",
     "observed_at",
@@ -106,8 +108,8 @@ pub(crate) fn parse_gate_id(raw: &str) -> Result<Option<String>, &'static str> {
 ///
 /// All twelve words are reserved. Every writer may write `running`,
 /// `review`, `review_thin`, `declined`, `failed`, and `unknown`. The
-/// dispatch loop (`--origin dispatch`, pinned to `agents.writer`) may also
-/// write `claimed`, `queued`, `held`, `needs_you`, and `dropped`.
+/// dispatch loop (`--origin dispatch`, checked against the request owner)
+/// may also write `claimed`, `queued`, `held`, `needs_you`, and `dropped`.
 /// `accepted` is written only by `bob agents accept`, never by `update`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -409,6 +411,8 @@ pub(crate) struct AgentFacts {
     pub(crate) state_since: Option<String>,
     pub(crate) model: Option<String>,
     pub(crate) host: Option<String>,
+    /// Machine that created a dispatch claim. Missing on older and manual notes.
+    pub(crate) dispatch_host: Option<String>,
     pub(crate) launched_at: Option<String>,
     pub(crate) ended_at: Option<String>,
     pub(crate) outcome: Option<String>,
@@ -476,6 +480,7 @@ impl AgentFacts {
             "state_since" => text(&self.state_since),
             "model" => text(&self.model),
             "host" => text(&self.host),
+            "dispatch_host" => text(&self.dispatch_host),
             "launched_at" => text(&self.launched_at),
             "ended_at" => text(&self.ended_at),
             "outcome" => text(&self.outcome),

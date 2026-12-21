@@ -9,8 +9,9 @@ summary: >-
   recipe fence in Zone 3 between managed links and requirements; writers emit a
   bare tab-indented `sase` fence, and signed agents cannot edit it.
 metadata:
-  status: accepted
+  status: superseded-in-part
   decided: 2026-12-20
+  superseded_by: decisions:machine-owns-agent-request
 ---
 
 **Applies to.** bob-cli writers and readers; bob-plugins and Bob Mac Capture draw from
@@ -108,3 +109,5 @@ other than Zone 3; or CommonMark or Obsidian fence handling breaks the bare form
 Supersedes in part [[decisions:task-block-anatomy]]: direct children now sit in seven
 writer zones, with a task's single direct SASE block in Zone 3 between managed links
 and requirements; the roles, note homes, and dot rule otherwise stand.
+
+Superseded in part by [[decisions:machine-owns-agent-request]]: the request record now reports machine ownership and uses schema 3. SASE block placement, opaque payload handling, and the remaining writer rules stay.

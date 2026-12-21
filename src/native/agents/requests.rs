@@ -55,6 +55,8 @@ use crate::native::{
     vault_links::{LinkResolution, NoteIndex},
 };
 
+use super::ownership::{MachineOwnership, MachineRouting};
+
 /// Length of the hex block digest. The dispatch loop keys requests as
 /// `bob:req:<digest>`, so the digest is wider than a line ref's 8 hex.
 pub(crate) const DIGEST_LEN: usize = 12;
@@ -77,8 +79,8 @@ const UNTITLED: &str = "(untitled)";
 pub(crate) const MAX_REQUEST_ATTACHMENT_BYTES: u64 = 16 * 1024 * 1024;
 
 const FACTS_NAMESPACE: &str = "agent_requests";
-const FACTS_SCHEMA: u32 = 2;
-const FACTS_INPUT: &[u8] = b"agent-requests-v2";
+const FACTS_SCHEMA: u32 = 3;
+const FACTS_INPUT: &[u8] = b"agent-requests-v3";
 
 const IMAGE_EXTENSIONS: &[&str] = &[
     "apng", "avif", "bmp", "gif", "heic", "jpeg", "jpg", "png", "svg", "tif",
@@ -104,7 +106,7 @@ static MARKDOWN_IMAGE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 // ------------------------------------------------------------------ model
 
-/// One request record (`schema_version: 2`).
+/// One request record (`schema_version: 3`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Request {
     /// The stable task key: `path#^block-id`, or `path@hex8[~N]` for a task
@@ -135,6 +137,8 @@ pub(crate) struct Request {
     /// it comes second; otherwise the live `#agent` tag, or null.
     pub(crate) mode: Option<&'static str>,
     pub(crate) parent_chain: Vec<ChainEntry>,
+    /// The configured machine that owns this request.
+    pub(crate) machine: MachineOwnership,
     pub(crate) sase_block: SaseBlockRecord,
     pub(crate) snapshot: Snapshot,
     pub(crate) flags: Flags,
@@ -156,32 +160,6 @@ pub(crate) struct SaseBlockDiagnostic {
     pub(crate) code: &'static str,
     pub(crate) line: usize,
     pub(crate) message: &'static str,
-}
-
-impl SaseBlockRecord {
-    /// Schema 2 interim: a well-formed fence that names a machine is
-    /// `invalid` so today's sase-bob refuses it instead of running it on
-    /// athena. Schema 3 (ownership) replaces this overlay.
-    pub(crate) fn for_requests(block: &SaseBlock) -> Self {
-        match block {
-            SaseBlock::Present {
-                machine: Some(_),
-                line,
-                ..
-            } => Self {
-                state: "invalid",
-                text: None,
-                line: Some(*line),
-                revision: None,
-                diagnostics: vec![SaseBlockDiagnostic {
-                    code: "named_sase_machine",
-                    line: *line,
-                    message: "This SASE block names a machine; dispatch waits for requests schema 3.",
-                }],
-            },
-            other => Self::from(other),
-        }
-    }
 }
 
 impl From<&SaseBlock> for SaseBlockRecord {
@@ -635,6 +613,7 @@ struct Vault<'a> {
     root: &'a Path,
     settings: &'a NoteTaskSettings,
     agents_folder: &'a str,
+    machine_routing: MachineRouting,
     note_index: NoteIndex,
     today: chrono::NaiveDate,
     /// Tasks id → whether any task with that id is open. Built lazily.
@@ -680,11 +659,13 @@ impl<'a> Vault<'a> {
         settings: &'a NoteTaskSettings,
         agents_folder: &'a str,
         paths: &[PathBuf],
+        machine_routing: MachineRouting,
     ) -> Self {
         Self {
             root,
             settings,
             agents_folder,
+            machine_routing,
             note_index: NoteIndex::from_paths(
                 paths.iter().map(|path| relative_of(root, path)),
             ),
@@ -805,7 +786,9 @@ pub(crate) fn scan_requests(
 ) -> Result<RequestScan, RequestError> {
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let routing = MachineRouting::load()
+        .map_err(|error| RequestError::refused(error.code, error.message))?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
     let facts = vault.load_facts(&paths);
     let mut requests = Vec::new();
     for (relative, fact) in &facts {
@@ -849,7 +832,9 @@ pub(crate) fn request_for_task(
     let parsed = ParsedLocator::parse(locator)?;
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let routing = MachineRouting::load()
+        .map_err(|error| RequestError::refused(error.code, error.message))?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
     let (relative, contents) =
         read_located_note(root, &vault.note_index, &parsed)?;
     let note = NoteView::new(&contents, &settings);
@@ -885,7 +870,13 @@ fn task_image_candidates(
         .iter()
         .filter(|row| row.owner_line == resolved.task.line_index)
         .collect();
-    let mut vault = Vault::new(root, &settings, agents_folder, &[]);
+    let mut vault = Vault::new(
+        root,
+        &settings,
+        agents_folder,
+        &[],
+        MachineRouting::default(),
+    );
     let mut candidates: Vec<TaskImageCandidate> = Vec::new();
     let mut add_line = |line: &str,
                         kind: &'static str,
@@ -1191,7 +1182,9 @@ pub(crate) fn request_for_note_line(
     let normalized = normalize_note_arg(note_raw)?;
     let settings = note_tasks::read_settings(root);
     let paths = live_notes(root)?;
-    let mut vault = Vault::new(root, &settings, agents_folder, &paths);
+    let routing = MachineRouting::load()
+        .map_err(|error| RequestError::refused(error.code, error.message))?;
+    let mut vault = Vault::new(root, &settings, agents_folder, &paths, routing);
     let requested_path = root.join(&normalized);
     let root_canon = root.canonicalize().map_err(|error| {
         RequestError::io(format!(
@@ -1738,7 +1731,10 @@ impl Vault<'_> {
             eligible: lane.is_eligible(),
             mode: agent_tags::request_mode(line),
             parent_chain: self.parent_chain(relative, Some(note.contents)),
-            sase_block: SaseBlockRecord::for_requests(
+            machine: self
+                .machine_routing
+                .for_block(note.scan.sase_block(task.line_index)),
+            sase_block: SaseBlockRecord::from(
                 note.scan.sase_block(task.line_index),
             ),
             snapshot: self.snapshot(relative, note, task, &owned),

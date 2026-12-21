@@ -207,12 +207,12 @@ character that would open a list, heading, or quote is escaped.
 | Command | Effect |
 | --- | --- |
 | `bob agents accept -a STEM` | Accepts a returned run: completes the bound task and sets `accepted` ([accept](#accept)). Agents are refused |
-| `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [writer-pinned](#writer-pin) ([anchor](#anchor)) |
+| `bob agents anchor -t LOCATOR -e DIGEST -R REVISION -n N -o dispatch` | Gives one requested task a block ID for dispatch; [owner-checked](#writer-pin) ([anchor](#anchor)) |
 | `bob agents bind -t LOCATOR -a NAME [...]` | Binds an agent run to its task: the one task-line write ([bind](#bind)); `-s claimed -o dispatch` [claims](#claim) it |
 | `bob agents drop -a STEM` | Drops a run without touching the bound task ([drop](#drop)). Agents are refused |
 | `bob agents list` | Read-only. Every agent note, newest `state_since` first |
 | `bob agents redo -a STEM --feedback-file PATH` | Records a change request on a returned run ([redo](#redo)). Agents are refused |
-| `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [writer-pinned](#writer-pin) ([refuse](#refuse)) |
+| `bob agents refuse -t LOCATOR -r REASON -F FIX -o dispatch [-c]` | Writes or clears one refusal row under a task; [owner-checked](#writer-pin) ([refuse](#refuse)) |
 | `bob agents relink -a STEM -L FILE|-` | Rewrites only evidence link suffixes, guarded by index and exact expected item text |
 | `bob agents requests [-t LOCATOR \| -n NOTE -l N]` | Read-only. Every live `#agent`-family task, or one task ([requests](#requests)) |
 | `bob agents show -a STEM` | Read-only. One agent note |
@@ -251,7 +251,7 @@ under the vault lock, with an atomic write, and never commits:
   byte-identical.
 
 `-O dispatch` (`--origin`) marks a dispatch-loop write. It is
-[writer-pinned](#writer-pin), may also write `claimed`, `queued`, `held`,
+[owner-checked](#writer-pin), may also write `claimed`, `queued`, `held`,
 `needs_you`, and `dropped`, and unlocks the dispatch-only options:
 
 | Option | Writes |
@@ -342,14 +342,15 @@ byte-identical. Binding a run to a second task exits 2 (`agent_run_bound`).
 
 `bob agents bind -t LOCATOR -a BEAD -s claimed -o dispatch -q REQUEST -B BEAD`
 is the dispatch bridge's bind. The four flags are only valid together, and
-the write is [writer-pinned](#writer-pin). The task-line write is the same
-as a bind's, but the note differs:
+the write is [owner-checked](#writer-pin) against task bytes read under the
+vault lock. The task-line write is the same as a bind's, but the note differs:
 
 - It is written with `state: claimed`, `origin: dispatch`, `request`, and
   `bead`, and with `run` set to the request ID (`-r`, when given, must equal
   `-q`).
 - It records no `host` and no `launched_at`, because the worker's host is
-  not known yet (`-H` is a usage error in claim mode). The Work Log entry
+  not known yet (`-H` is a usage error in claim mode). It stamps the
+  claiming machine in sparse `dispatch_host`. The Work Log entry
   reads `🤖 <name> picked up`.
 
 ```markdown
@@ -371,7 +372,7 @@ A claim is keyed by its request:
 - **Conflict.** Another request for the same task and agent, or the same
   request with another bead, exits 2 (`request_conflict`) and writes nothing.
 - **Supersede.** `-U STEM` (`--supersedes`) names the generation on the
-  task line to replace. It is claim-only and [writer-pinned](#writer-pin).
+  task line to replace. It is claim-only and [owner-checked](#writer-pin).
   Bind swaps that one agent link for the new stem, stamps one Work Log
   line, and writes sparse `next: <new stem>` on the prior note, which
   otherwise stays intact. An exact retry is a no-op.
@@ -528,7 +529,8 @@ Each record carries:
 | `eligible` | The lane allows dispatch |
 | `mode` | `agent` from `#agent`; `agent_plan` or `agent_research` when any retired tag is on the line, even second; otherwise null. Retired values are refusal signals, not launch modes |
 | `parent_chain[]` | The residence note, then each `parent` up to the root: `stem`, `path`, `kind` (`area`, `project`, `notebook`, `album`, `record`, or `note`), `project_name_aliases[]`, and frontmatter `sase_project` or null |
-| `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. Schema 2 reports a well-formed fence that names a machine as `invalid` with `named_sase_machine` so today's dispatch refuses it instead of running it on athena |
+| `machine` | Request ownership: `name` is the named machine or default, `source` is `block` or `default`, `known` says whether the name is configured, `owner` is the machine that may write dispatch state, and `owned` says whether that owner is this host. An unknown explicit name falls back to the default owner so only that host writes the refusal row |
+| `sase_block` | Structured state for the task's direct SASE fence: `state` is `absent`, `present`, or `invalid`; `text` and full `sha256:` `revision` are set only when present; `line` is the one-based opener (or null); `diagnostics[]` contains `{code, line, message}` for invalid blocks. A well-formed named fence stays `present`; the machine is reported separately |
 | `snapshot` | [Ordered task content](reference/json-outputs.md#agent-request-snapshots) in `title_parts[]`, `rows[]`, `attachments[]`, `metadata`, and `relations[]`, alongside the original `title`, `reqs[]`, `notes[]`, and vault-relative `images[]` |
 | `flags` | `gmail` (a mail link on the line or a direct wire bullet), `recurring` (a `repeat` field), `prj_line` (`^prj`) |
 | `agent_links[]` | `[[<agents.folder>/…]]` links on the line as `{target, stem, alias}` |
@@ -570,9 +572,8 @@ UTF-8 text (payload bytes only; the opener's machine is not hashed into
 `revision`). Duplicate, unclosed, extra-info, or uncertainly indented direct
 fences are `invalid`; Bob reports every affected opener using
 `duplicate_sase_block`, `unclosed_sase_block`, `ambiguous_sase_block_indent`,
-or `invalid_sase_opener`. A well-formed fence that names a machine is also
-`invalid` on schema 2 (`named_sase_machine`) until requests schema 3. A
-conflict never selects a recipe. The entire fence stays out of snapshots,
+or `invalid_sase_opener`. Invalid fences never select a recipe. The entire
+fence stays out of snapshots,
 requirement and note rows, links, flags, and attachment discovery, including
 when the fence is invalid. The task and recipe bytes participate in both
 `digest` and `intent_digest`, so claim, anchor, refusal, and file reads become
@@ -581,7 +582,7 @@ stale after any exact recipe edit, including a machine-only opener change.
 ### Guarded task file reads {#guarded-task-image-reads}
 
 Start with `bob agents requests -t LOCATOR -f json`. The ordinary request
-contains no file bytes. On the host named by `agents.writer`, pass that
+contains no file bytes. On the host named by `request.machine.owner`, pass that
 request's `digest` to `-e/--expect` and choose one 1-based index.
 
 - `-a/--attachment-index N` reads `snapshot.attachments[N-1]`. Only
@@ -618,10 +619,15 @@ the block does. `occurrence` tells identical twin lines apart: two task
 lines are twins when they read the same once agent links and the trailing
 block ID are dropped, so anchoring one twin never renumbers the other.
 
-## Writer pin {#writer-pin}
+## Machine ownership {#writer-pin}
 
-Dispatch-origin writes run on one host only. `agents.writer` in the Bob
-config names that host:
+`agents.writer` names the default owner for tasks without a machine and for
+unknown machine names. When `agents.machines` is configured, each listed
+host may write dispatch state for its own tasks. A task's direct SASE fence
+selects a configured owner with `sase @apollo`; a missing machine uses the
+default. An unknown explicit name is owned by the default and is reported as
+`known: false` so the bridge can write one refusal row there. The default is
+resolved when a request is read and stays attached to that request.
 
 ```yaml
 agents:
@@ -637,16 +643,17 @@ agents:
       key: p
 ```
 
-Dispatch-origin writes check the pin before they read the vault:
-`bob agents anchor`, a [claim](#claim), `bob agents update -O dispatch`, and
-`bob agents refuse`. The pin fails closed: when `agents.writer` is unset, or
-names another host, the write exits 2 with `not_writer`, and the message
-names this host, the configured host, and the `agents.writer` key. A value
-that is not a nonempty string, or a malformed `agents.machines` list, refuses
-with `config_invalid`. Hosts compare as the `HOSTNAME` (else `hostname`) slug,
-lower-cased. Manual binds (`origin: bind`), `list`, and `show` never read the
-pin or a malformed machines list, so `bob agents bind` keeps working on every
-host even when the pin is unset or malformed.
+`bob agents anchor`, a [claim](#claim), `bob agents refuse`, and guarded
+attachment or image reads check ownership against task bytes read under the
+vault lock. `bob agents update -O dispatch` checks the claim note's
+`dispatch_host` instead, because a task can move after its claim; older
+notes without that key belong to the default machine. A host outside the
+configured list, or any dispatch host when `agents.writer` is unset, exits 2
+with `not_writer`. A write from a configured host that does not own the
+request exits 2 with `wrong_machine` and names the owner. A malformed writer
+or machine list refuses with `config_invalid`. Hosts compare using the
+`HOSTNAME` (else `hostname`) slug. Manual binds (`origin: bind`), `list`, and
+`show` do not need to own a machine.
 
 ## Anchor {#anchor}
 
@@ -654,7 +661,7 @@ host even when the pin is unset or malformed.
 one requested task a block ID, so every later dispatch write names it as
 `path#^block-id`. Pass the `locator`, `intent_digest`, `note_revision`, and
 `occurrence` of the task's [requests](#requests) record. `-o dispatch` is
-required and [writer-pinned](#writer-pin). One anchor is one guarded write,
+required and [owner-checked](#writer-pin). One anchor is one guarded write,
 planned under the vault lock against bytes read under it:
 
 1. **Resolve.** When the note still has `-R`, the locator resolves exactly.
@@ -695,7 +702,7 @@ row as a direct child of the task:
     - ⚠️ AGENT: not open for dispatch · add Garden to dispatch_ok, or remove the tag
 ```
 
-`-o dispatch` is required and [writer-pinned](#writer-pin). One refuse is
+`-o dispatch` is required and [owner-checked](#writer-pin). One refuse is
 one guarded write, planned under the vault lock against bytes read under it:
 
 - **Add.** A task without a row gets one directly under its task line,
@@ -725,8 +732,10 @@ syncs.
 ## JSON {#json}
 
 Every `-f json` payload carries `ok` and `schema_version`. Agent commands use
-schema 1 except `bob agents requests`, which uses schema 2 for list, targeted,
-attachment, image, and error envelopes. Other agent commands remain on schema 1.
+schema 1 except `bob agents requests`, which uses schema 3 for list, targeted,
+attachment, image, and error envelopes. Every requests envelope includes the
+top-level `machines` object with `current_host`, `default`, and `configured`.
+Other agent commands remain on schema 1.
 
 | Command | Shape |
 | --- | --- |
@@ -737,10 +746,10 @@ attachment, image, and error envelopes. Other agent commands remain on schema 1.
 | `bob agents list` | `folder`, `count`, `agents[]`, `warnings[]` naming damaged notes |
 | `bob agents redo` | `changed`, `path`, `state`, `change_request` (`{id, requested_at, feedback}`), `agent_note` |
 | `bob agents refuse` | `changed`, `action`, `locator`, `path`, `line`, `row`, `digest`, `intent_digest`, `note_revision` |
-| `bob agents requests` | `schema_version: 2`, `count`, `eligible`, `requests[]` (each with `sase_block`), `warnings[]` |
-| `bob agents requests -t` / `-n -l` | `schema_version: 2`, `request` (including untagged tasks), `warnings[]` |
-| `bob agents requests -t -f json -a -e` | `schema_version: 2`, `request`, `attachment`, `warnings[]` |
-| `bob agents requests -t -f json -i -e` | `schema_version: 2`, `request`, `image`, `warnings[]` |
+| `bob agents requests` | `schema_version: 3`, `machines`, `count`, `eligible`, `requests[]` (each with `machine` and `sase_block`), `warnings[]` |
+| `bob agents requests -t` / `-n -l` | `schema_version: 3`, `machines`, `request` (including untagged tasks), `warnings[]` |
+| `bob agents requests -t -f json -a -e` | `schema_version: 3`, `machines`, `request`, `attachment`, `warnings[]` |
+| `bob agents requests -t -f json -i -e` | `schema_version: 3`, `machines`, `request`, `image`, `warnings[]` |
 | `bob agents relink` | `path`, `changed`, `skipped[]`, `warnings[]` |
 | `bob agents show` | `agent_note` |
 | `bob agents update` | `path`, `changed`, `stale_run`, `state_before`, `state`, `events_added`, `warnings[]`, `agent_note` |
@@ -792,11 +801,13 @@ else the `-t` value. `row` is the row's text after the write
 the task has none. `digest` and `note_revision` describe the block and the
 note after the write; `intent_digest` is unchanged by it.
 
-Refusals from requests use `{"ok":false,"schema_version":2,"error":{"code","message"}}`. Other agent commands use the same error shape with `schema_version: 1`:
+Refusals from requests use `{"ok":false,"schema_version":3,"machines":{...},"error":{"code","message"}}`. Other agent commands use the same error shape with `schema_version: 1`:
 
 | Code | Exit | Cause |
 | --- | --- | --- |
-| `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` on a dispatch write |
+| `config_invalid` | 2 | Bad `agents:` config, or a malformed `agents.writer` / `agents.machines` on a dispatch write |
+| `not_writer` | 2 | The host is not a configured machine, or `agents.writer` is unset |
+| `wrong_machine` | 2 | Another configured machine owns the request |
 | `invalid_agent` | 2 | Stem is empty, padded, hidden, ends in `.md`, or has a path separator, `:`, or control character |
 | `agent_note_missing` | 2 | No note with that stem |
 | `agent_note_ambiguous` | 2 | The stem exists under more than one year |

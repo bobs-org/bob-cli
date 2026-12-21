@@ -3,7 +3,8 @@
 //! `list` and `show` are read-only. `update` rewrites one agent note's
 //! Bob-owned frontmatter and managed region under the vault lock and never
 //! touches a task line. `update --origin dispatch` is the dispatch loop's
-//! write: pinned to `agents.writer`, it may also write the reserved
+//! write: checked against the claim note's `dispatch_host` (defaulting to
+//! `agents.writer` for older notes), it may also write the reserved
 //! dispatch states, a reason, `observed_at`, and host-attested facts. None
 //! of them runs vault-sync or commits.
 
@@ -29,9 +30,10 @@ use super::{
         Evidence, EvidenceInput, EvidenceLink, RelinkEntry, RunFacts,
         UpdateError, UpdateRequest,
     },
+    ownership::MachineRouting,
     store::{
-        atomic_write, clock_now, lock_vault, read_note,
-        require_dispatch_writer, AgentsError, AgentsVault, Located,
+        atomic_write, clock_now, lock_vault, read_note, AgentsError,
+        AgentsVault, Located,
     },
 };
 use crate::native::{
@@ -139,7 +141,7 @@ pub(crate) fn update_command() -> ClapCommand {
              key. Within one run, a terminal state never returns to \
              running. --host, --model, --project, --launched-at, and \
              --ended-at correct the run facts toward what the host saw. \
-             --origin dispatch (pinned to agents.writer) also writes the \
+             --origin dispatch (checked against the claim note owner) also writes the \
              dispatch states claimed, queued, held, needs_you, and \
              dropped, a --reason, --observed-at, the host-attested \
              --host-outcome, --host-commits, and --host-artifacts, and \
@@ -161,11 +163,11 @@ pub(crate) fn update_command() -> ClapCommand {
              {ENVIRONMENT_HELP}\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
-             HOSTNAME         This host's name, compared with agents.writer for --origin dispatch\n\n\
+             HOSTNAME         This host's name, compared with the claim note owner\n\n\
              Exit codes:\n  \
              0  updated, or already up to date\n  \
              1  vault I/O failure or lock busy\n  \
-             2  usage or configuration error, not the agents.writer host, \
+             2  usage or configuration error, not a configured machine or note owner, \
              missing or damaged note, reserved state, or a terminal state \
              regressing to running\n\n\
              See docs/agents.md."
@@ -273,7 +275,7 @@ pub(crate) fn update_command() -> ClapCommand {
                 .value_parser(PossibleValuesParser::new([
                     AgentOrigin::Dispatch.as_str()
                 ]))
-                .help("Who writes: dispatch (pinned to agents.writer)"),
+                .help("Who writes: dispatch (checked against the claim note owner)"),
         )
         .arg(
             Arg::new("outcome")
@@ -1007,11 +1009,6 @@ fn execute_update(matches: &ArgMatches) -> i32 {
                 return report_error(COMMAND_UPDATE, format, None, &error)
             }
         };
-    if request.dispatch
-        && let Err(error) = require_dispatch_writer()
-    {
-        return report_error(COMMAND_UPDATE, format, None, &error);
-    }
     let located = match vault.locate(&stem) {
         Ok(located) => located,
         Err(error) => {
@@ -1031,6 +1028,35 @@ fn execute_update(matches: &ArgMatches) -> i32 {
             return report_error(COMMAND_UPDATE, format, Some(&path), &error);
         }
     };
+    if request.dispatch {
+        let routing = match MachineRouting::load() {
+            Ok(routing) => routing,
+            Err(error) => {
+                return report_error(
+                    COMMAND_UPDATE,
+                    format,
+                    Some(&path),
+                    &error,
+                )
+            }
+        };
+        let parsed = match parse_note(&text) {
+            Ok(parsed) => parsed,
+            Err(damage) => {
+                return report_error(
+                    COMMAND_UPDATE,
+                    format,
+                    Some(&path),
+                    &damaged(&located, &damage.reason),
+                )
+            }
+        };
+        if let Err(error) = routing
+            .require_note_owner(parsed.note.facts.dispatch_host.as_deref())
+        {
+            return report_error(COMMAND_UPDATE, format, Some(&path), &error);
+        }
+    }
     let outcome = match apply_update(&text, &request, &clock_now()) {
         Ok(outcome) => outcome,
         Err(error) => {
@@ -1660,7 +1686,7 @@ fn update_error(located: &Located, error: UpdateError) -> AgentsError {
                 "reserved_state",
                 format!(
                     "state `{}` is reserved for the dispatch loop: only \
-                     --origin dispatch on the agents.writer host writes \
+                     --origin dispatch on the claim note's owner writes \
                      {}; every writer may write {}",
                     state.as_str(),
                     AgentState::dispatch_only_words().join(", "),

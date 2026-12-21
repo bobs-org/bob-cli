@@ -1,7 +1,7 @@
 //! `bob agents requests`: the read-only request contract.
 //!
 //! Prints every live task tagged with the reserved request family, or the
-//! one task `--task` names, as `schema_version: 2` records. Nothing is
+//! one task `--task` names, as `schema_version: 3` records. Nothing is
 //! written: no vault byte, no vault-sync, no commit. See `docs/agents.md`.
 
 use std::ffi::OsString;
@@ -12,13 +12,14 @@ use serde_json::{json, Value};
 use super::{
     cli::{
         bob_dir_arg, format_arg, help_arg, open_vault, output_format, parse,
-        report_error_with_schema, OutputFormat, ENVIRONMENT_HELP,
+        OutputFormat, ENVIRONMENT_HELP,
     },
+    ownership::MachineRouting,
     requests::{
         request_for_note_line, request_for_task, scan_requests, ChainEntry,
         ExportKind, Request, RequestError, RequestScan,
     },
-    store::{require_dispatch_writer, AgentsError},
+    store::{lock_vault, AgentsError},
 };
 use crate::native::{
     req_instants::req_birth_suffix,
@@ -29,7 +30,7 @@ use crate::native::{
 pub(crate) const COMMAND_REQUESTS: &str = "bob agents requests";
 pub(crate) const REQUESTS_ABOUT: &str =
     "List live agent requests or read one task attachment";
-const REQUESTS_SCHEMA_VERSION: u32 = 2;
+const REQUESTS_SCHEMA_VERSION: u32 = 3;
 
 /// Build the `bob agents requests` command.
 pub(crate) fn requests_command() -> ClapCommand {
@@ -46,7 +47,7 @@ pub(crate) fn requests_command() -> ClapCommand {
              Progress tasks are eligible. Blocked tasks include a reason. \
              The list excludes Done and Cancelled tasks.\n\n\
              Use --task or --note with --line to report one task, even if \
-             untagged or closed. On the configured dispatch writer, combine \
+             untagged or closed. On the request owner machine, combine \
              --task, --format json, and --expect with either --attachment-index \
              or --image-index to read one file up to 16 MiB. This command \
              never writes to the vault or executes a SASE recipe.",
@@ -153,17 +154,30 @@ fn agents_error(error: RequestError) -> AgentsError {
 }
 
 fn report_request_error(format: OutputFormat, error: &AgentsError) -> i32 {
-    report_error_with_schema(
-        COMMAND_REQUESTS,
-        format,
-        REQUESTS_SCHEMA_VERSION,
-        None,
-        error,
-    )
+    if format == OutputFormat::Json {
+        let machines = MachineRouting::load().unwrap_or_default().record;
+        println!(
+            "{}",
+            json!({
+                "ok": false,
+                "schema_version": REQUESTS_SCHEMA_VERSION,
+                "machines": machines,
+                "error": {"code": error.code, "message": error.message},
+            })
+        );
+    } else {
+        eprintln!("{COMMAND_REQUESTS}: {}", error.message);
+    }
+    error.exit_code
 }
 
 fn execute(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
+    let routing = match MachineRouting::load() {
+        Ok(routing) => routing,
+        Err(error) => return report_request_error(format, &error),
+    };
+    let machines = routing.record.clone();
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
         Err(error) => return report_request_error(format, &error),
@@ -189,9 +203,10 @@ fn execute(matches: &ArgMatches) -> i32 {
                 ),
             );
         }
-        if let Err(error) = require_dispatch_writer() {
-            return report_request_error(format, &error);
-        }
+        let _lock = match lock_vault() {
+            Ok(lock) => lock,
+            Err(error) => return report_request_error(format, &error),
+        };
         let locator = matches
             .get_one::<String>("task")
             .expect("clap requires --task with a file index");
@@ -215,6 +230,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             json!({
                 "ok": true,
                 "schema_version": REQUESTS_SCHEMA_VERSION,
+                "machines": machines,
                 "request": request,
                 (export.name()): payload,
                 "warnings": warnings,
@@ -236,6 +252,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                 json!({
                     "ok": true,
                     "schema_version": REQUESTS_SCHEMA_VERSION,
+                    "machines": machines,
                     "request": request,
                     "warnings": warnings,
                 })
@@ -266,6 +283,7 @@ fn execute(matches: &ArgMatches) -> i32 {
                 json!({
                     "ok": true,
                     "schema_version": REQUESTS_SCHEMA_VERSION,
+                    "machines": machines,
                     "request": request,
                     "warnings": warnings,
                 })
@@ -289,6 +307,7 @@ fn execute(matches: &ArgMatches) -> i32 {
             json!({
                 "ok": true,
                 "schema_version": REQUESTS_SCHEMA_VERSION,
+                "machines": machines,
                 "count": scan.requests.len(),
                 "eligible": eligible_count(&scan),
                 "requests": requests,

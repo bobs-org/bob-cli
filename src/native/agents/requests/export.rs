@@ -9,6 +9,7 @@ use std::{
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use sha2::{Digest, Sha256};
 
+use super::super::ownership::MachineRouting;
 use super::{
     attachments::Attachment, block_digest, image_target, note_tasks,
     request_for_task, resolve_export_image, resolve_task,
@@ -61,6 +62,14 @@ impl ExportKind {
         }
         let (request, warnings) =
             request_for_task(root, agents_folder, locator)?;
+        let routing = MachineRouting::load().map_err(|error| {
+            RequestError::refused(error.code, error.message)
+        })?;
+        routing
+            .require_owner(request.machine.owner.as_deref())
+            .map_err(|error| {
+                RequestError::refused(error.code, error.message)
+            })?;
         let current = expect.to_ascii_lowercase();
         if request.digest != current {
             return Err(stale_request(&request, &current));

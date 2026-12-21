@@ -64,6 +64,7 @@ state: claimed
 state_since: \"{SINCE}\"
 model:
 host:
+dispatch_host: {HOST}
 launched_at:
 ended_at:
 outcome:
@@ -91,7 +92,9 @@ fn now() -> NaiveDateTime {
 }
 
 fn claimed_note() -> String {
-    CLAIMED_TEMPLATE.replace("{SINCE}", &clock_at(now()).instant)
+    CLAIMED_TEMPLATE
+        .replace("{SINCE}", &clock_at(now()).instant)
+        .replace("{HOST}", &crate::native::vault_sync::hostname_slug())
 }
 
 struct Fixture {

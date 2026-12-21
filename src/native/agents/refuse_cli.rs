@@ -1,7 +1,8 @@
 //! `bob agents refuse`: the dispatch bridge's self-clearing refusal row.
 //!
-//! Writer-pinned: `agents.writer` must name this host, or the command
-//! refuses with `not_writer` before it reads the vault. The planner
+//! The command checks ownership from task bytes read under the vault lock.
+//! A non-owner gets `wrong_machine`; a host outside the configured list
+//! gets `not_writer`. The planner
 //! ([`super::refuse`]) runs under the vault lock against bytes read under
 //! it; the residence note is rewritten atomically only when it still holds
 //! those bytes. Like the other `bob agents` writers it never runs
@@ -21,11 +22,12 @@ use super::{
         report_error, OutputFormat,
     },
     model::SCHEMA_VERSION,
+    ownership::{require_task_owner, MachineRouting},
     refuse::{
         plan_refuse, Refusal, RefuseAction, RefuseInput, RefusePlan,
         RefuseReport,
     },
-    store::{atomic_write, lock_vault, require_dispatch_writer, AgentsError},
+    store::{atomic_write, lock_vault, AgentsError},
 };
 use crate::native::{note_tasks, style::Styler};
 
@@ -47,8 +49,8 @@ pub(crate) fn refuse_command() -> ClapCommand {
              belongs to that subtask. Reason and fix text is rendered \
              inert: tags, links, fields, and Templater openers stay plain \
              text. A Done or Cancelled task refuses. Dispatch writes are \
-             pinned to one host: agents.writer must name this host, and an \
-             unset agents.writer refuses. See docs/agents.md.",
+             checked against the request owner, and an unset agents.writer \
+             default refuses. See docs/agents.md.",
         )
         .after_help(
             "Examples:\n  \
@@ -56,15 +58,15 @@ pub(crate) fn refuse_command() -> ClapCommand {
              bob agents refuse -t work.md#^gkeep-images -c -o dispatch -f json\n\n\
              Environment:\n  \
              BOB_DIR          Bob vault root when --bob-dir is omitted\n  \
-             BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host\n  \
+             BOB_CONFIG_FILE  Config file; agents.writer is the default owner\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock\n  \
-             HOSTNAME         This host's name, compared with agents.writer\n  \
+             HOSTNAME         This host's name, compared with agents.machines\n  \
              NO_COLOR         Disable colored output\n\n\
              Exit codes:\n  \
              0  the row was written, cleared, or already right\n  \
              1  vault I/O failure, lock busy, or the note changed mid-write\n  \
-             2  usage or configuration error, not the agents.writer host, \
+             2  usage or configuration error, not a configured machine or owner, \
              bad locator, empty text, or a missing or closed task\n\n\
              See docs/agents.md.",
         )
@@ -97,7 +99,7 @@ pub(crate) fn refuse_command() -> ClapCommand {
                 .value_name("ORIGIN")
                 .required(true)
                 .value_parser(PossibleValuesParser::new(["dispatch"]))
-                .help("Who writes: dispatch (pinned to agents.writer)"),
+                .help("Who writes: dispatch (checked against the task owner)"),
         )
         .arg(
             Arg::new("reason")
@@ -145,9 +147,6 @@ fn execute(matches: &ArgMatches) -> i32 {
     let input = refuse_input(matches);
     let fail =
         |error: &AgentsError| report_error(COMMAND_REFUSE, format, None, error);
-    if let Err(error) = require_dispatch_writer() {
-        return fail(&error);
-    }
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
         Err(error) => return fail(&error),
@@ -161,6 +160,18 @@ fn execute(matches: &ArgMatches) -> i32 {
         Ok(plan) => plan,
         Err(error) => return fail(&error),
     };
+    let routing = match MachineRouting::load() {
+        Ok(routing) => routing,
+        Err(error) => return fail(&error),
+    };
+    if let Err(error) = require_task_owner(
+        &routing,
+        &plan.residence.1,
+        plan.report.line,
+        &task_settings,
+    ) {
+        return fail(&error);
+    }
     if let Err(error) = install(&plan) {
         return report_error(
             COMMAND_REFUSE,

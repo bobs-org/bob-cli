@@ -21,7 +21,7 @@
 //! later state change goes to the agent note only (`bob agents update`).
 //!
 //! Claim mode (`--state claimed --origin dispatch --request ID --bead ID`)
-//! is the dispatch bridge's bind: writer-pinned by the caller, it writes a
+//! is the dispatch bridge's bind: owner-checked by the CLI, it writes a
 //! `claimed` note with `origin: dispatch`, the request, and the bead, with
 //! `run` set to the request ID and no host (the worker's host is not known
 //! yet). The same agent and request replays it byte-identically; a later
@@ -436,6 +436,10 @@ pub(crate) fn plan_bind(
             },
             &clock_at(now),
         );
+        if claim.is_some() {
+            fresh.facts.dispatch_host =
+                Some(crate::native::vault_sync::hostname_slug());
+        }
         if let Some(size) = input.size {
             fresh.facts.size = Some(size.as_str().to_owned());
         }

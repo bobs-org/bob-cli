@@ -34,8 +34,10 @@ impl Fixture {
         let dir = tempfile::tempdir().expect("temp vault");
         fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
         let cache = dir.path().join("cache");
+        let config = dir.path().join("config.yml");
         let env = TestEnvGuard::set(&[
             ("XDG_CACHE_HOME", Some(cache.as_os_str())),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
             ("BOB_NO_CACHE", None),
             ("BOB_NOW", Some(OsStr::new("2026-12-15 09:00"))),
             ("TZ", Some(OsStr::new("UTC"))),

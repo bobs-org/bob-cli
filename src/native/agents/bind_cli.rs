@@ -8,8 +8,8 @@
 //! runs vault-sync or commits.
 //!
 //! Claim mode (`--state claimed --origin dispatch --request --bead`, only
-//! valid together) is a dispatch-origin write: `agents.writer` must name
-//! this host, or it refuses with `not_writer` before reading the vault.
+//! valid together) is a dispatch-origin write: it checks the owner from the
+//! task bytes read under the vault lock.
 
 use std::{ffi::OsString, fs, path::Path};
 
@@ -29,9 +29,9 @@ use super::{
         SCHEMA_VERSION,
     },
     note::parse_note,
+    ownership::{require_task_owner, MachineRouting},
     store::{
-        atomic_write, fault_point, lock_vault, read_note,
-        require_dispatch_writer, AgentsError, Located,
+        atomic_write, fault_point, lock_vault, read_note, AgentsError, Located,
     },
 };
 use crate::native::{
@@ -70,9 +70,10 @@ pub(crate) fn bind_command() -> ClapCommand {
              Rebinding the same agent and run is a no-op. Later state \
              changes go to the agent note through bob agents update. Claim \
              mode (--state claimed --origin dispatch --request ID --bead \
-             ID, only valid together) is the dispatch bridge's bind: pinned \
-             to agents.writer, it writes a claimed note with the request \
-             and bead, run set to the request, and no host; the same \
+             ID, only valid together) is the dispatch bridge's bind: it \
+             checks the task owner, stamps dispatch_host, and writes a \
+             claimed note with the request and bead, run set to the request, \
+             and no worker host; the same \
              request replays byte-identically, a later manual bind of that \
              agent to the same task adopts the claimed note, and another \
              request for the same task and agent refuses unless \
@@ -90,11 +91,11 @@ pub(crate) fn bind_command() -> ClapCommand {
              {ENVIRONMENT_HELP}\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${{XDG_RUNTIME_DIR:-/tmp}}/bob_sync.lock\n  \
-             HOSTNAME         Default --host; compared with agents.writer in claim mode\n\n\
+             HOSTNAME         Claiming machine, compared with agents.machines\n\n\
              Exit codes:\n  \
              0  bound, already bound, or claimed\n  \
              1  vault I/O failure, lock busy, or the note changed mid-write\n  \
-             2  usage or configuration error, not the agents.writer host, \
+             2  usage or configuration error, not a configured machine or owner, \
              bad locator, missing or closed task, a retired request tag, \
              invalid agent, damaged note, a run already bound to another \
              task, or a conflicting request\n  \
@@ -158,7 +159,7 @@ pub(crate) fn bind_command() -> ClapCommand {
                 .value_parser(PossibleValuesParser::new([
                     AgentOrigin::Dispatch.as_str()
                 ]))
-                .help("Claim mode: dispatch (pinned to agents.writer)"),
+                .help("Claim mode: dispatch (checked against the task owner)"),
         )
         .arg(
             Arg::new("project")
@@ -276,11 +277,6 @@ fn bind_input(matches: &ArgMatches) -> BindInput {
 fn execute_bind(matches: &ArgMatches) -> i32 {
     let format = output_format(matches);
     let input = bind_input(matches);
-    if input.claim.is_some()
-        && let Err(error) = require_dispatch_writer()
-    {
-        return report_error(COMMAND_BIND, format, None, &error);
-    }
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
@@ -295,6 +291,22 @@ fn execute_bind(matches: &ArgMatches) -> i32 {
         Ok(plan) => plan,
         Err(error) => return report_error(COMMAND_BIND, format, None, &error),
     };
+    if input.claim.is_some() {
+        let routing = match MachineRouting::load() {
+            Ok(routing) => routing,
+            Err(error) => {
+                return report_error(COMMAND_BIND, format, None, &error)
+            }
+        };
+        if let Err(error) = require_task_owner(
+            &routing,
+            &plan.residence.1,
+            plan.report.line,
+            &settings,
+        ) {
+            return report_error(COMMAND_BIND, format, None, &error);
+        }
+    }
     if let Err(error) = install(&plan) {
         return report_error(
             COMMAND_BIND,

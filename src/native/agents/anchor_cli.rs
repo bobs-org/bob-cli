@@ -1,7 +1,8 @@
 //! `bob agents anchor`: the dispatch bridge's twin-safe block-ID write.
 //!
-//! Writer-pinned: `agents.writer` must name this host, or the command
-//! refuses with `not_writer` before it reads the vault. The planner
+//! The command checks ownership from task bytes read under the vault lock.
+//! A non-owner gets `wrong_machine`; a host outside the configured list
+//! gets `not_writer`. The planner
 //! ([`super::anchor`]) runs under the vault lock against bytes read under
 //! it; the residence note is rewritten atomically only when it still holds
 //! those bytes. Like the other `bob agents` writers it never runs
@@ -22,10 +23,8 @@ use super::{
         report_error, OutputFormat,
     },
     model::SCHEMA_VERSION,
-    store::{
-        atomic_write, fault_point, lock_vault, require_dispatch_writer,
-        AgentsError,
-    },
+    ownership::{require_task_owner, MachineRouting},
+    store::{atomic_write, fault_point, lock_vault, AgentsError},
 };
 use crate::native::{note_tasks, style::Styler};
 
@@ -46,8 +45,8 @@ pub(crate) fn anchor_command() -> ClapCommand {
              changed writes nothing and exits 3. A task that already has a \
              block ID is reported unchanged, so a replay is a byte-identical \
              no-op. Only the task line's trailing block ID is written. \
-             Dispatch writes are pinned to one host: agents.writer must \
-             name this host, and an unset agents.writer refuses. See \
+             Dispatch writes require the request owner and an agents.writer \
+             default. See \
              docs/agents.md.",
         )
         .after_help(
@@ -56,15 +55,15 @@ pub(crate) fn anchor_command() -> ClapCommand {
              bob agents anchor -t work.md#^gkeep-images -e 3f2a9c01b7de -R 9c1e0a7b5d3f2e48 -n 0 -o dispatch -f json\n\n\
              Environment:\n  \
              BOB_DIR          Bob vault root when --bob-dir is omitted\n  \
-             BOB_CONFIG_FILE  Config file; agents.writer names the one dispatch writer host\n  \
+             BOB_CONFIG_FILE  Config file; agents.writer is the default owner\n  \
              BOB_VAULT_SYNC_LOCK_FILE  Maintenance lock; defaults to \
              ${XDG_RUNTIME_DIR:-/tmp}/bob_sync.lock\n  \
-             HOSTNAME         This host's name, compared with agents.writer\n  \
+             HOSTNAME         This host's name, compared with agents.machines\n  \
              NO_COLOR         Disable colored output\n\n\
              Exit codes:\n  \
              0  anchored, or already anchored\n  \
              1  vault I/O failure, lock busy, or the note changed mid-write\n  \
-             2  usage or configuration error, not the agents.writer host, \
+             2  usage or configuration error, not a configured machine or owner, \
              bad locator, or a missing or closed task\n  \
              3  the task's intent digest or occurrence no longer matches\n\n\
              See docs/agents.md.",
@@ -97,7 +96,7 @@ pub(crate) fn anchor_command() -> ClapCommand {
                 .value_name("ORIGIN")
                 .required(true)
                 .value_parser(PossibleValuesParser::new(["dispatch"]))
-                .help("Who writes: dispatch (pinned to agents.writer)"),
+                .help("Who writes: dispatch (checked against the task owner)"),
         )
         .arg(
             Arg::new("revision")
@@ -150,9 +149,6 @@ fn execute(matches: &ArgMatches) -> i32 {
     let input = anchor_input(matches);
     let fail =
         |error: &AgentsError| report_error(COMMAND_ANCHOR, format, None, error);
-    if let Err(error) = require_dispatch_writer() {
-        return fail(&error);
-    }
     let vault = match open_vault(matches) {
         Ok(vault) => vault,
         Err(error) => return fail(&error),
@@ -166,6 +162,18 @@ fn execute(matches: &ArgMatches) -> i32 {
         Ok(plan) => plan,
         Err(error) => return fail(&error),
     };
+    let routing = match MachineRouting::load() {
+        Ok(routing) => routing,
+        Err(error) => return fail(&error),
+    };
+    if let Err(error) = require_task_owner(
+        &routing,
+        &plan.residence.1,
+        plan.report.line,
+        &task_settings,
+    ) {
+        return fail(&error);
+    }
     if let Err(error) = install(&plan) {
         return report_error(
             COMMAND_ANCHOR,

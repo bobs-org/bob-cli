@@ -179,7 +179,7 @@ fn captured_recipe_survives_a_guarded_dispatch_claim_until_explicit_clear() {
         let output = writer(vault, &cmd);
         assert_success(&output);
         let value = json(&output);
-        assert_eq!(value["schema_version"], 2);
+        assert_eq!(value["schema_version"], 3);
         value
     };
     let lookup = || requests(&["-t", "work:gkeep-images"])["request"].clone();

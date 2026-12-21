@@ -37,8 +37,10 @@ impl Fixture {
         let dir = tempfile::tempdir().expect("temp vault");
         fs::create_dir_all(dir.path().join("vault")).expect("vault dir");
         let cache = dir.path().join("cache");
+        let config = dir.path().join("config.yml");
         let env = TestEnvGuard::set(&[
             ("XDG_CACHE_HOME", Some(cache.as_os_str())),
+            ("BOB_CONFIG_FILE", Some(config.as_os_str())),
             ("BOB_NO_CACHE", None),
             ("BOB_NOW", Some(OsStr::new("2026-12-15 09:00"))),
             ("TZ", Some(OsStr::new("UTC"))),
@@ -236,6 +238,22 @@ fn anchoring_one_twin_never_renumbers_the_other() {
     let after = vault.read("work.md");
     assert_eq!(line(&after, 4), line(&after_first, 4));
     assert!(line(&after, 6).ends_with(&format!(" ^{}", two.report.block_id)));
+}
+
+#[test]
+fn a_machine_edit_after_anchor_planning_refuses_the_write() {
+    let vault = Fixture::new();
+    let initial =
+        "- [ ] #task Route #agent ^route\n  ```sase @apollo\n  \n  ```\n";
+    vault.write("work.md", initial);
+    let request = vault.one("work:route");
+    let plan = vault.plan(&from_record(&request)).expect("plan anchor");
+
+    let edited = initial.replace("@apollo", "@athena");
+    vault.write("work.md", &edited);
+    let error = install(&plan).expect_err("machine edit makes plan stale");
+    assert_eq!((error.code, error.exit_code), ("stale_note", 1));
+    assert_eq!(vault.read("work.md"), edited);
 }
 
 #[test]

@@ -733,7 +733,8 @@ fn requests_lists_live_tagged_tasks_and_writes_nothing() {
     assert_success(&output);
     let value = json(&output);
     assert_eq!(value["ok"], true);
-    assert_eq!(value["schema_version"], 2);
+    assert_eq!(value["schema_version"], 3);
+    assert!(value["machines"]["current_host"].as_str().is_some());
     assert_eq!(value["count"], 2);
     assert_eq!(value["eligible"], 1);
     let requests = value["requests"].as_array().expect("requests");
@@ -741,6 +742,7 @@ fn requests_lists_live_tagged_tasks_and_writes_nothing() {
     assert_eq!(requests[0]["lane"], "in_progress");
     assert_eq!(requests[0]["mode"], "agent");
     assert_eq!(requests[0]["sase_block"]["state"], "absent");
+    assert_eq!(requests[0]["machine"]["source"], "default");
     assert_eq!(requests[0]["eligible"], true);
     assert_eq!(requests[0]["parent_chain"][0]["sase_project"], "bob-cli");
     assert_eq!(
@@ -821,7 +823,7 @@ fn requests_task_reports_one_task_tagged_or_not() {
     );
     assert_success(&output);
     let value = json(&output);
-    assert_eq!(value["schema_version"], 2);
+    assert_eq!(value["schema_version"], 3);
     assert_eq!(value["request"]["locator"], "work.md#^plain");
     assert_eq!(value["request"]["mode"], Value::Null);
     assert_eq!(value["request"]["sase_block"]["state"], "present");
@@ -833,7 +835,7 @@ fn requests_task_reports_one_task_tagged_or_not() {
         &["requests", "-n", "work.md", "-l", "8", "-f", "json"],
     );
     assert_success(&line);
-    assert_eq!(json(&line)["schema_version"], 2);
+    assert_eq!(json(&line)["schema_version"], 3);
     assert_eq!(json(&line)["request"]["sase_block"]["state"], "present");
     assert_eq!(json(&line)["request"]["sase_block"]["text"], "Draft recipe");
 
@@ -850,7 +852,7 @@ fn requests_task_reports_one_task_tagged_or_not() {
     let output =
         agents(vault.path(), &["requests", "-t", "work:nope", "-f", "json"]);
     assert_eq!(output.status.code(), Some(2));
-    assert_eq!(json(&output)["schema_version"], 2);
+    assert_eq!(json(&output)["schema_version"], 3);
     assert_eq!(json(&output)["error"]["code"], "task_not_found");
 
     let output = agents(vault.path(), &["requests", "-t", "nonsense"]);
@@ -879,7 +881,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents: {}\n",
     );
     assert_success(&listing);
-    assert_eq!(json(&listing)["schema_version"], 2);
+    assert_eq!(json(&listing)["schema_version"], 3);
     let request = json(&listing)["request"].clone();
     let digest = request["digest"].as_str().expect("request digest");
     assert_eq!(
@@ -923,7 +925,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents:\n  folder: agents\n",
     );
     assert_eq!(no_writer.status.code(), Some(2));
-    assert_eq!(json(&no_writer)["schema_version"], 2);
+    assert_eq!(json(&no_writer)["schema_version"], 3);
     assert_eq!(json(&no_writer)["error"]["code"], "not_writer");
 
     let exported = agents_with_config(
@@ -943,7 +945,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
     );
     assert_success(&exported);
     let value = json(&exported);
-    assert_eq!(value["schema_version"], 2);
+    assert_eq!(value["schema_version"], 3);
     assert_eq!(value["request"]["digest"], digest);
     assert_eq!(value["image"]["index"], 1);
     assert_eq!(value["image"]["note"], "work.md");
@@ -973,7 +975,7 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents:\n  folder: agents\n  writer: bob-image-test\n",
     );
     assert_eq!(stale_recipe.status.code(), Some(3));
-    assert_eq!(json(&stale_recipe)["schema_version"], 2);
+    assert_eq!(json(&stale_recipe)["schema_version"], 3);
     assert_eq!(json(&stale_recipe)["error"]["code"], "digest_mismatch");
 
     let stale = agents_with_config(
@@ -992,8 +994,74 @@ fn requests_image_export_is_writer_pinned_guarded_and_separate_from_snapshot() {
         "agents:\n  writer: bob-image-test\n",
     );
     assert_eq!(stale.status.code(), Some(3));
-    assert_eq!(json(&stale)["schema_version"], 2);
+    assert_eq!(json(&stale)["schema_version"], 3);
     assert_eq!(json(&stale)["error"]["code"], "digest_mismatch");
+}
+
+#[test]
+fn requests_report_machine_owner_and_foreign_dispatch_writes_refuse() {
+    let vault = requests_vault("machine-owner");
+    let source = REQUESTS_NOTE.replace(
+        "- [/] #task Fix images from Google Keep! #agent ^gkeep-images",
+        "- [/] #task Fix images from Google Keep! #agent ^gkeep-images\n  ```sase @apollo\n  #plan\n  ```",
+    );
+    write_note(vault.path(), "work.md", &source);
+    let config = concat!(
+        "agents:\n",
+        "  writer: bob-image-test\n",
+        "  machines:\n",
+        "    - name: bob-image-test\n",
+        "      label: default\n",
+        "      color: blue\n",
+        "    - name: apollo\n",
+        "      label: apollo\n",
+        "      color: orange\n",
+    );
+    let request = agents_with_config(
+        vault.path(),
+        &["requests", "-t", "work:gkeep-images", "-f", "json"],
+        config,
+    );
+    assert_success(&request);
+    let value = json(&request);
+    assert_eq!(value["schema_version"], 3);
+    assert_eq!(value["machines"]["default"], "bob-image-test");
+    assert_eq!(value["machines"]["configured"][1], "apollo");
+    assert_eq!(value["request"]["sase_block"]["state"], "present");
+    assert_eq!(value["request"]["machine"]["name"], "apollo");
+    assert_eq!(value["request"]["machine"]["source"], "block");
+    assert_eq!(value["request"]["machine"]["known"], true);
+    assert_eq!(value["request"]["machine"]["owner"], "apollo");
+    assert_eq!(value["request"]["machine"]["owned"], false);
+
+    let before = fs::read_to_string(vault.path().join("work.md")).unwrap();
+    let refused = agents_with_config(
+        vault.path(),
+        &[
+            "refuse",
+            "-t",
+            "work:gkeep-images",
+            "-r",
+            "wrong machine",
+            "-F",
+            "run on the owner",
+            "-o",
+            "dispatch",
+            "-f",
+            "json",
+        ],
+        config,
+    );
+    assert_eq!(refused.status.code(), Some(2));
+    assert_eq!(json(&refused)["error"]["code"], "wrong_machine");
+    assert!(json(&refused)["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("apollo"));
+    assert_eq!(
+        fs::read_to_string(vault.path().join("work.md")).unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -1088,14 +1156,14 @@ fn requests_attachment_export_requires_one_index_digest_writer_and_json() {
     ] {
         let refused = export("-a", index, expect, config);
         assert_eq!(refused.status.code(), Some(exit), "{code}");
-        assert_eq!(json(&refused)["schema_version"], 2);
+        assert_eq!(json(&refused)["schema_version"], 3);
         assert_eq!(json(&refused)["error"]["code"], code);
         assert!(!stdout(&refused).contains("base64"));
     }
     let exported = export("--attachment-index", "1", digest, writer);
     assert_success(&exported);
     let payload = json(&exported);
-    assert_eq!(payload["schema_version"], 2);
+    assert_eq!(payload["schema_version"], 3);
     assert_eq!(&payload["request"], request);
     assert!(payload.get("image").is_none());
     assert_eq!(payload["attachment"]["kind"], "video");

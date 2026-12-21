@@ -1,0 +1,333 @@
+//! Request and dispatch-note ownership across configured machines.
+
+use serde::Serialize;
+
+use crate::native::{
+    config::{
+        self, agents::AgentsConfig, agents::MachinesPin, agents::WriterPin,
+    },
+    note_tasks::sase_blocks::SaseBlock,
+    vault_sync::hostname_slug,
+    writer_pin,
+};
+
+use super::store::AgentsError;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct MachineOwnership {
+    /// The named target, or the default writer when the block is unaddressed.
+    pub(crate) name: Option<String>,
+    pub(crate) source: &'static str,
+    /// Whether `name` is a valid configured target (or the implicit legacy
+    /// writer when `agents.machines` is unset).
+    pub(crate) known: bool,
+    /// The machine that owns this request. Unknown names fall back to the
+    /// default so only that machine can write the refusal row.
+    pub(crate) owner: Option<String>,
+    pub(crate) owned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct MachinesRecord {
+    pub(crate) current_host: String,
+    pub(crate) default: Option<String>,
+    pub(crate) configured: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MachineRouting {
+    pub(crate) record: MachinesRecord,
+    writer_is_set: bool,
+    machines_are_set: bool,
+    config_error: Option<String>,
+}
+
+impl Default for MachineRouting {
+    fn default() -> Self {
+        Self::from_config(&AgentsConfig::default(), hostname_slug())
+    }
+}
+
+impl MachineRouting {
+    pub(crate) fn load() -> Result<Self, AgentsError> {
+        let config = config::load_agents_config(&config::config_path())
+            .map_err(|error| {
+                AgentsError::refused("config_invalid", error.to_string())
+            })?;
+        Ok(Self::from_config(&config, hostname_slug()))
+    }
+
+    fn from_config(config: &AgentsConfig, current_host: String) -> Self {
+        let default = config
+            .writer
+            .host()
+            .map(writer_pin::host_slug)
+            .filter(|host| !host.is_empty());
+        let (configured, machines_are_set, config_error) =
+            match &config.machines {
+                MachinesPin::Unset => (Vec::new(), false, None),
+                MachinesPin::Configured(machines) => (
+                    machines
+                        .iter()
+                        .map(|machine| machine.name.clone())
+                        .collect(),
+                    true,
+                    None,
+                ),
+                MachinesPin::Invalid(message) => {
+                    (Vec::new(), true, Some(message.clone()))
+                }
+            };
+        let config_error = config_error
+            .or_else(|| config.machines.invalid_message().map(str::to_owned))
+            .or_else(|| match &config.writer {
+                WriterPin::Invalid(message) => Some(message.clone()),
+                WriterPin::Unset | WriterPin::Host(_) => None,
+            });
+        Self {
+            record: MachinesRecord {
+                current_host,
+                default,
+                configured,
+            },
+            writer_is_set: matches!(&config.writer, WriterPin::Host(_)),
+            machines_are_set,
+            config_error,
+        }
+    }
+
+    pub(crate) fn for_block(&self, block: &SaseBlock) -> MachineOwnership {
+        let named = block.machine().map(str::to_owned);
+        let source = if named.is_some() { "block" } else { "default" };
+        let name = named.clone().or_else(|| self.record.default.clone());
+        let known = match named.as_deref() {
+            Some(name) => {
+                self.record.configured.iter().any(|item| item == name)
+            }
+            None => self.record.default.as_ref().is_some_and(|default| {
+                !self.machines_are_set
+                    || self.record.configured.iter().any(|item| item == default)
+            }),
+        };
+        let owner = match named {
+            Some(name) if known => Some(name),
+            Some(_) | None => self.record.default.clone(),
+        };
+        MachineOwnership {
+            name,
+            source,
+            known,
+            owned: owner.as_deref() == Some(&self.record.current_host),
+            owner,
+        }
+    }
+
+    pub(crate) fn require_current_machine(&self) -> Result<(), AgentsError> {
+        if let Some(message) = &self.config_error {
+            return Err(AgentsError::refused(
+                "config_invalid",
+                message.clone(),
+            ));
+        }
+        if !self.writer_is_set {
+            return Err(AgentsError::refused(
+                "not_writer",
+                format!(
+                    "agents.writer is unset, so this host ({}) cannot write dispatch state",
+                    self.record.current_host
+                ),
+            ));
+        }
+        if !self.machines_are_set {
+            return writer_pin::check_writer(
+                "agents.writer",
+                self.record.default.as_deref(),
+            )
+            .map_err(|refusal| {
+                AgentsError::refused("not_writer", refusal.message())
+            });
+        }
+        let allowed = self
+            .record
+            .configured
+            .iter()
+            .any(|machine| machine == &self.record.current_host);
+        if !allowed {
+            let configured = if self.record.configured.is_empty() {
+                "none".to_owned()
+            } else {
+                self.record.configured.join(", ")
+            };
+            return Err(AgentsError::refused(
+                "not_writer",
+                format!(
+                    "this host ({}) is not configured in agents.machines ({configured})",
+                    self.record.current_host
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_owner(
+        &self,
+        owner: Option<&str>,
+    ) -> Result<(), AgentsError> {
+        self.require_current_machine()?;
+        if owner == Some(self.record.current_host.as_str()) {
+            return Ok(());
+        }
+        Err(AgentsError::refused(
+            "wrong_machine",
+            format!(
+                "this request belongs to {}; run the dispatch write there",
+                owner.unwrap_or("the configured default machine")
+            ),
+        ))
+    }
+
+    pub(crate) fn require_block_owner(
+        &self,
+        block: &SaseBlock,
+    ) -> Result<(), AgentsError> {
+        let assignment = self.for_block(block);
+        self.require_owner(assignment.owner.as_deref())
+    }
+
+    pub(crate) fn require_note_owner(
+        &self,
+        dispatch_host: Option<&str>,
+    ) -> Result<(), AgentsError> {
+        let owner = dispatch_host
+            .map(writer_pin::host_slug)
+            .filter(|host| {
+                self.record.configured.iter().any(|item| item == host)
+            })
+            .or_else(|| self.record.default.clone());
+        self.require_owner(owner.as_deref())
+    }
+}
+
+/// Resolve routing for the direct SASE block on one task line in the bytes
+/// already read under the vault lock.
+pub(crate) fn require_task_owner(
+    routing: &MachineRouting,
+    contents: &str,
+    line: usize,
+    settings: &crate::native::note_tasks::NoteTaskSettings,
+) -> Result<(), AgentsError> {
+    let scan = crate::native::note_tasks::scan(contents, settings);
+    let task = scan.task_at(line.saturating_sub(1)).ok_or_else(|| {
+        AgentsError::refused(
+            "task_not_found",
+            "the guarded task is no longer present".to_owned(),
+        )
+    })?;
+    routing.require_block_owner(scan.sase_block(task.line_index))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::{config::agents::AgentMachine, pomodoro_homes::Hue};
+
+    fn config(writer: WriterPin) -> AgentsConfig {
+        AgentsConfig {
+            folder: "agents".to_owned(),
+            evidence_link_hosts: Vec::new(),
+            writer,
+            machines: MachinesPin::Configured(vec![
+                AgentMachine {
+                    name: "athena".to_owned(),
+                    label: "Athena".to_owned(),
+                    color: Hue::Blue,
+                    key: None,
+                    gateway_url: None,
+                },
+                AgentMachine {
+                    name: "apollo".to_owned(),
+                    label: "Apollo".to_owned(),
+                    color: Hue::Orange,
+                    key: None,
+                    gateway_url: None,
+                },
+            ]),
+        }
+    }
+
+    fn named(name: &str) -> SaseBlock {
+        SaseBlock::Present {
+            line: 2,
+            text: "#plan".to_owned(),
+            revision: "sha256:test".to_owned(),
+            machine: Some(name.to_owned()),
+        }
+    }
+
+    #[test]
+    fn default_named_and_unknown_requests_have_one_owner() {
+        let athena = MachineRouting::from_config(
+            &config(WriterPin::Host("athena".to_owned())),
+            "athena".to_owned(),
+        );
+        let default = athena.for_block(&SaseBlock::Absent);
+        assert_eq!(default.name.as_deref(), Some("athena"));
+        assert_eq!(default.source, "default");
+        assert!(default.known);
+        assert_eq!(default.owner.as_deref(), Some("athena"));
+        assert!(default.owned);
+
+        let apollo = MachineRouting::from_config(
+            &config(WriterPin::Host("athena".to_owned())),
+            "apollo".to_owned(),
+        );
+        let named_apollo = apollo.for_block(&named("apollo"));
+        assert_eq!(named_apollo.source, "block");
+        assert!(named_apollo.known);
+        assert_eq!(named_apollo.owner.as_deref(), Some("apollo"));
+        assert!(named_apollo.owned);
+
+        let foreign_apollo = athena.for_block(&named("apollo"));
+        assert_eq!(foreign_apollo.owner.as_deref(), Some("apollo"));
+        assert!(!foreign_apollo.owned);
+        let foreign_athena = apollo.for_block(&named("athena"));
+        assert_eq!(foreign_athena.owner.as_deref(), Some("athena"));
+        assert!(!foreign_athena.owned);
+
+        let unknown = athena.for_block(&named("zeus"));
+        assert_eq!(unknown.name.as_deref(), Some("zeus"));
+        assert_eq!(unknown.source, "block");
+        assert!(!unknown.known);
+        assert_eq!(unknown.owner.as_deref(), Some("athena"));
+        assert!(unknown.owned);
+    }
+
+    #[test]
+    fn a_foreign_owner_refuses_and_an_unconfigured_host_is_not_writer() {
+        let apollo = MachineRouting::from_config(
+            &config(WriterPin::Host("athena".to_owned())),
+            "apollo".to_owned(),
+        );
+        let error = apollo.require_owner(Some("athena")).unwrap_err();
+        assert_eq!(error.code, "wrong_machine");
+        assert!(error.message.contains("athena"));
+
+        let outsider = MachineRouting::from_config(
+            &config(WriterPin::Host("athena".to_owned())),
+            "zeus".to_owned(),
+        );
+        assert_eq!(
+            outsider.require_owner(Some("athena")).unwrap_err().code,
+            "not_writer"
+        );
+
+        let unset = MachineRouting::from_config(
+            &config(WriterPin::Unset),
+            "athena".to_owned(),
+        );
+        assert_eq!(
+            unset.require_owner(Some("athena")).unwrap_err().code,
+            "not_writer"
+        );
+    }
+}
