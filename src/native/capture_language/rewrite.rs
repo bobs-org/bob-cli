@@ -76,6 +76,7 @@ pub(crate) enum RewriteRule {
     ExpandSigilAlias,
     CollapseGlobalDestination,
     InsertTaskTagColon,
+    ExpandSaseDirective,
 }
 
 impl RewriteRule {
@@ -91,6 +92,7 @@ impl RewriteRule {
             Self::ExpandSigilAlias => "expand_sigil_alias",
             Self::CollapseGlobalDestination => "collapse_global_destination",
             Self::InsertTaskTagColon => "insert_task_tag_colon",
+            Self::ExpandSaseDirective => "expand_sase_directive",
         }
     }
 }
@@ -142,13 +144,20 @@ pub(crate) fn rewrite_draft_with(
     cursor: Option<usize>,
     policies: RewritePolicies<'_>,
 ) -> DraftRewrite {
-    if !super::sase_block::may_contain_sase(raw_text) {
-        return rewrite_masked_draft_with(raw_text, cursor, policies);
-    }
     if cursor.is_some_and(|position| {
         super::sase_block::cursor_in_sase_block(raw_text, position)
     }) {
         return unchanged_rewrite(raw_text, cursor, Vec::new());
+    }
+    if let Some(position) = cursor
+        && let Some(rewrite) = super::sase_expand::expand_sase_directive(
+            raw_text, position, policies,
+        )
+    {
+        return rewrite;
+    }
+    if !super::sase_block::may_contain_sase(raw_text) {
+        return rewrite_masked_draft_with(raw_text, cursor, policies);
     }
 
     // Run ordinary capture assists on an offset-preserving source in which
@@ -3935,7 +3944,7 @@ pub(super) fn finish_absorption(
     }
 }
 
-pub(super) fn apply_text_edits(raw_text: &str, edits: &[TextEdit]) -> String {
+pub(crate) fn apply_text_edits(raw_text: &str, edits: &[TextEdit]) -> String {
     let mut result = String::with_capacity(raw_text.len());
     let mut cursor = 0usize;
     for edit in edits {

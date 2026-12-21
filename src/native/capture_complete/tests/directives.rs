@@ -12,7 +12,15 @@ fn directive_rows(
     root: &Path,
     raw: &str,
 ) -> Vec<super::super::model::DirectiveCandidate> {
-    let value = result(root, raw, raw.len());
+    directive_rows_at(root, raw, raw.len())
+}
+
+fn directive_rows_at(
+    root: &Path,
+    raw: &str,
+    cursor: usize,
+) -> Vec<super::super::model::DirectiveCandidate> {
+    let value = result(root, raw, cursor);
     assert_eq!(value.context, Some(CompletionContext::Directive));
     let Candidates::Directive(rows) = value.candidates else {
         panic!("expected directive candidates");
@@ -80,13 +88,24 @@ fn bare_percent_opens_ordered_directive_menu_with_no_initial_selection() {
         rows.iter()
             .map(|row| row.token.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o", "%sase:"]
     );
     assert!(rows[..3].iter().all(|row| row.group == Some("item")));
     assert!(rows[3..].iter().all(|row| row.group == Some("task")));
     assert!(rows[0].disabled_reason.is_none());
     assert!(rows[1].disabled_reason.is_some());
     assert_eq!(rows[0].replacement, "%c");
+    let sase = rows.iter().find(|row| row.token == "%sase:").unwrap();
+    assert_eq!(sase.name, "SASE recipe");
+    assert_eq!(sase.summary, "Save a recipe on this task");
+    assert_eq!(
+        sase.detail.as_deref(),
+        Some("Type %sa to start. The rest of this line is the recipe.")
+    );
+    assert_eq!(sase.kind, Some("directive"));
+    assert_eq!(sase.replacement, "%sase: ");
+    assert!(sase.continuation.is_none());
+    assert_eq!(sase.cursor_after, raw.len() + "%sase: ".len() - 1);
 }
 
 #[test]
@@ -388,7 +407,7 @@ fn shell_completion_exposes_safe_directive_rows_under_directives_group() {
             .iter()
             .map(|row| row.full.as_str())
             .collect::<Vec<_>>(),
-        ["%c", "%t", "%f", "%s", "%z", "%o:"]
+        ["%c", "%t", "%f", "%s", "%z", "%o:", "%sase:"]
     );
     assert!(shell.rows.iter().all(|row| row.group == "directives"));
     for row in &shell.rows {
@@ -660,5 +679,57 @@ fn tag_row_inserts_the_directive_prefix_and_chains_into_the_tags_menu() {
     assert_eq!(
         rows[0].disabled_reason.as_deref(),
         Some("`%o:#agent` is invalid: write `%o:agent`")
+    );
+}
+
+#[test]
+fn sase_shortcut_offers_the_empty_recipe_instead_of_schedule() {
+    let temp = TempDir::new("bob-cli-capture-complete-sase-shortcut");
+    let pictured = "Fix @work:demo %o:agent %sa";
+    let rows = directive_rows(temp.path(), pictured);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].token, "%sase:");
+    assert_eq!(rows[0].name, "SASE recipe");
+    assert_eq!(rows[0].replacement, "%sase: ");
+    assert_eq!(rows[0].cursor_after, 31);
+    assert!(rows[0].continuation.is_none());
+
+    let schedule = directive_rows(temp.path(), "Fix sink %s");
+    assert!(schedule.iter().any(|row| row.token == "%s"), "{schedule:?}");
+    assert!(
+        schedule.iter().all(|row| row.token != "%sase:"),
+        "{schedule:?}"
+    );
+
+    let clear =
+        result(temp.path(), "@work+demo %sase!", "@work+demo %sase!".len());
+    match clear.candidates {
+        Candidates::Directive(rows) => {
+            assert!(rows.is_empty(), "{rows:?}");
+        }
+        other => assert!(
+            other.is_empty(),
+            "clear must not become Schedule: {other:?}"
+        ),
+    }
+
+    let plus = directive_rows(temp.path(), "@work+demo %o:agent %");
+    assert_eq!(
+        plus.last().map(|row| row.token.as_str()),
+        Some("%sase:"),
+        "{plus:?}"
+    );
+
+    let leading = directive_rows_at(temp.path(), "% Fix sink", 1);
+    assert!(
+        leading.iter().all(|row| row.token != "%sase:"),
+        "{leading:?}"
+    );
+    let url = directive_rows(temp.path(), "https://example.com/article %");
+    assert!(url.iter().all(|row| row.token != "%sase:"), "{url:?}");
+    let existing = directive_rows(temp.path(), "@jobs:later %");
+    assert!(
+        existing.iter().all(|row| row.token != "%sase:"),
+        "{existing:?}"
     );
 }

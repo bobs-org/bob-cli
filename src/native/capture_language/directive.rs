@@ -201,7 +201,7 @@ pub(crate) enum DirectiveKind {
     },
     /// Standalone unescaped `%sase!` clear marker.
     SaseClear,
-    /// Bare incomplete `%sase` token before `:` or `!`.
+    /// Bare incomplete `%sa` / `%sas` / `%sase` token before `:` or `!`.
     SaseIncomplete,
 }
 
@@ -548,7 +548,7 @@ fn classify_token_with_sase(
                 span,
             };
         }
-        if token == "%sase" {
+        if matches!(token, "%sa" | "%sas" | "%sase") {
             return DirectiveOccurrence::Complete {
                 kind: DirectiveKind::SaseIncomplete,
                 span,

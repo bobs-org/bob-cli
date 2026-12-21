@@ -93,7 +93,7 @@ pub(super) fn candidates(
 
     match field.query.as_bytes().first().map(u8::to_ascii_lowercase) {
         Some(b'f') => fresh_candidates(&request),
-        Some(b's') => schedule_candidates(&request),
+        Some(b's') => sase_or_schedule_candidates(&request),
         Some(b'p') => priority_candidates(&request),
         Some(b'o') => task_tag_candidates(&request),
         _ => Ok(stage_one_candidates(&request)),
@@ -468,7 +468,62 @@ fn stage_one_candidates(
             task_tag_stage_one_row(request),
         ]);
     }
+    if query.is_empty()
+        && let Some(row) = sase_directive_row(request)
+        && !rows.iter().any(|existing| existing.token == SASE_ROW_TOKEN)
+    {
+        rows.push(row);
+    }
     rows
+}
+
+const SASE_ROW_TOKEN: &str = "%sase:";
+const SASE_ROW_NAME: &str = "SASE recipe";
+const SASE_ROW_SUMMARY: &str = "Save a recipe on this task";
+const SASE_ROW_DETAIL: &str =
+    "Type %sa to start. The rest of this line is the recipe.";
+
+/// Exact `%sa` / `%sas` / `%sase` offer the empty recipe instead of
+/// Schedule. A completed `%sase!` never converts to a set.
+fn sase_or_schedule_candidates(
+    request: &DirectiveRequest<'_>,
+) -> Result<Vec<DirectiveCandidate>, CompleteError> {
+    let typed = current_token(request);
+    if typed == "%sase!"
+        || typed.starts_with("%sase!")
+        || typed.starts_with("%sase:")
+    {
+        return Ok(Vec::new());
+    }
+    if matches!(typed.as_str(), "%sa" | "%sas" | "%sase") {
+        return Ok(sase_directive_row(request).into_iter().collect());
+    }
+    schedule_candidates(request)
+}
+
+/// Bob-authored empty `%sase:` row when the shared proof accepts this site.
+fn sase_directive_row(
+    request: &DirectiveRequest<'_>,
+) -> Option<DirectiveCandidate> {
+    let token_range = request.field.replacement;
+    let expansion = capture_language::prove_sase_directive_expansion(
+        request.raw_text,
+        token_range.1,
+        token_range,
+        &request.options,
+    )?;
+    Some(candidate(
+        SASE_ROW_TOKEN,
+        SASE_ROW_NAME.to_string(),
+        SASE_ROW_SUMMARY.to_string(),
+        Some("task"),
+        Some("directive"),
+        Some(SASE_ROW_DETAIL.to_string()),
+        None,
+        expansion.replacement,
+        None,
+        expansion.cursor_after,
+    ))
 }
 
 /// The Stage-1 Tag row's kind on the wire.

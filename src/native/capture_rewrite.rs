@@ -170,6 +170,18 @@ fenced code, record field values, and template drafts stay literal. The rule is 
 sigil aliases below. 'bob capture' and 'bob capture-parse' keep the literal \
 text. Without --cursor this rule is skipped rather than searching the \
 draft.\n\n\
+SASE recipe marker expansion (requires --cursor): typing lowercase 'a' \
+immediately after '%s' inserts 'se: ' on an eligible task line, so \
+'Fix @work:demo %o:agent %sa' becomes 'Fix @work:demo %o:agent %sase: ' with \
+the caret after the space. A single trailing separator space is reused \
+('se:' is inserted and the caret advances over that space). The exact '%sa' \
+token must end at --cursor on the task's own first physical line. '%s' and \
+'%s3' stay Schedule; '%SA', '%salt', '%sas', mid-token carets, following \
+text, templates, protected code, and a second recipe or child fence stay \
+literal. The rule is 'expand_sase_directive', carries no alias object or tip, \
+and runs before the other typing assists. 'bob capture' and \
+'bob capture-parse' keep the literal text. Without --cursor this rule is \
+skipped rather than searching the draft.\n\n\
 Sigil alias (requires --cursor): typing '.' immediately after '@route' \
 becomes '^', or ';' becomes ':', only where bob's completion grammar would \
 open the corresponding Block ID picker. A '.' glued to a complete \
@@ -497,6 +509,18 @@ struct SourceRange {
 
 impl CaptureRewriteResult {
     fn new(input: String, cursor: Option<usize>) -> Self {
+        if cursor.is_some_and(|at| {
+            capture_language::sase_shortcut_preflight(&input, at)
+        }) {
+            let rewrite = capture_language::rewrite_draft_with(
+                &input,
+                cursor,
+                RewritePolicies::default(),
+            );
+            if rewrite.rule == Some(RewriteRule::ExpandSaseDirective) {
+                return Self::from_rewrite(input, rewrite, None);
+            }
+        }
         if cursor.is_some_and(|at| {
             capture_language::sase_block::cursor_in_sase_block(&input, at)
         }) {

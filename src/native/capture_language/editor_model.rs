@@ -74,7 +74,8 @@ pub(crate) enum SpanKind {
     TaskTag,
     /// A SASE block raw payload (remainder after `%sase:` or fenced body).
     SaseBlockPayload,
-    /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, bare `%`).
+    /// A whole `%` directive token (`%c`/`%c<N>`, `%n`, `%l`, `%sase:` /
+    /// `%sase!` / unfinished `%sase`, bare `%`).
     Directive,
     DependencySigil,
     DependencyNote,

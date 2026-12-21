@@ -978,6 +978,9 @@ pub(crate) fn finalize_editor_sase_block(
                 rewrite: None,
             },
         );
+        for (gesture, _) in &scan.gestures {
+            push_sase_directive_marker_span(parsed, gesture);
+        }
         return;
     }
 
@@ -1011,6 +1014,7 @@ pub(crate) fn finalize_editor_sase_block(
                 rewrite: None,
             },
         );
+        push_sase_directive_marker_span(parsed, gesture);
         return;
     }
 
@@ -1026,12 +1030,14 @@ pub(crate) fn finalize_editor_sase_block(
                     rewrite: None,
                 },
             );
+            push_sase_directive_marker_span(parsed, gesture);
         }
         SaseGesture::IncompleteToken { .. } => {
             if !parsed.needs.contains(&Need::SaseBlock) {
                 parsed.needs.push(Need::SaseBlock);
             }
             parsed.mode = EditorMode::Incomplete;
+            push_sase_directive_marker_span(parsed, gesture);
         }
         SaseGesture::Clear(clear) => {
             if editor_existing_target_sase_eligible(parsed, tag_names) {
@@ -1048,6 +1054,7 @@ pub(crate) fn finalize_editor_sase_block(
                     },
                 );
             }
+            push_sase_directive_marker_span(parsed, gesture);
         }
         SaseGesture::Set(set) => {
             if emit_payload_spans {
@@ -1126,9 +1133,53 @@ pub(crate) fn finalize_editor_sase_block(
                 }
                 parsed.mode = EditorMode::Incomplete;
             }
+            push_sase_directive_marker_span(parsed, gesture);
             parsed.spans.sort_by_key(|span| (span.start, span.end));
         }
     }
+}
+
+fn sase_directive_marker_range(
+    gesture: &SaseGesture,
+) -> Option<(usize, usize)> {
+    match gesture {
+        SaseGesture::Set(set) if set.syntax == SaseBlockSyntax::InlineTail => {
+            Some(set.marker_range)
+        }
+        SaseGesture::Set(_) => None,
+        SaseGesture::Clear(clear) => Some(clear.range),
+        SaseGesture::IncompleteToken { range }
+        | SaseGesture::InvalidClearExtra { range, .. } => Some(*range),
+    }
+}
+
+fn push_sase_directive_marker_span(
+    parsed: &mut EditorItemParse,
+    gesture: &SaseGesture,
+) {
+    let Some((start, end)) = sase_directive_marker_range(gesture) else {
+        return;
+    };
+    if start >= end {
+        return;
+    }
+    if parsed.spans.iter().any(|span| {
+        span.kind == SpanKind::Directive
+            && span.start == start
+            && span.end == end
+    }) {
+        return;
+    }
+    parsed.spans.push(Span {
+        start,
+        end,
+        kind: SpanKind::Directive,
+        project_note: None,
+        title: None,
+        key: None,
+        section_action: None,
+    });
+    parsed.spans.sort_by_key(|span| (span.start, span.end));
 }
 
 fn editor_shape_allows_sase_set(

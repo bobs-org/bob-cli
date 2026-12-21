@@ -46,6 +46,12 @@ fn capture_rewrite_help_describes_only_the_remaining_rules() {
             && out.contains("Review %o"),
         "capture-rewrite help should describe the task-tag colon insertion:\n{out}"
     );
+    assert!(
+        out.contains("SASE recipe marker expansion")
+            && out.contains("expand_sase_directive")
+            && out.contains("%sase:"),
+        "capture-rewrite help should describe SASE marker expansion:\n{out}"
+    );
 }
 
 #[test]
@@ -628,6 +634,57 @@ fn capture_rewrite_json_inserts_the_task_tag_colon() {
         serde_json::from_str(stdout(&again).trim()).expect("rewrite JSON");
     assert_eq!(again_json["changed"], false, "{again_json}");
     assert!(again_json["rule"].is_null(), "{again_json}");
+}
+
+#[test]
+fn capture_rewrite_json_expands_the_sase_directive() {
+    let raw = "Fix @work:demo %o:agent %sa";
+    let output = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("27")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg(raw)
+        .output()
+        .expect("run bob capture-rewrite sase expansion");
+
+    assert_success(&output);
+    assert!(stderr(&output).is_empty(), "{}", format_output(&output));
+    let json: serde_json::Value = serde_json::from_str(stdout(&output).trim())
+        .expect("capture-rewrite JSON");
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["schema_version"], 1);
+    assert_eq!(json["input"], raw);
+    assert_eq!(json["text"], "Fix @work:demo %o:agent %sase: ");
+    assert_eq!(json["changed"], true);
+    assert_eq!(json["cursor"], 31);
+    assert_eq!(json["rule"], "expand_sase_directive");
+    assert_eq!(
+        json["edits"],
+        serde_json::json!([
+            { "range": { "start": 27, "end": 27 }, "replacement": "se: " },
+        ])
+    );
+    assert_eq!(json["summary"], "Expanded SASE recipe marker");
+    assert!(json.get("alias").is_none(), "{json}");
+    assert!(json.get("sigil_alias_tip").is_none(), "{json}");
+
+    let schedule = bob_command()
+        .arg("capture-rewrite")
+        .arg("-c")
+        .arg("11")
+        .arg("-f")
+        .arg("json")
+        .arg("--")
+        .arg("Fix sink %s")
+        .output()
+        .expect("run bob capture-rewrite schedule");
+    assert_success(&schedule);
+    let schedule_json: serde_json::Value =
+        serde_json::from_str(stdout(&schedule).trim()).expect("rewrite JSON");
+    assert_eq!(schedule_json["changed"], false, "{schedule_json}");
 }
 
 #[test]

@@ -215,14 +215,16 @@ agent group).
 
 ### SASE block recipes
 
-Grammar 52 keeps `schema_version: 1`. `capture-parse` publishes each opaque
-payload line as a `sase_block_payload` span. `start` and `end` are zero-based,
-half-open UTF-8 byte offsets into the original input and exclude the marker,
+Grammar 53 keeps `schema_version: 1`. `capture-parse` publishes each opaque
+payload line as a `sase_block_payload` span and the `%sase:` / `%sase!` /
+unfinished `%sase` marker as a `directive` span. `start` and `end` are zero-based,
+half-open UTF-8 byte offsets into the original input. Payload spans exclude the marker,
 structural indentation, and fence delimiters. `sase_payload_source` gives the
 line's `line_start`, exact `structural_prefix`, and `line_ending`; clients can
 rebuild a multiline payload without parsing the fence again. Blank body lines
-are represented by zero-width spans. The example below shows only the payload
-spans. The [client fixtures](https://github.com/bobs-org/bob-cli/blob/master/tests/fixtures/capture_sase/parse.json)
+are represented by zero-width spans. The first example below shows the payload
+spans. The marker `directive` span for that draft is `[12,18)` over `%sase:`.
+The [client fixtures](https://github.com/bobs-org/bob-cli/blob/master/tests/fixtures/capture_sase/parse.json)
 also cover an indented CRLF fence and an unfinished draft.
 
 ```bash
@@ -252,7 +254,19 @@ bob capture-parse -f json -- '@work Draft %sase: 🧪 #plan'
 ```
 
 `capture-complete` returns no candidates or auto-apply while the cursor is
-inside a payload. `capture-rewrite` keeps all recipe bytes unchanged. A
+inside a payload. `capture-rewrite` keeps all recipe bytes unchanged. Typing
+`%sa` on an eligible task line is `expand_sase_directive`:
+
+```bash
+bob capture-rewrite --cursor 27 -f json -- 'Fix @work:demo %o:agent %sa'
+bob capture-complete --cursor 27 -f json -- 'Fix @work:demo %o:agent %sa'
+```
+
+The rewrite inserts `se: ` at `[27,27)` and leaves the caret at 31. The
+completion row is `%sase:` · SASE recipe · “Save a recipe on this task”,
+replacement `%sase: `, `cursor_after` 31, and no continuation. The expanded
+draft `Fix @work:demo %o:agent %sase: ` paints a `directive` span over
+`[24,30)` and a zero-width `sase_block_payload` at `[31,31)`. A
 `capture --dry-run -f json` on a resolved `@route+id` reports the note route
 in `inferred_route` and the pre-edit [request block](../agents.md#requests) in
 `existing_sase_block` (`absent`, `present`, or `invalid`). Use an empty

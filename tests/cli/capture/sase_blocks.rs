@@ -297,6 +297,53 @@ fn sase_payloads_do_not_emit_gmail_or_relation_grammar() {
 }
 
 #[test]
+fn marker_directive_span_covers_the_sase_token_only() {
+    let raw = "Fix @work:demo %o:agent %sase: ";
+    let value = parse(raw);
+    assert_eq!(value["grammar"], 53);
+    let spans = value["spans"].as_array().expect("spans");
+    let marker = spans
+        .iter()
+        .find(|span| span["kind"] == "directive")
+        .expect("marker directive");
+    assert_eq!(marker["start"], 24);
+    assert_eq!(marker["end"], 30);
+    assert_eq!(&raw[24..30], "%sase:");
+    let payloads = payload_spans(&value);
+    assert_eq!(payloads.len(), 1, "{value}");
+    assert_eq!(payloads[0]["start"], 31);
+    assert_eq!(payloads[0]["end"], 31);
+
+    let clear = parse("@work+demo %sase!");
+    let marker = clear["spans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|span| span["kind"] == "directive")
+        .expect("clear marker");
+    assert_eq!(
+        &"@work+demo %sase!"[marker["start"].as_u64().unwrap() as usize
+            ..marker["end"].as_u64().unwrap() as usize],
+        "%sase!"
+    );
+
+    let pictured = "Fix @work:demo %o:agent %sa";
+    let completion = complete(pictured, pictured.len());
+    assert_eq!(completion["grammar"], 53);
+    let rows = completion["candidates"].as_array().expect("rows");
+    assert_eq!(rows.len(), 1, "{completion}");
+    assert_eq!(rows[0]["token"], "%sase:");
+    assert_eq!(rows[0]["replacement"], "%sase: ");
+    assert_eq!(rows[0]["cursor_after"], 31);
+    assert!(rows[0].get("continuation").is_none());
+
+    let rewrite = rewrite(pictured, pictured.len());
+    assert_eq!(rewrite["rule"], "expand_sase_directive");
+    assert_eq!(rewrite["text"], raw);
+    assert_eq!(rewrite["cursor"], 31);
+}
+
+#[test]
 fn template_sase_payloads_do_not_emit_gmail_spans() {
     let raw =
         format!("%t @work Fix {{0}} %sase: #agent {SASE_GMAIL_URL}\n\nitem");

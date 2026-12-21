@@ -516,7 +516,10 @@ another thin client of that service (see `docs/capture.md`
   completes task types.
 - **`%` completes capture directives.** A bare `%` opens the Clip (`%c`),
   Pomodoro note (`%n`), and Template (`%t`) rows; a bare-URL reference also
-  offers Listen (`%l`). Bob supplies the row labels, details, and disabled
+  offers Listen (`%l`). On an eligible task line it also appends a Task row
+  `%sase:` (SASE recipe) after Tag when present. Typing `%sa`, `%sas`, or
+  `%sase` offers that same empty-recipe row instead of Schedule. Bob supplies
+  the row labels, details, and disabled
   reasons, and the picker never reads the clipboard. Zsh groups enabled rows
   as `directives`. Bare `#` and `%` menus report `initial_selection: "none"`
   for JSON clients, so opening either menu does not select its first row.

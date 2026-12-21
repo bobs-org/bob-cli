@@ -264,8 +264,9 @@ canonical `tag` and its `hue` when the name is a catalog tag; bare `%o` and \
 `%sase: <opaque tail>` and standalone child `sase` fences on new tasks, plus \
 set/clear edits on an explicit open `@route+id` target. Their raw payloads get \
 `sase_block_payload` spans with UTF-8 byte ranges and a `sase_payload_source` \
-mapping for structural indentation and line endings; completion and rewrites \
-stay inert inside those spans. A first-level record `- #selector` with nested \
+mapping for structural indentation and line endings; the `%sase:`, `%sase!`, \
+and unfinished `%sase` markers also get `directive` spans over the marker \
+bytes only. Completion and rewrites stay inert inside those spans. A first-level record `- #selector` with nested \
 bullets selects or creates that record's matching H2 and reports a \
 `record_section` span; `- #hide` remains a hidden-note root. Whole-draft `/` \
 opens Go To Tasks, and `//` opens Go To Notes; \

@@ -155,6 +155,7 @@ mod reqs_lexical;
 mod retired_close;
 mod rewrite;
 mod sase_block;
+mod sase_expand;
 mod section_bullet;
 mod sized_close;
 mod snooze_completion;

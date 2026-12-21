@@ -55,6 +55,15 @@ fn sase_payload_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
         .collect()
 }
 
+fn sase_directive_spans(parse: &EditorParse) -> Vec<(usize, usize)> {
+    parse
+        .spans
+        .iter()
+        .filter(|span| span.kind == SpanKind::Directive)
+        .map(|span| (span.start, span.end))
+        .collect()
+}
+
 #[test]
 fn public_grammar_53_keeps_sase_blocks_compatible() {
     assert_eq!(GRAMMAR_REVISION, 53);
@@ -70,6 +79,8 @@ fn public_grammar_53_keeps_sase_blocks_compatible() {
     let parsed = parse_for_editor("@work Fix %sase: #plan");
     assert_eq!(parsed.items[0].sase_block.set().unwrap().payload, "#plan");
     assert_eq!(sase_payload_spans(&parsed), vec![(17, 22)]);
+    assert_eq!(sase_directive_spans(&parsed), vec![(10, 16)]);
+    assert_eq!(&"@work Fix %sase: #plan"[10..16], "%sase:");
 
     let split = split_capture_draft("@work Fix\n```sase\n\n@@decl\n```");
     assert_eq!(
@@ -509,6 +520,12 @@ fn incomplete_open_fence_misplaced_clear_and_unsupported_shapes_never_fall_throu
         let ed = edit_sase(bare);
         assert_eq!(ed.items[0].mode, EditorMode::Incomplete, "{bare}");
         assert!(ed.items[0].needs.contains(&Need::SaseBlock), "{bare}");
+        let start = bare.find("%sase").expect(bare);
+        assert_eq!(
+            sase_directive_spans(&ed),
+            vec![(start, start + "%sase".len())],
+            "{bare}"
+        );
     }
 
     // Open fence supports editor feedback with payload preserved and rejects strict submission.

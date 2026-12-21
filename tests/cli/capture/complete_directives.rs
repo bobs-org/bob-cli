@@ -141,13 +141,17 @@ fn complete_json(
     serde_json::from_str(stdout(&output).trim()).expect("completion JSON")
 }
 
-fn assert_new_task_task_rows(json: &serde_json::Value) {
+fn assert_new_task_task_rows(json: &serde_json::Value, include_sase: bool) {
     let rows = json["candidates"].as_array().expect("candidate rows");
+    let mut expected = vec!["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"];
+    if include_sase {
+        expected.push("%sase:");
+    }
     assert_eq!(
         rows.iter()
             .map(|row| row["token"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["%c", "%n", "%t", "%f", "%s", "%z", "%p", "%o"]
+        expected
     );
     for token in ["%f", "%s", "%z", "%p"] {
         let row = rows.iter().find(|row| row["token"] == token).unwrap();
@@ -175,6 +179,22 @@ fn assert_new_task_task_rows(json: &serde_json::Value) {
     // Accepting the Tag row chains into the TAGS menu at the new cursor.
     assert_eq!(tag["continuation"]["cursor"], tag["cursor_after"], "{tag}");
     assert_eq!(tag["continuation"]["next_missing_field"], false, "{tag}");
+    if include_sase {
+        let sase = rows.iter().find(|row| row["token"] == "%sase:").unwrap();
+        assert!(sase.get("disabled_reason").is_none(), "sase: {sase}");
+        assert_eq!(sase["group"], "task");
+        assert_eq!(sase["kind"], "directive");
+        assert_eq!(sase["name"], "SASE recipe");
+        assert_eq!(sase["summary"], "Save a recipe on this task");
+        assert_eq!(
+            sase["detail"],
+            "Type %sa to start. The rest of this line is the recipe."
+        );
+        assert_eq!(sase["replacement"], "%sase: ");
+        assert!(sase.get("continuation").is_none(), "sase: {sase}");
+    } else {
+        assert!(rows.iter().all(|row| row["token"] != "%sase:"));
+    }
 }
 
 #[test]
@@ -188,11 +208,11 @@ fn new_task_bare_percent_enables_task_directive_rows() {
     let trailing = "Fix sink %";
     let trailing_json =
         complete_json(&vault, &config, trailing, trailing.len());
-    assert_new_task_task_rows(&trailing_json);
+    assert_new_task_task_rows(&trailing_json, true);
 
     let leading = "% Fix sink";
     let leading_json = complete_json(&vault, &config, leading, 1);
-    assert_new_task_task_rows(&leading_json);
+    assert_new_task_task_rows(&leading_json, false);
 
     let shell = bob_completion_command()
         .arg("__complete")
@@ -232,6 +252,14 @@ fn new_task_bare_percent_enables_task_directive_rows() {
         tag_line.ends_with("\tnospace")
             || tag_line.split('\t').nth(3) == Some("nospace"),
         "%o: should be nospace: {tag_line}"
+    );
+    let sase_line = out
+        .lines()
+        .find(|line| line.split('\t').next() == Some("%sase:"))
+        .unwrap_or_else(|| panic!("missing %sase: in {out}"));
+    assert!(
+        !sase_line.contains("nospace"),
+        "%sase: should take a trailing space: {sase_line}"
     );
 }
 

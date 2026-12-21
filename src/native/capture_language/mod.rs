@@ -46,6 +46,7 @@ mod relations;
 pub(crate) mod req_bullets;
 mod rewrite;
 pub(crate) mod sase_block;
+mod sase_expand;
 pub(crate) mod section_bullet;
 pub(crate) mod snooze;
 mod start_selection;
@@ -371,6 +372,10 @@ pub(crate) use self::sase_block::{
     empty_sase_block_error, existing_task_sase_mix_error, SaseBlockIntent,
     SaseBlockSyntax, INCOMPLETE_SASE_BLOCK_CODE, UNSUPPORTED_SASE_BLOCK_CODE,
 };
+pub(crate) use self::sase_expand::prove_sase_directive_expansion;
+pub(crate) use self::sase_expand::sase_shortcut_preflight;
+#[cfg(test)]
+pub(crate) use self::sase_expand::SaseDirectiveExpansion;
 pub(crate) use self::tokens::is_block_id;
 pub(crate) use self::tokens::is_pomodoro_selector_component;
 pub(crate) use self::type_marker::completion_at_raw as task_type_completion_at;
